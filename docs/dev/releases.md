@@ -20,7 +20,8 @@ Choose a new destination if `wade-release` already exists; do not reuse or
 overwrite an old release checkout. The fresh clone gets its version tags from
 origin. Leave unrelated development-checkout tags untouched.
 
-From that fresh, current `main` checkout:
+From that fresh checkout of `main`, create a release branch, such as
+`git switch -c release/v1.4.15`.
 
 1. Run `./scripts/check-all.sh`.
 2. Preview the selected bump with
@@ -30,13 +31,26 @@ From that fresh, current `main` checkout:
    commit, and its annotated tag. Inspect the resulting commit and tag, and
    verify that `CHANGELOG.md` has a section for the chosen new version before
    pushing. Stop if the section is absent.
-4. Verify that repository Actions and `Create Draft Release` are enabled.
-   If an owner has paused them, stop until the owner explicitly resumes them;
-   a tag-push event sent during a pause is not replayed on resumption.
-   Push the release commit and that tag explicitly, for example
-   `git push --atomic origin HEAD:main refs/tags/v1.4.9`, replacing the example
-   tag with the one just created. Do not push every local tag.
-5. The tag-triggered `Create Draft Release` workflow prepares notes for this
+4. Push the branch without pushing the local tag
+   (`git push --no-follow-tags -u origin HEAD`). Open a release PR into
+   `main` and wait for its required checks. Merge the PR and record the
+   merge commit SHA. A squash merge changes the commit SHA.
+5. Fetch `main` and confirm that the recorded merge commit is on it and
+   contains the intended version and changelog entry. Confirm that the
+   version tag does not already exist on origin. Verify that GitHub Actions
+   and `Create Draft Release` are enabled. If an owner has paused them, stop
+   until the owner resumes them because tag-push events during a pause are
+   not replayed. Recreate the unpublished local tag on the merge commit,
+   then push only that tag:
+
+   ```bash
+   git tag -f -a v1.4.15 <merge-commit-sha> -m "WADE v1.4.15"
+   git push origin refs/tags/v1.4.15
+   ```
+
+   Replace the version and SHA with those for the release. Never move a
+   published tag.
+6. The tag-triggered `Create Draft Release` workflow prepares notes for this
    deliberate release. Review the draft and publish it in GitHub Releases
    when ready. `Publish to PyPI` then builds and uploads that release.
 
