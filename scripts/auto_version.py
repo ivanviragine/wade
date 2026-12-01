@@ -215,8 +215,8 @@ def main() -> None:
             print("Go to GitHub → Releases, review the draft, and click Publish to trigger PyPI.")
         else:
             print()
-            print("To publish:")
-            print("  git push && git push --tags")
+            print("To publish, merge the release PR, then tag the merge commit.")
+            print("See docs/dev/releases.md for the release checklist.")
     else:
         print("Not in a git repo — skipped commit/tag")
 
