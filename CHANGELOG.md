@@ -4,11 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [v1.4.15] — 2026-12-01
+
+### Bug Fixes
+
+- ship the MIT license and refresh security dependencies (4a918a8)
+
 ## [v1.4.14] — 2026-11-21
 
 ### Chores
 
 - adopt Crossby 0.63.0 for Gemini 4 Neon/Hydrogen and GPT-6.2 models (#557) (9f84e33)
+
+## [v1.4.13] — 2026-11-14
+
+### Chores
+
 - adopt Crossby 0.59.1 (#556) (9bc39c2)
 
 ## [v1.4.12] — 2026-11-13

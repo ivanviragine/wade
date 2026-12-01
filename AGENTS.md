@@ -50,7 +50,8 @@ uv run python scripts/auto_version.py patch # Version bump (patch/minor/major)
 ```
 
 Release versions are chosen deliberately for a batch of changes. Merging a PR
-does not bump the version or create a draft release. Follow
+does not bump the version or create a draft release. Merge the version commit
+through a pull request before pushing its tag. Follow
 [`docs/dev/releases.md`](docs/dev/releases.md) when shipping a release.
 
 > Full commands reference: see `docs/dev/architecture.md`

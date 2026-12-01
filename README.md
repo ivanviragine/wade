@@ -1706,4 +1706,4 @@ Merged PRs run CI; they do not automatically bump versions or create releases.
 
 ## License
 
-MIT
+[MIT](https://github.com/ivanviragine/wade/blob/main/LICENSE)
