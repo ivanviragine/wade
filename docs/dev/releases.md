@@ -56,7 +56,12 @@ From that fresh checkout of `main`, create a release branch, such as
 
 Existing drafts are retained. Publish an older draft only if that version is
 intentionally being shipped. The `pypi` environment and Trusted Publishing
-configuration still govern package uploads.
+configuration govern uploads. The environment accepts version tags, and the
+repository protects existing version tags from deletion or changes.
+
+For a workflow or registry outage, rerun the failed job for the same release.
+If PyPI already has the version, verify its wheel and source archive before
+retrying. Ship a new patch version for a materially wrong distribution.
 
 CI keeps linting, strict types, all three Python versions, and Docker E2E
 coverage. A newer PR commit cancels superseded CI on that PR; main-branch runs

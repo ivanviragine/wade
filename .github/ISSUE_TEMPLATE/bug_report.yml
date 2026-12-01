@@ -1,0 +1,25 @@
+name: Bug report
+description: Report a reproducible problem with WADE
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Installed version
+      description: Use `wade --version` for a tool install.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the operating system. Coding CLI, task provider, and workflow phase.
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps and result
+      description: Include the command or prompt, expected result, and actual result. Use a small example with synthetic data.
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: Report security issues privately through [Security Advisories](https://github.com/ivanviragine/wade/security/advisories/new).

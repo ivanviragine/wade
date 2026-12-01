@@ -1,19 +1,34 @@
 # WADE — Workflow for AI-Driven Engineering
 
 <p align="center">
-  <img src="assets/wade.png" alt="WADE" width="250" />
+  <img src="https://raw.githubusercontent.com/ivanviragine/wade/main/assets/wade.png" alt="WADE" width="250" />
 </p>
 
-**AI tools write the code. WADE handles everything else.**
+**Turn a GitHub, ClickUp, or Markdown task into an isolated AI coding session
+and a reviewable GitHub pull request.**
 
-*Every Wade does the dirty work so the heroes don't have to.*
+Run `wade init` once per project. WADE opens an isolated Git worktree, loads the
+task and project context into your coding tool, and checks completion before
+the pull request is marked ready. Its fixed workflow controls the phases.
+Skills supply the project’s methodology within them.
 
-Branches, worktrees, context loading, model routing, PR creation — all the
-workflow friction that surrounds AI coding sessions. WADE eliminates it. It
-works with `Claude Code`, `Codex`, `Copilot`, `Cursor`, `Antigravity CLI`, and
-more, and pulls tasks from **GitHub Issues, ClickUp, or a committed Markdown
-file**. Run `wade init` once per project, then drive your work from task numbers
-while WADE handles the git and GitHub plumbing around every AI session.
+## Installation
+
+Requires Git, [GitHub CLI](https://cli.github.com/) signed in with `gh auth login`,
+and a supported AI coding tool. Install from PyPI with [uv](https://docs.astral.sh/uv/)
+or [pipx](https://pipx.pypa.io/).
+
+```bash
+uv tool install wade-cli
+wade --version
+```
+
+For a reproducible install, choose a [published version](https://pypi.org/project/wade-cli/#history),
+such as `uv tool install wade-cli==1.4.15`. Run `wade init` from your
+repository, then [start an existing task](#quick-start).
+
+To let WADE move issues across a GitHub Projects (v2) board, grant the optional
+`project` scope with `gh auth refresh -s project`.
 
 **Highlights**
 
@@ -109,34 +124,6 @@ wade implement-batch 42 43 44   # three worktrees, three AI sessions, zero stash
 | Manually pick the right model for each task | Automatic model routing based on task complexity |
 | Which terminal tab has which task? No idea | Terminal title shows `wade implement #42 — Feature Name` |
 | Which AI session worked on this task? Which tool? Which model? | Every PR and task logs the tool, model, and session resume command — for both Plan and Implement phases |
-
-## Installation
-
-One-line install script (installs [`uv`](https://docs.astral.sh/uv/) automatically if missing):
-
-```bash
-curl -LsSf https://raw.githubusercontent.com/ivanviragine/wade/main/install.sh | sh
-```
-
-Or, if you already have `uv` or `pipx`:
-
-```bash
-uv tool install wade-cli    # recommended
-pipx install wade-cli
-```
-
-Requires [gh CLI](https://cli.github.com/) (authenticated) and at least one supported AI coding tool.
-
-```bash
-gh auth login    # if not already authenticated
-```
-
-To let WADE move issues across a GitHub Projects (v2) board (e.g. to *In Progress*),
-also grant the `project` scope. This is optional — everything else works without it:
-
-```bash
-gh auth refresh -s project
-```
 
 ## GitHub Projects v2
 
@@ -468,7 +455,7 @@ error on the first import means the file was imported and awaits review.
 
 One task can be plain Markdown (`# feat: title`, `## Complexity`, tasks and
 acceptance criteria). Multiple tasks use the explicit versioned
-[plan bundle contract](templates/workflows/reference/plan-output-contract.md),
+[plan bundle contract](https://github.com/ivanviragine/wade/blob/main/templates/workflows/reference/plan-output-contract.md),
 with filenames and `depends_on` relationships; headings do not imply task
 boundaries. Knowledge-enabled sessions include typed `knowledge_proposals` in that bundle,
 including an explicit empty list when appropriate. The parent revalidates the
@@ -1455,7 +1442,7 @@ acceptance reuses shared event bytes. Local prose edits withhold committed label
 Invalid evidence history is visible in `knowledge get`
 and withholds correctness labels. Legacy logs remain intact and require explicit owner-verified
 `knowledge proposals recover --worktree <original-parent>`. See
-[the knowledge reference](docs/dev/knowledge.md) for proof types and recovery.
+[the knowledge reference](https://github.com/ivanviragine/wade/blob/main/docs/dev/knowledge.md) for proof types and recovery.
 
 ## Supported AI Tools
 
@@ -1630,7 +1617,7 @@ hooks:
 
 **`copy_to_worktree`** — Files to copy from the project root into the worktree before running the hook. Useful for secrets and config files (e.g., `.env`) that are gitignored and wouldn't otherwise be present in a new worktree.
 
-See [`templates/setup-worktree.sh.example`](templates/setup-worktree.sh.example) for a starter script.
+See [`templates/setup-worktree.sh.example`](https://github.com/ivanviragine/wade/blob/main/templates/setup-worktree.sh.example) for a starter script.
 
 ### Repo-quality gates
 
@@ -1699,9 +1686,9 @@ Detects your install method (`uv tool`, `pipx`, Homebrew) and upgrades automatic
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](https://github.com/ivanviragine/wade/blob/main/CONTRIBUTING.md).
 
-Maintainers ship batches through the [deliberate release process](docs/dev/releases.md).
+Maintainers ship batches through the [deliberate release process](https://github.com/ivanviragine/wade/blob/main/docs/dev/releases.md).
 Merged PRs run CI; they do not automatically bump versions or create releases.
 
 ## License
