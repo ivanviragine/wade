@@ -118,11 +118,6 @@ or emitted shell commands instead of visible help text.
 # Manual live GitHub lane (requires real gh auth + repo)
 RUN_LIVE_GH_TESTS=1 WADE_LIVE_REPO=/path/to/repo ./scripts/test-live-gh.sh
 
-# Recommended live GitHub sandbox repo
-RUN_LIVE_GH_TESTS=1 \
-WADE_LIVE_REPO=/Users/ivanviragine/Documents/workspace/taskr \
-./scripts/test-live-gh.sh
-
 # Manual live AI lane (canonical: claude + haiku)
 # This validates API-key-backed Claude headless execution, not Claude Code's
 # interactive `/login` session auth path.
@@ -130,7 +125,7 @@ RUN_LIVE_AI_TESTS=1 ANTHROPIC_API_KEY=... ./scripts/test-live-ai.sh
 
 # Manual live AI workflow lane against taskr (destructive: resets before/after)
 RUN_LIVE_AI_TESTS=1 WADE_LIVE_ALLOW_RESET=1 \
-WADE_LIVE_REPO=/Users/ivanviragine/Documents/workspace/taskr \
+WADE_LIVE_REPO=/path/to/disposable/taskr \
 ANTHROPIC_API_KEY=... ./scripts/test-live-ai-taskr.sh
 ```
 
@@ -292,12 +287,11 @@ Current live GH lane exercises WADE behavior (not raw `gh` checks), including:
 - task lifecycle (`task create/read/list/close`)
 - PR-backed workflow smoke (`implement --cd` + `review pr-comments` no-comment path)
 
-The recommended manual sandbox repo for both live GH and live AI workflow runs is:
-- `/Users/ivanviragine/Documents/workspace/taskr`
-- It already contains WADE config plus helper scripts such as
-  [reset.sh](/Users/ivanviragine/Documents/workspace/taskr/scripts/reset.sh),
-  [seed.sh](/Users/ivanviragine/Documents/workspace/taskr/scripts/seed.sh), and
-  [smoke.sh](/Users/ivanviragine/Documents/workspace/taskr/scripts/smoke.sh).
+Use a disposable repository that you own for the live GitHub lane. Point
+`WADE_LIVE_REPO` at its checkout with GitHub Issues enabled and WADE
+initialized. The taskr-specific lane requires a separate maintainer fixture
+with a `reset-target` ref and executable `scripts/reset.sh`. If you lack that
+fixture, use the deterministic E2E lane or the standalone provider smoke.
 
 Current live AI coverage is split deliberately:
 - [tests/live/test_wade_live_ai.py](../../tests/live/test_wade_live_ai.py)
@@ -313,7 +307,7 @@ The taskr workflow lane is host-only and destructive by design:
 - it runs outside Docker
 - it expects the dedicated `taskr` sandbox repo
 - it resets that repo to `reset-target` before and after the run via
-  [scripts/reset.sh](/Users/ivanviragine/Documents/workspace/taskr/scripts/reset.sh)
+  `scripts/reset.sh` in the fixture checkout
 - after each reset, the runner re-initializes WADE locally so the repo stays
   ready for subsequent live runs without requiring a manual `wade init`
 - the runner also creates an isolated `CLAUDE_CONFIG_DIR` by default so Claude
