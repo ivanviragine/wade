@@ -221,7 +221,6 @@ def init(
     while True:
         # 4a. Provider
         provider_setup = _prompt_provider_setup(
-            root,
             non_interactive,
             current_provider=_cur_provider,
             current_api_token_env=_cur_provider_api_token_env,
@@ -363,13 +362,6 @@ def init(
         _prompt_claude_code_settings(non_interactive)
     _prompt_configure_shell_integration(non_interactive)
     _prompt_configure_completions(non_interactive)
-
-    # Post-wizard injections (idempotent — safe regardless of loop iterations)
-    if provider_setup.add_env_to_copy:
-        copy_list: list[str] = hooks_setup.copy_to_worktree
-        if ".env" not in copy_list:
-            copy_list.append(".env")
-        hooks_setup.copy_to_worktree = copy_list
 
     normalized_knowledge_setup = _normalize_knowledge_setup(root, knowledge_setup)
     if normalized_knowledge_setup is None:

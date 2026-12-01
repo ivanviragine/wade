@@ -980,6 +980,13 @@ brackets or shell metacharacters.
 
 ### ClickUp provider
 
+Supply the ClickUp token through your shell or secret manager before running
+WADE. The default name is `CLICKUP_API_TOKEN`. Set `provider.api_token_env`
+to use a different environment variable. During `wade init`, WADE records
+the variable name and validates the token if it is already in the process
+environment. For a previous setup that stored its token in `.env`, load the
+variable into your shell or move it to your secret manager.
+
 Task state follows ClickUp's canonical `status.type`, regardless of the display
 name: `closed` maps to WADE Closed; `done` and every other nonempty type remain
 Open. A renamed Closed status still closes the task, and a custom status named
