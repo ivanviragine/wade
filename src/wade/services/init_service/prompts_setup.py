@@ -25,7 +25,6 @@ from wade.models.init_setup import HooksSetup, ImplementationSetup, ProviderSetu
 from wade.services.ai_resolution import valid_effort_levels
 from wade.services.init_service.auth import (
     _check_gh_auth,
-    _save_token_to_env,
     _validate_clickup_token,
 )
 from wade.services.init_service.config_io import _COMMAND_OVERRIDE_NAMES, _resolve_models
@@ -99,16 +98,14 @@ def _prompt_claude_code_settings(non_interactive: bool) -> None:
 
 
 def _prompt_provider_setup(
-    project_root: Path,
     non_interactive: bool,
     current_provider: ProviderID | None = None,
     current_api_token_env: str | None = None,
     current_settings: dict[str, str] | None = None,
 ) -> ProviderSetup:
-    """Collect task provider selection and authentication setup.
-
-    Returns typed provider answers; token-copy selection is wizard-only.
-    """
+    """Collect the task provider and check externally supplied authentication."""
+    import os
+    import re
     import subprocess
     import webbrowser
 
@@ -171,41 +168,7 @@ def _prompt_provider_setup(
         return ProviderSetup()
 
     # --- ClickUp path ---
-    console.info("To get your ClickUp API token:")
-    console.detail("1. Go to https://app.clickup.com/settings/apps")
-    console.detail('2. Under "API Token", click Generate')
-    console.detail("3. Copy the token (starts with pk_)")
-
-    if prompts.confirm("Open ClickUp settings in browser?", default=True):
-        webbrowser.open("https://app.clickup.com/settings/apps")
-
     _cur_settings = current_settings or {}
-
-    # Prompt for token with validation
-    token = ""
-    token_validated = False
-    for attempt in range(3):
-        token = prompts.input_prompt("ClickUp API token").strip()
-        if not token:
-            if attempt < 2:
-                console.warn("Token cannot be empty — try again")
-            continue
-        if _validate_clickup_token(token):
-            console.success("ClickUp token validated")
-            token_validated = True
-            break
-        if attempt < 2:
-            console.warn("Token validation failed — check the token and try again")
-        else:
-            console.warn("Token validation failed — continuing anyway")
-
-    if not token and not token_validated:
-        console.error("No token provided — falling back to GitHub")
-        return ProviderSetup()
-
-    # Env var name — validate format
-    import re
-
     env_var = ""
     while not env_var:
         candidate = prompts.input_prompt(
@@ -217,14 +180,18 @@ def _prompt_provider_setup(
         else:
             console.warn("Invalid env var name — use letters, digits, and underscores only")
 
-    # Offer to save to .env
-    add_env_to_copy = False
-    if (
-        token
-        and prompts.confirm("Save token to .env file? (recommended — never committed to git)")
-        and _save_token_to_env(project_root, env_var, token)
-    ):
-        add_env_to_copy = True
+    token = os.environ.get(env_var)
+    if not token:
+        console.hint(f"Set {env_var} in the process environment before using ClickUp with WADE.")
+        console.detail("Get a token from https://app.clickup.com/settings/apps")
+        if prompts.confirm("Open ClickUp settings in browser?", default=False):
+            webbrowser.open("https://app.clickup.com/settings/apps")
+    elif _validate_clickup_token(token):
+        console.success("ClickUp token validated")
+    else:
+        console.warn(
+            f"ClickUp could not validate {env_var}. Check it before using ClickUp with WADE."
+        )
 
     # Required IDs — re-prompt until non-empty
     team_id = ""
@@ -257,7 +224,6 @@ def _prompt_provider_setup(
         name=ProviderID.CLICKUP,
         api_token_env=env_var,
         settings=settings,
-        add_env_to_copy=add_env_to_copy,
     )
 
 

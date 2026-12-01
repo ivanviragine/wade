@@ -38,7 +38,6 @@ from wade.services.init_service import (
     _prompt_provider_setup,
     _read_manifest_version,
     _resolve_models,
-    _save_token_to_env,
     _select_ai_tool,
     _select_or_skip,
     _show_init_summary,
@@ -2045,61 +2044,6 @@ class TestValidateClickupToken:
         assert _validate_clickup_token("bad_token") is False
 
 
-class TestSaveTokenToEnv:
-    def test_creates_env_file(self, tmp_path: Path) -> None:
-        _save_token_to_env(tmp_path, "CLICKUP_API_TOKEN", "pk_123")
-        env_path = tmp_path / ".env"
-        assert env_path.exists()
-        content = env_path.read_text()
-        assert "CLICKUP_API_TOKEN=pk_123" in content
-
-    def test_appends_to_existing_env(self, tmp_path: Path) -> None:
-        env_path = tmp_path / ".env"
-        env_path.write_text("EXISTING_VAR=value\n")
-        _save_token_to_env(tmp_path, "CLICKUP_API_TOKEN", "pk_123")
-        content = env_path.read_text()
-        assert "EXISTING_VAR=value" in content
-        assert "CLICKUP_API_TOKEN=pk_123" in content
-
-    def test_skips_if_already_present(self, tmp_path: Path) -> None:
-        env_path = tmp_path / ".env"
-        env_path.write_text("CLICKUP_API_TOKEN=pk_existing\n")
-        _save_token_to_env(tmp_path, "CLICKUP_API_TOKEN", "pk_new")
-        content = env_path.read_text()
-        # Should NOT have overwritten or duplicated
-        assert content.count("CLICKUP_API_TOKEN=") == 1
-        assert "pk_existing" in content
-
-    def test_appends_newline_when_file_lacks_trailing_newline(self, tmp_path: Path) -> None:
-        env_path = tmp_path / ".env"
-        env_path.write_text("FOO=bar")  # no trailing newline
-        _save_token_to_env(tmp_path, "CLICKUP_API_TOKEN", "pk_123")
-        content = env_path.read_text()
-        # Must not merge onto the FOO=bar line
-        assert content == "FOO=bar\nCLICKUP_API_TOKEN=pk_123\n"
-
-    def test_no_false_positive_on_substring_env_var(self, tmp_path: Path) -> None:
-        """MY_CLICKUP_API_TOKEN= should NOT match CLICKUP_API_TOKEN=."""
-        env_path = tmp_path / ".env"
-        env_path.write_text("MY_CLICKUP_API_TOKEN=pk_old\n")
-        assert _save_token_to_env(tmp_path, "CLICKUP_API_TOKEN", "pk_new") is True
-        content = env_path.read_text()
-        # Both entries should exist
-        assert "MY_CLICKUP_API_TOKEN=pk_old" in content
-        assert "CLICKUP_API_TOKEN=pk_new" in content
-
-    def test_returns_false_on_write_failure(self, tmp_path: Path) -> None:
-        """Should return False and not crash when .env is not writable."""
-        with patch.object(Path, "open", side_effect=OSError("permission denied")):
-            result = _save_token_to_env(tmp_path, "CLICKUP_API_TOKEN", "pk_123")
-        assert result is False
-
-    def test_returns_true_when_already_present(self, tmp_path: Path) -> None:
-        env_path = tmp_path / ".env"
-        env_path.write_text("CLICKUP_API_TOKEN=pk_existing\n")
-        assert _save_token_to_env(tmp_path, "CLICKUP_API_TOKEN", "pk_new") is True
-
-
 # ---------------------------------------------------------------------------
 # Provider setup prompt
 # ---------------------------------------------------------------------------
@@ -2112,8 +2056,8 @@ class TestPromptProviderSetup:
         with patch("webbrowser.open"):
             yield  # type: ignore[misc]
 
-    def test_non_interactive_returns_github(self, tmp_path: Path) -> None:
-        result = _prompt_provider_setup(tmp_path, non_interactive=True)
+    def test_non_interactive_returns_github(self) -> None:
+        result = _prompt_provider_setup(non_interactive=True)
         assert result == ProviderSetup(name=ProviderID.GITHUB)
 
     @patch("wade.services.init_service.prompts_setup._check_gh_auth", return_value=True)
@@ -2122,9 +2066,8 @@ class TestPromptProviderSetup:
         self,
         _mock_select: MagicMock,
         _mock_auth: MagicMock,
-        tmp_path: Path,
     ) -> None:
-        result = _prompt_provider_setup(tmp_path, non_interactive=False)
+        result = _prompt_provider_setup(non_interactive=False)
         assert result.name == "github"
 
     @patch("wade.services.init_service.prompts_setup._check_gh_auth", return_value=False)
@@ -2135,9 +2078,8 @@ class TestPromptProviderSetup:
         _mock_select: MagicMock,
         _mock_confirm: MagicMock,
         _mock_auth: MagicMock,
-        tmp_path: Path,
     ) -> None:
-        result = _prompt_provider_setup(tmp_path, non_interactive=False)
+        result = _prompt_provider_setup(non_interactive=False)
         assert result.name == "github"
 
     @patch("wade.services.init_service.prompts_setup._check_gh_auth")
@@ -2150,140 +2092,13 @@ class TestPromptProviderSetup:
         _mock_confirm: MagicMock,
         _mock_subprocess: MagicMock,
         mock_auth: MagicMock,
-        tmp_path: Path,
     ) -> None:
         """User is not authed, runs gh auth login, then _check_gh_auth returns True."""
         mock_auth.side_effect = [False, True]  # first call: not authed, second: authed
 
-        result = _prompt_provider_setup(tmp_path, non_interactive=False)
+        result = _prompt_provider_setup(non_interactive=False)
         assert result.name == "github"
         assert mock_auth.call_count == 2
-
-    @patch("wade.services.init_service.prompts_setup._validate_clickup_token", return_value=True)
-    @patch("wade.ui.prompts.confirm")
-    @patch("wade.ui.prompts.input_prompt")
-    @patch("wade.ui.prompts.select", return_value=1)  # ClickUp
-    def test_clickup_full_flow(
-        self,
-        _mock_select: MagicMock,
-        mock_input: MagicMock,
-        mock_confirm: MagicMock,
-        _mock_validate: MagicMock,
-        tmp_path: Path,
-    ) -> None:
-        # input_prompt calls: token, env_var, team_id, list_id, space_id
-        mock_input.side_effect = ["pk_123_abc", "CLICKUP_API_TOKEN", "team1", "list1", ""]
-        # confirm calls: open browser?, save to .env?
-        mock_confirm.side_effect = [False, False]
-
-        result = _prompt_provider_setup(tmp_path, non_interactive=False)
-
-        assert result.name == "clickup"
-        assert result.api_token_env == "CLICKUP_API_TOKEN"
-        assert result.settings["team_id"] == "team1"
-        assert result.settings["list_id"] == "list1"
-        assert "space_id" not in result.settings
-
-    @patch("wade.services.init_service.prompts_setup._validate_clickup_token", return_value=True)
-    @patch("wade.ui.prompts.confirm")
-    @patch("wade.ui.prompts.input_prompt")
-    @patch("wade.ui.prompts.select", return_value=1)
-    def test_clickup_with_space_id(
-        self,
-        _mock_select: MagicMock,
-        mock_input: MagicMock,
-        mock_confirm: MagicMock,
-        _mock_validate: MagicMock,
-        tmp_path: Path,
-    ) -> None:
-        mock_input.side_effect = ["pk_123", "CLICKUP_API_TOKEN", "team1", "list1", "space1"]
-        mock_confirm.side_effect = [False, False]
-
-        result = _prompt_provider_setup(tmp_path, non_interactive=False)
-        assert result.settings["space_id"] == "space1"
-
-    @patch("wade.services.init_service.prompts_setup._validate_clickup_token", return_value=True)
-    @patch("wade.services.init_service.prompts_setup._save_token_to_env", return_value=True)
-    @patch("wade.ui.prompts.confirm")
-    @patch("wade.ui.prompts.input_prompt")
-    @patch("wade.ui.prompts.select", return_value=1)
-    def test_clickup_save_to_env(
-        self,
-        _mock_select: MagicMock,
-        mock_input: MagicMock,
-        mock_confirm: MagicMock,
-        mock_save: MagicMock,
-        _mock_validate: MagicMock,
-        tmp_path: Path,
-    ) -> None:
-        mock_input.side_effect = ["pk_123", "MY_TOKEN", "team1", "list1", ""]
-        mock_confirm.side_effect = [False, True]  # no browser, yes save to .env
-
-        result = _prompt_provider_setup(tmp_path, non_interactive=False)
-
-        assert result.add_env_to_copy is True
-        mock_save.assert_called_once_with(tmp_path, "MY_TOKEN", "pk_123")
-
-    def test_current_provider_preselects(self, tmp_path: Path) -> None:
-        """When current_provider='clickup', default index should be 1."""
-        with (
-            patch("wade.ui.prompts.select", return_value=1) as mock_select,
-            patch(
-                "wade.services.init_service.prompts_setup._validate_clickup_token",
-                return_value=True,
-            ),
-            patch("wade.ui.prompts.input_prompt", side_effect=["pk_1", "TOK", "t", "l", ""]),
-            patch("wade.ui.prompts.confirm", side_effect=[False, False]),
-        ):
-            _prompt_provider_setup(
-                tmp_path, non_interactive=False, current_provider=ProviderID.CLICKUP
-            )
-            # Verify default=1 was passed (ClickUp pre-selected)
-            mock_select.assert_called_once()
-            _, kwargs = mock_select.call_args
-            assert kwargs.get("default") == 1
-
-    @patch("wade.services.init_service.prompts_setup._validate_clickup_token")
-    @patch("wade.ui.prompts.confirm")
-    @patch("wade.ui.prompts.input_prompt")
-    @patch("wade.ui.prompts.select", return_value=1)
-    def test_clickup_token_retry_then_success(
-        self,
-        _mock_select: MagicMock,
-        mock_input: MagicMock,
-        mock_confirm: MagicMock,
-        mock_validate: MagicMock,
-        tmp_path: Path,
-    ) -> None:
-        """First two validation attempts fail, third succeeds."""
-        mock_validate.side_effect = [False, False, True]
-        # token (attempt 1), token (attempt 2), token (attempt 3), env_var, team, list, space
-        mock_input.side_effect = ["bad1", "bad2", "pk_good", "TOK", "t", "l", ""]
-        mock_confirm.side_effect = [False, False]
-
-        result = _prompt_provider_setup(tmp_path, non_interactive=False)
-        assert result.name == "clickup"
-        assert mock_validate.call_count == 3
-
-    @patch("wade.services.init_service.prompts_setup._validate_clickup_token", return_value=False)
-    @patch("wade.ui.prompts.confirm")
-    @patch("wade.ui.prompts.input_prompt")
-    @patch("wade.ui.prompts.select", return_value=1)
-    def test_clickup_token_all_attempts_fail(
-        self,
-        _mock_select: MagicMock,
-        mock_input: MagicMock,
-        mock_confirm: MagicMock,
-        _mock_validate: MagicMock,
-        tmp_path: Path,
-    ) -> None:
-        """All 3 token validation attempts fail — continues anyway."""
-        mock_input.side_effect = ["bad1", "bad2", "bad3", "TOK", "t", "l", ""]
-        mock_confirm.side_effect = [False, False]
-
-        result = _prompt_provider_setup(tmp_path, non_interactive=False)
-        # Should still return clickup config despite failures
-        assert result.name == "clickup"
 
     @patch("wade.services.init_service.prompts_setup._check_gh_auth", return_value=False)
     @patch("wade.ui.prompts.confirm", return_value=True)  # yes, try auth
@@ -2293,39 +2108,11 @@ class TestPromptProviderSetup:
         _mock_select: MagicMock,
         _mock_confirm: MagicMock,
         _mock_auth: MagicMock,
-        tmp_path: Path,
     ) -> None:
         """When gh CLI is not installed, gh auth login should not crash."""
         with patch("subprocess.run", side_effect=FileNotFoundError):
-            result = _prompt_provider_setup(tmp_path, non_interactive=False)
+            result = _prompt_provider_setup(non_interactive=False)
         assert result.name == "github"
-
-    @patch("wade.services.init_service.prompts_setup._validate_clickup_token", return_value=True)
-    @patch("wade.ui.prompts.confirm")
-    @patch("wade.ui.prompts.input_prompt")
-    @patch("wade.ui.prompts.select", return_value=1)
-    def test_clickup_invalid_env_var_reprompts(
-        self,
-        _mock_select: MagicMock,
-        mock_input: MagicMock,
-        mock_confirm: MagicMock,
-        _mock_validate: MagicMock,
-        tmp_path: Path,
-    ) -> None:
-        """Invalid env var names should be rejected until a valid one is given."""
-        # token, bad env var, good env var, team_id, list_id, space_id
-        mock_input.side_effect = [
-            "pk_123",
-            "has spaces!",
-            "CLICKUP_TOKEN",
-            "team1",
-            "list1",
-            "",
-        ]
-        mock_confirm.side_effect = [False, False]
-
-        result = _prompt_provider_setup(tmp_path, non_interactive=False)
-        assert result.api_token_env == "CLICKUP_TOKEN"
 
     @patch("wade.services.init_service.prompts_setup._check_gh_auth")
     @patch("subprocess.run")
@@ -2337,51 +2124,72 @@ class TestPromptProviderSetup:
         _mock_confirm: MagicMock,
         _mock_subprocess: MagicMock,
         mock_auth: MagicMock,
-        tmp_path: Path,
     ) -> None:
         """User runs gh auth login but re-check still fails (e.g. user cancelled login)."""
         mock_auth.side_effect = [False, False]
 
-        result = _prompt_provider_setup(tmp_path, non_interactive=False)
+        result = _prompt_provider_setup(non_interactive=False)
         assert result.name == "github"
         assert mock_auth.call_count == 2
 
-    @patch("wade.services.init_service.prompts_setup._validate_clickup_token", return_value=True)
-    @patch("wade.services.init_service.prompts_setup._save_token_to_env", return_value=False)
-    @patch("wade.ui.prompts.confirm")
-    @patch("wade.ui.prompts.input_prompt")
-    @patch("wade.ui.prompts.select", return_value=1)
-    def test_clickup_save_to_env_failure_no_copy(
-        self,
-        _mock_select: MagicMock,
-        mock_input: MagicMock,
-        mock_confirm: MagicMock,
-        _mock_save: MagicMock,
-        _mock_validate: MagicMock,
-        tmp_path: Path,
+    @pytest.mark.parametrize("configured", [False, True])
+    def test_clickup_keeps_the_token_in_the_environment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured: bool
     ) -> None:
-        """When _save_token_to_env returns False, add_env_to_copy should be False."""
-        mock_input.side_effect = ["pk_123", "CLICKUP_API_TOKEN", "team1", "list1", ""]
-        mock_confirm.side_effect = [False, True]  # no browser, yes save
+        monkeypatch.chdir(tmp_path)
+        token_name = "WADE_FIXTURE_CLICKUP_TOKEN"
+        if configured:
+            monkeypatch.setenv(token_name, "fixture-token")
+        else:
+            monkeypatch.delenv(token_name, raising=False)
+        with (
+            patch("wade.ui.prompts.select", return_value=1) as select,
+            patch("wade.ui.prompts.confirm", return_value=False) as confirm,
+            patch(
+                "wade.ui.prompts.input_prompt",
+                side_effect=["invalid name", token_name, "team1", "list1", ""],
+            ) as prompt,
+            patch(
+                "wade.services.init_service.prompts_setup._validate_clickup_token",
+                return_value=True,
+            ) as validate,
+        ):
+            result = _prompt_provider_setup(
+                non_interactive=False, current_provider=ProviderID.CLICKUP
+            )
+        assert select.call_args.kwargs["default"] == 1
+        assert prompt.call_args_list[0].args[0] == "Environment variable name for the token"
+        if configured:
+            validate.assert_called_once_with("fixture-token")
+            confirm.assert_not_called()
+        else:
+            validate.assert_not_called()
+            confirm.assert_called_once_with("Open ClickUp settings in browser?", default=False)
+        assert result == ProviderSetup(
+            name=ProviderID.CLICKUP,
+            api_token_env=token_name,
+            settings={"team_id": "team1", "list_id": "list1"},
+        )
+        assert list(tmp_path.iterdir()) == []
 
-        result = _prompt_provider_setup(tmp_path, non_interactive=False)
-        assert result.add_env_to_copy is False
-
-    @patch("wade.services.init_service.prompts_setup._validate_clickup_token", return_value=False)
-    @patch("wade.ui.prompts.input_prompt")
-    @patch("wade.ui.prompts.select", return_value=1)
-    def test_clickup_empty_token_falls_back_to_github(
-        self,
-        _mock_select: MagicMock,
-        mock_input: MagicMock,
-        _mock_validate: MagicMock,
-        tmp_path: Path,
+    def test_invalid_clickup_token_keeps_the_selected_provider(
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Three empty tokens should fall back to GitHub."""
-        mock_input.side_effect = ["", "", ""]
-
-        result = _prompt_provider_setup(tmp_path, non_interactive=False)
-        assert result.name == "github"
+        monkeypatch.setenv("WADE_FIXTURE_CLICKUP_TOKEN", "fixture-token")
+        with (
+            patch("wade.ui.prompts.select", return_value=1),
+            patch(
+                "wade.ui.prompts.input_prompt",
+                side_effect=["WADE_FIXTURE_CLICKUP_TOKEN", "team1", "list1", "space1"],
+            ),
+            patch(
+                "wade.services.init_service.prompts_setup._validate_clickup_token",
+                return_value=False,
+            ),
+        ):
+            result = _prompt_provider_setup(non_interactive=False)
+        assert result.name is ProviderID.CLICKUP
+        assert result.settings["space_id"] == "space1"
 
 
 # ---------------------------------------------------------------------------
@@ -3008,7 +2816,7 @@ class TestTypedInitSetup:
         self, tmp_path: Path, patch_existing: bool, provider: ProviderID
     ) -> None:
         config_path = tmp_path / ".wade.yml"
-        setup = ProviderSetup(name=provider, add_env_to_copy=True)
+        setup = ProviderSetup(name=provider)
         if patch_existing:
             config_path.write_text("version: 2\nprovider:\n  name: github\n")
             _patch_config(
@@ -3153,13 +2961,11 @@ class TestTypedInitSetup:
             KnowledgeConfig(enabled=True, path="KNOWLEDGE.md")
         )
 
-    def test_modify_retains_all_typed_answers_and_injects_env_once(
+    def test_modify_retains_all_typed_answers_and_explicit_hook_files(
         self, tmp_git_repo: Path
     ) -> None:
-        provider = ProviderSetup(
-            name=ProviderID.MARKDOWN, settings={"path": "ISSUES.md"}, add_env_to_copy=True
-        )
-        hooks = HooksSetup(post_worktree_create="scripts/setup.sh", copy_to_worktree=[])
+        provider = ProviderSetup(name=ProviderID.MARKDOWN, settings={"path": "ISSUES.md"})
+        hooks = HooksSetup(post_worktree_create="scripts/setup.sh", copy_to_worktree=[".env"])
         knowledge = KnowledgeConfig(enabled=True, path="docs/KNOWLEDGE.md")
         bots = BotReviewConfig(auto_trigger=False, offer_on_done=False)
         implementation = ImplementationSetup(tool="claude")

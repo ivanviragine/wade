@@ -6,12 +6,11 @@ from wade.models.config import ComplexityModelMapping, ProviderID
 
 
 class ProviderSetup(BaseModel):
-    """Provider answers, including the wizard-only token-copy request."""
+    """Provider answers collected by the initialization wizard."""
 
     name: ProviderID = ProviderID.GITHUB
     api_token_env: str | None = None
     settings: dict[str, str] = {}
-    add_env_to_copy: bool = False
 
 
 class HooksSetup(BaseModel):
