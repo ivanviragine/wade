@@ -488,6 +488,12 @@ Native terminal output is retained for recovery; usage is reported only when
 the adapter can extract it from that output. WADE's handoff ID is not a native
 CLI session ID.
 
+Managed collection also records Crossby's optional usage in the planning
+provenance and issue token summary. Antigravity CLI reports counts for the final
+native planning response, labeled accordingly. Missing counts stay unavailable,
+and reported zeros are displayed as zero. Recovery retains this usage with the
+saved plan result.
+
 If the OS denies the parent access after the terminal exits, WADE reports the
 permission failure instead of calling the handoff absent, leaves the detached
 planning worktree intact, and prints a recovery command. Restore filesystem

@@ -30,7 +30,7 @@ def _skill(root: Path, relative: str, name: str) -> Path:
 
 
 def test_crossby_version_and_skill_root_mapping_contract() -> None:
-    assert version("crossby") == "0.63.0"
+    assert version("crossby") == "0.77.0"
     assert SKILLS_DIR == {
         AIToolID.CLAUDE: ".claude/skills",
         AIToolID.CURSOR: ".cursor/skills",
@@ -74,6 +74,7 @@ def test_complete_session_contract_is_distinct_from_legacy_launch(tmp_path: Path
         "turn_id",
         "artifact_id",
         "artifact_path",
+        "usage",
     }
     with pytest.raises(ValidationError):
         PlanSessionRequest.model_validate({"prompt": "plan", "working_dir": tmp_path, "yolo": True})

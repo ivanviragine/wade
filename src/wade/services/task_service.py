@@ -270,6 +270,7 @@ def build_plan_summary_block(
     premium_requests: int | None = None,
     per_issue_estimate: int | None = None,
     model_breakdown: list[dict[str, Any]] | None = None,
+    final_response: bool = False,
 ) -> str:
     """Build the plan summary markdown block."""
     extra_rows: list[str] | None = None
@@ -293,7 +294,11 @@ def build_plan_summary_block(
     block = build_token_usage_block(
         marker_start=PLAN_SUMMARY_MARKER_START,
         marker_end=PLAN_SUMMARY_MARKER_END,
-        heading="## Token Usage (Planning)",
+        heading=(
+            "## Token Usage (Planning, final response)"
+            if final_response
+            else "## Token Usage (Planning)"
+        ),
         ai_tool=ai_tool,
         model=model,
         total_tokens=total_tokens,
@@ -303,6 +308,7 @@ def build_plan_summary_block(
         extra_metric_rows=extra_rows,
         premium_requests=premium_requests,
         model_breakdown=breakdown_rows,
+        derive_totals=not final_response,
     )
     return block
 
@@ -318,6 +324,7 @@ def apply_plan_token_usage(
     cached_tokens: int | None = None,
     premium_requests: int | None = None,
     model_breakdown: list[dict[str, Any]] | None = None,
+    final_response: bool = False,
 ) -> None:
     """Annotate issues with token usage summaries.
 
@@ -360,6 +367,7 @@ def apply_plan_token_usage(
             premium_requests=premium_requests,
             per_issue_estimate=per_issue_tokens[i],
             model_breakdown=model_breakdown,
+            final_response=final_response,
         )
 
         new_body = body.rstrip("\n") + "\n\n" + summary + "\n"
