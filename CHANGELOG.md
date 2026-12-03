@@ -4,11 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [v1.5.0] — 2026-12-03
+
+### Features
+
+- report managed planning usage (#563) (4d8ed76)
+
 ## [v1.4.16] — 2026-12-01
 
 ### Bug Fixes
 
-- keep ClickUp tokens out of the setup wizard (318a4fe)
+- keep ClickUp tokens out of the setup wizard (#561) (d5b64da)
 
 ### Chores
 
