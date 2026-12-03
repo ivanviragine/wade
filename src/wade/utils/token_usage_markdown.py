@@ -50,15 +50,17 @@ def build_token_usage_block(
     extra_metric_rows: list[str] | None = None,
     premium_requests: int | None = None,
     model_breakdown: list[ModelBreakdown] | None = None,
+    derive_totals: bool = True,
 ) -> str:
     """Render a token-usage markdown block with optional per-model rows."""
-    total_tokens, input_tokens, output_tokens, cached_tokens = resolve_token_usage_totals(
-        total_tokens=total_tokens,
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        cached_tokens=cached_tokens,
-        model_breakdown=model_breakdown,
-    )
+    if derive_totals:
+        total_tokens, input_tokens, output_tokens, cached_tokens = resolve_token_usage_totals(
+            total_tokens=total_tokens,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cached_tokens=cached_tokens,
+            model_breakdown=model_breakdown,
+        )
 
     lines = [
         marker_start,
@@ -76,14 +78,14 @@ def build_token_usage_block(
 
     if total_tokens is not None:
         lines.append(f"| Total tokens | **{_format_count(total_tokens)}** |")
-        if input_tokens is not None:
-            lines.append(f"| Input tokens | **{_format_count(input_tokens)}** |")
-        if output_tokens is not None:
-            lines.append(f"| Output tokens | **{_format_count(output_tokens)}** |")
-        if cached_tokens is not None:
-            lines.append(f"| Cached tokens | **{_format_count(cached_tokens)}** |")
     else:
         lines.append("| Total tokens | *unavailable* |")
+    if input_tokens is not None:
+        lines.append(f"| Input tokens | **{_format_count(input_tokens)}** |")
+    if output_tokens is not None:
+        lines.append(f"| Output tokens | **{_format_count(output_tokens)}** |")
+    if cached_tokens is not None:
+        lines.append(f"| Cached tokens | **{_format_count(cached_tokens)}** |")
 
     if extra_metric_rows:
         lines.extend(extra_metric_rows)

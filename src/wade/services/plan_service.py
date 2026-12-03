@@ -932,7 +932,7 @@ def _prepare_plan_handoff(
             )
     if not interactive:
         console.info(
-            "Native session collected; transcript and token usage are unavailable from Crossby."
+            "Native session collected. Provider-reported usage is in its planning provenance."
         )
     # No provider mutation occurs until collection, validation, and required review succeed.
     ensure_task_label(provider, config.project.issue_label)
@@ -1243,7 +1243,7 @@ def _recover_completed_handoff(
             frozen_knowledge_required = state.knowledge_required
         else:
             collected, bundle = native_plan.load_artifact(root)
-            usage = None
+            usage = collected.usage
             resolved_tool = str(collected.tool)
             raw_effort = config.ai.plan.effort or config.ai.effort
             resolved_sandbox = next(
@@ -1772,6 +1772,7 @@ def plan(
                     session_bundle=session_bundle,
                     source_root=str(planning_worktree or repo_root or cwd),
                 )
+                usage = collected.usage
                 native_plan.save_artifact(session_cwd, collected)
                 bundle = native_plan.parse_artifact(collected.plan)
                 native_plan.materialize(session_cwd, bundle)
@@ -2623,12 +2624,13 @@ def _finalize_issues(
             return PLAN_FINALIZATION_FAILED
 
     # Apply token usage to issue bodies
-    if usage is not None and usage.total_tokens:
+    if usage is not None:
         apply_plan_token_usage(
             provider=provider,
             issue_numbers=issue_numbers,
             ai_tool=ai_tool,
             model=model,
+            final_response=native_result is not None,
             total_tokens=usage.total_tokens,
             input_tokens=usage.input_tokens,
             output_tokens=usage.output_tokens,
@@ -2670,9 +2672,15 @@ def _finalize_issues(
                         new_body,
                         "<!-- wade:plan-provenance:start -->",
                         "<!-- wade:plan-provenance:end -->",
-                        "## Native Planning Provenance\n\n```json\n" + provenance + "\n```\n\n"
-                        "Transcript and token usage are unavailable "
-                        "from the collected-session API.",
+                        "## Native Planning Provenance\n\n```json\n"
+                        + provenance
+                        + "\n```\n\n"
+                        + (
+                            "Usage describes the final native planning response."
+                            if native_result.usage is not None
+                            else "Transcript and token usage are unavailable "
+                            "from the collected-session API."
+                        ),
                     )
                 provider.update_task(issue_id, body=new_body)
                 logger.info("plan.session_id_recorded", issue=issue_id)

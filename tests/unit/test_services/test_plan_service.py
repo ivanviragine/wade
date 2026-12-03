@@ -699,6 +699,27 @@ class TestCollectedSession:
 
 
 class TestFinalizeIssues:
+    @pytest.mark.parametrize("counts", [None, TokenUsage(input_tokens=0, output_tokens=12)])
+    def test_managed_plan_usage_reaches_issue_summary(
+        self,
+        collected_harness: tuple[ProjectConfig, MagicMock, MagicMock, Path],
+        tmp_path: Path,
+        counts: TokenUsage | None,
+    ) -> None:
+        _, provider, collect, _ = collected_harness
+        collect.return_value = native_result().model_copy(update={"usage": counts})
+        assert plan(project_root=tmp_path)
+        bodies = [call.kwargs.get("body", "") for call in provider.update_task.call_args_list]
+        if counts is None:
+            assert not any("Token Usage (Planning" in body for body in bodies)
+        else:
+            summary = next(
+                body for body in bodies if "Token Usage (Planning, final response)" in body
+            )
+            assert "| Input tokens | **0** |" in summary
+            assert "| Output tokens | **12** |" in summary
+            assert "| Total tokens | *unavailable* |" in summary
+
     def test_native_provenance_failure_requires_plan_preservation(self) -> None:
         provider = MagicMock()
         provider.read_task.side_effect = RuntimeError("API error")
@@ -1534,7 +1555,7 @@ class TestPlanOrchestrator:
                 }
             )
             + "\n```"
-        )
+        ).model_copy(update={"usage": TokenUsage(total_tokens=0, input_tokens=0, output_tokens=0)})
 
         with patch(
             "wade.services.knowledge_service.record_handoff_rating_for_session",
@@ -1553,6 +1574,8 @@ class TestPlanOrchestrator:
 
         assert collect.call_count == 1
         provider.create_task.assert_called_once()
+        bodies = [call.kwargs.get("body", "") for call in provider.update_task.call_args_list]
+        assert any("| Total tokens | **0** |" in body for body in bodies)
 
     def test_recovery_reuses_tasks_persisted_before_cleanup_failure(
         self,
