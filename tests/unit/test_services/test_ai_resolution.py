@@ -1158,3 +1158,34 @@ def test_grok_effort_requires_a_concrete_model(capsys: pytest.CaptureFixture[str
         )
     assert effort is None
     assert "Choose a Grok Build model" in capsys.readouterr().out
+
+
+def test_native_plan_switches_backend_model_and_restores_cursor_approval() -> None:
+    from crossby.models.ai import AIToolID
+
+    with (
+        patch("wade.ui.prompts.is_tty", return_value=True),
+        patch("wade.ui.prompts.select", side_effect=[1, 1, 1, 0, 0]),
+        patch(
+            "crossby.ai_tools.AbstractAITool.detect_installed",
+            return_value=[AIToolID.CURSOR, AIToolID.GROK],
+        ),
+        patch(
+            "wade.services.ai_resolution._prompt_model_selection",
+            side_effect=[
+                "grok-4.7",
+                "composer-2.5",
+            ],
+        ) as pick_model,
+    ):
+        tool, model, _, permission = confirm_ai_selection(
+            "cursor",
+            "explicit-cursor-model",
+            tool_explicit=False,
+            model_explicit=True,
+            resolved_permission_mode=PermissionMode.YOLO,
+            permission_mode_explicit=False,
+            native_plan=True,
+        )
+    assert [call.args for call in pick_model.call_args_list] == [("grok",), ("cursor",)]
+    assert (tool, model, permission) == ("cursor", "composer-2.5", PermissionMode.YOLO)

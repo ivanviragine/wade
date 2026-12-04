@@ -639,6 +639,7 @@ def confirm_ai_selection(
     from wade.ui import prompts
 
     inherit_plan_permission = native_plan and not permission_mode_explicit
+    non_grok_plan_permission = resolved_permission_mode
     if inherit_plan_permission and resolved_tool == AIToolID.GROK:
         resolved_permission_mode = _grok_plan_permission(resolved_permission_mode)
 
@@ -739,13 +740,20 @@ def confirm_ai_selection(
             new_idx = prompts.select("Select AI tool", tool_names, default=current_idx)
             new_tool = tool_names[new_idx]
             if new_tool != tool:
-                if not effort_explicit and not _inherits_model_settings(new_tool, tool):
+                separate_settings = not _inherits_model_settings(new_tool, tool)
+                if separate_settings and not effort_explicit:
                     effort = None
+                if inherit_plan_permission:
+                    if new_tool == AIToolID.GROK:
+                        non_grok_plan_permission = permission_mode
+                        permission_mode = _grok_plan_permission(permission_mode)
+                    elif tool == AIToolID.GROK:
+                        permission_mode = non_grok_plan_permission
                 tool = new_tool
-                if inherit_plan_permission and tool == AIToolID.GROK:
-                    permission_mode = _grok_plan_permission(permission_mode)
-                if not native_plan or not model_explicit:
+                if separate_settings or not native_plan or not model_explicit:
                     model = _prompt_model_selection(tool)
+                if separate_settings:
+                    model_explicit = False
                 # Clear stale effort when the new tool can't honor it — either it
                 # has no effort concept, or it restricts efforts to a subset that
                 # excludes the retained level (e.g. antigravity-cli rejects
