@@ -1102,6 +1102,14 @@ def bootstrap_worktree(
                     msg=f"Hook script failed: {hook_path_str}. Check logs for details.",
                 )
 
+    if selected_ai_tool == "grok":
+        from wade.ui.console import console
+
+        console.hint(
+            "Grok Build uses WADE's launch instructions for completion and context. "
+            "Session-start, prompt-submit, and stop hooks are unavailable."
+        )
+
     # Install file-write guard hooks last so post-create scripts cannot
     # overwrite the guarded config files.
     _install_guard_hooks(

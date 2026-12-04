@@ -54,6 +54,7 @@ from wade.services.ai_resolution import (
     build_relaunch_command,
     confirm_ai_selection,
     display_ai_selection,
+    effective_effort,
     enforce_sandbox_capability,
     resolve_ai_tool,
     resolve_effort,
@@ -1270,6 +1271,7 @@ def start(
         return False
 
     if detach:
+        resolved_effort = effective_effort(resolved_tool, resolved_model, resolved_effort)
         # Detach skips the confirmation loop — there is no attached session to
         # renegotiate the selection for — but not the *display*. A detached
         # launch still starts a runtime under the resolved profile, and the user

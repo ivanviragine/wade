@@ -135,7 +135,7 @@ def _prompt_ai_section(
         caps = adapter.capabilities()
 
         # Prompt for default effort level (only when tool supports it)
-        if caps.supports_effort:
+        if caps.supports_effort and (selected_tool != AIToolID.GROK or default_model):
             from wade.ui import prompts as ui_prompts
 
             effort_choices = [
@@ -246,7 +246,9 @@ def _prompt_model_mapping(
 
         # Per-tier effort (capability-gated, skippable)
         tier_effort: str | None = current_tier_effort
-        if tool_supports_effort:
+        if tool == AIToolID.GROK and result_models[-1] is None:
+            tier_effort = None
+        elif tool_supports_effort:
             effort_choices = [
                 "Skip (inherit defaults)",
                 *[e.value for e in valid_effort_levels(tool)],

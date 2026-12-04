@@ -620,24 +620,21 @@ def start(
         if task.complexity:
             console.kv("Complexity", task.complexity.value)
 
-        # Resolve AI tool and model
-        resolved_tool = resolve_ai_tool(ai_tool, config, "implement")
-        resolved_model = resolve_model(
-            model,
-            config,
-            "implement",
-            tool=resolved_tool,
-            complexity=task.complexity.value if task.complexity else None,
-        )
-
-        # Resolve effort level (per-tier when complexity is known)
-        resolved_effort = resolve_effort(
-            effort,
-            config,
-            "implement",
-            tool=resolved_tool,
-            complexity=task.complexity.value if task.complexity else None,
-        )
+        resolved_tool = resolve_ai_tool(resume_ai_tool or ai_tool, config, "implement")
+        if resume_session_id:
+            # A native resume keeps its own model and effort. Leave attribution to
+            # the transcript and keep the stored backend locked during confirmation.
+            resolved_model = None
+            resolved_effort = None
+            ai_explicit = model_explicit = effort_explicit = True
+        else:
+            complexity = task.complexity.value if task.complexity else None
+            resolved_model = resolve_model(
+                model, config, "implement", tool=resolved_tool, complexity=complexity
+            )
+            resolved_effort = resolve_effort(
+                effort, config, "implement", tool=resolved_tool, complexity=complexity
+            )
 
         # Resolve autonomy / permission mode (yolo is a back-compat alias)
         resolved_permission_mode = resolve_permission_mode(
@@ -652,11 +649,6 @@ def start(
         # both exit before launching, and must not fail on a runtime they were
         # never going to start.
         resolved_sandbox = resolve_sandbox(sandbox, config, "implement")
-
-        # When resuming, override the resolved tool and skip interactive confirmation
-        if resume_ai_tool:
-            resolved_tool = resume_ai_tool
-            ai_explicit = True
 
         # Offer interactive confirmation (skipped when cd_only or both flags explicit).
         if not cd_only:

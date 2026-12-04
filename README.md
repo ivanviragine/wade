@@ -1493,6 +1493,8 @@ each workflow command or add complexity-based defaults under `models.grok`.
 Choose an explicit model for Grok reasoning effort overrides. For native Plan,
 use default prompting. WADE switches inherited approval settings to default for Grok Plan. Grant project hook trust when Grok prompts
 so WADE's worktree guard can run. Grok uses its own native session IDs for resume.
+Use WADE's session commands to complete the work. This adapter lacks automatic
+Stop reminders and SessionStart or prompt-submit context hooks.
 
 Use `cursor` for an installed legacy Cursor CLI. If a configuration used the
 unified CLI through the older Crossby `cursor` selection, change its tool to

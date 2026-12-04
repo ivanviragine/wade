@@ -1144,3 +1144,17 @@ def test_grok_and_cursor_keep_separate_model_and_effort_defaults(
     assert resolve_model(None, config, "implement", tool="grok") is None
     assert resolve_effort(None, config, "implement", tool="grok") is None
     assert resolve_model("explicit-model", config, "implement", tool="grok") == "explicit-model"
+
+
+def test_grok_effort_requires_a_concrete_model(capsys: pytest.CaptureFixture[str]) -> None:
+    with patch("wade.ui.prompts.is_tty", return_value=False):
+        _, _, effort, _ = confirm_ai_selection(
+            "grok",
+            None,
+            tool_explicit=True,
+            model_explicit=False,
+            resolved_effort=EffortLevel.HIGH,
+            effort_explicit=True,
+        )
+    assert effort is None
+    assert "Choose a Grok Build model" in capsys.readouterr().out

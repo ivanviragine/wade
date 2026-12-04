@@ -986,7 +986,10 @@ class TestPlanOrchestrator:
         from wade.services.session_composition_service import compose_session
 
         config, provider, collect, root = collected_harness
-        config.ai.default_tool = tool
+        config.ai.default_tool = "cursor" if tool == "grok" else tool
+        if tool == "grok":
+            config.ai.default_model = "composer-2.5"
+            config.ai.effort = "high"
         compose_session(root, tmp_path, config, kind=SessionKind.PLAN, task_id=None)
 
         def run(argv: list[str], *_args: object, **kwargs: object) -> int:
@@ -996,6 +999,7 @@ class TestPlanOrchestrator:
             if tool == "grok":
                 assert argv[argv.index("--permission-mode") + 1] == "plan"
                 assert "--always-approve" not in argv
+                assert "--model" not in argv
             if tool == "claude":
                 import json
 
@@ -1010,7 +1014,7 @@ class TestPlanOrchestrator:
             patch("crossby.utils.process.run_with_transcript", side_effect=run) as launch,
         ):
             mode = "default" if tool == "grok" else "yolo"
-            assert plan(project_root=tmp_path, permission_mode=mode)
+            assert plan(ai_tool=tool, ai_explicit=True, project_root=tmp_path, permission_mode=mode)
         launch.assert_called_once()
         collect.assert_not_called()
         provider.create_task.assert_called_once()

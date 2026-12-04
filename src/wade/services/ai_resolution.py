@@ -90,6 +90,7 @@ def resolve_model(
     *,
     tool: str | None = None,
     complexity: str | None = None,
+    validate_compatibility: bool = True,
 ) -> str | None:
     """Resolve model from args -> config -> complexity -> default.
 
@@ -119,7 +120,7 @@ def resolve_model(
         resolved = config.ai.default_model
 
     # Compatibility gate
-    if resolved and tool:
+    if resolved and tool and validate_compatibility:
         try:
             adapter = AbstractAITool.get(AIToolID(tool))
             if not adapter.is_model_compatible(resolved):
@@ -154,6 +155,37 @@ def _tool_honors_effort(tool: str | None, level: EffortLevel) -> bool:
     return not caps.supported_efforts or level in caps.supported_efforts
 
 
+def requested_effort(
+    effort: str | None,
+    config: ProjectConfig,
+    command: str = "plan",
+    *,
+    tool: str | None = None,
+    complexity: str | None = None,
+) -> str | None:
+    """Resolve the supplied or configured effort before applying adapter checks."""
+    resolved: str | None = effort
+
+    if not resolved:
+        resolved = os.environ.get("WADE_EFFORT")
+
+    # Command-specific config (ai.<command>.effort)
+    if not resolved and _inherits_model_settings(tool, config.get_ai_tool(command)):
+        cmd_config = getattr(config.ai, command, None)
+        if isinstance(cmd_config, AICommandConfig) and cmd_config.effort:
+            resolved = cmd_config.effort
+
+    # Per-complexity-tier config (models.<tool>.<tier>.effort)
+    if not resolved and tool and complexity:
+        resolved = config.get_complexity_effort(tool, complexity)
+
+    # Global config (ai.effort)
+    if not resolved and _inherits_model_settings(tool, config.ai.default_tool):
+        resolved = config.ai.effort
+
+    return resolved
+
+
 def resolve_effort(
     effort: str | None,
     config: ProjectConfig,
@@ -177,25 +209,7 @@ def resolve_effort(
     dropped and ``None`` is returned, so config/CLI input can never forward an
     unsupported level.
     """
-    resolved: str | None = effort
-
-    if not resolved:
-        resolved = os.environ.get("WADE_EFFORT")
-
-    # Command-specific config (ai.<command>.effort)
-    if not resolved and _inherits_model_settings(tool, config.get_ai_tool(command)):
-        cmd_config = getattr(config.ai, command, None)
-        if isinstance(cmd_config, AICommandConfig) and cmd_config.effort:
-            resolved = cmd_config.effort
-
-    # Per-complexity-tier config (models.<tool>.<tier>.effort)
-    if not resolved and tool and complexity:
-        resolved = config.get_complexity_effort(tool, complexity)
-
-    # Global config (ai.effort)
-    if not resolved and _inherits_model_settings(tool, config.ai.default_tool):
-        resolved = config.ai.effort
-
+    resolved = requested_effort(effort, config, command, tool=tool, complexity=complexity)
     if not resolved:
         return None
 
@@ -563,6 +577,20 @@ def display_ai_selection(
         )
 
 
+def effective_effort(
+    tool: str | None, model: str | None, effort: EffortLevel | None
+) -> EffortLevel | None:
+    """Surface an explicit Grok Build model requirement before effort goes to launch."""
+    if tool == AIToolID.GROK and model is None and effort is not None:
+        from wade.ui.console import console
+
+        console.hint(
+            "Choose a Grok Build model to set reasoning effort. This launch uses native effort."
+        )
+        return None
+    return effort
+
+
 def _grok_plan_permission(mode: PermissionMode) -> PermissionMode:
     if mode is not PermissionMode.DEFAULT:
         from wade.ui.console import console
@@ -613,6 +641,8 @@ def confirm_ai_selection(
     inherit_plan_permission = native_plan and not permission_mode_explicit
     if inherit_plan_permission and resolved_tool == AIToolID.GROK:
         resolved_permission_mode = _grok_plan_permission(resolved_permission_mode)
+
+    resolved_effort = effective_effort(resolved_tool, resolved_model, resolved_effort)
 
     # Always surface the resolved selection once, before the skip guard below.
     display_ai_selection(
@@ -682,7 +712,8 @@ def confirm_ai_selection(
             )
         except (ValueError, KeyError):
             pass
-        if not effort_explicit and tool_supports_effort:
+        can_set_effort = tool_supports_effort and (tool != AIToolID.GROK or model is not None)
+        if not effort_explicit and can_set_effort:
             menu_items.append("Change effort")
         if not permission_mode_explicit and (
             tool_supports_autonomy or (native_plan and not tool_supports_native_plan)
@@ -736,6 +767,8 @@ def confirm_ai_selection(
         elif choice == "Change parent confirmations":
             index = prompts.select("Post-plan confirmations", ["Ask", "Automatic (YOLO)"])
             permission_mode = (PermissionMode.DEFAULT, PermissionMode.YOLO)[index]
+
+        effort = effective_effort(tool, model, effort)
 
     return tool, model, effort, permission_mode
 
