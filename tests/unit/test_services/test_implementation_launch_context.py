@@ -187,6 +187,21 @@ class TestImplementationLaunchContext:
         assert kwargs["sandbox"] is True
         assert kwargs["network_access"] is True
 
+    def test_grok_resume_uses_session_model_for_usage(self, worktree: Path) -> None:
+        with _driven_start(worktree, resolved_tool="grok") as spy:
+            spy.build_resume_command.return_value = ["grok", "--resume=sess-1"]
+            with (
+                patch("wade.utils.process.run_with_transcript", return_value=0),
+                patch(f"{_CORE}.resolve_model", return_value="cursor-model") as resolve_model,
+                patch(f"{_CORE}._capture_post_session_usage", return_value="grok-4.7") as usage,
+                patch(f"{_CORE}._post_implementation_lifecycle") as lifecycle,
+            ):
+                start(target="42", resume_session_id="sess-1", resume_ai_tool="grok")
+        spy.launch.assert_not_called()
+        resolve_model.assert_not_called()
+        assert usage.call_args.kwargs["model"] is None
+        assert lifecycle.call_args.kwargs["model"] == "grok-4.7"
+
     def test_detached_initial_launch(self, worktree: Path) -> None:
         # Detached initial → build_launch_command(); launch_in_new_terminal stubbed True.
         with _driven_start(worktree, sandbox_config=True) as spy:

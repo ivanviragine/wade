@@ -1077,3 +1077,115 @@ class TestCapabilityCheckFollowsTheConfirmedTool:
             "a service with a confirmation menu must resolve the profile without "
             f"a tool and enforce it after confirmation — found: {offenders}"
         )
+
+
+def test_model_picker_and_completion_are_backend_specific() -> None:
+    from crossby.models.ai import AIModel
+
+    from wade.cli.autocomplete import complete_models
+    from wade.services.ai_resolution import model_ids
+
+    with patch(
+        "crossby.ai_tools.grok_build.GrokBuildAdapter.get_models",
+        return_value=[
+            AIModel(id="grok-account-model"),
+        ],
+    ):
+        assert model_ids("grok") == ["grok-account-model"]
+        assert "grok-account-model" not in model_ids("cursor")
+        assert complete_models(MagicMock(params={"ai": "grok"}), "grok-") == ["grok-account-model"]
+        assert complete_models(MagicMock(params={"ai": "cursor"}), "grok-account") == []
+
+
+def test_grok_setup_can_use_native_model_default_without_account_catalog() -> None:
+    from wade.services.init_service.prompts_ai import _prompt_model_mapping
+
+    with (
+        patch("crossby.ai_tools.grok_build.GrokBuildAdapter.get_models", return_value=[]),
+        patch("wade.ui.prompts.select", return_value=0),
+    ):
+        mapping = _prompt_model_mapping("grok", ComplexityModelMapping(), non_interactive=False)
+    assert mapping == ComplexityModelMapping()
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_grok_native_plan_only_defaults_inherited_permissions(explicit: bool) -> None:
+    with patch("wade.ui.prompts.is_tty", return_value=False):
+        _, _, _, mode = confirm_ai_selection(
+            "grok",
+            "grok-4.7",
+            tool_explicit=True,
+            model_explicit=True,
+            resolved_permission_mode=PermissionMode.YOLO,
+            permission_mode_explicit=explicit,
+            native_plan=True,
+        )
+    assert mode is (PermissionMode.YOLO if explicit else PermissionMode.DEFAULT)
+
+
+def test_grok_and_cursor_keep_separate_model_and_effort_defaults(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wade.services.ai_resolution import resolve_model
+
+    monkeypatch.delenv("WADE_EFFORT", raising=False)
+    config = ProjectConfig(
+        ai=AIConfig(
+            default_tool="cursor",
+            default_model="composer-2.5",
+            effort="high",
+            plan=AICommandConfig(tool="grok", model="grok-4.7", effort="medium"),
+        )
+    )
+    assert resolve_model(None, config, "plan", tool="grok") == "grok-4.7"
+    assert resolve_effort(None, config, "plan", tool="grok") is EffortLevel.MEDIUM
+    assert resolve_model(None, config, "plan", tool="cursor") == "composer-2.5"
+    assert resolve_effort(None, config, "plan", tool="cursor") is EffortLevel.HIGH
+    assert resolve_model(None, config, "implement", tool="grok") is None
+    assert resolve_effort(None, config, "implement", tool="grok") is None
+    assert resolve_model("explicit-model", config, "implement", tool="grok") == "explicit-model"
+
+
+def test_grok_effort_requires_a_concrete_model(capsys: pytest.CaptureFixture[str]) -> None:
+    with patch("wade.ui.prompts.is_tty", return_value=False):
+        _, _, effort, _ = confirm_ai_selection(
+            "grok",
+            None,
+            tool_explicit=True,
+            model_explicit=False,
+            resolved_effort=EffortLevel.HIGH,
+            effort_explicit=True,
+        )
+    assert effort is None
+    assert "Choose a Grok Build model" in capsys.readouterr().out
+
+
+def test_native_plan_switches_backend_model_and_restores_cursor_approval() -> None:
+    from crossby.models.ai import AIToolID
+
+    with (
+        patch("wade.ui.prompts.is_tty", return_value=True),
+        patch("wade.ui.prompts.select", side_effect=[1, 1, 1, 0, 0]),
+        patch(
+            "crossby.ai_tools.AbstractAITool.detect_installed",
+            return_value=[AIToolID.CURSOR, AIToolID.GROK],
+        ),
+        patch(
+            "wade.services.ai_resolution._prompt_model_selection",
+            side_effect=[
+                "grok-4.7",
+                "composer-2.5",
+            ],
+        ) as pick_model,
+    ):
+        tool, model, _, permission = confirm_ai_selection(
+            "cursor",
+            "explicit-cursor-model",
+            tool_explicit=False,
+            model_explicit=True,
+            resolved_permission_mode=PermissionMode.YOLO,
+            permission_mode_explicit=False,
+            native_plan=True,
+        )
+    assert [call.args for call in pick_model.call_args_list] == [("grok",), ("cursor",)]
+    assert (tool, model, permission) == ("cursor", "composer-2.5", PermissionMode.YOLO)

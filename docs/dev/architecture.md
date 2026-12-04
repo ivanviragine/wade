@@ -187,7 +187,7 @@ AI tool adapters, model/effort resolution primitives, the model registry, and pe
 
 | What | Lives in crossby | Used from wade via |
 |------|-------------------|---------------------|
-| `AbstractAITool` + adapters (Claude, Cursor, Copilot, Codex, OpenCode, Antigravity IDE = GUI launcher for the `antigravity` desktop app, Antigravity CLI = `agy` terminal agent, VS Code) | `crossby.ai_tools` | `services/ai_resolution.py`, `delegation_service.py`, `review_service.py`, `plan_service.py`, `prompt_delivery.py` |
+| `AbstractAITool` + adapters (Claude, Cursor, Grok Build, Copilot, Codex, OpenCode, Antigravity IDE = GUI launcher for the `antigravity` desktop app, Antigravity CLI = `agy` terminal agent, VS Code) | `crossby.ai_tools` | `services/ai_resolution.py`, `delegation_service.py`, `review_service.py`, `plan_service.py`, `prompt_delivery.py` |
 | `AIToolID`, `AIModel`, `ModelTier`, `TokenUsage`, `AIToolCapabilities`, `EffortLevel` | `crossby.models.ai` | re-exported from `wade.models` |
 | Model registry (probed from CLIs, was `data/models.json`) | `crossby.data.get_models_for_tool()` | `ai_resolution.py`, `init_service.py` |
 | Per-tool default model tiers (was `config/defaults.py`) | `crossby.config.defaults.get_defaults()` | `init_service.py` |
@@ -208,7 +208,7 @@ submits the task through `session.send_message()` exactly once and
 `MESSAGE_SUBMITTED` confirms delivery before handoff collection. Crossby owns
 Codex's `/plan` activation and PTY; WADE never reads screen text. WADE forwards the
 requested autonomy tier without downgrading unsupported Plan combinations.
-Claude, Cursor, Copilot, OpenCode, Antigravity CLI, and Codex use this path.
+Claude, Cursor, Grok Build, Copilot, OpenCode, Antigravity CLI, and Codex use this path.
 Questions and the full terminal UI remain native. Explicit unsupported sandbox,
 network, trusted-directory, timeout, or transport settings fail before launch.
 The default sandbox is off, as for ordinary interactive launches.

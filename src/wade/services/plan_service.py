@@ -63,6 +63,7 @@ from wade.services.ai_resolution import (
     announce_inherited_sandbox,
     build_relaunch_command,
     confirm_ai_selection,
+    requested_effort,
     resolve_ai_tool,
     resolve_model,
     resolve_permission_mode,
@@ -1429,10 +1430,10 @@ def plan(
         return False
 
     # Do not use the ordinary launch resolvers' compatibility downgrades.
-    resolved_model = resolve_model(model, config, "plan")
-    raw_effort = (
-        effort or os.environ.get("WADE_EFFORT") or config.ai.plan.effort or config.ai.effort
+    resolved_model = resolve_model(
+        model, config, "plan", tool=resolved_tool, validate_compatibility=False
     )
+    raw_effort = requested_effort(effort, config, "plan", tool=resolved_tool)
     try:
         resolved_effort = EffortLevel(raw_effort) if raw_effort is not None else None
         if permission_mode is not None:

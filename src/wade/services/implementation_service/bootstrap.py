@@ -265,6 +265,7 @@ def _hook_writers() -> list[tuple[AIToolID, AbstractSyncWriter]]:
         CodexHooksWriter,
         CopilotHooksWriter,
         CursorHooksWriter,
+        GrokHooksWriter,
     )
 
     # Antigravity CLI joined this list in crossby 0.13, which added agy's native
@@ -274,6 +275,7 @@ def _hook_writers() -> list[tuple[AIToolID, AbstractSyncWriter]]:
     return [
         (AIToolID.CLAUDE, ClaudeHooksWriter()),
         (AIToolID.CURSOR, CursorHooksWriter()),
+        (AIToolID.GROK, GrokHooksWriter()),
         (AIToolID.COPILOT, CopilotHooksWriter()),
         (AIToolID.CODEX, CodexHooksWriter()),
         (AIToolID.ANTIGRAVITY_CLI, AntigravityCLIHooksWriter()),
@@ -1099,6 +1101,14 @@ def bootstrap_worktree(
                     error=e.stderr.decode("utf-8", errors="replace") if e.stderr else "",
                     msg=f"Hook script failed: {hook_path_str}. Check logs for details.",
                 )
+
+    if selected_ai_tool == "grok":
+        from wade.ui.console import console
+
+        console.hint(
+            "Grok Build uses WADE's launch instructions for completion and context. "
+            "Session-start, prompt-submit, and stop hooks are unavailable."
+        )
 
     # Install file-write guard hooks last so post-create scripts cannot
     # overwrite the guarded config files.

@@ -135,7 +135,7 @@ def _prompt_ai_section(
         caps = adapter.capabilities()
 
         # Prompt for default effort level (only when tool supports it)
-        if caps.supports_effort:
+        if caps.supports_effort and (selected_tool != AIToolID.GROK or default_model):
             from wade.ui import prompts as ui_prompts
 
             effort_choices = [
@@ -173,7 +173,7 @@ def _prompt_model_mapping(
     """Let the user review/edit the complexity-to-model mapping (and per-tier effort).
 
     If non_interactive, returns the mapping unchanged.
-    Falls back to Claude defaults when the tool has no model suggestions.
+    Grok Build offers its native default when the live catalog is unavailable.
 
     Shows a select menu with available models for each tier, plus a Custom
     option for typing a model name directly.  When the tool supports effort,
@@ -184,9 +184,10 @@ def _prompt_model_mapping(
     if non_interactive:
         return mapping
 
-    # Backfill missing tiers: tool defaults first, then Claude defaults
     tool_defaults = get_defaults(tool) if tool else ComplexityModelMapping()
-    claude_defaults = get_defaults(AIToolID.CLAUDE)
+    claude_defaults = (
+        ComplexityModelMapping() if tool == AIToolID.GROK else get_defaults(AIToolID.CLAUDE)
+    )
     mapping = ComplexityModelMapping(
         easy=mapping.easy or tool_defaults.easy or claude_defaults.easy,
         medium=mapping.medium or tool_defaults.medium or claude_defaults.medium,
@@ -200,7 +201,7 @@ def _prompt_model_mapping(
         very_complex_effort=mapping.very_complex_effort,
     )
 
-    # Collect model IDs from the registry for the select menu
+    # Collect model IDs for the selected backend.
     available = _collect_model_options(tool)
 
     # Determine if tool supports effort prompts
@@ -213,6 +214,7 @@ def _prompt_model_mapping(
         pass
 
     custom_label = "Custom..."
+    native_default = "Use tool default"
     tiers = [
         ("easy", "Easy tasks", mapping.easy or "", mapping.easy_effort),
         ("medium", "Medium tasks", mapping.medium or "", mapping.medium_effort),
@@ -225,11 +227,11 @@ def _prompt_model_mapping(
         ),
     ]
 
-    result_models: list[str] = []
+    result_models: list[str | None] = []
     result_efforts: list[str | None] = []
 
     for _tier_key, tier_label, tier_default, current_tier_effort in tiers:
-        options = list(available)
+        options = [native_default, *available] if tool == AIToolID.GROK else list(available)
         if tier_default and tier_default not in options:
             options.insert(0, tier_default)
         options.append(custom_label)
@@ -237,14 +239,16 @@ def _prompt_model_mapping(
         default_idx = options.index(tier_default) if tier_default in options else 0
         chosen_idx = prompts.select(tier_label, options, default=default_idx)
 
-        if options[chosen_idx] == custom_label:
-            result_models.append(prompts.input_prompt(f"{tier_label} (model ID)", tier_default))
-        else:
-            result_models.append(options[chosen_idx])
+        chosen = options[chosen_idx]
+        if chosen == custom_label:
+            chosen = prompts.input_prompt(f"{tier_label} (model ID)", tier_default)
+        result_models.append(None if chosen == native_default else chosen or tier_default or None)
 
         # Per-tier effort (capability-gated, skippable)
         tier_effort: str | None = current_tier_effort
-        if tool_supports_effort:
+        if tool == AIToolID.GROK and result_models[-1] is None:
+            tier_effort = None
+        elif tool_supports_effort:
             effort_choices = [
                 "Skip (inherit defaults)",
                 *[e.value for e in valid_effort_levels(tool)],
@@ -259,10 +263,10 @@ def _prompt_model_mapping(
         result_efforts.append(tier_effort)
 
     return ComplexityModelMapping(
-        easy=result_models[0] or mapping.easy,
-        medium=result_models[1] or mapping.medium,
-        complex=result_models[2] or mapping.complex,
-        very_complex=result_models[3] or mapping.very_complex,
+        easy=result_models[0],
+        medium=result_models[1],
+        complex=result_models[2],
+        very_complex=result_models[3],
         easy_effort=result_efforts[0],
         medium_effort=result_efforts[1],
         complex_effort=result_efforts[2],
@@ -276,9 +280,9 @@ def _collect_model_options(
     """Return the full flat model list from the registry for the select menu."""
     if not tool:
         return []
-    from crossby.data import get_models_for_tool
+    from wade.services.ai_resolution import model_ids
 
-    return get_models_for_tool(tool)
+    return model_ids(tool)
 
 
 def _prompt_default_model(
@@ -333,6 +337,9 @@ def _suggest_model_for_tool(tool: str) -> str:
     During interactive init, probing has already happened in _resolve_models().
     Here we just need a quick suggestion, so we use cached defaults only.
     """
+    if tool == AIToolID.GROK:
+        return next(iter(_collect_model_options(tool)), "")
+
     defaults = get_defaults(tool)
     if defaults.complex:
         return defaults.complex

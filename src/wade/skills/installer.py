@@ -77,6 +77,7 @@ WORKTREE_GUARD_HOOK_FILES = [
 # Antigravity CLI's Stop-hook config (crossby's AntigravityCLIHooksWriter).
 HOOK_CONFIG_FILES = [
     ".cursor/hooks.json",
+    ".grok/hooks/crossby.json",
     ".agents/hooks.json",
     ".github/hooks/hooks.json",
     ".codex/hooks.json",

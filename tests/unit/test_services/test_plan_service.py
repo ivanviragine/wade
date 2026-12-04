@@ -972,7 +972,9 @@ class TestPlanDone:
 
 
 class TestPlanOrchestrator:
-    @pytest.mark.parametrize("tool", ["claude", "cursor", "copilot", "opencode", "antigravity-cli"])
+    @pytest.mark.parametrize(
+        "tool", ["claude", "cursor", "grok", "copilot", "opencode", "antigravity-cli"]
+    )
     def test_native_terminal_launch_hands_off_through_done(
         self,
         collected_harness: tuple[ProjectConfig, MagicMock, MagicMock, Path],
@@ -984,13 +986,20 @@ class TestPlanOrchestrator:
         from wade.services.session_composition_service import compose_session
 
         config, provider, collect, root = collected_harness
-        config.ai.default_tool = tool
+        config.ai.default_tool = "cursor" if tool == "grok" else tool
+        if tool == "grok":
+            config.ai.default_model = "composer-2.5"
+            config.ai.effort = "high"
         compose_session(root, tmp_path, config, kind=SessionKind.PLAN, task_id=None)
 
         def run(argv: list[str], *_args: object, **kwargs: object) -> int:
             assert kwargs["cwd"] == root
             assert "plan" in argv or "--plan" in argv
             assert "app-server" not in argv and "--print" not in argv
+            if tool == "grok":
+                assert argv[argv.index("--permission-mode") + 1] == "plan"
+                assert "--always-approve" not in argv
+                assert "--model" not in argv
             if tool == "claude":
                 import json
 
@@ -1004,7 +1013,8 @@ class TestPlanOrchestrator:
             patch("crossby.utils.versioning.detect_binary_version", return_value=(9999, 0, 0)),
             patch("crossby.utils.process.run_with_transcript", side_effect=run) as launch,
         ):
-            assert plan(project_root=tmp_path, permission_mode="yolo")
+            mode = "default" if tool == "grok" else "yolo"
+            assert plan(ai_tool=tool, ai_explicit=True, project_root=tmp_path, permission_mode=mode)
         launch.assert_called_once()
         collect.assert_not_called()
         provider.create_task.assert_called_once()
