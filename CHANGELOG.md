@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [v1.6.0] — 2026-12-04
+
+### Features
+
+- add Grok Build as a separate AI tool alongside Cursor (#566) (c0d8e14)
+
 ## [v1.5.0] — 2026-12-03
 
 ### Features
