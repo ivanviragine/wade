@@ -72,6 +72,7 @@ _TOOL_DIALECTS: dict[str, HookOutputDialect] = {
     "claude": HookOutputDialect.HOOK_SPECIFIC_OUTPUT,
     "codex": HookOutputDialect.HOOK_SPECIFIC_OUTPUT,
     "cursor": HookOutputDialect.PERMISSION,
+    "grok": HookOutputDialect.EXIT_CODE,
     "copilot": HookOutputDialect.PERMISSION_DECISION,
     "antigravity-cli": HookOutputDialect.DECISION,
 }
@@ -88,19 +89,20 @@ _TOOL_STOP_DIALECTS: dict[str, HookStopDialect] = {
     "claude": HookStopDialect.BLOCK_DECISION,
     "codex": HookStopDialect.BLOCK_DECISION,
     "cursor": HookStopDialect.FOLLOWUP_MESSAGE,
+    "grok": HookStopDialect.FOLLOWUP_MESSAGE,
     "copilot": HookStopDialect.BLOCK_DECISION,
     "antigravity-cli": HookStopDialect.CONTINUE_DECISION,
 }
 
 # Tools whose memory-bypass policy is defined in :func:`_memory_allow_paths` below
-# — the same 5 tools ``bootstrap._hook_writers`` installs a guard for, not all 8
-# ``AIToolID`` values. Copilot/Antigravity-CLI keep memory in-repo, so they resolve
+# — the same tools ``bootstrap._hook_writers`` installs a guard for, not all
+# ``AIToolID`` values. Grok Build, Copilot, and Antigravity CLI resolve
 # to the intentional empty tuple (no bypass) — present here so "handled, no bypass"
 # stays distinguishable from "forgotten". Static (no ``crossby.ai_tools`` import on
 # the hot per-edit path), exactly like :data:`_TOOL_DIALECTS`; a coverage test keeps
 # this key set in sync with ``_hook_writers``.
 _TOOL_MEMORY_DIRS: frozenset[str] = frozenset(
-    {"claude", "codex", "cursor", "copilot", "antigravity-cli"}
+    {"claude", "codex", "cursor", "grok", "copilot", "antigravity-cli"}
 )
 
 # Env var each tool honors to relocate its whole data home (mirroring the tool's

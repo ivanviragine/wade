@@ -421,7 +421,7 @@ Most workflow commands accept `--ai <tool>`, `--model <model>`, `--effort <level
 
 ## Planning & base branches
 
-`wade plan` launches **Claude, Cursor, Copilot, OpenCode, Antigravity CLI, and Codex**
+`wade plan` launches **Claude, Cursor, Grok Build, Copilot, OpenCode, Antigravity CLI, and Codex**
 in their own interactive terminal, with **native Plan mode active before the
 first task turn**. You keep the tool's UI, questions, and conversation. Crossby
 validates native support and translates approval flags. For Codex, Crossby
@@ -434,6 +434,7 @@ Use `--permission-mode` (or `--yolo`) for the native approval policy:
 |-----|--------------------------------|
 | Claude | `default`, `auto`, `yolo` |
 | Cursor | `default`, `auto`, `yolo` |
+| Grok Build | `default` |
 | Copilot | `default`, `accept-edits`, `yolo` |
 | OpenCode | `default`, `yolo` |
 | Antigravity CLI | `default`, `yolo` |
@@ -1471,7 +1472,8 @@ autocomplete. Existing default models remain unchanged; choose models like
 | Tool | Binary |
 |------|--------|
 | [Claude Code](https://claude.com/product/claude-code) | `claude` |
-| [Cursor](https://www.cursor.com/) | `cursor` |
+| [Legacy Cursor CLI](https://www.cursor.com/) | `cursor-agent` or `agent` |
+| [Grok Build](https://docs.grok.com/build/overview) | `grok`, `agent`, or `cursor-agent` |
 | [GitHub Copilot](https://github.com/features/copilot/cli) | `copilot` |
 | [OpenAI Codex](https://developers.openai.com/codex/cli/) | `codex` |
 | [OpenCode](https://opencode.ai/) | `opencode` |
@@ -1480,10 +1482,21 @@ autocomplete. Existing default models remain unchanged; choose models like
 | [Antigravity CLI](https://antigravity.google/) | `agy` |
 
 > In `.wade.yml`, refer to a tool by its **config ID**, which matches the binary
-> above except for VS Code (`vscode`) and Antigravity CLI (`antigravity-cli`).
+> above except for legacy Cursor (`cursor`), VS Code (`vscode`), and Antigravity CLI (`antigravity-cli`).
 > Antigravity IDE (config ID `antigravity`) is launch-only — WADE opens your
 > workspace in the desktop app; its workflow files are provisioned via the
 > Antigravity CLI's shared `.agents/` layout.
+
+Use `--ai grok` or set `tool: grok` in `.wade.yml` to choose Grok Build.
+WADE lists the models available to your Grok account. Set a model and effort for
+each workflow command or add complexity-based defaults under `models.grok`.
+Choose an explicit model for Grok reasoning effort overrides. For native Plan,
+use default prompting. WADE switches inherited approval settings to default for Grok Plan. Grant project hook trust when Grok prompts
+so WADE's worktree guard can run. Grok uses its own native session IDs for resume.
+
+Use `cursor` for an installed legacy Cursor CLI. If a configuration used the
+unified CLI through the older Crossby `cursor` selection, change its tool to
+`grok` and check the saved model IDs.
 
 ## Agent Skills
 

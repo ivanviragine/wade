@@ -1077,3 +1077,70 @@ class TestCapabilityCheckFollowsTheConfirmedTool:
             "a service with a confirmation menu must resolve the profile without "
             f"a tool and enforce it after confirmation — found: {offenders}"
         )
+
+
+def test_model_picker_and_completion_are_backend_specific() -> None:
+    from crossby.models.ai import AIModel
+
+    from wade.cli.autocomplete import complete_models
+    from wade.services.ai_resolution import model_ids
+
+    with patch(
+        "crossby.ai_tools.grok_build.GrokBuildAdapter.get_models",
+        return_value=[
+            AIModel(id="grok-account-model"),
+        ],
+    ):
+        assert model_ids("grok") == ["grok-account-model"]
+        assert "grok-account-model" not in model_ids("cursor")
+        assert complete_models(MagicMock(params={"ai": "grok"}), "grok-") == ["grok-account-model"]
+        assert complete_models(MagicMock(params={"ai": "cursor"}), "grok-account") == []
+
+
+def test_grok_setup_can_use_native_model_default_without_account_catalog() -> None:
+    from wade.services.init_service.prompts_ai import _prompt_model_mapping
+
+    with (
+        patch("crossby.ai_tools.grok_build.GrokBuildAdapter.get_models", return_value=[]),
+        patch("wade.ui.prompts.select", return_value=0),
+    ):
+        mapping = _prompt_model_mapping("grok", ComplexityModelMapping(), non_interactive=False)
+    assert mapping == ComplexityModelMapping()
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_grok_native_plan_only_defaults_inherited_permissions(explicit: bool) -> None:
+    with patch("wade.ui.prompts.is_tty", return_value=False):
+        _, _, _, mode = confirm_ai_selection(
+            "grok",
+            "grok-4.7",
+            tool_explicit=True,
+            model_explicit=True,
+            resolved_permission_mode=PermissionMode.YOLO,
+            permission_mode_explicit=explicit,
+            native_plan=True,
+        )
+    assert mode is (PermissionMode.YOLO if explicit else PermissionMode.DEFAULT)
+
+
+def test_grok_and_cursor_keep_separate_model_and_effort_defaults(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wade.services.ai_resolution import resolve_model
+
+    monkeypatch.delenv("WADE_EFFORT", raising=False)
+    config = ProjectConfig(
+        ai=AIConfig(
+            default_tool="cursor",
+            default_model="composer-2.5",
+            effort="high",
+            plan=AICommandConfig(tool="grok", model="grok-4.7", effort="medium"),
+        )
+    )
+    assert resolve_model(None, config, "plan", tool="grok") == "grok-4.7"
+    assert resolve_effort(None, config, "plan", tool="grok") is EffortLevel.MEDIUM
+    assert resolve_model(None, config, "plan", tool="cursor") == "composer-2.5"
+    assert resolve_effort(None, config, "plan", tool="cursor") is EffortLevel.HIGH
+    assert resolve_model(None, config, "implement", tool="grok") is None
+    assert resolve_effort(None, config, "implement", tool="grok") is None
+    assert resolve_model("explicit-model", config, "implement", tool="grok") == "explicit-model"

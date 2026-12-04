@@ -443,7 +443,8 @@ def _get_latest_resumable_session(repo_root: Path, pr_number: int) -> SessionRec
         tool_id_str = session["ai_tool"]
         try:
             adapter = AbstractAITool.get(AIToolID(tool_id_str))
-            if adapter.capabilities().supports_resume:
+            caps = adapter.capabilities()
+            if caps.binary and caps.supports_resume:
                 return SessionRecord(**session)
         except (ValueError, KeyError):
             continue

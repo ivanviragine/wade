@@ -17,6 +17,8 @@ def complete_models(ctx: typer.Context, incomplete: str) -> list[str]:
     """Autocomplete AI model IDs."""
     from crossby.data import MODELS
 
+    from wade.services.ai_resolution import model_ids
+
     # Extract the --ai tool arg if any from context
     ai_arg = ctx.params.get("ai")
 
@@ -24,11 +26,12 @@ def complete_models(ctx: typer.Context, incomplete: str) -> list[str]:
     if ai_arg:
         tools = ai_arg if isinstance(ai_arg, list) else [ai_arg]
         for t in tools:
-            candidates.extend(MODELS.get(t, []))
+            candidates.extend(model_ids(t))
     else:
         # If no tool specified, provide all models
         for models in MODELS.values():
             candidates.extend(models)
+        candidates.extend(model_ids("grok"))
 
     # Deduplicate and match prefix
     unique_candidates = sorted(set(candidates))

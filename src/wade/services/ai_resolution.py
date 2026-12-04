@@ -72,6 +72,17 @@ def resolve_ai_tool(
     return None
 
 
+def _inherits_model_settings(tool: str | None, configured_tool: str | None) -> bool:
+    """Keep settings assigned to a tool from crossing the Cursor and Grok backends."""
+    separate = {AIToolID.CURSOR, AIToolID.GROK}
+    return not (
+        tool
+        and configured_tool
+        and tool != configured_tool
+        and (tool in separate or configured_tool in separate)
+    )
+
+
 def resolve_model(
     model: str | None,
     config: ProjectConfig,
@@ -94,7 +105,7 @@ def resolve_model(
     resolved: str | None = model
 
     # 2. Command-specific config
-    if not resolved:
+    if not resolved and _inherits_model_settings(tool, config.get_ai_tool(command)):
         cmd_config = getattr(config.ai, command, None)
         if isinstance(cmd_config, AICommandConfig) and cmd_config.model:
             resolved = cmd_config.model
@@ -104,7 +115,7 @@ def resolve_model(
         resolved = config.get_complexity_model(tool, complexity)
 
     # 4. Global default
-    if not resolved:
+    if not resolved and _inherits_model_settings(tool, config.ai.default_tool):
         resolved = config.ai.default_model
 
     # Compatibility gate
@@ -172,7 +183,7 @@ def resolve_effort(
         resolved = os.environ.get("WADE_EFFORT")
 
     # Command-specific config (ai.<command>.effort)
-    if not resolved:
+    if not resolved and _inherits_model_settings(tool, config.get_ai_tool(command)):
         cmd_config = getattr(config.ai, command, None)
         if isinstance(cmd_config, AICommandConfig) and cmd_config.effort:
             resolved = cmd_config.effort
@@ -182,7 +193,7 @@ def resolve_effort(
         resolved = config.get_complexity_effort(tool, complexity)
 
     # Global config (ai.effort)
-    if not resolved:
+    if not resolved and _inherits_model_settings(tool, config.ai.default_tool):
         resolved = config.ai.effort
 
     if not resolved:
@@ -552,6 +563,16 @@ def display_ai_selection(
         )
 
 
+def _grok_plan_permission(mode: PermissionMode) -> PermissionMode:
+    if mode is not PermissionMode.DEFAULT:
+        from wade.ui.console import console
+
+        console.hint(
+            "Grok Build native Plan uses default prompting. The configured mode is skipped."
+        )
+    return PermissionMode.DEFAULT
+
+
 def confirm_ai_selection(
     resolved_tool: str | None,
     resolved_model: str | None,
@@ -588,6 +609,10 @@ def confirm_ai_selection(
     user-driven changes.
     """
     from wade.ui import prompts
+
+    inherit_plan_permission = native_plan and not permission_mode_explicit
+    if inherit_plan_permission and resolved_tool == AIToolID.GROK:
+        resolved_permission_mode = _grok_plan_permission(resolved_permission_mode)
 
     # Always surface the resolved selection once, before the skip guard below.
     display_ai_selection(
@@ -651,13 +676,17 @@ def confirm_ai_selection(
             tool_supports_effort = caps.supports_effort
             tool_supports_native_plan = caps.supports_plan_mode
             tool_supports_autonomy = (
-                caps.supports_accept_edits or caps.supports_auto or caps.supports_yolo
+                bool(caps.plan_mode.supported_launch_approval_modes)
+                if native_plan and tool_supports_native_plan
+                else caps.supports_accept_edits or caps.supports_auto or caps.supports_yolo
             )
         except (ValueError, KeyError):
             pass
         if not effort_explicit and tool_supports_effort:
             menu_items.append("Change effort")
-        if not permission_mode_explicit and (tool_supports_autonomy or native_plan):
+        if not permission_mode_explicit and (
+            tool_supports_autonomy or (native_plan and not tool_supports_native_plan)
+        ):
             menu_items.append(
                 "Change parent confirmations"
                 if native_plan and not tool_supports_native_plan
@@ -679,7 +708,11 @@ def confirm_ai_selection(
             new_idx = prompts.select("Select AI tool", tool_names, default=current_idx)
             new_tool = tool_names[new_idx]
             if new_tool != tool:
+                if not effort_explicit and not _inherits_model_settings(new_tool, tool):
+                    effort = None
                 tool = new_tool
+                if inherit_plan_permission and tool == AIToolID.GROK:
+                    permission_mode = _grok_plan_permission(permission_mode)
                 if not native_plan or not model_explicit:
                     model = _prompt_model_selection(tool)
                 # Clear stale effort when the new tool can't honor it — either it
@@ -707,13 +740,19 @@ def confirm_ai_selection(
     return tool, model, effort, permission_mode
 
 
+def model_ids(tool: str) -> list[str]:
+    """Get the selected adapter's model catalog, including live account models."""
+    try:
+        return [model.id for model in AbstractAITool.get(tool).get_models()]
+    except (ValueError, KeyError):
+        return []
+
+
 def _prompt_model_selection(tool: str) -> str | None:
     """Show a model picker for *tool* and return the chosen model (or None)."""
-    from crossby.data import get_models_for_tool
-
     from wade.ui import prompts
 
-    models = get_models_for_tool(tool)
+    models = model_ids(tool)
     choices = [*models, _CUSTOM_OPTION]
     idx = prompts.select(f"Select model for {tool}", choices)
     chosen = choices[idx]
