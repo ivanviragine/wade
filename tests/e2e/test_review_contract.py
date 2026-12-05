@@ -47,21 +47,30 @@ import time
 from pathlib import Path
 
 
+argv = sys.argv[1:]
+if "--version" in argv:
+    print("2.1.332 (Claude Code)")
+    sys.exit(0)
+stdin_prompt = sys.stdin.read() if "--print" in argv else ""
 log_path = os.environ.get("WADE_FAKE_CLAUDE_LOG")
 if log_path:
     with open(log_path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(sys.argv[1:]))
+        f.write(json.dumps(argv + ([stdin_prompt] if stdin_prompt else [])))
         f.write("\\n")
 
-argv = sys.argv[1:]
 if os.environ.get("WADE_FAKE_CLAUDE_TIMEOUT"):
-    print("PARTIAL REVIEW", flush=True)
+    # JSON output has no final result envelope until the turn completes.
     time.sleep(5)
 if os.environ.get("WADE_FAKE_CLAUDE_FAIL"):
     print("FAKE REVIEW CRASH", file=sys.stderr)
     sys.exit(3)
 if "--print" in argv:
-    print("FAKE REVIEW FEEDBACK")
+    session_id = argv[argv.index("--session-id") + 1]
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                      "result": "FAKE REVIEW FEEDBACK", "session_id": session_id,
+                      "usage": {"input_tokens": 12, "output_tokens": 3,
+                                "cache_read_input_tokens": 0},
+                      "total_cost_usd": 0.001, "num_turns": 1}))
     sys.exit(0)
 
 prompt = next((arg for arg in argv if "Write your output to:" in arg), "")
@@ -82,7 +91,7 @@ sys.exit(0)
 
 
 def _read_fake_claude_log(log_file: Path) -> list[list[str]]:
-    """Read JSONL argv entries emitted by the fake claude binary."""
+    """Read argv plus stdin prompt entries; version probes are excluded."""
     if not log_file.exists():
         return []
     invocations: list[list[str]] = []
@@ -263,6 +272,13 @@ class TestReviewPlanCommand:
 
         assert result.returncode == 0
         assert "FAKE REVIEW FEEDBACK" in result.stdout
+        assert "input_tokens=12" in result.stdout
+        receipts = list((e2e_repo / ".git/.wade/usage/delegations").glob("*.json"))
+        assert len(receipts) == 1
+        accounting = json.loads(receipts[0].read_text())
+        assert accounting["usage"]["output_tokens"] == 3
+        assert accounting["attempts"][0]["status"] == "succeeded"
+        assert "Review contract plan" not in receipts[0].read_text()
 
         invocations = _read_fake_claude_log(log_file)
         assert len(invocations) == 1
@@ -513,7 +529,9 @@ class TestInheritedSandboxReviewContract:
         app_file.write_text('print("inherited sandbox review")\n', encoding="utf-8")
         _git(["add", str(app_file.relative_to(e2e_repo))], cwd=e2e_repo)
 
-    def _blocked_tool_env(self, mock_gh_cli: MockGhCli, tool: str = "claude") -> dict[str, str]:
+    def _blocked_tool_env(
+        self, mock_gh_cli: MockGhCli, tool: str = "claude", *, passes_preflight: bool = False
+    ) -> dict[str, str]:
         """Sandboxed parent + a tool that resolves on PATH but cannot be exec'd.
 
         Exec fails with ``EACCES``, so the failure text carries "permission
@@ -529,6 +547,15 @@ class TestInheritedSandboxReviewContract:
         blocked = mock_bin / tool
         blocked.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         blocked.chmod(0o644)
+        if passes_preflight:
+            # Pass the version probe, then make the actual reviewer spawn fail.
+            # A version-probe refusal itself is unattempted and cannot justify
+            # attributing a native launch failure to the parent sandbox.
+            blocked.write_text(
+                '#!/bin/sh\n/bin/chmod 644 "$0"\nprintf "2.1.332 (Claude Code)\\n"\n',
+                encoding="utf-8",
+            )
+            blocked.chmod(0o755)
 
         required = [str(mock_bin)]
         for binary in ("wade", "git"):
@@ -536,7 +563,7 @@ class TestInheritedSandboxReviewContract:
             assert resolved is not None, f"{binary} must be on PATH for this contract to run"
             required.append(str(Path(resolved).parent))
         path = os.pathsep.join([*required, "/usr/bin", "/bin"])
-        assert shutil.which(tool, path=path) is None, (
+        assert (shutil.which(tool, path=path) is not None) is passes_preflight, (
             f"an executable {tool} on the narrowed PATH would run for real"
         )
         return {**self._SANDBOXED_PARENT, "PATH": path}
@@ -577,14 +604,15 @@ class TestInheritedSandboxReviewContract:
         mock_gh_cli: MockGhCli,
     ) -> None:
         self._stage_a_change(e2e_repo)
-        env = self._blocked_tool_env(mock_gh_cli)
+        env = self._blocked_tool_env(mock_gh_cli, passes_preflight=True)
 
         output = " ".join(self._review(e2e_repo, env, ai="claude").split())
 
-        # A bare EACCES is not enough to blame the known boundary; the fixture
-        # deliberately makes the fake binary non-executable.
+        # The runtime boundary is known, but Crossby deliberately exposes only
+        # a safe transport error, not the child exception or a guessed cause.
         assert "Codex CLI is sandboxed" in output
-        assert "executable permissions or network configuration" in output
+        assert "managed headless transport could not start the native CLI" in output
+        assert "wade review implementation --no-sandbox" in output
         assert "could not reach its own host credentials" not in output
         assert "no review-pass budget was consumed" in output
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from pathlib import Path
 
+from crossby.models.ai import TokenUsage
 from pydantic import BaseModel, Field
 
 from wade.models.config import DEFAULT_SANDBOX
@@ -68,6 +69,15 @@ class DelegationRequest(BaseModel):
     relaunch_command: str | None = None
 
 
+class DelegationUsageAttempt(BaseModel):
+    """Accounting from one fresh native invocation, including unavailable fields."""
+
+    attempt: int = Field(ge=1)
+    status: str
+    session_id: str | None = None
+    usage: TokenUsage | None = None
+
+
 class DelegationResult(BaseModel):
     """Outcome of a delegation request."""
 
@@ -76,13 +86,16 @@ class DelegationResult(BaseModel):
     mode: DelegationMode
     exit_code: int = 0
     skipped: bool = False
+    usage: TokenUsage | None = None
+    usage_attempts: tuple[DelegationUsageAttempt, ...] = ()
+    usage_receipt_path: Path | None = None
     # An explicit human decline after an interactive session is not a crash or
     # a completed assessment, even when that session's process already ran.
     cancelled: bool = False
     # True only when a headless subprocess exceeded its budget. Stays
     # ``success=False`` (a timeout is still a non-success), but lets callers tell
     # a timeout — which may carry partial output and is worth retrying longer —
-    # apart from a crash. A crash (CommandError / non-zero exit) keeps this False.
+    # apart from a crash. A crash (transport error / non-zero exit) keeps this False.
     timed_out: bool = False
     # True when no delegated process was ever started: an unknown/unsupported
     # tool, or a spawn that failed outright. A *non-zero exit* keeps this False —
@@ -92,7 +105,7 @@ class DelegationResult(BaseModel):
     # disjunction of possible causes, and is why an unattempted review consumes
     # no review-pass budget and opens no gate (#480).
     never_launched: bool = False
-    # True only after dispatch has crossed the spawn boundary.  This is narrower
+    # True when validated dispatch reaches a native spawn attempt. This is narrower
     # than ``never_launched``: an unknown tool or an unsupported mode starts no
     # process *and* never attempts one, while a missing binary can fail at the
     # spawn itself.  Failure reporters need that distinction before attributing
@@ -107,7 +120,7 @@ class DelegationResult(BaseModel):
     # later launch failure can repeat the same fully-resolved command instead of
     # falling back to a lossy operation-level default.
     relaunch_command: str | None = None
-    # Bounded stderr from a headless child that exited 0 without stdout. Never
+    # Bounded native diagnostics from a headless child without final text. Never
     # part of ``feedback``: generic delegations may legitimately print nothing,
     # but a caller that rejects empty output can surface the child's own reason.
     diagnostics: str = ""

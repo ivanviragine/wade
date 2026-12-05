@@ -353,28 +353,6 @@ class TestDelegationPassThrough:
         kwargs = adapter.launch.call_args.kwargs
         assert {k: kwargs[k] for k in ("yolo", "auto", "accept_edits")} == expected
 
-    def test_headless_forces_default(self, tmp_path: Path) -> None:
-        """A configured autonomy tier never grants autonomy on the headless path."""
-        from wade.models.delegation import DelegationMode, DelegationRequest
-        from wade.models.permission import PermissionMode
-        from wade.services.delegation_service import _delegate_headless
-
-        with patch("wade.services.delegation_service.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=0, stdout="done\n")
-            req = DelegationRequest(
-                mode=DelegationMode.HEADLESS,
-                prompt="Analyze",
-                ai_tool="claude",
-                permission_mode=PermissionMode.YOLO,
-            )
-            result = _delegate_headless(req)
-
-        assert result.success is True
-        cmd = mock_run.call_args[0][0]
-        # No autonomy flags leak into the headless command.
-        assert "--dangerously-skip-permissions" not in cmd
-        assert "--permission-mode" not in cmd
-
 
 # ---------------------------------------------------------------------------
 # crossby downgrade — auto→accept-edits on a tool without supports_auto

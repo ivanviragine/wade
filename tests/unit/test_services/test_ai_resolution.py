@@ -993,6 +993,12 @@ class TestNetworkAccessRetirement:
                 if path.name == "main.py" and stripped == "network_access=None,":
                     # The short alias keeps its collector default separate from native policy.
                     continue
+                if path.name == "delegation_service.py" and stripped == (
+                    "network_access=LAUNCH_NETWORK_ACCESS and caps.supports_network_access,"
+                ):
+                    # Structured headless requests may only require a native
+                    # network toggle when the provider actually exposes one.
+                    continue
                 if stripped != "network_access=LAUNCH_NETWORK_ACCESS,":
                     offenders.append(f"{path.name}:{lineno}: {stripped}")
         assert not offenders, (

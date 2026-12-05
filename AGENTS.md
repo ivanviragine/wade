@@ -124,6 +124,11 @@ structural scanners. See `docs/dev/architecture.md` for ownership and boundaries
 
 AI tool adapters are not part of this repo — they live in the external [`crossby`](https://github.com/ivanviragine/crossby) package (`pyproject.toml`). See `docs/dev/architecture.md` for what moved there.
 
+Headless delegation uses Crossby's public structured runtime, not raw CLI stdout.
+Provider flags, protocol decoding and native usage stay upstream. WADE aggregates
+only final per-attempt usage envelopes and stores operation accounting under the
+Git-common-dir `.wade/usage/delegations/`; this is never review-gate evidence.
+
 Native planning prefers Crossby's ordinary interactive launch with native Plan
 mode and supported approval flags. For deferred startup (currently Codex), WADE
 handles Crossby's typed ready/submitted events and sends the task exactly once;
