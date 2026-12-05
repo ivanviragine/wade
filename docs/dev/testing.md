@@ -79,6 +79,14 @@ or emitted shell commands instead of visible help text.
 
 ## Running Tests
 
+`test_headless_delegation_usage.py` exercises the public Crossby request/result
+boundary, including start/preflight classification, timeout retries, final usage
+envelopes, unknown versus zero and failed assessments. Integration coverage in
+`test_delegation_usage.py` checks receipt replacement, shared-Git storage after
+worktree removal and unsafe/unwritable storage. Review E2E fixtures implement
+Claude's version probe and JSON result envelope, including stdin prompt delivery
+and usage; they must not substitute raw stdout for a structured provider result.
+
 ```bash
 # Host non-live suite (unit + integration + top-level CLI smoke)
 ./scripts/test.sh

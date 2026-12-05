@@ -18,17 +18,32 @@ from collections.abc import Callable
 from pathlib import Path
 
 import structlog
-from crossby.ai_tools import AbstractAITool
-from crossby.models.ai import AIToolID, EffortLevel
+from crossby.ai_tools import AbstractAITool, HeadlessPreflightError, HeadlessTransportError
+from crossby.models.ai import (
+    AIToolID,
+    EffortLevel,
+    HeadlessEvent,
+    HeadlessEventKind,
+    HeadlessSessionRequest,
+    HeadlessSessionResult,
+    HeadlessTerminalStatus,
+    PlanCommandPolicy,
+    PlanRequestBehavior,
+)
 
-from wade.models.config import AICommandConfig
-from wade.models.delegation import DelegationMode, DelegationRequest, DelegationResult
-from wade.models.permission import PermissionMode, permission_mode_launch_kwargs
+from wade.models.config import WADE_BASE_ALLOWLIST_PATTERN, AICommandConfig
+from wade.models.delegation import (
+    DelegationMode,
+    DelegationRequest,
+    DelegationResult,
+    DelegationUsageAttempt,
+)
+from wade.models.permission import permission_mode_launch_kwargs
 from wade.services.ai_resolution import LAUNCH_NETWORK_ACCESS, announce_inherited_sandbox
+from wade.services.delegation_usage import combine_attempt_usage, save_usage_receipt, usage_summary
 from wade.services.prompt_delivery import deliver_prompt_if_needed
 from wade.ui import prompts
 from wade.ui.console import console
-from wade.utils.process import CommandError, run
 from wade.utils.runtime_env import detect_parent_runtime, requires_unsandboxed_relaunch
 
 logger = structlog.get_logger()
@@ -152,6 +167,7 @@ def _has_inherited_sandbox_profile_mismatch(request: DelegationRequest) -> bool:
 def delegate(request: DelegationRequest) -> DelegationResult:
     """Bounded workers observe knowledge; never inherit an author's authority."""
     operation_id = request.invocation_id or uuid.uuid4().hex
+    request = request.model_copy(update={"invocation_id": operation_id})
     if request.cwd is not None and request.mode is not DelegationMode.PROMPT:
         from wade.services.knowledge_proposals import register_observer_operation
 
@@ -176,7 +192,14 @@ def delegate(request: DelegationRequest) -> DelegationResult:
     os.environ[keys[0]] = "1"
     os.environ[keys[1]] = operation_id
     try:
-        return _dispatch(request)
+        result = _dispatch(request)
+        if request.mode is DelegationMode.HEADLESS:
+            summary = usage_summary(result)
+            if summary:
+                console.detail(summary)
+            if result.usage_receipt_path:
+                console.detail(f"Usage receipt: {result.usage_receipt_path}", markup=False)
+        return result
     finally:
         for key, value in saved.items():
             if value is None:
@@ -204,6 +227,8 @@ def _dispatch(request: DelegationRequest) -> DelegationResult:
 
     def before_launch() -> bool:
         nonlocal launch_attempted
+        if launch_attempted:
+            return False
         launch_attempted = True
         return _warn_on_inherited_sandbox(request)
 
@@ -234,101 +259,86 @@ def _delegate_prompt(request: DelegationRequest) -> DelegationResult:
     )
 
 
-def _partial_from_timeout(exc: subprocess.TimeoutExpired) -> str:
-    """Decoded, stripped partial stdout from a timed-out headless run.
+def _run_headless_once(
+    adapter: AbstractAITool,
+    request: HeadlessSessionRequest,
+    before_launch: Callable[[], bool] | None = None,
+) -> DelegationResult:
+    """Use the public runtime; only a validated native start consumes a launch."""
+    started = False
 
-    ``utils.process.run`` already decodes and reattaches ``exc.stdout`` (bytes →
-    str), but guard against bytes defensively: ``TimeoutExpired.stdout`` is bytes
-    even under ``text=True`` (the buffer is collected before the decode step), so
-    a caller that bypasses the process layer would still hand us bytes here.
-    """
-    raw: str | bytes | None = exc.stdout
-    if isinstance(raw, bytes):
-        raw = raw.decode("utf-8", errors="replace")
-    return (raw or "").strip()
+    def on_event(event: HeadlessEvent) -> None:
+        nonlocal started
+        if event.kind is HeadlessEventKind.STARTED and not started:
+            started = True
+            if before_launch:
+                before_launch()
 
-
-def _timeout_result(partial: str) -> DelegationResult:
-    """A non-success result flagged as a timeout (not a crash), carrying any partial output."""
-    return DelegationResult(
-        success=False,
-        timed_out=True,
-        feedback=partial or "<no output before the budget elapsed>",
-        mode=DelegationMode.HEADLESS,
-        exit_code=1,
-    )
-
-
-def _bounded_stderr(stderr: str) -> str:
-    """Labelled tail of headless stderr, bounded by line and character limits."""
-    stderr_lines = [line.strip() for line in stderr.splitlines() if line.strip()]
-    stderr_truncated = len(stderr_lines) > MAX_HEADLESS_STDERR_LINES
-    stderr_lines = stderr_lines[-MAX_HEADLESS_STDERR_LINES:]
-    stderr_output = "\n".join(stderr_lines)
-
-    if len(stderr_output) > MAX_HEADLESS_STDERR_CHARS:
-        stderr_output = stderr_output[-MAX_HEADLESS_STDERR_CHARS:]
-        stderr_truncated = True
-
-    if not stderr_output:
-        return ""
-
-    stderr_label = "Headless session stderr"
-    if stderr_truncated:
-        stderr_label += " (truncated)"
-    return f"{stderr_label}:\n{stderr_output}"
-
-
-def _format_headless_failure(stdout: str, stderr: str) -> str:
-    """Combine failed headless output while bounding stderr diagnostics."""
-    stdout = stdout.strip()
-    stderr_feedback = _bounded_stderr(stderr)
-    if not stderr_feedback:
-        return stdout or "Headless session failed with no output"
-    return f"{stdout}\n\n{stderr_feedback}" if stdout else stderr_feedback
-
-
-def _crash_result(exc: CommandError) -> DelegationResult:
-    """A non-success result for a headless crash — ``timed_out`` stays False (never retried).
-
-    ``CommandError`` here means the spawn itself failed (a missing or
-    non-executable binary, a denied exec), so nothing ran: ``never_launched``.
-    A process that started and exited non-zero comes back through
-    ``_run_headless_once`` instead and keeps the flag False.
-    """
-    return DelegationResult(
-        success=False,
-        feedback=f"Headless session failed: {exc}",
-        mode=DelegationMode.HEADLESS,
-        exit_code=1,
-        never_launched=True,
-    )
-
-
-def _run_headless_once(cmd: list[str], timeout: int, session_cwd: Path) -> DelegationResult:
-    """Run the headless subprocess once.
-
-    Returns success/non-zero results directly; lets ``TimeoutExpired`` and
-    ``CommandError`` propagate so the caller can decide whether to retry.
-    """
-    result = run(cmd, check=False, timeout=timeout, cwd=session_cwd)
-    stdout = result.stdout.strip() if isinstance(result.stdout, str) else ""
-    stderr = result.stderr if isinstance(result.stderr, str) else ""
-    if result.returncode == 0:
-        # Empty output stays a generic success; callers that require content
-        # (reviews) can explain the rejection with the child's own stderr.
+    try:
+        native = adapter.run_headless_session(request, event_handler=on_event)
+    except HeadlessPreflightError as exc:
         return DelegationResult(
-            success=True,
-            feedback=stdout,
+            success=False,
+            feedback=str(exc),
             mode=DelegationMode.HEADLESS,
-            exit_code=0,
-            diagnostics="" if stdout else _bounded_stderr(stderr),
+            exit_code=1,
+            never_launched=True,
         )
+    except HeadlessTransportError as exc:
+        native = exc.partial_result
+        # Crossby's typed transport error includes a failed Popen after
+        # preflight. A spawn was attempted even if no child/STARTED exists.
+        # Keep that distinct from both preflight refusal and actual launch:
+        # the old subprocess path also marked this attempt before Popen.
+        if before_launch and not started:
+            before_launch()
+        return _headless_result(native, started=started, error=str(exc))
+    return _headless_result(native, started=started)
+
+
+def _headless_result(
+    native: HeadlessSessionResult,
+    *,
+    started: bool,
+    error: str | None = None,
+) -> DelegationResult:
+    diagnostics = "\n".join((*native.warnings, *native.denials))
+    original_diagnostics = diagnostics
+    diagnostics = "\n".join(diagnostics.splitlines()[-MAX_HEADLESS_STDERR_LINES:])
+    diagnostics = diagnostics[-MAX_HEADLESS_STDERR_CHARS:]
+    if diagnostics != original_diagnostics:
+        diagnostics = "Native diagnostics (truncated):\n" + diagnostics
+    succeeded = native.status is HeadlessTerminalStatus.SUCCEEDED and error is None
+    text = native.final_text or ""
     return DelegationResult(
-        success=False,
-        feedback=_format_headless_failure(stdout, stderr),
+        success=succeeded,
+        feedback=text
+        if succeeded
+        else (
+            "\n\n".join(part for part in (text, error, diagnostics) if part)
+            or (
+                "<no output before the budget elapsed>"
+                if native.status is HeadlessTerminalStatus.TIMED_OUT
+                else "Headless session failed with no output"
+            )
+        ),
         mode=DelegationMode.HEADLESS,
-        exit_code=result.returncode,
+        exit_code=native.exit_code if native.exit_code is not None else (0 if succeeded else 1),
+        timed_out=native.status is HeadlessTerminalStatus.TIMED_OUT,
+        cancelled=native.status is HeadlessTerminalStatus.CANCELLED,
+        never_launched=not started,
+        diagnostics=diagnostics if not text else "",
+        usage=native.usage,
+        usage_attempts=(
+            DelegationUsageAttempt(
+                attempt=1,
+                status=native.status.value,
+                session_id=native.session_id,
+                usage=native.usage,
+            ),
+        )
+        if started
+        else (),
     )
 
 
@@ -372,29 +382,42 @@ def _delegate_headless(
             never_launched=True,
         )
 
-    defaults = [str(session_cwd), tempfile.gettempdir()]
-    trusted = defaults + [d for d in request.trusted_dirs if d not in defaults]
-
     # Headless commands (deps, review_*) are read/analytical and never need an
     # autonomy grant, so the headless path always runs at ``default`` — any
     # configured permission mode is intentionally ignored here (see
     # KNOWLEDGE.md: headless-vs-autonomy). Forcing the DEFAULT tier keeps
     # yolo/auto/accept_edits all off, symmetric with the interactive path.
-    cmd = adapter.build_launch_command(
-        model=request.model,
+    # The built-in WADE rule is an interactive lifecycle convenience, not a
+    # requirement that a read/analysis worker invoke WADE's closing commands.
+    allowed_commands = tuple(
+        pattern for pattern in request.allowed_commands if pattern != WADE_BASE_ALLOWLIST_PATTERN
+    )
+    trusted = [
+        Path(path) for path in request.trusted_dirs if Path(path).resolve() != session_cwd.resolve()
+    ]
+    if caps.supports_trusted_dirs:
+        trusted = list(dict.fromkeys([session_cwd, Path(tempfile.gettempdir()), *trusted]))
+    # WADE's unrestricted default already means the native permission posture
+    # for a tool with no OS sandbox. Crossby's True accepts TOOL_MANAGED there;
+    # False instead requires an actual native sandbox-disable control. Translate
+    # only this equivalent case, never a tool that confines writes or has a toggle.
+    native_sandbox = request.sandbox or (
+        caps.headless.sandbox_behavior is PlanRequestBehavior.TOOL_MANAGED
+        and not caps.sandboxes_writes
+        and not caps.supports_sandbox_toggle
+    )
+    native_request = HeadlessSessionRequest(
         prompt=request.prompt,
-        trusted_dirs=trusted,
-        allowed_commands=request.allowed_commands or None,
-        effort=_parse_effort(request.effort),
-        # Grant a linked worktree's out-of-root git metadata so a sandboxed Codex
-        # deps/review run can do local git work. Inert for a main checkout, for
-        # every non-Codex tool, and under an unrestricted profile. The profile
-        # itself comes from the caller rather than being hardcoded, so a delegated
-        # run inherits the session's runtime boundary (#478).
         working_dir=session_cwd,
-        network_access=LAUNCH_NETWORK_ACCESS,
-        sandbox=request.sandbox,
-        **permission_mode_launch_kwargs(PermissionMode.DEFAULT),
+        model=request.model,
+        effort=_parse_effort(request.effort),
+        sandbox=native_sandbox,
+        network_access=LAUNCH_NETWORK_ACCESS and caps.supports_network_access,
+        trusted_dirs=tuple(trusted),
+        command_policy=PlanCommandPolicy(allowed_commands=allowed_commands)
+        if allowed_commands
+        else None,
+        timeout_seconds=request.timeout,
     )
 
     # First attempt at request.timeout; on timeout (never on a crash) retry once
@@ -410,10 +433,21 @@ def _delegate_headless(
         if retry_timeout > 0:
             attempts.append(retry_timeout)
 
-    if before_launch is not None:
-        before_launch()
+    usage_attempts: list[DelegationUsageAttempt] = []
 
-    partial = ""
+    def accounted(result: DelegationResult, index: int) -> DelegationResult:
+        usage_attempts.extend(
+            item.model_copy(update={"attempt": index + 1}) for item in result.usage_attempts
+        )
+        result = result.model_copy(
+            update={
+                "usage_attempts": tuple(usage_attempts),
+                "usage": combine_attempt_usage(tuple(usage_attempts)),
+            }
+        )
+        path = save_usage_receipt(request, result)
+        return result.model_copy(update={"usage_receipt_path": path})
+
     # A retry is only eligible after a real child timed out.  Keep that fact
     # through a later spawn/non-zero failure: the final failure is not an
     # unattempted delegation, and review receipts must continue to account for
@@ -435,48 +469,21 @@ def _delegate_headless(
                 f"once with a longer budget ({budget}s; worst-case total "
                 f"{request.timeout + budget}s). Keep it in the foreground."
             )
-        try:
-            result = _run_headless_once(cmd, budget, session_cwd)
-            if timed_out_before_final_attempt and not result.success:
-                return result.model_copy(update={"timed_out": True, "never_launched": False})
-            return result
-        except subprocess.TimeoutExpired as exc:
+        result = _run_headless_once(
+            adapter,
+            native_request.model_copy(update={"timeout_seconds": budget}),
+            before_launch,
+        )
+        if result.timed_out:
             timed_out_before_final_attempt = True
-            # Prefer this attempt's partial output; fall back to a prior attempt's.
-            partial = _partial_from_timeout(exc) or partial
-            if is_last:
-                logger.warning(
-                    "delegation.headless_timeout",
-                    tool=request.ai_tool,
-                    timeout=budget,
-                    retried=index > 0,
-                )
-        except CommandError as e:
-            logger.warning("delegation.headless_failed", tool=request.ai_tool, error=str(e))
-            result = _crash_result(e)
-            if timed_out_before_final_attempt:
-                return result.model_copy(update={"timed_out": True, "never_launched": False})
-            return result
-        except OSError as e:
-            # ``run`` maps only ``FileNotFoundError`` to ``CommandError``; a
-            # binary that resolves on PATH but cannot be *executed* raises
-            # ``PermissionError`` straight through and used to abort the whole
-            # command with a traceback. That is one of the shapes an inherited
-            # sandbox produces, so it has to arrive as a classified
-            # never-launched result instead (#480).
-            logger.warning("delegation.headless_spawn_failed", tool=request.ai_tool, error=str(e))
-            result = DelegationResult(
-                success=False,
-                feedback=f"Headless session failed to start: {e}",
-                mode=DelegationMode.HEADLESS,
-                exit_code=1,
-                never_launched=True,
-            )
-            if timed_out_before_final_attempt:
-                return result.model_copy(update={"timed_out": True, "never_launched": False})
-            return result
+            if not is_last:
+                accounted(result, index)
+                continue
+        if timed_out_before_final_attempt and not result.success:
+            result = result.model_copy(update={"timed_out": True, "never_launched": False})
+        return accounted(result, index)
 
-    return _timeout_result(partial)
+    raise AssertionError("a headless delegation always has at least one attempt")
 
 
 def _interactive_failure(exc: Exception, *, launched: bool) -> DelegationResult:

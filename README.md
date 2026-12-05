@@ -1138,10 +1138,22 @@ review prompt states the current attempt's budget in seconds, so it can
 prioritize the highest-severity findings and wrap up before being cut off
 rather than getting killed mid-thought. Interactive and self-review (prompt)
 reviews have no subprocess kill, so they get "no hard deadline" wording instead.
-When a headless subprocess exits non-zero, wade retains trimmed stdout and
-appends a clearly labeled stderr tail containing at most the final 20 non-empty
-lines and 4,000 characters; if stdout is empty, that diagnostic is shown as the
-failure feedback, and any truncation is labeled.
+Headless review and dependency analysis use Crossby's structured runtime. WADE
+shows the final assessment and bounded provider diagnostics, rather than raw
+protocol output. Unsupported model, effort, sandbox, or explicit command-policy
+requirements fail before launch. The built-in `wade:*` lifecycle permission is
+not needed by these analysis workers and is omitted; custom command rules are
+forwarded for Crossby to validate.
+
+Reported usage is displayed after the run and saved under the shared Git
+directory's `.wade/usage/delegations/` directory. Each operation has one JSON
+receipt with individual launched attempts and the sum of their reported metrics;
+retries start fresh provider sessions. Missing counts remain unavailable, reported
+zero remains zero, and partial coverage is shown as reported attempts / launched
+attempts. These are provider-reported counts, not estimates of missing usage.
+Receipts survive deletion of dependency-analysis worktrees, contain no prompts or
+assessment text, and grant no review approval. Interactive usage continues to
+depend on the provider's transcript support.
 
 ### AI runtime sandbox profile
 
