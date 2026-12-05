@@ -4,11 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [v1.7.0] — 2026-12-05
+
+### Features
+
+- report usage from headless delegations (#569) (2dabd9d)
+
 ## [v1.6.0] — 2026-12-04
 
 ### Features
 
 - add Grok Build as a separate AI tool alongside Cursor (#566) (c0d8e14)
+
+### Chores
+
+- prepare v1.6.0 (#567) (c7c7e62)
 
 ## [v1.5.0] — 2026-12-03
 
