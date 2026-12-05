@@ -1672,7 +1672,10 @@ owns version/capability validation and native protocol normalization. WADE keeps
 its timeout scaling and one fresh-session retry after timeout; an explicit timeout
 still disables retry. Only `STARTED` marks an actually launched attempt; typed
 preflight failures are unattempted, and transport failures preserve the safe
-partial result. Invalid/empty native output remains a launched failure and cannot
+partial result. Crossby's pinned public `HeadlessTransportError.partial_result`
+is a required, nonoptional `HeadlessSessionResult`, including on spawn failure;
+WADE does not treat a violated dependency contract as missing accounting.
+Invalid/empty native output remains a launched failure and cannot
 certify a review. The native runtime's bounded diagnostics replace raw stdout and
 stderr scraping. Default headless autonomy stays ungranted, toggle-capable sandbox profiles are forwarded,
 and custom command rules must pass native support validation. For tools with no

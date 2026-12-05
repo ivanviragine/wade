@@ -267,6 +267,29 @@ def test_timeout_then_retry_spawn_failure_keeps_only_launched_attempt(adapter: M
     assert len(result.usage_attempts) == 1 and count == 2
 
 
+@pytest.mark.parametrize("has_diagnostic", [False, True])
+def test_empty_retry_timeout_retains_prior_safe_partial_feedback(
+    adapter: MagicMock, has_diagnostic: bool
+) -> None:
+    first = native_result(HeadlessTerminalStatus.TIMED_OUT).model_copy(
+        update={"final_text": "Partial assessment: inspect the parser."}
+    )
+    final = native_result(HeadlessTerminalStatus.TIMED_OUT).model_copy(
+        update={"warnings": ("Native deadline elapsed.",) if has_diagnostic else ()}
+    )
+    run_results(adapter, [first, final])
+    with patch("wade.services.delegation_service.logger") as logger:
+        result = delegate_with(adapter)
+    assert result.timed_out and not result.success
+    expected = "Partial assessment: inspect the parser."
+    if has_diagnostic:
+        expected += "\n\nNative deadline elapsed."
+    assert result.feedback == expected
+    logger.warning.assert_any_call(
+        "delegation.headless_timeout", tool="claude", timeout=900, retried=True
+    )
+
+
 def test_preflight_failure_is_unattempted(adapter: MagicMock) -> None:
     run_results(
         adapter,

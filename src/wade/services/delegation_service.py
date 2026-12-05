@@ -76,6 +76,7 @@ TOTAL_TIMEOUT_CAP = TIMEOUT_CEILING + round(TIMEOUT_CEILING * TIMEOUT_RETRY_MULT
 
 MAX_HEADLESS_STDERR_LINES = 20
 MAX_HEADLESS_STDERR_CHARS = 4_000
+_NO_TIMEOUT_OUTPUT = "<no output before the budget elapsed>"
 
 
 def scaled_timeout(payload_bytes: int, effort: str | None = None) -> int:
@@ -317,7 +318,7 @@ def _headless_result(
         else (
             "\n\n".join(part for part in (text, error, diagnostics) if part)
             or (
-                "<no output before the budget elapsed>"
+                _NO_TIMEOUT_OUTPUT
                 if native.status is HeadlessTerminalStatus.TIMED_OUT
                 else "Headless session failed with no output"
             )
@@ -434,6 +435,7 @@ def _delegate_headless(
             attempts.append(retry_timeout)
 
     usage_attempts: list[DelegationUsageAttempt] = []
+    partial = ""
 
     def accounted(result: DelegationResult, index: int) -> DelegationResult:
         usage_attempts.extend(
@@ -476,9 +478,25 @@ def _delegate_headless(
         )
         if result.timed_out:
             timed_out_before_final_attempt = True
+            if result.feedback != _NO_TIMEOUT_OUTPUT and not result.diagnostics:
+                partial = result.feedback
+            elif partial:
+                result = result.model_copy(
+                    update={
+                        "feedback": "\n\n".join(
+                            part for part in (partial, result.diagnostics) if part
+                        )
+                    }
+                )
             if not is_last:
                 accounted(result, index)
                 continue
+            logger.warning(
+                "delegation.headless_timeout",
+                tool=request.ai_tool,
+                timeout=budget,
+                retried=index > 0,
+            )
         if timed_out_before_final_attempt and not result.success:
             result = result.model_copy(update={"timed_out": True, "never_launched": False})
         return accounted(result, index)
