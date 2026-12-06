@@ -60,56 +60,31 @@ Non-GitHub providers (ClickUp, Markdown) still need PRs and PR-review APIs, whic
 
 ## Version Bumping
 
-Version lives in `src/wade/__init__.py` (`__version__`) and `pyproject.toml` (`version`). Use `scripts/auto_version.py` to bump it:
-
-```bash
-uv run python scripts/auto_version.py patch           # bug fixes, docs (0.1.0 -> 0.1.1)
-uv run python scripts/auto_version.py minor           # new features, flags (0.1.0 -> 0.2.0)
-uv run python scripts/auto_version.py major           # breaking changes (0.1.0 -> 1.0.0)
-uv run python scripts/auto_version.py minor --dry-run # preview only
-```
-
-The script updates both files, synchronizes an existing `uv.lock` with checked
-`uv lock --project <script-root>` (without dependency upgrade flags), and includes
-the lock with generated `CHANGELOG.md` in the commit and annotated tag. Lock
-synchronization clears inherited `UV_FROZEN` in its child environment and must
-succeed before staging, committing, tagging, or optional
-push. Missing uv and lock failures leave visible partial edits but no release
-commit/tag; a missing tracked lock or unrelated staged paths fail before edits.
-Standalone copies without git and without a lock retain source-only behavior.
-
-Use direct Python for a strictly inert `--dry-run`: an outer ordinary `uv run`
-may update lock metadata before the script starts. See [Releasing](../../CONTRIBUTING.md#releasing)
-for tool-version/schema compatibility and recovery through the normal
-merge-triggered release workflow.
-
-### Changelog Generation
-
-`scripts/changelog.py` generates `CHANGELOG.md` from the full git history. It groups commits by conventional-commit type (Features, Bug Fixes, etc.) under version-tagged sections. It runs automatically as part of `auto_version.py`, or standalone:
-
-```bash
-uv run python scripts/changelog.py               # write CHANGELOG.md
-uv run python scripts/changelog.py --stdout      # print to stdout
-uv run python scripts/changelog.py --tag v1.0.0  # label unreleased as v1.0.0
-```
-
-Breaking changes lead each version in their own **Breaking Changes** section, and
-are *also* listed under their own type below it so a reader skimming "Features"
-still sees them. A commit qualifies either way Conventional Commits allows — a
-`!` subject marker (`feat!:`) or a `BREAKING CHANGE:` footer under an ordinary
-subject — matching what the `commit_msg` hook accepts. When a footer is present
-its text is indented under the entry, because the footer is what carries the
-migration path. The footer runs to the first blank line **or the next footer
-token** (`Refs:`, `Signed-off-by:`, `Closes #1`), so trailers written directly
-underneath it stay out of the release notes; wrap freely, but start a new
-paragraph before any prose that should not be published.
+Release Please maintains one pending release PR from unreleased Conventional
+Commits. It updates `src/wade/__init__.py`, `pyproject.toml`, `uv.lock`, the release
+manifest and `CHANGELOG.md` together. Merge that reviewed PR after required CI
+and review are clear to approve shipping; tagging, package verification, PyPI
+upload and GitHub release finalization are automatic. Follow the
+[release guide](releases.md) for App setup, exact version overrides and recovery.
+The old `auto_version.py` entry point refuses to mutate managed releases.
 
 ### Semver Rules
 
-> Maintainers choose the bump explicitly for the batch being released; see
-> [Releases](releases.md). PR/issue titles still inform changelog grouping, but
-> merging a PR no longer selects or creates a release version.
+- **patch** — `fix:` corrections.
+- **minor** — compatible `feat:` additions, commands or flags.
+- **major** — `!` or `BREAKING CHANGE:` for removed commands, renamed flags or
+  incompatible output changes, including before 1.0.
+- Documentation, refactors, tests and maintenance accumulate until the next
+  release-worthy change.
 
-- **patch** — bug fixes, documentation, refactors with no behavior change
-- **minor** — new features, new commands, new flags (backward compatible)
-- **major** — breaking changes: removed commands, renamed flags, changed output format
+### Changelog Generation
+
+Release Please prepares the version section from the reviewed batch. Review its
+notes in the release PR. Existing GitHub draft notes are retained when the
+verified package is finalized; recovery from a missing draft uses the reviewed
+version section in `CHANGELOG.md`.
+
+`scripts/changelog.py --stdout` remains useful for inspecting local Git history.
+It is not the publisher or the source of managed release versions. Do not use
+its write modes to replace the Release Please changelog as an ordinary release
+step.

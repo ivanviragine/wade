@@ -22,12 +22,12 @@ fi
 
 if $RUN_LINT; then
     echo "--- ruff check ---"
-    uv run python -m ruff check src/ tests/
+    uv run python -m ruff check src/ tests/ scripts/release.py scripts/check_package.py
     echo "--- ruff format --check ---"
-    uv run python -m ruff format --check src/ tests/
+    uv run python -m ruff format --check src/ tests/ scripts/release.py scripts/check_package.py
 fi
 
 if $RUN_TYPES; then
     echo "--- mypy --strict ---"
-    uv run python -m mypy src/ --strict
+    uv run python -m mypy src/ scripts/release.py scripts/check_package.py --strict
 fi

@@ -61,79 +61,21 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 |--------|------------|
 | `feat:` | minor |
 | `feat!:` | major (breaking) |
-| `fix:`, `docs:`, `refactor:`, `chore:`, `test:` | patch |
+| `fix:` | patch |
+| `docs:`, `refactor:`, `chore:`, `test:` | accumulate until a release-worthy change |
 
 ## Releasing
 
-### Every release
+The [release guide](docs/dev/releases.md) describes the shared release-PR flow,
+version policy, App setup, verification, recovery and cost controls. Normal PR
+merges maintain one pending release PR. Merge that reviewed PR after required
+CI and review are clear to approve shipping. The App tags the reviewed merge;
+`publish.yml` tests and builds once, uploads through Trusted Publishing, verifies
+public hashes and a clean install, then publishes the draft GitHub notes.
 
-Merged PRs run CI and do not bump versions. Choose a release for a batch of
-changes using the [deliberate release process](docs/dev/releases.md), including
-its fresh-clone prerequisite so unpublished local version tags cannot affect
-the changelog. Confirm repository Actions and the draft-release workflow are
-enabled before pushing; a paused tag-push event will not replay later. In that
-fresh release clone, use the version script explicitly when ready to ship:
-
-```bash
-uv run python scripts/auto_version.py patch   # or minor / major
-release_tag="$(git describe --tags --exact-match HEAD)"
-git push --atomic origin HEAD:main "refs/tags/$release_tag"
-```
-
-This bumps the source and manifest versions, runs `uv lock` against the script's
-project root, and includes the synchronized `uv.lock` with `CHANGELOG.md` in the
-release commit before tagging. The explicit atomic push sends that commit and
-only its selected tag. Compatible dependency resolutions
-are retained; no upgrade flags are used. The lock child process clears inherited
-`UV_FROZEN` so frozen installation preferences cannot silently skip the refresh;
-the caller's environment is unchanged. uv must be on PATH, including for direct
-Python and pre-push-hook callers. A lock failure stops before staging, committing,
-tagging or pushing and leaves any partial edits visible for inspection. Unrelated
-staged paths are rejected before release edits; unrelated unstaged edits are
-preserved and can still prevent the later pull/rebase.
-
-CI then:
-
-1. Creates a **draft GitHub Release** with the changelog notes
-2. You review it on GitHub and click **Publish Release**
-3. CI publishes the wheel to PyPI automatically, authenticated via [PyPI Trusted Publishing](https://docs.pypi.org/trusted-publishers/) (OIDC) — no API tokens stored anywhere. If PyPI ever rejects the publish with `invalid-publisher`, the trusted publisher for `wade-cli` needs to be (re-)registered on pypi.org under **Publishing** settings, matching `ivanviragine/wade`, workflow `publish.yml`, environment `pypi`.
-
-The legacy local `pre-push` hook described below can still auto-version direct
-pushes to `main`. Do not install that optional hook when using deliberate
-batch releases; an already-installed copy must be removed explicitly. This
-does not affect WADE's separate worktree quality and guard hooks.
-
-### Git Hooks
-
-```bash
-./scripts/install-hooks.sh          # install into .git/hooks/
-./scripts/install-hooks.sh --force  # overwrite existing hooks
-```
-
-Installs `pre-push` from `scripts/hooks/pre-push`, which detects conventional-commit prefixes on pushes to `main`/`master` and runs the version-bump step above automatically (skipped if the tip commit is already a version bump, to avoid double-bumping).
-
-### Version bump types
-
-```bash
-uv run python scripts/auto_version.py patch   # bug fixes     0.1.0 → 0.1.1
-uv run python scripts/auto_version.py minor   # new features  0.1.0 → 0.2.0
-uv run python scripts/auto_version.py major   # breaking      0.1.0 → 1.0.0
-```
-
-For a preview without script writes or commands, run
-`python3 scripts/auto_version.py patch --dry-run`. An outer `uv run` can synchronize
-a stale lock before Python starts, even when the script receives `--dry-run`.
-
-uv may normalize the lock schema: uv 0.13.1 changes revision 3 to 5 without
-changing dependency resolutions. The resulting coherent lock was verified with
-`uv sync --all-extras --locked` under both uv 0.9.27 and 0.13.1. No global uv
-upgrade is required for this repair.
-
-If a deliberate bump fails while synchronizing the lock, stop and inspect the
-working tree. Resolve the lock problem before rerunning the version script;
-do not publish a tag with mismatched source and lock versions. There is no
-per-merge bump workflow to rerun. Verify the release commit, tag, CI, and draft
-before publishing it.
+The legacy manual bump, local publisher and repository version-hook entry
+points are retired. This does not affect WADE's worktree quality or tool guard
+hooks. Keep the existing `pypi` environment and registered `publish.yml` filename.
 
 ## Detailed Reference
 

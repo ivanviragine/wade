@@ -28,9 +28,7 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-extras --locked
       - name: Lint with ruff
-        run: uv run ruff check src/ tests/
-      - name: Format check with ruff
-        run: uv run ruff format --check src/ tests/
+        run: ./scripts/check.sh --lint
 
   typecheck:
     runs-on: ubuntu-latest
@@ -46,7 +44,7 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-extras --locked
       - name: Type check with mypy
-        run: uv run mypy src/ --strict
+        run: ./scripts/check.sh --types
 
   test:
     runs-on: ubuntu-latest
@@ -86,3 +84,20 @@ jobs:
           persist-credentials: false
       - name: Run deterministic e2e contract tests in Docker
         run: ./scripts/test-e2e-docker.sh
+
+  release-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the engine bundled in the pinned Release Please action
+        run: >-
+          npm install --prefix "$RUNNER_TEMP/release-engine" --ignore-scripts
+          --no-audit --no-fund release-please@17.6.0
+      - name: Exercise actual version, lockfile and explicit override paths
+        env:
+          RELEASE_PLEASE_MODULE: ${{ runner.temp }}/release-engine/node_modules/release-please
+        run: node scripts/check-release-config.cjs
+      - name: Check release metadata before dependency synchronization
+        run: python3 scripts/release.py check

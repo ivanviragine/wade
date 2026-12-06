@@ -1,0 +1,69 @@
+name: Prepare Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_as:
+        description: Optional exact MAJOR.MINOR.PATCH override for the pending release PR
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# One pending refresh is sufficient: Release Please scans all unreleased work.
+concurrency:
+  group: release-pr-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate an optional version override
+        env:
+          RELEASE_AS: ${{ inputs.release_as }}
+        run: |
+          if [[ -n "$RELEASE_AS" && ! "$RELEASE_AS" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Version override must be exactly MAJOR.MINOR.PATCH." >&2
+            exit 1
+          fi
+      - name: Generate release App token
+        id: app-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+      - name: Maintain the release PR or tag its reviewed merge
+        if: inputs.release_as == ''
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+      # The pinned action ignores release-as in manifest mode. Its matching CLI
+      # correctly forwards this option to Manifest.fromManifest.
+      - name: Install the matching engine for an explicit version override
+        if: inputs.release_as != ''
+        run: >-
+          npm install --prefix "$RUNNER_TEMP/release-engine" --ignore-scripts
+          --no-audit --no-fund release-please@17.6.0
+      - name: Prepare the explicitly requested release PR
+        if: inputs.release_as != ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RELEASE_AS: ${{ inputs.release_as }}
+        run: |
+          umask 077
+          token_file="$(mktemp "$RUNNER_TEMP/release-token.XXXXXX")"
+          trap 'rm -f "$token_file"' EXIT
+          printf '%s' "$GH_TOKEN" > "$token_file"
+          "$RUNNER_TEMP/release-engine/node_modules/.bin/release-please" release-pr \
+            --repo-url "$GITHUB_REPOSITORY" --target-branch main \
+            --release-as "$RELEASE_AS" --token "$token_file"
