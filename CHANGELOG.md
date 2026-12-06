@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [1.7.1](https://github.com/ivanviragine/wade/compare/v1.7.0...v1.7.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **release:** automate reviewed release batches and verified publication ([#572](https://github.com/ivanviragine/wade/issues/572)) ([0ded2ce](https://github.com/ivanviragine/wade/commit/0ded2ce41ed347a3ca3ab5e0d9f27342c842287c))
+
 ## [v1.7.0] — 2026-12-05
 
 ### Features
