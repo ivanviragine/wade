@@ -49,6 +49,11 @@ jobs:
         run: python3 scripts/release.py check --tag "$RELEASE_TAG"
       - name: Install locked development dependencies
         run: uv sync --all-extras --locked --python 3.13
+      - name: Configure git for the release tests
+        run: |
+          git config --global user.email "test@wade.dev"
+          git config --global user.name "wade test"
+          git config --global init.defaultBranch main
       - name: Run the release quality gate
         run: ./scripts/check-all.sh
       - name: Build once and clean-install wheel and source archive
