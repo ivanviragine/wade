@@ -54,6 +54,9 @@ wade-hook = "wade.hooks.cli:cli_main"
 Homepage = "https://github.com/ivanviragine/wade"
 Repository = "https://github.com/ivanviragine/wade"
 
+[tool.release-checks]
+primary-command = "wade"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/wade"]
 

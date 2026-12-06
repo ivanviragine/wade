@@ -126,6 +126,12 @@ def sync_lockfile() -> bool:
 
 
 def main() -> None:
+    if (ROOT_DIR / "release-please-config.json").exists():
+        raise SystemExit(
+            "Releases are prepared in reviewed PRs by Prepare Release. "
+            "This legacy script no longer edits managed versions or tags; "
+            "see docs/dev/releases.md."
+        )
     # Parse args
     args = sys.argv[1:]
     dry_run = "--dry-run" in args

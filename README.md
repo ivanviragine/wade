@@ -1728,8 +1728,9 @@ Detects your install method (`uv tool`, `pipx`, Homebrew) and upgrades automatic
 
 See [CONTRIBUTING.md](https://github.com/ivanviragine/wade/blob/main/CONTRIBUTING.md).
 
-Maintainers ship batches through the [deliberate release process](https://github.com/ivanviragine/wade/blob/main/docs/dev/releases.md).
-Merged PRs run CI; they do not automatically bump versions or create releases.
+Maintainers ship batches through the [reviewed release-PR process](https://github.com/ivanviragine/wade/blob/main/docs/dev/releases.md).
+Normal merges refresh one pending release PR. Merge that reviewed PR to approve
+automatic tagging, verified PyPI publication and public GitHub release notes.
 
 ## License
 

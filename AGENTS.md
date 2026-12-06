@@ -40,19 +40,21 @@ Two distinct worlds interact in this codebase. Always be clear which one you are
 | `./scripts/check.sh --types` | Type check (strict mypy) only |
 | `./scripts/fmt.sh` | Auto-format source in-place |
 | `./scripts/check-all.sh` | Full checklist (test + check) |
+| `./scripts/check-package.sh` | Build, inspect source/template assets, and clean-install both distributions |
 
 ```bash
 uv pip install -e ".[dev]"           # Install for development
-uv run python scripts/auto_version.py patch # Version bump (patch/minor/major)
-
-# Version bumps MUST be done with the script above. NEVER bump pyproject.toml
-# manually, as the script generates CHANGELOG.md and git tags automatically.
 ```
 
-Release versions are chosen deliberately for a batch of changes. Merging a PR
-does not bump the version or create a draft release. Merge the version commit
-through a pull request before pushing its tag. Follow
-[`docs/dev/releases.md`](docs/dev/releases.md) when shipping a release.
+Normal merges maintain one pending Release Please PR. Its reviewed merge is
+approval to ship: the App tags that commit, `publish.yml` tests and publishes
+the exact artifacts, verifies public PyPI hashes and a clean install, then
+publishes the GitHub notes. Release Please synchronizes `pyproject.toml`,
+`__version__`, `uv.lock`, its manifest and the changelog; never edit versions as
+an ordinary manual bump. Legacy local release/version hooks are retired.
+Follow [`docs/dev/releases.md`](docs/dev/releases.md). Standalone release
+preflight helpers use the standard library before dependency synchronization;
+WADE runtime/service code keeps the architecture and model rules below.
 
 > Full commands reference: see `docs/dev/architecture.md`
 
@@ -245,8 +247,9 @@ The right-column artifacts (workflow, frozen skill bundle, support skills, the `
 ### Commits
 
 Use [Conventional Commits](https://www.conventionalcommits.org/):
-`feat:` (minor), `fix:` (patch), `docs:` (patch), `refactor:` (patch),
-`test:` (patch), `chore:` (patch). Breaking changes (`feat!:`) -> major.
+`feat:` (minor), `fix:` (patch). Documentation, refactors, tests and maintenance
+accumulate until a release-worthy change. Breaking changes (`feat!:`) -> major,
+including below 1.0. See the release guide for an explicit version override.
 
 ## Change Checklist
 

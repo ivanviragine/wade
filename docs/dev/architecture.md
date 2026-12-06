@@ -31,16 +31,13 @@ RUN_LIVE_AI_TESTS=1 ANTHROPIC_API_KEY=... WADE_LIVE_AI_TIMEOUT=45 ./scripts/test
 # Auto-format source
 ./scripts/fmt.sh
 
-# Version bump
-uv run python scripts/auto_version.py patch           # bug fixes, docs (0.1.0 -> 0.1.1)
-uv run python scripts/auto_version.py minor           # new features, flags (0.1.0 -> 0.2.0)
-uv run python scripts/auto_version.py major           # breaking changes (0.1.0 -> 1.0.0)
-uv run python scripts/auto_version.py minor --dry-run # preview only
+# Refresh the pending reviewed release PR
+gh workflow run auto-version.yml --ref main
+# Optional exact stable-version override (review the resulting PR)
+gh workflow run auto-version.yml --ref main -f release_as=X.Y.Z
 
-# Generate changelog
-uv run python scripts/changelog.py                   # write CHANGELOG.md
-uv run python scripts/changelog.py --stdout          # print to stdout
-uv run python scripts/changelog.py --tag v1.0.0      # label unreleased as v1.0.0
+# Inspect legacy local Git history without replacing the managed changelog
+uv run python scripts/changelog.py --stdout
 
 ```
 
