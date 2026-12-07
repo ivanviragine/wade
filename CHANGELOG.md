@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [1.8.0](https://github.com/ivanviragine/wade/compare/v1.7.1...v1.8.0) (2026-12-07)
+
+
+### Features
+
+* **review:** share usage and preview standalone reviewer capacity ([#576](https://github.com/ivanviragine/wade/issues/576)) ([9a450fa](https://github.com/ivanviragine/wade/commit/9a450fa24247d2906b461572b6d5e5da0cc72403))
+
 ## [1.7.1](https://github.com/ivanviragine/wade/compare/v1.7.0...v1.7.1) (2026-12-06)
 
 
