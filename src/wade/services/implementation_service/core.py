@@ -11,7 +11,6 @@ from __future__ import annotations
 import contextlib
 import re
 import tempfile
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -19,6 +18,7 @@ from uuid import uuid4
 import structlog
 from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID, EffortLevel
+from pydantic import AwareDatetime, BaseModel
 
 from wade.config.loader import load_config
 from wade.git import branch as git_branch
@@ -151,11 +151,10 @@ def _resume_autonomy_args(adapter: AbstractAITool, permission_mode: PermissionMo
 _detect_ai_cli_env = detect_ai_cli_env
 
 
-@dataclass(frozen=True)
-class _ImplementationAttempt:
+class _ImplementationAttempt(BaseModel, frozen=True):
     identity: str
     working_dir: Path
-    started_at: datetime
+    started_at: AwareDatetime
     exit_code: int
     effort: EffortLevel | None
     resumed: bool
