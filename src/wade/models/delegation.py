@@ -6,6 +6,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from crossby.models.ai import TokenUsage
+from crossby.models.capacity import CapacityTarget
 from pydantic import BaseModel, Field
 
 from wade.models.config import DEFAULT_SANDBOX
@@ -61,6 +62,8 @@ class DelegationRequest(BaseModel):
     # ``None`` by direct constructions that have no meaningful command to offer —
     # the finding is still reported, just without a copyable command.
     invocation_id: str | None = None
+    usage_workflow: str = "wade.delegation"
+    capacity_target: CapacityTarget | None = None
     # Service-verified ownership metadata, never inferred from model output.
     knowledge_plan_filename: str | None = None
     knowledge_task_ids: tuple[str, ...] = ()
@@ -74,6 +77,7 @@ class DelegationUsageAttempt(BaseModel):
 
     attempt: int = Field(ge=1)
     status: str
+    provider_attempt_id: str | None = None
     session_id: str | None = None
     usage: TokenUsage | None = None
 

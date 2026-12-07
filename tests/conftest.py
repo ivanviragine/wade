@@ -12,6 +12,15 @@ from wade.utils.runtime_env import CODEX_IDENTITY_ENV_VARS, SANDBOX_SIGNAL_ENV_V
 
 
 @pytest.fixture(autouse=True)
+def _isolate_crossby_history(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    state = str(tmp_path_factory.getbasetemp() / "crossby-state")
+    monkeypatch.setenv("XDG_STATE_HOME", state)
+    monkeypatch.setenv("LOCALAPPDATA", state)
+
+
+@pytest.fixture(autouse=True)
 def _neutral_sandbox_signals(monkeypatch: pytest.MonkeyPatch) -> None:
     """Assess the parent runtime as ``UNKNOWN`` unless a test says otherwise.
 

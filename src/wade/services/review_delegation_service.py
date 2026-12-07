@@ -9,7 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import structlog
-from crossby.models.ai import EffortLevel
+from crossby import api
+from crossby.ai_tools import AbstractAITool, HeadlessPreflightError
+from crossby.models.ai import AIToolID, EffortLevel
 from rich.markup import escape
 
 from wade.config.loader import load_config
@@ -22,6 +24,7 @@ from wade.models.delegation import DelegationMode, DelegationRequest, Delegation
 from wade.models.permission import PermissionMode
 from wade.models.session_manifest import ReviewOutcome
 from wade.models.workflow import DelegationKind, SessionKind
+from wade.services import review_capacity
 from wade.services.ai_resolution import (
     SandboxCapabilityError,
     build_relaunch_command,
@@ -34,6 +37,7 @@ from wade.services.ai_resolution import (
     resolve_sandbox,
 )
 from wade.services.delegation_service import (
+    build_headless_request,
     delegate,
     effective_timeout,
     extended_timeout,
@@ -48,13 +52,17 @@ from wade.services.review_record_service import (
     read_review_record,
     write_review_record,
 )
-from wade.services.session_composition_service import load_session_manifest
+from wade.services.session_composition_service import (
+    load_session_manifest,
+    session_state_present,
+)
 from wade.services.skill_invocation_service import (
     PreparedDelegationMethod,
     SkillInvocationError,
     cleanup_delegation_bundle,
     compose_delegation_prompt,
     prepare_delegation_method,
+    standalone_method_digest,
 )
 from wade.skills.installer import load_prompt_template
 from wade.ui.console import console
@@ -358,6 +366,7 @@ def _run_review_delegation(
     relaunch_skills: list[str] | None = None,
     relaunch_staged: bool = False,
     knowledge_plan_filename: str | None = None,
+    capacity_target: api.CapacityTarget | None = None,
 ) -> DelegationResult:
     """Shared pipeline: config load → mode resolve → AI resolve → confirm → delegate → display.
 
@@ -419,9 +428,14 @@ def _run_review_delegation(
     resolved_sandbox = DEFAULT_SANDBOX
 
     if delegation_mode != DelegationMode.PROMPT:
-        resolved_tool = resolve_ai_tool(ai_tool, config, command=command)
-        resolved_model = resolve_model(model, config, command=command, tool=resolved_tool)
-        resolved_effort = resolve_effort(effort, config, command=command, tool=resolved_tool)
+        if capacity_target is not None:
+            resolved_tool = capacity_target.tool.value
+            resolved_model = capacity_target.model
+            resolved_effort = capacity_target.effort
+        else:
+            resolved_tool = resolve_ai_tool(ai_tool, config, command=command)
+            resolved_model = resolve_model(model, config, command=command, tool=resolved_tool)
+            resolved_effort = resolve_effort(effort, config, command=command, tool=resolved_tool)
         resolved_permission_mode = resolve_permission_mode(
             permission_mode, yolo, config, command=command
         )
@@ -531,6 +545,8 @@ def _run_review_delegation(
         operation=_OPERATION_LABELS.get(command),
         relaunch_command=relaunch_command,
         knowledge_plan_filename=knowledge_plan_filename,
+        capacity_target=capacity_target,
+        usage_workflow=f"wade.{delegation_kind.value}" if delegation_kind else f"wade.{command}",
     )
 
     if delegation_mode == DelegationMode.HEADLESS:
@@ -1159,6 +1175,162 @@ def _report_failed_review(
         console.hint(possible_inherited_sandbox_cause(parent))
 
 
+def _preview_capacity_options(
+    candidates: tuple[str, ...],
+    *,
+    repo_root: Path,
+    content: str,
+    diff_lines: int,
+    config: ProjectConfig,
+    cmd_config: AICommandConfig,
+    sandbox: bool,
+) -> api.CapacityTarget | None:
+    command = "review_implementation"
+    viable: list[api.CapacityPreview] = []
+    for spec in candidates:
+        parts = [part.strip() for part in spec.split(":")]
+        if len(parts) not in (2, 3) or not all(parts):
+            console.detail(f"{spec} — use TOOL:MODEL[:EFFORT].", markup=False)
+            continue
+        try:
+            tool = AIToolID(parts[0])
+            model = resolve_model(parts[1], config, command=command, tool=tool)
+            if model is None:
+                raise ValueError("Model is incompatible with the tool.")
+            raw_effort = parts[2] if len(parts) == 3 else None
+            effort = (
+                None
+                if raw_effort == "none"
+                else resolve_effort(raw_effort, config, command=command, tool=tool)
+            )
+            if raw_effort not in (None, "none") and effort is None:
+                raise ValueError("Requested effort is unavailable.")
+            target = api.CapacityTarget(
+                tool=tool,
+                model=model,
+                effort=effort,
+                working_dir=repo_root,
+                workflow="wade.code-review",
+                diff_lines=diff_lines,
+            )
+            adapter = AbstractAITool.get(tool)
+            enforce_sandbox_capability(tool.value, sandbox)
+            effort_str = effort.value if effort else None
+            request = DelegationRequest(
+                mode=DelegationMode.HEADLESS,
+                prompt=content,
+                ai_tool=tool.value,
+                model=model,
+                effort=effort_str,
+                cwd=repo_root,
+                sandbox=sandbox,
+                timeout=effective_timeout(content, cmd_config.timeout, effort_str),
+            )
+            adapter.preflight_headless_session(build_headless_request(request, adapter))
+            (preview,) = api.preview_capacity((target,))
+        except (
+            HeadlessPreflightError,
+            api.UsageHistoryError,
+            KeyError,
+            OSError,
+            ValueError,
+        ) as exc:
+            console.detail(f"{spec} — ineligible. {exc}", markup=False)
+            continue
+        fits = review_capacity.eligible(preview)
+        label = f"{tool.value}/{model} ({effort.value if effort else 'native effort'})"
+        status = "eligible" if fits else "ineligible"
+        console.detail(f"{label} — {status}. {review_capacity.summarize(preview)}", markup=False)
+        if fits:
+            viable.append(preview)
+    return max(viable, key=review_capacity.rank).target if viable else None
+
+
+def _capacity_review_result(message: str, *, success: bool = False) -> DelegationResult:
+    if not success:
+        console.error(escape(message))
+    return DelegationResult(
+        success=success,
+        feedback=message,
+        mode=DelegationMode.HEADLESS,
+        skipped=success,
+        never_launched=True,
+        exit_code=0 if success else 1,
+    )
+
+
+def _approved_capacity(
+    *,
+    candidates: tuple[str, ...],
+    plan: str | None,
+    preview: bool,
+    repo_root: Path,
+    config: ProjectConfig,
+    cmd_config: AICommandConfig,
+    staged: bool,
+    sandbox: bool | None,
+    skills: list[str] | None,
+) -> api.CapacityTarget | DelegationResult:
+    if session_state_present(repo_root):
+        return _capacity_review_result(
+            "Capacity selection requires a standalone review outside an active WADE session."
+        )
+    resolved_sandbox = resolve_sandbox(sandbox, config, "review_implementation")
+    head = git_repo.rev_parse(repo_root, "HEAD")
+    diffs = _collect_review_diffs(repo_root, config)
+    diff_input = diffs.review_input(staged_only=staged)
+    if not diff_input:
+        return _capacity_review_result("No changes match this review.")
+    content = _compose_review_input(
+        diffs, plan=_read_optional_plan(repo_root), feedback=None, staged_only=staged
+    )
+    method_digest = standalone_method_digest(
+        config, DelegationKind.CODE_REVIEW, root=repo_root, skills=skills
+    )
+    selected = _preview_capacity_options(
+        candidates,
+        repo_root=repo_root,
+        content=content,
+        diff_lines=len(diff_input.splitlines()),
+        config=config,
+        cmd_config=cmd_config,
+        sandbox=resolved_sandbox,
+    )
+    if selected is None:
+        return _capacity_review_result("No eligible candidate. Choose an explicit review binding.")
+    identifier = review_capacity.approval_id(
+        selected,
+        head=head,
+        content=content,
+        staged=staged,
+        sandbox=resolved_sandbox,
+        method_digest=method_digest,
+        timeout=cmd_config.timeout,
+    )
+    if preview:
+        effort = selected.effort.value if selected.effort else "native effort"
+        console.detail(
+            f"Proposed reviewer {selected.tool.value}/{selected.model} ({effort})", markup=False
+        )
+        argv = ["wade", "review", "implementation", "--capacity-plan", identifier]
+        if staged:
+            argv.append("--staged")
+        if sandbox is not None:
+            argv.append("--sandbox" if sandbox else "--no-sandbox")
+        for skill in skills or ():
+            argv.extend(("--skill", skill))
+        for candidate in candidates:
+            argv.extend(("--capacity-candidate", candidate))
+        console.detail(shlex.join(argv), markup=False)
+        return _capacity_review_result(identifier, success=True)
+    if plan != identifier:
+        return _capacity_review_result(
+            "Capacity approval no longer matches the proposed binding or review input. "
+            "Run a new capacity preview."
+        )
+    return selected
+
+
 def review_implementation(
     *,
     staged: bool = False,
@@ -1175,6 +1347,9 @@ def review_implementation(
     sandbox: bool | None = None,
     skills: list[str] | None = None,
     ack_self_review: bool = False,
+    capacity_candidates: list[str] | None = None,
+    capacity_preview: bool = False,
+    capacity_plan: str | None = None,
 ) -> DelegationResult:
     """Review implementation changes via the delegation infrastructure."""
     config, cmd_config = _load_review_config("review_implementation")
@@ -1226,6 +1401,45 @@ def review_implementation(
             exit_code=1,
         )
 
+    capacity_target = None
+    if capacity_candidates or capacity_preview or capacity_plan is not None:
+        if (
+            not capacity_candidates
+            or len(capacity_candidates) > 6
+            or capacity_preview == (capacity_plan is not None)
+        ):
+            return _capacity_review_result(
+                "Supply up to six --capacity-candidate options with either "
+                "--capacity-preview or its --capacity-plan ID."
+            )
+        if (
+            ack_self_review
+            or any(value is not None for value in (ai_tool, model, effort))
+            or mode not in (None, DelegationMode.HEADLESS)
+        ):
+            return _capacity_review_result(
+                "Capacity selection requires a standalone headless review without "
+                "AI overrides or self-review."
+            )
+        try:
+            decision = _approved_capacity(
+                candidates=tuple(dict.fromkeys(capacity_candidates)),
+                plan=capacity_plan,
+                preview=capacity_preview,
+                repo_root=repo_root,
+                config=config,
+                cmd_config=cmd_config,
+                staged=staged,
+                sandbox=sandbox,
+                skills=skills,
+            )
+        except (GitError, OSError, SkillInvocationError) as exc:
+            return _capacity_review_result(f"Could not preview review capacity: {exc}")
+        if isinstance(decision, DelegationResult):
+            return decision
+        capacity_target = decision
+        mode = DelegationMode.HEADLESS
+
     try:
         prepared = prepare_delegation_method(
             config,
@@ -1241,6 +1455,9 @@ def review_implementation(
             mode=DelegationMode.PROMPT,
             exit_code=1,
         )
+
+    if capacity_target is not None and prepared.host_session is not None:
+        return _capacity_review_result("A managed session now owns this review.")
 
     # Resolve the frozen session binding before collecting any diff: the binding
     # selects whether an implementation re-review can safely narrow its committed
@@ -1269,7 +1486,7 @@ def review_implementation(
             exit_code=1,
         )
 
-    if diffs.empty:
+    if diffs.empty and capacity_target is None:
         message = "No committed, staged, or unstaged changes to review."
         console.warn(message)
         _record_binding_outcome(repo_root, head, prepared, ReviewOutcome.NO_DIFF)
@@ -1281,7 +1498,7 @@ def review_implementation(
             skipped=True,
         )
 
-    if staged and not diffs.staged:
+    if staged and not diffs.staged and capacity_target is None:
         message = (
             "No staged changes to review, but committed or unstaged changes exist. "
             "Stage the intended changes or rerun without --staged."
@@ -1335,6 +1552,17 @@ def review_implementation(
             feedback=input_context.feedback,
             staged_only=staged,
         )
+        if capacity_target is not None and capacity_plan != review_capacity.approval_id(
+            capacity_target,
+            head=head,
+            content=diff_content,
+            staged=staged,
+            sandbox=resolve_sandbox(sandbox, config, "review_implementation"),
+            method_digest=prepared.binding.digest,
+            timeout=cmd_config.timeout,
+        ):
+            cleanup_delegation_bundle(prepared, preserve=False)
+            return _capacity_review_result("The review input changed. Run a new capacity preview.")
         template = load_prompt_template("review-code.md")
         try:
             result = _run_review_delegation(
@@ -1362,6 +1590,7 @@ def review_implementation(
                 cwd=repo_root,
                 relaunch_skills=skills,
                 relaunch_staged=staged,
+                capacity_target=capacity_target,
             )
         except SkillInvocationError as exc:
             console.error(str(exc))
@@ -1376,6 +1605,8 @@ def review_implementation(
         # receipt for a launched reviewer that returned no assessment.
         result = _require_review_assessment(result)
         cleanup_delegation_bundle(prepared, preserve=not result.success)
+        if capacity_target is not None:
+            return result
         # Count completed reviews, launched failures and real timeouts. A
         # reviewer that could not launch (missing login/PATH, sandbox denial, etc.)
         # has not consumed a review→fix cycle; counting it would make `done` skip a

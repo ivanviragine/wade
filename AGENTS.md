@@ -130,6 +130,10 @@ Headless delegation uses Crossby's public structured runtime, not raw CLI stdout
 Provider flags, protocol decoding and native usage stay upstream. WADE aggregates
 only final per-attempt usage envelopes and stores operation accounting under the
 Git-common-dir `.wade/usage/delegations/`; this is never review-gate evidence.
+Provider attempts are also recorded in Crossby's metadata-only shared usage
+history. Standalone code review can preview capacity before creating its
+operation bundle. Approval hashes the concrete backend, review input, and
+methodology digest. The preview and history do not certify a closing review.
 
 Native planning prefers Crossby's ordinary interactive launch with native Plan
 mode and supported approval flags. For deferred startup (currently Codex), WADE

@@ -8,7 +8,8 @@ from pathlib import Path
 
 from wade.git import repo as git_repo
 from wade.models.config import ProjectConfig
-from wade.models.session_manifest import ResolvedBinding
+from wade.models.session_manifest import ResolvedBinding, compute_binding_digest
+from wade.models.skill import BindingComponent, SkillRef
 from wade.models.workflow import DelegationKind, SessionKind
 from wade.services.session_composition_service import (
     SessionCompositionError,
@@ -17,7 +18,9 @@ from wade.services.session_composition_service import (
     parse_skill_overrides,
     resolve_delegation_refs,
 )
+from wade.skills.discovery import SkillInventory
 from wade.skills.materializer import materialize_delegation_bundle
+from wade.skills.resolver import resolve_skill_refs
 from wade.skills.validation import SkillValidationError, inspect_skill
 from wade.utils.templates import load_prompt_template
 
@@ -75,6 +78,47 @@ def _read_binding_method(root: Path, binding: ResolvedBinding) -> str:
     return "\n".join(sections)
 
 
+def _standalone_method_inputs(
+    config: ProjectConfig,
+    kind: DelegationKind,
+    root: Path,
+    override: tuple[SkillRef, ...] | None,
+) -> tuple[tuple[SkillRef, ...], SkillInventory]:
+    refs, _source = resolve_delegation_refs(config, kind, override=override)
+    try:
+        main_root = git_repo.main_checkout_root(root)
+    except git_repo.GitError:
+        main_root = root
+    return refs, discover_inventory(config, root, main_root)
+
+
+def standalone_method_digest(
+    config: ProjectConfig,
+    kind: DelegationKind,
+    *,
+    root: Path,
+    skills: list[str] | None,
+) -> str:
+    """Resolve the methodology identity without writing an operation bundle."""
+    try:
+        refs, inventory = _standalone_method_inputs(
+            config, kind, root, parse_skill_overrides(skills)
+        )
+        selections = resolve_skill_refs(refs, inventory)
+        return compute_binding_digest(
+            tuple(
+                BindingComponent(
+                    position=position,
+                    canonical_ref=selection.ref.canonical,
+                    content_digest=selection.skill.descriptor.content_digest,
+                )
+                for position, selection in enumerate(selections)
+            )
+        )
+    except (ValueError, OSError) as exc:
+        raise SkillInvocationError(f"Cannot preview {kind.value} methodology: {exc}") from exc
+
+
 def prepare_delegation_method(
     config: ProjectConfig,
     kind: DelegationKind,
@@ -109,12 +153,7 @@ def prepare_delegation_method(
         )
 
     try:
-        refs, _source = resolve_delegation_refs(config, kind, override=override)
-        try:
-            main_root = git_repo.main_checkout_root(root)
-        except Exception:
-            main_root = root
-        inventory = discover_inventory(config, root, main_root)
+        refs, inventory = _standalone_method_inputs(config, kind, root, override)
         manifest, bundle = materialize_delegation_bundle(
             root,
             kind=kind,

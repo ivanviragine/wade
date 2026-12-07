@@ -200,6 +200,8 @@ class TestImplementationLaunchContext:
         spy.launch.assert_not_called()
         resolve_model.assert_not_called()
         assert usage.call_args.kwargs["model"] is None
+        attempt = usage.call_args.kwargs["attempt"]
+        assert attempt.resumed and attempt.working_dir == worktree
         assert lifecycle.call_args.kwargs["model"] == "grok-4.7"
 
     def test_detached_initial_launch(self, worktree: Path) -> None:

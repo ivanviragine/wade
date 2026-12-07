@@ -158,6 +158,17 @@ def review_implementation_cmd(
     skill: list[str] | None = typer.Option(  # noqa: B008
         None, "--skill", help="Review methodology skill ref. Repeat for an ordered binding."
     ),
+    capacity_candidate: list[str] | None = typer.Option(  # noqa: B008
+        None,
+        "--capacity-candidate",
+        help="Allowed headless review binding TOOL:MODEL[:EFFORT]. Repeat to compare.",
+    ),
+    capacity_preview: bool = typer.Option(
+        False, "--capacity-preview", help="Compare quota without launching a reviewer."
+    ),
+    capacity_plan: str | None = typer.Option(
+        None, "--capacity-plan", help="Approve the candidate and input shown in a capacity preview."
+    ),
     ack_self_review: bool = typer.Option(
         False,
         "--ack-self-review",
@@ -182,6 +193,9 @@ def review_implementation_cmd(
         sandbox=sandbox,
         skills=skill,
         ack_self_review=ack_self_review,
+        capacity_candidates=capacity_candidate,
+        capacity_preview=capacity_preview,
+        capacity_plan=capacity_plan,
     )
     if ack_self_review:
         if result.success and not result.skipped:

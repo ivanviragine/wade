@@ -17,7 +17,9 @@ import shutil
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import structlog
 from crossby.ai_tools import (
@@ -81,6 +83,7 @@ from wade.services.session_composition_service import (
     load_session_manifest_strict,
     validate_frozen_session_bundle,
 )
+from wade.services.shared_usage import has_provider_evidence, record_provider_usage
 from wade.services.task_service import (
     add_complexity_label,
     add_planned_by_labels,
@@ -732,10 +735,34 @@ def run_ai_planning_session(
     ):
         # Public identity-bearing consent: Crossby owns the terminal and process.
         handler = terminal_interaction_handler
-    result = adapter.run_plan_session(
-        request.model_copy(update={"prompt": prompt}),
-        interaction_handler=handler,
-    )
+    attempt_id = uuid4().hex
+    started_at = datetime.now(UTC)
+
+    def account(outcome: str, usage: TokenUsage | None) -> None:
+        record_provider_usage(
+            attempt_id=attempt_id,
+            workflow="wade.plan",
+            project=Path(source_root),
+            working_dir=request.working_dir,
+            tool=adapter.TOOL_ID,
+            model=request.model,
+            effort=request.effort,
+            started_at=started_at,
+            outcome=outcome,
+            usage=usage,
+            source="crossby.plan_session",
+        )
+
+    try:
+        result = adapter.run_plan_session(
+            request.model_copy(update={"prompt": prompt}),
+            interaction_handler=handler,
+        )
+    except PlanSessionError as exc:
+        if exc.session_id or exc.turn_id:
+            account("cancelled" if cancelled else "failed", None)
+        raise
+    account("cancelled" if cancelled else "succeeded", result.usage)
     if cancelled:
         native_plan.save_artifact(request.working_dir, result)
         raise KeyboardInterrupt
@@ -800,6 +827,8 @@ def run_interactive_planning_session(
                 raise ValueError("Planning CLI reported task submission out of order")
             submitted = True
 
+    attempt_id = uuid4().hex
+    started_at = datetime.now(UTC)
     exit_code = adapter.launch(
         request.working_dir,
         model=request.model,
@@ -815,12 +844,32 @@ def run_interactive_planning_session(
         network_access=request.network_access,
         **permission_mode_launch_kwargs(permission_mode),
     )
+    usage = None
+    if transcript.is_file():
+        try:
+            usage = adapter.parse_transcript(transcript)
+        except (OSError, ValueError) as exc:
+            logger.warning("plan.usage_transcript_unavailable", reason=type(exc).__name__)
+    submitted_to_provider = submitted or (exit_code == 0 and not deferred_input)
+    if submitted_to_provider or has_provider_evidence(usage):
+        record_provider_usage(
+            attempt_id=attempt_id,
+            workflow="wade.plan",
+            project=Path(source_root),
+            working_dir=request.working_dir,
+            tool=adapter.TOOL_ID,
+            model=request.model,
+            effort=request.effort,
+            started_at=started_at,
+            outcome="succeeded" if exit_code == 0 and submitted_to_provider else "failed",
+            usage=usage,
+            source="crossby.plan_transcript",
+        )
     if exit_code != 0:
         raise ValueError(f"Native planning CLI exited with code {exit_code}; output was retained")
     if deferred_input and not submitted:
         raise ValueError("Native Plan task submission was not confirmed; output was retained")
     bundle = interactive_plan.collect(request.working_dir, before_content=before_content)
-    usage = adapter.parse_transcript(transcript) if transcript.is_file() else None
     return bundle, usage
 
 
