@@ -11,7 +11,10 @@ from __future__ import annotations
 import contextlib
 import re
 import tempfile
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import structlog
 from crossby.ai_tools import AbstractAITool
@@ -73,6 +76,7 @@ from wade.services.implementation_service.usage_tracking import (
     _usage_has_token_metrics,
 )
 from wade.services.prompt_delivery import deliver_prompt_if_needed
+from wade.services.shared_usage import has_provider_evidence, record_provider_usage
 from wade.services.task_service import (
     add_implemented_by_labels,
     add_in_progress_label,
@@ -147,6 +151,16 @@ def _resume_autonomy_args(adapter: AbstractAITool, permission_mode: PermissionMo
 _detect_ai_cli_env = detect_ai_cli_env
 
 
+@dataclass(frozen=True)
+class _ImplementationAttempt:
+    identity: str
+    working_dir: Path
+    started_at: datetime
+    exit_code: int
+    effort: EffortLevel | None
+    resumed: bool
+
+
 def _capture_post_session_usage(
     transcript_path: Path | None,
     adapter: AbstractAITool,
@@ -156,6 +170,8 @@ def _capture_post_session_usage(
     model: str | None,
     issue_number: str | None = None,
     provider: AbstractTaskProvider | None = None,
+    *,
+    attempt: _ImplementationAttempt | None = None,
 ) -> str | None:
     """Post-AI-exit processing: parse transcript, update PR and issue with token usage.
 
@@ -174,6 +190,22 @@ def _capture_post_session_usage(
 
     has_tokens = _usage_has_token_metrics(usage)
     has_session = bool(usage and usage.session_id)
+    if attempt is not None and has_provider_evidence(usage):
+        record_provider_usage(
+            attempt_id=attempt.identity,
+            workflow="wade.implementation",
+            project=repo_root,
+            working_dir=attempt.working_dir,
+            tool=ai_tool,
+            model=model,
+            effort=None if attempt.resumed else attempt.effort,
+            started_at=attempt.started_at,
+            outcome="succeeded" if attempt.exit_code == 0 else "failed",
+            usage=usage,
+            source="crossby.implementation_transcript",
+            scope="session" if attempt.resumed else "invocation",
+        )
+
     if not has_tokens and not has_session:
         logger.warning("implementation.no_token_usage", transcript=str(transcript_path))
         console.warn(f"No token usage found in transcript: {transcript_path}")
@@ -1119,6 +1151,7 @@ def start(
             adapter: AbstractAITool | None = None
             launch_completed = False
             detected_model: str | None = None
+            attempt: _ImplementationAttempt | None = None
             try:
                 adapter = AbstractAITool.get(AIToolID(resolved_tool))
 
@@ -1146,6 +1179,8 @@ def start(
                         # resolved permission mode and run at the default tier.
                         resume_cmd += _resume_autonomy_args(adapter, resolved_permission_mode)
 
+                attempt_id = uuid4().hex
+                started_at = datetime.now(UTC)
                 if resume_session_id and resume_cmd is not None:
                     logger.info(
                         "ai_tool.resume",
@@ -1174,6 +1209,14 @@ def start(
                         **permission_mode_launch_kwargs(resolved_permission_mode),
                     )
 
+                attempt = _ImplementationAttempt(
+                    identity=attempt_id,
+                    working_dir=worktree_path,
+                    started_at=started_at,
+                    exit_code=exit_code,
+                    effort=resolved_effort,
+                    resumed=resume_session_id is not None and resume_cmd is not None,
+                )
                 launch_completed = True
                 logger.info("implementation.ai_exited", exit_code=exit_code, tool=resolved_tool)
 
@@ -1213,6 +1256,7 @@ def start(
                         model=resolved_model,
                         issue_number=task.id,
                         provider=provider,
+                        attempt=attempt,
                     )
 
                 if launch_completed:

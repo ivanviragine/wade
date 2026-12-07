@@ -648,6 +648,21 @@ complete branch change and its full-branch result contract, which overrides the
 feedback-fix method's narrow scope. A successful `review-pr-comments-session
 done` clears the cycle so later feedback starts from the then-current PR head.
 
+### Preview capacity for a standalone review
+
+```sh
+wade review implementation --capacity-preview \
+  --capacity-candidate grok:composer-2.5:none
+```
+
+Repeat `--capacity-candidate TOOL:MODEL[:EFFORT]` to compare approved backends.
+Use `:none` for a tool's native effort. The preview checks native eligibility
+and shows the limiting quota window, remaining capacity, and any available
+run estimate without launching a reviewer. Run the command it prints with
+`--capacity-plan` to approve the proposed binding and review input. If either
+changes, request a fresh preview. WADE checks the approved binding again at
+launch and before any retry. Managed reviews use their frozen session binding.
+
 ### The auto-launched review session
 
 The auto-launched **review session** — the one started when you pick **"Wait
@@ -1154,6 +1169,13 @@ attempts. These are provider-reported counts, not estimates of missing usage.
 Receipts survive deletion of dependency-analysis worktrees, contain no prompts or
 assessment text, and grant no review approval. Interactive usage continues to
 depend on the provider's transcript support.
+
+Use `crossby stats --all-projects` to see WADE's headless delegations,
+managed planning runs, and transcript-verified implementation attempts
+alongside the other apps. The shared history groups linked worktrees and
+records reported usage for each attempt. A resumed implementation
+transcript is recorded as session-scoped so cumulative counters stay out of
+invocation totals.
 
 ### AI runtime sandbox profile
 

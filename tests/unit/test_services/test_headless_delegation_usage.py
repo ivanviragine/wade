@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from crossby import api
 from crossby.ai_tools import AbstractAITool, HeadlessPreflightError, HeadlessTransportError
 from crossby.models.ai import (
     AIToolID,
@@ -139,6 +142,80 @@ def test_timeout_retry_counts_each_native_envelope_once(adapter: MagicMock) -> N
     assert all(
         call.args[0].resume_id is None for call in adapter.run_headless_session.call_args_list
     )
+
+
+def test_shared_history_records_native_retries_once_across_worktrees(
+    adapter: MagicMock, tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_git_repo.parent / "usage"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_git_repo.parent / "usage"))
+    linked = tmp_git_repo.parent / "linked"
+    subprocess.run(
+        ["git", "worktree", "add", "--detach", str(linked)],
+        cwd=tmp_git_repo,
+        check=True,
+        capture_output=True,
+    )
+    now = datetime.now(UTC)
+    nested = api.UsageAttempt(
+        attempt_id="magoo:nested-fixture",
+        app="magoo",
+        workflow="magoo.review.reviewer",
+        project=linked.resolve(),
+        tool=AIToolID.CLAUDE,
+        started_at=now,
+        finished_at=now,
+        outcome="succeeded",
+        usage=api.RunUsage(source="fixture", scope="invocation", input_tokens=2),
+    )
+    api.record_usage_attempt(nested)
+    run_results(
+        adapter,
+        [
+            native_result(HeadlessTerminalStatus.TIMED_OUT, TokenUsage(input_tokens=0)),
+            native_result(),
+        ],
+    )
+    result = delegate_with(adapter, cwd=linked, model="opus")
+    rows = api.query_usage_attempts(project=tmp_git_repo).attempts
+    assert len(rows) == 3
+    wade = {row.attempt_id: row for row in rows if row.app == "wade"}
+    first, second = (wade[item.provider_attempt_id] for item in result.usage_attempts)
+    assert (
+        first.outcome == "timed_out" and first.usage is not None and first.usage.input_tokens == 0
+    )
+    assert second.outcome == "succeeded" and second.usage is None
+    assert first.working_dir == second.working_dir == linked.resolve()
+    assert first.project == second.project == tmp_git_repo.resolve()
+    assert len({first.attempt_id, second.attempt_id}) == 2
+
+
+def test_capacity_loss_blocks_retry_and_keeps_first_attempt(
+    adapter: MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = api.CapacityTarget(tool=AIToolID.CLAUDE, model="opus", working_dir=tmp_path)
+    window = api.CapacityWindow(
+        reading=api.QuotaWindow(name="Included"),
+        pool_key="fixture",
+        window_id="fixture-week",
+        account_verified=True,
+        stable_pool=True,
+        can_measure_account_delta=True,
+        remaining_percent=70,
+    )
+    available = api.CapacityPreview(target=target, status="available", windows=(window,))
+    unavailable = api.CapacityPreview(target=target, status="stale")
+    readings = iter([available, unavailable, unavailable])
+    monkeypatch.setattr(api, "preview_capacity", lambda *args, **kwargs: (next(readings),))
+    run_results(
+        adapter, [native_result(HeadlessTerminalStatus.TIMED_OUT, TokenUsage(input_tokens=7))]
+    )
+    result = delegate_with(adapter, cwd=tmp_path, model="opus", capacity_target=target)
+    assert not result.success and result.timed_out and not result.never_launched
+    assert "new capacity preview" in result.feedback
+    assert result.usage is not None and result.usage.input_tokens == 7
+    assert len(result.usage_attempts) == 1
+    adapter.run_headless_session.assert_called_once()
 
 
 @pytest.mark.parametrize(

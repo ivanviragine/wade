@@ -519,6 +519,7 @@ def _run_delegation(
         knowledge_task_ids=knowledge_task_ids,
         knowledge_delegation_digest=knowledge_delegation_digest,
         invocation_id=invocation_id,
+        usage_workflow="wade.dependency-analysis",
         **({"timeout": timeout} if timeout is not None else {}),
     )
     result = delegate(request)

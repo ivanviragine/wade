@@ -15,9 +15,11 @@ import subprocess
 import tempfile
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import structlog
+from crossby import api
 from crossby.ai_tools import AbstractAITool, HeadlessPreflightError, HeadlessTransportError
 from crossby.models.ai import (
     AIToolID,
@@ -42,6 +44,8 @@ from wade.models.permission import permission_mode_launch_kwargs
 from wade.services.ai_resolution import LAUNCH_NETWORK_ACCESS, announce_inherited_sandbox
 from wade.services.delegation_usage import combine_attempt_usage, save_usage_receipt, usage_summary
 from wade.services.prompt_delivery import deliver_prompt_if_needed
+from wade.services.review_capacity import eligible
+from wade.services.shared_usage import record_provider_usage
 from wade.ui import prompts
 from wade.ui.console import console
 from wade.utils.runtime_env import detect_parent_runtime, requires_unsandboxed_relaunch
@@ -343,46 +347,12 @@ def _headless_result(
     )
 
 
-def _delegate_headless(
-    request: DelegationRequest,
-    *,
-    before_launch: Callable[[], bool] | None = None,
-) -> DelegationResult:
-    """Run AI non-interactively and capture stdout."""
+def build_headless_request(
+    request: DelegationRequest, adapter: AbstractAITool
+) -> HeadlessSessionRequest:
+    """Translate WADE's bounded execution policy into the native request."""
     session_cwd = request.cwd or Path.cwd()
-
-    # The three guards below all return *before* a process exists, so each is
-    # unambiguously "never launched" — no interpretation required.
-    if not request.ai_tool:
-        return DelegationResult(
-            success=False,
-            feedback="No AI tool specified for headless mode",
-            mode=DelegationMode.HEADLESS,
-            exit_code=1,
-            never_launched=True,
-        )
-
-    try:
-        adapter = AbstractAITool.get(AIToolID(request.ai_tool))
-    except (ValueError, KeyError):
-        return DelegationResult(
-            success=False,
-            feedback=f"Unknown AI tool: {request.ai_tool}",
-            mode=DelegationMode.HEADLESS,
-            exit_code=1,
-            never_launched=True,
-        )
-
     caps = adapter.capabilities()
-    if not caps.supports_headless or not caps.headless_flag:
-        return DelegationResult(
-            success=False,
-            feedback=f"AI tool {request.ai_tool} does not support headless mode",
-            mode=DelegationMode.HEADLESS,
-            exit_code=1,
-            never_launched=True,
-        )
-
     # Headless commands (deps, review_*) are read/analytical and never need an
     # autonomy grant, so the headless path always runs at ``default`` — any
     # configured permission mode is intentionally ignored here (see
@@ -407,7 +377,7 @@ def _delegate_headless(
         and not caps.sandboxes_writes
         and not caps.supports_sandbox_toggle
     )
-    native_request = HeadlessSessionRequest(
+    return HeadlessSessionRequest(
         prompt=request.prompt,
         working_dir=session_cwd,
         model=request.model,
@@ -420,6 +390,62 @@ def _delegate_headless(
         else None,
         timeout_seconds=request.timeout,
     )
+
+
+def _delegate_headless(
+    request: DelegationRequest,
+    *,
+    before_launch: Callable[[], bool] | None = None,
+) -> DelegationResult:
+    """Run AI non-interactively and capture stdout."""
+    # The three guards below all return *before* a process exists, so each is
+    # unambiguously "never launched" — no interpretation required.
+    if not request.ai_tool:
+        return DelegationResult(
+            success=False,
+            feedback="No AI tool specified for headless mode",
+            mode=DelegationMode.HEADLESS,
+            exit_code=1,
+            never_launched=True,
+        )
+
+    try:
+        tool = AIToolID(request.ai_tool)
+        adapter = AbstractAITool.get(tool)
+    except (ValueError, KeyError):
+        return DelegationResult(
+            success=False,
+            feedback=f"Unknown AI tool: {request.ai_tool}",
+            mode=DelegationMode.HEADLESS,
+            exit_code=1,
+            never_launched=True,
+        )
+
+    caps = adapter.capabilities()
+    if not caps.supports_headless or not caps.headless_flag:
+        return DelegationResult(
+            success=False,
+            feedback=f"AI tool {request.ai_tool} does not support headless mode",
+            mode=DelegationMode.HEADLESS,
+            exit_code=1,
+            never_launched=True,
+        )
+
+    native_request = build_headless_request(request, adapter)
+    target = request.capacity_target
+    if target is not None and (
+        tool != target.tool
+        or native_request.model != target.model
+        or native_request.effort != target.effort
+        or native_request.working_dir.resolve() != target.working_dir
+    ):
+        return DelegationResult(
+            success=False,
+            feedback="The review launch does not match the approved capacity binding.",
+            mode=DelegationMode.HEADLESS,
+            exit_code=1,
+            never_launched=True,
+        )
 
     # First attempt at request.timeout; on timeout (never on a crash) retry once
     # at a longer budget. extended_timeout bounds the *sum* of both legs, so the
@@ -471,11 +497,52 @@ def _delegate_headless(
                 f"once with a longer budget ({budget}s; worst-case total "
                 f"{request.timeout + budget}s). Keep it in the foreground."
             )
+        before = None
+        if target is not None:
+            try:
+                (before,) = api.preview_capacity((target,))
+            except (api.UsageHistoryError, OSError, ValueError) as exc:
+                logger.warning("review.capacity_unavailable", reason=type(exc).__name__)
+            if before is None or not eligible(before):
+                result = DelegationResult(
+                    success=False,
+                    mode=DelegationMode.HEADLESS,
+                    exit_code=1,
+                    never_launched=not usage_attempts,
+                    timed_out=timed_out_before_final_attempt,
+                    feedback=(
+                        "The approved review binding no longer has verified headroom. "
+                        "Run a new capacity preview before approving a different binding."
+                    ),
+                )
+                return accounted(result, index)
+        attempt_id = uuid.uuid4().hex
+        started_at = datetime.now(UTC)
         result = _run_headless_once(
             adapter,
             native_request.model_copy(update={"timeout_seconds": budget}),
             before_launch,
         )
+        if result.usage_attempts:
+            (native_attempt,) = result.usage_attempts
+            record_provider_usage(
+                attempt_id=attempt_id,
+                workflow=request.usage_workflow,
+                project=native_request.working_dir,
+                working_dir=native_request.working_dir,
+                tool=tool,
+                model=native_request.model,
+                effort=native_request.effort,
+                started_at=started_at,
+                outcome=native_attempt.status,
+                usage=native_attempt.usage,
+                source="crossby.headless_session",
+                diff_lines=target.diff_lines if target else None,
+                before=before,
+            )
+            result.usage_attempts = (
+                native_attempt.model_copy(update={"provider_attempt_id": f"wade:{attempt_id}"}),
+            )
         if result.timed_out:
             timed_out_before_final_attempt = True
             if result.feedback != _NO_TIMEOUT_OUTPUT and not result.diagnostics:
