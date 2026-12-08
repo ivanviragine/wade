@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [1.8.1](https://github.com/ivanviragine/wade/compare/v1.8.0...v1.8.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **plan:** restore Codex startup with terminal mode replies ([#578](https://github.com/ivanviragine/wade/issues/578)) ([ed4514a](https://github.com/ivanviragine/wade/commit/ed4514a74c098b0ad62538d87295f5fc6c3ddb9b))
+
 ## [1.8.0](https://github.com/ivanviragine/wade/compare/v1.7.1...v1.8.0) (2026-12-07)
 
 
