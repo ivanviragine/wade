@@ -33,6 +33,7 @@ from crossby.ai_tools import (
 )
 from crossby.ai_tools.plan_mode import PlanModeLaunchError
 from crossby.models.ai import (
+    AIToolID,
     EffortLevel,
     PlanApprovalPolicy,
     PlanArtifactLocation,
@@ -1890,6 +1891,16 @@ def plan(
             for native_path in exc.paths:
                 console.hint(f"Native recovery reference (not imported): {native_path}")
         console.error(f"Planning failed ({category}): {message}", markup=False)
+        if (
+            interactive
+            and isinstance(exc, PlanModeLaunchError)
+            and exc.tool_id == AIToolID.CODEX
+            and message == "Input interrupted automatic Plan startup; task not retried"
+        ):
+            console.hint(
+                "Crossby rejected input during Codex Plan startup. An automatic terminal reply "
+                "can trigger this even without typing. Try another terminal or planning tool."
+            )
         if isinstance(
             exc,
             (
@@ -3056,7 +3067,11 @@ def _retain_finalization_failed_handoff(
 
 
 def _report_preserved_plans(count: int, location: Path) -> None:
-    """Point the user at the ``count`` salvaged plan files under ``location``."""
+    """Point the user at the salvaged plans or native session files."""
+    if count == 0:
+        console.info("Saved planning session files, with no imported plan files.")
+        console.hint(f"Planning session files: {location}")
+        return
     console.info(
         f"Preserved {count} generated plan file(s) — fix the reported "
         "errors and re-run `wade plan` instead of regenerating from scratch."

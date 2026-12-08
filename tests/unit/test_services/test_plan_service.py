@@ -13,6 +13,7 @@ import pytest
 from crossby.ai_tools import AbstractAITool, PlanSessionError
 from crossby.ai_tools.plan_mode import (
     PlanArtifactMalformedError,
+    PlanModeLaunchError,
     PlanSessionUnsupportedError,
     PlanTransportError,
 )
@@ -22,6 +23,7 @@ from crossby.models.ai import (
     PlanApprovalPolicy,
     PlanArtifactSource,
     PlanCommandPolicy,
+    PlanModeActivation,
     PlanSessionBinding,
     PlanSessionRequest,
     PlanSessionResult,
@@ -405,7 +407,6 @@ def collected_harness(
     provider.read_task.return_value = Task(id="330", title="feat: existing", body="Original body")
     # Exercise the retained collector path independently of Codex's new TUI capability.
     from crossby.ai_tools.codex import CodexAdapter
-    from crossby.models.ai import PlanModeActivation
 
     collected_caps = CodexAdapter().capabilities()
     collected_caps = collected_caps.model_copy(
@@ -972,6 +973,51 @@ class TestPlanDone:
 
 
 class TestPlanOrchestrator:
+    def test_codex_startup_input_rejection_reports_saved_session_files(
+        self,
+        collected_harness: tuple[ProjectConfig, MagicMock, MagicMock, Path],
+        tmp_path: Path,
+    ) -> None:
+        from crossby.ai_tools.codex import CodexAdapter
+
+        from wade.models.workflow import SessionKind
+        from wade.services.session_composition_service import compose_session
+
+        config, provider, collect, root = collected_harness
+        compose_session(root, tmp_path, config, kind=SessionKind.PLAN, task_id=None)
+        collected_caps = CodexAdapter().capabilities()
+        plan_mode = collected_caps.plan_mode.model_copy(
+            update={"activation": PlanModeActivation.TERMINAL_INPUT}
+        )
+        caps = collected_caps.model_copy(update={"plan_mode": plan_mode})
+        error = PlanModeLaunchError(
+            "Input interrupted automatic Plan startup; task not retried",
+            tool_id=AIToolID.CODEX,
+            capability=plan_mode,
+        )
+        preserved = tmp_path / "preserved"
+
+        with (
+            patch.object(CodexAdapter, "capabilities", return_value=caps),
+            patch.object(CodexAdapter, "launch", side_effect=error) as launch,
+            patch("crossby.utils.versioning.detect_binary_version", return_value=(0, 174, 0)),
+            patch("wade.services.plan_service.tempfile.mkdtemp", return_value=str(preserved)),
+            patch("wade.services.plan_service.console") as mock_console,
+        ):
+            assert not plan(project_root=tmp_path)
+
+        launch.assert_called_once()
+        assert launch.call_args.kwargs["prompt"] is None
+        collect.assert_not_called()
+        provider.create_task.assert_not_called()
+        assert (preserved / "terminal.log").is_file()
+        assert (preserved / "interactive-session.json").is_file()
+        assert any(
+            "automatic terminal reply" in str(call) for call in mock_console.hint.call_args_list
+        )
+        mock_console.hint.assert_any_call(f"Planning session files: {preserved}")
+        assert all("regenerating" not in str(call) for call in mock_console.info.call_args_list)
+
     @pytest.mark.parametrize(
         "tool", ["claude", "cursor", "grok", "copilot", "opencode", "antigravity-cli"]
     )

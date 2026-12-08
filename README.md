@@ -474,6 +474,14 @@ launch flag when Codex provides one. WADE requires the task-submitted
 event before collecting the explicit reviewed handoff. Codex can submit plan
 Markdown through `--from-stdin`; no native file destination is assumed.
 
+Crossby 0.86.1 handles the terminal mode replies Codex can request at startup.
+If WADE reports `Input interrupted automatic Plan startup`, Crossby rejected
+terminal input while starting Codex. An automatic terminal reply can trigger
+the error even when you haven't typed anything. Try another terminal or select
+a different planning tool. If WADE reports that it saved session files with no
+imported plans, look in the printed directory for the terminal log and any
+native output.
+
 All native terminals now use the ordinary sandbox default (off), including Codex;
 use `--sandbox` or `ai.plan.sandbox: true` to retain confinement. The retained
 collector fallback has its own safe default (on). Explicit `--sandbox`, `--network-access` /
