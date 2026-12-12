@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [1.9.0](https://github.com/ivanviragine/wade/compare/v1.8.1...v1.9.0) (2026-12-12)
+
+
+### Features
+
+* **models:** adopt Crossby 0.87 for GPT-6.3 Astra and Gemini 4 Carbon ([#583](https://github.com/ivanviragine/wade/issues/583)) ([1172f71](https://github.com/ivanviragine/wade/commit/1172f7186d05aa71b0e8a1bf343d294a53409b31))
+
 ## [1.8.1](https://github.com/ivanviragine/wade/compare/v1.8.0...v1.8.1) (2026-12-08)
 
 
