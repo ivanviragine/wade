@@ -42,7 +42,7 @@ jobs:
           permission-pull-requests: write
       - name: Maintain the release PR or tag its reviewed merge
         if: inputs.release_as == ''
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        uses: googleapis/release-please-action@21a2b05a5faf3c5fea4996318c611f7d506ce848 # v5.0.1
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
@@ -53,7 +53,7 @@ jobs:
         if: inputs.release_as != ''
         run: >-
           npm install --prefix "$RUNNER_TEMP/release-engine" --ignore-scripts
-          --no-audit --no-fund release-please@17.6.0
+          --no-audit --no-fund release-please@17.6.1
       - name: Prepare the explicitly requested release PR
         if: inputs.release_as != ''
         env:
