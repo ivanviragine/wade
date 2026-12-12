@@ -1505,7 +1505,7 @@ and withholds correctness labels. Legacy logs remain intact and require explicit
 Adapters, model/effort resolution, and per-tool config (allowlists, hooks) are powered by [`crossby`](https://github.com/ivanviragine/crossby), WADE's AI-tool-integration dependency.
 
 The model catalog includes GPT-6.2 Astra and Sol (plus GPT-6.1 Terra) for Codex,
-Copilot, and OpenCode, GPT-6.3 Astra for Codex and OpenCode, Claude Fable 5.2,
+Copilot, and OpenCode, GPT-6.3 Astra for Codex, Copilot, and OpenCode, Claude Fable 5.2,
 Gemini 4 Neon, Hydrogen, and Carbon (with `xhigh` effort on Antigravity CLI for
 Neon and Hydrogen), and current Cursor/OpenCode variants. Gemini 4 Argon left
 the catalog ahead of its December 15, 2026 shutdown; use `gemini-4-carbon`. These are available in model selection and
