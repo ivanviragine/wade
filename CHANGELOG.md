@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [1.9.1](https://github.com/ivanviragine/wade/compare/v1.9.0...v1.9.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **models:** adopt Crossby 0.87.1 for Copilot GPT-6.3 Astra ([#585](https://github.com/ivanviragine/wade/issues/585)) ([ab61fdb](https://github.com/ivanviragine/wade/commit/ab61fdb8f2562ae1926d4955dd636ff05084c0e8))
+
 ## [1.9.0](https://github.com/ivanviragine/wade/compare/v1.8.1...v1.9.0) (2026-12-12)
 
 
