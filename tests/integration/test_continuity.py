@@ -68,6 +68,8 @@ def test_cross_tool_checkpoint_preserves_dirty_work(
     assert result.exit_code == 0, result.output
     assert "Test two workers" in result.stdout
     assert "staging state differ" in result.stdout
+    assert "When parked\n2 changed paths" in result.stdout
+    assert "Now\n3 changed paths" in result.stdout
     assert "later" in result.stdout
     assert r"line\nbreak.txt" in result.stdout
     assert before == (
@@ -141,6 +143,12 @@ def test_qualified_task_and_pr_selectors(
     assert "PR change" in runner.invoke(app, ["resume", "--pr", "107"]).stdout
     assert runner.invoke(app, ["resume", "107", "--pr", "107"]).exit_code != 0
     assert runner.invoke(app, ["resume", "--pr", "0"]).exit_code != 0
+    config = root / ".wade.yml"
+    config.write_text("version: 3\nprovider: {name: clickup, settings: {team_id: team-B}}\n")
+    monkeypatch.chdir(other)
+    assert runner.invoke(app, ["resume", "107"]).exit_code != 0
+    config.write_text("version: 3\nprovider: {name: clickup, settings: {team_id: team-A}}\n")
+    assert "Task change" in runner.invoke(app, ["resume", "107"]).stdout
     assert resume(other, task_id="107", provider=tracker).checkpoint.links.task == task
     with pytest.raises(ContinuityError, match="No matching"):
         resume(other, task_id="107", provider=ProviderConfig())
@@ -209,3 +217,43 @@ def test_corrupt_or_redirected_store_preserves_data(tmp_git_repo: Path, home: Pa
     with pytest.raises(ContinuityError, match="preserved"):
         resume(tmp_git_repo)
     assert file.is_symlink() and original.read_text() == '{"version": 99}'
+    sibling = linked(tmp_git_repo, "sibling")
+    other = park(sibling, next_action="check the new path")
+    result = resume(sibling)
+    assert result.checkpoint == other
+    assert "preserved" in result.notices[0]
+    with pytest.raises(ContinuityError, match="preserved"):
+        resume(tmp_git_repo)
+
+
+def test_origin_change_keeps_the_note_and_drops_old_links(tmp_git_repo: Path) -> None:
+    git(tmp_git_repo, "remote", "add", "origin", "git@github.com:acme/first.git")
+    note = "Testar a conexão\ncom duas requisições"
+    pr = PullRequestKey(repository="github.com/acme/first", number=107)
+    park(tmp_git_repo, next_action=note, links=WorkLinks(pr=pr))
+    git(tmp_git_repo, "remote", "set-url", "origin", "git@github.com:acme/next.git")
+    result = park(tmp_git_repo)
+    assert result.next_action == note
+    assert result.links == WorkLinks()
+    view = CliRunner().invoke(app, ["resume", "--repo", str(tmp_git_repo)])
+    assert view.exit_code == 0
+    assert r"conexão\ncom duas requisições" in view.stdout
+
+
+def test_large_change_preserves_note_and_reports_omitted_paths(
+    tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wade.utils import safe_state
+
+    monkeypatch.setattr(safe_state, "MAX_STATE_FILE_BYTES", 1600)
+    for number in range(50):
+        (tmp_git_repo / f"generated-{number}.txt").touch()
+    saved = park(tmp_git_repo, next_action="Check generated output")
+    assert 0 < saved.snapshot.omitted_paths < 50
+    assert len(saved.snapshot.changes) + saved.snapshot.omitted_paths == 50
+    result = resume(tmp_git_repo)
+    assert result.checkpoint == saved
+    assert result.current is not None and len(result.current.changes) == 50
+    assert result.notices == (f"{saved.snapshot.omitted_paths} paths omitted when parking.",)
+    (tmp_git_repo / "one more file").touch()
+    assert any("differ" in n for n in resume(tmp_git_repo).notices)

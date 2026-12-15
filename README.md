@@ -348,13 +348,18 @@ wade resume --repo ../payments
 Parking saves the branch, commit, changed paths, staging state, optional note and
 any known work links under `~/.wade/personal/checkpoints/`. Each branch of each
 worktree has its own checkpoint. Repeating `park` updates that checkpoint.
+For very large changes WADE saves a partial path list and reports the omitted count.
 No file contents are backed up. Keep the worktree until you have saved your edits.
 
 Resume shows the saved handoff and current Git state. It never switches branches,
 modifies files or starts a writer. If several worktrees match, choose a path with
-`--repo` or a branch with `--branch`. When a checkpoint has a verified link,
+`--repo` or a branch with `--branch`. For detached work, use the full saved
+commit ID with `--branch`. When a checkpoint has a verified link,
 `wade resume 107` looks for a task and `wade resume --pr 107` looks for a PR.
-Neither command infers links from branch names. Use `--json` with either
+Neither command infers links from branch names. This first increment supports
+standalone handoffs. Task linking and PR discovery follow in the
+[daily workflow](docs/dev/wade-v2-delivery.md#2a-daily-workflow).
+Use `--json` with either
 `park` or `resume` for structured output.
 
 ### Commands you run

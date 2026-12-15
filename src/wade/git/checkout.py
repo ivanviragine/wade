@@ -29,7 +29,9 @@ def _read(path: Path, *args: str, optional: bool = False) -> str:
             return ""
     except (OSError, UnicodeError) as exc:
         raise GitError(f"Cannot read checkout at {path}: {exc}") from exc
-    raise GitError(f"Cannot read Git {args[0]} at {path}. Check the working directory.")
+    reason = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
+    detail = reason[0] if reason else "Check the working directory."
+    raise GitError(f"Cannot read Git {args[0]} at {path}: {detail}")
 
 
 def _repository(path: Path) -> str | None:
@@ -45,14 +47,19 @@ def _repository(path: Path) -> str | None:
 
 def checkout_locations(path: Path) -> tuple[Path, Path]:
     """Return the physical checkout and shared Git directory, including from subfolders."""
-    paths = (
-        _read(path, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
-        .removesuffix("\n")
-        .split("\n")
-    )
-    if len(paths) != 2 or not all(Path(p).is_absolute() for p in paths):
+    raw = _read(path, "rev-parse", "--show-toplevel", "--git-common-dir")
+    paths = raw.removesuffix("\n").split("\n")
+    if len(paths) != 2 or not Path(paths[0]).is_absolute() or not paths[1]:
         raise GitError(f"Cannot identify the checkout at {path}.")
-    return Path(paths[0]).resolve(), Path(paths[1]).resolve()
+    return Path(paths[0]).resolve(), (path / paths[1]).resolve()
+
+
+def primary_checkout(path: Path) -> Path:
+    """Resolve shared project files from the same repository as the snapshot."""
+    first = _read(path, "worktree", "list", "--porcelain").partition("\n")[0]
+    if not first.startswith("worktree "):
+        raise GitError(f"Cannot locate the primary checkout at {path}.")
+    return Path(first.removeprefix("worktree ")).resolve()
 
 
 def snapshot(path: Path) -> Snapshot:

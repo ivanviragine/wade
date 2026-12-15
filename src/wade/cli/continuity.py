@@ -13,7 +13,11 @@ from wade.services import continuity
 
 
 def _literal(value: str) -> str:
-    return value if value.isprintable() else json.dumps(value, ensure_ascii=True)
+    return "".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in value)
+
+
+def _error(exc: continuity.ContinuityError) -> None:
+    typer.echo("\n".join(_literal(line) for line in str(exc).split("\n")), err=True)
 
 
 def _describe(saved: Checkpoint) -> None:
@@ -26,7 +30,7 @@ def _describe(saved: Checkpoint) -> None:
     if task:
         typer.echo(f"Task    {task.provider}  {_literal(task.task_id)}  ({_literal(task.scope)})")
     if pr:
-        typer.echo(f"PR      {pr.repository}#{pr.number}")
+        typer.echo(f"PR      {_literal(pr.repository)}#{pr.number}")
     if saved.last_check:
         typer.echo(f"Check   {_literal(saved.last_check)} (at park)")
     if saved.next_action:
@@ -34,15 +38,17 @@ def _describe(saved: Checkpoint) -> None:
 
 
 def _changes(state: Snapshot) -> None:
-    if not state.changes:
+    count = len(state.changes) + state.omitted_paths
+    if not count:
         typer.echo("Working tree clean")
         return
-    count = len(state.changes)
     typer.echo(f"{count} changed path{'s' if count != 1 else ''}  ·  index / working tree")
     for item in state.changes[:10]:
         old = f"{_literal(item.original_path)} → " if item.original_path else ""
         typer.echo(f"  {item.status}  {old}{_literal(item.path)}")
-    if count > 10:
+    if state.omitted_paths:
+        typer.echo(f"  {state.omitted_paths} paths omitted from the checkpoint.")
+    elif count > 10:
         typer.echo(f"  … {count - 10} more. Use --json for all paths.")
 
 
@@ -54,7 +60,7 @@ def park_cmd(
     try:
         saved = continuity.park(Path.cwd(), next_action=next_action)
     except continuity.ContinuityError as exc:
-        typer.echo(str(exc), err=True)
+        _error(exc)
         raise typer.Exit(1) from None
     if as_json:
         typer.echo(saved.model_dump_json())
@@ -74,25 +80,30 @@ def resume_cmd(
     """Show where to continue local work, including changes since parking."""
     try:
         result = continuity.resume(
-            Path(repo).expanduser() if repo else Path.cwd(),
+            Path(repo) if repo else Path.cwd(),
             task_id=task_id,
             pr=pr,
             branch=branch,
             exact_checkout=bool(repo),
         )
     except continuity.ContinuityError as exc:
-        typer.echo(str(exc), err=True)
+        _error(exc)
         raise typer.Exit(1) from None
     if as_json:
         typer.echo(result.model_dump_json())
         return
     _describe(result.checkpoint)
     for message in result.notices:
-        typer.echo(message)
+        typer.echo(_literal(message))
     if result.current is None:
         typer.echo("At the time of parking")
         _changes(result.checkpoint.snapshot)
         return
+    saved = result.checkpoint.snapshot
+    if not saved.omitted_paths and saved.changes != result.current.changes:
+        typer.echo("When parked")
+        _changes(saved)
+        typer.echo("Now")
     _changes(result.current)
     folder = result.current.checkout.path
     if not Path.cwd().resolve().is_relative_to(folder) and str(folder).isprintable():

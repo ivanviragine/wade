@@ -51,6 +51,7 @@ class ChangedPath(_Record):
 class Snapshot(_Record):
     checkout: Checkout
     changes: tuple[ChangedPath, ...]
+    omitted_paths: int = Field(default=0, ge=0)
 
 
 class Checkpoint(_Record):
