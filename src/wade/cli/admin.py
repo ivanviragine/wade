@@ -73,6 +73,7 @@ def init(
         typer.echo("Local .wade.yml only. Run wade init in a terminal to approve the first run.")
     else:
         typer.echo("Approved this .wade.yml for first use. No files were committed.")
+    typer.echo("Track work across coding tools with wade repo add . (optional, local only).")
 
 
 @admin_app.command()

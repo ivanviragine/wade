@@ -412,6 +412,48 @@ review for every change. Adding `plan_review` requires a reviewed plan even for
 small changes. See [recipe selection](docs/dev/wade-v2-spec.md#5-recipes)
 for the three review stages, optional tools and round limits.
 
+### Track everyday work across tools
+
+In a terminal, register a checkout once. This works without `wade init` or an
+AI session. The preview lists the linked worktrees' shared scope, supported
+tools and settings files before you confirm.
+
+```bash
+wade repo add ~/work/payments --as payments --exclude 'private/**'
+wade repo list
+wade activity sync --repo payments --dry-run
+wade activity sync --repo payments
+```
+
+Registration enables activity hooks by default in detected Claude Code, Codex
+and Cursor installations. Reload the tools and review their permission prompts.
+WADE uses the same installation that registered the project. It leaves host
+permission settings alone. A separate clone or submodule needs its own
+registration. For a submodule or a checkout created with `--separate-git-dir`,
+register its primary checkout first so WADE can find its linked worktrees.
+
+The hooks run locally. They record start and stop, confirmed edits and hints
+to refresh a PR after a successful action. A clean session opens silently.
+You may see a reminder for a checkpoint or uncommitted changes. A hook never
+changes a task. To recover missed commits, `activity sync` imports the last
+seven days by default. Use `--days 1` for the last 24 hours. Git's configured
+email must match the author or committer. Repeating the import is safe.
+
+Personal records under `~/.wade/personal/` contain times, tools, checkout and
+branch details, commit IDs, paths and PR numbers. Activity records omit file
+contents, conversation text and shell commands. Repeat `--exclude` to add
+relative paths or Git-style globs. For example, `**/secret.env` covers the
+root and all subdirectories. Rules can only exclude. Team settings in the primary checkout's
+`.wade.yml` can add `exclude: {paths: ["generated/**"], branches: ["private/*"]}`.
+Updated filters apply to the next observation and to reads of saved activity.
+
+Use `wade repo add . --no-hooks` for manual use, or
+`wade activity off --repo payments` to pause collection.
+Run `wade activity on --repo payments` to restart.
+Omit `--repo` for the machine switch. Switching
+it on preserves per-repository opt-outs. Explicit commands still work.
+`wade repo remove payments` stops tracking without deleting history or work.
+
 ### Park and resume local work
 
 In the v2 development build, save a handoff in any Git checkout. You can do this
@@ -421,6 +463,7 @@ from an ordinary editor or terminal, without setup, hooks or a running model.
 wade park --next "Try two workers and check the timeout"
 wade resume
 wade resume --repo ../payments
+wade resume --repo payments --branch fix/timeout
 ```
 
 Parking saves the branch, commit, changed paths, staging state, optional note and

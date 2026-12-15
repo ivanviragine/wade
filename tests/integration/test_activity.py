@@ -1,0 +1,715 @@
+"""Personal workflow in disposable homes and real independent Git repositories."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from crossby.hooks import parse_event
+from typer.testing import CliRunner
+
+from wade.cli.main import app
+from wade.git.activity import locate
+from wade.models.activity import Host
+from wade.services import activity, continuity, personal, registration
+from wade.services.observer import observe
+
+runner = CliRunner()
+since = datetime.now(UTC) - timedelta(days=1)
+
+
+@pytest.fixture
+def home(tmp_path: Path, tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "user home"
+    path.mkdir()
+    monkeypatch.setenv("HOME", str(path))
+    for var in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.chdir(tmp_git_repo)
+    monkeypatch.setattr(registration, "confirm_action", lambda *args: True)
+    monkeypatch.setattr(
+        "wade.services.personal_hooks.AbstractAITool.detect_installed",
+        lambda: ["claude", "codex", "cursor"],
+    )
+    return path
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+
+def cli(*args: str, success: bool = True) -> str:
+    result = runner.invoke(app, list(args))
+    assert (result.exit_code == 0) == success, (result.output, result.exception)
+    return result.stdout if success else result.output
+
+
+def events(alias: str = "client") -> list[activity.Evidence]:
+    return activity.history(personal.by_alias(alias), since)
+
+
+def fire(host: Host, event: str, **fields: object) -> str | None:
+    raw = {"cwd": str(Path.cwd()), "hook_event_name": event, **fields}
+    return observe(host, parse_event(json.dumps(raw)))
+
+
+def invoke(host: Host, name: str, checkout: Path, **data: object) -> str:
+    install = next(i for i in personal.registry().installed if i.host == host)
+    row = json.loads(install.file.read_text())["hooks"][name][-1]
+    command = row["command"] if host == "cursor" else row["hooks"][0]["command"]
+    args = shlex.split(command)
+    assert args[0] == sys.executable and args[1:4] == ["-I", "-m", "wade.hooks.activity"]
+    payload = json.dumps({"hook_event_name": name, **data})
+    result = subprocess.run(
+        args,
+        input=payload,
+        cwd=checkout,
+        text=True,
+        capture_output=True,
+        timeout=5,
+        check=True,
+        env={**os.environ, "PATH": "/usr/bin:/bin", "PYTHONPATH": str(checkout)},
+    )
+    assert result.stderr == ""
+    return result.stdout
+
+
+def test_real_installed_hooks_across_tools_and_clones(home: Path) -> None:
+    root = Path.cwd()
+    initial = {
+        "theme": "light",
+        "hooks": {"PostToolUse": [{"hooks": [{"type": "command", "command": "original"}]}]},
+    }
+    target = home / ".claude/settings.json"
+    target.parent.mkdir()
+    target.write_text(json.dumps(initial))
+    assert not (root / ".wade.yml").exists()
+    cli("repo", "add", "--as", "client")
+    original = target.read_bytes()
+    cli("repo", "add")
+    assert target.read_bytes() == original
+    installed = json.loads(cli("repo", "list", "--json"))
+    assert len(installed["projects"]) == 1
+    assert {i["host"] for i in installed["installed"]} == {"claude", "codex", "cursor"}
+    assert not (home / ".codex/config.toml").exists()
+    assert git(root, "status", "--porcelain") == ""
+    linked, clone = root.parent / "client topic", root.parent / "separate"
+    git(root, "worktree", "add", "-qb", "topic", str(linked))
+    git(root, "clone", "-q", str(root), str(clone))
+    assert invoke("claude", "SessionStart", root, cwd=str(root)) == ""
+    # WADE is installed only once per tool. A linked checkout added after enrollment works.
+    assert (
+        invoke(
+            "claude",
+            "PostToolUse",
+            root,
+            cwd=str(root),
+            tool_name="Edit",
+            tool_input={"file_path": str(linked / "notes.md"), "new_string": "DO-NOT-STORE"},
+            tool_response={"success": True},
+            session_id="PRIVATE-SESSION",
+        )
+        == ""
+    )
+    patch = (
+        "*** Begin Patch\n*** Update File: old.py\n*** Move to: new.py\n"
+        "@@\n-old\n+new\n*** Add File: other.py\n+SECRET-CONTENT\n*** End Patch"
+    )
+    for _ in range(2):
+        assert (
+            invoke(
+                "codex",
+                "PostToolUse",
+                linked,
+                cwd=str(linked),
+                tool_name="apply_patch",
+                tool_input={"input": patch},
+                tool_response={"success": True},
+                tool_use_id="patch-1",
+            )
+            == ""
+        )
+    for checkout in [clone, linked]:
+        assert (
+            invoke(
+                "cursor",
+                "afterFileEdit",
+                checkout,
+                workspace_roots=[str(checkout)],
+                file_path="cursor.txt",
+            )
+            == ""
+        )
+    edits = [e for e in events() if e.kind == "edit"]
+    assert len(edits) == 3
+    assert all(e.location.path == linked and e.location.branch == "topic" for e in edits)
+    assert [e.paths for e in edits] == [
+        ("notes.md",),
+        ("new.py", "old.py", "other.py"),
+        ("cursor.txt",),
+    ]
+    stored = "\n".join(p.read_text() for p in (home / ".wade").rglob("*.json"))
+    for secret in ("DO-NOT-STORE", "SECRET-CONTENT", "PRIVATE-SESSION", str(clone)):
+        assert secret not in stored
+    cli("repo", "remove", "client")
+    assert json.loads(target.read_text()) == initial
+    assert not personal.registry().projects
+    assert list((home / ".wade/personal/activity").rglob("*.json"))
+    assert not fire("claude", "SessionStart")
+
+
+def test_hooks_do_not_block_or_treat_requests_as_success(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli("repo", "add", "--as", "client")
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("An edit must not launch Git or a network client")
+
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    monkeypatch.setattr("socket.socket.connect", forbidden)
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": "edited"}}
+    for args in (
+        {**edit, "tool_response": {"success": False}},
+        {**edit, "tool_output": {"is_error": True}},
+        {**edit, "tool_response": '{"exit_code":1}'},
+        {**edit, "result_json": '{"success":false}', "success": True},
+        {**edit, "result": [{"type": "text", "text": '{"isError":true}'}]},
+        {**edit, "status": "denied"},
+        {"tool_name": "Unknown", "tool_input": {"file_path": "unknown"}},
+        {
+            "tool_name": "apply_patch",
+            "tool_input": {"input": "*** Update File: not-confirmed"},
+        },
+        {"tool_name": "Bash", "tool_input": {"command": "gh pr ready 19"}},
+        {
+            "tool_name": "Bash",
+            "tool_input": {"command": "gh pr ready 19"},
+            "tool_response": {"exit_code": 1},
+        },
+        {
+            "tool_name": "Bash",
+            "tool_input": {"command": "gh pr ready 19 || true"},
+            "tool_response": {"exit_code": 0},
+        },
+    ):
+        assert fire("claude", "PostToolUse", **args) is None
+    assert fire("claude", "PreToolUse", **edit) is None
+    assert (
+        fire(
+            "cursor", "afterFileEdit", cwd=None, workspace_roots=["/a", "/b"], file_path="ambiguous"
+        )
+        is None
+    )
+    assert not events()
+    for i in range(20):
+        assert (
+            fire("claude", "PostToolUse", tool_name="Write", tool_input={"file_path": f"{i}.md"})
+            is None
+        )
+    assert len(events()) == 20
+    fire(
+        "claude",
+        "PostToolUse",
+        tool_name="Bash",
+        tool_input={"command": "gh pr ready 19"},
+        tool_response={"exit_code": 0},
+    )
+    assert [e.pr for e in events() if e.kind == "pr_action"] == [19]
+
+
+def test_startup_checkpoint_and_private_paths(home: Path) -> None:
+    root = Path.cwd()
+    (root / ".wade.yml").write_text("version: 3\nexclude:\n  paths: [private/**, .wade.yml]\n")
+    cli("repo", "add", "--as", "client", "--exclude", "personal")
+    for folder in ("private", "personal"):
+        (root / folder).mkdir()
+        (root / folder / "secret").touch()
+        fire(
+            "claude", "PostToolUse", tool_name="Write", tool_input={"file_path": folder + "/secret"}
+        )
+    assert not events()
+    assert not invoke("codex", "SessionStart", root, cwd=str(root))
+    (root / "visible").touch()
+    assert "1 changed" in invoke("cursor", "sessionStart", root, workspace_roots=[str(root)])
+    saved = continuity.park(root, next_action="test again")
+    assert [p.path for p in saved.snapshot.changes] == ["visible"]
+    assert "wade resume" in invoke("claude", "SessionStart", root, cwd=str(root))
+    handoff = json.loads(cli("resume", "--repo", "client", "--json"))
+    assert handoff["checkpoint"]["next_action"] == "test again"
+    cli("repo", "add", "--exclude", "visible")
+    assert "visible" not in cli("resume", "--repo", "client", "--json")
+    assert "secret" not in "\n".join(p.read_text() for p in (home / ".wade").rglob("*.json"))
+    git(root, "switch", "-qc", "another")
+    assert not fire("claude", "SessionStart")
+
+
+def test_shared_hooks_machine_and_project_controls(home: Path) -> None:
+    first, second = Path.cwd(), Path.cwd().parent / "second"
+    git(first, "clone", "-q", str(first), str(second))
+    cli("repo", "add", "--as", "client", "--no-hooks")
+    assert not personal.registry().installed
+    cli("repo", "add", str(second), "--as", "other")
+    assert "another" in cli("repo", "add", str(second), "--as", "client", success=False)
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": "test.py"}}
+    fire("claude", "PostToolUse", **edit)
+    assert not events()
+    cli("activity", "on", "--repo", "client")
+    fire("claude", "PostToolUse", **edit)
+    assert len(events()) == 1
+    cli("activity", "off", "--repo", "client")
+    assert personal.registry().installed
+    cli("repo", "add")
+    fire("claude", "PostToolUse", **edit, tool_use_id="2")
+    fire("claude", "PostToolUse", **edit, cwd=str(second))
+    assert len(events()) == len(events("other")) == 1
+    cli("activity", "off")
+    assert not personal.registry().installed
+    fire("claude", "PostToolUse", **edit, cwd=str(second), tool_use_id="3")
+    assert len(events("other")) == 1
+    cli("activity", "on")
+    assert not personal.by_alias("client").hooks
+    assert personal.by_alias("other").hooks
+    cli("repo", "remove", "other")
+    assert not personal.registry().installed
+
+
+def test_commit_times_dry_run_stop_and_repeated_import(home: Path) -> None:
+    root = Path.cwd()
+    cli("repo", "add", "--as", "client")
+    preview = json.loads(cli("activity", "sync", "--dry-run", "--json"))
+    assert len(preview["events"]) == 1
+    assert not events()
+    before = git(root, "rev-parse", "HEAD")
+    when = git(root, "log", "-1", "--format=%ct")
+    result = json.loads(cli("activity", "sync", "--json"))
+    assert result["events"] == preview["events"]
+    assert len(events()) == 1 and events()[0].location.head == before
+    assert int(events()[0].at.timestamp()) == int(when)
+    assert not json.loads(cli("activity", "sync", "--json"))["events"]
+    # A different developer's change is visible to Git but isn't our activity.
+    git(root, "config", "user.email", "other@example.com")
+    (root / "other").touch()
+    git(root, "add", "other")
+    git(root, "commit", "-qm", "another person")
+    git(root, "config", "user.email", "test@test.com")
+    git(root, "commit", "--allow-empty", "-qm", "empty")
+    (root / "two\nlines").touch()
+    git(root, "add", "two\nlines")
+    git(root, "commit", "-qm", "PRIVATE-COMMIT-MESSAGE")
+    assert invoke("codex", "Stop", root, cwd=str(root), session_id="one") == ""
+    commits = [e for e in events() if e.kind == "commit"]
+    assert len(commits) == 2
+    assert {e.paths for e in commits} == {("README.md",), ("two\nlines",)}
+    assert not json.loads(cli("activity", "sync", "--json"))["events"]
+    assert all(
+        "PRIVATE-COMMIT-MESSAGE" not in p.read_text() for p in (home / ".wade").rglob("*.json")
+    )
+
+
+def test_refusal_or_broken_host_file_preserves_settings(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = home / ".claude/settings.json"
+    broken.parent.mkdir()
+    broken.write_text("{")
+    codex = home / ".codex/config.toml"
+    codex.parent.mkdir()
+    codex.write_text("[features]\nhooks = false\n")
+    with monkeypatch.context() as mock:
+        mock.setattr(registration, "confirm_action", lambda *args: False)
+        cli("repo", "add", success=False)
+        assert not personal.registry().projects
+    cli("repo", "add", "--as", "client")
+    assert broken.read_text() == "{"
+    assert [i.host for i in personal.registry().installed] == ["cursor"]
+    assert "false" in codex.read_text()
+    path = home / ".cursor/hooks.json"
+    data = json.loads(path.read_text())
+    data["hooks"]["afterFileEdit"][0]["timeout"] = 2
+    path.write_text(json.dumps(data))
+    cli("repo", "add")
+    assert len(json.loads(path.read_text())["hooks"]["afterFileEdit"]) == 1
+    cli("repo", "remove", "client")
+    assert json.loads(path.read_text())["hooks"]["afterFileEdit"][0]["timeout"] == 2
+
+
+def test_excluded_branch_and_nested_clone(home: Path) -> None:
+    root = Path.cwd()
+    nested = root / "embedded"
+    git(root, "clone", "-q", str(root), str(nested))
+    (root / ".wade.yml").write_text("version: 3\nexclude: {branches: ['private/*']}\n")
+    cli("repo", "add", "--as", "client")
+    assert locate(nested).path == nested
+    fire("claude", "PostToolUse", tool_name="Write", tool_input={"file_path": "embedded/inner"})
+    git(root, "switch", "-qc", "private/spike")
+    fire("claude", "PostToolUse", tool_name="Write", tool_input={"file_path": "ignored"})
+    assert not fire("claude", "SessionStart")
+    assert not events()
+    cli("park", success=False)
+
+
+def test_patch_line_endings_keep_exclusions_and_edits_in_their_project(home: Path) -> None:
+    cli("repo", "add", "--as", "client", "--exclude", "*.env")
+    patch = (
+        "*** Begin Patch\r\n*** Add File: secret.env\r\n+x\r\n"
+        "*** Update File: visible\r\n*** End Patch\r\n"
+    )
+    cli("repo", "add", "--exclude", "*.env\n", success=False)
+    fire(
+        "codex",
+        "PostToolUse",
+        tool_name="apply_patch",
+        tool_input={"input": patch},
+        tool_output={"exit_code": 0},
+    )
+    fire(
+        "codex",
+        "PostToolUse",
+        tool_name="apply_patch",
+        cwd="relative",
+        tool_input={"input": "*** Add File: uncertain", "workdir": "."},
+        tool_response={"success": True},
+    )
+    assert [event.paths for event in events()] == [("visible",)]
+    assert "secret.env" not in "".join(p.read_text() for p in (home / ".wade").rglob("*.json"))
+
+
+def test_manual_enrollment_leaves_existing_hooks_alone_and_updates_preserve_ownership(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path.cwd()
+    other = root.parent / "other"
+    git(root, "clone", "-q", str(root), str(other))
+    cli("repo", "add", "--as", "client")
+    path = home / ".codex/hooks.json"
+    data = json.loads(path.read_text())
+    del data["hooks"]["Stop"]
+    path.write_text(json.dumps(data))
+    before = path.read_bytes()
+    output = cli("repo", "add", str(other), "--as", "manual", "--no-hooks")
+    assert str(path) not in output
+    assert path.read_bytes() == before
+    monkeypatch.setattr("wade.services.personal_hooks.SHELL_TOOL_NAMES", frozenset({"new_shell"}))
+    cli("repo", "add")
+    rows = json.loads(path.read_text())["hooks"]
+    assert "new_shell" in rows["PostToolUse"][0]["matcher"]
+    assert len(rows["PostToolUse"]) == len(rows["Stop"]) == 1
+    cli("activity", "off")
+    assert not json.loads(path.read_text())["hooks"]
+
+
+@pytest.mark.parametrize("layout", ["separate", "submodule"])
+def test_gitfile_registration_tracks_only_the_verified_root_and_its_worktrees(
+    home: Path, layout: str
+) -> None:
+    parent = Path.cwd()
+    component = parent / "component"
+    if layout == "separate":
+        git(
+            parent,
+            "clone",
+            "-q",
+            "--separate-git-dir",
+            str(home / "metadata"),
+            str(parent),
+            str(component),
+        )
+    else:
+        git(
+            parent,
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            str(parent),
+            "component",
+        )
+    git(component, "config", "user.email", "test@test.com")
+    twin = home / "linked checkout"
+    git(component, "worktree", "add", "-qb", "topic", str(twin))
+    # Standalone handoffs must honor exclusions even before registration.
+    settings = component / ".wade.yml"
+    settings.write_text("version: 3\nexclude: {paths: [private.txt]}\n")
+    (component / "private.txt").touch()
+    (component / "public.txt").touch()
+    saved = continuity.park(component, next_action="verify")
+    assert "public.txt" in saved.model_dump_json()
+    (file,) = (home / ".wade/personal/checkpoints").glob("*/*.json")
+    assert "private.txt" not in file.read_text()
+    settings.write_text("version: 3\nexclude: {paths: ['*.txt']}\n")
+    assert "public.txt" not in continuity.resume(component).model_dump_json()
+    settings.write_text("version: 3\nexclude: {branches: ['*']}\n")
+    with pytest.raises(continuity.ContinuityError, match="excluded"):
+        continuity.park(component)
+    assert not continuity.checkpoints(saved.snapshot.checkout.common_dir)
+    settings.write_text("version: 3\nexclude: {paths: [private.txt]}\n")
+    cli("repo", "add", "--as", "parent")
+    edit = {"tool_name": "Write", "tool_input": {"file_path": "component/changed"}}
+    fire("claude", "PostToolUse", **edit)
+    assert not events("parent")
+    cli("repo", "add", str(component), "--as", "client")
+    cli("repo", "add", str(twin))
+    project = personal.by_alias("client")
+    assert project.root == component
+    assert len(personal.registry().projects) == 2
+    fire("claude", "PostToolUse", **edit)
+    fire("cursor", "afterFileEdit", cwd=str(twin), file_path="work")
+    # A file pointing to the same metadata outside the registered checkout
+    # has no Git backlink proving that it is one of its worktrees.
+    copy = home / "copy"
+    copy.mkdir()
+    (copy / ".git").write_text(f"gitdir: {project.common_dir}\n")
+    fire("cursor", "afterFileEdit", cwd=str(copy), file_path="unrelated")
+    assert [e.location.path for e in events()] == [component, twin]
+    assert not events("parent")
+    imported = json.loads(cli("activity", "sync", "--repo", "client", "--json"))
+    assert not imported["notices"]
+    assert len(imported["events"]) == 1
+    assert imported["events"][0]["location"]["path"] == str(component)
+
+
+def test_parallel_callbacks_preserve_each_change_once(home: Path) -> None:
+    cli("repo", "add", "--as", "client")
+
+    def write(index: int) -> None:
+        fire(
+            "claude",
+            "PostToolUse",
+            tool_name="Write",
+            tool_input={"file_path": f"{index}.txt"},
+            tool_use_id=index,
+        )
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        list(pool.map(write, [*range(10), *range(10)]))
+    assert len(events()) == 10
+    assert {e.paths[0] for e in events()} == {f"{i}.txt" for i in range(10)}
+
+
+def test_pr_refresh_requires_a_successful_action_in_this_repo(home: Path) -> None:
+    root = Path.cwd()
+    git(root, "remote", "add", "origin", "git@github.com:org/client.git")
+    cli("repo", "add", "--as", "client")
+    for name, status in (("client", 1), ("foreign", 0), ("client", 0)):
+        invoke(
+            "cursor",
+            "afterShellExecution",
+            root,
+            workspace_roots=[str(root)],
+            command="gh pr create",
+            exit_code=status,
+            output=f"https://github.com/org/{name}/pull/23",
+        )
+    fire(
+        "claude",
+        "PostToolUse",
+        tool_name="mcp__github__create_pull_request",
+        tool_response=[
+            {"type": "text", "text": json.dumps({"url": "https://github.com/org/client/pull/24"})}
+        ],
+    )
+    fire(
+        "claude",
+        "PostToolUse",
+        tool_name="Bash",
+        tool_input={"command": "gh pr create --fill"},
+        tool_response={"stdout": "https://github.com/org/client/pull/25\n"},
+    )
+    fire(
+        "claude",
+        "PostToolUse",
+        tool_name="Read",
+        tool_input={"command": "gh pr merge 26"},
+        tool_response={"success": True},
+    )
+    assert [(e.kind, e.pr) for e in events()] == [
+        ("pr_action", 23),
+        ("pr_action", 24),
+        ("pr_action", 25),
+    ]
+
+
+def test_no_piped_approval_and_no_hook_effect_for_an_unregistered_repo(
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wade.services.approval import confirm_action
+
+    monkeypatch.setattr(registration, "confirm_action", confirm_action)
+    command = runner.invoke(app, ["repo", "add", "--as", "test"], input="y\n")
+    assert command.exit_code == 1
+    assert "separate terminal" in command.output
+    assert not (home / ".wade/personal").exists()
+    fire("claude", "PostToolUse", tool_name="Write", tool_input={"file_path": "secret.txt"})
+    assert not (home / ".wade/personal").exists()
+
+
+def test_git_style_globs_apply_to_all_evidence_including_root_files(home: Path) -> None:
+    root = Path.cwd()
+    settings = root / ".wade.yml"
+    settings.write_text("version: 3\nexclude: {paths: ['src/**/*.gen.py']}\n")
+    (root / "src").mkdir()
+    (root / "src/generated.gen.py").touch()
+    assert "generated.gen.py" not in cli("park", "--json")
+    cli("repo", "add", "--as", "client", "--exclude", "**/secret.env")
+    files = ["secret.env", "src/secret.env", "src/generated.gen.py", "src/ok.py"]
+    for name in files:
+        (root / name).touch()
+        fire("claude", "PostToolUse", tool_name="Edit", tool_input={"file_path": name})
+    git(root, "add", *files)
+    git(root, "commit", "-qm", "private and public")
+    preview = cli("activity", "sync", "--dry-run", "--json")
+    assert "secret.env" not in preview and "generated.gen.py" not in preview
+    assert "src/ok.py" in preview
+    assert [event.paths for event in events()] == [("src/ok.py",)]
+    cli("repo", "add", "--exclude", "!secret.env", success=False)
+    settings.write_text("version: 3\nexclude: {paths: ['!secret.env']}\n")
+    assert "cannot verify" in cli("park", success=False)
+    settings.write_text("")
+    assert "cannot verify" in cli("park", success=False)
+    settings.write_text("version: 3\nexclude:\n")
+    assert "secret.env" not in cli("park", "--json")
+
+
+def test_changing_exclusions_hides_only_that_branch(home: Path) -> None:
+    root = Path.cwd()
+    cli("repo", "add", "--as", "client")
+    git(root, "switch", "-qc", "public")
+    continuity.park(root, next_action="public")
+    git(root, "switch", "-qc", "private")
+    continuity.park(root, next_action="private")
+    (root / ".wade.yml").write_text("version: 3\nexclude: {branches: [private]}\n")
+    saved = continuity.checkpoints(personal.by_alias("client").common_dir)
+    assert [item.next_action for item in saved] == ["public"]
+    handoff = json.loads(cli("resume", "--branch", "public", "--json"))
+    assert handoff["current"] is None and handoff["checkpoint"]["next_action"] == "public"
+
+
+def test_one_bad_worktree_does_not_drop_the_rest_of_a_patch(home: Path) -> None:
+    root = Path.cwd()
+    cli("repo", "add", "--as", "client")
+    bad = root / "broken"
+    (bad / ".git").mkdir(parents=True)
+    patch = "*** Begin Patch\n*** Add File: broken/a\n+x\n*** Add File: b\n+y\n*** End Patch"
+    fire(
+        "codex",
+        "PostToolUse",
+        tool_name="apply_patch",
+        tool_input={"command": patch},
+        tool_output={"metadata": {"exit_code": 0}},
+    )
+    assert [event.paths for event in events()] == [("b",)]
+
+
+def test_large_commit_retains_attribution_and_matches_preview(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path.cwd()
+    cli("repo", "add", "--as", "client")
+    for index in range(140):
+        (root / f"generated-artifact-{'x' * 180}-{index}.txt").touch()
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "many files")
+    monkeypatch.setattr(activity.safe_state, "MAX_STATE_FILE_BYTES", 2048)
+    preview = json.loads(cli("activity", "sync", "--dry-run", "--json"))
+    imported = json.loads(cli("activity", "sync", "--json"))
+    assert preview["events"] == imported["events"]
+    assert len(imported["events"]) == 2 and not imported["notices"]
+    (sample,) = [event for event in events() if event.partial]
+    assert 0 < len(sample.paths) < 10
+    assert len(sample.model_dump_json().encode()) <= 2048
+
+
+def test_partial_history_reports_unreadable_days_and_retains_other_evidence(home: Path) -> None:
+    cli("repo", "add", "--as", "client")
+    fire("claude", "PostToolUse", tool_name="Edit", tool_input={"file_path": "kept"})
+    day = next((home / ".wade/personal/activity").rglob("*.json")).parent
+    (day / "failed.json").write_text("{")
+    yesterday = day.parent / since.date().isoformat()
+    yesterday.symlink_to(home)
+    notices: list[str] = []
+    items = activity.history(personal.by_alias("client"), since, notices=notices)
+    assert [e.paths for e in items] == [("kept",)]
+    assert len(notices) == 2
+    assert any("cannot read" in message for message in notices)
+    assert any("incomplete" in message for message in notices)
+
+
+def test_malformed_hook_status_is_not_a_command_receipt(home: Path) -> None:
+    cli("repo", "add", "--as", "client")
+    for command, exit_code in (("gh pr merge 7", False), ("gh pr edit 8 '", 0)):
+        fire(
+            "claude",
+            "PostToolUse",
+            tool_name="Bash",
+            tool_input={"command": command},
+            tool_response={"exit_code": exit_code},
+        )
+    assert not events()
+    git(Path.cwd(), "remote", "add", "origin", "https://github.com/acme/client")
+    fire(
+        "codex",
+        "PostToolUse",
+        tool_name="Bash",
+        tool_input={"command": "gh pr create"},
+        tool_response=None,
+        tool_output={"stdout": "https://github.com/acme/client/pull/51"},
+    )
+    assert [event.pr for event in events()] == [51]
+
+
+def test_hook_matching_and_nested_results_in_an_unconfigured_repo(home: Path) -> None:
+    root = Path.cwd()
+    git(root, "remote", "add", "origin", "https://github.com/acme/client")
+    cli("repo", "add", "--as", "client")
+    settings = json.loads((home / ".codex/hooks.json").read_text())
+    matcher = settings["hooks"]["PostToolUse"][0]["matcher"]
+    for name in ("exec_command", "shell", "Bash", "mcp__github__create_pull_request"):
+        assert re.fullmatch(matcher, name)
+    assert not re.fullmatch(matcher, "Read")
+    invoke(
+        "codex",
+        "PostToolUse",
+        root,
+        cwd=str(root),
+        tool_name="exec_command",
+        tool_input={"cmd": "gh pr merge --squash 19"},
+        tool_output='{"exit_code":0}',
+    )
+    url = "https://github.com/acme/client/pull/"
+    for output, code, result in (
+        (f"warning\n{url}20\n", 0, None),
+        (f"{url}21\n{url}22", 0, None),
+        (f"{url}23\n", 0, '{"success":false}'),
+        (f"Could not create a PR\n{url}24", None, None),
+    ):
+        fire(
+            "cursor",
+            "afterShellExecution",
+            command="gh pr create",
+            output=output,
+            exit_code=code,
+            result_json=result,
+        )
+    fire(
+        "codex",
+        "PostToolUse",
+        tool_name="apply_patch",
+        tool_input={"input": "*** Update File: edited.py"},
+        tool_output='{"exit_code":0}',
+    )
+    assert [(event.pr, event.paths) for event in events()] == [
+        (19, ()),
+        (20, ()),
+        (None, ("edited.py",)),
+    ]

@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from wade.config.loader import CONFIG_FILENAME, ConfigError, is_delivery_file
 from wade.config.recipes import parse_settings
-from wade.git.checkout import primary_checkout, snapshot
+from wade.git.checkout import checkpoint_root, primary_checkout, snapshot
 from wade.git.repo import GitError
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import (
@@ -21,12 +21,42 @@ from wade.models.continuity import (
     TaskKey,
     WorkLinks,
 )
+from wade.services import personal
 from wade.utils import safe_state
 from wade.utils.task_identity import TaskIdentityError, validate_task_id
 
 
 class ContinuityError(ValueError):
     """No safe checkpoint could be saved or selected."""
+
+
+class _ExcludedBranchError(ContinuityError):
+    """Do not return a previously saved handoff on an excluded branch."""
+
+
+def resume_target(repo: str | None) -> tuple[Path, bool]:
+    """An alias selects all linked worktrees. A path narrows the selection."""
+    if repo is None:
+        return Path.cwd(), False
+    try:
+        project = next((p for p in personal.registry().projects if p.alias == repo), None)
+    except personal.PersonalError as exc:
+        raise ContinuityError(str(exc)) from exc
+    return (project.root, False) if project else (Path(repo), True)
+
+
+def _visible(state: Snapshot) -> Snapshot:
+    try:
+        project = personal.registration(state.checkout.common_dir)
+        if project:
+            rules = personal.exclusions(project)
+        else:
+            rules = personal.project_exclusions(checkpoint_root(state.checkout))
+        if not personal.observes(state.checkout, rules):
+            raise _ExcludedBranchError("This branch is excluded from personal tracking.")
+        return personal.visible_snapshot(state, rules)
+    except (GitError, personal.PersonalError) as exc:
+        raise ContinuityError(str(exc)) from exc
 
 
 def _snapshot(path: Path) -> Snapshot:
@@ -97,6 +127,15 @@ def _read(common_dir: Path, name: str) -> Checkpoint:
     return saved
 
 
+def has_checkpoint(checkout: Checkout) -> bool:
+    """Session start already knows the visible checkout. Read its record only."""
+    try:
+        saved = _read(checkout.common_dir, _filename(checkout))
+    except ContinuityError:
+        return False
+    return saved.snapshot.checkout.repository == checkout.repository
+
+
 def _names(directory: tuple[str, ...]) -> tuple[str, ...]:
     try:
         return safe_state.list_state_files_strict(Path.home(), directory)
@@ -112,7 +151,10 @@ def checkpoints(common_dir: Path, *, notices: list[str] | None = None) -> list[C
         if not name.endswith(".json"):
             continue
         try:
-            records.append(_read(common_dir, name))
+            saved = _read(common_dir, name)
+            records.append(saved.model_copy(update={"snapshot": _visible(saved.snapshot)}))
+        except _ExcludedBranchError:
+            continue
         except ContinuityError as exc:
             if notices is None:
                 raise
@@ -128,7 +170,7 @@ def park(
     last_check: str | None = None,
 ) -> Checkpoint:
     """Replace only this branch's checkpoint. Verified links come from WADE services."""
-    state = _snapshot(path)
+    state = _visible(_snapshot(path))
     checkout = state.checkout
     directory = _directory(checkout.common_dir)
     name = _filename(checkout)
@@ -227,7 +269,10 @@ def resume(
     checkpoint = choices[0]
     old = checkpoint.snapshot.checkout
     try:
-        current = state if old.path == here.path else snapshot(old.path)
+        current = _visible(state if old.path == here.path else snapshot(old.path))
+    except _ExcludedBranchError:
+        notices.append("The current branch is excluded from personal tracking.")
+        return Recovery(checkpoint=checkpoint, current=None, notices=tuple(notices))
     except GitError as exc:
         current = None
         if old.path.exists():

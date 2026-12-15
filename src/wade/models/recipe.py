@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from crossby.models.ai import AIToolID
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
+from wade.models.activity import Exclusions
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import TaskKey
 from wade.models.skill import BUILTIN_METHODOLOGY_SKILLS, SkillRef, SkillSource
@@ -120,6 +121,7 @@ class Methods(Settings):
 
 class DeliveryConfig(Settings):
     version: Literal[3]
+    exclude: Exclusions | None = None
     project: Project = Project()
     provider: Tracker = Tracker()
     checks: Checks = Checks()

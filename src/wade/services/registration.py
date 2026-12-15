@@ -1,0 +1,135 @@
+"""Preview personal registration, then reconcile shared host entries just once."""
+
+from __future__ import annotations
+
+import shlex
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from wade.git.activity import locate
+from wade.git.checkout import checkout_locations, primary_checkout
+from wade.git.repo import GitError
+from wade.models.activity import Exclusions, HostInstall, PersonalChange, Registration, Registry
+from wade.services import personal_hooks
+from wade.services.approval import confirm_action
+from wade.services.personal import (
+    REGISTRY,
+    PersonalError,
+    by_alias,
+    exclusions,
+    registration,
+    registry,
+    save_registry,
+)
+from wade.utils.filelock import file_lock
+
+PERSONAL_ERRORS = (ValueError, GitError, OSError)
+
+
+def _change(before: Registry, after: Registry, *, discover: bool = False) -> PersonalChange:
+    active = after.enabled and any(p.hooks for p in after.projects)
+    desired = before.installed if active else ()
+    if discover and active:
+        desired = personal_hooks.detected()
+    notices = (
+        ()
+        if desired or not active
+        else ("No supported coding tools detected. Repeat wade repo add after installation.",)
+    )
+    return PersonalChange(
+        before=before,
+        after=after.model_copy(update={"installed": desired}),
+        refresh_hosts=discover and active,
+        notices=notices,
+    )
+
+
+def add(
+    path: Path, *, alias: str | None, hooks: bool | None, exclude: tuple[str, ...]
+) -> PersonalChange:
+    state = registry()
+    checkout, common = checkout_locations(path)
+    previous = registration(common, state)
+    root = primary_checkout(previous.root if previous and previous.root.exists() else path)
+    if checkout_locations(root) != (root, common):
+        raise PersonalError("Registered checkout has changed. Check its location.")
+    name = alias if alias is not None else previous.alias if previous else root.name
+    if any(p.alias == name and p != previous for p in state.projects):
+        raise PersonalError("That alias belongs to another repository. Choose another --as NAME.")
+    local = previous.exclude if previous else Exclusions()
+    paths = tuple(dict.fromkeys((*local.paths, *exclude)))
+    try:
+        filters = Exclusions.model_validate({**local.model_dump(), "paths": paths})
+    except ValidationError:
+        raise PersonalError(
+            "Use relative paths or globs without negation with --exclude."
+        ) from None
+    try:
+        project = Registration(
+            root=root,
+            common_dir=common,
+            alias=name,
+            exclude=filters,
+            hooks=hooks if hooks is not None else previous.hooks if previous else True,
+        )
+    except ValidationError:
+        raise PersonalError(
+            "Choose a short alias with --as NAME, for example --as payments."
+        ) from None
+    for folder in {checkout, root}:
+        location = locate(folder, (project,))
+        if not location or location.common_dir != common or location.path != folder:
+            raise PersonalError("Cannot observe this checkout. Check its Git directory.")
+    exclusions(project)
+    others = tuple(p for p in state.projects if p != previous)
+    return _change(
+        state, state.model_copy(update={"projects": (*others, project)}), discover=project.hooks
+    )
+
+
+def remove(alias: str) -> PersonalChange:
+    state = registry()
+    target = by_alias(alias, state)
+    return _change(
+        state,
+        state.model_copy(update={"projects": tuple(p for p in state.projects if p != target)}),
+    )
+
+
+def toggle(enabled: bool, alias: str | None) -> PersonalChange:
+    state = registry()
+    if alias is None:
+        return _change(state, state.model_copy(update={"enabled": enabled}), discover=enabled)
+    target = by_alias(alias, state)
+    projects = tuple(
+        p.model_copy(update={"hooks": enabled}) if p == target else p for p in state.projects
+    )
+    return _change(state, state.model_copy(update={"projects": projects}), discover=enabled)
+
+
+def apply(change: PersonalChange, *, command: list[str], confirm: bool) -> tuple[str, ...]:
+    if confirm and not confirm_action("Apply this personal setup?", shlex.join(["wade", *command])):
+        raise PersonalError("No changes made.")
+    notices = list(change.notices)
+    with file_lock(Path.home() / ".wade/personal" / REGISTRY, create_parent=False):
+        if change.before != registry():
+            raise PersonalError("Registration changed. Repeat the command.")
+        before = {row.file: row for row in change.before.installed}
+        after = {row.file: row for row in change.after.installed}
+        # Stop observing immediately on opt-out even if a host file is unreadable.
+        save_registry(change.after.model_copy(update={"installed": change.before.installed}))
+        installed: list[HostInstall] = []
+        for file in sorted(before.keys() | after.keys()):
+            old, new = before.get(file), after.get(file)
+            try:
+                if old != new or change.refresh_hosts:
+                    personal_hooks.update_host(old, new)
+                if new:
+                    installed.append(new)
+            except (ValueError, OSError) as exc:
+                notices.append(f"{file} · {exc}")
+                if old:
+                    installed.append(old)
+        save_registry(change.after.model_copy(update={"installed": tuple(installed)}))
+    return tuple(notices)

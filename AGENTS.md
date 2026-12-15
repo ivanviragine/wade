@@ -285,6 +285,14 @@ Local handoffs use `services/continuity.py` and `git/checkout.py`. Keep `park`
 and standalone `resume` offline. Checkpoints are private context, never a
 publication approval or evidence of a passing check.
 
+Personal registration and observation use `services/registration.py`,
+`services/personal.py` and `services/observer.py`. The lean
+`python -I -m wade.hooks.activity` entry point reads Crossby events. Keep
+observation offline and nonblocking. Use `git/activity.py` for checkout
+discovery and commit attribution. Apply exclusions both when recording and
+when displaying history. Test host configuration only with an isolated home,
+including overrides for the Claude and Codex settings directories.
+
 WADE v2 task branches and PRs target `wade-v2`. With v1, pass `--base wade-v2` on each individual launch. See the [delivery map](docs/dev/wade-v2-delivery.md) and record design choices in the [decision log](docs/dev/wade-v2-decisions.md).
 
 Read these on-demand when working in a specific area:

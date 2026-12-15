@@ -1,0 +1,275 @@
+"""Collect positive host evidence. A command's text alone proves no GitHub action."""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from crossby.hooks import SHELL_TOOL_NAMES, HookEvent
+
+from wade.git.activity import locate
+from wade.git.checkout import origin_repository, snapshot
+from wade.models.activity import Evidence, Host, Location, Registry
+from wade.services.activity import reconcile, record, visible_event
+from wade.services.personal import exclusions, observes, registration, registry, visible_snapshot
+
+_EDITS = {"edit", "multiedit", "write", "notebookedit", "apply_patch"}
+_PATCH = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.MULTILINE)
+
+
+def _responses(raw: dict[str, Any]) -> Iterator[object]:
+    """The same result can arrive as an object, JSON text or MCP text content."""
+    for key in ("tool_response", "tool_output", "result", "output", "result_json"):
+        value = raw.get(key)
+        if value is None:
+            continue
+        for part in value if isinstance(value, list) else [value]:
+            if isinstance(part, dict) and "text" in part:
+                yield part
+                part = part["text"]
+            if isinstance(part, str) and part.lstrip().startswith("{"):
+                with suppress(json.JSONDecodeError):
+                    part = json.loads(part)
+            yield part
+
+
+def _outcome(raw: dict[str, Any]) -> bool | None:
+    """Explicit failure wins over any positive outer wrapper."""
+    confirmed = False
+    for data in (raw, *_responses(raw)):
+        if isinstance(data, str):
+            if data.startswith("Success. Updated the following files:"):
+                confirmed = True
+            elif re.match(
+                r"(?i)^(error|failed|denied|cancelled|apply_patch verification failed)", data
+            ):
+                return False
+        if not isinstance(data, dict):
+            continue
+        if isinstance(data.get("metadata"), dict):
+            code = data["metadata"].get("exit_code")
+            if code is not None:
+                if isinstance(code, bool) or code not in (0, "0"):
+                    return False
+                confirmed = True
+        if any(data.get(k) for k in ("error", "is_error", "isError", "interrupted", "denied")):
+            return False
+        status = str(data.get("status", "")).lower()
+        if data.get("success") is False or status in (
+            "failed",
+            "failure",
+            "error",
+            "denied",
+            "cancelled",
+            "canceled",
+            "rejected",
+        ):
+            return False
+        if data.get("success") is True or status in ("success", "succeeded"):
+            confirmed = True
+        for key in ("exit_code", "exitCode", "returncode", "return_code", "exit_status"):
+            if data.get(key) is not None:
+                if isinstance(data[key], bool) or data[key] not in (0, "0"):
+                    return False
+                confirmed = True
+    return True if confirmed else None
+
+
+def _paths(host: Host, event: HookEvent, outcome: bool | None) -> set[str]:
+    if event.event == "afterFileEdit" and host == "cursor":
+        return {event.file_path} if event.file_path else set()
+    if event.event != "post_tool_use" or event.tool_name not in _EDITS:
+        return set()
+    # Claude fires PostToolUse after success. Codex patches can carry failures
+    # on the same event, so require a result. Never infer paths from shell text.
+    if not outcome and (host != "claude" or event.tool_name == "apply_patch"):
+        return set()
+    data = event.raw.get("tool_input") or event.raw.get("toolInput") or {}
+    if not isinstance(data, dict):
+        return set()
+    if event.tool_name == "apply_patch":
+        patch = (
+            data.get("input") or data.get("patch") or data.get("command") or event.raw.get("patch")
+        )
+        return set(_PATCH.findall(patch.replace("\r\n", "\n"))) if isinstance(patch, str) else set()
+    paths = {event.file_path} if event.file_path else set()
+    edits = data.get("edits")
+    for edit in edits if isinstance(edits, list) else []:
+        if isinstance(edit, dict) and isinstance(edit.get("file_path"), str):
+            paths.add(edit["file_path"])
+    return paths
+
+
+def _cwd(event: HookEvent) -> Path | None:
+    data = event.raw.get("tool_input")
+    if isinstance(data, dict):
+        workdir = data.get("workdir")
+        if isinstance(workdir, str) and workdir:
+            if Path(workdir).is_absolute():
+                return Path(workdir)
+            if event.cwd and Path(event.cwd).is_absolute():
+                return Path(event.cwd) / workdir
+            return None
+    if event.cwd and Path(event.cwd).is_absolute():
+        return Path(event.cwd)
+    roots = event.raw.get("workspace_roots")
+    if isinstance(roots, list) and len(roots) == 1 and isinstance(roots[0], str):
+        root = Path(roots[0])
+        if root.is_absolute():
+            return root
+    return None
+
+
+def _pr_number(event: HookEvent, root: Path, outcome: bool | None) -> int | None:
+    # Only request a refresh. A provider read must still verify the PR and state.
+    if event.event not in ("post_tool_use", "afterShellExecution", "afterMCPExecution"):
+        return None
+    command = event.command
+    data = event.raw.get("tool_input")
+    if not command and event.tool_name == "exec_command" and isinstance(data, dict):
+        command = data.get("cmd")
+    if isinstance(command, str) and command:
+        if event.tool_name not in SHELL_TOOL_NAMES and event.event != "afterShellExecution":
+            return None
+        if re.search(r"[;&|$<>\x60\n]", command):
+            return None
+        args = shlex.split(command)
+        if (
+            args[:2] != ["gh", "pr"]
+            or len(args) < 3
+            or args[2] not in {"create", "ready", "merge", "edit"}
+        ):
+            return None
+        if any(
+            a in ("--help", "-h", "--dry-run", "--web") or a.startswith(("-R", "--repo"))
+            for a in args
+        ):
+            return None
+        if outcome and args[2] != "create":
+            for arg in args[3:]:
+                if arg.isdecimal():
+                    return int(arg)
+                if arg not in {
+                    "--squash",
+                    "--merge",
+                    "--rebase",
+                    "--delete-branch",
+                    "--auto",
+                    "--undo",
+                }:
+                    break
+    elif not re.fullmatch(
+        r"(?:mcp__.+__)?(?:create|update|merge)_pull_request", event.tool_name or ""
+    ):
+        return None
+    # Hosts often return a PR URL instead of a separate shell exit code.
+    matches = set()
+    for response in _responses(event.raw):
+        if isinstance(response, dict):
+            if response.get("merged") is False:
+                return None
+            response = response.get("html_url") or response.get("url") or response.get("stdout")
+        if isinstance(response, str):
+            # Without an exit status, only a standalone URL is positive evidence.
+            for line in response.splitlines() if outcome else [response]:
+                match = re.fullmatch(
+                    r"https://([^/]+/[^/]+/[^/]+)/pull/([1-9][0-9]*)", line.strip()
+                )
+                if match:
+                    matches.add((match[1].lower(), int(match[2])))
+    if len(matches) == 1:
+        repository, number = matches.pop()
+        if repository == origin_repository(root):
+            return number
+    return None
+
+
+def _edits(
+    state: Registry, host: Host, paths: set[str], cwd: Path | None, call: str, now: datetime
+) -> None:
+    groups: dict[Location, set[str]] = defaultdict(set)
+    for name in paths:
+        if not name or "\0" in name or (not Path(name).is_absolute() and not cwd):
+            continue
+        # A broken worktree or unreadable project must not silence the rest
+        # of a patch spanning several repositories.
+        with suppress(OSError, ValueError, RuntimeError):
+            target = ((cwd or Path("/")) / name).resolve()
+            place = locate(target.parent, state.projects)
+            if place:
+                groups[place].add(target.relative_to(place.path).as_posix())
+    for location, names in groups.items():
+        project = registration(location.common_dir, state)
+        if project and project.hooks:
+            edit = Evidence(
+                kind="edit", at=now, source=host, location=location, paths=tuple(sorted(names))
+            )
+            with suppress(OSError, ValueError):
+                item = visible_event(edit, exclusions(project))
+                if item:
+                    record(item, call=call)
+
+
+def observe(host: Host, event: HookEvent) -> str | None:
+    state = registry()
+    if not state.enabled or not state.projects:
+        return None
+    cwd = _cwd(event)
+    now = datetime.now(UTC)
+    session = event.raw.get("session_id") or event.raw.get("conversation_id") or ""
+    call_id = event.raw.get("tool_use_id") or event.raw.get("tool_call_id") or ""
+    call = f"{session}:{call_id}"
+    outcome = None
+    if event.event not in ("session_start", "stop"):
+        outcome = _outcome(event.raw)
+        if outcome is False:
+            return None
+        paths = _paths(host, event, outcome)
+        if paths:
+            _edits(state, host, paths, cwd, call, now)
+            return None
+    location = locate(cwd, state.projects) if cwd else None
+    if not location:
+        return None
+    project = registration(location.common_dir, state)
+    if not project or not project.hooks:
+        return None
+    rules = exclusions(project)
+    if not observes(location, rules):
+        return None
+    if event.event not in ("session_start", "stop"):
+        try:
+            number = _pr_number(event, location.path, outcome)
+        except ValueError:  # Unparseable shell quoting or incomplete host JSON.
+            return None
+        if not number:
+            return None
+        record(
+            Evidence(kind="pr_action", at=now, source=host, location=location, pr=number), call=call
+        )
+    elif event.event == "stop":
+        record(Evidence(kind="stop", at=now, source=host, location=location), call=call)
+        reconcile(location, rules, now - timedelta(days=1))
+    else:
+        from wade.services.continuity import has_checkpoint
+
+        live = visible_snapshot(snapshot(location.path), rules)
+        if (
+            live.checkout.common_dir != location.common_dir
+            or live.checkout.branch != location.branch
+        ):
+            return None
+        place = location.model_copy(update={"head": live.checkout.head})
+        record(Evidence(kind="start", at=now, source=host, location=place), call=call)
+        if has_checkpoint(live.checkout):
+            return "WADE has a parked checkpoint here. Use wade resume to inspect it."
+        if live.changes:
+            return f"WADE found {len(live.changes)} changed paths. Use wade park to save a handoff."
+    return None

@@ -69,7 +69,7 @@ def park_cmd(
 def resume_cmd(
     task_id: str | None = typer.Argument(None, help="Exact task ID linked to the checkpoint."),
     pr: int | None = typer.Option(None, "--pr", min=1, help="Linked pull request number."),
-    repo: str | None = typer.Option(None, "--repo", help="Path to a specific checkout."),
+    repo: str | None = typer.Option(None, "--repo", help="Registered alias or checkout path."),
     branch: str | None = typer.Option(None, "--branch", help="Saved branch or detached commit."),
     as_json: bool = typer.Option(False, "--json", help="Print saved and current facts as JSON."),
 ) -> None:
@@ -77,12 +77,13 @@ def resume_cmd(
     if repo == "":
         raise typer.BadParameter("Specify a checkout path.", param_hint="--repo")
     try:
+        path, exact = continuity.resume_target(repo)
         result = continuity.resume(
-            Path(repo) if repo else Path.cwd(),
+            path,
             task_id=task_id,
             pr=pr,
             branch=branch,
-            exact_checkout=bool(repo),
+            exact_checkout=exact,
         )
     except continuity.ContinuityError as exc:
         _error(exc)
