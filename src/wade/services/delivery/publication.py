@@ -259,9 +259,14 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
         raise DeliveryError(
             f"Cannot confirm PR readiness and summary. Resume to recheck {current.url}."
         )
-    _target(run)
+    # Preserve what the host has already done even when the target advances
+    # before we can establish delivery of this candidate.
     operation.promoting = False
     operation.confirmed = current
+    operation.covers_task = False
+    operation.delivered = None
+    records.save(run)
+    _target(run)
     operation.covers_task = not result.partial and not current.draft
     operation.delivered = datetime.now(UTC)
     records.save(run)

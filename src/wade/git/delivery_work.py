@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 from wade.git import candidate
@@ -98,11 +99,15 @@ def blobs(root: Path, head: str, names: tuple[str, ...]) -> str:
 
 def _protect(root: Path, names: tuple[str, ...]) -> None:
     hooks = Path(_read(root, "rev-parse", "--git-path", "hooks").rstrip("\n"))
-    directory = (root / hooks).resolve()
+    directory = root / hooks
+    resolved = directory.resolve()
     for name in names:
-        if name.split("/")[0].casefold() in {".wade", ".git", ".githooks", ".husky"} or (
-            root / name
-        ).is_relative_to(directory):
+        path = root / name
+        if (
+            name.split("/")[0].casefold() in {".wade", ".git", ".githooks", ".husky"}
+            or path.is_relative_to(directory)
+            or path.is_relative_to(resolved)
+        ):
             raise GitError(f"Protected workflow or hook file changed. Inspect {name} separately.")
 
 
@@ -113,7 +118,7 @@ def clean(run: Run) -> str:
     return state.checkout.head
 
 
-def commit(run: Run, subject: str) -> str:
+def commit(run: Run, subject: str, *, on_staged: Callable[[str], None] | None = None) -> str:
     """Keep recovery refs for the old commit, partial staging and complete proposed tree."""
     root = run.checkout
     state = candidate.inspect(run)
@@ -136,6 +141,7 @@ def commit(run: Run, subject: str) -> str:
     _git(root, "update-ref", ref + "/head", head)
     _git(root, "update-ref", ref + "/index", _git(root, "write-tree"))
     _git(root, "add", "--all", "--", ".")
+    staged = candidate.fingerprint(run)
     tree = _git(root, "write-tree")
     _git(root, "update-ref", ref + "/tree", tree)
     changed = paths(root, head, tree)
@@ -149,7 +155,14 @@ def commit(run: Run, subject: str) -> str:
         root, "ls-files", "--others", "--exclude-standard"
     ):
         raise GitError("Files changed during staging. Inspect the checkout and submit again.")
-    _git(root, "commit", "-m", subject)
+    if on_staged:
+        on_staged(staged)
+    try:
+        _git(root, "commit", "-m", subject)
+    except GitError as exc:
+        raise GitError(
+            f"{exc} Inspect the staged work in {root}. The previous index is saved at {ref}/index."
+        ) from exc
     result = clean(run)
     if (
         _git(root, "rev-parse", result + "^{tree}") != tree

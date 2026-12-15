@@ -100,17 +100,24 @@ def _accept_commit(run: Run, head: str) -> None:
 def close(run: Run) -> Reply:
     if not any(a.action == "launch" for a in run.approvals):
         raise DeliveryError("Cannot establish approval for this delivery.")
+
+    def save_index(fingerprint: str) -> None:
+        # A refused commit can leave the submission staged. A hook that also
+        # changes the files or index still needs an explicit decision.
+        run.fingerprint = fingerprint
+        records.save(run)
+
     delivery_work.destination(run)
     for _ in range(3):
         if pending := _refresh(run):
             return pending
         target = run.trusted or run.preview.target
-        _accept_commit(run, delivery_work.commit(run, publication.title(run)))
+        head = delivery_work.commit(run, publication.title(run), on_staged=save_index)
+        _accept_commit(run, head)
         _accept_commit(run, delivery_work.sync(run, target.revision))
-        head = run.head
-        if not head:
+        if not run.head:
             raise DeliveryError("No verified candidate.")
-        paths = delivery_work.paths(run.checkout, target.revision, head)
+        paths = delivery_work.paths(run.checkout, target.revision, run.head)
         if pending := verification.verify(run, paths):
             return pending
         result = assessment.assess(run, paths)

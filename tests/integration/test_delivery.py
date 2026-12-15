@@ -611,6 +611,9 @@ def test_verification_inputs_are_not_executable_wrappers(tmp_git_repo: Path) -> 
         "my.ini",
     )
     assert not verification._tools(tmp_git_repo, "HEAD", "HEAD", changed, check)
+    targets = ("Makefile", "justfile", ".pre-commit-config.yaml", "scripts/verify")
+    command = "make&&just test;pre-commit run && ./scripts/verify"
+    assert set(verification._tools(tmp_git_repo, "HEAD", "HEAD", targets, command)) == set(targets)
     assert set(verification._tools(tmp_git_repo, "HEAD", "HEAD", changed, wrappers)) == {
         "verify.sh",
         "scripts/check.py",
@@ -635,6 +638,7 @@ def test_relevant_documentation_and_diagnostics(host: Host) -> None:
             "templates/prompts/skill.md",
             "README-old",
             "tests/data/example.rst",
+            "tests/fixtures/API.rst",
         ),
     ) == ("README.md", "docs/page", "guide/tutorial", "API.rst")
     commit(run, "first", "proposal")
@@ -762,3 +766,43 @@ def test_partial_followup_waits_for_closing_link_correction_before_push(
     assert "Refs #42" in str(host.pull["body"]) and "Human notes" in str(host.pull["body"])
     assert host.review.call_count == 2 and not host.saved().publication.covers_task
     assert host.mutations == ["createPullRequest", "updatePullRequest"]
+
+
+def test_refused_commit_retains_the_known_index_and_approval(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hook = host.root / ".git/hooks/pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    fake_writer(host.root, monkeypatch, f"echo first > fix.py\n{SUBMIT} > ../first\n")
+    assert "previous index is saved" in invoke("implement", "42")
+    run = host.saved()
+    assert run.phase == "parked" and run.fingerprint == candidate.fingerprint(run)
+    assert git(run.checkout, "diff", "--cached", "--name-only") == "fix.py"
+    hook.write_text("#!/bin/sh\nexit 0\n")
+    fake_writer(host.root, monkeypatch, f"{SUBMIT} > ../resumed\n")
+    assert "Ready for review" in invoke("resume", "42")
+    host.prompt.assert_called_once()
+
+
+def test_ready_pr_observation_survives_another_merge_during_publication(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_writer(host.root, monkeypatch, f"echo first > fix.py\n{SUBMIT} > ../first\n")
+    original = github.read
+
+    def advance(key: PullRequestKey) -> Pull:
+        current = original(key)
+        change_base(host, "other", "change")
+        return current
+
+    monkeypatch.setattr(github, "read", advance)
+    assert "Allow one more" in invoke("implement", "42")
+    saved = host.saved()
+    observed = saved.publication.confirmed
+    assert observed and not observed.draft and observed.head != saved.head
+    assert not saved.publication.delivered and not saved.publication.covers_task
+    monkeypatch.setattr(github, "read", original)
+    assert "Ready for review" in invoke("resume", "--pr", "107")
+    assert host.saved().publication.covers_task and host.mutations.count("createPullRequest") == 1

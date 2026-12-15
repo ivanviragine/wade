@@ -40,11 +40,14 @@ def _config(path: Path, rev: str) -> dict[str, Any]:
 
 def _wrappers(script: str) -> set[str]:
     """Read simple executable and config positions, leaving check inputs editable."""
-    wrappers: set[str] = set()
+    configs = {"make": "Makefile", "just": "justfile", "pre-commit": ".pre-commit-config.yaml"}
     tokens = shlex.shlex(script.replace("\n", " ; "), posix=True, punctuation_chars=True)
     tokens.whitespace_split = True
+    wrappers: set[str] = set()
     previous = ""
     for word in tokens:
+        if word in configs:
+            wrappers.add(configs[word])
         if word in {"&&", "||", "|", ";", "(", "&"}:
             previous = ""
             continue
@@ -56,7 +59,9 @@ def _wrappers(script: str) -> set[str]:
                 previous = "--config"
                 continue
             path = value
-        elif previous == "--config" or ((direct or interpreter) and word.endswith((".py", ".sh"))):
+        elif previous == "--config" or (
+            (direct or interpreter) and ("/" in word or word.endswith((".py", ".sh")))
+        ):
             path = word
         else:
             if not word.startswith("-") and not (not previous and "=" in word):
@@ -71,17 +76,9 @@ def _wrappers(script: str) -> set[str]:
 def _tools(
     root: Path, base: str, head: str, names: tuple[str, ...], script: str
 ) -> tuple[str, ...]:
-    words = shlex.split(script)
     wrappers = _wrappers(script)
     used = script
-    for word, config in (
-        ("make", "Makefile"),
-        ("just", "justfile"),
-        ("pre-commit", ".pre-commit-config.yaml"),
-    ):
-        if word in words:
-            wrappers.add(config)
-    for file in tuple(wrappers):
+    for file in wrappers - {"pyproject.toml"}:
         source = committed_file(root, base, file)
         if source:
             used += "\n" + source.decode("utf-8", errors="replace")

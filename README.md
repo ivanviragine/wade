@@ -422,7 +422,10 @@ review stays at the chosen depth. Use `--recipe pr-only` to explicitly
 request the first code review on the published PR. This needs an identified
 reviewer and a project that permits skipping internal implementation review.
 For GitHub requests, `reviewers` accepts logins and teams such as `acme/core-team`.
-Use `bots` for configured names such as `codex`.
+Use `bots` for configured names such as `codex`. WADE checks support for
+structured, read-only assessments before launch. If your writer cannot return
+the required JSON, choose a separate implementation reviewer as shown below.
+With `pr-only`, the writer's tool must support a separate docs assessment.
 
 Here is a complete file for a project that uses a shared branch, asks Codex
 to review implementations and names a GitHub bot for PR review.

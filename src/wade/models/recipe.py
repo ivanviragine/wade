@@ -33,7 +33,7 @@ class Project(Settings):
     base_branch: str | None = None
     required_reviews: tuple[Stage, ...] = ()
     setup: tuple[Command, ...] = ()
-    docs: tuple[str, ...] = ()
+    docs: tuple[Annotated[str, Field(min_length=1)], ...] = ()
 
 
 class Checks(Settings):

@@ -21,7 +21,9 @@ def documents(run: Run, paths: tuple[str, ...]) -> tuple[str, ...]:
             p.split("/")[0] == "docs"
             or ("/" not in p and p.partition(".")[0].lower() == "readme")
             or any(
-                p == d or p.startswith(d.rstrip("/") + "/") or PurePosixPath(p).match(d)
+                p == d
+                or p.startswith(d.rstrip("/") + "/")
+                or (PurePosixPath("/") / p).match("/" + d)
                 for d in declared
             )
         )
