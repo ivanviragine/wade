@@ -36,6 +36,8 @@ Store the exact task ID with its provider and scope. Use the GitHub host and rep
 
 Standalone resume reads the live checkout alongside the saved facts and leaves both intact. A handoff can be read again in another tool. Since paths and Git status cannot prove that file contents stayed the same, managed recovery must check the actual candidate again.
 
+Keep the note across repeated parks. Carry a previous check result forward only for the same clean checkout and commit. Two different edits to one file can produce identical Git status output.
+
 Keep a handoff useful in a large checkout. If a generated directory would push the record over the existing state file limit, retain the note, a sample of paths and an explicit omitted count. Resume can read the current list from Git.
 
 ## F2–F4 · Project setup and delivery preview
