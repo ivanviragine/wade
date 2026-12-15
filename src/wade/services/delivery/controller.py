@@ -1,0 +1,237 @@
+"""A synchronous controller owns a run across one or more interactive sessions."""
+
+from __future__ import annotations
+
+import hashlib
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from wade.git import candidate
+from wade.git.checkout import checkout_locations, origin_repository
+from wade.models.recipe import Preview
+from wade.models.run import Attempt, Authorization, Reply, Run
+from wade.services import approval
+from wade.services.delivery import handoff, preparation, records, runtime, writer
+from wade.services.delivery.records import DeliveryError
+from wade.services.project_setup import SETUP_ERRORS
+
+Advance = Callable[[Run], Reply]
+
+
+def select(
+    path: Path,
+    *,
+    task_id: str | None = None,
+    pr: int | None = None,
+    branch: str | None = None,
+    exact_checkout: bool = False,
+) -> Run | None:
+    """Look up a managed session without starting work, even for a published PR."""
+    if task_id is not None and pr is not None:
+        raise DeliveryError("Use a task ID or --pr, not both.")
+    checkout, common = checkout_locations(path)
+    repo = origin_repository(checkout)
+    matches = [
+        run
+        for run in records.history(common)
+        if (task_id is None or run.preview.key.task_id == task_id)
+        and (pr is None or (run.pr and run.pr.number == pr and run.pr.repository == repo))
+        and (branch is None or run.branch == branch)
+        and (not exact_checkout or checkout == run.checkout)
+    ]
+    active = [r for r in matches if r.phase != "published" or records.busy(r)]
+    if task_id is None and pr is None and branch is None:
+        active = [r for r in active if r.checkout == checkout] or active
+    if len(active) > 1:
+        raise DeliveryError(
+            "Several sessions match. Select --branch from " + ", ".join(r.branch for r in active)
+        )
+    if active:
+        return active[0]
+    if matches and (pr is not None or task_id is not None):
+        return matches[0]
+    return None
+
+
+def _advance(run: Run, advance: Advance) -> Reply:
+    """Save the complete reply for any caller who missed the original handoff."""
+    if candidate.fingerprint(run) != run.fingerprint:
+        raise DeliveryError("Work changed after submission. Inspect it before resuming.")
+    result = advance(run)
+    if result.kind == "progress" or (result.kind == "decision" and not result.question):
+        raise DeliveryError("Incomplete controller result. Progress preserved.")
+    # Only the operation that made and verified a change (commit, sync) may
+    # move the recorded candidate. A late edit cannot inherit the assessment.
+    if candidate.fingerprint(run) != run.fingerprint:
+        result = Reply(
+            kind="parked", message="Work changed during verification. Inspect it before resuming."
+        )
+    run.reply_fingerprint = run.fingerprint
+    run.reply = result
+    run.next_action = None
+    if result.kind == "repair":
+        run.phase = "writing"
+    elif result.kind == "decision":
+        run.phase = "decision"
+    elif result.kind == "published":
+        run.phase = "published"
+    else:
+        run.phase = "parked"
+        run.next_action = result.message
+    records.save(run)
+    return result
+
+
+def _step(run: Run, advance: Advance) -> None:
+    try:
+        requested = handoff.take_submission(run) or handoff.take_answer(run)
+        if requested and run.phase == "closing":
+            _advance(run, advance)
+    except SETUP_ERRORS as exc:
+        # A rejected request must leave a response for the still-open tool.
+        run.phase = "parked"
+        run.next_action = str(exc)
+        run.reply = None
+        records.save(run)
+
+
+def _serve(run: Run, advance: Advance) -> None:
+    """Run the interactive child with its normal terminal, while WADE handles requests."""
+    run.phase = "writing"
+    run.fingerprint = candidate.fingerprint(run)
+    attempt = Attempt(
+        stage="writer",
+        participant=run.preview.recipe.writer,
+        material=hashlib.sha256(writer.instructions(run).encode()).hexdigest(),
+    )
+    run.attempts.append(attempt)
+    records.save(run)
+    process = subprocess.Popen(
+        [sys.executable, "-I", "-m", "wade.services.delivery.writer", run.id],
+        cwd=run.checkout,
+    )
+    run.writer = process.pid
+    records.save(run)
+    try:
+        while True:
+            done = process.poll() is not None
+            _step(run, advance)
+            if done:
+                break
+            time.sleep(0.2)
+    finally:
+        code = process.poll()
+        if code is not None:
+            run.writer = None
+            attempt.outcome = "succeeded" if code == 0 else "failed"
+            runtime.finish(run, attempt)
+    if run.phase == "writing":
+        run.phase = "parked"
+        run.next_action = (
+            "Writer failed. Check the tool and resume."
+            if code
+            else "Writer closed before delivery. Continue from the saved checkout."
+        )
+        run.fingerprint = candidate.fingerprint(run)
+        records.save(run)
+
+
+def _include_edits(run: Run) -> bool:
+    if run.fingerprint is None:
+        return True
+    fingerprint = candidate.fingerprint(run)
+    if fingerprint == run.fingerprint:
+        return True
+    state = candidate.inspect(run)
+    paths = ", ".join(change.path for change in state.changes) or "committed edits"
+    question = Authorization(
+        action="include",
+        evidence=fingerprint,
+        description=f"Work changed at {run.checkout} ({paths}). Include and recheck these edits?",
+    )
+    if not approval.confirm_action(question.description, preparation.resume_command(run)):
+        return False
+    if candidate.fingerprint(run) != fingerprint:
+        raise DeliveryError("Work changed during confirmation. The edits are preserved.")
+    run.approvals.append(question)
+    run.fingerprint = fingerprint
+    run.reply = None
+    run.phase = "parked"
+    run.next_action = "Inspect the developer's added edits and recheck them before delivery."
+    records.save(run)
+    return True
+
+
+def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
+    owner = records.claim(run, resume=resume)
+    if owner is not run:
+        return handoff.progress(owner)
+    try:
+        if resume and run.prepared:
+            candidate.inspect(run)
+            # The previous writer was verified stopped before taking ownership.
+            # An abrupt shutdown cannot supply a successful tool exit.
+            for attempt in run.attempts:
+                if attempt.stage == "writer" and attempt.outcome == "running":
+                    attempt.outcome = "cancelled"
+                    runtime.finish(run, attempt)
+            if run.phase == "writing":
+                handoff.take_submission(run)
+            elif run.phase == "closing":
+                handoff.clear_request(run)
+            if not _include_edits(run):
+                return Reply(kind="parked", message=f"Work left unchanged at {run.checkout}.")
+        preparation.prepare(run)
+        if run.phase == "parked" and run.reply and run.reply.question:
+            run.phase = "decision"
+            records.save(run)
+        was_decision = run.phase == "decision"
+        if was_decision and not handoff.take_answer(run):
+            handoff.answer(run)
+            handoff.take_answer(run)
+        if run.phase == "closing":
+            result = _advance(run, advance)
+            if result.kind != "repair":
+                return result
+        elif was_decision:
+            return handoff.progress(run)
+        _serve(run, advance)
+        return handoff.progress(run)
+    except SETUP_ERRORS as exc:
+        run.next_action = str(exc)
+        raise
+    finally:
+        run.controller = None
+        records.save(run)
+
+
+def start(path: Path, request: Preview, advance: Advance, *, continuation: str) -> Reply:
+    run = preparation.propose(path, request)
+    existing = records.conflict(run)
+    if existing:
+        return handoff.progress(existing)
+    candidate.ensure_available(run)
+    if not preparation.authorize(run, continuation):
+        return Reply(kind="parked", message="Launch declined. No worktree created.")
+    return _drive(run, advance, resume=False)
+
+
+def resume(run: Run, advance: Advance) -> Reply:
+    latest = records.load(run.common, run.id)
+    if latest.phase == "published":
+        return handoff.progress(latest)
+    if records.alive(latest.controller):
+        if latest.phase == "decision":
+            return handoff.answer(latest)
+        return handoff.progress(latest)
+    if records.alive(latest.writer):
+        raise DeliveryError(
+            f"Writer may still be running at {latest.checkout}. Close it before resuming."
+        )
+    candidate.verify_source(latest)
+    preparation.check_scope(latest, latest.preview.target)
+    runtime.preflight(latest.preview, latest.root)
+    return _drive(latest, advance, resume=True)

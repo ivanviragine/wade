@@ -1,0 +1,61 @@
+"""Child entry point for one ordinary interactive Crossby session."""
+
+from __future__ import annotations
+
+import os
+import shlex
+import sys
+import time
+from pathlib import Path
+
+from crossby.ai_tools import AbstractAITool
+
+from wade.git import candidate
+from wade.git.checkout import checkout_locations
+from wade.models.run import Run
+from wade.services.delivery import records, runtime
+from wade.services.delivery.records import DeliveryError
+from wade.utils.templates import load_prompt_template
+
+
+def instructions(run: Run) -> str:
+    task = run.preview.task
+    plan = run.preview.plan
+    return load_prompt_template("delivery-writer.md").format(
+        submit=shlex.join([sys.executable, "-I", "-m", "wade", "submit"]),
+        method=run.methods["writer"],
+        task=f"{task.id} · {task.title}\n\n{task.body}",
+        plan=f"## Accepted plan\n\n{plan.content}" if plan else "",
+        context="\n\n".join(
+            item
+            for item in (
+                run.next_action,
+                run.reply.message if run.reply and run.reply.kind == "repair" else None,
+            )
+            if item
+        ),
+    )
+
+
+def launch(run_id: str) -> int:
+    checkout, common = checkout_locations(Path.cwd())
+    for _ in range(100):
+        run = records.load(common, run_id)
+        if run.controller != os.getppid() or run.phase != "writing" or run.checkout != checkout:
+            break
+        if run.writer == os.getpid():
+            candidate.inspect(run)
+            author = run.preview.recipe.writer
+            return AbstractAITool.get(author.tool).launch(
+                working_dir=checkout,
+                model=author.model,
+                effort=runtime.effort(author),
+                prompt=instructions(run),
+                owned_process=True,
+            )
+        time.sleep(0.05)  # Parent must persist the child identity before the tool can run.
+    raise DeliveryError("Writer launch is no longer assigned to this checkout.")
+
+
+if __name__ == "__main__":
+    sys.exit(launch(sys.argv[1]))

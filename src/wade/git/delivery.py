@@ -30,11 +30,16 @@ def primary_tip(root: Path) -> str | None:
 
 def project_file(root: Path, revision: str) -> bytes | None:
     """Missing is different from a failed read, a directory or a symlink."""
-    entry = _read(root, "--no-replace-objects", "ls-tree", revision, "--", ".wade.yml")
+    return committed_file(root, revision, ".wade.yml")
+
+
+def committed_file(root: Path, revision: str, path: str) -> bytes | None:
+    """Read one regular blob by exact repository path, ignoring local replacements."""
+    entry = _read(root, "--no-replace-objects", "ls-tree", revision, "--", ":(literal)" + path)
     if not entry:
         return None
     if not entry.startswith(("100644 blob ", "100755 blob ")):
-        raise GitError(".wade.yml must be a regular file in the selected commit.")
+        raise GitError(f"{path} must be a regular file in the selected commit.")
     blob = entry.split()[2]
     return _read_bytes(root, "--no-replace-objects", "cat-file", "blob", blob)
 

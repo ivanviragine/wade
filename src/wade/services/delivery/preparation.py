@@ -1,0 +1,153 @@
+"""Resolve approved inputs again at the point of use and prepare the task checkout."""
+
+from __future__ import annotations
+
+import hashlib
+import shlex
+import subprocess
+from pathlib import Path
+
+from crossby.config.skills import SKILLS_DIR
+
+from wade.git import candidate
+from wade.git.checkout import checkout_locations, origin_repository, primary_checkout, snapshot
+from wade.git.delivery import committed_file, origin_fingerprint
+from wade.models.recipe import DeliveryTarget, Preview
+from wade.models.run import Authorization, Run
+from wade.models.skill import SkillRef, SkillSource
+from wade.models.task import Task, TaskState, parse_dependency_refs
+from wade.services import approval, delivery_preview
+from wade.services.continuity import task_key
+from wade.services.delivery import records, runtime
+from wade.services.delivery.records import DeliveryError
+from wade.services.project_setup import resolve_target
+from wade.utils import process
+from wade.utils.task_identity import encode_task_id
+from wade.utils.templates import get_skills_templates_dir
+
+
+def _method(root: Path, revision: str, method: SkillRef) -> str:
+    if method.source == SkillSource.BUILTIN:
+        return (get_skills_templates_dir() / method.value / "SKILL.md").read_text(encoding="utf-8")
+    paths = {method.value}
+    if method.source == SkillSource.PROJECT:
+        paths = {f"{directory}/{method.value}" for directory in SKILLS_DIR.values()}
+    choices = {
+        data for path in paths if (data := committed_file(root, revision, path + "/SKILL.md"))
+    }
+    if len(choices) != 1:
+        raise DeliveryError(
+            f"Cannot identify one {method} method on the base. Check the skill path."
+        )
+    return choices.pop().decode("utf-8")
+
+
+def methods(root: Path, request: Preview) -> dict[str, str]:
+    """Freeze the instructions for the selected roles, independent of later edits."""
+    return {
+        role: _method(root, request.target.revision, method)
+        for role, method in request.target.config.methods
+        if getattr(request.recipe, role)
+    }
+
+
+def propose(path: Path, request: Preview) -> Run:
+    root = primary_checkout(path)
+    _, common = checkout_locations(root)
+    token = encode_task_id(request.task.id)
+    return Run(
+        root=root,
+        common=common,
+        checkout=root.parent / f"{root.name}-wade-{token}",
+        branch=f"wade/{token}",
+        start=request.target.revision,
+        origin=origin_fingerprint(root),
+        repository=origin_repository(root),
+        preview=request,
+        methods=methods(root, request),
+    )
+
+
+def resume_command(run: Run) -> str:
+    task = run.preview.key.task_id
+    return shlex.join(["wade", "resume", *(["--"] if task.startswith("-") else []), task])
+
+
+def current_task(run: Run, target: DeliveryTarget) -> Task:
+    """Re-read eligibility separately from choices frozen at approval."""
+    candidate.verify_source(run)
+    request = run.preview
+    provider = target.config.provider
+    place = snapshot(run.root).checkout
+    if task_key(place, provider, request.key.task_id) != request.key:
+        raise DeliveryError("The task destination changed. Check the tracker before continuing.")
+    task = delivery_preview.read_task(run.root, provider, request.key)
+    if task.state == TaskState.CLOSED:
+        raise DeliveryError("The task is closed. Confirm its status before continuing.")
+    for dependency in parse_dependency_refs(task.body, provider.name)["depends_on"]:
+        key = task_key(place, provider, dependency)
+        prerequisite = delivery_preview.read_task(run.root, provider, key)
+        if prerequisite.state != TaskState.CLOSED:
+            raise DeliveryError(f"Waiting for prerequisite {dependency}. No work was published.")
+    return task
+
+
+def check_scope(run: Run, target: DeliveryTarget) -> None:
+    if delivery_preview.scope_digest(current_task(run, target)) != run.preview.scope_digest:
+        raise DeliveryError("The requirements changed. Compare the task to the approved brief.")
+
+
+def authorize(run: Run, continuation: str) -> bool:
+    """The preview covers this exact checkout, branch, recipe and disclosed actions."""
+    request = run.preview
+    runtime.preflight(request, run.root)
+    check_scope(run, request.target)
+    question = Authorization(
+        action="launch",
+        evidence=hashlib.sha256(run.model_dump_json().encode()).hexdigest(),
+        description=(
+            f"Start {request.recipe.name} on {run.branch} in {run.checkout}, run the listed "
+            f"checks and internal reviews, push verified work to origin and open a ready PR "
+            f"into {request.target.base}? Reviewer requests and posting findings are separate."
+        ),
+    )
+    if not approval.confirm_action(question.description, continuation):
+        return False
+    target = resolve_target(run.root, explicit=request.target.base)
+    if target.model_copy(update={"reason": request.target.reason}) != request.target:
+        raise DeliveryError("The base changed during approval. Refresh the preview.")
+    check_scope(run, target)
+    run.approvals.append(question)
+    return True
+
+
+def prepare(run: Run) -> None:
+    if not run.prepared:
+        candidate.prepare(run)
+        run.prepared = True
+        run.fingerprint = candidate.fingerprint(run)
+        records.save(run)
+    candidate.inspect(run)
+    commands = run.preview.target.config.project.setup
+    for command in commands[run.setup_completed :]:
+        if run.setup_in_progress and not approval.confirm_action(
+            f"Setup did not finish. Inspect {run.checkout} first. Retry {command!r}?",
+            resume_command(run),
+        ):
+            raise DeliveryError("Setup remains incomplete. The checkout is preserved.")
+        run.setup_in_progress = True
+        records.save(run)
+        try:
+            result = process.run(
+                ["/bin/sh", "-c", command], cwd=run.checkout, timeout=900, check=False
+            )
+        except (process.CommandError, subprocess.TimeoutExpired) as exc:
+            raise DeliveryError(f"Setup could not finish {command!r} in {run.checkout}.") from exc
+        if result.returncode:
+            output = (result.stderr or result.stdout).strip()[-1000:]
+            raise DeliveryError(f"Setup failed in {run.checkout} running {command!r}. {output}")
+        run.setup_completed += 1
+        run.setup_in_progress = False
+        records.save(run)
+        if candidate.fingerprint(run) != run.fingerprint:
+            raise DeliveryError(f"Setup changed the task worktree. Inspect {run.checkout} first.")

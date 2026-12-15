@@ -14,18 +14,56 @@ from wade.git.checkout import primary_checkout, snapshot
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import TaskKey
 from wade.models.recipe import AcceptedPlan, Preview
-from wade.models.task import Task, TaskState
+from wade.models.task import Task, TaskState, format_task_ref, parse_task_refs
 from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
 from wade.services.continuity import task_key
 from wade.services.project_setup import resolve_target
 from wade.utils.http import APIError
+from wade.utils.markdown import MarkdownStructureError, scan_markdown_structure
 from wade.utils.process import CommandError
+
+
+def _downstream(line: str) -> bool:
+    """Ignore only a list of links in the exact form produced by WADE."""
+    prefix = "**Blocks:** "
+    if not line.startswith(prefix):
+        return False
+    text = line.removeprefix(prefix)
+    return bool(text) and any(
+        ", ".join(format_task_ref(item, provider) for item in parse_task_refs(text, provider))
+        == text
+        for provider in ProviderID
+    )
 
 
 def scope_digest(task: Task) -> str:
     """A relabel or status change alone does not rewrite the task's brief."""
+    task = task.model_copy(update={"body": task.body.rstrip()})
+    if "<!-- wade:deps:start -->" in task.body:
+        try:
+            block = scan_markdown_structure(task.body).owned("deps")
+        except MarkdownStructureError:
+            block = None  # Preserve ambiguous content as requirements.
+        if block:
+            body = task.body
+            inside = body[block.start : block.end].splitlines()[1:-1]
+            # Disregard only the generated list of downstream links. Preserve
+            # prerequisite links and any free-form text in the managed block.
+            kept = [s for s in inside if not _downstream(s)]
+            if "\n".join(kept).strip() == "## Dependencies":
+                kept = []
+            body = "\n\n".join(
+                s
+                for s in (
+                    body[: block.start].rstrip(),
+                    "\n".join(kept).strip(),
+                    body[block.end :].lstrip(),
+                )
+                if s
+            )
+            task = task.model_copy(update={"body": body})
     return hashlib.sha256(
         task.model_dump_json(include={"id", "title", "body"}).encode()
     ).hexdigest()

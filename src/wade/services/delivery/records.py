@@ -1,0 +1,146 @@
+"""Single-controller delivery records, stored outside the writer's checkout."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from wade.models.continuity import PullRequestKey
+from wade.models.recipe import ReviewChoice
+from wade.models.run import PublishedReview, Run
+from wade.utils import safe_state
+from wade.utils.filelock import file_lock
+
+_RUNS = ("delivery", "runs")
+_REVIEWS = ("delivery", "published")
+_MAX_RUN = 8 * 1024 * 1024
+
+
+class DeliveryError(ValueError):
+    """An actionable stop without dropping the saved work."""
+
+
+def load(common: Path, run_id: str) -> Run:
+    try:
+        raw = safe_state.read_state_file_strict(common, _RUNS, run_id + ".json", max_bytes=_MAX_RUN)
+        run = Run.model_validate_json(raw)
+    except (safe_state.StateFileError, ValidationError):
+        raise DeliveryError(f"Cannot read delivery {run_id}. Check the saved record.") from None
+    if run.id != run_id or run.common != common:
+        raise DeliveryError("Delivery identity changed. Check the registered checkout.")
+    return run
+
+
+def history(common: Path) -> list[Run]:
+    try:
+        files = safe_state.list_state_files_strict(common, _RUNS)
+    except safe_state.StateFileError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return []
+        raise DeliveryError("Cannot read delivery history in this checkout.") from exc
+    runs = [load(common, name[:-5]) for name in files if name.endswith(".json")]
+    return sorted(runs, key=lambda r: r.updated, reverse=True)
+
+
+def save(run: Run) -> None:
+    run.updated = datetime.now(UTC)
+    if not safe_state.atomic_write_state_file(
+        run.common, _RUNS, run.id + ".json", run.model_dump_json().encode(), max_bytes=_MAX_RUN
+    ):
+        raise DeliveryError(
+            "Cannot save delivery progress. Check the Git directory and disk space."
+        )
+
+
+def alive(pid: int | None) -> bool:
+    if not pid:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def busy(run: Run) -> bool:
+    return alive(run.controller) or alive(run.writer)
+
+
+def conflict(proposal: Run) -> Run | None:
+    for other in history(proposal.common):
+        if other.phase == "published" and not busy(other):
+            continue
+        if (
+            other.branch == proposal.branch
+            or other.checkout == proposal.checkout
+            or other.preview.key == proposal.preview.key
+            or (proposal.pr and other.pr == proposal.pr)
+        ):
+            return other
+    return None
+
+
+def claim(run: Run, *, resume: bool = False) -> Run:
+    """Serialize just the claim. Independent branches can use the same base."""
+    with file_lock(run.common / ".wade/delivery", create_parent=False):
+        other = conflict(run)
+        if other and not (resume and other.id == run.id and not busy(other)):
+            return other
+        if resume:
+            if other is None or other.updated != run.updated:
+                raise DeliveryError("The run changed. Review its latest progress before resuming.")
+            run.writer = None
+        run.controller = os.getpid()
+        save(run)
+        return run
+
+
+def pr_budget(
+    pr: PullRequestKey,
+    choice: ReviewChoice | None,
+    *,
+    spend_on: str | None = None,
+) -> PublishedReview:
+    """Remember the first PR limit and recipients, even across separate clones."""
+    home = Path.home()
+    key = hashlib.sha256(pr.model_dump_json().encode()).hexdigest() + ".json"
+    with file_lock(home / ".wade" / Path(*_REVIEWS) / key, create_parent=False):
+        try:
+            raw = safe_state.read_state_file_strict(home, _REVIEWS, key)
+            budget = PublishedReview.model_validate_json(raw)
+        except safe_state.StateFileError as exc:
+            if not isinstance(exc.__cause__, FileNotFoundError):
+                raise DeliveryError("Cannot verify the PR's existing review allowance.") from exc
+            budget = PublishedReview(
+                pr=pr,
+                limit=choice.max_rounds if choice else 0,
+                reviewers=choice.reviewers if choice else (),
+                bots=choice.bots if choice else (),
+            )
+        except ValidationError:
+            raise DeliveryError("Cannot verify the PR's existing review allowance.") from None
+        if budget.pr != pr:
+            raise DeliveryError("The review record belongs to another PR.")
+        if choice is None and spend_on is None:
+            return budget  # A lookup cannot establish the initial allowance.
+        if spend_on is not None:
+            if not choice or (choice.reviewers, choice.bots) != (budget.reviewers, budget.bots):
+                raise DeliveryError("Review recipients changed. Confirm the new request first.")
+            if spend_on in budget.heads:
+                raise DeliveryError("A review is already recorded for this head.")
+            if len(budget.heads) >= budget.limit:
+                raise DeliveryError(
+                    "No PR review rounds remain. Review the limit before extending it."
+                )
+            budget = budget.model_copy(update={"heads": (*budget.heads, spend_on)})
+        if not safe_state.atomic_write_state_file(
+            home, _REVIEWS, key, budget.model_dump_json().encode()
+        ):
+            raise DeliveryError("Could not record the PR review allowance.")
+        return budget

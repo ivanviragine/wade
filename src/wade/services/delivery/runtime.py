@@ -1,0 +1,162 @@
+"""Crossby owns invocation, transport and JSON decoding. WADE verifies the result."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from contextlib import suppress
+from datetime import UTC, datetime
+from pathlib import Path
+
+from crossby import api
+from crossby.ai_tools import AbstractAITool
+
+from wade.models.recipe import Participant, Preview
+from wade.models.run import Assessment, Attempt, Run, Stage
+from wade.services.delivery import records
+from wade.services.delivery.records import DeliveryError
+from wade.utils.templates import load_prompt_template
+
+
+def effort(person: Participant) -> api.EffortLevel | None:
+    try:
+        return api.EffortLevel(person.effort) if person.effort else None
+    except ValueError:
+        raise DeliveryError(f"Unknown effort {person.effort!r} for {person.tool}.") from None
+
+
+def request(person: Participant, root: Path, prompt: str) -> api.AskRequest:
+    return api.AskRequest(
+        backend=api.CliBackend(tool=person.tool, model=person.model, effort=effort(person)),
+        workspace=api.ProjectWorkspace(path=root),
+        prompt=prompt,
+        timeout_seconds=900,
+        require_blocked=frozenset(
+            {api.RestrictionChannel.FILE_EDITS, api.RestrictionChannel.SHELL_WRITES}
+        ),
+        response_schema=Assessment.model_json_schema(),
+    )
+
+
+def _check(req: api.AskRequest) -> None:
+    try:
+        report = api.preflight(req)
+    except api.AskError as exc:
+        raise DeliveryError(
+            f"{req.backend.tool} cannot run this structured review. Change reviewer. {exc}"
+        ) from exc
+    if report.unmet or report.provenance.tool != req.backend.tool:
+        raise DeliveryError(f"Cannot verify read-only review with {req.backend.tool}.")
+
+
+def preflight(preview: Preview, root: Path) -> None:
+    recipe = preview.recipe
+    available = AbstractAITool.detect_installed()
+    for author in (recipe.planner, recipe.writer):
+        if author:
+            level = effort(author)
+            if author.tool not in available:
+                raise DeliveryError(f"Install {author.tool} or select an available writer.")
+            adapter = AbstractAITool.get(author.tool)
+            caps = adapter.capabilities()
+            if not caps.supports_initial_message or not caps.blocks_until_exit:
+                raise DeliveryError(
+                    f"{author.tool} cannot receive this task. Choose an interactive CLI."
+                )
+            if author.model and (
+                not caps.supports_model_flag or not adapter.is_model_compatible(author.model)
+            ):
+                raise DeliveryError(f"Choose a compatible model for {author.tool}.")
+            if level and (not caps.supports_effort or level not in caps.supported_efforts):
+                raise DeliveryError(
+                    f"{author.tool} cannot use {level} effort. Adjust the model settings."
+                )
+    assessors = {
+        choice.reviewer
+        for choice in (recipe.plan_review, recipe.implementation_review)
+        if choice and choice.reviewer
+    }
+    if not recipe.implementation_review or not recipe.implementation_review.reviewer:
+        assessors.add(recipe.writer)  # Independent documentation assessment.
+    for person in assessors:
+        _check(request(person, root, load_prompt_template("delivery-review.md")))
+
+
+def _assessment(result: api.AskResult, person: Participant) -> Assessment:
+    if not result.succeeded or result.denials or result.provenance.tool != person.tool:
+        raise DeliveryError(f"{person.tool} could not complete the review ({result.status}).")
+    if not isinstance(result.output, api.JsonOutput):
+        raise DeliveryError("Reviewer returned no structured assessment.")
+    try:
+        value = Assessment.model_validate_json(
+            json.dumps(result.output.value, allow_nan=False), strict=True
+        )
+    except (TypeError, ValueError):
+        raise DeliveryError("Review output did not satisfy the requested schema.") from None
+    if not value.summary.strip() or any(not f.description.strip() for f in value.findings):
+        raise DeliveryError("Reviewer returned an empty assessment or finding.")
+    return value
+
+
+def finish(run: Run, attempt: Attempt) -> None:
+    attempt.finished = datetime.now(UTC)
+    records.save(run)
+    if attempt.outcome == "running":
+        return
+    with suppress(api.UsageHistoryError, OSError, ValueError):
+        api.record_usage_attempt(
+            api.UsageAttempt(
+                attempt_id=attempt.id,
+                app="wade",
+                workflow="wade." + attempt.stage,
+                project=run.root,
+                working_dir=run.checkout,
+                tool=attempt.participant.tool,
+                model=attempt.participant.model,
+                effort=effort(attempt.participant),
+                started_at=attempt.started,
+                finished_at=attempt.finished,
+                outcome=attempt.outcome,
+                usage=attempt.usage,
+            )
+        )
+
+
+def review(
+    run: Run, stage: Stage, person: Participant, prompt: str, *, number: int, focused: bool = False
+) -> Assessment:
+    """Persist the invocation before dispatch. Never parse prose or accept a partial."""
+    req = request(person, run.checkout, prompt)
+    _check(req)
+    attempt = Attempt(
+        stage=stage,
+        participant=person,
+        material=hashlib.sha256(prompt.encode()).hexdigest(),
+        round=number,
+        focused=focused,
+    )
+    run.attempts.append(attempt)
+    records.save(run)
+    attempt.outcome = "failed"
+    try:
+        result = api.ask(req)
+        if result.usage:
+            attempt.usage = api.RunUsage.model_validate(
+                result.usage.model_dump(exclude={"complete"})
+            )
+        if result.status == api.AskStatus.TIMED_OUT:
+            attempt.outcome = "timed_out"
+        elif result.status == api.AskStatus.CANCELLED:
+            attempt.outcome = "cancelled"
+        elif result.status == api.AskStatus.INVALID_OUTPUT or (
+            result.succeeded and not result.denials and result.provenance.tool == person.tool
+        ):
+            attempt.outcome = "invalid_output"
+        assessment = _assessment(result, person)
+        attempt.outcome = "succeeded"
+        attempt.assessment = assessment
+        return assessment
+    except api.AskError as exc:
+        raise DeliveryError(f"{person.tool} could not start or complete the review. {exc}") from exc
+    finally:
+        finish(run, attempt)

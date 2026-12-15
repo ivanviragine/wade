@@ -103,3 +103,20 @@ Keep a digest for each installed file. A repeated registration can update an unc
 Show the host locations before registration and the actual shortcut names afterwards. A profile change retires the old location's unchanged files. A temporary read failure leaves existing shortcuts intact. For a linked folder, leave it alone and show the CLI fallback.
 
 Resolve “here” with `--repo .` by shared Git directory. A linked worktree can live anywhere, so a tool cannot reliably infer the project from an alias or path prefix. An unregistered checkout gets setup guidance without opening other projects.
+
+
+## F5–F8, R1–R3 and D6 · The delivery controller
+
+Keep the interactive tool in a child process with normal Crossby permissions. The launching WADE process remains the controller. This lets the writer stay open through checks and a repair without needing a daemon, a transcript or a new conversation. Require the recorded parent, child, branch and checkout to agree before starting the tool.
+
+Reserve the task, branch, checkout and known PR together under a short lock in the Git common directory. Hold no global lock during interactive work. A live owner can show progress or take an answer. An uncertain writer keeps the reservation. Different task branches can use the same integration base.
+
+A writer submits one short request in the checkout. The controller stores the accepted submission, rotates its ticket and removes the transient file before doing work. The checkout can supply a dispute. Only the terminal confirmation path supplies an answer to a specific question. Check the candidate again when collecting that answer. Record the submitted content before waiting. If the controller stops before it collects the request, compare the actual checkout with that submission on recovery. Resume an unchanged request directly, skipping a replacement writer. Once the old writer is known to have stopped, close its unfinished attempt as cancelled. Save the reply and the content it covered separately from the state at parking. A repair edited before an early exit deserves another check. Retrying the original command unchanged retrieves its answer.
+
+Read selected project methods from regular Git blobs on the chosen base. An edit in the primary checkout cannot change them during launch. Check setup command by command so recovery can skip successful steps and ask before repeating an interrupted one. Recheck scope and prerequisite status independently of the complexity label and downstream links.
+
+Fingerprint the clean checkout before setup. Changes made during setup or while a review or confirmation is pending require a fresh decision. Only the controller step that actually verified a Git change can move the saved fingerprint. A declined request stays available to revisit from the terminal. Repeating a submission during a slow check waits briefly for the original result.
+
+Use Crossby's structured read-only requests and keep the typed result, invocation ID, stage and available usage together. A response with only JSON is sufficient. Prose, denials, a different tool and missing fields cannot clear a gate. Keep PR review recipients and spend under the user's WADE directory keyed by the verified host, repository and PR. This one allowance follows the PR across local clones. Inspecting a PR before choosing its first review leaves the allowance unset. The checkout-specific progress stays under the Git common directory.
+
+This slice exercises closing through a controlled test callback. The public launch path waits for real checks, review and publication. A test callback never runs from the CLI.
