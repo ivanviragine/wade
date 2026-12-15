@@ -9,6 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 import httpx
+from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
 from wade.config.recipes import recipe_names, resolve_recipe
@@ -85,6 +86,9 @@ def read_task(root: Path, provider: ProviderConfig, key: TaskKey) -> Task:
         CommandError,
         httpx.HTTPError,
         MarkdownProviderError,
+        KeyError,
+        TypeError,
+        ValidationError,
         subprocess.TimeoutExpired,
     ) as exc:
         raise ConfigError(
@@ -120,7 +124,7 @@ def preview(
         try:
             with closing(ClickUpProvider(config.provider)) as clickup:
                 task, fact = clickup.resolve_task(task_id, time.monotonic() + 30)
-        except (APIError, httpx.HTTPError, KeyError, TypeError):
+        except (APIError, httpx.HTTPError, KeyError, TypeError, ValidationError):
             raise ConfigError("Cannot verify this ClickUp task. Check its ID and access.") from None
         key = task_key(checkout, config.provider, task.id)
         custom_id, list_id = fact.custom_id, fact.list_id

@@ -25,6 +25,7 @@ from wade.providers.github import GitHubProvider
 from wade.services import approval, project_setup
 from wade.services.delivery_preview import preview, read_task
 from wade.services.project_setup import propose, resolve_target, save_setup
+from wade.utils.http import HTTPClient
 
 RULES = """version: 3
 provider: {name: markdown}
@@ -418,3 +419,14 @@ def test_clickup_workspace_and_opaque_id(project: Path, monkeypatch: pytest.Monk
     data["team_id"] = "elsewhere"
     with pytest.raises(ValueError, match="workspace"):
         read_task(project, provider, key)
+
+    # The native/custom ID lookup must verify the workspace just like a reread.
+    publish_config(project, spec.content.decode())
+    response = Mock(return_value={**data, "id": key.task_id, "status": {"status": "Open"}})
+    monkeypatch.setattr(HTTPClient, "get", response)
+    with pytest.raises(ValueError, match="workspace"):
+        preview(project, key.task_id)
+    response.return_value.update(team_id="t", name=["PRIVATE CONTENT"])
+    with pytest.raises(ConfigError) as malformed:
+        preview(project, key.task_id)
+    assert "PRIVATE CONTENT" not in str(malformed.value)

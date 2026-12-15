@@ -92,8 +92,12 @@ def read_one(
         # Single-task observations lack the list's completion map. Verify only
         # direct dependencies within the original shared lookup deadline.
         for dependency in item.prerequisites:
-            sources.remaining(deadline)
-            prerequisite = read_one(project, tracker, checkout, dependency, rules, deadline)
+            try:
+                sources.remaining(deadline)
+                prerequisite = read_one(project, tracker, checkout, dependency, rules, deadline)
+            except (personal.PersonalError, TimeoutError):
+                # We verified the task itself. Its eligibility is still unknown.
+                return item
             if not associations.permitted(prerequisite, rules):
                 return item
             if not prerequisite.closed:

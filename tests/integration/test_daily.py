@@ -791,6 +791,33 @@ def test_clickup_dependencies_use_observed_completion(
     assert result("next")["action"]["task"]["task_id"] == "86Ab"
 
 
+def test_missing_dependency_keeps_the_linked_task_visible_without_authorizing_a_move(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connect()
+    request = clickup(monkeypatch)
+    get = request.side_effect
+    task = get("/api/v2/task/86Ab", timeout=5)
+    cli("link", "PAY-142")
+    (project / "work.py").touch()
+    task["name"] = "New title after linking"
+    task["dependencies"] = [{"task_id": "86Ab", "depends_on": "missing"}]
+
+    def page(path: str, **kwargs: Any) -> dict[str, Any]:
+        if path.endswith("/task"):
+            return {"tasks": []}
+        if path.endswith("/missing"):
+            raise APIError(403, "PRIVATE DEPENDENCY")
+        return get(path, **kwargs)
+
+    request.side_effect = page
+    view = result("status")
+    [work] = [w for w in view["work"] if w["task"]]
+    assert work["task"]["title"] == task["name"]
+    assert work["task"]["blocked"] is None and not work["suggestion"]
+    assert "PRIVATE DEPENDENCY" not in json.dumps(view)
+
+
 def test_shared_task_keeps_project_scope_and_requires_fresh_status_per_checkout(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
