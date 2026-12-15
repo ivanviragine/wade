@@ -9,12 +9,13 @@ from pathlib import Path
 from wade.git import candidate, delivery_work
 from wade.models.continuity import Checkpoint, WorkLinks
 from wade.models.recipe import DeliveryTarget, Preview
-from wade.models.run import Reply, Run, StatusAction
+from wade.models.run import Feedback, Reply, Run, StatusAction
 from wade.providers import delivery as github
 from wade.services import approval, continuity, delivery_preview, task_status
 from wade.services.delivery import (
     assessment,
     controller,
+    feedback,
     gates,
     handoff,
     preparation,
@@ -53,6 +54,8 @@ def _scope(run: Run, target: DeliveryTarget) -> Reply | None:
     ):
         return pending
     run.preview = run.preview.model_copy(update={"task": current, "scope_digest": digest})
+    run.publication.covers_task = False
+    run.publication.delivered = None
     records.save(run)
     return None
 
@@ -117,6 +120,22 @@ def close(run: Run) -> Reply:
         target = run.trusted or run.preview.target
         head = delivery_work.commit(run, publication.title(run), on_staged=save_index)
         _accept_commit(run, head)
+        if (
+            run.feedback
+            and run.submission
+            and run.pr
+            and not delivery_work.paths(run.checkout, run.start, head)
+        ):
+            if any(r.outcome == "fixed" for r in run.submission.responses):
+                return gates.repair(
+                    run, ["A claimed fix needs a change relative to the reviewed PR."]
+                )
+            if github.read(run.pr) != run.publication.confirmed:
+                raise DeliveryError("The PR changed. Inspect the new work before continuing.")
+            return feedback.finish(
+                run,
+                Reply(kind="published", message="Disputes recorded locally. The PR is unchanged."),
+            )
         _accept_commit(run, delivery_work.sync(run, target.revision))
         if not run.head:
             raise DeliveryError("No verified candidate.")
@@ -133,6 +152,8 @@ def close(run: Run) -> Reply:
             continue
         try:
             reply = publication.publish(run, result, paths)
+            if reply.kind == "published" and run.feedback:
+                reply = feedback.finish(run, reply)
             if reply.kind == "published" and run.status_actions:
                 note = task_status.preapproved(run, "ready")
                 return reply.model_copy(update={"message": reply.message + note})
@@ -175,7 +196,13 @@ def start(
 
 
 def continue_pr(
-    saved: Run, instructions: str, continuation: str, *, show: Callable[[Preview], None]
+    saved: Run,
+    instructions: str,
+    continuation: str,
+    *,
+    show: Callable[[Preview], None],
+    selection: Feedback | None = None,
+    reviewed: str | None = None,
 ) -> Reply:
     """Start a fresh run against the same verified PR without renewing its review allowance."""
     if saved.phase != "published" or not saved.pr or records.busy(saved):
@@ -185,6 +212,7 @@ def continue_pr(
     pr = github.read(saved.pr)
     if (
         pr.state != "OPEN"
+        or (selection and (pr.head != reviewed or pr.draft != selection.draft))
         or pr.branch != saved.branch
         or pr.base != saved.preview.target.base
         or delivery_work.clean(saved) != pr.head
@@ -196,7 +224,8 @@ def continue_pr(
         saved.preview.key.task_id,
         base=pr.base,
         recipe=saved.preview.recipe.name,
-        use_brief=True,
+        use_brief=saved.preview.plan is None,
+        accepted=saved.preview.plan,
     )
     if request.key != saved.preview.key:
         raise DeliveryError("The PR's tracker changed. Review the task link.")
@@ -208,6 +237,18 @@ def continue_pr(
     run.publication.expected = pr.head
     run.publication.confirmed = pr
     run.instructions = instructions
+    if selection:
+        if request.recipe.pr_review != saved.preview.recipe.pr_review:
+            raise DeliveryError(
+                "The PR review requirements changed. Check the approved reviewers first."
+            )
+        if saved.head == pr.head and saved.preview.scope_digest == request.scope_digest:
+            run.publication.delivered = saved.publication.delivered
+            run.publication.covers_task = saved.publication.covers_task
+        else:
+            # A correction review needs a known baseline for the whole task.
+            selection.base_revision = None
+        run.feedback = selection
     show(request)
     _preflight(run)
     return controller.launch(run, close, continuation=continuation)

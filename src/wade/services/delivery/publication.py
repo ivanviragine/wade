@@ -93,6 +93,7 @@ def _match(run: Run, pull: Pull, head: str, result: Verdict) -> None:
         or pull.branch != run.branch
         or pull.base != run.preview.target.base
         or pull.head != head
+        or (run.feedback and pull.draft != run.feedback.draft)
     ):
         raise DeliveryError(
             "The PR destination, state or head changed. Review it before continuing."
@@ -250,14 +251,15 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
         if _body(current.body) != _body(proposed):
             raise DeliveryError("PR summary update is unconfirmed. Check the PR.")
     operation.editing = None
-    if current.draft and not result.draft:
+    keep_draft = result.draft or bool(run.feedback and run.feedback.draft)
+    if current.draft and not keep_draft:
         _target(run)
         operation.promoting = True
         records.save(run)
         github.ready(current)
         current = github.read(run.pr)
         _match(run, current, head, result)
-    if current.draft != result.draft or _body(current.body) != _body(proposed):
+    if current.draft != keep_draft or _body(current.body) != _body(proposed):
         raise DeliveryError(
             f"Cannot confirm PR readiness and summary. Resume to recheck {current.url}."
         )
@@ -272,6 +274,11 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
     operation.covers_task = not result.partial and not current.draft
     operation.delivered = datetime.now(UTC)
     records.save(run)
+    if current.draft and run.feedback and not result.draft:
+        return Reply(
+            kind="published",
+            message=f"Updated draft {current.url}. PR review deferred until ready.",
+        )
     if current.draft:
         return Reply(
             kind="parked",

@@ -10,9 +10,9 @@ from pydantic import ValidationError
 
 from wade.git import candidate
 from wade.git.checkout import checkout_locations
-from wade.models.run import Decision, Reply, Run, Submission
+from wade.models.run import Decision, FeedbackResponse, Reply, Run, Submission
 from wade.services import approval
-from wade.services.delivery import records
+from wade.services.delivery import feedback, records
 from wade.services.delivery.preparation import resume_command
 from wade.services.delivery.records import DeliveryError
 from wade.utils import safe_state
@@ -48,7 +48,14 @@ def _pending(root: Path, directory: tuple[str, ...], ticket: str) -> bytes | Non
         raise DeliveryError("Could not read the pending handoff. Inspect the saved work.") from exc
 
 
-def submit(path: Path, *, explanation: str = "", wait: float = 10, park: bool = False) -> Reply:
+def submit(
+    path: Path,
+    *,
+    explanation: str = "",
+    wait: float = 10,
+    park: bool = False,
+    responses: tuple[FeedbackResponse, ...] = (),
+) -> Reply:
     """Bound the caller's wait without cancelling the request or creating a new one."""
     root, common = checkout_locations(path)
     run = next((r for r in records.history(common) if r.checkout == root), None)
@@ -70,10 +77,17 @@ def submit(path: Path, *, explanation: str = "", wait: float = 10, park: bool = 
                 and run.reply.kind == "repair"
                 and fingerprint == run.reply_fingerprint
                 and (not explanation or explanation == previous.explanation)
+                and (not responses or responses == previous.responses)
             ):
                 return run.reply
+            if not park:
+                feedback.validate(run, responses)
             request = Submission(
-                ticket=run.ticket, fingerprint=fingerprint, explanation=explanation, park=park
+                ticket=run.ticket,
+                fingerprint=fingerprint,
+                explanation=explanation,
+                park=park,
+                responses=responses,
             )
             if not safe_state.atomic_write_state_file(
                 root, _REQUEST, run.ticket + ".json", request.model_dump_json().encode()
@@ -109,6 +123,8 @@ def take_submission(run: Run) -> bool:
             raise DeliveryError("Invalid writer request. Inspect the checkout.") from None
         if request.ticket != run.ticket:
             raise DeliveryError("Completion request belongs to another submission.")
+        if not request.park:
+            feedback.validate(run, request.responses)
         run.submission = request
         run.fingerprint = request.fingerprint
         if request.park:

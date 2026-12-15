@@ -1,0 +1,239 @@
+"""Select live PR feedback, collect a response to each claim, then verify resolutions."""
+
+from __future__ import annotations
+
+import hashlib
+from contextlib import suppress
+from pathlib import Path
+
+from pydantic import Field
+
+from wade.git.checkout import checkout_locations, origin_repository, snapshot
+from wade.models.continuity import PullRequestKey
+from wade.models.recipe import Settings
+from wade.models.run import Feedback, FeedbackItem, FeedbackResponse, Pull, Reply, Run
+from wade.providers import delivery as github
+from wade.services.delivery import records
+from wade.services.delivery.records import DeliveryError
+from wade.utils.templates import load_prompt_template
+
+
+class Inbox(Settings):
+    key: PullRequestKey
+    head: str
+    base: str
+    url: str
+    draft: bool
+    items: tuple[FeedbackItem, ...]
+    remaining: int
+    previous: tuple[str, ...]
+    active: str | None
+    saved: Run | None = Field(exclude=True)
+
+
+def targets(path: Path, number: int | None) -> tuple[Pull, ...]:
+    place = snapshot(path).checkout
+    repository = origin_repository(place.path)
+    if not repository:
+        raise DeliveryError("Select a checkout with a GitHub origin.")
+    if number is not None:
+        pr = github.read(PullRequestKey(repository=repository, number=number))
+        if pr.state != "OPEN":
+            raise DeliveryError("Select an open PR.")
+        return (pr,)
+    if not place.branch:
+        raise DeliveryError("Select a PR with --pr NUMBER in a detached checkout.")
+    return github.open_for_branch(repository, place.branch)
+
+
+def _reports(pr: Pull) -> tuple[FeedbackItem, ...]:
+    items = []
+    for report in records.pr_budget(pr.key, None).reports:
+        if report.head != pr.head:
+            continue
+        for i, finding in enumerate(report.findings, 1):
+            items.append(
+                FeedbackItem(
+                    id=f"report/{report.id}/{i}",
+                    source="report",
+                    revision=hashlib.sha256(finding.model_dump_json().encode()).hexdigest(),
+                    text=finding.description,
+                    paths=finding.paths,
+                )
+            )
+    return tuple(items)
+
+
+def inspect(path: Path, pr: Pull) -> Inbox:
+    _, common = checkout_locations(path)
+    runs = [r for r in records.history(common) if r.pr == pr.key]
+    active = next((r for r in runs if r.phase != "published" or records.busy(r)), None)
+    previous = []
+    revisit = set()
+    seen = set()
+    for run in runs:
+        if run.feedback is None or not run.submission:
+            continue
+        for response in run.submission.responses:
+            item = run.feedback.items[response.item - 1]
+            if item.id in seen:
+                continue
+            seen.add(item.id)
+            state = run.feedback.outcomes.get(item.id)
+            if state in ("changed", "unconfirmed", "pending"):
+                revisit.add(item.id)
+            if state in ("changed", "unconfirmed", "pending", "disputed"):
+                previous.append(f"{item.url or item.id} · {state} · {response.evidence}")
+    threads = [t for t in github.threads(pr) if not t.resolved or t.id in revisit]
+    budget = records.pr_budget(pr.key, None)
+    return Inbox(
+        key=pr.key,
+        head=pr.head,
+        base=pr.base,
+        url=pr.url,
+        draft=pr.draft,
+        items=(*threads, *_reports(pr)),
+        remaining=budget.limit - len(budget.heads),
+        previous=tuple(previous),
+        active=active.id if active else None,
+        saved=active or (runs[0] if runs else None),
+    )
+
+
+def choose(inbox: Inbox, items: tuple[FeedbackItem, ...], resolve: tuple[str, ...]) -> Feedback:
+    saved = inbox.saved
+    if not saved:
+        raise DeliveryError(
+            "Link and adopt this PR for managed corrections before starting a writer."
+        )
+    if inbox.active:
+        raise DeliveryError(f"Continue the existing run with wade resume --pr {inbox.key.number}.")
+    if (
+        not items
+        or any(i not in inbox.items for i in items)
+        or len({i.id for i in items}) != len(items)
+    ):
+        raise DeliveryError("Select feedback from this PR.")
+    if not set(resolve) <= {
+        i.id for i in items if i.can_resolve and not i.resolved and i.source == "github"
+    }:
+        raise DeliveryError("Select only open GitHub threads you can resolve.")
+    return Feedback(
+        items=items,
+        resolve=resolve,
+        draft=inbox.draft,
+        base_revision=(saved.trusted or saved.preview.target).revision,
+    )
+
+
+def instructions(selection: Feedback) -> str:
+    return load_prompt_template("delivery-feedback.md").format(
+        items="\n\n".join(
+            f"[{n}] {item.url or item.id} · {', '.join(item.paths)}\n{item.text}"
+            for n, item in enumerate(selection.items, 1)
+        )
+    )
+
+
+def authorization(selection: Feedback) -> str:
+    numbers = [str(i) for i, item in enumerate(selection.items, 1) if item.id in selection.resolve]
+    state = "draft" if selection.draft else "ready"
+    return f"Investigate {len(selection.items)} selected findings. Keep the PR {state}. " + (
+        "Resolve only verified fixes in unchanged threads " + ", ".join(numbers) + "."
+        if numbers
+        else "Leave all GitHub threads open."
+    )
+
+
+def verify_selection(selection: Feedback, pr: Pull) -> None:
+    current = {i.id: i for i in (*github.threads(pr), *_reports(pr))}
+    if any(current.get(i.id) != i for i in selection.items):
+        raise DeliveryError("The selected feedback changed. Review the new replies first.")
+
+
+def parse(fixed: list[str], disputed: list[str]) -> tuple[FeedbackResponse, ...]:
+    result = []
+    for group, outcome in ((fixed, "fixed"), (disputed, "disputed")):
+        for value in group:
+            number, _, evidence = value.partition("=")
+            if not number.isdecimal() or not evidence.strip():
+                raise DeliveryError("Use --fixed '1=evidence' or --dispute '2=evidence'.")
+            result.append(
+                FeedbackResponse(
+                    item=int(number),
+                    outcome="fixed" if outcome == "fixed" else "disputed",
+                    evidence=evidence.strip(),
+                )
+            )
+    return tuple(sorted(result, key=lambda r: r.item))
+
+
+def validate(run: Run, responses: tuple[FeedbackResponse, ...]) -> None:
+    count = len(run.feedback.items) if run.feedback else 0
+    if [r.item for r in responses] != list(range(1, count + 1)) or any(
+        not r.evidence.strip() for r in responses
+    ):
+        if not count:
+            raise DeliveryError("Only a feedback run accepts --fixed or --dispute.")
+        raise DeliveryError(
+            f"Respond once to all {count} findings with --fixed or --dispute and evidence."
+        )
+
+
+def _resolve(run: Run, pr: Pull, item: FeedbackItem) -> None:
+    """A missed reply is never permission for a second mutation."""
+    selection = run.feedback
+    assert selection
+    prior = selection.outcomes.get(item.id)
+    if prior and prior != "pending":
+        return
+    try:
+        current = github.thread(pr, item.id)
+        if current.revision != item.revision:
+            selection.outcomes[item.id] = "changed"
+            return
+        if not current.resolved and current.can_resolve and not prior:
+            selection.outcomes[item.id] = "pending"
+            records.save(run)
+            with suppress(ValueError):  # A lost response still requires a readback.
+                github.resolve_thread(pr, item.id)
+            current = github.thread(pr, item.id)
+        if current.revision != item.revision:
+            selection.outcomes[item.id] = "changed"
+        else:
+            selection.outcomes[item.id] = "resolved" if current.resolved else "unconfirmed"
+    except (ValueError, OSError):
+        selection.outcomes[item.id] = "unconfirmed"
+
+
+def finish(run: Run, reply: Reply) -> Reply:
+    """Account for the response even when a discussion continued during the push."""
+    selection, submission, pr = run.feedback, run.submission, run.publication.confirmed
+    if not selection or not submission or not pr:
+        return reply
+    notes = [reply.message]
+    for answer in submission.responses:
+        item = selection.items[answer.item - 1]
+        if answer.outcome == "disputed":
+            selection.outcomes[item.id] = "disputed"
+        elif item.source == "report":
+            selection.outcomes[item.id] = "addressed"
+        elif item.id not in selection.resolve:
+            selection.outcomes[item.id] = "open"
+        elif run.publication.pushed == run.head == pr.head and pr.head != run.start:
+            _resolve(run, pr, item)
+        else:
+            selection.outcomes[item.id] = "unconfirmed"
+        records.save(run)
+        state = selection.outcomes[item.id]
+        note = f"{item.url or item.id} · {state}"
+        if state in ("unconfirmed", "changed"):
+            note += " · Reassess with wade feedback, even if marked resolved."
+        elif state == "disputed":
+            note += " · " + answer.evidence
+        notes.append(note)
+    if run.publication.pushed == pr.head and not pr.draft:
+        budget = records.pr_budget(pr.key, None)
+        remaining = budget.limit - len(budget.heads)
+        notes.append(f"New head {pr.head[:10]} needs fresh PR review. {remaining} rounds left.")
+    return reply.model_copy(update={"message": "\n".join(notes)})

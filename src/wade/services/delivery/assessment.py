@@ -68,8 +68,22 @@ def _prompt(
         docs="\n".join(docs) or "None",
         checks="\n".join(verification.commands(run)) or "None configured",
         previous=prior.model_dump_json() if prior else "None. Run the full assessment.",
-        response=(run.submission.explanation if run.submission else "") or "None",
+        response=(run.submission.review_evidence if run.submission else "") or "None",
     )
+    if run.feedback and run.head:
+        delta = patch.with_name("corrections.diff")
+        delta.write_bytes(delivery_work.patch(run.checkout, run.start, run.head))
+        changed = set(delivery_work.paths(run.checkout, run.start, run.head))
+        cited = {p for item in run.feedback.items for p in item.paths}
+        focused = (
+            target.revision == run.feedback.base_revision
+            and changed <= cited
+            and not any(a.action in ("scope", "include") for a in run.approvals)
+        )
+        material += "\n" + load_prompt_template("delivery-feedback-review.md").format(
+            scope="Correction review" if focused else "Full review",
+            patch=delta,
+        )
     return guide + "\n" + material
 
 
@@ -111,7 +125,7 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
         item for item in run.attempts if item.stage == stage and item.outcome != "cancelled"
     ]
     last = attempts[-1] if attempts else None
-    explanation = run.submission.explanation if run.submission else ""
+    explanation = run.submission.review_evidence if run.submission else ""
     result = None
     if (
         last
@@ -165,7 +179,8 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
         previous = recent[-2].assessment if len(recent) > 1 else None
         if (
             not missing
-            and explanation
+            and run.submission
+            and run.submission.explanation
             and previous
             and any(f.blocking for f in previous.findings)
             and _affected(result) <= _affected(previous)
@@ -179,7 +194,8 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
                 run,
                 "draft",
                 gates.digest(run.head, result.model_dump_json(), explanation),
-                f"The reviewer reports {' / '.join(problems)}. The writer responds {explanation}. "
+                f"The reviewer reports {' / '.join(problems)}. "
+                f"The writer responds {run.submission.explanation}. "
                 "Share only a draft for human review and keep the task open?",
             ):
                 return decision
