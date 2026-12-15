@@ -428,7 +428,9 @@ wade activity sync --repo payments
 Registration enables activity hooks by default in detected Claude Code, Codex
 and Cursor installations. Reload the tools and review their permission prompts.
 WADE uses the same installation that registered the project. It leaves host
-permission settings alone. A separate clone needs its own registration.
+permission settings alone. A separate clone or submodule needs its own
+registration. For a submodule or a checkout created with `--separate-git-dir`,
+register its primary checkout first so WADE can find its linked worktrees.
 
 The hooks run locally. They record start and stop, confirmed edits and hints
 to refresh a PR after a successful action. A clean session opens silently.

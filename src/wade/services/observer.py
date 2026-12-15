@@ -200,7 +200,7 @@ def _edits(
         # of a patch spanning several repositories.
         with suppress(OSError, ValueError, RuntimeError):
             target = ((cwd or Path("/")) / name).resolve()
-            place = locate(target.parent)
+            place = locate(target.parent, state.projects)
             if place:
                 groups[place].add(target.relative_to(place.path).as_posix())
     for location, names in groups.items():
@@ -233,7 +233,7 @@ def observe(host: Host, event: HookEvent) -> str | None:
         if paths:
             _edits(state, host, paths, cwd, call, now)
             return None
-    location = locate(cwd) if cwd else None
+    location = locate(cwd, state.projects) if cwd else None
     if not location:
         return None
     project = registration(location.common_dir, state)

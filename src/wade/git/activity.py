@@ -8,10 +8,10 @@ from pathlib import Path
 
 from wade.git.checkout import _read, checkout_locations
 from wade.git.repo import GitError
-from wade.models.activity import Evidence, Location
+from wade.models.activity import Evidence, Location, Registration
 
 
-def locate(directory: Path) -> Location | None:
+def locate(directory: Path, projects: tuple[Registration, ...] = ()) -> Location | None:
     """Cheap hook path. Walk to the nearest Git marker, never scan the tree or index."""
     start = directory.resolve()
     for root in (start, *start.parents):
@@ -25,13 +25,16 @@ def locate(directory: Path) -> Location | None:
             if not pointer.startswith("gitdir: "):
                 return None
             gitdir = (root / pointer.removeprefix("gitdir: ")).resolve()
-            # Linked worktrees have a backlink. A submodule or separate clone
-            # cannot inherit registration from its containing directory.
-            if not (gitdir / "commondir").is_file():
-                return None
-            common = (gitdir / (gitdir / "commondir").read_text().strip()).resolve()
-            backlink = (gitdir / (gitdir / "gitdir").read_text().strip()).resolve()
-            if backlink != marker or gitdir.parent != common / "worktrees":
+            if (gitdir / "commondir").is_file():
+                common = (gitdir / (gitdir / "commondir").read_text().strip()).resolve()
+                backlink = (gitdir / (gitdir / "gitdir").read_text().strip()).resolve()
+                if backlink != marker or gitdir.parent != common / "worktrees":
+                    return None
+            elif any(p.root == root and p.common_dir == gitdir for p in projects):
+                # Separate Git directories have no backlink. Only trust the
+                # exact primary checkout verified at registration.
+                common = gitdir
+            else:
                 return None
         else:
             continue
@@ -51,9 +54,11 @@ def worktree_paths(root: Path, common_dir: Path) -> list[Path]:
     if checkout_locations(root) != (root, common_dir):
         raise GitError("Registered checkout has changed. Check its location.")
     records = _read(root, "worktree", "list", "--porcelain", "-z")
-    return [
+    paths = [
         Path(item[9:]).resolve() for item in records.split("\0") if item.startswith("worktree ")
     ]
+    # The first record can name the metadata directory. Use the verified path.
+    return [root, *paths[1:]]
 
 
 def local_history(location: Location, since: datetime) -> list[Evidence]:

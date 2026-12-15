@@ -7,6 +7,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from wade.git.activity import locate
 from wade.git.checkout import checkout_locations, primary_checkout
 from wade.git.repo import GitError
 from wade.models.activity import Exclusions, HostInstall, PersonalChange, Registration, Registry
@@ -45,9 +46,11 @@ def add(
     path: Path, *, alias: str | None, hooks: bool | None, exclude: tuple[str, ...]
 ) -> PersonalChange:
     state = registry()
-    _, common = checkout_locations(path)
-    root = primary_checkout(path)
+    checkout, common = checkout_locations(path)
     previous = registration(common, state)
+    root = primary_checkout(previous.root if previous and previous.root.exists() else path)
+    if checkout_locations(root) != (root, common):
+        raise PersonalError("Registered checkout has changed. Check its location.")
     name = alias if alias is not None else previous.alias if previous else root.name
     if any(p.alias == name and p != previous for p in state.projects):
         raise PersonalError("That alias belongs to another repository. Choose another --as NAME.")
@@ -71,6 +74,10 @@ def add(
         raise PersonalError(
             "Choose a short alias with --as NAME, for example --as payments."
         ) from None
+    for folder in {checkout, root}:
+        location = locate(folder, (project,))
+        if not location or location.common_dir != common or location.path != folder:
+            raise PersonalError("Cannot observe this checkout. Check its Git directory.")
     exclusions(project)
     others = tuple(p for p in state.projects if p != previous)
     return _change(

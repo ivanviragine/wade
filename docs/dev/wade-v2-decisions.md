@@ -56,6 +56,8 @@ An overriding base uses its own committed rules. It cannot consume the initial a
 
 Install one shared set of observation hooks per supported host. The registry ties an alias to the primary checkout and physical Git directory. Check the nearest checkout of each edited path, including the Git backlink for a linked worktree. This catches a patch spanning two repositories while leaving a second clone and nested repositories alone. Reading the Git marker and HEAD avoids launching Git on every edit.
 
+For a submodule or a separate Git directory, Git may list the metadata directory as its first worktree. Register the actual primary checkout and verify its Git directory. Without a linked worktree's backlink, accept only that registered pair. This keeps a submodule independent and prevents a copied Git pointer from inheriting coverage.
+
 Use Crossby for host capabilities, normalized input and context output. WADE owns the personal entries because Crossby's project sync also enables a Codex feature flag, and Cursor exposes native after-edit and after-command events outside the generic event mapping. Honor disabled hooks. Pin the interpreter that performed setup and run it in isolated mode so a different PATH or a checkout-local Python module cannot redirect the callback. Remove only unchanged entries.
 
 Use pathspec for Git-style exclusion globs. Python's filename matcher misses root files for rules such as `**/secret.env`. Accept only exclusions so a project cannot re-include a path the developer excluded. Combine personal filters and the primary checkout's rules on every read and write. An excluded branch disappears from checkpoint selection without hiding other branches.

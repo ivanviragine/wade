@@ -355,6 +355,61 @@ def test_excluded_branch_and_nested_clone(home: Path) -> None:
     cli("park", success=False)
 
 
+@pytest.mark.parametrize("layout", ["separate", "submodule"])
+def test_gitfile_registration_tracks_only_the_verified_root_and_its_worktrees(
+    home: Path, layout: str
+) -> None:
+    parent = Path.cwd()
+    component = parent / "component"
+    if layout == "separate":
+        git(
+            parent,
+            "clone",
+            "-q",
+            "--separate-git-dir",
+            str(home / "metadata"),
+            str(parent),
+            str(component),
+        )
+    else:
+        git(
+            parent,
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            str(parent),
+            "component",
+        )
+    git(component, "config", "user.email", "test@test.com")
+    twin = home / "linked checkout"
+    git(component, "worktree", "add", "-qb", "topic", str(twin))
+    cli("repo", "add", "--as", "parent")
+    edit = {"tool_name": "Write", "tool_input": {"file_path": "component/changed"}}
+    fire("claude", "PostToolUse", **edit)
+    assert not events("parent")
+    cli("repo", "add", str(component), "--as", "client")
+    cli("repo", "add", str(twin))
+    project = personal.by_alias("client")
+    assert project.root == component
+    assert len(personal.registry().projects) == 2
+    fire("claude", "PostToolUse", **edit)
+    fire("cursor", "afterFileEdit", cwd=str(twin), file_path="work")
+    # A file pointing to the same metadata outside the registered checkout
+    # has no Git backlink proving that it is one of its worktrees.
+    copy = home / "copy"
+    copy.mkdir()
+    (copy / ".git").write_text(f"gitdir: {project.common_dir}\n")
+    fire("cursor", "afterFileEdit", cwd=str(copy), file_path="unrelated")
+    assert [e.location.path for e in events()] == [component, twin]
+    assert not events("parent")
+    imported = json.loads(cli("activity", "sync", "--repo", "client", "--json"))
+    assert not imported["notices"]
+    assert len(imported["events"]) == 1
+    assert imported["events"][0]["location"]["path"] == str(component)
+
+
 def test_parallel_callbacks_preserve_each_change_once(home: Path) -> None:
     cli("repo", "add", "--as", "client")
 

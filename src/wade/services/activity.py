@@ -148,7 +148,7 @@ def sync(*, alias: str | None, days: int, dry_run: bool) -> ImportReport:
             continue
         for root in roots:
             try:
-                location = locate(root)
+                location = locate(root, (project,))
                 if (
                     not location
                     or location.path != root
