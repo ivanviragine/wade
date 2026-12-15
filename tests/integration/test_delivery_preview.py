@@ -200,6 +200,20 @@ def test_exact_approval_and_untouched_local_file(
         resolve_target(project)
 
 
+def test_target_discovery_honors_git_transport_settings(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / ".wade.yml").write_text(RULES)
+    approve(project, monkeypatch)
+    # This origin uses a local path. Changing the permitted transport verifies
+    # the real Git subprocess environment without contacting another machine.
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "https")
+    with pytest.raises(GitError, match="ls-remote"):
+        resolve_target(project)
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    assert resolve_target(project).source == "init"
+
+
 def test_preview_on_another_branch_cannot_use_or_end_setup(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
