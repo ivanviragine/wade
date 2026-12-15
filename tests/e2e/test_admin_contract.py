@@ -40,6 +40,10 @@ class TestInitCommand:
 
         assert result.returncode == 0
         config = yaml.safe_load((repo / ".wade.yml").read_text(encoding="utf-8"))
+        assert config["version"] == 3
+        assert config["recipes"]["by_complexity"]["complex"] == "rigorous"
+        assert "Local .wade.yml only" in result.stdout
+        assert not (repo / ".git" / ".wade" / "setup" / "approved.json").exists()
         assert config["ai"]["default_tool"] == "claude"
         assert config["models"]["claude"]["easy"] == {"model": "claude-haiku-4.5", "effort": None}
         assert config["models"]["claude"]["medium"] == {

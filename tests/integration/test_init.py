@@ -28,7 +28,9 @@ class TestInit:
         config_path = tmp_git_repo / ".wade.yml"
         assert config_path.exists(), "init should create .wade.yml"
         config = yaml.safe_load(config_path.read_text())
-        assert config["version"] == 2
+        assert config["version"] == 3
+        assert config["recipes"]["by_complexity"]["easy"] == "quick-fix"
+        assert config["checks"]["code"] == []  # No documentation mentions this script.
         assert config["ai"]["default_tool"] == "claude"
         assert config["models"]["claude"]["medium"] == {
             "model": "claude-sonnet-5",

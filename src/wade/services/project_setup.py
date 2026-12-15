@@ -1,0 +1,252 @@
+"""Fresh project setup and authoritative configuration for delivery."""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+import yaml
+from crossby.ai_tools import AbstractAITool
+from crossby.models.ai import AIToolID
+
+from wade.config.loader import CONFIG_FILENAME, ConfigError
+from wade.config.recipes import DEFAULTS, parse_settings
+from wade.git.checkout import checkout_locations, primary_checkout
+from wade.git.delivery import (
+    local_default,
+    origin_fingerprint,
+    primary_tip,
+    project_file,
+    remote_target,
+)
+from wade.git.repo import GitError
+from wade.models.config import ProviderID
+from wade.models.recipe import (
+    Checks,
+    DeliveryConfig,
+    DeliveryTarget,
+    ModelChoice,
+    Project,
+    Recipes,
+    Setup,
+    SetupApproval,
+    Tools,
+    Tracker,
+)
+from wade.models.task import Complexity
+from wade.services.approval import confirm_action
+from wade.services.init_service.config_io import _resolve_models
+from wade.utils import safe_state
+
+_APPROVAL = ("setup",)
+_RECORD = "approved.json"
+SETUP_ERRORS = (ConfigError, GitError, OSError, ValueError)
+
+
+def _local_file(root: Path) -> bytes | None:
+    file = root / CONFIG_FILENAME
+    if file.is_symlink() or (file.exists() and not file.is_file()):
+        raise ConfigError(
+            f"Expected a regular file at {file}. Leave it aside before running wade init."
+        )
+    return file.read_bytes() if file.exists() else None
+
+
+def _documented_checks(root: Path) -> tuple[str, ...]:
+    docs = "\n".join(
+        file.read_text(encoding="utf-8", errors="replace")
+        for file in (root / "AGENTS.md", root / "CONTRIBUTING.md", root / "README.md")
+        if file.is_file() and not file.is_symlink()
+    )
+    matches = tuple(
+        f"./scripts/{name}.sh"
+        for name in ("check-all", "check", "test")
+        if (root / "scripts" / f"{name}.sh").is_file() and f"scripts/{name}.sh" in docs
+    )
+    return matches[:1] if matches and "check-all" in matches[0] else matches
+
+
+def propose(
+    path: Path,
+    *,
+    ai: AIToolID | None = None,
+    base: str | None = None,
+    provider: ProviderID | None = None,
+    checks: tuple[str, ...] = (),
+    team_id: str | None = None,
+    list_id: str | None = None,
+) -> Setup:
+    root, _ = checkout_locations(path)
+    if root != primary_checkout(root):
+        raise ConfigError(f"Run wade init from the primary checkout at {primary_checkout(root)}.")
+    content = _local_file(root)
+    existing = content is not None
+    hints: list[str] = []
+    if content is not None:
+        parse_settings(content)
+        if any((ai, base, provider, checks, team_id, list_id)):
+            raise ConfigError(
+                "Edit the existing .wade.yml directly, then run wade init to confirm it."
+            )
+        hints.append("Reviewing the existing local file. WADE will preserve it exactly.")
+    else:
+        installed = AbstractAITool.detect_installed() if ai is None else []
+        tool = ai or next(
+            (
+                item
+                for item in installed
+                if AbstractAITool.get(item).capabilities().headless.supports_response_schema
+            ),
+            None,
+        )
+        if not tool:
+            raise ConfigError("No supported tool detected. Choose one with wade init --ai TOOL.")
+        hints.append(
+            f"Tool from {'--ai' if ai else 'Crossby detection'} and model defaults from Crossby."
+        )
+        models = _resolve_models(tool)
+        mapping = {
+            tier: ModelChoice(model=getattr(models, tier), effort=getattr(models, f"{tier}_effort"))
+            for tier in Complexity
+            if getattr(models, tier)
+        }
+        tracker = provider or (
+            ProviderID.MARKDOWN if (root / "ISSUES.md").is_file() else ProviderID.GITHUB
+        )
+        source = "ISSUES.md" if tracker == ProviderID.MARKDOWN else "the GitHub default"
+        hints.append(f"Tracker from {'--provider' if provider else source}.")
+        if tracker == ProviderID.CLICKUP:
+            if not team_id or not list_id:
+                raise ConfigError(
+                    "ClickUp needs --team-id and --list-id. Keep the token in CLICKUP_API_TOKEN."
+                )
+            selected = Tracker(name=tracker, settings={"team_id": team_id, "list_id": list_id})
+        else:
+            if team_id or list_id:
+                raise ConfigError("--team-id and --list-id apply only to --provider clickup.")
+            selected = Tracker(name=tracker)
+        commands = checks or _documented_checks(root)
+        if commands:
+            hints.append(f"Checks from {'--check' if checks else 'documented project scripts'}.")
+        else:
+            hints.append("No documented check scripts detected. Use --check COMMAND to supply one.")
+        config = DeliveryConfig(
+            version=3,
+            provider=selected,
+            project=Project(base_branch=base) if base is not None else Project(),
+            ai=Tools(default_tool=tool),
+            models={tool: mapping},
+            checks=Checks(code=commands),
+            recipes=Recipes(by_complexity=DEFAULTS),
+        )
+        content = yaml.safe_dump(
+            config.model_dump(mode="json", exclude_unset=True), sort_keys=False
+        ).encode()
+        parse_settings(content)
+    return Setup(
+        root=root,
+        content=content,
+        existing=existing,
+        origin=origin_fingerprint(root),
+        default_branch=local_default(root),
+        hints=tuple(hints),
+    )
+
+
+def _approval(content: bytes, origin: str) -> bytes:
+    approval = SetupApproval(
+        origin=origin,
+        digest=hashlib.sha256(content).hexdigest(),
+        base_branch=parse_settings(content).project.base_branch,
+    )
+    return approval.model_dump_json().encode()
+
+
+def save_setup(setup: Setup, *, draft_only: bool, continuation: str = "wade init") -> bool:
+    """A flag may create a draft. Only an interactive confirmation conveys trust."""
+    if not draft_only and not confirm_action(
+        "Use these exact settings until the target branch has a .wade.yml?", continuation
+    ):
+        return False
+    root, common = checkout_locations(setup.root)
+    if root != primary_checkout(root) or origin_fingerprint(root) != setup.origin:
+        raise ConfigError("Repository changed. Run wade init again.")
+    if not setup.existing:
+        try:
+            with (root / CONFIG_FILENAME).open("xb") as output:
+                output.write(setup.content)
+        except FileExistsError:
+            raise ConfigError("A .wade.yml appeared. Review it with wade init.") from None
+        for name, text in ((".gitignore", "*\n"), (".wade-managed", ".wade.yml\n")):
+            if not safe_state.state_file_present(
+                root, (), name
+            ) and not safe_state.exclusive_write_state_file(root, (), name, text):
+                raise ConfigError(
+                    f"Could not initialize .wade/{name}. The configuration was preserved."
+                )
+    if _local_file(root) != setup.content:
+        raise ConfigError("The file changed. Review it again with wade init.")
+    if not draft_only and not safe_state.atomic_write_state_file(
+        common, _APPROVAL, _RECORD, _approval(setup.content, setup.origin)
+    ):
+        raise ConfigError(
+            "Cannot save initial approval. Check the Git directory and repeat wade init."
+        )
+    return True
+
+
+def resolve_target(
+    path: Path,
+    *,
+    explicit: str | None = None,
+    plan_base: str | None = None,
+) -> DeliveryTarget:
+    """Choose a branch once, then read its rules. Never follow a second base preference."""
+    _, common = checkout_locations(path)
+    root = primary_checkout(path)
+    data = safe_state.read_state_file(common, _APPROVAL, _RECORD)
+    receipt = SetupApproval.model_validate_json(data) if data else None
+    if receipt and receipt.origin != origin_fingerprint(root):
+        receipt = None
+    requested, reason = explicit, "--base"
+    if requested is None:
+        requested, reason = plan_base, "accepted plan"
+    if requested is None:
+        head = primary_tip(root)
+        committed = project_file(root, head) if head else None
+        if committed is not None:
+            requested = parse_settings(committed).project.base_branch
+        elif receipt:
+            requested = receipt.base_branch
+        reason = "project.base_branch"
+    default, base, revision = remote_target(root, requested)
+    content = project_file(root, revision)
+    from_base = content is not None
+    if from_base:
+        if receipt and not safe_state.delete_state_file(common, _APPROVAL, _RECORD):
+            raise ConfigError(
+                "Could not retire the temporary setup. Check the shared Git directory."
+            )
+    elif receipt:
+        local = _local_file(root)
+        if local and hashlib.sha256(local).hexdigest() == receipt.digest:
+            content = local
+    if content is None:
+        raise ConfigError(
+            f"No .wade.yml on origin/{base} and no matching setup approval. "
+            "Review the file with wade init in the primary checkout."
+        )
+    try:
+        config = parse_settings(content)
+    except ConfigError as exc:
+        source = f"origin/{base}" if from_base else "initial setup"
+        raise ConfigError(f"Invalid settings on {source}. {exc}") from None
+    return DeliveryTarget(
+        base=base,
+        default_branch=default,
+        revision=revision,
+        config=config,
+        reason=reason if requested is not None else "repository default",
+        source="base" if from_base else "init",
+        config_digest=hashlib.sha256(content).hexdigest(),
+    )

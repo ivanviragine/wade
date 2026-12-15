@@ -275,6 +275,12 @@ not own or satisfy that step. This repo's own checklist above is unaffected.
 
 ## Detailed Reference
 
+The WADE v2 development build uses `version: 3` for fresh project setup.
+Use `services/project_setup.py` to verify the target branch and load the
+approved settings, then `services/delivery_preview.py` to select work.
+Keep `config/recipes.py` free of network and filesystem access. The v1
+config builder, migrations and blanket allowlist must never handle v3 runs.
+
 Local handoffs use `services/continuity.py` and `git/checkout.py`. Keep `park`
 and standalone `resume` offline. Checkpoints are private context, never a
 publication approval or evidence of a passing check.

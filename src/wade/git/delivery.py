@@ -1,0 +1,88 @@
+"""Read delivery settings from pinned Git objects, independent of the writer's tree."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+
+from wade.git.checkout import _read
+from wade.git.repo import GitError
+from wade.utils.gitref import is_valid_git_ref
+
+
+def origin_fingerprint(root: Path) -> str:
+    urls = _read(root, "config", "--get-all", "remote.origin.url", optional=True)
+    return hashlib.sha256(urls.encode()).hexdigest()
+
+
+def local_default(root: Path) -> str | None:
+    """A hint for setup. Delivery always discovers the live remote default."""
+    ref = _read(root, "symbolic-ref", "-q", "refs/remotes/origin/HEAD", optional=True).strip()
+    if ref.startswith("refs/remotes/origin/"):
+        return ref.removeprefix("refs/remotes/origin/")
+    return None
+
+
+def primary_tip(root: Path) -> str | None:
+    return _read(root, "rev-parse", "--verify", "--quiet", "HEAD", optional=True).strip() or None
+
+
+def project_file(root: Path, revision: str) -> bytes | None:
+    """Missing is different from a failed read, a directory or a symlink."""
+    entry = _read(root, "--no-replace-objects", "ls-tree", revision, "--", ".wade.yml")
+    if not entry:
+        return None
+    if not entry.startswith(("100644 blob ", "100755 blob ")):
+        raise GitError(".wade.yml must be a regular file in the selected commit.")
+    blob = entry.split()[2]
+    return _read(root, "--no-replace-objects", "cat-file", "blob", blob).encode()
+
+
+def remote_target(root: Path, requested: str | None) -> tuple[str, str, str]:
+    """Return default branch, selected branch and the exact advertised commit."""
+    if requested is not None and not is_valid_git_ref(requested):
+        raise GitError("Invalid base branch. Use --base with a plain remote branch name.")
+    refs = [f"refs/heads/{requested}"] if requested else []
+    response = _read(root, "ls-remote", "--symref", "origin", "HEAD", *refs)
+    default = head = selected = ""
+    for line in response.splitlines():
+        value, _, ref = line.partition("\t")
+        if ref == "HEAD" and value.startswith("ref: refs/heads/"):
+            default = value.removeprefix("ref: refs/heads/")
+        elif ref == "HEAD":
+            head = value
+        elif requested and ref == refs[0]:
+            selected = value
+    if not is_valid_git_ref(default):
+        raise GitError("Cannot verify the default branch on origin. Check origin's HEAD.")
+    base = requested or default
+    revision = head if base == default else selected
+    if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", revision):
+        raise GitError(f"Cannot find {base!r} on origin. Push it first or correct --base.")
+    if not _read(root, "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}", optional=True):
+        # Fetch the advertised object, without updating a local tracking branch.
+        # Older Git versions always record the most recent fetch in FETCH_HEAD.
+        version = re.search(r"(\d+)\.(\d+)", _read(root, "version"))
+        silent = (
+            ["--no-write-fetch-head"]
+            if version and tuple(map(int, version.groups())) >= (2, 29)
+            else []
+        )
+        _read(
+            root,
+            "fetch",
+            *silent,
+            "--no-tags",
+            "--no-prune",
+            "--no-recurse-submodules",
+            "origin",
+            revision,
+        )
+        if not _read(
+            root, "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}", optional=True
+        ):
+            raise GitError(
+                f"Could not fetch the advertised commit on {base!r}. Refresh the preview."
+            )
+    return default, base, revision

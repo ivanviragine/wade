@@ -144,10 +144,14 @@ def test_qualified_task_and_pr_selectors(
     assert runner.invoke(app, ["resume", "107", "--pr", "107"]).exit_code != 0
     assert runner.invoke(app, ["resume", "--pr", "0"]).exit_code != 0
     config = root / ".wade.yml"
-    config.write_text("version: 3\nprovider: {name: clickup, settings: {team_id: team-B}}\n")
+    config.write_text(
+        "version: 3\nprovider: {name: clickup, settings: {team_id: team-B, list_id: tasks}}\n"
+    )
     monkeypatch.chdir(other)
     assert runner.invoke(app, ["resume", "107"]).exit_code != 0
-    config.write_text("version: 3\nprovider: {name: clickup, settings: {team_id: team-A}}\n")
+    config.write_text(
+        "version: 3\nprovider: {name: clickup, settings: {team_id: team-A, list_id: tasks}}\n"
+    )
     assert "Task change" in runner.invoke(app, ["resume", "107"]).stdout
     assert resume(other, task_id="107", provider=tracker).checkpoint.links.task == task
     with pytest.raises(ContinuityError, match="No matching"):

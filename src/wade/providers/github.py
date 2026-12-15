@@ -96,6 +96,26 @@ class GitHubProvider(AbstractTaskProvider):
         super().__init__(config)
         self._repo_nwo: str | None = None
 
+    def read_issue(self, repository: str, task_id: str) -> Task:
+        """Read exactly this issue, even when the caller is in another repository."""
+        if not re.fullmatch(r"[1-9][0-9]*", task_id):
+            raise ValueError("A GitHub issue ID must be a positive decimal number.")
+        host, owner, name = repository.split("/")
+        result = run(
+            ["gh", "api", "--hostname", host, f"repos/{owner}/{name}/issues/{task_id}"],
+            check=True,
+        )
+        raw = json.loads(result.stdout)
+        if "pull_request" in raw:
+            raise ValueError(f"#{task_id} is a pull request. Use wade resume --pr {task_id}.")
+        url = f"https://{host}/{owner}/{name}/issues/{task_id}"
+        if raw.get("html_url", "").lower() != url.lower() or str(raw.get("number")) != task_id:
+            raise ValueError("GitHub returned a different issue. Check the repository and ID.")
+        raw.update(
+            url=raw["html_url"], createdAt=raw.get("created_at"), updatedAt=raw.get("updated_at")
+        )
+        return _parse_gh_task(raw)
+
     def list_tasks(
         self,
         label: str | None = None,

@@ -8,7 +8,8 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from wade.config.loader import CONFIG_FILENAME, ConfigError, parse_config_file
+from wade.config.loader import CONFIG_FILENAME, ConfigError
+from wade.config.recipes import parse_settings
 from wade.git.checkout import primary_checkout, snapshot
 from wade.git.repo import GitError
 from wade.models.config import ProviderConfig, ProviderID
@@ -58,7 +59,7 @@ def _task_selector(
             config = primary_checkout(checkout.path) / CONFIG_FILENAME
             if not config.is_file():
                 return None
-            provider = parse_config_file(config).provider
+            provider = parse_settings(config.read_bytes()).provider
         return task_key(checkout, provider, task_id)
     except (GitError, ConfigError, OSError, ValueError, RuntimeError) as exc:
         raise ContinuityError(

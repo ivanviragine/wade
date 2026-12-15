@@ -81,7 +81,7 @@ def _should_print_version_banner(invoked_subcommand: str | None, argv: list[str]
 
 def _should_register_update_hint(invoked_subcommand: str | None, argv: list[str]) -> bool:
     """Return whether startup should register the delayed update hint."""
-    if invoked_subcommand in {"update", "park", "resume"}:
+    if invoked_subcommand in {"update", "park", "resume", "init"}:
         return False
     return not _is_passthrough_subcommand(argv)
 
@@ -363,8 +363,45 @@ def implement_cmd(
     refresh_skills: bool = typer.Option(
         False, "--refresh-skills", help="Explicitly replace a resumed session's frozen skills."
     ),
+    preview: bool = typer.Option(
+        False, "--preview", help="Inspect the v2 delivery plan without launching."
+    ),
+    recipe: str | None = typer.Option(
+        None, "--recipe", help="Override the project's recipe selection."
+    ),
+    use_brief: bool = typer.Option(
+        False, "--use-brief", help="Use a precise brief without new planning."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Show the resolved preview as JSON."),
 ) -> None:
     """Start an implementation session on an issue."""
+    if preview or recipe is not None or use_brief or as_json:
+        from wade.cli.delivery import show_preview
+
+        if not preview:
+            raise typer.BadParameter("Use --preview to inspect a recipe before launching.")
+        if any(
+            (
+                ai,
+                model,
+                effort,
+                detach,
+                cd_only,
+                yolo,
+                permission_mode,
+                sandbox is not None,
+                chain,
+                skill,
+                review_skill,
+                refresh_skills,
+            )
+        ):
+            raise typer.BadParameter(
+                "Choose tools and review settings in the project recipe for this preview."
+            )
+        show_preview(target, base=base, recipe=recipe, use_brief=use_brief, as_json=as_json)
+        return
+
     from wade.services.implementation_service import start as do_start
     from wade.ui import prompts
     from wade.ui.console import console
@@ -716,6 +753,10 @@ def implement_alias(
     skill: list[str] | None = typer.Option(None, "--skill"),  # noqa: B008
     review_skill: list[str] | None = typer.Option(None, "--review-skill"),  # noqa: B008
     refresh_skills: bool = typer.Option(False, "--refresh-skills"),
+    preview: bool = typer.Option(False, "--preview"),
+    recipe: str | None = typer.Option(None, "--recipe"),
+    use_brief: bool = typer.Option(False, "--use-brief"),
+    as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Alias for implement."""
     implement_cmd(
@@ -733,6 +774,10 @@ def implement_alias(
         skill=skill,
         review_skill=review_skill,
         refresh_skills=refresh_skills,
+        preview=preview,
+        recipe=recipe,
+        use_brief=use_brief,
+        as_json=as_json,
     )
 
 

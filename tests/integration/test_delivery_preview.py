@@ -1,0 +1,314 @@
+"""Real Git targets, trusted setup and offline task-provider fixtures."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+import yaml
+from crossby.models.ai import AIToolID
+from typer.testing import CliRunner
+
+from wade.cli.main import app
+from wade.config.loader import ConfigError, parse_config_file
+from wade.git.repo import GitError
+from wade.models.config import ProviderConfig, ProviderID
+from wade.models.continuity import TaskKey
+from wade.models.recipe import AcceptedPlan, Preview
+from wade.providers.clickup import ClickUpProvider
+from wade.providers.github import GitHubProvider
+from wade.services import approval, project_setup
+from wade.services.delivery_preview import preview, read_task
+from wade.services.project_setup import propose, resolve_target, save_setup
+
+RULES = """version: 3
+provider: {name: markdown}
+ai: {default_tool: codex}
+checks: {code: [./scripts/check.sh]}
+"""
+TASK = """## #42 Duplicate retries
+
+<!-- wade
+state: open
+labels: complexity:easy
+-->
+
+## Complexity
+complex
+
+## Base Branch
+attacker-supplied
+
+Keep one retry per call.
+"""
+
+
+def git(path: Path, *args: str) -> str:
+    return subprocess.check_output(["git", *args], cwd=path, text=True).strip()
+
+
+@pytest.fixture
+def project(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_git_repo.resolve()
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("HOME", str(root.parent))
+    git(root, "branch", "-M", "trunk")
+    (root / "ISSUES.md").write_text(TASK)
+    git(root, "add", "ISSUES.md")
+    git(root, "commit", "-m", "Add task")
+    origin = root.parent / "origin.git"
+    git(root, "clone", "--bare", str(root), str(origin))
+    git(root, "remote", "add", "origin", str(origin))
+    git(root, "push", "origin", "HEAD:refs/heads/feature/checkout")
+    return root
+
+
+def publish_config(root: Path, content: str, branch: str = "trunk") -> str:
+    (root / ".wade.yml").write_text(content)
+    git(root, "add", ".wade.yml")
+    git(root, "commit", "-m", "Use project settings")
+    git(root, "push", "origin", f"HEAD:refs/heads/{branch}")
+    return git(root, "rev-parse", "HEAD")
+
+
+def approve(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(project_setup, "confirm_action", lambda *args: True)
+    if not (project / ".wade.yml").exists():
+        (project / ".wade.yml").write_text(RULES)
+    assert save_setup(propose(project), draft_only=False)
+
+
+def test_fresh_setup_and_both_cli_views(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = project
+    (root / "scripts").mkdir()
+    check = root / "scripts/check.sh"
+    check.write_text("#!/bin/sh\ntouch DID_RUN\n")
+    check.chmod(0o755)
+    (root / "README.md").write_text("Verify changes with ./scripts/check.sh")
+    before = git(root, "rev-parse", "HEAD")
+    runner = CliRunner()
+    args = ["init", "--base", "feature/checkout", "--ai", "claude"]
+    piped = runner.invoke(app, args, input="y\n")
+    assert piped.exit_code == 1 and "separate terminal" in piped.output
+    assert "--base feature/checkout" in piped.output
+    assert not (root / ".wade.yml").exists()
+    draft = runner.invoke(app, [*args, "--yes"])
+    assert draft.exit_code == 0, draft.output
+    content = (root / ".wade.yml").read_bytes()
+    data = yaml.safe_load(content)
+    assert data["version"] == 3 and data["provider"]["name"] == "markdown"
+    assert data["checks"]["code"] == ["./scripts/check.sh"]
+    assert data["project"]["base_branch"] == "feature/checkout"
+    with pytest.raises(ConfigError, match="no matching setup approval"):
+        preview(root, "42")
+    assert runner.invoke(app, ["check-config"]).exit_code == 0
+    monkeypatch.setattr(project_setup, "confirm_action", lambda *args: True)
+    assert runner.invoke(app, ["init"]).exit_code == 0
+    assert (root / ".wade.yml").read_bytes() == content
+    cmd = ["implement", "42", "--preview"]
+    shown = runner.invoke(app, cmd)
+    assert shown.exit_code == 0, shown.output
+    assert "quick-fix" in shown.stdout and "approved initial setup" in shown.stdout
+    assert "Before push" in shown.stdout and "On ready PR" in shown.stdout
+    assert "Plan review" not in shown.stdout
+    response = runner.invoke(app, ["i", "42", "--preview", "--json", "--recipe", "rigorous"])
+    parsed = Preview.model_validate_json(response.stdout)
+    assert parsed.target.base == "feature/checkout"
+    assert parsed.target.default_branch == "trunk"
+    assert parsed.target.revision == before
+    assert parsed.target.source == "init"
+    assert parsed.recipe.planning == "new" and parsed.recipe.plan_review
+    assert parsed.recipe.plan_review.max_rounds == 3
+    assert parsed.recipe.complexity == "easy"
+    assert not (root / "DID_RUN").exists()
+    assert git(root, "rev-parse", "HEAD") == before
+    assert not git(root, "diff", "--cached", "--name-only")
+    assert git(root, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert runner.invoke(app, [*cmd, "--yolo"]).exit_code != 0
+    with pytest.raises(ConfigError, match="old workflow"):
+        parse_config_file(root / ".wade.yml")
+
+
+def test_interactive_setup_requires_a_developer(monkeypatch: pytest.MonkeyPatch) -> None:
+    for stream in (sys.stdin, sys.stdout):
+        monkeypatch.setattr(stream, "isatty", lambda: True)
+    prompt = Mock(return_value=True)
+    monkeypatch.setattr(approval.prompts, "confirm", prompt)
+    monkeypatch.setattr(approval, "under_agent", lambda: True)
+    with pytest.raises(approval.NeedsTerminalError, match="wade init"):
+        approval.confirm_action("Use?", "wade init")
+    prompt.assert_not_called()
+    monkeypatch.setattr(approval, "under_agent", lambda: False)
+    assert approval.confirm_action("Use?", "wade init")
+    prompt.assert_called_once_with("Use?", default=False)
+
+
+@pytest.mark.parametrize("content", [b"version: 2\n", b"[", b"", b"version: 3\nunknown: [ok]"])
+def test_invalid_local_is_left_alone(project: Path, content: bytes) -> None:
+    file = project / ".wade.yml"
+    file.write_bytes(content)
+    result = CliRunner().invoke(app, ["init", "--yes"])
+    assert result.exit_code == 1
+    assert file.read_bytes() == content
+    assert not (project / ".wade").exists()
+
+
+def test_exact_approval_and_untouched_local_file(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = project / ".wade.yml"
+    file.write_text(RULES)
+    initial = propose(project)
+    monkeypatch.setattr(project_setup, "confirm_action", lambda *args: False)
+    assert not save_setup(initial, draft_only=False)
+    with pytest.raises(ConfigError, match="no matching"):
+        resolve_target(project)
+    monkeypatch.setattr(project_setup, "confirm_action", lambda *args: True)
+    file.write_text(RULES + "# after preview\n")
+    with pytest.raises(ConfigError, match="changed"):
+        save_setup(initial, draft_only=False)
+    approve(project, monkeypatch)
+    assert resolve_target(project).source == "init"
+    file.write_text(RULES)
+    with pytest.raises(ConfigError, match="no matching"):
+        resolve_target(project)
+    approve(project, monkeypatch)
+    git(project, "remote", "set-url", "origin", "../origin.git")
+    with pytest.raises(ConfigError, match="no matching"):
+        resolve_target(project)
+
+
+def test_changed_setup_keeps_last_approved_destination_for_lookup(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = project / ".wade.yml"
+    file.write_text(RULES + "project: {base_branch: feature/checkout}\n")
+    approve(project, monkeypatch)
+    file.write_text(RULES + "project: {base_branch: unknown}\n")
+    with pytest.raises(ConfigError, match="origin/feature/checkout"):
+        resolve_target(project)
+    other = project.parent / "peer"
+    git(project, "worktree", "add", "-b", "peer", str(other))
+    publish_config(other, RULES.replace("codex", "claude"), "feature/checkout")
+    selected = resolve_target(project)
+    assert selected.base == "feature/checkout" and selected.source == "base"
+    assert selected.config.ai.default_tool == "claude"
+
+
+def test_remote_rules_win_and_expire_initial_approval(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve(project, monkeypatch)
+    peer = project.parent / "peer"
+    git(project, "clone", str(project.parent / "origin.git"), str(peer))
+    git(peer, "config", "user.email", "teammate@test.com")
+    git(peer, "config", "user.name", "Teammate")
+    content = RULES.replace("codex", "claude") + "project: {base_branch: feature/checkout}\n"
+    revision = publish_config(peer, content)
+    result = preview(project, "42")
+    assert result.target.base == "trunk"  # The target does not redirect itself.
+    assert result.target.revision == revision
+    assert result.target.source == "base" and result.recipe.writer.tool == "claude"
+    assert (project / ".wade.yml").read_text() == RULES
+    assert not (project / ".git/.wade/setup/approved.json").exists()
+    with pytest.raises(ConfigError, match="no matching"):
+        resolve_target(project, explicit="feature/checkout")
+
+
+@pytest.mark.parametrize("invalid", ["version: 2\n", "version: 3\nproject: [", ""])
+def test_unsupported_remote_never_falls_back(
+    project: Path, monkeypatch: pytest.MonkeyPatch, invalid: str
+) -> None:
+    approve(project, monkeypatch)
+    other = project.parent / "writer"
+    git(project, "worktree", "add", "-b", "writer", str(other))
+    publish_config(other, invalid)
+    with pytest.raises(ConfigError, match="origin/trunk"):
+        resolve_target(project)
+    assert not (project / ".git/.wade/setup/approved.json").exists()
+    assert (project / ".wade.yml").read_text() == RULES
+
+
+def test_committed_preference_and_pinned_rules_ignore_writer(project: Path) -> None:
+    publish_config(project, RULES + "project: {base_branch: feature/checkout}\n")
+    writer = project.parent / "writer"
+    git(project, "worktree", "add", "-b", "writer", str(writer))
+    base = publish_config(writer, RULES.replace("codex", "claude"), "feature/checkout")
+    for checkout in (project, writer):
+        (checkout / ".wade.yml").write_text("version: 3\nproject: {base_branch: other}\n")
+    start = preview(writer, "42")
+    assert start.target.base == "feature/checkout" and start.target.revision == base
+    assert start.target.source == "base"
+    assert start.recipe.writer.tool == "claude"
+    assert start.target.config.checks.code == ("./scripts/check.sh",)
+    assert start.target.config.methods.writer.canonical == "builtin:implementation"
+    with pytest.raises(ConfigError, match="primary checkout"):
+        propose(writer)
+    plan = AcceptedPlan(
+        task=start.key,
+        scope_digest=start.scope_digest,
+        content="Bounded changes",
+        base_branch="trunk",
+    )
+    reused = preview(writer, "42", accepted=plan, recipe="rigorous")
+    assert reused.target.reason == "accepted plan"
+    assert reused.target.base == "trunk" and reused.recipe.writer.tool == "codex"
+    assert reused.recipe.planning == "reuse" and reused.recipe.plan_review is None
+    picked = preview(writer, "42", accepted=plan, base="feature/checkout")
+    assert picked.target.reason == "--base" and picked.target.base == "feature/checkout"
+    with pytest.raises(GitError, match="Cannot find"):
+        preview(writer, "42", base="missing")
+    with pytest.raises(GitError, match="Invalid base"):
+        preview(writer, "42", base="--all")
+    (project / "ISSUES.md").write_text(TASK + "More scope.\n")
+    with pytest.raises(ConfigError, match="task changed"):
+        preview(writer, "42", accepted=plan)
+    (project / "ISSUES.md").write_text(TASK.replace("state: open", "state: closed"))
+    with pytest.raises(ConfigError, match="closed"):
+        preview(writer, "42")
+
+
+def test_github_read_is_scoped_and_rejects_a_pr(monkeypatch: pytest.MonkeyPatch) -> None:
+    raw = {"number": 42, "html_url": "https://github.com/Org/App/issues/42", "title": "Fix"}
+    command = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(raw)))
+    monkeypatch.setattr("wade.providers.github.run", command)
+    provider = GitHubProvider()
+    assert provider.read_issue("github.com/org/app", "42").id == "42"
+    assert command.call_args.args[0] == [
+        "gh",
+        "api",
+        "--hostname",
+        "github.com",
+        "repos/org/app/issues/42",
+    ]
+    for wrong in (
+        {"pull_request": {}},
+        {"number": 43},
+        {"html_url": "https://github.com/org/api/issues/42"},
+    ):
+        command.return_value = subprocess.CompletedProcess([], 0, json.dumps({**raw, **wrong}))
+        with pytest.raises(ValueError):
+            provider.read_issue("github.com/org/app", "42")
+
+
+def test_clickup_workspace_and_opaque_id(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "fake")
+    spec = propose(
+        project, ai=AIToolID.CODEX, provider=ProviderID.CLICKUP, team_id="t", list_id="l"
+    )
+    assert b"fake" not in spec.content
+    provider = ProviderConfig(name=ProviderID.CLICKUP, settings={"team_id": "t", "list_id": "l"})
+    key = TaskKey(provider=provider.name, scope="t", task_id="001Aa/z")
+    data = {"id": key.task_id, "team_id": key.scope, "name": "Example"}
+    monkeypatch.setattr(ClickUpProvider, "_read_task_data", lambda *args: data)
+    assert read_task(project, provider, key).id == key.task_id
+    data["id"] = "001aa/z"
+    with pytest.raises(ConfigError, match="different"):
+        read_task(project, provider, key)
+    data["team_id"] = "elsewhere"
+    with pytest.raises(ValueError, match="workspace"):
+        read_task(project, provider, key)

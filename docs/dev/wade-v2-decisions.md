@@ -37,3 +37,13 @@ Store the exact task ID with its provider and scope. Use the GitHub host and rep
 Standalone resume reads the live checkout alongside the saved facts and leaves both intact. A handoff can be read again in another tool. Since paths and Git status cannot prove that file contents stayed the same, managed recovery must check the actual candidate again.
 
 Keep a handoff useful in a large checkout. If a generated directory would push the record over the existing state file limit, retain the note, a sample of paths and an explicit omitted count. Resume can read the current list from Git.
+
+## F2–F4 · Project setup and delivery preview
+
+**One setup, two ways to review it.** Interactive `wade init` shows the actual YAML for approval. A script can prepare a draft with `--yes`. Rerunning setup preserves an existing valid file, including comments. Edit it directly when the defaults need changing. This gives teams a way to review settings before they become effective without another wizard or a migration path.
+
+**Keep the destination even if the draft changes.** Store the approved branch preference, a digest of the exact bytes and a fingerprint of the origin in the common Git directory. When a local edit invalidates the digest, WADE can still look for the team's file on the intended branch. Only an exact match can supply local rules. Retire this approval when a configuration reaches the target, including an unsupported version. An explicit override or accepted plan can target a different branch. Never follow a second branch preference from the destination.
+
+**Separate planning from review depth.** Pick the recipe by explicit choice, complexity mapping or built-in default. Unknown complexity selects `feature` even if a team remaps medium tasks. A new name inherits the feature defaults, with project defaults and then the named definition applied to each stage. Changing runners clears the old runner's tool, profile and recipients. A round limit can be changed independently. Default to two repair attempts shared by checks and implementation findings. This lets a small fix survive a test repair and a review repair without adding full review rounds.
+
+**Preview first.** `wade implement TASK --preview` reads live task and Git information and returns the choices a controller will use. It never grants permission or spends a review round. The accepted-plan input is separate from issue text to prevent a copied heading from redirecting a task or bypassing planning. P1 supplies accepted plans. R2 materializes the selected methods from the pinned source before writing starts.
