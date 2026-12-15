@@ -1,0 +1,348 @@
+"""Read tracker and PR facts under a shared deadline. Keep offline coverage explicit."""
+
+from __future__ import annotations
+
+import hashlib
+import shlex
+import subprocess
+import time
+from contextlib import closing
+from datetime import UTC, datetime
+from fnmatch import fnmatchcase
+from pathlib import Path
+
+import httpx
+
+from wade.git.checkout import snapshot
+from wade.git.repo import GitError
+from wade.models.activity import Exclusions, Registration
+from wade.models.config import ProviderID, Tracker
+from wade.models.continuity import Checkout, TaskKey
+from wade.models.daily import Association, CachedFeed, Coverage, Feed, ProjectFacts, TaskFact
+from wade.models.task import TaskState
+from wade.providers import daily as sources
+from wade.providers.clickup import ClickUpProvider, MissingClickUpTokenError
+from wade.providers.github import GitHubProvider
+from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
+from wade.services import associations, personal
+from wade.services.approval import confirm_action
+from wade.services.continuity import task_key
+from wade.utils import safe_state
+from wade.utils.http import APIError
+from wade.utils.process import CommandError
+
+_READ_ERRORS = (
+    GitError,
+    ValueError,
+    KeyError,
+    TypeError,
+    AttributeError,
+    APIError,
+    httpx.HTTPError,
+    OSError,
+    CommandError,
+    MarkdownProviderError,
+    subprocess.TimeoutExpired,
+)
+DEFAULT_SECONDS = 10
+_TIMEOUTS = (TimeoutError, subprocess.TimeoutExpired, httpx.TimeoutException)
+
+
+def _read_one(
+    project: Registration,
+    tracker: Tracker,
+    checkout: Checkout,
+    task_id: str,
+    rules: Exclusions,
+    deadline: float,
+) -> TaskFact:
+    key = task_key(checkout, tracker, task_id)
+    if task_id in rules.tasks or (
+        tracker.name == ProviderID.CLICKUP and tracker.settings["list_id"] in rules.lists
+    ):
+        raise personal.PersonalError("This task or list is excluded.")
+    try:
+        if tracker.name == ProviderID.CLICKUP:
+            with closing(ClickUpProvider(tracker)) as client:
+                item = client.observe_task(task_id, deadline)
+        elif tracker.name == ProviderID.GITHUB:
+            task = GitHubProvider(tracker).read_issue(
+                key.scope, task_id, timeout=sources.remaining(deadline)
+            )
+            item = sources.task_fact(task, key)
+        else:
+            task = MarkdownIssueProvider(tracker, project_root=project.root).read_task(task_id)
+            item = sources.task_fact(task, key)
+    except _TIMEOUTS:
+        raise TimeoutError("Task lookup timed out. Check the connection and try again.") from None
+    except MissingClickUpTokenError as exc:
+        raise personal.PersonalError(str(exc)) from None
+    except _READ_ERRORS:
+        raise personal.PersonalError(
+            f"Cannot verify this {tracker.name} task. Check the ID, connection and access."
+        ) from None
+    return item
+
+
+def link(path: Path, task_id: str | None) -> Association:
+    """Verify before binding. Unlink is entirely local, even during an outage."""
+    place = snapshot(path).checkout
+    if not place.branch:
+        raise personal.PersonalError("Switch to a named branch before linking work.")
+    project = personal.registration(place.common_dir)
+    if not project:
+        raise personal.PersonalError("Register this checkout with wade repo add first.")
+    before = associations.read(place)
+    same = before and before.checkout.repository == place.repository
+    if task_id is None:
+        if not before or not before.task:
+            return Association(checkout=place)
+        after = Association(checkout=place, pr=before.pr if same else None)
+    else:
+        rules = personal.exclusions(project)
+        if not personal.observes(place, rules):
+            raise personal.PersonalError(
+                "This work is excluded. Use wade unlink to remove its link."
+            )
+        tracker = personal.tracker(project)
+        if tracker is None:
+            raise personal.PersonalError(
+                "Choose a tracker with wade repo add . --provider markdown or "
+                "--provider clickup --team-id WORKSPACE --list-id LIST."
+            )
+        task = _read_one(
+            project, tracker, place, task_id, rules, time.monotonic() + DEFAULT_SECONDS
+        )
+        if not associations.permitted(task, rules):
+            raise personal.PersonalError(
+                "Cannot verify eligibility under task and list exclusions."
+            )
+        if (
+            before
+            and before.task
+            and (not same or task.key != before.task.key)
+            and not confirm_action(
+                f"Replace {before.task.key.provider} {before.task.key.task_id!r} "
+                f"({before.task.key.scope!r}) on {place.branch!r} "
+                f"with {tracker.name} {task_id!r} ({task.key.scope!r})?",
+                shlex.join(["wade", "link", "--", task_id]),
+            )
+        ):
+            raise personal.PersonalError("Kept the existing link.")
+        after = Association(
+            checkout=place,
+            task=task,
+            linked_at=datetime.now(UTC),
+            pr=before.pr if same and before else None,
+        )
+        if same and before and before.task and before.task.key == task.key:
+            # Repeating a link must not reset the start of the task's work.
+            after = before.model_copy(update={"task": task})
+        if (
+            personal.registration(place.common_dir) != project
+            or personal.exclusions(project) != rules
+            or personal.tracker(project) != tracker
+        ):
+            raise personal.PersonalError("Registration changed. Repeat the link command.")
+    if snapshot(path).checkout != place:
+        raise personal.PersonalError("Checkout changed. Repeat the command.")
+    associations.replace(before, after)
+    return after
+
+
+def _fetch(
+    source: ProviderID,
+    project: Registration,
+    tracker: Tracker | None,
+    checkout: Checkout,
+    deadline: float,
+) -> Feed:
+    if source == ProviderID.GITHUB:
+        if not checkout.repository:
+            raise ValueError("No GitHub remote.")
+        return sources.github(checkout.repository, deadline)
+    if tracker is None:
+        raise ValueError("No tracker.")
+    if source == ProviderID.CLICKUP:
+        with closing(ClickUpProvider(tracker)) as client:
+            return client.daily(deadline)
+    tasks = MarkdownIssueProvider(tracker, project_root=project.root).list_tasks(
+        state=None, limit=501
+    )
+    completed = {t.id: t.state == TaskState.CLOSED for t in tasks}
+    scope = task_key(checkout, tracker, tasks[0].id).scope if tasks else ""
+    return Feed(
+        observed_at=datetime.now(UTC),
+        tasks=tuple(
+            sources.task_fact(t, TaskKey(provider=source, scope=scope, task_id=t.id), completed)
+            for t in tasks[:500]
+        ),
+        gaps=("partial Markdown list",) if len(tasks) > 500 else (),
+    )
+
+
+def _filter(
+    feed: Feed,
+    rules: Exclusions,
+    tracker: Tracker | None,
+    hidden: set[str],
+) -> Feed:
+    tasks = []
+    for task in feed.tasks:
+        if (
+            not tracker
+            or task.key.provider != tracker.name
+            or not associations.permitted(task, rules)
+        ):
+            continue
+        if tracker.name == ProviderID.CLICKUP:
+            blocked = tracker.status_aliases.get("blocked", ("Blocked",))
+            if task.status.casefold() in {name.casefold() for name in blocked}:
+                task = task.model_copy(update={"blocked": True})
+        tasks.append(task)
+    pulls = tuple(
+        p
+        for p in feed.pulls
+        if p.branch not in hidden
+        and not any(fnmatchcase(p.branch, g) for g in rules.branches)
+        and not any(t.task_id in rules.tasks for t in p.tasks)
+    )
+    return feed.model_copy(update={"tasks": tuple(tasks), "pulls": pulls})
+
+
+def refresh(
+    facts: ProjectFacts,
+    source: ProviderID,
+    github_pages: dict[str, Feed],
+    *,
+    offline: bool,
+    deadline: float,
+) -> tuple[Feed | None, Coverage]:
+    project, tracker, place = facts.project, facts.tracker, facts.primary
+    rules, links, hidden = facts.rules, facts.links, facts.hidden
+    identity = (
+        place.repository,
+        tracker.model_dump_json() if tracker else None,
+        rules.model_dump_json(),
+    )
+    scope = hashlib.sha256(repr(identity).encode()).hexdigest()
+    name = source.value + ".json"
+    folder = ("personal", "observations", associations.project_id(project.common_dir))
+    cached = None
+    data = safe_state.read_state_file(Path.home(), folder, name)
+    if data:
+        try:
+            record = CachedFeed.model_validate_json(data)
+            if record.scope == scope:
+                cached = _filter(record.feed, rules, tracker, hidden)
+        except ValueError:
+            facts.gaps.append("unreadable offline copy")
+        # Keep only a replaceable observation per source. Never prune handoffs,
+        # developer links or original local activity when filters change.
+        if cached is None and not safe_state.delete_state_file(Path.home(), folder, name):
+            facts.gaps.append("could not clear obsolete offline copy")
+    local = source == ProviderID.MARKDOWN
+    skip = offline and not local
+    message = "offline" if skip else "refresh unavailable"
+    if source == ProviderID.CLICKUP and tracker and tracker.settings["list_id"] in rules.lists:
+        return None, Coverage(
+            project=project.alias, source=source, state="unavailable", gaps=("list excluded",)
+        )
+    if not skip:
+        try:
+            # Clones can reuse this invocation's public GitHub observation.
+            # Additional linked tasks and exclusions remain per registration.
+            repo = place.repository if source == ProviderID.GITHUB else None
+            if repo and repo in github_pages:
+                feed = github_pages[repo]
+            else:
+                if not local:
+                    sources.remaining(deadline)
+                feed = _fetch(source, project, tracker, place, deadline)
+                if repo:
+                    github_pages[repo] = feed
+            # A linked issue can be closed or outside the first provider page.
+            known = {t.key for t in feed.tasks}
+            gaps = list(feed.gaps)
+            timed_out = False
+            extra = []
+            # Inactive branch links are also loaded to filter private PRs.
+            # They must not turn a refresh into one request per historical task.
+            linked = {
+                link.task.key for name, link in links.items() if link.task and name in facts.local
+            }
+            if tracker and tracker.name == source:
+                for key in sorted(linked - known, key=lambda k: k.task_id):
+                    if key.provider != source:
+                        continue
+                    if key != task_key(place, tracker, key.task_id):
+                        gaps.append("linked task outside current tracker")
+                        continue
+                    try:
+                        extra.append(
+                            _read_one(project, tracker, place, key.task_id, rules, deadline)
+                        )
+                    except TimeoutError:
+                        gaps.append("linked task refresh timed out")
+                        timed_out = True
+                        break
+                    except _READ_ERRORS:
+                        gaps.append("linked task unavailable")
+            feed = feed.model_copy(
+                update={"tasks": (*feed.tasks, *extra), "gaps": tuple(dict.fromkeys(gaps))}
+            )
+            if source == ProviderID.CLICKUP and (rules.lists or rules.tasks):
+                # Remember just the exclusion on a previously allowed link. The next
+                # hook or offline resume must not use its former eligibility.
+                denied = {t.key: t for t in feed.tasks if not associations.permitted(t, rules)}
+                for link in links.values():
+                    if link.task and link.task.key in denied:
+                        observed = denied[link.task.key]
+                        task = link.task.model_copy(
+                            update={
+                                "list_id": observed.list_id
+                                if observed.list_id in rules.lists
+                                else None,
+                                "custom_id": observed.custom_id
+                                if observed.custom_id in rules.tasks
+                                else None,
+                            }
+                        )
+                        try:
+                            associations.replace(link, link.model_copy(update={"task": task}))
+                        except (OSError, ValueError):
+                            gaps.append("could not save changed exclusions")
+            feed = _filter(feed, rules, tracker, hidden)
+            if not timed_out and not safe_state.atomic_write_state_file(
+                Path.home(),
+                folder,
+                name,
+                CachedFeed(scope=scope, feed=feed).model_dump_json().encode(),
+            ):
+                gaps.append("could not save offline copy")
+            return feed, Coverage(
+                project=project.alias,
+                source=source,
+                at=feed.observed_at,
+                state="current",
+                gaps=tuple(dict.fromkeys(gaps)),
+            )
+        except _TIMEOUTS:
+            message = "refresh timed out"
+        except MissingClickUpTokenError as exc:
+            message = str(exc)
+        except (KeyError, TypeError, AttributeError):
+            message = "unexpected provider response"
+        except _READ_ERRORS:
+            pass
+    if cached:
+        return cached, Coverage(
+            project=project.alias,
+            source=source,
+            at=cached.observed_at,
+            state="cached",
+            gaps=(message, *cached.gaps),
+        )
+    return None, Coverage(
+        project=project.alias, source=source, state="unavailable", gaps=(message,)
+    )

@@ -293,6 +293,12 @@ discovery and commit attribution. Apply exclusions both when recording and
 when displaying history. Test host configuration only with an isolated home,
 including overrides for the Claude and Codex settings directories.
 
+Use `services/daily.py` for the common view of local work and provider
+observations. Keep deadlines, filtering and caching in `daily_sources.py`
+and grouping and attribution out of CLI commands. Connections and branch
+links in `~/.wade/personal/` grant no delivery or tracker authority. Apply
+the same exclusions before saving facts and when reading offline.
+
 WADE v2 task branches and PRs target `wade-v2`. With v1, pass `--base wade-v2` on each individual launch. See the [delivery map](docs/dev/wade-v2-delivery.md) and record design choices in the [decision log](docs/dev/wade-v2-decisions.md).
 
 Read these on-demand when working in a specific area:

@@ -7,6 +7,8 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
+from wade.models.config import Tracker
+
 Host = Literal["claude", "codex", "cursor"]
 Alias = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")]
 
@@ -40,6 +42,7 @@ class Registration(_Record):
     root: Path
     common_dir: Path
     hooks: bool = True
+    provider: Tracker | None = None
     exclude: Exclusions = Exclusions()
 
 

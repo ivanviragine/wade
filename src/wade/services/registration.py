@@ -11,6 +11,7 @@ from wade.git.activity import locate
 from wade.git.checkout import checkout_locations, primary_checkout
 from wade.git.repo import GitError
 from wade.models.activity import Exclusions, HostInstall, PersonalChange, Registration, Registry
+from wade.models.config import ProviderID, Tracker
 from wade.services import personal_hooks
 from wade.services.approval import confirm_action
 from wade.services.personal import (
@@ -45,8 +46,42 @@ def _change(before: Registry, after: Registry, *, discover: bool = False) -> Per
     )
 
 
+def connection(
+    name: ProviderID | None,
+    team_id: str | None,
+    list_id: str | None,
+    token_env: str | None,
+    tasks_file: str | None,
+) -> Tracker | None:
+    """Validate credential references before including anything in the preview."""
+    if name != ProviderID.CLICKUP and any(v is not None for v in (team_id, list_id, token_env)):
+        raise PersonalError("Use --provider clickup with --team-id, --list-id and --token-env.")
+    if tasks_file is not None and name != ProviderID.MARKDOWN:
+        raise PersonalError("Use --tasks-file with --provider markdown.")
+    if not name:
+        return None
+    settings = {
+        k: v
+        for k, v in (("team_id", team_id), ("list_id", list_id), ("path", tasks_file))
+        if v is not None
+    }
+    try:
+        return Tracker(name=name, settings=settings, api_token_env=token_env)
+    except ValidationError:
+        raise PersonalError(
+            "ClickUp needs --team-id and --list-id. --token-env names an environment variable."
+        ) from None
+
+
 def add(
-    path: Path, *, alias: str | None, hooks: bool | None, exclude: tuple[str, ...]
+    path: Path,
+    *,
+    alias: str | None,
+    hooks: bool | None,
+    exclude: tuple[str, ...],
+    provider: Tracker | None = None,
+    exclude_tasks: tuple[str, ...] = (),
+    exclude_lists: tuple[str, ...] = (),
 ) -> PersonalChange:
     state = registry()
     checkout, common = checkout_locations(path)
@@ -58,9 +93,13 @@ def add(
     if any(p.alias == name and p != previous for p in state.projects):
         raise PersonalError("That alias belongs to another repository. Choose another --as NAME.")
     local = previous.exclude if previous else Exclusions()
-    paths = tuple(dict.fromkeys((*local.paths, *exclude)))
     try:
-        filters = Exclusions.model_validate({**local.model_dump(), "paths": paths})
+        filters = Exclusions(
+            paths=tuple(dict.fromkeys((*local.paths, *exclude))),
+            branches=local.branches,
+            tasks=tuple(dict.fromkeys((*local.tasks, *exclude_tasks))),
+            lists=tuple(dict.fromkeys((*local.lists, *exclude_lists))),
+        )
     except ValidationError:
         raise PersonalError(
             "Use relative paths or globs without negation with --exclude."
@@ -71,6 +110,7 @@ def add(
             common_dir=common,
             alias=name,
             exclude=filters,
+            provider=provider or (previous.provider if previous else None),
             hooks=hooks if hooks is not None else previous.hooks if previous else True,
         )
     except ValidationError:

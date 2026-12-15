@@ -454,6 +454,64 @@ Omit `--repo` for the machine switch. Switching
 it on preserves per-repository opt-outs. Explicit commands still work.
 `wade repo remove payments` stops tracking without deleting history or work.
 
+### See your day and link existing work
+
+Run these commands from any registered checkout. You can use them on days
+when you never start a WADE session.
+
+```bash
+wade status --repo payments
+wade today
+wade next
+wade standup --format markdown --plan "Reproduce the retry with two workers"
+```
+
+`status` shows local changes, parked notes, tasks, PR destinations, reviews
+and CI. `today` shows what needs your attention and why. `next` returns the
+first actionable choice and leaves it up to you to start. `standup` separates
+observed activity from explicit plans. It counts your reviews on the local
+date you submitted them and labels incoming and automated reviews separately.
+Use `--date YYYY-MM-DD` and `--format plain|markdown|slack|json`. Nothing is
+posted. The four commands support `--repo ALIAS`, `--offline` and `--json`.
+
+WADE reads the tracker in the primary checkout's v3 settings, or GitHub
+Issues for a GitHub origin. You can connect a tracker just for your personal
+views, even without project setup. Use a variable name with `--token-env`
+and keep the [ClickUp token](#clickup-provider) in your environment.
+
+```bash
+wade repo add . --as client --provider clickup --team-id WORKSPACE --list-id LIST \
+    --token-env CLIENT_CLICKUP --exclude-list PRIVATE_LIST
+wade link PAY-142
+wade park --next "Try two workers and check the timeout"
+wade status
+wade resume --pr 107
+```
+
+Use `--provider markdown --tasks-file team.md` for a local task file.
+`wade link` checks the exact ID and associates this checkout's branch with
+the task. For ClickUp you can also use a verified custom ID. Replacing a
+different link requires confirmation. `wade unlink` removes the local task
+association and keeps the checkpoint and verified PR. Neither command
+edits Git or the tracker. A suggested ClickUp status is only a suggestion.
+
+Each refresh starts with local work and shares a ten-second budget for
+collection. WADE checks the 25 most recently updated GitHub PRs and open
+issues, the first ClickUp task page and tasks linked to visible work. Older
+reports can miss PRs and reviews outside that window. Coverage shows partial
+results, failures and the time of a cached response. `--offline` skips
+network reads. Refresh may record local commit evidence, update the offline
+copy and remember a verified PR for a link or checkpoint. It never posts
+anything or changes your branch. Personal storage includes task titles, IDs, status, review
+links and PR metadata. It omits task descriptions and review bodies. Use
+`--exclude-task ID` or `--exclude-list ID` at registration to limit collection.
+When a linked task moves into an excluded list, WADE withholds that work.
+Use `wade unlink` to remove the old association before tracking the branch again.
+To reset a personal connection or filters, use `wade repo remove ALIAS` and
+register again with your preferred settings. Original checkpoint and activity
+records stay on disk. A change in scope expires the previous provider cache
+the next time that source is read.
+
 ### Park and resume local work
 
 In the v2 development build, save a handoff in any Git checkout. You can do this
@@ -477,11 +535,10 @@ modifies files or starts a writer. If several worktrees match, choose a path wit
 `--repo` or a branch with `--branch`. For detached work, use the full saved
 commit ID with `--branch`. When a checkpoint has a verified link,
 `wade resume 107` looks for a task and `wade resume --pr 107` looks for a PR.
-Neither command infers links from branch names. This first increment supports
-standalone handoffs. Task linking and PR discovery follow in the
-[daily workflow](docs/dev/wade-v2-delivery.md#2a-daily-workflow).
-Use `--json` with either
-`park` or `resume` for structured output.
+Neither command infers links from branch names. Run `wade status` to discover
+a PR opened in the browser. A unique match on repository, branch and commit
+makes that checkpoint available by PR number, even offline. Use `--json`
+with either `park` or `resume` for structured output.
 
 ### Commands you run
 

@@ -1,0 +1,468 @@
+"""Collect local evidence first, then join verified provider observations."""
+
+from __future__ import annotations
+
+import time
+from collections import defaultdict
+from datetime import UTC, date, datetime, timedelta
+
+from wade.git.activity import worktree_paths
+from wade.git.checkout import snapshot
+from wade.git.repo import GitError
+from wade.models.activity import Evidence, Location, Registration
+from wade.models.config import ProviderID
+from wade.models.continuity import Checkout, PullRequestKey, Snapshot, TaskKey
+from wade.models.daily import (
+    Association,
+    Coverage,
+    Daily,
+    Feed,
+    LocalWork,
+    ProjectFacts,
+    PullFact,
+    Work,
+)
+from wade.services import activity, associations, continuity, daily_sources, personal
+from wade.services.daily_views import actions, after_link, suggestion
+
+_LOCAL_ERRORS = (ValueError, OSError, GitError)
+
+
+def _location(place: Checkout) -> Location:
+    return Location(
+        common_dir=place.common_dir, path=place.path, branch=place.branch, head=place.head
+    )
+
+
+def _local(project: Registration, day: date) -> ProjectFacts:
+    """Never transfer a checkout or its edits between clones sharing an origin."""
+    rules = personal.exclusions(project)
+    paths = worktree_paths(project.root, project.common_dir)
+    primary = snapshot(project.root)
+    facts = ProjectFacts(project=project, rules=rules, primary=primary.checkout, tracker=None)
+    try:
+        facts.tracker = personal.tracker(project)
+    except _LOCAL_ERRORS:
+        facts.gaps.append("tracker settings unavailable")
+    since = datetime.combine(day, datetime.min.time()).astimezone()
+    today = day == date.today()
+    until = datetime.combine(day + timedelta(days=1), datetime.min.time()).astimezone() - timedelta(
+        microseconds=1
+    )
+    for root in paths:
+        try:
+            live = primary if root == project.root else snapshot(root)
+            place = live.checkout
+            if place.path != root or place.common_dir != project.common_dir:
+                raise personal.PersonalError("Checkout moved.")
+            if not personal.observes(place, rules):
+                if place.branch:
+                    facts.hidden.add(place.branch)
+                facts.gaps.append("work withheld under exclusions")
+                continue
+            name = associations.filename(place)
+            where = _location(place)
+            # Historical reports still need the checkout identity for joins.
+            # Today's diff cannot replace an earlier day's hook evidence.
+            facts.local[name] = LocalWork(
+                project=project.alias,
+                location=where,
+                snapshot=personal.visible_snapshot(live, rules)
+                if today
+                else Snapshot(checkout=place, changes=()),
+            )
+            if today:
+                activity.reconcile(where, rules, since)
+        except _LOCAL_ERRORS:
+            facts.gaps.append("worktree or commit history unavailable")
+    for saved in continuity.checkpoints(project.common_dir, notices=facts.gaps):
+        old = saved.snapshot.checkout
+        key = associations.filename(old)
+        row = facts.local.get(key, LocalWork(project=project.alias, location=_location(old)))
+        facts.local[key] = row.model_copy(update={"checkpoint": saved})
+    events: dict[str, list[Evidence]] = defaultdict(list)
+    for event in activity.history(project, since, until, notices=facts.gaps):
+        if event.kind in ("edit", "commit", "pr_action"):
+            events[associations.filename(event.location)].append(event)
+    for key, entries in events.items():
+        row = facts.local.get(key, LocalWork(project=project.alias, location=entries[-1].location))
+        facts.local[key] = row.model_copy(update={"events": tuple(entries)})
+    for name, row in facts.local.items():
+        try:
+            binding = associations.read(row.location)
+        except associations.AssociationError:
+            facts.gaps.append("unreadable local link")
+            continue
+        if binding and binding.checkout.repository == primary.checkout.repository:
+            facts.links[name] = binding
+            if binding.task:
+                facts.local[name] = row.model_copy(
+                    update={
+                        "linked_at": binding.linked_at,
+                        "linked_head": binding.checkout.head,
+                    }
+                )
+    if rules.lists or rules.tasks:
+        for saved_link in associations.saved_links(project.common_dir):
+            branch = saved_link.checkout.branch
+            if not branch:
+                continue
+            if not personal.observes(saved_link.checkout, rules):
+                facts.hidden.add(branch)
+            elif saved_link.task and saved_link.checkout.repository == primary.checkout.repository:
+                facts.links.setdefault(associations.filename(saved_link.checkout), saved_link)
+    return facts
+
+
+def _check_links(facts: ProjectFacts) -> None:
+    """A previously allowed ClickUp task may have moved to a private list."""
+    for name, link in facts.links.items():
+        task = link.task
+        if not task or task.key.provider != ProviderID.CLICKUP or task.key in facts.tasks:
+            continue
+        if facts.rules.lists or facts.rules.tasks:
+            facts.local.pop(name, None)
+            if link.checkout.branch:
+                facts.hidden.add(link.checkout.branch)
+            facts.gaps.append("linked work withheld because task or list eligibility is unverified")
+
+
+def _share(deadline: float, remaining: int) -> float:
+    """Leave time for later sources. Unused time stays in the shared budget."""
+    now = time.monotonic()
+    return min(deadline, now + (deadline - now) / remaining)
+
+
+def _providers(
+    facts: ProjectFacts, pages: dict[str, Feed], *, offline: bool, deadline: float
+) -> None:
+    tracker = facts.tracker
+    sources = [tracker.name] if tracker else []
+    if (facts.primary.repository or "").startswith(
+        "github.com/"
+    ) and ProviderID.GITHUB not in sources:
+        sources.append(ProviderID.GITHUB)
+    if ProviderID.CLICKUP not in sources:
+        _check_links(facts)
+    for index, source in enumerate(sources):
+        feed, coverage = daily_sources.refresh(
+            facts, source, pages, offline=offline, deadline=_share(deadline, len(sources) - index)
+        )
+        facts.sources.append(coverage)
+        if feed is not None:
+            facts.tasks.update((task.key, task) for task in feed.tasks)
+            facts.pulls.update((pull.key, pull) for pull in feed.pulls)
+        if source == ProviderID.CLICKUP:
+            _check_links(facts)
+
+
+def _match(facts: ProjectFacts, local: LocalWork, pinned: PullRequestKey | None) -> list[PullFact]:
+    previous = facts.pulls.get(pinned) if pinned else None
+    if previous and (
+        previous.branch != local.location.branch
+        or previous.head_repository != previous.key.repository
+    ):
+        return []
+    if previous and previous.state in ("draft", "ready"):
+        # A verified PR can move ahead or behind the current local commit.
+        return [previous]
+    # Neither a branch token nor a hook hint is sufficient to claim a PR.
+    saved = local.checkpoint
+    snapshots = [s for s in (local.snapshot, saved.snapshot if saved else None) if s]
+    matches = [
+        p
+        for p in facts.pulls.values()
+        if any(
+            s.checkout.repository == p.head_repository == p.key.repository
+            and s.checkout.branch == p.branch
+            and s.checkout.head == p.head
+            for s in snapshots
+        )
+    ]
+    active = [p for p in matches if p.state in ("draft", "ready")]
+    if pinned:
+        # A missing page does not prove closure. Only an observed terminal PR
+        # and a fresh, exact active match can replace a personal association.
+        if previous and active and _fresh(facts, ProviderID.GITHUB):
+            return active
+        return [previous] if previous else []
+    return active or matches
+
+
+def _fresh(facts: ProjectFacts, source: ProviderID) -> bool:
+    return any(c.source == source and c.state == "current" for c in facts.sources)
+
+
+def _remember(
+    facts: ProjectFacts, local: LocalWork, link: Association | None, pull: PullFact
+) -> LocalWork:
+    """Remember a verified PR for an explicit branch link or a parked checkout."""
+    saved = local.checkpoint
+    if not _fresh(facts, ProviderID.GITHUB) or (link and link.pr == pull.key):
+        return local
+    if saved and saved.links.pr and (not link or link.pr != saved.links.pr):
+        return local
+    if link and link.task:
+        value = link
+    elif (
+        saved and not saved.links.task and saved.snapshot.checkout.repository == pull.key.repository
+    ):
+        value = Association(checkout=saved.snapshot.checkout)
+    else:
+        return local
+    try:
+        associations.replace(link, value.model_copy(update={"pr": pull.key}))
+    except (OSError, ValueError):
+        facts.gaps.append("could not remember a PR for resume")
+        return local
+    if not saved:
+        return local
+    updated = saved.model_copy(update={"links": saved.links.model_copy(update={"pr": pull.key})})
+    return local.model_copy(update={"checkpoint": updated})
+
+
+def _related(facts: ProjectFacts, pull: PullFact) -> TaskKey | None:
+    if len(pull.tasks) == 1 and pull.tasks[0] in facts.tasks:
+        return pull.tasks[0]
+    return None
+
+
+def _in_scope(facts: ProjectFacts, key: TaskKey) -> bool:
+    if not facts.tracker or key.provider != facts.tracker.name:
+        return False
+    try:
+        return key == continuity.task_key(facts.primary, facts.tracker, key.task_id)
+    except _LOCAL_ERRORS:
+        return False
+
+
+def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, Work]) -> None:
+    alias = facts.project.alias
+    used: set[PullRequestKey] = set()
+    for name, local in facts.local.items():
+        link = facts.links.get(name)
+        task = link.task if link else None
+        stale_link = task is not None and not _in_scope(facts, task.key)
+        if stale_link:
+            facts.gaps.append("linked task outside current tracker")
+            task = None
+            if local.checkpoint:
+                saved = local.checkpoint
+                saved = saved.model_copy(
+                    update={"links": saved.links.model_copy(update={"task": None})}
+                )
+                local = local.model_copy(update={"checkpoint": saved})
+        matches = _match(facts, local, link.pr if link else None)
+        pull = matches[0] if len(matches) == 1 else None
+        ambiguous = len(matches) > 1
+        if pull:
+            related = _related(facts, pull)
+            if (
+                task
+                and task.key.provider == ProviderID.GITHUB
+                and pull.tasks
+                and pull.tasks != (task.key,)
+            ):
+                ambiguous = True
+            elif related and not task:
+                task = facts.tasks[related]
+            if not ambiguous and not stale_link:
+                local = _remember(facts, local, link, pull)
+        if task:
+            latest = facts.tasks.get(task.key)
+            if latest:
+                task = latest
+            else:
+                facts.gaps.append("showing last verified task link")
+        key: TaskKey | PullRequestKey | str = task.key if task else pull.key if pull else name
+        group = groups.setdefault(key, Work(project=alias, task=task))
+        if not group.local and not group.pulls:
+            group.project = alias
+            group.task = task
+        group.local.append(local)
+        if task and group.task:
+            if task.status != group.task.status:
+                group.uncertain = True
+                facts.gaps.append("conflicting task status across projects")
+            if task.observed_at > group.task.observed_at:
+                group.task = task
+        if stale_link or (task and task.key not in facts.tasks):
+            group.uncertain = True
+        if ambiguous:
+            group.uncertain = True
+            facts.gaps.append("ambiguous task or PR relationship")
+        if pull and not ambiguous:
+            point = local.snapshot or (local.checkpoint.snapshot if local.checkpoint else None)
+            if point and point.checkout.head != pull.head:
+                group.uncertain = True
+                facts.gaps.append("local checkout differs from the PR head")
+            used.add(pull.key)
+            if pull not in group.pulls:
+                group.pulls.append(pull)
+    for p in facts.pulls.values():
+        if p.key in used or not (p.author or p.requested or any(r.by_viewer for r in p.reviews)):
+            continue
+        related = _related(facts, p)
+        group = groups.setdefault(
+            related or p.key,
+            Work(project=alias, task=facts.tasks.get(related) if related else None),
+        )
+        if p not in group.pulls:
+            group.pulls.append(p)
+    for task in facts.tasks.values():
+        if not task.closed and (task.assigned or task.key.provider == ProviderID.MARKDOWN):
+            groups.setdefault(task.key, Work(project=alias, task=task))
+
+
+def _distinct_pulls(groups: dict[TaskKey | PullRequestKey | str, Work]) -> None:
+    """A second clone can see a PR without sharing another clone's local links."""
+    linked: dict[PullRequestKey, list[Work]] = defaultdict(list)
+    for item in groups.values():
+        pulls = {p.key: p for p in item.pulls}
+        if len(pulls) != len(item.pulls):
+            item.uncertain = True
+            item.pulls = list(pulls.values())
+        if item.task:
+            for key in pulls:
+                linked[key].append(item)
+    for key, matches in linked.items():
+        if len(matches) == 1:
+            if separate := groups.get(key):
+                if separate.local:
+                    separate.pulls.clear()
+                else:
+                    del groups[key]
+        else:
+            # Two conflicting task bindings cannot claim one accomplishment.
+            separate = groups.setdefault(key, Work(project=matches[0].project))
+            separate.uncertain = True
+            for item in matches:
+                item.uncertain = True
+                for p in item.pulls:
+                    if p.key == key and not separate.pulls:
+                        separate.pulls.append(p)
+                item.pulls = [p for p in item.pulls if p.key != key]
+
+
+def _split_edits(row: LocalWork, groups: dict[TaskKey | PullRequestKey | str, Work]) -> LocalWork:
+    """Keep earlier edits in the day without assigning them to a later task."""
+    current = []
+    earlier = []
+    dirty = {c.path for c in row.snapshot.changes} if row.snapshot else set()
+    for e in row.events:
+        if e.kind == "commit":
+            continue
+        if not row.linked_at or e.at >= row.linked_at:
+            current.append(e)
+        elif e.kind == "edit":
+            # A live diff already reports still-changed files under the link.
+            paths = tuple(p for p in e.paths if p not in dirty)
+            if paths:
+                earlier.append(e.model_copy(update={"paths": paths}))
+    if earlier:
+        history = LocalWork(project=row.project, location=row.location, events=tuple(earlier))
+        groups["edits:" + associations.filename(row.location)] = Work(
+            project=row.project, local=[history]
+        )
+    return row.model_copy(update={"events": tuple(current)})
+
+
+def _assign_activity(
+    groups: dict[TaskKey | PullRequestKey | str, Work], projects: list[ProjectFacts]
+) -> None:
+    """A commit in the checkout's history need not be part of its current task."""
+    owners: dict[tuple[str, str], list[Work]] = defaultdict(list)
+    repositories = {f.project.common_dir: f.primary.repository for f in projects}
+    for work in groups.values():
+        for p in work.pulls:
+            for member in p.commits:
+                owners[(p.key.repository, member)].append(work)
+    seen = set()
+    for work in list(groups.values()):
+        for index, row in enumerate(work.local):
+            work.local[index] = _split_edits(row, groups)
+            point = row.snapshot or (row.checkpoint.snapshot if row.checkpoint else None)
+            repo = point.checkout.repository if point else repositories.get(row.location.common_dir)
+            for event in row.events:
+                sha = event.location.head
+                if event.kind != "commit" or not sha:
+                    continue
+                key = (repo or str(row.location.common_dir), sha)
+                if key in seen:
+                    continue
+                seen.add(key)
+                matches = owners.get(key, [])
+                if len(matches) == 1:
+                    destination = matches[0]
+                elif not matches and not work.pulls and (not work.task or after_link(row, event)):
+                    destination = work
+                else:
+                    destination = groups.setdefault(
+                        "history:" + row.project, Work(project=row.project)
+                    )
+                destination.commits.append(event)
+
+
+def collect(
+    alias: str | None = None,
+    *,
+    offline: bool = False,
+    day: date | None = None,
+    seconds: float = daily_sources.DEFAULT_SECONDS,
+) -> Daily:
+    day = day or date.today()
+    state = personal.registry()
+    projects = (personal.by_alias(alias, state),) if alias is not None else state.projects
+    coverage = []
+    valid = []
+    deadline = time.monotonic() + seconds
+    for project in projects:
+        try:
+            facts = _local(project, day)
+            valid.append(facts)
+        except _LOCAL_ERRORS:
+            coverage.append(
+                Coverage(
+                    project=project.alias,
+                    source="local",
+                    state="unavailable",
+                    gaps=("check registration and project exclusions",),
+                )
+            )
+    groups: dict[TaskKey | PullRequestKey | str, Work] = {}
+    pages: dict[str, Feed] = {}
+    for index, facts in enumerate(valid):
+        _providers(facts, pages, offline=offline, deadline=_share(deadline, len(valid) - index))
+        _combine(facts, groups)
+        if not state.enabled or not facts.project.hooks or not state.installed:
+            facts.gaps.append("no hook coverage")
+        coverage.append(
+            Coverage(
+                project=facts.project.alias,
+                source="local",
+                state="current",
+                at=datetime.now(UTC),
+                gaps=tuple(dict.fromkeys(facts.gaps)),
+            )
+        )
+        coverage.extend(facts.sources)
+    _distinct_pulls(groups)
+    _assign_activity(groups, valid)
+    by_alias = {f.project.alias: f for f in valid}
+    for item in groups.values():
+        if item.task and item.task.key.provider == ProviderID.CLICKUP and not item.uncertain:
+            sources = [by_alias[a] for a in item.projects]
+            tracker = sources[0].tracker
+            if tracker and all(
+                f.tracker
+                and f.tracker.status_aliases == tracker.status_aliases
+                and _fresh(f, ProviderID.CLICKUP)
+                for f in sources
+            ):
+                current_pulls = all(
+                    any(_fresh(f, ProviderID.GITHUB) and f.pulls.get(p.key) == p for f in sources)
+                    for p in item.pulls
+                )
+                item.suggestion = suggestion(item, tracker, current_pulls)
+    work = tuple(groups.values())
+    return Daily(date=day, work=work, attention=actions(work, day), coverage=tuple(coverage))

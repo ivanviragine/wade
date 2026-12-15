@@ -14,6 +14,8 @@ from urllib.parse import quote
 import structlog
 
 from wade.models.config import ProviderConfig, ProviderID
+from wade.models.continuity import TaskKey
+from wade.models.daily import Feed, TaskFact
 from wade.models.task import (
     CloseReason,
     Label,
@@ -25,6 +27,7 @@ from wade.models.task import (
 )
 from wade.providers._pr_delegate import GitHubPRDelegateMixin
 from wade.providers.base import AbstractTaskProvider
+from wade.providers.daily import blocked_by, remaining
 from wade.utils.http import APIError, HTTPClient
 
 if TYPE_CHECKING:
@@ -100,6 +103,10 @@ def _parse_clickup_task(raw: dict[str, Any]) -> Task:
     )
 
 
+class MissingClickUpTokenError(ValueError):
+    """The named credential is unset. No provider response or token is included."""
+
+
 class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
     """ClickUp tasks + tags via REST API v2.
 
@@ -117,7 +124,7 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         token_env = self._config.api_token_env or "CLICKUP_API_TOKEN"
         api_key = os.environ.get(token_env, "")
         if not api_key:
-            raise ValueError(
+            raise MissingClickUpTokenError(
                 f"ClickUp API token not found. Set the {token_env} environment variable."
             )
 
@@ -270,6 +277,79 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         if str(data.get("team_id", "")) != self._team_id:
             raise ValueError("Cannot verify the ClickUp workspace for this task.")
         return _parse_clickup_task(data)
+
+    def _fact(
+        self,
+        raw: dict[str, Any],
+        viewer: str | None = None,
+        completed: dict[str, bool] | None = None,
+    ) -> TaskFact:
+        if str(raw.get("team_id", "")) != self._team_id or not raw.get("id"):
+            raise ValueError("Cannot verify ClickUp workspace or task.")
+        status = raw["status"]
+        due = _epoch_ms_to_datetime(raw.get("due_date"))
+        home = (raw.get("list") or {}).get("id")
+        priority = (raw.get("priority") or {}).get("id")
+        return TaskFact(
+            key=TaskKey(provider=ProviderID.CLICKUP, scope=self._team_id, task_id=str(raw["id"])),
+            custom_id=raw.get("custom_id"),
+            title=raw["name"],
+            status=status["status"],
+            closed=_is_canonical_closed(status),
+            url=raw.get("url"),
+            list_id=str(home) if home else None,
+            observed_at=datetime.now(UTC),
+            assigned=any(str(user["id"]) == viewer for user in raw.get("assignees", []))
+            if viewer
+            else None,
+            due=due.astimezone().date() if due else None,
+            priority=priority,
+            blocked=blocked_by(
+                [
+                    str(link["depends_on"])
+                    for link in raw.get("dependencies") or []
+                    if str(link.get("task_id")) == str(raw["id"]) and link.get("depends_on")
+                ],
+                completed,
+            ),
+        )
+
+    def observe_task(self, task_id: str, deadline: float) -> TaskFact:
+        """Accept an exact native ID or a verified workspace custom ID."""
+        try:
+            raw = self._client.get(_task_path(task_id), timeout=remaining(deadline))
+        except APIError as exc:
+            if exc.status_code not in (400, 404):
+                raise
+            raw = self._client.get(
+                _task_path(task_id),
+                params={"custom_task_ids": "true", "team_id": self._team_id},
+                timeout=remaining(deadline),
+            )
+        task = self._fact(raw)
+        if task_id not in (task.key.task_id, task.custom_id):
+            raise ValueError("ClickUp returned a different task.")
+        return task
+
+    def daily(self, deadline: float) -> Feed:
+        viewer = self._client.get("/api/v2/user", timeout=remaining(deadline))["user"]
+        data = self._client.get(
+            f"/api/v2/list/{_segment(self._list_id)}/task",
+            params={
+                "include_closed": "true",
+                "order_by": "updated",
+                "reverse": "true",
+                "subtasks": "true",
+            },
+            timeout=remaining(deadline),
+        )
+        rows = data["tasks"]
+        completed = {str(row["id"]): _is_canonical_closed(row["status"]) for row in rows}
+        return Feed(
+            observed_at=datetime.now(UTC),
+            tasks=tuple(self._fact(raw, str(viewer["id"]), completed) for raw in rows),
+            gaps=("partial task list",) if len(rows) >= self._PAGE_SIZE else (),
+        )
 
     def close(self) -> None:
         self._client.close()

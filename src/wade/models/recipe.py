@@ -9,7 +9,7 @@ from crossby.models.ai import AIToolID
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 from wade.models.activity import Exclusions
-from wade.models.config import ProviderConfig, ProviderID
+from wade.models.config import Tracker
 from wade.models.continuity import TaskKey
 from wade.models.skill import BUILTIN_METHODOLOGY_SKILLS, SkillRef, SkillSource
 from wade.models.task import Complexity, Task
@@ -33,25 +33,6 @@ class Project(Settings):
     base_branch: str | None = None
     required_reviews: tuple[Stage, ...] = ()
     setup: tuple[Command, ...] = ()
-
-
-class Tracker(ProviderConfig, frozen=True, extra="forbid"):
-    """Keep credentials out of the project file. Only store their environment name."""
-
-    @model_validator(mode="after")
-    def validate_scope(self) -> Tracker:
-        allowed = {
-            ProviderID.CLICKUP: {"team_id", "list_id", "space_id"},
-            ProviderID.MARKDOWN: {"path"},
-            ProviderID.GITHUB: set(),
-        }
-        if self.settings.keys() - allowed[self.name]:
-            raise ValueError("Unsupported provider setting. Keep tokens in the environment.")
-        if self.name == ProviderID.CLICKUP and not all(
-            self.settings.get(key, "").strip() for key in ("team_id", "list_id")
-        ):
-            raise ValueError("ClickUp requires team_id and list_id in provider.settings")
-        return self
 
 
 class Checks(Settings):

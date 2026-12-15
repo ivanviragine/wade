@@ -65,3 +65,29 @@ Save the installed matcher with the command so a change to Crossby's tool list c
 Use pathspec for Git-style exclusion globs. Python's filename matcher misses root files for rules such as `**/secret.env`. Accept only exclusions so a project cannot re-include a path the developer excluded. Combine personal filters and the primary checkout's rules on every read and write. An excluded branch disappears from checkpoint selection without hiding other branches.
 
 Keep the commit ID and time even for a very large commit. Show a partial path sample in the preview and import when the full record would exceed the private file limit. Keep one private file per observation under its repository and UTC day. A short lock per day deduplicates concurrent callbacks. Atomic replacement keeps partially written records out of the daily view. Hash the host call identity into the filename. If no ID is available, coalesce identical path sets within that session and day. Commit evidence uses the original time and SHA across worktrees. A stop checks recent attributable commits. Explicit sync looks back seven days by default. These facts support a daily summary, never a claim about hours spent or a delivery approval.
+
+## D3, D4 and D7 · Daily views
+
+**Keep personal connections local.** A registration can override the project tracker for daily reads. A GitHub origin still supplies PRs when the team's tasks live elsewhere. Check the native ClickUp ID first. On a missing or invalid native ID, [look up a custom ID in the selected workspace](https://developer.clickup.com/reference/gettask) and check the response. Keep the native key for grouping, with the verified custom ID for display and lookup. The environment variable name is the only credential reference.
+
+Treat [authorization errors](https://developer.clickup.com/docs/common_errors) as failures to establish access. A failed authorization alone gives no evidence that the developer meant to use a custom ID.
+
+**Start with local evidence.** Give network requests the time remaining from a shared ten-second budget. A recent window of 25 GitHub PRs and open issues, one ClickUp page and lookups for missing linked tasks keep the daily commands interactive. Label partial windows and cache times. Keep an offline copy per checkout group, origin, connection and exclusion policy. A change of origin or filters cannot reuse the previous feed. Withhold linked activity if current filters leave eligibility uncertain.
+
+**Link work without taking it over.** Store the task association separately from the checkpoint so a developer can link after parking and undo that link offline. Only a unique repository, branch and commit match on refresh can attach a browser PR to a checkpoint. A conflicting issue link or ambiguous PR keeps the evidence separate. Reuse the same observations for all four commands. Status suggestions need current evidence and a known mapping.
+
+After discovery, a verified PR stays attached to its branch when the developer adds a local commit. Report the difference and withhold a status suggestion until the heads agree. Check saved associations on inactive branches before showing provider results under task or list exclusions. Otherwise switching away from a private branch could reveal its PR.
+
+Replace a personal PR link only after observing the previous PR closed or merged and finding a unique active replacement at the checkout's branch and commit. Absence from a limited page cannot establish closure. A fresh link records the branch's starting commit so earlier unpushed work does not get credit under the new task.
+
+Keep the time a link was established separate from the last tracker read. An earlier hook edit can support the day's history and cannot move the new task to In Progress. A live working diff belongs to the current checkout and appears once, even when a hook saw the same paths before linking.
+
+Keep personal links separate from the handoff's own task and PR. A personal link can supply a missing value. Repeated parking must neither copy a temporary association into the permanent checkpoint nor erase an explicit task. Retain one replaceable cache per provider and checkout group. Discard that cache on a scope change without removing the developer's activity history.
+
+When two registrations refer to the same verified task, show it once and identify each checkout's project. Require fresh, compatible tracker observations across that work before suggesting a move. A missing prerequisite is a reason to check the dependency. Only an observed open prerequisite or explicit block holds the work back.
+
+Divide the time remaining after local reads among the remaining projects and sources. Share a successful GitHub page across clones of the same repository for that invocation. Apply each registration's additional lookups and privacy rules independently before saving or displaying anything.
+
+Use historical branch links for privacy checks without issuing a request for every task the developer has ever linked. Look up a missing linked task individually when the collection includes its checkout, checkpoint or activity. Keep excluded or unverifiable work out of the view.
+
+**Count what happened once.** A checkout can contain a day's worth of already merged changes. Attribute local commits using membership in the observed PRs and leave ambiguous history separate. A review needs a submission, the correct viewer and the local reporting date. Group the commit and PR evidence on one line, keep all the links in JSON and use the PR link in the copyable report. A parked note records context. Only an explicit plan belongs in the standup's plans.
