@@ -11,7 +11,7 @@ from wade.git.checkout import snapshot
 from wade.git.repo import GitError
 from wade.models.activity import Evidence, Location, Registration
 from wade.models.config import ProviderID
-from wade.models.continuity import Checkout, PullRequestKey, TaskKey
+from wade.models.continuity import Checkout, PullRequestKey, Snapshot, TaskKey
 from wade.models.daily import (
     Association,
     Coverage,
@@ -45,6 +45,7 @@ def _local(project: Registration, day: date) -> ProjectFacts:
     except _LOCAL_ERRORS:
         facts.gaps.append("tracker settings unavailable")
     since = datetime.combine(day, datetime.min.time()).astimezone()
+    today = day == date.today()
     until = datetime.combine(day + timedelta(days=1), datetime.min.time()).astimezone() - timedelta(
         microseconds=1
     )
@@ -61,12 +62,16 @@ def _local(project: Registration, day: date) -> ProjectFacts:
                 continue
             name = associations.filename(place)
             where = _location(place)
+            # Historical reports still need the checkout identity for joins.
+            # Today's diff cannot replace an earlier day's hook evidence.
             facts.local[name] = LocalWork(
                 project=project.alias,
                 location=where,
-                snapshot=personal.visible_snapshot(live, rules),
+                snapshot=personal.visible_snapshot(live, rules)
+                if today
+                else Snapshot(checkout=place, changes=()),
             )
-            if day == date.today():
+            if today:
                 activity.reconcile(where, rules, since)
         except _LOCAL_ERRORS:
             facts.gaps.append("worktree or commit history unavailable")

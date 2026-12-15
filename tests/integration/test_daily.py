@@ -700,14 +700,17 @@ def test_link_after_edit_groups_the_live_diff_once(
     place = locate(project)
     assert place
     (project / "current.py").touch()
-    activity.record(
-        Evidence(
-            kind="edit", source="codex", at=datetime.now(UTC), location=place, paths=("current.py",)
+    now = datetime.now(UTC)
+    yesterday = now - timedelta(days=1)
+    for when in (yesterday, now):
+        activity.record(
+            Evidence(kind="edit", source="codex", at=when, location=place, paths=("current.py",))
         )
-    )
     cli("link", "PAY-142")
     report = cli("standup")
     assert "PAY-142" in report and "1 changed path" in report and "(hook)" not in report
+    past = cli("standup", "--date", yesterday.astimezone().date().isoformat())
+    assert "1 edited path (hook)" in past and "working diff" not in past and "PAY-142" not in past
 
 
 def test_missing_clickup_credential_keeps_local_work_and_explains_recovery(
