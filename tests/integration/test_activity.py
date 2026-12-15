@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -179,6 +180,9 @@ def test_hooks_do_not_block_or_treat_requests_as_success(
     for args in (
         {**edit, "tool_response": {"success": False}},
         {**edit, "tool_output": {"is_error": True}},
+        {**edit, "tool_response": '{"exit_code":1}'},
+        {**edit, "result_json": '{"success":false}', "success": True},
+        {**edit, "result": [{"type": "text", "text": '{"isError":true}'}]},
         {**edit, "status": "denied"},
         {"tool_name": "Unknown", "tool_input": {"file_path": "unknown"}},
         {
@@ -488,7 +492,7 @@ def test_large_commit_retains_attribution_and_matches_preview(
     root = Path.cwd()
     cli("repo", "add", "--as", "client")
     for index in range(140):
-        (root / f"generated-artifact-{index}.txt").touch()
+        (root / f"generated-artifact-{'x' * 180}-{index}.txt").touch()
     git(root, "add", ".")
     git(root, "commit", "-qm", "many files")
     monkeypatch.setattr(activity.safe_state, "MAX_STATE_FILE_BYTES", 2048)
@@ -496,7 +500,9 @@ def test_large_commit_retains_attribution_and_matches_preview(
     imported = json.loads(cli("activity", "sync", "--json"))
     assert preview["events"] == imported["events"]
     assert len(imported["events"]) == 2 and not imported["notices"]
-    assert len([event for event in events() if event.partial]) == 1
+    (sample,) = [event for event in events() if event.partial]
+    assert 0 < len(sample.paths) < 10
+    assert len(sample.model_dump_json().encode()) <= 2048
 
 
 def test_partial_history_reports_unreadable_days_and_retains_other_evidence(home: Path) -> None:
@@ -535,3 +541,45 @@ def test_malformed_hook_status_is_not_a_command_receipt(home: Path) -> None:
         tool_output={"stdout": "https://github.com/acme/client/pull/51"},
     )
     assert [event.pr for event in events()] == [51]
+
+
+def test_hook_matching_and_nested_results_in_an_unconfigured_repo(home: Path) -> None:
+    root = Path.cwd()
+    (root / ".wade.yml").write_text("# project setup pending\n")
+    git(root, "remote", "add", "origin", "https://github.com/acme/client")
+    cli("repo", "add", "--as", "client")
+    settings = json.loads((home / ".codex/hooks.json").read_text())
+    matcher = settings["hooks"]["PostToolUse"][0]["matcher"]
+    for name in ("exec_command", "shell", "Bash", "mcp__github__create_pull_request"):
+        assert re.fullmatch(matcher, name)
+    assert not re.fullmatch(matcher, "Read")
+    invoke(
+        "codex",
+        "PostToolUse",
+        root,
+        cwd=str(root),
+        tool_name="exec_command",
+        tool_input={"cmd": "gh pr merge --squash 19"},
+        tool_output='{"exit_code":0}',
+    )
+    url = "https://github.com/acme/client/pull/"
+    for output in (f"warning\n{url}20\n", f"{url}21\n{url}22", f"{url}23\n"):
+        fire(
+            "cursor",
+            "afterShellExecution",
+            command="gh pr create",
+            output=output,
+            result_json='{"success":false}' if "23" in output else None,
+        )
+    fire(
+        "codex",
+        "PostToolUse",
+        tool_name="apply_patch",
+        tool_input={"input": "*** Update File: edited.py"},
+        tool_output='{"exit_code":0}',
+    )
+    assert [(event.pr, event.paths) for event in events()] == [
+        (19, ()),
+        (20, ()),
+        (None, ("edited.py",)),
+    ]

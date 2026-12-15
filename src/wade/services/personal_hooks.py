@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from crossby.ai_tools import AbstractAITool
+from crossby.hooks import SHELL_TOOL_NAMES
 
 from wade.models.activity import Host, HostInstall
 from wade.services.personal import PersonalError
@@ -65,8 +66,10 @@ def _rows(install: HostInstall) -> dict[str, dict[str, Any]]:
                 "hooks": [{"type": "command", "command": command, "timeout": 5}]
             }
             if event == "post_tool_use":
+                shells = "|".join(sorted(SHELL_TOOL_NAMES | {"Bash", "PowerShell"}))
                 entry["matcher"] = (
-                    "^(Edit|MultiEdit|Write|NotebookEdit|apply_patch|Bash|mcp__.+__(create|merge|update)_pull_request)$"
+                    f"^(Edit|MultiEdit|Write|NotebookEdit|apply_patch|{shells}|"
+                    "(mcp__.+__)?(create|merge|update)_pull_request)$"
                 )
             rows[name] = entry
     return rows

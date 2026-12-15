@@ -6,6 +6,7 @@ import json
 import re
 import shlex
 from collections import defaultdict
+from collections.abc import Iterator
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -23,10 +24,26 @@ _EDITS = {"edit", "multiedit", "write", "notebookedit", "apply_patch"}
 _PATCH = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.MULTILINE)
 
 
+def _responses(raw: dict[str, Any]) -> Iterator[object]:
+    """The same result can arrive as an object, JSON text or MCP text content."""
+    for key in ("tool_response", "tool_output", "result", "output", "result_json"):
+        value = raw.get(key)
+        if value is None:
+            continue
+        for part in value if isinstance(value, list) else [value]:
+            if isinstance(part, dict) and "text" in part:
+                yield part
+                part = part["text"]
+            if isinstance(part, str) and part.lstrip().startswith("{"):
+                with suppress(json.JSONDecodeError):
+                    part = json.loads(part)
+            yield part
+
+
 def _outcome(raw: dict[str, Any]) -> bool | None:
     """Explicit failure wins over any positive outer wrapper."""
     confirmed = False
-    for data in (raw, raw.get("tool_response"), raw.get("tool_output"), raw.get("result")):
+    for data in (raw, *_responses(raw)):
         if isinstance(data, str):
             if data.startswith("Success. Updated the following files:"):
                 confirmed = True
@@ -112,12 +129,16 @@ def _pr_number(event: HookEvent, root: Path, outcome: bool | None) -> int | None
     # Only request a refresh. A provider read must still verify the PR and state.
     if event.event not in ("post_tool_use", "afterShellExecution", "afterMCPExecution"):
         return None
-    if event.command:
+    command = event.command
+    data = event.raw.get("tool_input")
+    if not command and event.tool_name == "exec_command" and isinstance(data, dict):
+        command = data.get("cmd")
+    if isinstance(command, str) and command:
         if event.tool_name not in SHELL_TOOL_NAMES and event.event != "afterShellExecution":
             return None
-        if re.search(r"[;&|$<>\x60\n]", event.command):
+        if re.search(r"[;&|$<>\x60\n]", command):
             return None
-        args = shlex.split(event.command)
+        args = shlex.split(command)
         if (
             args[:2] != ["gh", "pr"]
             or len(args) < 3
@@ -129,33 +150,41 @@ def _pr_number(event: HookEvent, root: Path, outcome: bool | None) -> int | None
             for a in args
         ):
             return None
-        if outcome and args[2] != "create" and len(args) > 3 and args[3].isdecimal():
-            return int(args[3])
+        if outcome and args[2] != "create":
+            for arg in args[3:]:
+                if arg.isdecimal():
+                    return int(arg)
+                if arg not in {
+                    "--squash",
+                    "--merge",
+                    "--rebase",
+                    "--delete-branch",
+                    "--auto",
+                    "--undo",
+                }:
+                    break
     elif not re.fullmatch(
         r"(?:mcp__.+__)?(?:create|update|merge)_pull_request", event.tool_name or ""
     ):
         return None
     # Hosts often return a PR URL instead of a separate shell exit code.
-    response = (
-        event.raw.get("tool_response")
-        or event.raw.get("tool_output")
-        or event.raw.get("result")
-        or event.raw.get("output")
-    )
-    if isinstance(response, list) and len(response) == 1 and isinstance(response[0], dict):
-        response = response[0].get("text")
-    if response is None:
-        response = event.raw.get("result_json")
-    if isinstance(response, str) and response.lstrip().startswith("{"):
-        response = json.loads(response)
-    if isinstance(response, dict):
-        if response.get("isError") or response.get("merged") is False:
-            return None
-        response = response.get("html_url") or response.get("url") or response.get("stdout")
-    if isinstance(response, str):
-        match = re.fullmatch(r"https://([^/]+/[^/]+/[^/]+)/pull/([1-9][0-9]*)", response.strip())
-        if match and match[1].lower() == origin_repository(root):
-            return int(match[2])
+    matches = set()
+    for response in _responses(event.raw):
+        if isinstance(response, dict):
+            if response.get("merged") is False:
+                return None
+            response = response.get("html_url") or response.get("url") or response.get("stdout")
+        if isinstance(response, str):
+            for line in response.splitlines():
+                match = re.fullmatch(
+                    r"https://([^/]+/[^/]+/[^/]+)/pull/([1-9][0-9]*)", line.strip()
+                )
+                if match:
+                    matches.add((match[1].lower(), int(match[2])))
+    if len(matches) == 1:
+        repository, number = matches.pop()
+        if repository == origin_repository(root):
+            return number
     return None
 
 

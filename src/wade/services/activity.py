@@ -49,6 +49,8 @@ def visible_event(event: Evidence, rules: Exclusions) -> Evidence | None:
     item = event.model_copy(update={"paths": paths})
     if len(item.model_dump_json().encode()) > safe_state.MAX_STATE_FILE_BYTES:
         item = item.model_copy(update={"paths": paths[:10], "partial": True})
+        while item.paths and len(item.model_dump_json().encode()) > safe_state.MAX_STATE_FILE_BYTES:
+            item = item.model_copy(update={"paths": item.paths[:-1]})
     return item
 
 
