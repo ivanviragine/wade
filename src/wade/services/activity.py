@@ -19,6 +19,7 @@ from wade.services.personal import (
     registry,
 )
 from wade.utils import safe_state
+from wade.utils.filelock import file_lock
 
 
 def _bucket(common: Path, at: datetime) -> tuple[str, ...]:
@@ -52,7 +53,7 @@ def visible_event(event: Evidence, rules: Exclusions) -> Evidence | None:
 
 
 def record(event: Evidence, *, call: str = "", dry_run: bool = False) -> bool:
-    """Exclusive creation deduplicates parallel callbacks without a shared mutable index."""
+    """Readers see complete records even if a hook exits in the middle of writing."""
     folder = _bucket(event.location.common_dir, event.at)
     name = _name(event, call)
     if safe_state.read_state_file(Path.home(), folder, name) is not None:
@@ -62,15 +63,21 @@ def record(event: Evidence, *, call: str = "", dry_run: bool = False) -> bool:
         raise PersonalError("Activity is too large to record. Check the project's exclusions.")
     if dry_run:
         return True
-    if safe_state.exclusive_write_state_file(Path.home(), folder, name, content):
-        return True
-    if safe_state.read_state_file(Path.home(), folder, name) is not None:
-        return False
-    raise PersonalError("Cannot save activity. Check ~/.wade/personal.")
+    day = Path.home() / ".wade" / Path(*folder)
+    with file_lock(day, create_parent=False, resolve_path=False):
+        if safe_state.read_state_file(Path.home(), folder, name) is not None:
+            return False
+        if not safe_state.atomic_write_state_file(Path.home(), folder, name, content.encode()):
+            raise PersonalError("Cannot save activity. Check ~/.wade/personal.")
+    return True
 
 
 def history(
-    project: Registration, since: datetime, until: datetime | None = None
+    project: Registration,
+    since: datetime,
+    until: datetime | None = None,
+    *,
+    notices: list[str] | None = None,
 ) -> list[Evidence]:
     """Apply current privacy rules again to previously captured observations."""
     rules = exclusions(project)
@@ -80,7 +87,17 @@ def history(
     while cursor <= until:
         folder = _bucket(project.common_dir, cursor)
         cursor += timedelta(days=1)
-        for name in safe_state.list_state_files(Path.home(), folder) or ():
+        try:
+            names = safe_state.list_state_files_strict(Path.home(), folder)
+        except safe_state.StateFileError as exc:
+            if isinstance(exc.__cause__, FileNotFoundError):
+                continue
+            message = f"{project.alias} · cannot read local activity on {folder[-1]}."
+            if notices is None:
+                raise PersonalError(message) from exc
+            notices.append(message)
+            continue
+        for name in names:
             if not name.endswith(".json"):
                 continue
             try:
@@ -88,7 +105,12 @@ def history(
                     safe_state.read_state_file(Path.home(), folder, name) or b""
                 )
             except ValueError:
-                raise PersonalError(f"{project.alias} · incomplete local activity.") from None
+                message = f"{project.alias} · incomplete local activity on {folder[-1]}."
+                if notices is None:
+                    raise PersonalError(message) from None
+                if message not in notices:
+                    notices.append(message)
+                continue
             if event.location.common_dir == project.common_dir and since <= event.at <= until:
                 item = visible_event(event, rules)
                 if item:

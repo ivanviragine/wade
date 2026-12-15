@@ -497,3 +497,41 @@ def test_large_commit_retains_attribution_and_matches_preview(
     assert preview["events"] == imported["events"]
     assert len(imported["events"]) == 2 and not imported["notices"]
     assert len([event for event in events() if event.partial]) == 1
+
+
+def test_partial_history_reports_unreadable_days_and_retains_other_evidence(home: Path) -> None:
+    cli("repo", "add", "--as", "client")
+    fire("claude", "PostToolUse", tool_name="Edit", tool_input={"file_path": "kept"})
+    day = next((home / ".wade/personal/activity").rglob("*.json")).parent
+    (day / "failed.json").write_text("{")
+    yesterday = day.parent / since.date().isoformat()
+    yesterday.symlink_to(home)
+    notices: list[str] = []
+    items = activity.history(personal.by_alias("client"), since, notices=notices)
+    assert [e.paths for e in items] == [("kept",)]
+    assert len(notices) == 2
+    assert any("cannot read" in message for message in notices)
+    assert any("incomplete" in message for message in notices)
+
+
+def test_malformed_hook_status_is_not_a_command_receipt(home: Path) -> None:
+    cli("repo", "add", "--as", "client")
+    for command, exit_code in (("gh pr merge 7", False), ("gh pr edit 8 '", 0)):
+        fire(
+            "claude",
+            "PostToolUse",
+            tool_name="Bash",
+            tool_input={"command": command},
+            tool_response={"exit_code": exit_code},
+        )
+    assert not events()
+    git(Path.cwd(), "remote", "add", "origin", "https://github.com/acme/client")
+    fire(
+        "codex",
+        "PostToolUse",
+        tool_name="Bash",
+        tool_input={"command": "gh pr create"},
+        tool_response=None,
+        tool_output={"stdout": "https://github.com/acme/client/pull/51"},
+    )
+    assert [event.pr for event in events()] == [51]

@@ -39,7 +39,7 @@ def _outcome(raw: dict[str, Any]) -> bool | None:
         if isinstance(data.get("metadata"), dict):
             code = data["metadata"].get("exit_code")
             if code is not None:
-                if code not in (0, "0"):
+                if isinstance(code, bool) or code not in (0, "0"):
                     return False
                 confirmed = True
         if any(data.get(k) for k in ("error", "is_error", "isError", "interrupted", "denied")):
@@ -59,7 +59,7 @@ def _outcome(raw: dict[str, Any]) -> bool | None:
             confirmed = True
         for key in ("exit_code", "exitCode", "returncode", "return_code", "exit_status"):
             if data.get(key) is not None:
-                if data[key] not in (0, "0"):
+                if isinstance(data[key], bool) or data[key] not in (0, "0"):
                     return False
                 confirmed = True
     return True if confirmed else None
@@ -83,7 +83,8 @@ def _paths(host: Host, event: HookEvent, outcome: bool | None) -> set[str]:
         )
         return set(_PATCH.findall(patch)) if isinstance(patch, str) else set()
     paths = {event.file_path} if event.file_path else set()
-    for edit in data.get("edits", []):
+    edits = data.get("edits")
+    for edit in edits if isinstance(edits, list) else []:
         if isinstance(edit, dict) and isinstance(edit.get("file_path"), str):
             paths.add(edit["file_path"])
     return paths
@@ -135,7 +136,12 @@ def _pr_number(event: HookEvent, root: Path, outcome: bool | None) -> int | None
     ):
         return None
     # Hosts often return a PR URL instead of a separate shell exit code.
-    response = event.raw.get("tool_response") or event.raw.get("result") or event.raw.get("output")
+    response = (
+        event.raw.get("tool_response")
+        or event.raw.get("tool_output")
+        or event.raw.get("result")
+        or event.raw.get("output")
+    )
     if isinstance(response, list) and len(response) == 1 and isinstance(response[0], dict):
         response = response[0].get("text")
     if response is None:
@@ -207,7 +213,10 @@ def observe(host: Host, event: HookEvent) -> str | None:
     if not observes(location, rules):
         return None
     if event.event not in ("session_start", "stop"):
-        number = _pr_number(event, location.path, outcome)
+        try:
+            number = _pr_number(event, location.path, outcome)
+        except ValueError:  # Unparseable shell quoting or incomplete host JSON.
+            return None
         if not number:
             return None
         record(
