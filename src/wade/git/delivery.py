@@ -6,7 +6,7 @@ import hashlib
 import re
 from pathlib import Path
 
-from wade.git.checkout import _read
+from wade.git.checkout import _read, _read_bytes
 from wade.git.repo import GitError
 from wade.utils.gitref import is_valid_git_ref
 
@@ -36,7 +36,7 @@ def project_file(root: Path, revision: str) -> bytes | None:
     if not entry.startswith(("100644 blob ", "100755 blob ")):
         raise GitError(".wade.yml must be a regular file in the selected commit.")
     blob = entry.split()[2]
-    return _read(root, "--no-replace-objects", "cat-file", "blob", blob).encode()
+    return _read_bytes(root, "--no-replace-objects", "cat-file", "blob", blob)
 
 
 def remote_target(root: Path, requested: str | None) -> tuple[str, str, str]:
@@ -61,7 +61,8 @@ def remote_target(root: Path, requested: str | None) -> tuple[str, str, str]:
     if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", revision):
         raise GitError(f"Cannot find {base!r} on origin. Push it first or correct --base.")
     if not _read(root, "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}", optional=True):
-        # Fetch the advertised object, without updating a local tracking branch.
+        # Ask for the branch by name. Some servers refuse a raw object request.
+        # An empty refmap leaves the developer's tracking branches untouched.
         # Older Git versions always record the most recent fetch in FETCH_HEAD.
         version = re.search(r"(\d+)\.(\d+)", _read(root, "version"))
         silent = (
@@ -75,9 +76,10 @@ def remote_target(root: Path, requested: str | None) -> tuple[str, str, str]:
             *silent,
             "--no-tags",
             "--no-prune",
+            "--refmap=",
             "--no-recurse-submodules",
             "origin",
-            revision,
+            f"refs/heads/{base}",
         )
         if not _read(
             root, "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}", optional=True

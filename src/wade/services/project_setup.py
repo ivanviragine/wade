@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID
+from pydantic import ValidationError
 
 from wade.config.loader import CONFIG_FILENAME, ConfigError
 from wade.config.recipes import DEFAULTS, parse_settings
@@ -116,6 +117,8 @@ def propose(
         source = "ISSUES.md" if tracker == ProviderID.MARKDOWN else "the GitHub default"
         hints.append(f"Tracker from {'--provider' if provider else source}.")
         if tracker == ProviderID.CLICKUP:
+            team_id = (team_id or "").strip()
+            list_id = (list_id or "").strip()
             if not team_id or not list_id:
                 raise ConfigError(
                     "ClickUp needs --team-id and --list-id. Keep the token in CLICKUP_API_TOKEN."
@@ -125,7 +128,9 @@ def propose(
             if team_id or list_id:
                 raise ConfigError("--team-id and --list-id apply only to --provider clickup.")
             selected = Tracker(name=tracker)
-        commands = checks or _documented_checks(root)
+        commands = tuple(command.strip() for command in checks) or _documented_checks(root)
+        if any(not command or len(command.splitlines()) != 1 for command in commands):
+            raise ConfigError("Provide one non-empty command for each --check.")
         if commands:
             hints.append(f"Checks from {'--check' if checks else 'documented project scripts'}.")
         else:
@@ -205,7 +210,10 @@ def resolve_target(
     _, common = checkout_locations(path)
     root = primary_checkout(path)
     data = safe_state.read_state_file(common, _APPROVAL, _RECORD)
-    receipt = SetupApproval.model_validate_json(data) if data else None
+    try:
+        receipt = SetupApproval.model_validate_json(data) if data is not None else None
+    except ValidationError:
+        receipt = None
     if receipt and receipt.origin != origin_fingerprint(root):
         receipt = None
     requested, reason = explicit, "--base"
@@ -218,6 +226,11 @@ def resolve_target(
             requested = parse_settings(committed).project.base_branch
         elif receipt:
             requested = receipt.base_branch
+        elif data is not None:
+            raise ConfigError(
+                "The saved initial setup is unreadable or belongs to another origin. "
+                "Confirm it with wade init or select a configured branch with --base."
+            )
         reason = "project.base_branch"
     default, base, revision = remote_target(root, requested)
     # An override can inspect a different branch's committed rules, but cannot
@@ -227,7 +240,11 @@ def resolve_target(
     content = project_file(root, revision)
     from_base = content is not None
     if from_base:
-        if receipt and not safe_state.delete_state_file(common, _APPROVAL, _RECORD):
+        if (
+            receipt
+            and not safe_state.delete_state_file(common, _APPROVAL, _RECORD)
+            and safe_state.state_file_present(common, _APPROVAL, _RECORD)
+        ):
             raise ConfigError(
                 "Could not retire the temporary setup. Check the shared Git directory."
             )

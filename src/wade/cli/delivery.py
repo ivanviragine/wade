@@ -50,7 +50,12 @@ def display_preview(result: Preview) -> None:
     typer.echo(f"Rules    {literal(source)}")
     typer.echo(f"Recipe   {recipe.name} · {recipe.complexity or 'unknown'} · {recipe.reason}")
     if recipe.planner:
-        typer.echo(f"Plan     {literal(_person(recipe.planner))} · --use-brief skips new planning")
+        hint = (
+            "plan review required"
+            if "plan_review" in config.project.required_reviews
+            else "--use-brief skips new planning"
+        )
+        typer.echo(f"Plan     {literal(_person(recipe.planner))} · {hint}")
         typer.echo(f"Plan review    {literal(_review(recipe.plan_review))}")
     else:
         typer.echo("Plan     " + ("reuse accepted plan" if result.plan else "work from the brief"))

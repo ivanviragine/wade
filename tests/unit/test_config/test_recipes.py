@@ -152,6 +152,8 @@ def test_pr_only_needs_a_reviewer_and_cannot_disarm_a_requirement(name: str) -> 
         "version: 3\nproject: {base_branch: ../bad}",
         "version: 3\nrecipes: {by_complexity: {easy: unavailable}}",
         "version: 3\nrecipes: {by_complexity: {easy: pr-only}}",
+        "version: 3\nrecipes: {definitions: {pr-only: {planning: if_missing}}}",
+        "version: 3\nrecipes: {definitions: {pr-only: {implementation_review: {max_rounds: 3}}}}",
         "version: 3\nrecipes: {defaults: {writer: missing}}",
         "version: 3\nrecipes: {defaults: {implementation_review: {max_rounds: 0}}}",
         "version: 3\nrecipes: {defaults: {plan_review: {max_rounds: true}}}",
@@ -190,3 +192,10 @@ recipes:
     assert resolve_recipe(config, task("easy"), has_plan=True).planning == "reuse"
     with pytest.raises(ConfigError, match="Unknown recipe"):
         resolve_recipe(config, task(), explicit="other")
+
+
+def test_required_pr_review_cannot_be_fixed_by_switching_to_quick_fix() -> None:
+    config = settings("project: {required_reviews: [pr_review]}")
+    with pytest.raises(ConfigError, match="reviewer") as exc:
+        resolve_recipe(config, task("easy"))
+    assert "choose quick-fix" not in str(exc.value)

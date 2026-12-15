@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -148,6 +149,22 @@ def test_interactive_setup_requires_a_developer(monkeypatch: pytest.MonkeyPatch)
     prompt.assert_called_once_with("Use?", default=False)
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--check", " "],
+        ["--check", "test\nsecond"],
+        ["--provider", "clickup", "--team-id", " ", "--list-id", "tasks"],
+    ],
+)
+def test_invalid_setup_option_is_actionable(project: Path, args: list[str]) -> None:
+    result = CliRunner().invoke(app, ["init", "--yes", "--ai", "codex", *args])
+    assert result.exit_code == 1
+    assert "pydantic" not in result.output.lower()
+    assert ("--team-id" if "clickup" in args else "--check") in result.output
+    assert not (project / ".wade.yml").exists()
+
+
 @pytest.mark.parametrize("content", [b"version: 2\n", b"[", b"", b"version: 3\nunknown: [ok]"])
 def test_invalid_local_is_left_alone(project: Path, content: bytes) -> None:
     file = project / ".wade.yml"
@@ -179,7 +196,7 @@ def test_exact_approval_and_untouched_local_file(
         resolve_target(project)
     approve(project, monkeypatch)
     git(project, "remote", "set-url", "origin", "../origin.git")
-    with pytest.raises(ConfigError, match="no matching"):
+    with pytest.raises(ConfigError, match="another origin"):
         resolve_target(project)
 
 
@@ -227,7 +244,9 @@ def test_remote_rules_win_and_expire_initial_approval(
     git(peer, "config", "user.name", "Teammate")
     content = RULES.replace("codex", "claude") + "project: {base_branch: feature/checkout}\n"
     revision = publish_config(peer, content)
+    tracking = git(project, "for-each-ref", "refs/remotes")
     result = preview(project, "42")
+    assert git(project, "for-each-ref", "refs/remotes") == tracking
     assert result.target.base == "trunk"  # The target does not redirect itself.
     assert result.target.revision == revision
     assert result.target.source == "base" and result.recipe.writer.tool == "claude"
@@ -249,6 +268,52 @@ def test_unsupported_remote_never_falls_back(
         resolve_target(project)
     assert not (project / ".git/.wade/setup/approved.json").exists()
     assert (project / ".wade.yml").read_text() == RULES
+
+
+def test_concurrent_retirement_is_already_complete(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wade.utils import safe_state
+
+    approve(project, monkeypatch)
+    publish_config(project, RULES)
+    original = safe_state.delete_state_file
+
+    def remove_first(root: Path, dirs: tuple[str, ...], name: str) -> bool:
+        assert original(root, dirs, name)
+        return original(root, dirs, name)
+
+    monkeypatch.setattr(safe_state, "delete_state_file", remove_first)
+    assert resolve_target(project).source == "base"
+
+
+def test_exact_blob_and_corrupt_local_approval(project: Path) -> None:
+    git(project, "config", "core.autocrlf", "false")
+    config = RULES.replace("\n", "\r\n")
+    publish_config(project, config)
+    record = project / ".git/.wade/setup/approved.json"
+    record.parent.mkdir(parents=True)
+    record.write_bytes(b"{")
+    result = resolve_target(project)
+    assert result.config_digest == hashlib.sha256(config.encode()).hexdigest()
+    assert result.source == "base"
+    with pytest.raises(ConfigError, match="no matching"):
+        resolve_target(project, explicit="feature/checkout")
+
+
+def test_unreadable_base_config_still_ends_setup(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve(project, monkeypatch)
+    peer = project.parent / "writer"
+    git(project, "worktree", "add", "-b", "writer", str(peer))
+    (peer / ".wade.yml").write_bytes(b"version: 3\n# \xff\n")
+    git(peer, "add", ".wade.yml")
+    git(peer, "commit", "-m", "Invalid encoding")
+    git(peer, "push", "origin", "HEAD:refs/heads/trunk")
+    with pytest.raises(ConfigError, match=r"origin/trunk.*UTF-8"):
+        resolve_target(project)
+    assert not (project / ".git/.wade/setup/approved.json").exists()
 
 
 def test_committed_preference_and_pinned_rules_ignore_writer(project: Path) -> None:
@@ -296,6 +361,10 @@ def test_github_read_is_scoped_and_rejects_a_pr(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr("wade.providers.github.run", command)
     provider = GitHubProvider()
     assert provider.read_issue("github.com/org/app", "42").id == "42"
+    labels = [{"name": "complexity:easy", "description": None, "color": "f9d0c4"}]
+    command.return_value = subprocess.CompletedProcess([], 0, json.dumps({**raw, "labels": labels}))
+    labeled = provider.read_issue("github.com/org/app", "42")
+    assert labeled.labels[0].description == "" and labeled.complexity == "easy"
     command.return_value = subprocess.CompletedProcess(
         [], 0, json.dumps({**raw, "body": None, "state": "closed"})
     )

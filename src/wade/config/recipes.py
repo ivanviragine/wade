@@ -82,6 +82,17 @@ def parse_settings(content: bytes) -> DeliveryConfig:
     if config.project.base_branch is not None and not is_valid_git_ref(config.project.base_branch):
         raise ConfigError("Invalid project.base_branch. Provide a branch name such as feature/api.")
     recipes = config.recipes
+    shortcut = recipes.definitions.get("pr-only")
+    if shortcut and (
+        shortcut.planning == "if_missing"
+        or shortcut.planner
+        or shortcut.plan_review
+        or shortcut.implementation_review
+    ):
+        raise ConfigError(
+            "pr-only skips planning and internal reviews. Use a different recipe name "
+            "to configure those stages."
+        )
     for name in recipes.by_complexity.values():
         if name == "pr-only":
             raise ConfigError("pr-only must be chosen explicitly with --recipe pr-only.")
@@ -170,9 +181,12 @@ def resolve_recipe(
         mandatory = stage in required or (published and implementation is None)
         if settings is None:
             if mandatory:
-                raise ConfigError(
-                    f"{name} cannot skip {stage}. Choose a compatible recipe such as quick-fix."
+                suggestion = (
+                    "Choose quick-fix."
+                    if stage == "implementation_review" and "plan_review" not in required
+                    else "Choose a recipe that includes this stage."
                 )
+                raise ConfigError(f"{name} cannot skip {stage}. {suggestion}")
             return None
         runner = settings.runner or _RUNNERS[stage][0]
         if (
@@ -181,7 +195,8 @@ def resolve_recipe(
             and runner == "github"
             and not (settings.bots or settings.reviewers)
         ):
-            raise ConfigError("Name a PR reviewer or bot, select Magoo, or choose quick-fix.")
+            hint = "" if stage in required else " Or choose quick-fix."
+            raise ConfigError(f"Name a PR reviewer or bot, or select Magoo.{hint}")
         author = planner if stage == "plan_review" else writer
         reviewer = (
             participant(settings.tool or (author.tool if author else None))

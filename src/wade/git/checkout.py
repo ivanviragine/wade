@@ -12,6 +12,13 @@ from wade.models.continuity import ChangedPath, Checkout, Snapshot
 
 
 def _read(path: Path, *args: str, optional: bool = False) -> str:
+    try:
+        return _read_bytes(path, *args, optional=optional).decode("utf-8")
+    except UnicodeError as exc:
+        raise GitError(f"Cannot decode Git output at {path}: {exc}") from exc
+
+
+def _read_bytes(path: Path, *args: str, optional: bool = False) -> bytes:
     # Hooks can inherit GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE from an unrelated
     # checkout. Always discover the repository from the requested directory.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -24,10 +31,10 @@ def _read(path: Path, *args: str, optional: bool = False) -> str:
             env=env,
         )
         if result.returncode == 0:
-            return result.stdout.decode("utf-8")
+            return result.stdout
         if optional and result.returncode == 1:
-            return ""
-    except (OSError, UnicodeError) as exc:
+            return b""
+    except OSError as exc:
         raise GitError(f"Cannot read checkout at {path}: {exc}") from exc
     reason = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
     detail = reason[0] if reason else "Check the working directory."

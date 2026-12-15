@@ -67,7 +67,7 @@ def _parse_gh_task(raw: dict[str, Any]) -> Task:
                 Label(
                     name=lbl.get("name", ""),
                     color=lbl.get("color", "ededed"),
-                    description=lbl.get("description", ""),
+                    description=lbl.get("description") or "",
                 )
             )
 
