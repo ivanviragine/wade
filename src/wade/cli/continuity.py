@@ -74,6 +74,8 @@ def resume_cmd(
     as_json: bool = typer.Option(False, "--json", help="Print saved and current facts as JSON."),
 ) -> None:
     """Show where to continue local work, including changes since parking."""
+    if repo == "":
+        raise typer.BadParameter("Specify a checkout path.", param_hint="--repo")
     try:
         result = continuity.resume(
             Path(repo) if repo else Path.cwd(),
