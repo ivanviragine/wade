@@ -13,9 +13,11 @@ import pytest
 from typer.testing import CliRunner
 
 from wade.cli.main import app
+from wade.git.activity import locate
+from wade.models.activity import Evidence
 from wade.models.config import ProviderID
 from wade.models.continuity import TaskKey, WorkLinks
-from wade.services import continuity, daily, daily_sources, registration
+from wade.services import activity, continuity, daily, daily_sources, registration
 from wade.utils.http import APIError, HTTPClient
 
 runner = CliRunner()
@@ -656,6 +658,56 @@ def test_freshly_branched_commit_does_not_count_for_a_new_task(
     cli("link", "PAY-142")
     [same] = [w for w in result("status")["work"] if w["task"]]
     assert len(same["commits"]) == 1
+
+
+def test_relink_keeps_earlier_hook_edits_out_of_the_new_task(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = clickup(monkeypatch)
+    connect()
+    cli("link", "86Ab")
+    place = locate(project)
+    assert place is not None
+    first = Evidence(
+        kind="edit", source="claude", at=datetime.now(UTC), location=place, paths=("earlier.py",)
+    )
+    activity.record(first)
+    assert result("status")["work"][0]["suggestion"] == "In Progress"
+    get = request.side_effect
+    item = get("/api/v2/task/86Ab", timeout=5)
+    item.update(id="87Bc", custom_id="PAY-143", name="Second task")
+    monkeypatch.setattr(daily_sources, "confirm_action", lambda *_: True)
+    cli("link", "87Bc")
+    [linked] = [w for w in result("status")["work"] if w["task"]]
+    assert linked["suggestion"] is None
+    assert "earlier.py" not in json.dumps(linked)
+    report = cli("standup")
+    assert "PAY-143" not in report and "1 edited path" in report
+    activity.record(first.model_copy(update={"at": datetime.now(UTC), "paths": ("later.py",)}))
+    cli("link", "PAY-143")
+    [current] = [w for w in result("status")["work"] if w["task"]]
+    assert current["suggestion"] == "In Progress"
+    assert "later.py" in json.dumps(current)
+    [new] = [r for r in result("standup")["observed"] if "PAY-143" in r["text"]]
+    assert "1 edited path" in new["text"]
+
+
+def test_link_after_edit_groups_the_live_diff_once(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clickup(monkeypatch)
+    connect()
+    place = locate(project)
+    assert place
+    (project / "current.py").touch()
+    activity.record(
+        Evidence(
+            kind="edit", source="codex", at=datetime.now(UTC), location=place, paths=("current.py",)
+        )
+    )
+    cli("link", "PAY-142")
+    report = cli("standup")
+    assert "PAY-142" in report and "1 changed path" in report and "(hook)" not in report
 
 
 def test_missing_clickup_credential_keeps_local_work_and_explains_recovery(

@@ -80,6 +80,8 @@ After discovery, a verified PR stays attached to its branch when the developer a
 
 Replace a personal PR link only after observing the previous PR closed or merged and finding a unique active replacement at the checkout's branch and commit. Absence from a limited page cannot establish closure. A fresh link records the branch's starting commit so earlier unpushed work does not get credit under the new task.
 
+Keep the time a link was established separate from the last tracker read. An earlier hook edit can support the day's history and cannot move the new task to In Progress. A live working diff belongs to the current checkout and appears once, even when a hook saw the same paths before linking.
+
 Keep personal links separate from the handoff's own task and PR. A personal link can supply a missing value. Repeated parking must neither copy a temporary association into the permanent checkpoint nor erase an explicit task. Retain one replaceable cache per provider and checkout group. Discard that cache on a scope change without removing the developer's activity history.
 
 When two registrations refer to the same verified task, show it once and identify each checkout's project. Require fresh, compatible tracker observations across that work before suggesting a move. A missing prerequisite is a reason to check the dependency. Only an observed open prerequisite or explicit block holds the work back.

@@ -129,12 +129,15 @@ def link(path: Path, task_id: str | None) -> Association:
             )
         ):
             raise personal.PersonalError("Kept the existing link.")
-        after = Association(checkout=place, task=task, pr=before.pr if same and before else None)
+        after = Association(
+            checkout=place,
+            task=task,
+            linked_at=datetime.now(UTC),
+            pr=before.pr if same and before else None,
+        )
         if same and before and before.task and before.task.key == task.key:
             # Repeating a link must not reset the start of the task's work.
-            after = before.model_copy(
-                update={"task": task.model_copy(update={"observed_at": before.task.observed_at})}
-            )
+            after = before.model_copy(update={"task": task})
         if (
             personal.registration(place.common_dir) != project
             or personal.exclusions(project) != rules

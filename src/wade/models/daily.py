@@ -76,6 +76,7 @@ class Association(_Fact):
 
     checkout: Checkout
     task: TaskFact | None = None
+    linked_at: AwareDatetime | None = None
     pr: PullRequestKey | None = None
 
 

@@ -93,7 +93,7 @@ def _local(project: Registration, day: date) -> ProjectFacts:
             if binding.task:
                 facts.local[name] = row.model_copy(
                     update={
-                        "linked_at": binding.task.observed_at,
+                        "linked_at": binding.linked_at,
                         "linked_head": binding.checkout.head,
                     }
                 )
@@ -339,7 +339,30 @@ def _distinct_pulls(groups: dict[TaskKey | PullRequestKey | str, Work]) -> None:
                 item.pulls = [p for p in item.pulls if p.key != key]
 
 
-def _assign_commits(
+def _split_edits(row: LocalWork, groups: dict[TaskKey | PullRequestKey | str, Work]) -> LocalWork:
+    """Keep earlier edits in the day without assigning them to a later task."""
+    current = []
+    earlier = []
+    dirty = {c.path for c in row.snapshot.changes} if row.snapshot else set()
+    for e in row.events:
+        if e.kind == "commit":
+            continue
+        if not row.linked_at or e.at >= row.linked_at:
+            current.append(e)
+        elif e.kind == "edit":
+            # A live diff already reports still-changed files under the link.
+            paths = tuple(p for p in e.paths if p not in dirty)
+            if paths:
+                earlier.append(e.model_copy(update={"paths": paths}))
+    if earlier:
+        history = LocalWork(project=row.project, location=row.location, events=tuple(earlier))
+        groups["edits:" + associations.filename(row.location)] = Work(
+            project=row.project, local=[history]
+        )
+    return row.model_copy(update={"events": tuple(current)})
+
+
+def _assign_activity(
     groups: dict[TaskKey | PullRequestKey | str, Work], projects: list[ProjectFacts]
 ) -> None:
     """A commit in the checkout's history need not be part of its current task."""
@@ -352,9 +375,7 @@ def _assign_commits(
     seen = set()
     for work in list(groups.values()):
         for index, row in enumerate(work.local):
-            work.local[index] = row.model_copy(
-                update={"events": tuple(e for e in row.events if e.kind != "commit")}
-            )
+            work.local[index] = _split_edits(row, groups)
             point = row.snapshot or (row.checkpoint.snapshot if row.checkpoint else None)
             repo = point.checkout.repository if point else repositories.get(row.location.common_dir)
             for event in row.events:
@@ -421,7 +442,7 @@ def collect(
         )
         coverage.extend(facts.sources)
     _distinct_pulls(groups)
-    _assign_commits(groups, valid)
+    _assign_activity(groups, valid)
     by_alias = {f.project.alias: f for f in valid}
     for item in groups.values():
         if item.task and item.task.key.provider == ProviderID.CLICKUP and not item.uncertain:
