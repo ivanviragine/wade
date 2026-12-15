@@ -174,3 +174,14 @@ Cursor can supply edit evidence through `afterFileEdit`, but Crossby emits conte
 If a teammate changes readiness during the correction, ask whether to continue in that state. Preserve their choice on GitHub. A draft shared over an internal disagreement belongs to the parked writer until its original review is settled. Starting another feedback run would bypass that review. Recheck actual readiness before offering that draft. Retain the writer's prior evidence across a park when the submitted files still match.
 
 **A sync alone cannot fix a finding.** When the base has moved, use `git merge-tree --write-tree` to compare the candidate with the result of integrating just the base into the original PR. A reverted fix must leave the conversation open even if an unrelated merge survives. For conflicts, include the resolution in a full assessment. Keep the verified scope coverage of a passing draft correction separate from readiness. A later status action still has to verify the actual PR and commit on GitHub. A disputed draft never earns full coverage.
+
+
+## P1 · Planning and reuse
+
+**One planning path.** A local brief has no task ID yet. Give the plan its own ID and detached checkout. When implementation needs a plan, keep the delivery ID and worktree. This preserves the task and approved destination without another launch prompt or a placeholder issue. The planner never gets a publication action.
+
+**Explicit handoff.** A closed terminal can mean cancellation. Only a submitted file, stdin or a successful Crossby collected plan counts as an answer. Keep the host's native output in its own ignored folder where the tool needs one. Leave any source changes untouched and stop. A submission from an interrupted session remains available on resume. Save the complete proposed bundle before starting review.
+
+**Review as a bundle.** Reject missing or circular dependencies, invalid targets and ambiguous members before a review. Present the entire proposal and previous feedback. Permit one focused check when only cited members changed or the planner answered a dispute. An identical handoff retrieves the existing assessment. If another PR lands on the same base, fast-forward only a clean planning checkout under unchanged rules and use a full round. Never promote a failed assessment or spend an implementation round on a plan.
+
+**Reuse a specific decision.** A reviewed single plan for an existing task is immediately available within this clone. Compare the origin, qualified task, requirements and base. A change of estimate alone affects the next recipe. An explicit new plan can replace the old one. A multi-task proposal remains separate from the parent. P2 assigns identities to its children.

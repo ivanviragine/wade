@@ -247,6 +247,15 @@ _SANDBOX_OPT = typer.Option(
 
 @app.command("plan", rich_help_panel="Workflow")
 def plan_cmd(
+    brief: str | None = typer.Argument(None, help="New project brief for a v2 plan."),
+    base: str | None = typer.Option(None, "--base", help="Base branch for planned work."),
+    recipe: str | None = typer.Option(None, "--recipe", help="Choose a planning recipe."),
+    files: list[Path] | None = typer.Option(  # noqa: B008
+        None, "--from", help="PLAN.md or PLAN-<slug>.md. Repeat for a bundle."
+    ),
+    resume: str | None = typer.Option(None, "--resume", help="Continue a saved plan by ID."),
+    preview: bool = typer.Option(False, "--preview", help="Inspect without starting a planner."),
+    as_json: bool = typer.Option(False, "--json", help="Inspect the proposed or saved plan."),
     issue: str | None = typer.Option(None, "--issue", "-i", help="Plan an existing issue by ID."),
     recover: Path | None = typer.Option(  # noqa: B008
         None,
@@ -307,7 +316,45 @@ def plan_cmd(
         False, "--refresh-skills", help="Explicitly replace a resumed session's frozen skills."
     ),
 ) -> None:
-    """Plan in the selected tool's native CLI (Codex retains its collector)."""
+    """Plan a brief or an existing issue and review the proposal in your project."""
+    from wade.config.loader import find_config_file, is_delivery_file
+
+    project = find_config_file()
+    if any((brief, base, recipe, files, resume, preview, as_json)) or (
+        project and is_delivery_file(project)
+    ):
+        from wade.cli.planning import plan_v2
+
+        if any(
+            (
+                ai,
+                model,
+                effort,
+                recover,
+                yolo,
+                permission_mode,
+                sandbox is not None,
+                network_access is not None,
+                approval_policy != "on-request",
+                trusted_dir,
+                timeout,
+                skill,
+                review_skill,
+                refresh_skills,
+            )
+        ):
+            raise typer.BadParameter("Choose tools and review settings in the project recipe.")
+        plan_v2(
+            brief or "",
+            issue=issue,
+            base=base,
+            recipe=recipe,
+            files=files or [],
+            resume=resume,
+            preview=preview,
+            as_json=as_json,
+        )
+        return
     from wade.services.plan_service import plan as do_plan
 
     success = do_plan(

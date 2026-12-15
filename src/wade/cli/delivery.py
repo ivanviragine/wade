@@ -18,6 +18,10 @@ from wade.ui.console import literal
 
 def submit_cmd(
     explain: str = typer.Option("", "--explain", help="Explain a correction or dispute."),
+    plans: Annotated[
+        list[Path] | None,
+        typer.Option("--plan", help="Explicit plan file, or - for stdin. Repeat for a bundle."),
+    ] = None,
     fixed: Annotated[
         list[str] | None,
         typer.Option("--fixed", help="Feedback item and evidence, e.g. 1=added a test."),
@@ -34,9 +38,20 @@ def submit_cmd(
     from wade.services.delivery import feedback
 
     try:
-        result = submit(
-            Path.cwd(), explanation=explain, responses=feedback.parse(fixed or [], dispute or [])
-        )
+        if plans:
+            from wade.cli.planning import read_input
+            from wade.services.delivery import plan_input
+
+            if fixed or dispute:
+                raise ValueError("Use --fixed and --dispute only for PR feedback.")
+            value = read_input(plans, explain)
+            result = Reply(kind="progress", message=plan_input.submit(Path.cwd(), value))
+        else:
+            result = submit(
+                Path.cwd(),
+                explanation=explain,
+                responses=feedback.parse(fixed or [], dispute or []),
+            )
     except SETUP_ERRORS as exc:
         typer.echo(literal(str(exc)), err=True)
         raise typer.Exit(1) from None

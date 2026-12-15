@@ -187,6 +187,11 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
             if not _include_edits(run):
                 return Reply(kind="parked", message=f"Work left unchanged at {run.checkout}.")
         preparation.prepare(run)
+        if run.preview.recipe.planning == "new" and not run.preview.plan:
+            from wade.services.delivery import planning
+
+            if waiting := planning.for_delivery(run):
+                return waiting
         if run.retry_closing:
             run.phase = "closing"
             run.retry_closing = False

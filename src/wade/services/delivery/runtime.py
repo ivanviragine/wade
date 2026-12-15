@@ -12,7 +12,7 @@ from crossby import api
 from crossby.ai_tools import AbstractAITool
 
 from wade.models.recipe import Participant, Preview
-from wade.models.run import Assessment, Attempt, Run, Stage
+from wade.models.run import Assessment, Attempt, PlanRun, Run, Stage
 from wade.services.delivery import records
 from wade.services.delivery.records import DeliveryError
 from wade.utils.templates import load_prompt_template
@@ -41,7 +41,7 @@ def request(
     )
 
 
-def _check(req: api.AskRequest) -> None:
+def check_review(req: api.AskRequest) -> None:
     try:
         report = api.preflight(req)
     except api.AskError as exc:
@@ -82,7 +82,7 @@ def preflight(preview: Preview, root: Path) -> None:
     if not recipe.implementation_review or not recipe.implementation_review.reviewer:
         assessors.add(recipe.writer)  # Independent documentation assessment.
     for person in assessors:
-        _check(request(person, root, load_prompt_template("delivery-review.md")))
+        check_review(request(person, root, load_prompt_template("delivery-review.md")))
 
 
 def _assessment(result: api.AskResult, person: Participant) -> Assessment:
@@ -101,7 +101,7 @@ def _assessment(result: api.AskResult, person: Participant) -> Assessment:
     return value
 
 
-def finish(run: Run, attempt: Attempt) -> None:
+def finish(run: Run | PlanRun, attempt: Attempt) -> None:
     attempt.finished = datetime.now(UTC)
     records.save(run)
     if attempt.outcome == "running":
@@ -126,7 +126,7 @@ def finish(run: Run, attempt: Attempt) -> None:
 
 
 def review(
-    run: Run,
+    run: Run | PlanRun,
     stage: Stage,
     person: Participant,
     prompt: str,
@@ -137,13 +137,24 @@ def review(
 ) -> Assessment:
     """Persist the invocation before dispatch. Never parse prose or accept a partial."""
     req = request(person, run.checkout, prompt, readable_dirs=readable_dirs)
-    _check(req)
+    check_review(req)
+    head: str | None
+    if isinstance(run, PlanRun):
+        assert run.bundle
+        head = hashlib.sha256(run.bundle.model_dump_json().encode()).hexdigest()
+        base = run.target.revision
+        scope, explanation = run.scope_digest, run.explanation
+    else:
+        head = run.head
+        base = (run.trusted or run.preview.target).revision
+        scope = run.preview.scope_digest
+        explanation = run.submission.review_evidence if run.submission else ""
     attempt = Attempt(
         stage=stage,
-        head=run.head,
-        base=(run.trusted or run.preview.target).revision,
-        scope=run.preview.scope_digest,
-        explanation=run.submission.review_evidence if run.submission else "",
+        head=head,
+        base=base,
+        scope=scope,
+        explanation=explanation,
         participant=person,
         material=hashlib.sha256(prompt.encode()).hexdigest(),
         round=number,

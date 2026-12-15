@@ -13,7 +13,8 @@ from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
 from wade.config.recipes import recipe_names, resolve_recipe
-from wade.git.checkout import primary_checkout, snapshot
+from wade.git.checkout import checkout_locations, primary_checkout, snapshot
+from wade.git.delivery import origin_fingerprint
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import TaskKey
 from wade.models.recipe import AcceptedPlan, Preview
@@ -22,6 +23,7 @@ from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
 from wade.services.continuity import task_key
+from wade.services.delivery import records
 from wade.services.project_setup import resolve_target
 from wade.utils.http import APIError
 from wade.utils.markdown import MarkdownStructureError, scan_markdown_structure
@@ -104,6 +106,20 @@ def choices(request: Preview) -> tuple[str, ...]:
     return (request.recipe.name, *(name for name in names if name != request.recipe.name))
 
 
+def saved_plan(path: Path, task_id: str) -> AcceptedPlan | None:
+    """Reuse a reviewed local choice across linked worktrees, never across origins."""
+    _, common = checkout_locations(path)
+    for plan in records.plans(common):
+        for item in plan.accepted.values():
+            if item.task.task_id != task_id and not (
+                item.task == plan.task and task_id == plan.custom_id
+            ):
+                continue
+            if plan.origin == origin_fingerprint(path):
+                return item
+    return None
+
+
 def preview(
     path: Path,
     task_id: str,
@@ -112,10 +128,18 @@ def preview(
     recipe: str | None = None,
     use_brief: bool = False,
     accepted: AcceptedPlan | None = None,
+    plan_requested: bool = False,
 ) -> Preview:
-    target = resolve_target(
-        path, explicit=base, plan_base=accepted.base_branch if accepted else None
-    )
+    prior = accepted or saved_plan(path, task_id)
+    target = resolve_target(path, explicit=base, plan_base=prior.base_branch if prior else None)
+    if (
+        not accepted
+        and not use_brief
+        and not plan_requested
+        and prior
+        and prior.base_branch == target.base
+    ):
+        accepted = prior
     config = target.config
     checkout = snapshot(path).checkout
     key = task_key(checkout, config.provider, task_id)
@@ -137,8 +161,11 @@ def preview(
     digest = scope_digest(task)
     if accepted and accepted.scope_digest != digest:
         raise ConfigError(
-            "The task changed after plan acceptance. Revisit the plan before starting."
+            "The task changed after plan acceptance. Revisit it with wade plan --issue "
+            f"{task_id} or use --use-brief for the current requirements."
         )
+    if accepted and "plan_review" in config.project.required_reviews and not accepted.reviewed:
+        raise ConfigError("This project requires plan review. Revisit the plan with wade plan.")
     return Preview(
         key=key,
         custom_id=custom_id,
@@ -148,6 +175,11 @@ def preview(
         plan=accepted,
         target=target,
         recipe=resolve_recipe(
-            config, task, explicit=recipe, has_plan=accepted is not None, use_brief=use_brief
+            config,
+            task,
+            explicit=recipe,
+            has_plan=accepted is not None,
+            use_brief=use_brief,
+            plan_requested=plan_requested,
         ),
     )

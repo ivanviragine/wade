@@ -1,0 +1,343 @@
+"""Plan a local brief or an existing issue using the actual Git and CLI handoff."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import pytest
+from crossby.ai_tools import AbstractAITool, InteractiveLaunchEvent, InteractiveLaunchEventKind
+from crossby.models.ai import AIToolID, TokenUsage
+
+from tests.integration import test_delivery
+from tests.integration.delivery_project import PASS, PR, fake_writer, git
+from tests.integration.test_delivery import SUBMIT, Host, invoke, response
+from wade.models.run import Finding, PlanRun
+from wade.services import approval
+from wade.services.delivery import plan_input, plan_runtime, records
+
+host = test_delivery.host
+PLAN = """# Bound retries
+
+Add a cap and a regression test.
+
+## Acceptance criteria
+One retry per call.
+
+## Complexity
+medium
+"""
+CLEAN = PASS.model_copy(update={"docs": "not_applicable", "summary": "Complete plan."})
+BLOCK = CLEAN.model_copy(
+    update={
+        "findings": (Finding(description="Specify rollback.", paths=("PLAN.md",), blocking=True),)
+    }
+)
+FEATURE = ("implement", "42", "--recipe", "feature")
+
+
+def saved(host: Host) -> PlanRun:
+    (result,) = records.plans(host.root / ".git")
+    return result
+
+
+def file(host: Host, text: str = PLAN, name: str = "PLAN.md") -> str:
+    source = host.root.parent / name
+    source.write_text(text)
+    return str(source)
+
+
+def planner(host: Host, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"""
+case "$*" in
+    --version*) echo '2.1.317 (Claude Code)' ;;
+    *"--permission-mode plan"*)
+        printf '%s' "$*" >> ../planning.log
+        {command}
+        ;;
+    *)
+        printf '%s' "$*" >> ../writing.log
+        printf change > fix.py
+        {SUBMIT} > ../answer ;;
+esac
+""",
+    )
+
+
+def test_inline_repair_continues_original_task_without_spending_code_round(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.review.side_effect = [response(BLOCK), response(CLEAN), response(PASS)]
+    first = file(host)
+    planner(host, monkeypatch, f'{SUBMIT} --plan - < "{first}"')
+    out = invoke(*FEATURE)
+    assert "Specify rollback" in out, out
+    work = host.saved()
+    job = saved(host)
+    assert job.id == work.id and job.inline and job.checkout == work.checkout
+    assert not job.accepted and not work.repairs and not host.mutations
+    assert not (host.root.parent / "writing.log").exists()
+    file(host, PLAN + "\n## Rollback\nRevert the cap.\n")
+    out = invoke("resume", "42")
+    assert "Ready for review" in out, out
+    done = host.saved()
+    plan = saved(host)
+    assert plan.phase == "reviewed" and done.id == work.id and done.pr == PR
+    assert done.preview.plan == plan.accepted["PLAN.md"]
+    assert "Specify rollback" in (host.root.parent / "planning.log").read_text()
+    assert "Revert the cap" in (host.root.parent / "writing.log").read_text()
+    assert "Revert the cap" in host.review.call_args.args[0].prompt
+    assert [(a.stage, a.round, a.focused) for a in done.attempts] == [
+        ("planner", 0, False),
+        ("plan_review", 1, False),
+        ("planner", 0, False),
+        ("plan_review", 1, True),
+        ("writer", 0, False),
+        ("implementation_review", 1, False),
+    ]
+    host.prompt.assert_called_once()
+
+
+def test_explicit_handoff_reuses_the_accepted_plan_without_a_planner(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.review.side_effect = [response(CLEAN), response(PASS)]
+    out = invoke("plan", "--issue", "42", "--from", file(host))
+    job = saved(host)
+    assert "reviewed" in out and job.accepted["PLAN.md"].reviewed
+    assert not host.pull and "One retry per call" in host.review.call_args.args[0].prompt
+    state = json.loads(invoke("plan", "--resume", job.id, "--json"))
+    assert state["bundle"]["plans"][0]["markdown"] == PLAN
+    assert "ticket" not in state and "methods" not in state
+    assert "reviewed" in invoke("plan", "--resume", job.id)
+    assert not json.loads(invoke("implement", "43", "--preview", "--json"))["plan"]
+    request = json.loads(invoke(*FEATURE, "--preview", "--json"))
+    assert request["recipe"]["planning"] == "reuse" and not request["recipe"]["planner"]
+    planner(host, monkeypatch, "exit 22")
+    out = invoke(*FEATURE)
+    assert "Ready for review" in out, out
+    assert not (host.root.parent / "planning.log").exists()
+    assert "Add a cap" in (host.root.parent / "writing.log").read_text()
+    assert host.review.call_count == 2
+
+
+def test_terminal_close_preserves_checkout_and_never_scans_for_an_answer(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    filename = file(host)
+    planner(host, monkeypatch, f'cp "{filename}" .wade/plans/native/PLAN.md')
+    out = invoke("plan", "Improve retries")
+    job = saved(host)
+    assert "No plan submitted" in out and not job.bundle
+    assert job.attempts[0].outcome == "cancelled"
+    assert not host.review.called
+    assert "one open plan" in invoke("submit", "--plan", filename, code=1)
+    monkeypatch.chdir(job.checkout)
+    assert "Plan received" in invoke("submit", "--plan", filename)
+    monkeypatch.chdir(host.root)
+    assert "reviewed" in invoke("plan", "--resume", job.id)
+    assert saved(host).tasks[0].complexity == "medium"
+    host.review.assert_called_once()
+    assert not host.mutations
+
+
+def test_new_brief_with_different_bases_and_dependencies(host: Host) -> None:
+    first = file(host, PLAN.replace("medium", "easy"), "PLAN-copy.md")
+    second = file(
+        host,
+        PLAN.replace("medium", "complex")
+        + "\n## Depends On\n- PLAN-copy.md\n\n## Base Branch\ntrunk\n",
+        "PLAN-migrate.md",
+    )
+    args = ("plan", "Roll out in steps", "--from", second, "--from", first)
+    before = git(host.root, "worktree", "list", "--porcelain")
+    assert "after PLAN-copy.md" in invoke(*args, "--preview")
+    assert git(host.root, "worktree", "list", "--porcelain") == before
+    assert not records.plans(host.root / ".git") and not host.prompt.called
+    assert "reviewed" in invoke(*args)
+    job = saved(host)
+    assert not job.task and not job.accepted and not host.mutations
+    assert [(t.base, t.complexity) for t in job.tasks] == [
+        ("trunk", "complex"),
+        ("integration", "easy"),
+    ]
+    request = host.review.call_args.args[0]
+    assert all(
+        s in request.prompt for s in ("Roll out in steps", "PLAN-copy.md", "PLAN-migrate.md")
+    )
+    host.review.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("content", "error"),
+    [
+        (PLAN + "\n# Second heading\n", "exactly one"),
+        (PLAN.replace("medium", "average"), "Complexity"),
+        (PLAN + "\n## Base Branch\n../bad\n", "Base Branch"),
+        (PLAN + "\n## Depends On\nPLAN-missing.md\n", "unknown"),
+        (PLAN + "\n## Depends On\nPLAN-right.md\n", "cycle"),
+    ],
+)
+def test_invalid_members_do_not_launch_or_spend_reviews(
+    host: Host, content: str, error: str
+) -> None:
+    left = file(host, content, "PLAN-left.md")
+    right = file(host, PLAN + "\n## Depends On\nPLAN-left.md\n", "PLAN-right.md")
+    output = invoke("plan", "--from", left, "--from", right, code=1)
+    assert error in output, output
+    assert not records.plans(host.root / ".git") and not host.prompt.called
+    assert not host.review.called and not host.pull
+
+
+def test_repeated_proposal_preserves_blocker_and_material_edit_needs_new_round(host: Host) -> None:
+    pointer = file(host)
+    second = file(host, PLAN, "PLAN-b.md")
+    host.review.side_effect = [response(BLOCK), response(CLEAN)]
+    assert "Specify rollback" in invoke("plan", "--from", pointer, "--from", second)
+    job = saved(host)
+    again = ("plan", "--resume", job.id, "--from", pointer, "--from", second)
+    assert "Specify rollback" in invoke(*again)
+    assert host.review.call_count == 1
+    file(host, PLAN + "\n## Risks\nConcurrent removal.\n", "PLAN-b.md")
+    host.prompt.return_value = False
+    assert "limit reached" in invoke(*again)
+    assert host.review.call_count == 1 and saved(host).phase == "blocked"
+    host.prompt.return_value = True
+    assert "reviewed" in invoke(*again)
+    assert [(a.round, a.focused) for a in saved(host).attempts] == [(1, False), (2, False)]
+
+
+def test_changed_base_during_planning_uses_a_new_full_round(host: Host) -> None:
+    host.review.side_effect = [response(BLOCK), response(CLEAN)]
+    path = file(host)
+    invoke("plan", "--issue", "42", "--from", path)
+    original = saved(host)
+    test_delivery.change_base(host, "other.txt", "Another task landed.")
+    assert "reviewed" in invoke("plan", "--resume", original.id, "--from", path)
+    updated = saved(host)
+    assert updated.target.revision != original.target.revision
+    assert (updated.checkout / "other.txt").read_text() == "Another task landed."
+    assert host.prompt.call_count == 2 and "one more" in host.prompt.call_args.args[0]
+    assert [(a.round, a.focused) for a in updated.attempts] == [(1, False), (2, False)]
+    assert updated.target.revision in host.review.call_args.args[0].prompt
+
+
+def test_edited_checkout_is_preserved_without_acceptance(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    filename = file(host)
+    planner(host, monkeypatch, f'touch accidental.py; {SUBMIT} --plan "{filename}"')
+    assert "checkout changed" in invoke(*FEATURE)
+    job = saved(host)
+    assert (job.checkout / "accidental.py").is_file()
+    assert not job.accepted and not host.review.called
+    assert host.saved().phase == "parked" and not host.mutations
+
+
+def test_accepted_scope_must_still_match_and_required_review_cannot_be_skipped(
+    host: Host,
+) -> None:
+    test_delivery.change_base(
+        host, ".wade.yml", test_delivery.CONFIG + "recipes:\n  defaults:\n    plan_review: false\n"
+    )
+    assert "reviewed" in invoke("plan", "--issue", "42", "--from", file(host))
+    assert not host.review.called and not saved(host).accepted["PLAN.md"].reviewed
+    assert "reuse accepted" in invoke(*FEATURE, "--preview")
+    test_delivery.change_base(
+        host,
+        ".wade.yml",
+        test_delivery.CONFIG.replace("project:\n", "project:\n  required_reviews: [plan_review]\n"),
+    )
+    assert "requires plan review" in invoke(*FEATURE, "--preview", code=1)
+    assert "cannot skip" in invoke(*FEATURE, "--preview", "--use-brief", code=1)
+    source = host.root / "ISSUES.md"
+    source.write_text(source.read_text().replace("one retry", "two retries"))
+    assert "task changed" in invoke(*FEATURE, "--preview", code=1)
+    assert not host.mutations
+
+
+def test_standalone_decline_and_changed_task_never_authorize_old_material(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = ("plan", "--issue", "42", "--from", file(host))
+    host.prompt.return_value = False
+    assert "declined" in invoke(*args, code=1)
+    assert not records.plans(host.root / ".git") and not host.review.called
+    host.prompt.return_value = True
+    host.review.return_value = response(BLOCK)
+    invoke(*args)
+    job = saved(host)
+    monkeypatch.setattr(approval, "can_confirm", lambda: False)
+    again = ("plan", "--resume", job.id, "--from", file(host, PLAN + "Updated.\n"))
+    assert "separate terminal" in invoke(*again, code=1)
+    assert job.bundle == saved(host).bundle
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    source = host.root / "ISSUES.md"
+    source.write_text(source.read_text().replace("one retry", "two retries"))
+    assert "issue changed" in invoke(*again, code=1)
+    host.review.assert_called_once()
+
+
+@pytest.mark.parametrize("completed", [True, False])
+def test_deferred_native_startup_delivers_prompt_once(
+    host: Host, monkeypatch: pytest.MonkeyPatch, completed: bool
+) -> None:
+    test_delivery.change_base(
+        host,
+        ".wade.yml",
+        test_delivery.CONFIG
+        + "recipes:\n  defaults: {planner: codex, plan_review: {tool: claude}}\n",
+    )
+    monkeypatch.setattr(
+        AbstractAITool, "detect_installed", lambda: [AIToolID.CLAUDE, AIToolID.CODEX]
+    )
+    session = Mock()
+
+    def terminal(command: list[str], working_dir: Path, **kwargs: object) -> int:
+        assert command[0] == "codex" and kwargs["prompt"] is None
+        event = kwargs["on_event"]
+        assert callable(event)
+        for kind in ("plan_ready", "message_submitted" if completed else "plan_ready"):
+            event(
+                InteractiveLaunchEvent(
+                    kind=InteractiveLaunchEventKind(kind), tool_id=AIToolID.CODEX
+                ),
+                session,
+            )
+        plan_input.submit(working_dir, plan_input.read([], stdin=PLAN))
+        return 0
+
+    with (
+        patch("crossby.utils.versioning.detect_binary_version", return_value=(0, 154, 0)),
+        patch("crossby.ai_tools.codex_terminal.run_terminal_plan", side_effect=terminal),
+    ):
+        out = invoke("plan", "Robust retries", code=0 if completed else 1)
+    session.send_message.assert_called_once()
+    assert "Robust retries" in session.send_message.call_args.args[0]
+    assert ("reviewed" if completed else "twice") in out
+    assert host.review.call_count == int(completed)
+
+
+def test_collected_plan_uses_the_same_validation_and_reports_usage(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    native = AbstractAITool.get(AIToolID.CLAUDE)
+    adapter = Mock()
+    adapter.capabilities.return_value = Mock(
+        plan_mode=native.capabilities().plan_mode, supports_plan_mode=False
+    )
+    adapter.run_plan_session.return_value = Mock(
+        tool=AIToolID.CLAUDE, plan=PLAN, exit_code=0, usage=TokenUsage(input_tokens=122)
+    )
+    monkeypatch.setattr(AbstractAITool, "get", lambda _: adapter)
+    monkeypatch.setattr(plan_runtime, "preflight_plan_session", Mock())
+    assert "reviewed" in invoke("plan", "Robust retries")
+    job = saved(host)
+    assert job.bundle and job.bundle.plans[0].markdown == PLAN
+    attempt = job.attempts[0]
+    assert attempt.stage == "planner" and attempt.usage and attempt.usage.input_tokens == 122
+    assert host.review.call_count == 1 and not host.mutations
