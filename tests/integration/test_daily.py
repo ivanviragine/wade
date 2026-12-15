@@ -573,6 +573,26 @@ def test_commit_history_follows_pr_when_switching_without_parking(
     assert "1 commit" in line["text"] and "#107" in line["text"]
 
 
+def test_inactive_links_check_exclusions_without_replaying_the_tracker_history(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add", "--exclude-task", "99")
+    lookup = Mock()
+    monkeypatch.setattr("wade.providers.github.run", lookup)
+    for number in (42, 43, 44):
+        git("switch", "-qc", f"old-{number}")
+        raw = {"number": number, "title": "Old work", "html_url": f"{ORIGIN}/issues/{number}"}
+        lookup.return_value = subprocess.CompletedProcess([], 0, json.dumps(raw))
+        cli("link", str(number))
+    git("switch", "-qc", "current-work")
+    lookup.reset_mock()
+    github(monkeypatch, [pull()])
+    assert "/pull/107" in cli("status")
+    lookup.assert_not_called()
+    assert "/pull/107" in cli("status", "--offline")
+
+
 def test_pinned_pr_survives_a_local_commit_without_claiming_matching_heads(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

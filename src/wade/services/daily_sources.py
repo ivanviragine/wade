@@ -263,7 +263,11 @@ def refresh(
             gaps = list(feed.gaps)
             timed_out = False
             extra = []
-            linked = {b.task.key for b in links.values() if b.task}
+            # Inactive branch links are also loaded to filter private PRs.
+            # They must not turn a refresh into one request per historical task.
+            linked = {
+                link.task.key for name, link in links.items() if link.task and name in facts.local
+            }
             if tracker and tracker.name == source:
                 for key in sorted(linked - known, key=lambda k: k.task_id):
                     if key.provider != source:

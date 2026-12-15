@@ -86,4 +86,6 @@ When two registrations refer to the same verified task, show it once and identif
 
 Divide the time remaining after local reads among the remaining projects and sources. Share a successful GitHub page across clones of the same repository for that invocation. Apply each registration's additional lookups and privacy rules independently before saving or displaying anything.
 
+Use historical branch links for privacy checks without issuing a request for every task the developer has ever linked. Look up a missing linked task individually when the collection includes its checkout, checkpoint or activity. Keep excluded or unverifiable work out of the view.
+
 **Count what happened once.** A checkout can contain a day's worth of already merged changes. Attribute local commits using membership in the observed PRs and leave ambiguous history separate. A review needs a submission, the correct viewer and the local reporting date. Group the commit and PR evidence on one line, keep all the links in JSON and use the PR link in the copyable report. A parked note records context. Only an explicit plan belongs in the standup's plans.

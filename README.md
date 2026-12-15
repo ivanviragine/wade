@@ -497,7 +497,7 @@ edits Git or the tracker. A suggested ClickUp status is only a suggestion.
 
 Each refresh starts with local work and shares a ten-second budget for
 collection. WADE checks the 25 most recently updated GitHub PRs and open
-issues, the first ClickUp task page and explicitly linked tasks. Older
+issues, the first ClickUp task page and tasks linked to visible work. Older
 reports can miss PRs and reviews outside that window. Coverage shows partial
 results, failures and the time of a cached response. `--offline` skips
 network reads. Refresh may record local commit evidence, update the offline
