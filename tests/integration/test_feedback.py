@@ -12,8 +12,9 @@ from crossby import api
 
 from tests.integration import test_delivery
 from tests.integration.delivery_project import PASS, PR, fake_writer
-from tests.integration.test_delivery import CLI, SUBMIT, Host, invoke, response
+from tests.integration.test_delivery import BLOCK, CLI, SUBMIT, Host, invoke, response
 from wade.git import candidate
+from wade.models.recipe import AcceptedPlan
 from wade.models.run import Finding, ReviewReport
 from wade.providers import delivery as github
 from wade.services import approval
@@ -90,6 +91,8 @@ class Conversations:
             if self.race == "before" and self.calls == 1:
                 entry["comments"]["nodes"].append(comment(21))
             node = {**entry, "pullRequest": self.host.pull}
+            if data.get("commentsAfter") == "next":
+                node["comments"] = {"nodes": [comment(51)], "pageInfo": {"hasNextPage": False}}
             if self.race == "head":
                 node["pullRequest"] = {**self.host.pull, "headRefOid": "b" * 40}
         else:
@@ -130,7 +133,9 @@ def test_selected_feedback_round_trip_and_report_preserve_budget(
         assert [i["id"] for i in preview["items"]] == ["T1", "T2", "T3", "report/local/1"]
         assert preview["remaining"] == 0 and "saved" not in preview
         context.setattr(approval, "can_confirm", lambda: False)
-        assert "separate terminal" in invoke("feedback")
+        terminal = invoke("feedback", "--recipe", "feature")
+        assert "separate terminal" in terminal and "--recipe feature" in terminal
+        assert "Check local report" not in invoke("resume", "--pr", "107", "--json")
     host.prompt.assert_not_called()
     assert host.saved().id == saved.id
     monkeypatch.setattr("wade.ui.prompts.is_tty", lambda: True)
@@ -156,10 +161,14 @@ if {SUBMIT} --fixed '1=incomplete' > ../invalid 2>&1; then exit 11; fi
 {SUBMIT} > ../again
 """,
     )
-    output = invoke(*ARGS, "--edit")
+    output = invoke(*ARGS, "--edit", "--recipe", "feature")
     now = host.saved()
     assert now.id != saved.id and now.pr == saved.pr and now.phase == "published", output
     assert now.checkout == saved.checkout and now.branch == saved.branch
+    assert now.preview.recipe.name == "feature" and now.preview.recipe.implementation_review
+    assert now.preview.recipe.implementation_review.max_rounds == 2
+    assert now.preview.recipe.pr_review == saved.preview.recipe.pr_review
+    assert "Fresh PR review optional" in output
     assert reviews.writes == ["T1"] and reviews.calls == 2
     assert "disputed" in output and "guard already present" in output and "0 rounds left" in output
     assert now.feedback and now.feedback.outcomes == {
@@ -186,6 +195,14 @@ def test_park_correction_then_resume_by_pr(
     host: Host, reviews: Conversations, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first = host.saved()
+    plan = AcceptedPlan(
+        task=first.preview.key,
+        scope_digest=first.preview.scope_digest,
+        content="Limit retries by key",
+        base_branch=first.preview.target.base,
+    )
+    first.preview = first.preview.model_copy(update={"plan": plan})
+    records.save(first)
     fake_writer(
         host.root,
         monkeypatch,
@@ -207,6 +224,9 @@ def test_park_correction_then_resume_by_pr(
     assert "resolved" in output and reviews.writes == ["T1"]
     assert host.saved().id == saved.id and host.saved().phase == "published"
     assert "Full review" in host.review.call_args.args[0].prompt
+    assert (
+        plan.content in host.review.call_args.args[0].prompt and host.saved().preview.plan == plan
+    )
     assert [a.stage for a in host.saved().attempts] == ["writer", "writer", "implementation_review"]
     host.prompt.assert_called_once()
 
@@ -251,7 +271,7 @@ def test_dispute_only_does_not_change_pr(
     assert "disputed" in out and "case covered" in out
     current = host.saved()
     assert current.phase == "published" and current.publication.covers_task is not changed
-    assert current.feedback and bool(current.feedback.base_revision) is not changed
+    assert current.feedback and bool(current.publication.reviewed_base) is not changed
     assert current.head == prior.head and host.mutations == mutations
     assert not reviews.writes and not host.review.called
 
@@ -288,6 +308,10 @@ def test_review_requires_a_real_change_and_a_complete_conversation(
     reviews.items[0]["comments"]["pageInfo"]["hasNextPage"] = True
     assert "incomplete" in invoke(*ARGS, "--json", code=1)
     host.prompt.assert_not_called()
+    reviews.items[0]["comments"]["pageInfo"]["endCursor"] = "next"
+    item = json.loads(invoke(*ARGS, "--json"))["items"][0]
+    assert "Check case 51" in item["text"]
+    assert github.thread(github.read(PR), "T1").revision == item["revision"]
     reviews.items[0]["comments"]["pageInfo"]["hasNextPage"] = False
     fake_writer(
         host.root,
@@ -305,3 +329,124 @@ echo real-change > fix.py
     assert (parent / "missing").read_bytes() == (parent / "same").read_bytes()
     assert "resolved" in out and reviews.writes == ["T1"]
     assert host.review.call_count == 1 and host.saved().phase == "published"
+
+
+def test_internal_disagreement_preserves_the_ready_pr(
+    host: Host, reviews: Conversations, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.review.side_effect = [response(BLOCK), response(BLOCK)]
+    before = host.saved()
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"""
+echo revised > fix.py
+{SUBMIT} --fixed '1=case covered' > ../first-reply
+{SUBMIT} --explain 'Assertion on line 4' > ../second-reply
+""",
+    )
+    out = invoke(*ARGS)
+    run = host.saved()
+    assert "Disputed findings on a ready PR" in out and run.phase == "parked", out
+    assert run.submission and run.submission.responses[0].evidence == "case covered"
+    assert "Assertion on line 4" in host.review.call_args.args[0].prompt
+    assert host.review.call_count == 2 and run.attempts[-1].focused
+    assert candidate.branch_tip(host.root, run.branch) == before.head and run.head != before.head
+    assert not reviews.writes and host.pull["isDraft"] is False
+
+
+def test_unmanaged_inspection_and_choice_without_a_writer(
+    host: Host, reviews: Conversations, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = github.read(PR)
+    second = first.model_copy(
+        update={"key": PR.model_copy(update={"number": 108}), "url": first.url[:-1] + "8"}
+    )
+    monkeypatch.setattr(github, "open_for_branch", lambda *_: (first, second))
+    monkeypatch.setattr("wade.ui.prompts.is_tty", lambda: False)
+    assert json.loads(invoke("feedback", "--json"))["choices"] == [first.url, second.url]
+    assert "Several open PRs" in invoke("feedback", code=1)
+    monkeypatch.setattr(github, "read", lambda *_: second)
+    data = json.loads(invoke("feedback", "--pr", "108", "--json"))
+    assert data["items"][0]["id"] == "T1" and data["remaining"] == 0
+    assert "No managed checkout" in invoke("feedback", "--pr", "108")
+    host.prompt.assert_not_called()
+    assert not host.review.called and not reviews.writes
+
+
+@pytest.mark.parametrize("edit_body", [False, True])
+def test_disputes_cannot_move_the_reviewed_base(
+    host: Host, reviews: Conversations, monkeypatch: pytest.MonkeyPatch, edit_body: bool
+) -> None:
+    original = host.saved()
+    # Every path from the intervening merge is cited by a reviewer, so path
+    # checks alone would incorrectly authorize a narrow assessment.
+    reviews.items.append({**point(2), "path": "reviewed.py"})
+    test_delivery.change_base(host, "reviewed.py", "change from another PR\n")
+    fake_writer(host.root, monkeypatch, f"{SUBMIT} --dispute '1=covered' --dispute '2=elsewhere'\n")
+    original_verify = github.threads
+    calls = 0
+
+    def update_after_approval(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        rows = original_verify(*args, **kwargs)
+        calls += 1
+        if edit_body and calls == 2:
+            host.pull["body"] = "Human update"
+        return rows
+
+    monkeypatch.setattr(github, "threads", update_after_approval)
+    output = invoke(*ARGS)
+    previous = host.saved()
+    assert previous.phase == "published" and "disputed" in output
+    if edit_body:
+        assert host.pull["body"] == "Human update"
+    assert previous.trusted and previous.trusted.revision != original.preview.target.revision
+    assert not host.review.called
+    # The teammate's new description is the basis for the next publication.
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"echo corrected > fix.py\n{SUBMIT} --fixed '1=new case' --dispute '2=elsewhere'\n",
+    )
+    assert "Ready for review" in invoke(*ARGS)
+    assert "Full review" in host.review.call_args.args[0].prompt
+    if edit_body:
+        assert "Human update" in str(host.pull["body"])
+    assert previous.publication.reviewed_base == original.preview.target.revision
+    assert host.saved().publication.reviewed_base == previous.trusted.revision
+
+
+def test_changed_pr_readiness_needs_a_decision_only_once(
+    host: Host, reviews: Conversations, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = host.saved()
+
+    def change(req: api.AskRequest) -> api.AskResult:
+        host.pull["isDraft"] = True
+        return response(PASS)
+
+    host.review.side_effect = change
+    fake_writer(host.root, monkeypatch, f"echo update > fix.py\n{SUBMIT} --fixed '1=test added'\n")
+    assert "keep it draft" in invoke(*ARGS)
+    assert host.saved().phase == "decision" and not reviews.writes
+    assert candidate.branch_tip(host.root, original.branch) == original.head
+    assert "Updated draft" in invoke("resume", "--pr", "107")
+    assert host.prompt.call_count == 2 and host.review.call_count == 1
+    assert host.pull["isDraft"] and reviews.writes == ["T1"]
+
+
+def test_dispute_with_empty_local_commit_preserves_the_checkout(
+    host: Host, reviews: Conversations, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = host.saved()
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"git commit --allow-empty -m local\n{SUBMIT} --dispute '1=case covered' > ../empty\n",
+    )
+    assert "no net change" in invoke(*ARGS)
+    run = host.saved()
+    assert run.phase == "parked" and run.head != first.head
+    assert test_delivery.git(run.checkout, "log", "-1", "--format=%s") == "local"
+    assert candidate.branch_tip(host.root, run.branch) == first.head and not reviews.writes

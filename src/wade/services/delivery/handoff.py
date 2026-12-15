@@ -76,10 +76,14 @@ def submit(
                 and run.reply
                 and run.reply.kind == "repair"
                 and fingerprint == run.reply_fingerprint
-                and (not explanation or explanation == previous.explanation)
-                and (not responses or responses == previous.responses)
             ):
-                return run.reply
+                # Explaining an internal finding on unchanged files preserves
+                # the writer's responses to the PR comments.
+                responses = responses or previous.responses
+                if responses == previous.responses and (
+                    not explanation or explanation == previous.explanation
+                ):
+                    return run.reply
             if not park:
                 feedback.validate(run, responses)
             request = Submission(

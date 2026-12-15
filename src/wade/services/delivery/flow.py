@@ -56,6 +56,7 @@ def _scope(run: Run, target: DeliveryTarget) -> Reply | None:
     run.preview = run.preview.model_copy(update={"task": current, "scope_digest": digest})
     run.publication.covers_task = False
     run.publication.delivered = None
+    run.publication.reviewed_base = None
     records.save(run)
     return None
 
@@ -130,11 +131,20 @@ def close(run: Run) -> Reply:
                 return gates.repair(
                     run, ["A claimed fix needs a change relative to the reviewed PR."]
                 )
-            if github.read(run.pr) != run.publication.confirmed:
-                raise DeliveryError("The PR changed. Inspect the new work before continuing.")
+            if head != run.start:
+                return Reply(
+                    kind="parked",
+                    message=(
+                        "Local commits leave no net change. Inspect them before resuming. "
+                        "Keep the commits and add a fix, or restore the checkout to "
+                        f"{run.start} to submit disputes only."
+                    ),
+                )
+            # A dispute is local evidence against the original comments.
+            # It neither updates the PR nor certifies a newer head or base.
             return feedback.finish(
                 run,
-                Reply(kind="published", message="Disputes recorded locally. The PR is unchanged."),
+                Reply(kind="published", message="Disputes recorded locally. No PR changes sent."),
             )
         _accept_commit(run, delivery_work.sync(run, target.revision))
         if not run.head:
@@ -203,6 +213,7 @@ def continue_pr(
     show: Callable[[Preview], None],
     selection: Feedback | None = None,
     reviewed: str | None = None,
+    recipe: str | None = None,
 ) -> Reply:
     """Start a fresh run against the same verified PR without renewing its review allowance."""
     if saved.phase != "published" or not saved.pr or records.busy(saved):
@@ -223,12 +234,30 @@ def continue_pr(
         saved.root,
         saved.preview.key.task_id,
         base=pr.base,
-        recipe=saved.preview.recipe.name,
+        recipe=recipe or saved.preview.recipe.name,
         use_brief=saved.preview.plan is None,
         accepted=saved.preview.plan,
     )
     if request.key != saved.preview.key:
         raise DeliveryError("The PR's tracker changed. Review the task link.")
+    # Corrections and additional work may change the internal review depth.
+    # A different allowance or default offer cannot rewrite a published PR.
+    original, selected = saved.preview.recipe.pr_review, request.recipe.pr_review
+    if original != selected:
+        if (
+            not original
+            or not selected
+            or selected.model_copy(
+                update={"max_rounds": original.max_rounds, "optional": original.optional}
+            )
+            != original
+        ):
+            raise DeliveryError(
+                "The PR review requirements changed. Check the approved reviewers first."
+            )
+        request = request.model_copy(
+            update={"recipe": request.recipe.model_copy(update={"pr_review": original})}
+        )
     run = preparation.propose(saved.root, request)
     run.checkout, run.branch, run.start = saved.checkout, pr.branch, pr.head
     run.prepared = True
@@ -238,16 +267,10 @@ def continue_pr(
     run.publication.confirmed = pr
     run.instructions = instructions
     if selection:
-        if request.recipe.pr_review != saved.preview.recipe.pr_review:
-            raise DeliveryError(
-                "The PR review requirements changed. Check the approved reviewers first."
-            )
         if saved.head == pr.head and saved.preview.scope_digest == request.scope_digest:
             run.publication.delivered = saved.publication.delivered
             run.publication.covers_task = saved.publication.covers_task
-        else:
-            # A correction review needs a known baseline for the whole task.
-            selection.base_revision = None
+            run.publication.reviewed_base = saved.publication.reviewed_base
         run.feedback = selection
     show(request)
     _preflight(run)

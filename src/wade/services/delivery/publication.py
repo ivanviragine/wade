@@ -181,6 +181,17 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
         expected = candidate.branch_tip(run.root, run.branch)
         if not expected:
             raise DeliveryError("The PR branch disappeared. Check its owner.")
+        if run.feedback and existing.draft != run.feedback.draft:
+            state = "draft" if existing.draft else "ready"
+            if decision := gates.decide(
+                run,
+                "readiness",
+                gates.digest(existing.node_id, existing.head, head, state),
+                f"PR #{existing.key.number} is now {state}. "
+                f"Continue corrections and keep it {state}?",
+            ):
+                return decision
+            run.feedback.draft = existing.draft
         _match(run, existing, expected, result)
         if operation.creating:
             if operation.creating != _creation(existing.head, existing.body, existing.draft):
@@ -272,6 +283,9 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
     records.save(run)
     _target(run)
     operation.covers_task = not result.partial and not current.draft
+    operation.reviewed_base = (
+        target.revision if run.preview.recipe.implementation_review and not result.draft else None
+    )
     operation.delivered = datetime.now(UTC)
     records.save(run)
     if current.draft and run.feedback and not result.draft:

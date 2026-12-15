@@ -113,7 +113,7 @@ def authorize(run: Run, continuation: str) -> bool:
     destination = f"update PR #{run.pr.number}" if run.pr else "open a ready PR"
     extra = " ".join(task_status.describe(request, action) + "." for action in run.status_actions)
     if run.feedback:
-        extra = feedback.authorization(run.feedback)
+        extra = (extra + " " + feedback.authorization(run.feedback)).strip()
     question = Authorization(
         action="launch",
         status_actions=run.status_actions,

@@ -131,7 +131,6 @@ class Feedback(BaseModel):
     items: tuple[FeedbackItem, ...]
     resolve: tuple[str, ...]
     draft: bool
-    base_revision: str | None
     outcomes: dict[
         str,
         Literal["pending", "resolved", "changed", "unconfirmed", "open", "disputed", "addressed"],
@@ -189,6 +188,7 @@ class Publication(BaseModel):
     editing: str | None = None
     promoting: bool = False
     confirmed: Pull | None = None
+    reviewed_base: str | None = None
     covers_task: bool = False
     delivered: AwareDatetime | None = None
 

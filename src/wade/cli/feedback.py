@@ -19,7 +19,7 @@ from wade.ui.console import literal
 def _label(n: int, item: FeedbackItem) -> str:
     where = ", ".join(item.paths) or "PR"
     flag = (
-        " · new reply on resolved thread"
+        " · resolved, check conversation"
         if item.resolved
         else " · outdated"
         if item.outdated
@@ -31,6 +31,7 @@ def _label(n: int, item: FeedbackItem) -> str:
 def feedback_cmd(
     pr: int | None = typer.Option(None, "--pr", min=1, help="PR number. Defaults to this branch."),
     repo: str | None = typer.Option(None, "--repo", help="Registered alias or checkout path."),
+    recipe: str | None = typer.Option(None, "--recipe", help="Override the correction recipe."),
     edit: bool = typer.Option(
         False, "--edit", help="Choose findings and which threads may be resolved."
     ),
@@ -82,13 +83,16 @@ def feedback_cmd(
         if not items:
             typer.echo("No outstanding feedback on this PR.")
             return
-        if preview:
-            return
         if not inbox.saved:
             typer.echo(
                 "No managed checkout for this PR. Adopt the work before starting corrections."
             )
             return
+        typer.echo("Correction recipe    " + literal(recipe or inbox.saved.preview.recipe.name))
+        if preview:
+            return
+        if recipe:
+            target.extend(["--recipe", recipe])
         command = shlex.join(["wade", "feedback", *target, *(["--edit"] if edit else [])])
         if not approval.can_confirm() or (edit and not prompts.is_tty()):
             typer.echo("Continue in a separate terminal with " + literal(command))
@@ -120,6 +124,7 @@ def feedback_cmd(
                 show=lambda request: display_preview(request, reuse=True, draft=inbox.draft),
                 selection=selected,
                 reviewed=inbox.head,
+                recipe=recipe,
             )
         )
     except SETUP_ERRORS as exc:

@@ -411,6 +411,7 @@ For review comments, use the PR's existing checkout.
 wade feedback --preview                     # open PR on this branch
 wade feedback --repo payments --pr 107 --json
 wade feedback --pr 107 --edit               # pick findings and allowed resolutions
+wade feedback --pr 107 --recipe feature     # change the correction recipe
 wade resume --pr 107                        # return to a parked correction
 ```
 

@@ -114,7 +114,9 @@ def resume_cmd(
                         "preview": {"key": True, "recipe": True, "target": {"base"}},
                     },
                 )
-                snapshot["pr_review"] = budget.model_dump(mode="json") if budget else None
+                snapshot["pr_review"] = (
+                    budget.model_dump(mode="json", exclude={"reports"}) if budget else None
+                )
                 typer.echo(json.dumps(snapshot))
                 return
             typer.echo(f"{_literal(run.branch)} · {_literal(str(run.checkout))} · {run.phase}")

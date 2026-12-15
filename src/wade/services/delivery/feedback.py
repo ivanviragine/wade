@@ -122,7 +122,6 @@ def choose(inbox: Inbox, items: tuple[FeedbackItem, ...], resolve: tuple[str, ..
         items=items,
         resolve=resolve,
         draft=inbox.draft,
-        base_revision=(saved.trusted or saved.preview.target).revision,
     )
 
 
@@ -156,8 +155,10 @@ def parse(fixed: list[str], disputed: list[str]) -> tuple[FeedbackResponse, ...]
     for group, outcome in ((fixed, "fixed"), (disputed, "disputed")):
         for value in group:
             number, _, evidence = value.partition("=")
-            if not number.isdecimal() or not evidence.strip():
-                raise DeliveryError("Use --fixed '1=evidence' or --dispute '2=evidence'.")
+            if not number.isdecimal() or not 0 < len(evidence.strip()) <= 4000 or not int(number):
+                raise DeliveryError(
+                    "Use --fixed '1=evidence' or --dispute '2=evidence' (up to 4000 characters)."
+                )
             result.append(
                 FeedbackResponse(
                     item=int(number),
@@ -235,5 +236,10 @@ def finish(run: Run, reply: Reply) -> Reply:
     if run.publication.pushed == pr.head and not pr.draft:
         budget = records.pr_budget(pr.key, None)
         remaining = budget.limit - len(budget.heads)
-        notes.append(f"New head {pr.head[:10]} needs fresh PR review. {remaining} rounds left.")
+        choice = run.preview.recipe.pr_review
+        if choice:
+            status = "required" if choice.required else "optional" if choice.optional else "pending"
+            notes.append(f"Fresh PR review {status} for {pr.head[:10]}. {remaining} rounds left.")
+        else:
+            notes.append(f"PR review disabled for {pr.head[:10]}.")
     return reply.model_copy(update={"message": "\n".join(notes)})

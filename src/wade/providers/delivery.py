@@ -203,8 +203,8 @@ def ready(pr: Pull) -> None:
 
 _THREAD = """
 id path isResolved isOutdated viewerCanResolve
-comments(first:50) {
-  pageInfo { hasNextPage }
+comments(first:50, after:$commentsAfter) {
+  pageInfo { hasNextPage endCursor }
   nodes { id url body author { login } }
 }
 """
@@ -223,10 +223,18 @@ def _check_owner(pr: Pull, raw: dict[str, Any]) -> None:
         raise ValueError("The PR changed. Refresh its feedback before acting.")
 
 
-def _thread(raw: dict[str, Any]) -> FeedbackItem:
+def _thread(pr: Pull, raw: dict[str, Any]) -> FeedbackItem:
     comments = raw["comments"]
-    rows = comments["nodes"]
-    if not rows or comments["pageInfo"]["hasNextPage"] is not False:
+    rows = list(comments["nodes"])
+    after = None
+    while comments["pageInfo"]["hasNextPage"] is not False:
+        cursor = comments["pageInfo"].get("endCursor")
+        if not cursor or cursor == after:
+            raise ValueError("A thread is incomplete. Inspect the full discussion on GitHub.")
+        after = cursor
+        comments = _thread_page(pr, raw["id"], after)["comments"]
+        rows.extend(comments["nodes"])
+    if not rows:
         raise ValueError("A thread is incomplete. Inspect the full discussion on GitHub.")
     # Pushing a correction may mark the original line outdated. Compare the
     # conversation itself, independently of its placement and resolution.
@@ -249,7 +257,8 @@ def _thread(raw: dict[str, Any]) -> FeedbackItem:
 def threads(pr: Pull) -> tuple[FeedbackItem, ...]:
     """Read a complete, PR-bound snapshot including resolved conversations."""
     query = (
-        "query($id:ID!, $after:String) { node(id:$id) { ... on PullRequest { "
+        "query($id:ID!, $after:String, $commentsAfter:String) {"
+        " node(id:$id) { ... on PullRequest { "
         + _OWNER
         + " reviewThreads(first:25,after:$after) { pageInfo { hasNextPage endCursor } "
         "nodes { " + _THREAD + " } } } } }"
@@ -261,7 +270,7 @@ def threads(pr: Pull) -> tuple[FeedbackItem, ...]:
             owner = _request(pr.key.repository, query, id=pr.node_id, after=cursor)["node"]
             _check_owner(pr, owner)
             page = owner["reviewThreads"]
-            items.extend(_thread(n) for n in page["nodes"])
+            items.extend(_thread(pr, n) for n in page["nodes"])
             info = page["pageInfo"]
             if info["hasNextPage"] is False:
                 return tuple(items)
@@ -272,21 +281,26 @@ def threads(pr: Pull) -> tuple[FeedbackItem, ...]:
         raise ValueError("Could not verify the complete feedback on this PR.") from exc
 
 
-def thread(pr: Pull, thread_id: str) -> FeedbackItem:
+def _thread_page(pr: Pull, thread_id: str, after: str | None) -> dict[str, Any]:
     query = (
-        "query($id:ID!) { node(id:$id) { ... on PullRequestReviewThread { "
+        "query($id:ID!, $commentsAfter:String) { node(id:$id) { ... on PullRequestReviewThread { "
         + _THREAD
         + " pullRequest { "
         + _OWNER
         + " } } } }"
     )
+    raw: dict[str, Any] = _request(pr.key.repository, query, id=thread_id, commentsAfter=after)[
+        "node"
+    ]
+    _check_owner(pr, raw["pullRequest"])
+    if raw["id"] != thread_id:
+        raise ValueError("GitHub returned a different thread.")
+    return raw
+
+
+def thread(pr: Pull, thread_id: str) -> FeedbackItem:
     try:
-        raw = _request(pr.key.repository, query, id=thread_id)["node"]
-        _check_owner(pr, raw["pullRequest"])
-        value = _thread(raw)
-        if value.id != thread_id:
-            raise ValueError("GitHub returned a different thread.")
-        return value
+        return _thread(pr, _thread_page(pr, thread_id, None))
     except (KeyError, AttributeError, TypeError, ValidationError) as exc:
         raise ValueError("Cannot verify the selected review thread.") from exc
 

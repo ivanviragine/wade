@@ -76,7 +76,7 @@ def _prompt(
         changed = set(delivery_work.paths(run.checkout, run.start, run.head))
         cited = {p for item in run.feedback.items for p in item.paths}
         focused = (
-            target.revision == run.feedback.base_revision
+            target.revision == run.publication.reviewed_base
             and changed <= cited
             and not any(a.action in ("scope", "include") for a in run.approvals)
         )
