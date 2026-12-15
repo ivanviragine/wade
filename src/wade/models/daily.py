@@ -91,6 +91,7 @@ class LocalWork(_Fact):
     project: str
     location: Location
     linked_at: AwareDatetime | None = None
+    linked_head: str | None = None
     snapshot: Snapshot | None = None
     checkpoint: Checkpoint | None = None
     events: tuple[Evidence, ...] = ()

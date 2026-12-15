@@ -545,7 +545,16 @@ def test_hidden_links_cover_inactive_branches_and_can_be_cleared_after_a_move(
         assert "/pull/107" not in output and "/pull/108" in output
     git("switch", "-q", "topic")
     assert "/pull/108" in cli("status", "--offline")
+    git("switch", "-q", "new-work")
     git("remote", "set-url", "origin", "https://github.com/acme/other")
+    query = github(monkeypatch, [hidden, other])
+    page = query.return_value.stdout.replace("acme/client", "acme/other").replace(
+        "Acme/Client", "Acme/Other"
+    )
+    query.return_value = subprocess.CompletedProcess([], 0, page)
+    moved = cli("status", "--json")
+    assert "/pull/107" not in moved and "/pull/108" in moved
+    git("switch", "-q", "topic")
     cli("unlink")
     cli("park")
     assert result("resume")["checkpoint"]["links"] == {"task": None, "pr": None}
@@ -571,7 +580,7 @@ def test_pinned_pr_survives_a_local_commit_without_claiming_matching_heads(
     clickup(monkeypatch)
     connect()
     cli("link", "PAY-142")
-    github(monkeypatch, [pull()])
+    github(monkeypatch, [pull(reviewDecision="CHANGES_REQUESTED")])
     assert "/pull/107" in cli("status")
     assert result("park")["links"]["pr"]["number"] == 107
     (project / "new.py").touch()
@@ -583,9 +592,50 @@ def test_pinned_pr_survives_a_local_commit_without_claiming_matching_heads(
     assert group["pulls"][0]["key"]["number"] == 107
     assert group["suggestion"] is None
     assert "differs from" in json.dumps(view)
+    assert "Review feedback on PR #107" in view["attention"][0]["reason"]
     assert result("resume", "--pr", "107")["current"]["checkout"]["head"] == git(
         "rev-parse", "HEAD"
     )
+    git("switch", "-qc", "different")
+    parked = result("status")
+    [inactive] = [w for w in parked["work"] if w["task"]]
+    assert inactive["uncertain"] and not inactive["suggestion"]
+
+
+def test_new_pr_after_close_replaces_personal_link_only_on_exact_evidence(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add")
+    cli("park")
+    github(monkeypatch, [pull()])
+    cli("status")
+    github(monkeypatch, [pull(state="CLOSED"), pull(108, headRefOid="a" * 40)])
+    cli("status")
+    assert result("resume")["checkpoint"]["links"]["pr"]["number"] == 107
+    github(monkeypatch, [pull(state="CLOSED"), pull(108)])
+    cli("status")
+    assert result("resume", "--pr", "108")["checkpoint"]["links"]["pr"]["number"] == 108
+    cli("resume", "--pr", "107", ok=False)
+
+
+def test_freshly_branched_commit_does_not_count_for_a_new_task(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clickup(monkeypatch)
+    connect()
+    git("switch", "-qc", "next-task")
+    cli("link", "PAY-142")
+    before = result("standup")
+    assert all("PAY-142" not in row["text"] for row in before["observed"])
+    (project / "change").touch()
+    git("add", "change")
+    git("commit", "-qm", "fix: new work")
+    [linked] = [w for w in result("status")["work"] if w["task"]]
+    assert len(linked["commits"]) == 1 and linked["suggestion"] == "In Progress"
+    cli("link", "PAY-142")
+    [same] = [w for w in result("status")["work"] if w["task"]]
+    assert len(same["commits"]) == 1
 
 
 def test_missing_clickup_credential_keeps_local_work_and_explains_recovery(
@@ -700,7 +750,7 @@ def test_two_registered_clones_credit_one_pr_even_when_only_one_links_its_task(
     clickup(monkeypatch)
     connect()
     cli("link", "86Ab")
-    github(monkeypatch, [pull()])
+    request = github(monkeypatch, [pull()])
     second = project.parent / "other clone"
     git("clone", "-q", "--local", str(project), str(second))
     monkeypatch.chdir(second)
@@ -708,6 +758,7 @@ def test_two_registered_clones_credit_one_pr_even_when_only_one_links_its_task(
     cli("repo", "add", "--as", "other")
     (second / "different.py").touch()
     checked = result("status")
+    request.assert_called_once()
     [linked] = [w for w in checked["work"] if w["pulls"]]
     assert linked["task"]["custom_id"] == "PAY-142"
     assert len(linked["commits"]) == 1 and len(linked["local"]) == 1
@@ -787,6 +838,9 @@ def test_matching_github_issue_and_browser_pr_are_one_choice_ahead_of_blocked_wo
     assert not waiting["actionable"] and result("next")["action"] == failed
     assert "unknown open threads" in cli("status")
     assert result("resume", "--pr", "107")["checkpoint"]["links"]["task"]["task_id"] == "42"
+    issue["blockedBy"] = {"nodes": [], "pageInfo": {"hasNextPage": True}}
+    github(monkeypatch, [pr], [issue])
+    assert "prerequisites unknown" in cli("status")
 
 
 def test_conflicting_github_links_cannot_attach_a_browser_pr(

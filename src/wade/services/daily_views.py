@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from datetime import date
 
+from wade.models.activity import Evidence
 from wade.models.config import ProviderID, Tracker
-from wade.models.daily import Action, Daily, ReportLine, Standup, TaskFact, Work
+from wade.models.daily import Action, Daily, LocalWork, ReportLine, Standup, TaskFact, Work
 
 
 def task_name(task: TaskFact) -> str:
@@ -27,6 +28,18 @@ def subject(work: Work) -> str:
 
 def _changed(work: Work) -> bool:
     return any(bool(row.snapshot and row.snapshot.changes) for row in work.local)
+
+
+def after_link(row: LocalWork, commit: Evidence) -> bool:
+    """Git commit times have second precision. Never count the starting commit."""
+    if not row.linked_at or commit.location.head == row.linked_head:
+        return False
+    if row.location.path != commit.location.path or row.location.branch != commit.location.branch:
+        return False
+    return commit.at >= row.linked_at or (
+        commit.at == row.linked_at.replace(microsecond=0)
+        and commit.location.head == row.location.head
+    )
 
 
 def suggestion(work: Work, tracker: Tracker, fresh_pr: bool) -> str | None:
@@ -61,13 +74,7 @@ def suggestion(work: Work, tracker: Tracker, fresh_pr: bool) -> str | None:
         and states[0] == "todo"
         and (
             _changed(work)
-            or any(
-                row.linked_at and event.at >= row.linked_at
-                for row in work.local
-                for event in work.commits
-                if row.location.path == event.location.path
-                and row.location.branch == event.location.branch
-            )
+            or any(after_link(row, event) for row in work.local for event in work.commits)
             or any(e.kind == "edit" for row in work.local for e in row.events)
         )
     ):
@@ -92,8 +99,6 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
         task = work.task
         blocked = bool(task and task.blocked and not task.closed)
         reasons: list[tuple[int, str]] = []
-        if work.uncertain:
-            reasons.append((1, "Check the task or PR link before continuing"))
         for p in work.pulls:
             if p.state not in ("draft", "ready"):
                 continue
@@ -103,6 +108,8 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
                 reasons.append((0, f"Checks failed on PR #{p.key.number}"))
             if p.author and (p.open_threads or p.decision == "CHANGES_REQUESTED"):
                 reasons.append((1, f"Review feedback on PR #{p.key.number}"))
+        if work.uncertain and not reasons:
+            reasons.append((1, "Check the task or PR link before continuing"))
         if blocked:
             reasons.append((0, "Blocked by task status or prerequisites"))
         elif task and not task.closed and task.blocked is None:

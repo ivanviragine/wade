@@ -12,9 +12,18 @@ from wade.git.repo import GitError
 from wade.models.activity import Evidence, Location, Registration
 from wade.models.config import ProviderID
 from wade.models.continuity import Checkout, PullRequestKey, TaskKey
-from wade.models.daily import Association, Coverage, Daily, LocalWork, ProjectFacts, PullFact, Work
+from wade.models.daily import (
+    Association,
+    Coverage,
+    Daily,
+    Feed,
+    LocalWork,
+    ProjectFacts,
+    PullFact,
+    Work,
+)
 from wade.services import activity, associations, continuity, daily_sources, personal
-from wade.services.daily_views import actions, suggestion
+from wade.services.daily_views import actions, after_link, suggestion
 
 _LOCAL_ERRORS = (ValueError, OSError, GitError)
 
@@ -82,15 +91,20 @@ def _local(project: Registration, day: date) -> ProjectFacts:
         if binding and binding.checkout.repository == primary.checkout.repository:
             facts.links[name] = binding
             if binding.task:
-                facts.local[name] = row.model_copy(update={"linked_at": binding.task.observed_at})
+                facts.local[name] = row.model_copy(
+                    update={
+                        "linked_at": binding.task.observed_at,
+                        "linked_head": binding.checkout.head,
+                    }
+                )
     if rules.lists or rules.tasks:
         for saved_link in associations.saved_links(project.common_dir):
             branch = saved_link.checkout.branch
-            if not branch or saved_link.checkout.repository != primary.checkout.repository:
+            if not branch:
                 continue
             if not personal.observes(saved_link.checkout, rules):
                 facts.hidden.add(branch)
-            elif saved_link.task:
+            elif saved_link.task and saved_link.checkout.repository == primary.checkout.repository:
                 facts.links.setdefault(associations.filename(saved_link.checkout), saved_link)
     return facts
 
@@ -114,7 +128,9 @@ def _share(deadline: float, remaining: int) -> float:
     return min(deadline, now + (deadline - now) / remaining)
 
 
-def _providers(facts: ProjectFacts, *, offline: bool, deadline: float) -> None:
+def _providers(
+    facts: ProjectFacts, pages: dict[str, Feed], *, offline: bool, deadline: float
+) -> None:
     tracker = facts.tracker
     sources = [tracker.name] if tracker else []
     if (facts.primary.repository or "").startswith(
@@ -125,7 +141,7 @@ def _providers(facts: ProjectFacts, *, offline: bool, deadline: float) -> None:
         _check_links(facts)
     for index, source in enumerate(sources):
         feed, coverage = daily_sources.refresh(
-            facts, source, offline=offline, deadline=_share(deadline, len(sources) - index)
+            facts, source, pages, offline=offline, deadline=_share(deadline, len(sources) - index)
         )
         facts.sources.append(coverage)
         if feed is not None:
@@ -136,20 +152,19 @@ def _providers(facts: ProjectFacts, *, offline: bool, deadline: float) -> None:
 
 
 def _match(facts: ProjectFacts, local: LocalWork, pinned: PullRequestKey | None) -> list[PullFact]:
-    if pinned:
-        # A verified PR can move ahead or behind the current local commit.
-        pull = facts.pulls.get(pinned)
-        if (
-            pull
-            and pull.branch == local.location.branch
-            and pull.head_repository == pinned.repository
-        ):
-            return [pull]
+    previous = facts.pulls.get(pinned) if pinned else None
+    if previous and (
+        previous.branch != local.location.branch
+        or previous.head_repository != previous.key.repository
+    ):
         return []
+    if previous and previous.state in ("draft", "ready"):
+        # A verified PR can move ahead or behind the current local commit.
+        return [previous]
     # Neither a branch token nor a hook hint is sufficient to claim a PR.
     saved = local.checkpoint
     snapshots = [s for s in (local.snapshot, saved.snapshot if saved else None) if s]
-    return [
+    matches = [
         p
         for p in facts.pulls.values()
         if any(
@@ -159,6 +174,14 @@ def _match(facts: ProjectFacts, local: LocalWork, pinned: PullRequestKey | None)
             for s in snapshots
         )
     ]
+    active = [p for p in matches if p.state in ("draft", "ready")]
+    if pinned:
+        # A missing page does not prove closure. Only an observed terminal PR
+        # and a fresh, exact active match can replace a personal association.
+        if previous and active and _fresh(facts, ProviderID.GITHUB):
+            return active
+        return [previous] if previous else []
+    return active or matches
 
 
 def _fresh(facts: ProjectFacts, source: ProviderID) -> bool:
@@ -170,7 +193,9 @@ def _remember(
 ) -> LocalWork:
     """Remember a verified PR for an explicit branch link or a parked checkout."""
     saved = local.checkpoint
-    if not _fresh(facts, ProviderID.GITHUB) or (link and link.pr) or (saved and saved.links.pr):
+    if not _fresh(facts, ProviderID.GITHUB) or (link and link.pr == pull.key):
+        return local
+    if saved and saved.links.pr and (not link or link.pr != saved.links.pr):
         return local
     if link and link.task:
         value = link
@@ -262,7 +287,8 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
             group.uncertain = True
             facts.gaps.append("ambiguous task or PR relationship")
         if pull and not ambiguous:
-            if local.snapshot and local.snapshot.checkout.head != pull.head:
+            point = local.snapshot or (local.checkpoint.snapshot if local.checkpoint else None)
+            if point and point.checkout.head != pull.head:
                 group.uncertain = True
                 facts.gaps.append("local checkout differs from the PR head")
             used.add(pull.key)
@@ -342,7 +368,7 @@ def _assign_commits(
                 matches = owners.get(key, [])
                 if len(matches) == 1:
                     destination = matches[0]
-                elif not matches and not work.pulls and (not work.task or sha == row.location.head):
+                elif not matches and not work.pulls and (not work.task or after_link(row, event)):
                     destination = work
                 else:
                     destination = groups.setdefault(
@@ -378,8 +404,9 @@ def collect(
                 )
             )
     groups: dict[TaskKey | PullRequestKey | str, Work] = {}
+    pages: dict[str, Feed] = {}
     for index, facts in enumerate(valid):
-        _providers(facts, offline=offline, deadline=_share(deadline, len(valid) - index))
+        _providers(facts, pages, offline=offline, deadline=_share(deadline, len(valid) - index))
         _combine(facts, groups)
         if not state.enabled or not facts.project.hooks or not state.installed:
             facts.gaps.append("no hook coverage")

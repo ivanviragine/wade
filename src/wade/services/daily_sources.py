@@ -130,6 +130,11 @@ def link(path: Path, task_id: str | None) -> Association:
         ):
             raise personal.PersonalError("Kept the existing link.")
         after = Association(checkout=place, task=task, pr=before.pr if same and before else None)
+        if same and before and before.task and before.task.key == task.key:
+            # Repeating a link must not reset the start of the task's work.
+            after = before.model_copy(
+                update={"task": task.model_copy(update={"observed_at": before.task.observed_at})}
+            )
         if (
             personal.registration(place.common_dir) != project
             or personal.exclusions(project) != rules
@@ -205,6 +210,7 @@ def _filter(
 def refresh(
     facts: ProjectFacts,
     source: ProviderID,
+    github_pages: dict[str, Feed],
     *,
     offline: bool,
     deadline: float,
@@ -241,9 +247,17 @@ def refresh(
         )
     if not skip:
         try:
-            if not local:
-                sources.remaining(deadline)
-            feed = _fetch(source, project, tracker, place, deadline)
+            # Clones can reuse this invocation's public GitHub observation.
+            # Additional linked tasks and exclusions remain per registration.
+            repo = place.repository if source == ProviderID.GITHUB else None
+            if repo and repo in github_pages:
+                feed = github_pages[repo]
+            else:
+                if not local:
+                    sources.remaining(deadline)
+                feed = _fetch(source, project, tracker, place, deadline)
+                if repo:
+                    github_pages[repo] = feed
             # A linked issue can be closed or outside the first provider page.
             known = {t.key for t in feed.tasks}
             gaps = list(feed.gaps)

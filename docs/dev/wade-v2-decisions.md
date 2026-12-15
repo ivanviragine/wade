@@ -78,8 +78,12 @@ Treat [authorization errors](https://developer.clickup.com/docs/common_errors) a
 
 After discovery, a verified PR stays attached to its branch when the developer adds a local commit. Report the difference and withhold a status suggestion until the heads agree. Check saved associations on inactive branches before showing provider results under task or list exclusions. Otherwise switching away from a private branch could reveal its PR.
 
+Replace a personal PR link only after observing the previous PR closed or merged and finding a unique active replacement at the checkout's branch and commit. Absence from a limited page cannot establish closure. A fresh link records the branch's starting commit so earlier unpushed work does not get credit under the new task.
+
 Keep personal links separate from the handoff's own task and PR. A personal link can supply a missing value. Repeated parking must neither copy a temporary association into the permanent checkpoint nor erase an explicit task. Retain one replaceable cache per provider and checkout group. Discard that cache on a scope change without removing the developer's activity history.
 
 When two registrations refer to the same verified task, show it once and identify each checkout's project. Require fresh, compatible tracker observations across that work before suggesting a move. A missing prerequisite is a reason to check the dependency. Only an observed open prerequisite or explicit block holds the work back.
+
+Divide the time remaining after local reads among the remaining projects and sources. Share a successful GitHub page across clones of the same repository for that invocation. Apply each registration's additional lookups and privacy rules independently before saving or displaying anything.
 
 **Count what happened once.** A checkout can contain a day's worth of already merged changes. Attribute local commits using membership in the observed PRs and leave ambiguous history separate. A review needs a submission, the correct viewer and the local reporting date. Group the commit and PR evidence on one line, keep all the links in JSON and use the PR link in the copyable report. A parked note records context. Only an explicit plan belongs in the standup's plans.
