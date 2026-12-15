@@ -620,6 +620,41 @@ def test_shared_task_keeps_project_scope_and_requires_fresh_status_per_checkout(
     assert "SECOND TOKEN" not in files()
 
 
+def test_two_registered_clones_credit_one_pr_even_when_only_one_links_its_task(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    clickup(monkeypatch)
+    connect()
+    cli("link", "86Ab")
+    github(monkeypatch, [pull()])
+    second = project.parent / "other clone"
+    git("clone", "-q", "--local", str(project), str(second))
+    monkeypatch.chdir(second)
+    git("remote", "set-url", "origin", ORIGIN)
+    cli("repo", "add", "--as", "other")
+    (second / "different.py").touch()
+    checked = result("status")
+    [linked] = [w for w in checked["work"] if w["pulls"]]
+    assert linked["task"]["custom_id"] == "PAY-142"
+    assert len(linked["commits"]) == 1 and len(linked["local"]) == 1
+    assert linked["local"][0]["project"] == "client"
+    report = result("standup")
+    assert sum("PR #107" in row["text"] for row in report["observed"]) == 1
+    assert any(
+        "other" in row["text"] and "working diff" in row["text"] for row in report["observed"]
+    )
+    assert "/pull/107" in cli("status", "--repo", "other")
+    # A different explicit link in the second clone makes the PR ambiguous.
+    (second / "team.md").write_text("## #42 Different job\n")
+    cli("repo", "add", "--provider", "markdown", "--tasks-file", "team.md")
+    cli("link", "42")
+    conflicts = result("status")["work"]
+    [unassigned] = [w for w in conflicts if w["pulls"]]
+    assert unassigned["task"] is None and unassigned["uncertain"]
+    assert all(w["uncertain"] and w["suggestion"] is None for w in conflicts if w["task"])
+
+
 def test_project_status_names_blocks_and_suggestions_require_actual_work(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

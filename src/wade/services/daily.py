@@ -275,6 +275,36 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
             groups.setdefault(task.key, Work(project=alias, task=task))
 
 
+def _distinct_pulls(groups: dict[TaskKey | PullRequestKey | str, Work]) -> None:
+    """A second clone can see a PR without sharing another clone's local links."""
+    linked: dict[PullRequestKey, list[Work]] = defaultdict(list)
+    for item in groups.values():
+        pulls = {p.key: p for p in item.pulls}
+        if len(pulls) != len(item.pulls):
+            item.uncertain = True
+            item.pulls = list(pulls.values())
+        if item.task:
+            for key in pulls:
+                linked[key].append(item)
+    for key, matches in linked.items():
+        if len(matches) == 1:
+            if separate := groups.get(key):
+                if separate.local:
+                    separate.pulls.clear()
+                else:
+                    del groups[key]
+        else:
+            # Two conflicting task bindings cannot claim one accomplishment.
+            separate = groups.setdefault(key, Work(project=matches[0].project))
+            separate.uncertain = True
+            for item in matches:
+                item.uncertain = True
+                for p in item.pulls:
+                    if p.key == key and not separate.pulls:
+                        separate.pulls.append(p)
+                item.pulls = [p for p in item.pulls if p.key != key]
+
+
 def _assign_commits(
     groups: dict[TaskKey | PullRequestKey | str, Work], projects: list[ProjectFacts]
 ) -> None:
@@ -355,6 +385,7 @@ def collect(
             )
         )
         coverage.extend(facts.sources)
+    _distinct_pulls(groups)
     _assign_commits(groups, valid)
     by_alias = {f.project.alias: f for f in valid}
     for item in groups.values():
