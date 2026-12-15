@@ -72,7 +72,7 @@ def _refresh(run: Run) -> Reply | None:
     new = target.config
     for stage in new.project.required_reviews:
         choice = getattr(run.preview.recipe, stage)
-        if stage == "plan_review" and run.preview.plan:
+        if stage == "plan_review" and run.preview.plan and run.preview.plan.reviewed:
             continue
         if not choice or not choice.required:
             raise DeliveryError(
@@ -182,10 +182,10 @@ def close(run: Run) -> Reply:
 
 def _preflight(run: Run) -> None:
     recipe = run.preview.recipe
-    if recipe.planning == "new":
-        raise DeliveryError(
-            "This task needs a plan. Use --use-brief only if the requirements are complete."
-        )
+    if recipe.planning == "new" and not run.preview.plan:
+        from wade.services.delivery import plan_runtime
+
+        plan_runtime.preflight(recipe, run.root, generate=True)
     if recipe.implementation_review and recipe.implementation_review.runner != "wade":
         raise DeliveryError("This installation needs a WADE implementation reviewer.")
     if recipe.pr_review and recipe.pr_review.runner == "magoo":

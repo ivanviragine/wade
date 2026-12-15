@@ -369,6 +369,49 @@ The preview reads the task and verifies the remote branch. It shows which
 recipe WADE selected, what will run and when it will ask for another decision.
 It starts no writer and runs no checks or reviews.
 
+### Plan a change with v2
+
+For a well-defined fix start with `wade implement 42`. The `feature` and
+`rigorous` recipes open a planner first if the issue needs a plan. WADE
+reviews the proposal before launching the writer on that same task. A
+blocked review leaves the work in place. Use `wade resume 42` to continue
+with the findings. Plan corrections spend only plan review rounds.
+
+For a design session without implementation, start with a brief, a task
+or your own files.
+
+```bash
+wade plan "Retry failed payments only once"
+wade plan --issue 42 --base feature/checkout --preview
+wade plan --issue 42 --from PLAN.md
+wade plan "Split the rollout" --from PLAN-copy.md --from PLAN-migrate.md
+wade plan --resume PLAN_ID --json
+wade plan --resume PLAN_ID --from PLAN.md
+```
+
+A standalone session uses its own checkout and keeps the proposal local.
+Save the plan ID to inspect or revise it. An accepted single plan for an
+existing issue is available to `implement` in any checkout of this clone.
+A change in requirements calls for revisiting the plan. A relabel can
+change the next recipe without invalidating the plan. If a revised plan
+still needs review, the preview shows how to finish it.
+
+Replanning or choosing `--use-brief` keeps the accepted destination.
+To change branches, use `--base` explicitly. The preview identifies
+which rule selected the branch.
+
+Use one Markdown file per task. Give it a single `# Title`, steps,
+acceptance criteria and a `## Complexity` section containing `easy`,
+`medium`, `complex` or `very_complex`. The optional `## Depends On`
+section lists prerequisite filenames, one per line. Use `## Base Branch`
+to specify another existing remote branch for a member of a split plan.
+
+In an interactive planning checkout, submit the answer with
+`wade submit --plan /path/to/PLAN.md` or pipe one Markdown document to
+`wade submit --plan -`. Use `--explain` to include evidence for a dispute.
+Close the planner to start the review. Closing without a handoff leaves
+the plan open. WADE never searches your tool history for an answer.
+
 ### Deliver a change with v2
 
 ```bash
@@ -426,11 +469,10 @@ After verifying the push, WADE may resolve only the approved, unchanged
 threads with a fix. Disputes stay open with local evidence. If a reply
 arrives during resolution, run `wade feedback` again to see it.
 
-This development slice supports a complete brief and WADE's own pre-push
-review. Select `--use-brief` only for a well-defined task. New planning,
-external review runners and sending GitHub review requests are separate
-steps on the [delivery map](docs/dev/wade-v2-delivery.md). A pending PR
-review is shown separately from the internal review.
+This development build includes WADE's internal reviews. Tracker publication
+from planning, external review runners and GitHub review requests are
+separate steps on the [delivery map](docs/dev/wade-v2-delivery.md).
+A pending PR review is shown separately from the internal review.
 
 | Task | Default recipe | New plan review | Implementation review |
 | --- | --- | --- | --- |

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -11,11 +12,12 @@ from pydantic import ValidationError
 
 from wade.models.continuity import PullRequestKey
 from wade.models.recipe import ReviewChoice
-from wade.models.run import PublishedReview, ReviewReport, Run
+from wade.models.run import PlanRun, PublishedReview, ReviewReport, Run
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
 
 _RUNS = ("delivery", "runs")
+_PLANS = ("delivery", "plans")
 _REVIEWS = ("delivery", "published")
 _MAX_RUN = 8 * 1024 * 1024
 
@@ -46,10 +48,44 @@ def history(common: Path) -> list[Run]:
     return sorted(runs, key=lambda r: r.updated, reverse=True)
 
 
-def save(run: Run) -> None:
+def plan(common: Path, plan_id: str) -> PlanRun | None:
+    if not re.fullmatch(r"[a-f0-9]{32}", plan_id):
+        raise DeliveryError("Use the plan ID printed by wade plan.")
+    try:
+        raw = safe_state.read_state_file_strict(
+            common, _PLANS, plan_id + ".json", max_bytes=_MAX_RUN
+        )
+        result = PlanRun.model_validate_json(raw)
+    except (safe_state.StateFileError, ValidationError) as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return None
+        raise DeliveryError("Cannot read the saved plan. Inspect its checkout.") from None
+    if result.id != plan_id or result.common != common:
+        raise DeliveryError("The plan belongs to another repository.")
+    return result
+
+
+def plans(common: Path) -> list[PlanRun]:
+    try:
+        files = safe_state.list_state_files_strict(common, _PLANS)
+    except safe_state.StateFileError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return []
+        raise DeliveryError("Cannot read this repository's saved plans.") from exc
+    items = [
+        p for f in files if re.fullmatch(r"[a-f0-9]{32}\.json", f) and (p := plan(common, f[:-5]))
+    ]
+    return sorted(items, key=lambda p: p.updated, reverse=True)
+
+
+def save(run: Run | PlanRun) -> None:
     run.updated = datetime.now(UTC)
     if not safe_state.atomic_write_state_file(
-        run.common, _RUNS, run.id + ".json", run.model_dump_json().encode(), max_bytes=_MAX_RUN
+        run.common,
+        _PLANS if isinstance(run, PlanRun) else _RUNS,
+        run.id + ".json",
+        run.model_dump_json().encode(),
+        max_bytes=_MAX_RUN,
     ):
         raise DeliveryError(
             "Cannot save delivery progress. Check the Git directory and disk space."

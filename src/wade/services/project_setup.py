@@ -199,6 +199,37 @@ def save_setup(setup: Setup, *, draft_only: bool, continuation: str = "wade init
     return True
 
 
+def committed_settings(root: Path) -> DeliveryConfig | None:
+    """Read project preferences from the primary checkout's commit."""
+    head = primary_tip(root)
+    content = project_file(root, head) if head else None
+    return parse_settings(content) if content is not None else None
+
+
+def _receipt(root: Path, data: bytes | None) -> SetupApproval | None:
+    if not data:
+        return None
+    try:
+        receipt = SetupApproval.model_validate_json(data)
+    except ValidationError:
+        return None
+    return receipt if receipt.origin == origin_fingerprint(root) else None
+
+
+def _approved_file(root: Path, receipt: SetupApproval) -> bytes | None:
+    local = _local_file(root)
+    return local if local and hashlib.sha256(local).hexdigest() == receipt.digest else None
+
+
+def preferred_settings(root: Path, common: Path) -> DeliveryConfig | None:
+    """Use only committed or init-approved preferences to identify the tracker."""
+    if settings := committed_settings(root):
+        return settings
+    receipt = _receipt(root, safe_state.read_state_file(common, _APPROVAL, _RECORD))
+    local = _approved_file(root, receipt) if receipt else None
+    return parse_settings(local) if local else None
+
+
 def resolve_target(
     path: Path,
     *,
@@ -209,20 +240,14 @@ def resolve_target(
     _, common = checkout_locations(path)
     root = primary_checkout(path)
     data = safe_state.read_state_file(common, _APPROVAL, _RECORD)
-    try:
-        receipt = SetupApproval.model_validate_json(data) if data is not None else None
-    except ValidationError:
-        receipt = None
-    if receipt and receipt.origin != origin_fingerprint(root):
-        receipt = None
+    receipt = _receipt(root, data)
     requested, reason = explicit, "--base"
     if requested is None:
         requested, reason = plan_base, "accepted plan"
     if requested is None:
-        head = primary_tip(root)
-        committed = project_file(root, head) if head else None
-        if committed is not None:
-            requested = parse_settings(committed).project.base_branch
+        settings = committed_settings(root)
+        if settings is not None:
+            requested = settings.project.base_branch
         elif receipt:
             requested = receipt.base_branch
         elif data is not None:
@@ -248,9 +273,7 @@ def resolve_target(
                 "Could not retire the temporary setup. Check the shared Git directory."
             )
     elif receipt:
-        local = _local_file(root)
-        if local and hashlib.sha256(local).hexdigest() == receipt.digest:
-            content = local
+        content = _approved_file(root, receipt)
     if content is None:
         raise ConfigError(
             f"No .wade.yml on origin/{base} and no matching setup approval. "

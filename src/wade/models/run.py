@@ -10,10 +10,19 @@ from uuid import uuid4
 from crossby.models.usage_history import RunUsage
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from wade.models.continuity import PullRequestKey
-from wade.models.recipe import DeliveryTarget, Participant, Preview, Settings
+from wade.models.continuity import PullRequestKey, TaskKey
+from wade.models.plan_bundle import PlanBundle
+from wade.models.recipe import (
+    AcceptedPlan,
+    DeliveryTarget,
+    Participant,
+    Preview,
+    ResolvedRecipe,
+    Settings,
+)
+from wade.models.task import Complexity
 
-Phase = Literal["preparing", "writing", "closing", "decision", "parked", "published"]
+Phase = Literal["preparing", "planning", "writing", "closing", "decision", "parked", "published"]
 Stage = Literal["writer", "planner", "plan_review", "implementation_review", "docs", "pr_review"]
 
 
@@ -102,6 +111,51 @@ class Attempt(BaseModel):
     ] = "running"
     assessment: Assessment | None = None
     usage: RunUsage | None = None
+
+
+class ProposedTask(Settings):
+    filename: str
+    title: str
+    complexity: Complexity
+    base: str
+    depends_on: tuple[str, ...]
+
+
+class PlanRun(BaseModel):
+    """One reviewed bundle, with or without a tracker task at launch."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(default_factory=lambda: uuid4().hex, pattern=r"^[a-f0-9]{32}$")
+    updated: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
+    root: Path
+    common: Path
+    checkout: Path
+    origin: str
+    target: DeliveryTarget
+    recipe: ResolvedRecipe
+    methods: dict[str, str]
+    brief: str
+    scope_digest: str
+    task: TaskKey | None = None
+    custom_id: str | None = None
+    inline: bool = False
+    branch: str | None = None
+    controller: int | None = None
+    phase: Literal["planning", "submitted", "blocked", "ready"] = "planning"
+    ticket: str = Field(default_factory=lambda: uuid4().hex)
+    bundle: PlanBundle | None = None
+    tasks: tuple[ProposedTask, ...] = ()
+    explanation: str = ""
+    feedback: str = ""
+    attempts: list[Attempt] = []
+    approvals: list[Authorization] = []
+    reviewed_members: dict[str, str] = {}
+    accepted: dict[str, AcceptedPlan] = {}
+
+
+class PlanInput(Settings):
+    bundle: PlanBundle
+    explanation: str = Field(default="", max_length=16000)
 
 
 class ReviewReport(Settings):

@@ -289,6 +289,13 @@ inspection in `git/candidate.py`, typed results in `models/run.py` and
 review transport in `services/delivery/runtime.py`. Use disposable
 writer executables and isolated storage in tests.
 
+For v2 planning, `services/delivery/planning.py` runs the same explicit
+handoff and plan review for local proposals and the planning step of a
+delivery. `plan_runtime.py` owns Crossby startup. `plan_input.py` accepts
+only submitted material. Keep the bundle and review history outside the
+checkout. A plan correction never spends an implementation review round.
+Use the approved task, base and scope for reuse across worktrees.
+
 In v2, `services/delivery/flow.py` links task eligibility, prepared Git
 work, checks, assessment and publication. Use `git/delivery_work.py` for
 candidate commits, base integration and fast-forward pushes. Keep GitHub

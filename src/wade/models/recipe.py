@@ -151,6 +151,8 @@ class AcceptedPlan(Settings):
     scope_digest: str
     content: str = Field(min_length=1)
     base_branch: str | None = None
+    reviewed: bool = False
+    plan_id: str | None = None
 
 
 class DeliveryTarget(Settings):

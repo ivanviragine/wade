@@ -27,7 +27,7 @@ from wade.utils.task_identity import encode_task_id
 from wade.utils.templates import get_skills_templates_dir
 
 
-def _method(root: Path, revision: str, method: SkillRef) -> str:
+def method_text(root: Path, revision: str, method: SkillRef) -> str:
     if method.source == SkillSource.BUILTIN:
         return (get_skills_templates_dir() / method.value / "SKILL.md").read_text(encoding="utf-8")
     paths = {method.value}
@@ -46,7 +46,7 @@ def _method(root: Path, revision: str, method: SkillRef) -> str:
 def methods(root: Path, request: Preview) -> dict[str, str]:
     """Freeze the instructions for the selected roles, independent of later edits."""
     return {
-        role: _method(root, request.target.revision, method)
+        role: method_text(root, request.target.revision, method)
         for role, method in request.target.config.methods
         if getattr(request.recipe, role)
     }

@@ -1,6 +1,6 @@
 ---
 name: wade
-description: Use WADE to check work across projects, prepare a standup, link a branch to a task, park or resume a checkout, or preview starting an issue with a recipe.
+description: Use WADE to check work across projects, prepare a standup, link a branch to a task, park or resume a checkout, plan a change, or preview starting an issue with a recipe.
 ---
 
 # WADE
@@ -25,6 +25,7 @@ Respect the requested project, date and offline scope. Keep evidence links, unce
 - `link -- PAY-142` verifies and associates this branch locally. Preserve exact IDs. `unlink` removes that association.
 - `park` saves progress. Add `--next 'Run the retry test'` for a supplied next step. Leave the index and working files alone.
 - `resume` shows where to continue. `resume 107` selects a task. Use `resume --pr 107` for a pull request. Add `--repo ALIAS` or `--branch NAME` to disambiguate. Show any active writer or pending decision. For additional work on a delivered PR, relay `resume --pr 107 --work 'the requested change'` for terminal approval.
+- For a plan, show `plan --issue 42 --preview` or `plan --preview -- 'brief'` first. Relay the terminal launch command. In a planning checkout, submit only the selected answer with `submit --plan /path/to/PLAN.md` or `submit --plan -` on stdin. Repeat `--plan` for a bundle. Explain a dispute with `--explain` and finish the planner so WADE can review it.
 - In a managed writer session, use `submit` when ready. Repeat after a timeout for the same result. Report a pending decision and wait. After parking, leave the checkout intact and finish the session.
 - Use `feedback --preview` to inspect the current PR, or add `--pr 107` for a specific PR. Relay `feedback --pr 107 --edit` to choose corrections in a terminal. In a correction run, verify every claim and use one `--fixed '1=evidence'` or `--dispute '2=evidence'` per selected item with `submit`. Leave thread resolution to WADE.
 - For “start issue 42”, run `implement 42 --preview` with the requested recipe override, if any. Show the review stages, destination and approval scope. Give the developer one command for a separate terminal, using the same installed command and arguments without `--preview`. Offer `--edit` if the developer wants to change the recipe or include an optional status move.

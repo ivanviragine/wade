@@ -14,15 +14,17 @@ from pydantic import ValidationError
 from wade.config.loader import ConfigError
 from wade.config.recipes import recipe_names, resolve_recipe
 from wade.git.checkout import primary_checkout, snapshot
+from wade.git.delivery import origin_fingerprint
 from wade.models.config import ProviderConfig, ProviderID
-from wade.models.continuity import TaskKey
-from wade.models.recipe import AcceptedPlan, Preview
+from wade.models.continuity import Checkout, TaskKey
+from wade.models.recipe import AcceptedPlan, DeliveryTarget, Preview
 from wade.models.task import Task, TaskState, format_task_ref, parse_task_refs
 from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
 from wade.services.continuity import task_key
-from wade.services.project_setup import resolve_target
+from wade.services.delivery import plan_input, records
+from wade.services.project_setup import preferred_settings, resolve_target
 from wade.utils.http import APIError
 from wade.utils.markdown import MarkdownStructureError, scan_markdown_structure
 from wade.utils.process import CommandError
@@ -104,6 +106,52 @@ def choices(request: Preview) -> tuple[str, ...]:
     return (request.recipe.name, *(name for name in names if name != request.recipe.name))
 
 
+def saved_plan(
+    checkout: Checkout,
+    task_id: str,
+    explicit: DeliveryTarget | None,
+    *,
+    reuse: bool,
+) -> AcceptedPlan | None:
+    """Look up the most recent decision for this task in the selected tracker."""
+    history = records.plans(checkout.common_dir)
+    if not history:
+        return None
+    settings = (
+        explicit.config
+        if explicit
+        else preferred_settings(primary_checkout(checkout.path), checkout.common_dir)
+    )
+    origin = origin_fingerprint(checkout.path)
+
+    def matches(key: TaskKey, alias: str | None) -> bool:
+        return task_id in (key.task_id, alias) and (
+            not settings or task_key(checkout, settings.provider, key.task_id) == key
+        )
+
+    for plan in history:
+        if plan.origin != origin:
+            continue
+        for item in plan.accepted.values():
+            if (not explicit or item.base_branch == explicit.base) and matches(
+                item.task, plan.custom_id if item.task == plan.task else None
+            ):
+                return item
+        if (
+            reuse
+            and not plan.inline
+            and plan.task
+            and plan.phase != "ready"
+            and (not explicit or plan.target.base == explicit.base)
+            and matches(plan.task, plan.custom_id)
+            and (plan.bundle or plan_input.pending(plan) is not None)
+        ):
+            raise ConfigError(
+                f"A revised plan awaits review. Continue with wade plan --resume {plan.id}."
+            )
+    return None
+
+
 def preview(
     path: Path,
     task_id: str,
@@ -112,12 +160,23 @@ def preview(
     recipe: str | None = None,
     use_brief: bool = False,
     accepted: AcceptedPlan | None = None,
+    plan_requested: bool = False,
 ) -> Preview:
-    target = resolve_target(
-        path, explicit=base, plan_base=accepted.base_branch if accepted else None
-    )
-    config = target.config
     checkout = snapshot(path).checkout
+    explicit = resolve_target(path, explicit=base) if base is not None else None
+    prior = accepted or saved_plan(
+        checkout, task_id, explicit, reuse=not (use_brief or plan_requested)
+    )
+    target = explicit or resolve_target(path, plan_base=prior.base_branch if prior else None)
+    if (
+        not accepted
+        and not use_brief
+        and not plan_requested
+        and prior
+        and prior.base_branch == target.base
+    ):
+        accepted = prior
+    config = target.config
     key = task_key(checkout, config.provider, task_id)
     custom_id = list_id = None
     if key.provider == ProviderID.CLICKUP:
@@ -130,15 +189,20 @@ def preview(
         custom_id, list_id = fact.custom_id, fact.list_id
     else:
         task = read_task(primary_checkout(path), config.provider, key)
-    if accepted and accepted.task != key:
-        raise ConfigError("This plan belongs to a different task or tracker.")
+    if prior and (accepted or target.reason == "accepted plan") and prior.task != key:
+        raise ConfigError(
+            "This plan belongs to a different task or tracker. Select the intended --base."
+        )
     if task.state == TaskState.CLOSED:
         raise ConfigError(f"Task {task_id!r} is closed. Check its status before implementation.")
     digest = scope_digest(task)
     if accepted and accepted.scope_digest != digest:
         raise ConfigError(
-            "The task changed after plan acceptance. Revisit the plan before starting."
+            "The task changed after plan acceptance. Revisit it with wade plan --issue "
+            f"{task_id} or use --use-brief for the current requirements."
         )
+    if accepted and "plan_review" in config.project.required_reviews and not accepted.reviewed:
+        raise ConfigError("This project requires plan review. Revisit the plan with wade plan.")
     return Preview(
         key=key,
         custom_id=custom_id,
@@ -148,6 +212,11 @@ def preview(
         plan=accepted,
         target=target,
         recipe=resolve_recipe(
-            config, task, explicit=recipe, has_plan=accepted is not None, use_brief=use_brief
+            config,
+            task,
+            explicit=recipe,
+            has_plan=accepted is not None,
+            use_brief=use_brief,
+            plan_requested=plan_requested,
         ),
     )

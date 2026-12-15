@@ -140,14 +140,22 @@ def recipe_names(config: DeliveryConfig) -> tuple[str, ...]:
 
 def resolve_recipe(
     config: DeliveryConfig,
-    task: Task,
+    task: Task | None,
     *,
     explicit: str | None = None,
     has_plan: bool = False,
     use_brief: bool = False,
+    plan_requested: bool = False,
 ) -> ResolvedRecipe:
-    complexity = parse_complexity_from_labels(task.labels) or parse_complexity_from_body(task.body)
-    complexity = complexity or task.complexity
+    complexity = (
+        (
+            parse_complexity_from_labels(task.labels)
+            or parse_complexity_from_body(task.body)
+            or task.complexity
+        )
+        if task
+        else None
+    )
     recipes = config.recipes
     if explicit is not None:
         name, reason = explicit, "--recipe"
@@ -162,7 +170,11 @@ def resolve_recipe(
     defaults = recipes.defaults
     named = recipes.definitions.get(name, Recipe())
     planning = named.planning or defaults.planning or builtin.planning
-    needs_plan = name != "pr-only" and planning == "if_missing" and not (has_plan or use_brief)
+    if plan_requested and name == "pr-only":
+        raise ConfigError("Select a planning recipe. The pr-only shortcut skips planning.")
+    needs_plan = plan_requested or (
+        name != "pr-only" and planning == "if_missing" and not (has_plan or use_brief)
+    )
     if "plan_review" in config.project.required_reviews and not (needs_plan or has_plan):
         raise ConfigError(
             f"{name} cannot skip plan_review. Use a reviewed plan or choose a planning recipe."
