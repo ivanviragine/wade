@@ -199,3 +199,20 @@ def test_required_pr_review_cannot_be_fixed_by_switching_to_quick_fix() -> None:
     with pytest.raises(ConfigError, match="reviewer") as exc:
         resolve_recipe(config, task("easy"))
     assert "choose quick-fix" not in str(exc.value)
+
+
+def test_pr_only_suggests_quick_fix_only_if_it_includes_review() -> None:
+    with pytest.raises(ConfigError, match="choose quick-fix"):
+        resolve_recipe(settings(""), task(), explicit="pr-only")
+    disabled = settings("recipes: {defaults: {implementation_review: false}}")
+    for name in ("quick-fix", "pr-only"):
+        with pytest.raises(ConfigError, match="reviewer") as exc:
+            resolve_recipe(disabled, task(), explicit=name)
+        assert "choose quick-fix" not in str(exc.value)
+    custom = settings("""
+project: {required_reviews: [plan_review]}
+recipes: {definitions: {planned: {implementation_review: false}}}
+""")
+    with pytest.raises(ConfigError, match="reviewer") as exc:
+        resolve_recipe(custom, task(), explicit="planned")
+    assert "choose quick-fix" not in str(exc.value)

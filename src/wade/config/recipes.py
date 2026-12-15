@@ -175,6 +175,11 @@ def resolve_recipe(
     planner = participant(named.planner or defaults.planner or writer.tool) if needs_plan else None
     implementation = _review(config, name, "implementation_review") if name != "pr-only" else None
     required = config.project.required_reviews
+    offer_quick_fix = (
+        name == "pr-only"
+        and "pr_review" not in required
+        and _review(config, "quick-fix", "implementation_review") is not None
+    )
 
     def stage_choice(stage: Stage, settings: Review | None) -> ReviewChoice | None:
         published = stage == "pr_review"
@@ -183,7 +188,7 @@ def resolve_recipe(
             if mandatory:
                 suggestion = (
                     "Choose quick-fix."
-                    if stage == "implementation_review" and "plan_review" not in required
+                    if offer_quick_fix
                     else "Choose a recipe that includes this stage."
                 )
                 raise ConfigError(f"{name} cannot skip {stage}. {suggestion}")
@@ -195,7 +200,7 @@ def resolve_recipe(
             and runner == "github"
             and not (settings.bots or settings.reviewers)
         ):
-            hint = "" if stage in required else " Or choose quick-fix."
+            hint = " Or choose quick-fix." if offer_quick_fix else ""
             raise ConfigError(f"Name a PR reviewer or bot, or select Magoo.{hint}")
         author = planner if stage == "plan_review" else writer
         reviewer = (
