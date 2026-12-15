@@ -63,6 +63,7 @@ def submit(path: Path, *, explanation: str = "", wait: float = 10) -> Reply:
             if (
                 previous
                 and run.reply
+                and run.reply.kind == "repair"
                 and candidate.fingerprint(run) == run.reply_fingerprint
                 and (not explanation or explanation == previous.explanation)
             ):

@@ -620,3 +620,21 @@ def test_no_lossy_interactive_launch(
     with pytest.raises(DeliveryError, match=detail):
         runtime.preflight(run.preview.model_copy(update={"recipe": choice}), run.root)
     assert not run.checkout.exists()
+
+
+def test_parked_reply_cannot_end_a_replacement_writer(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(run)
+    handoff.submit(run.checkout, wait=0)
+    controller._step(
+        run, lambda _: Reply(kind="parked", message="Offline. Retry after reconnecting.")
+    )
+    run.controller = None
+    records.save(run)
+    assert handoff.submit(run.checkout).kind == "parked"
+    command = shlex.join([sys.executable, "-I", "-m", "wade", "submit"])
+    fake_writer(run.root, monkeypatch, command + "\n")
+    advance = Mock(return_value=Reply(kind="published", message="ok"))
+    assert controller.resume(run, advance).kind == "published"
+    advance.assert_called_once()
