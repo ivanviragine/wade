@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import shlex
 from pathlib import Path
 
@@ -10,10 +9,7 @@ import typer
 
 from wade.models.continuity import Checkpoint, Snapshot
 from wade.services import continuity
-
-
-def _literal(value: str) -> str:
-    return "".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in value)
+from wade.ui.console import literal as _literal
 
 
 def _error(exc: continuity.ContinuityError) -> None:

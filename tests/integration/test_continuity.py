@@ -162,6 +162,8 @@ def test_qualified_task_and_pr_selectors(
     opaque = task_key(here, tracker, "00Aa/b")
     park(root, links=WorkLinks(task=opaque))
     assert resume(root, task_id="00Aa/b").checkpoint.links.task == opaque
+    config.write_text("version: 2\n")
+    assert resume(root, task_id="00Aa/b").checkpoint.links.task == opaque
     with pytest.raises(ContinuityError, match="No matching"):
         resume(root, task_id="00aa/b")
     provider = ProviderConfig(name=ProviderID.MARKDOWN)

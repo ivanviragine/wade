@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, m
 
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import TaskKey
-from wade.models.skill import SkillRef
+from wade.models.skill import BUILTIN_METHODOLOGY_SKILLS, SkillRef, SkillSource
 from wade.models.task import Complexity, Task
 
 Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
@@ -69,8 +69,8 @@ class Review(Settings):
     tool: AIToolID | None = None
     profile: Name | None = None
     max_rounds: Limit | None = None
-    reviewers: tuple[Name, ...] = ()
-    bots: tuple[Name, ...] = ()
+    reviewers: tuple[Name, ...] | None = None
+    bots: tuple[Name, ...] | None = None
 
 
 class Recipe(Settings):
@@ -103,6 +103,16 @@ class Methods(Settings):
     writer: SkillRef = SkillRef.model_validate("builtin:implementation")
     plan_review: SkillRef = SkillRef.model_validate("builtin:plan-review")
     implementation_review: SkillRef = SkillRef.model_validate("builtin:code-review")
+
+    @model_validator(mode="after")
+    def validate_builtins(self) -> Methods:
+        for _, method in self:
+            if (
+                method.source == SkillSource.BUILTIN
+                and method.value not in BUILTIN_METHODOLOGY_SKILLS
+            ):
+                raise ValueError(f"Unknown built-in method {method.canonical!r}.")
+        return self
 
 
 class DeliveryConfig(Settings):

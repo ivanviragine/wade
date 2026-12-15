@@ -220,6 +220,10 @@ def resolve_target(
             requested = receipt.base_branch
         reason = "project.base_branch"
     default, base, revision = remote_target(root, requested)
+    # An override can inspect a different branch's committed rules, but cannot
+    # borrow or retire the temporary approval for the original destination.
+    if receipt and base != (receipt.base_branch or default):
+        receipt = None
     content = project_file(root, revision)
     from_base = content is not None
     if from_base:
@@ -234,7 +238,8 @@ def resolve_target(
     if content is None:
         raise ConfigError(
             f"No .wade.yml on origin/{base} and no matching setup approval. "
-            "Review the file with wade init in the primary checkout."
+            "Confirm the intended branch with wade init in the primary checkout "
+            "or publish the project settings to that branch."
         )
     try:
         config = parse_settings(content)

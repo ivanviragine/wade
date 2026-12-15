@@ -109,9 +109,7 @@ def _review(config: DeliveryConfig, name: str, stage: Stage) -> Review | None:
         current = review or Review(runner=allowed[0], max_rounds=1)
         if override.runner and override.runner != current.runner:
             current = Review(max_rounds=current.max_rounds)
-        review = current.model_copy(
-            update=override.model_dump(exclude_unset=True, exclude_none=True)
-        )
+        review = current.model_copy(update=override.model_dump(exclude_none=True))
     if review is None:
         return None
     if review.runner not in allowed:
@@ -150,6 +148,10 @@ def resolve_recipe(
     named = recipes.definitions.get(name, Recipe())
     planning = named.planning or defaults.planning or builtin.planning
     needs_plan = name != "pr-only" and planning == "if_missing" and not (has_plan or use_brief)
+    if "plan_review" in config.project.required_reviews and not (needs_plan or has_plan):
+        raise ConfigError(
+            f"{name} cannot skip plan_review. Use a reviewed plan or choose a planning recipe."
+        )
 
     def participant(tool: AIToolID | None) -> Participant:
         selected = tool or config.ai.default_tool
@@ -190,8 +192,8 @@ def resolve_recipe(
             runner=runner,
             reviewer=reviewer,
             profile=settings.profile,
-            bots=settings.bots,
-            reviewers=settings.reviewers,
+            bots=settings.bots or (),
+            reviewers=settings.reviewers or (),
             max_rounds=settings.max_rounds or 1,
             required=not published or mandatory,
             optional=published and name == "quick-fix" and not mandatory,

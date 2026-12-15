@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import typer
@@ -10,10 +9,7 @@ import typer
 from wade.models.recipe import Participant, Preview, ReviewChoice
 from wade.services.delivery_preview import preview
 from wade.services.project_setup import SETUP_ERRORS
-
-
-def literal(value: str) -> str:
-    return "".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in value)
+from wade.ui.console import literal
 
 
 def _person(choice: Participant) -> str:
@@ -62,13 +58,13 @@ def display_preview(result: Preview) -> None:
     for label, commands in (
         ("Setup", config.project.setup),
         ("Checks", config.checks.code),
-        ("Docs", config.checks.docs),
     ):
         if commands:
             typer.echo(f"{label:9}{literal(' · '.join(commands))}")
     if not config.checks.code:
         typer.echo("Checks   No code checks configured")
-    typer.echo("Docs     Assess changes before publishing")
+    docs = ("Assess changes before publishing", *config.checks.docs)
+    typer.echo(f"Docs     {literal(' · '.join(docs))}")
     typer.echo(f"Before push    {literal(_review(recipe.implementation_review))}")
     typer.echo(f"On ready PR    {literal(_review(recipe.pr_review))}")
 

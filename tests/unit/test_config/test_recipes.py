@@ -84,6 +84,23 @@ recipes:
     assert override.pr_review and override.pr_review.runner == "github"
 
 
+def test_inherited_recipients_survive_a_saved_preview() -> None:
+    config = settings("""
+recipes:
+  defaults: {pr_review: {bots: [codex], reviewers: [pat]}}
+  definitions:
+    feature: {pr_review: {max_rounds: 2}}
+    rigorous: {pr_review: {bots: []}}
+""")
+    restored = DeliveryConfig.model_validate_json(config.model_dump_json())
+    for project in (config, restored):
+        result = resolve_recipe(project, task()).pr_review
+        assert result and result.bots == ("codex",) and result.reviewers == ("pat",)
+        assert result.max_rounds == 2
+        custom = resolve_recipe(project, task("complex")).pr_review
+        assert custom and custom.bots == () and custom.reviewers == ("pat",)
+
+
 def test_inherit_options_only_within_the_same_method() -> None:
     config = settings("""
 recipes:
@@ -148,6 +165,7 @@ def test_pr_only_needs_a_reviewer_and_cannot_disarm_a_requirement(name: str) -> 
         "version: 3\nrecipes: {definitions: {'../bad': {}}}",
         "version: 3\npermissions: {allowed_commands: ['wade *']}",
         "version: 3\nmethods: {writer: 'path:../untrusted'}",
+        "version: 3\nmethods: {writer: 'builtin:missing'}",
         "version: 3\nprovider: {name: github, settings: {token: example}}",
     ],
 )
@@ -165,5 +183,10 @@ recipes:
 """)
     with pytest.raises(ConfigError, match="cannot skip plan_review"):
         resolve_recipe(config, task())
+    with pytest.raises(ConfigError, match="cannot skip plan_review"):
+        resolve_recipe(config, task(), use_brief=True)
+    with pytest.raises(ConfigError, match="cannot skip plan_review"):
+        resolve_recipe(config, task("easy"))
+    assert resolve_recipe(config, task("easy"), has_plan=True).planning == "reuse"
     with pytest.raises(ConfigError, match="Unknown recipe"):
         resolve_recipe(config, task(), explicit="other")

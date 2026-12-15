@@ -95,6 +95,7 @@ def test_fresh_setup_and_both_cli_views(project: Path, monkeypatch: pytest.Monke
     piped = runner.invoke(app, args, input="y\n")
     assert piped.exit_code == 1 and "separate terminal" in piped.output
     assert "--base feature/checkout" in piped.output
+    assert "--ai claude" in piped.output
     assert not (root / ".wade.yml").exists()
     draft = runner.invoke(app, [*args, "--yes"])
     assert draft.exit_code == 0, draft.output
@@ -180,6 +181,23 @@ def test_exact_approval_and_untouched_local_file(
     git(project, "remote", "set-url", "origin", "../origin.git")
     with pytest.raises(ConfigError, match="no matching"):
         resolve_target(project)
+
+
+def test_preview_on_another_branch_cannot_use_or_end_setup(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / ".wade.yml").write_text(RULES + "project: {base_branch: feature/checkout}\n")
+    approve(project, monkeypatch)
+    for selection in ({"explicit": "trunk"}, {"plan_base": "trunk"}):
+        with pytest.raises(ConfigError, match="no matching"):
+            resolve_target(project, **selection)
+    other = project.parent / "peer"
+    git(project, "worktree", "add", "-b", "peer", str(other))
+    publish_config(other, "version: 2\n")
+    with pytest.raises(ConfigError, match="origin/trunk"):
+        resolve_target(project, explicit="trunk")
+    assert resolve_target(project).source == "init"
+    assert resolve_target(project).base == "feature/checkout"
 
 
 def test_changed_setup_keeps_last_approved_destination_for_lookup(
@@ -278,6 +296,11 @@ def test_github_read_is_scoped_and_rejects_a_pr(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr("wade.providers.github.run", command)
     provider = GitHubProvider()
     assert provider.read_issue("github.com/org/app", "42").id == "42"
+    command.return_value = subprocess.CompletedProcess(
+        [], 0, json.dumps({**raw, "body": None, "state": "closed"})
+    )
+    closed = provider.read_issue("github.com/org/app", "42")
+    assert closed.state == "closed" and closed.body == ""
     assert command.call_args.args[0] == [
         "gh",
         "api",

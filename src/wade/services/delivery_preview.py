@@ -14,14 +14,12 @@ from wade.git.checkout import primary_checkout, snapshot
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import TaskKey
 from wade.models.recipe import AcceptedPlan, Preview
-from wade.models.skill import SkillSource
 from wade.models.task import Task, TaskState
 from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
 from wade.services.continuity import task_key
 from wade.services.project_setup import resolve_target
-from wade.skills.catalog import BUILTIN_METHODOLOGY_SKILLS
 from wade.utils.http import APIError
 from wade.utils.process import CommandError
 
@@ -64,9 +62,6 @@ def preview(
         path, explicit=base, plan_base=accepted.base_branch if accepted else None
     )
     config = target.config
-    for _, method in config.methods:
-        if method.source == SkillSource.BUILTIN and method.value not in BUILTIN_METHODOLOGY_SKILLS:
-            raise ConfigError(f"Unknown built-in method {method.canonical!r}.")
     checkout = snapshot(path).checkout
     key = task_key(checkout, config.provider, task_id)
     if accepted and accepted.task != key:

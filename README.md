@@ -355,12 +355,13 @@ wade implement 42 --preview --base main --json
 Review the proposed file in your terminal. WADE saves `.wade.yml` locally
 and leaves the commit to you. `wade init --yes` creates a draft only. To
 change an existing file, edit it directly and run `wade init` to confirm it.
-An agent or piped input cannot confirm it. Choose `--provider markdown` for
+WADE refuses confirmation from detected agents and piped input. Choose `--provider markdown` for
 `ISSUES.md` or `--provider clickup --team-id TEAM --list-id LIST` for ClickUp.
 Keep the ClickUp token in `CLICKUP_API_TOKEN`.
 
 Until the target branch has its own config, WADE can use the exact settings
-you approved. Once the file lands on that branch, its rules take precedence.
+you approved for that branch. A different `--base` needs its own committed
+settings. Once the file lands on the approved branch, its rules take precedence.
 An invalid or older file there stops delivery. Keep the old file separately
 if you need it. WADE v2 requires `version: 3` and does no automatic migration.
 
@@ -405,7 +406,8 @@ recipes:
 ```
 
 Set `project.required_reviews: [implementation_review]` to require an internal
-review for every change. See [recipe selection](docs/dev/wade-v2-spec.md#5-recipes)
+review for every change. Adding `plan_review` requires a reviewed plan even for
+small changes. See [recipe selection](docs/dev/wade-v2-spec.md#5-recipes)
 for the three review stages, optional tools and round limits.
 
 ### Park and resume local work

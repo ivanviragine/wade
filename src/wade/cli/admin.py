@@ -30,8 +30,8 @@ def init(
     ),
 ) -> None:
     """Propose or confirm fresh settings from the primary Git checkout."""
-    from wade.cli.delivery import literal
     from wade.services.project_setup import SETUP_ERRORS, propose, save_setup
+    from wade.ui.console import literal
 
     checks = tuple(check or ())
     try:
