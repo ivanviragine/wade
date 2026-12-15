@@ -3,27 +3,76 @@
 from __future__ import annotations
 
 import os
+import shlex
 from pathlib import Path
+from typing import Annotated
 
 import typer
+from crossby.models.ai import AIToolID
+
+from wade.models.config import ProviderID
 
 admin_app = typer.Typer()
 
 
 @admin_app.command()
 def init(
-    ai: str | None = typer.Option(None, "--ai", help="AI tool to configure."),
-    non_interactive: bool = typer.Option(False, "--yes", "-y", help="Non-interactive mode."),
+    ai: Annotated[AIToolID | None, typer.Option("--ai", help="Default coding tool.")] = None,
+    base: str | None = typer.Option(None, "--base", help="Project branch for new PRs."),
+    provider: Annotated[ProviderID | None, typer.Option("--provider", help="Task tracker.")] = None,
+    team_id: str | None = typer.Option(None, "--team-id", help="ClickUp workspace ID."),
+    list_id: str | None = typer.Option(None, "--list-id", help="ClickUp list ID."),
+    check: Annotated[
+        list[str] | None, typer.Option("--check", help="Repeat for each check command.")
+    ] = None,
+    draft: bool = typer.Option(
+        False, "--yes", "-y", help="Write a draft without granting approval."
+    ),
 ) -> None:
-    """Initialize wade in the current project."""
-    from wade.services.init_service import init as do_init
+    """Propose or confirm fresh settings from the primary Git checkout."""
+    from wade.services.project_setup import SETUP_ERRORS, propose, save_setup
+    from wade.ui.console import literal
 
-    success = do_init(
-        project_root=Path.cwd(),
-        ai_tool=ai,
-        non_interactive=non_interactive,
-    )
-    raise typer.Exit(0 if success else 1)
+    checks = tuple(check or ())
+    try:
+        setup = propose(
+            Path.cwd(),
+            ai=ai,
+            base=base,
+            provider=provider,
+            checks=checks,
+            team_id=team_id,
+            list_id=list_id,
+        )
+        typer.echo(f"Project  {literal(str(setup.root))}")
+        typer.echo(
+            f"Default branch  {literal(setup.default_branch or 'verify on origin before starting')}"
+        )
+        for hint in setup.hints:
+            typer.echo(hint)
+        typer.echo("\n".join(literal(line) for line in setup.content.decode().split("\n")))
+        command = ["wade", "init"]
+        for option, value in (
+            ("--ai", ai),
+            ("--base", base),
+            ("--provider", provider),
+            ("--team-id", team_id),
+            ("--list-id", list_id),
+        ):
+            if value:
+                command.extend((option, str(value)))
+        for item in checks:
+            command.extend(("--check", item))
+        if not save_setup(setup, draft_only=draft, continuation=shlex.join(command)):
+            typer.echo("Setup cancelled. No changes made.")
+            raise typer.Exit(1)
+    except SETUP_ERRORS as exc:
+        typer.echo(literal(str(exc)), err=True)
+        raise typer.Exit(1) from None
+    if draft:
+        typer.echo("Local .wade.yml only. Run wade init in a terminal to approve the first run.")
+    else:
+        typer.echo("Approved this .wade.yml for first use. No files were committed.")
 
 
 @admin_app.command()

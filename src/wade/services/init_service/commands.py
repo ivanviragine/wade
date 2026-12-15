@@ -16,7 +16,7 @@ from typing import Any
 import structlog
 from crossby.ai_tools import AbstractAITool
 
-from wade.config.loader import find_config_file, load_config
+from wade.config.loader import find_config_file, is_delivery_file, load_config
 from wade.git import repo
 from wade.git.repo import GitError
 from wade.models.config import (
@@ -512,6 +512,12 @@ def update(
     if config_path is None:
         console.error_with_fix("No .wade.yml found", "Initialize your project first", "wade init")
         return False
+
+    if is_delivery_file(config_path):
+        console.info(
+            "Version 3 settings are edited directly. Use wade check-config to validate them."
+        )
+        return True
 
     console.rule("wade update")
 

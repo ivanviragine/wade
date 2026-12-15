@@ -17,6 +17,17 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 _NAMED_SKILL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
+BUILTIN_METHODOLOGY_SKILLS: tuple[str, ...] = (
+    "planning",
+    "implementation",
+    "review-comments",
+    "plan-review",
+    "code-review",
+    "feedback-fix-review",
+    "batch-review",
+    "dependency-analysis",
+)
+
 
 class SkillSource(StrEnum):
     """Namespace used to resolve a skill reference."""

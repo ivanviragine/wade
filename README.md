@@ -12,6 +12,10 @@ task and project context into your coding tool, and checks completion before
 the pull request is marked ready. Its fixed workflow controls the phases.
 Skills supply the project’s methodology within them.
 
+**Working on the v2 branch?** Use an isolated install and the
+[v2 setup and preview](#set-up-and-preview-a-v2-task) below. The installation
+and session instructions for the released CLI still describe v1.
+
 ## Installation
 
 Requires Git, [GitHub CLI](https://cli.github.com/) signed in with `gh auth login`,
@@ -333,6 +337,80 @@ wade plan ─▶ tasks + draft PRs ─▶ wade <N> ─▶ AI implements in an is
   planning returns an artifact; the parent runs its review and validation gates.
 
 ## Commands
+
+### Set up and preview a v2 task
+
+Run these commands from the primary checkout of a fresh project using the
+development build. For a shared integration branch, create the branch on
+`origin` first. Omit `--base` to follow the repository's default branch.
+
+```bash
+wade init --base feature/checkout --ai codex --check ./scripts/check.sh
+wade check-config
+wade implement 42 --preview
+wade implement 42 --preview --recipe rigorous --use-brief
+wade implement 42 --preview --base main --json
+```
+
+Review the proposed file in your terminal. WADE saves `.wade.yml` locally
+and leaves the commit to you. `wade init --yes` creates a draft only. To
+change an existing file, edit it directly and run `wade init` to confirm it.
+WADE refuses confirmation from detected agents and piped input. Choose `--provider markdown` for
+`ISSUES.md` or `--provider clickup --team-id TEAM --list-id LIST` for ClickUp.
+Keep the ClickUp token in `CLICKUP_API_TOKEN`.
+
+Until the target branch has its own config, WADE can use the exact settings
+you approved for that branch. A different `--base` needs its own committed
+settings. Once the file lands on the approved branch, its rules take precedence.
+An invalid or older file there stops delivery. Keep the old file separately
+if you need it. WADE v2 requires `version: 3` and does no automatic migration.
+
+The preview reads the task and verifies the remote branch. It shows which
+recipe WADE selected, what will run and when it will ask for another decision.
+It starts no writer and runs no checks or reviews.
+
+| Task | Default recipe | New plan review | Implementation review |
+| --- | --- | --- | --- |
+| Easy | `quick-fix` | Skip planning | One round |
+| Medium or unspecified | `feature` | One round | Up to two rounds |
+| Complex or very complex | `rigorous` | Up to three rounds | Up to three rounds |
+
+Use `--use-brief` when the requirements are already clear. Implementation
+review stays at the chosen depth. Use `--recipe pr-only` to explicitly
+request the first code review on the published PR. This needs an identified
+reviewer and a project that permits skipping internal implementation review.
+For GitHub requests, `reviewers` accepts logins and teams such as `acme/core-team`.
+Use `bots` for configured names such as `codex`.
+
+Here is a complete file for a project that uses a shared branch, asks Codex
+to review implementations and names a GitHub bot for PR review.
+
+```yaml
+version: 3
+project:
+  base_branch: feature/checkout
+ai:
+  default_tool: claude
+checks:
+  code: [./scripts/check.sh]
+recipes:
+  by_complexity:
+    very_complex: migration
+  defaults:
+    implementation_review: {tool: codex}
+    pr_review: {runner: github, bots: [codex]}
+  definitions:
+    migration:
+      planning: if_missing
+      plan_review: {runner: comitia, profile: prd-review, max_rounds: 3}
+      implementation_review: {max_rounds: 3}
+      pr_review: {runner: magoo, profile: deep, max_rounds: 1}
+```
+
+Set `project.required_reviews: [implementation_review]` to require an internal
+review for every change. Adding `plan_review` requires a reviewed plan even for
+small changes. See [recipe selection](docs/dev/wade-v2-spec.md#5-recipes)
+for the three review stages, optional tools and round limits.
 
 ### Park and resume local work
 

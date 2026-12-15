@@ -901,6 +901,18 @@ def validate_config(cwd: Path | None = None) -> ConfigCheckResult:
     if config_path is None:
         return ConfigCheckResult(exit_code=ConfigExitCode.NOT_FOUND)
 
+    from wade.config.loader import is_delivery_file
+    from wade.config.recipes import parse_settings
+
+    if is_delivery_file(config_path):
+        try:
+            parse_settings(config_path.read_bytes())
+        except (ConfigError, OSError) as exc:
+            return ConfigCheckResult(
+                exit_code=ConfigExitCode.INVALID, config_path=str(config_path), errors=[str(exc)]
+            )
+        return ConfigCheckResult(exit_code=ConfigExitCode.VALID, config_path=str(config_path))
+
     warnings: list[str] = []
     errors = _validate_config_file(config_path, warnings)
 

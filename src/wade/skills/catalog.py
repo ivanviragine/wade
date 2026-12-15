@@ -4,21 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from wade.models.skill import BUILTIN_METHODOLOGY_SKILLS as BUILTIN_METHODOLOGY_SKILLS
 from wade.models.skill import SkillDescriptor
 from wade.skills.discovery import DiscoveredSkill
 from wade.skills.validation import inspect_skill
 from wade.utils.templates import get_skills_templates_dir
-
-BUILTIN_METHODOLOGY_SKILLS: tuple[str, ...] = (
-    "planning",
-    "implementation",
-    "review-comments",
-    "plan-review",
-    "code-review",
-    "feedback-fix-review",
-    "batch-review",
-    "dependency-analysis",
-)
 
 
 def builtin_skills(templates: Path | None = None) -> dict[str, DiscoveredSkill]:

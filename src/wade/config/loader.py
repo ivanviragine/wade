@@ -122,6 +122,15 @@ def find_config_file(start: Path | None = None) -> Path | None:
     return None
 
 
+def is_delivery_file(path: Path) -> bool:
+    """Recognize the new schema before any legacy migration or skill processing."""
+    try:
+        raw = yaml.safe_load(path.read_bytes())
+    except (OSError, yaml.YAMLError, UnicodeError):
+        return False
+    return isinstance(raw, dict) and raw.get("version") == 3
+
+
 def load_config(start: Path | None = None) -> ProjectConfig:
     """Find and parse the project config.
 
@@ -142,6 +151,11 @@ def parse_config_file(config_path: Path) -> ProjectConfig:
         raise ConfigError(f"Invalid YAML in {config_path}: {e}") from e
 
     validated = ensure_yaml_mapping(raw)
+    if validated and validated.get("version") == 3:
+        raise ConfigError(
+            "This command uses the old workflow and cannot use version: 3. "
+            "Inspect new work with wade implement TASK --preview."
+        )
     if validated is None:
         # Empty file — treated as defaults
         return ProjectConfig(

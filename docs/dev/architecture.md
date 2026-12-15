@@ -43,6 +43,26 @@ uv run python scripts/changelog.py --stdout
 
 ## Package Structure
 
+### WADE v2 project settings and preview
+
+Use `models/recipe.py` and `config/recipes.py` for `version: 3`. Parsing is
+strict and independent of the old configuration builder. The CLI delegates
+setup, target selection and preview to `services/project_setup.py` and
+`services/delivery_preview.py`. The old loader refuses v3 before its defaults
+or broad command permissions can affect a delivery.
+
+The primary checkout's committed preference and the approved initial setup
+can select a branch. `git/delivery.py` verifies the advertised branch and
+reads the config blob at its pinned commit. Only an absent file can use
+the digest approved at setup. Keep the verifier, method references and
+target revision together when preparing the worktree. Never resolve methods
+from an untrusted candidate.
+
+The preview carries the provider-scoped task, current brief digest, accepted
+plan when available, selected model tiers, review choices, checks and limits.
+The plan service supplies an accepted plan. A heading in an issue alone
+cannot establish acceptance. A preview grants no permission to act.
+
 ### Local continuity
 
 `cli/continuity.py` exposes `park` and `resume`. The service in

@@ -1,0 +1,202 @@
+"""Project settings and the concrete choices agreed before a delivery run."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated, Literal
+
+from crossby.models.ai import AIToolID
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+
+from wade.models.config import ProviderConfig, ProviderID
+from wade.models.continuity import TaskKey
+from wade.models.skill import BUILTIN_METHODOLOGY_SKILLS, SkillRef, SkillSource
+from wade.models.task import Complexity, Task
+
+Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
+GitHubReviewer = Annotated[
+    str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)?$")
+]
+Command = Annotated[str, Field(pattern=r"^[^\s\x00][^\r\n\x00]*$")]
+Limit = Annotated[StrictInt, Field(gt=0)]
+Stage = Literal["plan_review", "implementation_review", "pr_review"]
+Runner = Literal["wade", "comitia", "magoo", "github"]
+Planning = Literal["direct", "if_missing"]
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class Project(Settings):
+    base_branch: str | None = None
+    required_reviews: tuple[Stage, ...] = ()
+    setup: tuple[Command, ...] = ()
+
+
+class Tracker(ProviderConfig, frozen=True, extra="forbid"):
+    """Keep credentials out of the project file. Only store their environment name."""
+
+    @model_validator(mode="after")
+    def validate_scope(self) -> Tracker:
+        allowed = {
+            ProviderID.CLICKUP: {"team_id", "list_id", "space_id"},
+            ProviderID.MARKDOWN: {"path"},
+            ProviderID.GITHUB: set(),
+        }
+        if self.settings.keys() - allowed[self.name]:
+            raise ValueError("Unsupported provider setting. Keep tokens in the environment.")
+        if self.name == ProviderID.CLICKUP and not all(
+            self.settings.get(key, "").strip() for key in ("team_id", "list_id")
+        ):
+            raise ValueError("ClickUp requires team_id and list_id in provider.settings")
+        return self
+
+
+class Checks(Settings):
+    code: tuple[Command, ...] = ()
+    docs: tuple[Command, ...] = ()
+
+
+class Tools(Settings):
+    default_tool: AIToolID | None = None
+
+
+class ModelChoice(Settings):
+    model: str | None = Field(None, min_length=1)
+    effort: str | None = Field(None, min_length=1)
+
+
+class Review(Settings):
+    runner: Runner | None = None
+    tool: AIToolID | None = None
+    profile: Name | None = None
+    max_rounds: Limit | None = None
+    reviewers: tuple[GitHubReviewer, ...] | None = None
+    bots: tuple[Name, ...] | None = None
+
+
+class Recipe(Settings):
+    """Only specified fields override the defaults. False explicitly skips a stage."""
+
+    planning: Planning | None = None
+    planner: AIToolID | None = None
+    writer: AIToolID | None = None
+    plan_review: Review | Literal[False] | None = None
+    implementation_review: Review | Literal[False] | None = None
+    pr_review: Review | Literal[False] | None = None
+    max_repairs: Limit | None = None
+
+    @field_validator("plan_review", "implementation_review", "pr_review", mode="before")
+    @classmethod
+    def validate_review(cls, value: object) -> object:
+        if value is not None and value is not False and not isinstance(value, (dict, Review)):
+            raise ValueError("provide review settings or false")
+        return value
+
+
+class Recipes(Settings):
+    by_complexity: dict[Complexity, Name] = {}
+    defaults: Recipe = Recipe()
+    definitions: dict[Name, Recipe] = {}
+
+
+class Methods(Settings):
+    planner: SkillRef = SkillRef.model_validate("builtin:planning")
+    writer: SkillRef = SkillRef.model_validate("builtin:implementation")
+    plan_review: SkillRef = SkillRef.model_validate("builtin:plan-review")
+    implementation_review: SkillRef = SkillRef.model_validate("builtin:code-review")
+
+    @model_validator(mode="after")
+    def validate_builtins(self) -> Methods:
+        for _, method in self:
+            if (
+                method.source == SkillSource.BUILTIN
+                and method.value not in BUILTIN_METHODOLOGY_SKILLS
+            ):
+                raise ValueError(f"Unknown built-in method {method.canonical!r}.")
+        return self
+
+
+class DeliveryConfig(Settings):
+    version: Literal[3]
+    project: Project = Project()
+    provider: Tracker = Tracker()
+    checks: Checks = Checks()
+    ai: Tools = Tools()
+    models: dict[AIToolID, dict[Complexity, ModelChoice]] = {}
+    recipes: Recipes = Recipes()
+    methods: Methods = Methods()
+
+
+class Participant(Settings):
+    tool: AIToolID
+    model: str | None = None
+    effort: str | None = None
+
+
+class ReviewChoice(Settings):
+    runner: Runner
+    max_rounds: Limit
+    reviewer: Participant | None = None
+    profile: Name | None = None
+    reviewers: tuple[GitHubReviewer, ...] = ()
+    bots: tuple[Name, ...] = ()
+    required: bool = True
+    optional: bool = False
+
+
+class ResolvedRecipe(Settings):
+    name: Name
+    reason: str
+    complexity: Complexity | None
+    planning: Literal["direct", "reuse", "new", "brief"]
+    planner: Participant | None
+    writer: Participant
+    plan_review: ReviewChoice | None
+    implementation_review: ReviewChoice | None
+    pr_review: ReviewChoice | None
+    max_repairs: Limit
+
+
+class AcceptedPlan(Settings):
+    """Only a previously accepted plan for the current scope can supply a target."""
+
+    task: TaskKey
+    scope_digest: str
+    content: str = Field(min_length=1)
+    base_branch: str | None = None
+
+
+class DeliveryTarget(Settings):
+    base: str
+    default_branch: str
+    revision: str
+    reason: str
+    source: Literal["base", "init"]
+    config_digest: str
+    config: DeliveryConfig
+
+
+class SetupApproval(Settings):
+    origin: str
+    digest: str
+    base_branch: str | None
+
+
+class Setup(Settings):
+    root: Path
+    existing: bool
+    content: bytes
+    origin: str
+    default_branch: str | None
+    hints: tuple[str, ...]
+
+
+class Preview(Settings):
+    key: TaskKey
+    task: Task
+    scope_digest: str
+    plan: AcceptedPlan | None
+    target: DeliveryTarget
+    recipe: ResolvedRecipe

@@ -1,0 +1,241 @@
+"""Read the project contract and resolve a recipe without I/O or model calls."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import yaml
+from crossby.models.ai import AIToolID
+from pydantic import ValidationError
+
+from wade.config.loader import ConfigError
+from wade.models.recipe import (
+    DeliveryConfig,
+    ModelChoice,
+    Participant,
+    Recipe,
+    ResolvedRecipe,
+    Review,
+    ReviewChoice,
+    Runner,
+    Stage,
+)
+from wade.models.task import (
+    Complexity,
+    Task,
+    parse_complexity_from_body,
+    parse_complexity_from_labels,
+)
+from wade.utils.gitref import is_valid_git_ref
+
+DEFAULTS = {
+    Complexity.EASY: "quick-fix",
+    Complexity.MEDIUM: "feature",
+    Complexity.COMPLEX: "rigorous",
+    Complexity.VERY_COMPLEX: "rigorous",
+}
+_BUILTINS = {
+    "quick-fix": Recipe(planning="direct", implementation_review=Review(max_rounds=1)),
+    "feature": Recipe(planning="if_missing", implementation_review=Review(max_rounds=2)),
+    "rigorous": Recipe(
+        planning="if_missing",
+        plan_review=Review(max_rounds=3),
+        implementation_review=Review(max_rounds=3),
+    ),
+    "pr-only": Recipe(planning="direct", implementation_review=False),
+}
+_RUNNERS: dict[Stage, tuple[Runner, ...]] = {
+    "plan_review": ("wade", "comitia"),
+    "implementation_review": ("wade", "magoo"),
+    "pr_review": ("github", "magoo"),
+}
+
+
+class _ProjectLoader(yaml.SafeLoader):
+    """A repeated key could silently erase a required check."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        result = super().construct_mapping(node, deep=deep)
+        if len(result) != len(node.value):
+            raise ConfigError("Duplicate project setting. Keep one entry for each key.")
+        return result
+
+
+def parse_settings(content: bytes) -> DeliveryConfig:
+    try:
+        raw = yaml.load(content.decode("utf-8"), Loader=_ProjectLoader)
+        if not isinstance(raw, dict) or type(raw.get("version")) is not int or raw["version"] != 3:
+            raise ConfigError(
+                "WADE v2 requires version: 3. Preserve the old .wade.yml separately and "
+                "run wade init for a fresh setup."
+            )
+        config = DeliveryConfig.model_validate(raw)
+    except (yaml.YAMLError, UnicodeError, RecursionError):
+        raise ConfigError("Cannot read .wade.yml as UTF-8 YAML. Check the file.") from None
+    except ValidationError as exc:
+        problems = [
+            f"{'.'.join(map(str, error['loc']))} — {error['msg']}"
+            for error in exc.errors(include_input=False)
+        ]
+        raise ConfigError("Invalid .wade.yml\n" + "\n".join(problems)) from None
+
+    if config.project.base_branch is not None and not is_valid_git_ref(config.project.base_branch):
+        raise ConfigError("Invalid project.base_branch. Provide a branch name such as feature/api.")
+    recipes = config.recipes
+    shortcut = recipes.definitions.get("pr-only")
+    if shortcut and (
+        shortcut.planning == "if_missing"
+        or shortcut.planner
+        or shortcut.plan_review
+        or shortcut.implementation_review
+    ):
+        raise ConfigError(
+            "pr-only skips planning and internal reviews. Use a different recipe name "
+            "to configure those stages."
+        )
+    for name in recipes.by_complexity.values():
+        if name == "pr-only":
+            raise ConfigError("pr-only must be chosen explicitly with --recipe pr-only.")
+        if name not in _BUILTINS and name not in recipes.definitions:
+            raise ConfigError(f"No definition for recipe {name!r}.")
+    for name in {*_BUILTINS, *recipes.definitions}:
+        for stage in _RUNNERS:
+            _review(config, name, stage)
+    return config
+
+
+def _review(config: DeliveryConfig, name: str, stage: Stage) -> Review | None:
+    """Keep each stage independent. Switching runners drops that runner's options."""
+    builtin = _BUILTINS.get(name, _BUILTINS["feature"])
+    named = config.recipes.definitions.get(name, Recipe())
+    allowed = _RUNNERS[stage]
+    review: Review | None = Review(runner=allowed[0], max_rounds=1)
+    for layer in (builtin, config.recipes.defaults, named):
+        override: Review | bool | None = getattr(layer, stage)
+        if override is None:
+            continue
+        if not isinstance(override, Review):
+            review = None
+            continue
+        current = review or Review(runner=allowed[0], max_rounds=1)
+        if override.runner and override.runner != current.runner:
+            current = Review(max_rounds=current.max_rounds)
+        review = current.model_copy(update=override.model_dump(exclude_none=True))
+    if review is None:
+        return None
+    if review.runner not in allowed:
+        raise ConfigError(f"{name}.{stage} requires {' or '.join(allowed)}.")
+    if review.runner != "github" and (review.bots or review.reviewers):
+        raise ConfigError(f"{name}.{stage} needs the github runner to request reviewers or bots.")
+    if review.tool and review.runner != "wade":
+        raise ConfigError(f"{name}.{stage} can select a tool only with runner: wade.")
+    if review.profile and review.runner not in ("comitia", "magoo"):
+        raise ConfigError(f"{name}.{stage} profiles belong to Comitia or Magoo.")
+    return review
+
+
+def resolve_recipe(
+    config: DeliveryConfig,
+    task: Task,
+    *,
+    explicit: str | None = None,
+    has_plan: bool = False,
+    use_brief: bool = False,
+) -> ResolvedRecipe:
+    complexity = parse_complexity_from_labels(task.labels) or parse_complexity_from_body(task.body)
+    complexity = complexity or task.complexity
+    recipes = config.recipes
+    if explicit is not None:
+        name, reason = explicit, "--recipe"
+    elif complexity and complexity in recipes.by_complexity:
+        name, reason = recipes.by_complexity[complexity], "recipes.by_complexity"
+    else:
+        name = DEFAULTS.get(complexity or Complexity.MEDIUM, "feature")
+        reason = "built-in mapping" if complexity else "no complexity specified"
+    if name not in _BUILTINS and name not in recipes.definitions:
+        raise ConfigError(f"Unknown recipe {name!r}. Check recipes.definitions or use feature.")
+    builtin = _BUILTINS.get(name, _BUILTINS["feature"])
+    defaults = recipes.defaults
+    named = recipes.definitions.get(name, Recipe())
+    planning = named.planning or defaults.planning or builtin.planning
+    needs_plan = name != "pr-only" and planning == "if_missing" and not (has_plan or use_brief)
+    if "plan_review" in config.project.required_reviews and not (needs_plan or has_plan):
+        raise ConfigError(
+            f"{name} cannot skip plan_review. Use a reviewed plan or choose a planning recipe."
+        )
+
+    def participant(tool: AIToolID | None) -> Participant:
+        selected = tool or config.ai.default_tool
+        if not selected:
+            raise ConfigError("Choose ai.default_tool in .wade.yml before starting this recipe.")
+        choice = config.models.get(selected, {}).get(complexity or Complexity.MEDIUM, ModelChoice())
+        return Participant(tool=selected, model=choice.model, effort=choice.effort)
+
+    writer = participant(named.writer or defaults.writer)
+    planner = participant(named.planner or defaults.planner or writer.tool) if needs_plan else None
+    implementation = _review(config, name, "implementation_review") if name != "pr-only" else None
+    required = config.project.required_reviews
+    offer_quick_fix = (
+        name == "pr-only"
+        and "pr_review" not in required
+        and _review(config, "quick-fix", "implementation_review") is not None
+    )
+
+    def stage_choice(stage: Stage, settings: Review | None) -> ReviewChoice | None:
+        published = stage == "pr_review"
+        mandatory = stage in required or (published and implementation is None)
+        if settings is None:
+            if mandatory:
+                suggestion = (
+                    "Choose quick-fix."
+                    if offer_quick_fix
+                    else "Choose a recipe that includes this stage."
+                )
+                raise ConfigError(f"{name} cannot skip {stage}. {suggestion}")
+            return None
+        runner = settings.runner or _RUNNERS[stage][0]
+        if (
+            published
+            and mandatory
+            and runner == "github"
+            and not (settings.bots or settings.reviewers)
+        ):
+            hint = " Or choose quick-fix." if offer_quick_fix else ""
+            raise ConfigError(f"Name a PR reviewer or bot, or select Magoo.{hint}")
+        author = planner if stage == "plan_review" else writer
+        reviewer = (
+            participant(settings.tool or (author.tool if author else None))
+            if runner == "wade"
+            else None
+        )
+        return ReviewChoice(
+            runner=runner,
+            reviewer=reviewer,
+            profile=settings.profile,
+            bots=settings.bots or (),
+            reviewers=settings.reviewers or (),
+            max_rounds=settings.max_rounds or 1,
+            required=not published or mandatory,
+            optional=published and name == "quick-fix" and not mandatory,
+        )
+
+    return ResolvedRecipe(
+        name=name,
+        reason=reason,
+        complexity=complexity,
+        planning="new"
+        if needs_plan
+        else "reuse"
+        if has_plan
+        else "brief"
+        if use_brief
+        else "direct",
+        planner=planner,
+        writer=writer,
+        plan_review=stage_choice("plan_review", _review(config, name, "plan_review"))
+        if needs_plan
+        else None,
+        implementation_review=stage_choice("implementation_review", implementation),
+        pr_review=stage_choice("pr_review", _review(config, name, "pr_review")),
+        max_repairs=named.max_repairs or defaults.max_repairs or 2,
+    )

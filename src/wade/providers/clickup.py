@@ -264,6 +264,16 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         """Read a single task by its ID."""
         return _parse_clickup_task(self._read_task_data(task_id))
 
+    def read_workspace_task(self, task_id: str) -> Task:
+        """Do not attribute a task from another accessible workspace to this project."""
+        data = self._read_task_data(task_id)
+        if str(data.get("team_id", "")) != self._team_id:
+            raise ValueError("Cannot verify the ClickUp workspace for this task.")
+        return _parse_clickup_task(data)
+
+    def close(self) -> None:
+        self._client.close()
+
     def update_task(
         self,
         task_id: str,
