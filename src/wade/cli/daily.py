@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 
 import typer
 
-from wade.cli.activity import _errors
+from wade.cli.activity import personal_errors
 from wade.models.daily import Action, Coverage, NextAction, Standup
 from wade.services import daily, daily_sources, daily_views
 from wade.ui.console import literal
@@ -23,7 +23,7 @@ def link_cmd(
     task_id: str = typer.Argument(..., help="Exact tracker ID."), as_json: Json = False
 ) -> None:
     """Verify a task and group this branch with it locally."""
-    with _errors():
+    with personal_errors():
         result = daily_sources.link(Path.cwd(), task_id)
         if as_json:
             typer.echo(result.model_dump_json())
@@ -36,7 +36,7 @@ def link_cmd(
 
 def unlink_cmd() -> None:
     """Remove the current branch's local task link, keeping any verified PR."""
-    with _errors():
+    with personal_errors():
         result = daily_sources.link(Path.cwd(), None)
         typer.echo(literal(f"No local task link on {result.checkout.branch}."))
 
@@ -63,7 +63,7 @@ def _show_coverage(sources: tuple[Coverage, ...]) -> None:
 
 def status_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = False) -> None:
     """Refresh worktrees, checkpoints, tasks, PRs and review evidence."""
-    with _errors():
+    with personal_errors():
         data = daily.collect(repo, offline=offline)
         if as_json:
             typer.echo(data.model_dump_json())
@@ -110,7 +110,7 @@ def _attention(action: Action) -> str:
 
 def today_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = False) -> None:
     """Show what needs attention and explain the first choice."""
-    with _errors():
+    with personal_errors():
         data = daily.collect(repo, offline=offline)
         if as_json:
             typer.echo(data.model_dump_json())
@@ -125,7 +125,7 @@ def today_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = False
 
 def next_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = False) -> None:
     """Explain the first actionable choice from today without starting work."""
-    with _errors():
+    with personal_errors():
         data = daily.collect(repo, offline=offline)
         first = next((x for x in data.attention if x.actionable), None)
         if as_json:
@@ -155,6 +155,8 @@ def _report(report: Standup, style: str) -> None:
     for row in report.observed:
         refs = []
         for source in row.evidence:
+            if source in row.text:
+                continue
             if "/commit/" in source and any("/pull/" in ref for ref in row.evidence):
                 continue
             if source.startswith("https://") and style == "markdown":
@@ -191,7 +193,7 @@ def standup_cmd(
         report_day = date.fromisoformat(day) if day else date.today()
     except ValueError:
         raise typer.BadParameter("Use YYYY-MM-DD.", param_hint="--date") from None
-    with _errors():
+    with personal_errors():
         view = daily.collect(repo, day=report_day, offline=offline)
         report = daily_views.standup(view, tuple(plan or ()))
         if as_json or style == "json":

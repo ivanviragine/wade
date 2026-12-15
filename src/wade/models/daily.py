@@ -66,6 +66,11 @@ class Feed(_Fact):
     gaps: tuple[str, ...] = ()
 
 
+class CachedFeed(_Fact):
+    scope: str
+    feed: Feed
+
+
 class Association(_Fact):
     """An explicit branch link or a PR verified during refresh."""
 

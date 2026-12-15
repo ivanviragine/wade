@@ -18,7 +18,7 @@ from wade.git.repo import GitError
 from wade.models.activity import Exclusions, Registration
 from wade.models.config import ProviderID, Tracker
 from wade.models.continuity import Checkout, TaskKey
-from wade.models.daily import Association, Coverage, Feed, ProjectFacts, TaskFact
+from wade.models.daily import Association, CachedFeed, Coverage, Feed, ProjectFacts, TaskFact
 from wade.models.task import TaskState
 from wade.providers import daily as sources
 from wade.providers.clickup import ClickUpProvider, MissingClickUpTokenError
@@ -216,8 +216,22 @@ def refresh(
         tracker.model_dump_json() if tracker else None,
         rules.model_dump_json(),
     )
-    name = source.value + "-" + hashlib.sha256(repr(identity).encode()).hexdigest() + ".json"
+    scope = hashlib.sha256(repr(identity).encode()).hexdigest()
+    name = source.value + ".json"
     folder = ("personal", "observations", associations.project_id(project.common_dir))
+    cached = None
+    data = safe_state.read_state_file(Path.home(), folder, name)
+    if data:
+        try:
+            record = CachedFeed.model_validate_json(data)
+            if record.scope == scope:
+                cached = _filter(record.feed, rules, tracker, hidden)
+        except ValueError:
+            facts.gaps.append("unreadable offline copy")
+        # Keep only a replaceable observation per source. Never prune handoffs,
+        # developer links or original local activity when filters change.
+        if cached is None and not safe_state.delete_state_file(Path.home(), folder, name):
+            facts.gaps.append("could not clear obsolete offline copy")
     local = source == ProviderID.MARKDOWN
     skip = offline and not local
     message = "offline" if skip else "refresh unavailable"
@@ -279,7 +293,10 @@ def refresh(
                             gaps.append("could not save changed exclusions")
             feed = _filter(feed, rules, tracker, hidden)
             if not timed_out and not safe_state.atomic_write_state_file(
-                Path.home(), folder, name, feed.model_dump_json().encode()
+                Path.home(),
+                folder,
+                name,
+                CachedFeed(scope=scope, feed=feed).model_dump_json().encode(),
             ):
                 gaps.append("could not save offline copy")
             return feed, Coverage(
@@ -293,21 +310,18 @@ def refresh(
             message = "refresh timed out"
         except MissingClickUpTokenError as exc:
             message = str(exc)
+        except (KeyError, TypeError, AttributeError):
+            message = "unexpected provider response"
         except _READ_ERRORS:
             pass
-    data = safe_state.read_state_file(Path.home(), folder, name)
-    if data:
-        try:
-            cached = _filter(Feed.model_validate_json(data), rules, tracker, hidden)
-            return cached, Coverage(
-                project=project.alias,
-                source=source,
-                at=cached.observed_at,
-                state="cached",
-                gaps=(message, *cached.gaps),
-            )
-        except ValueError:
-            message += " and cached data unreadable"
+    if cached:
+        return cached, Coverage(
+            project=project.alias,
+            source=source,
+            at=cached.observed_at,
+            state="cached",
+            gaps=(message, *cached.gaps),
+        )
     return None, Coverage(
         project=project.alias, source=source, state="unavailable", gaps=(message,)
     )

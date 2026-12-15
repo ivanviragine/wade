@@ -22,7 +22,8 @@ activity_app = typer.Typer(help="Control offline activity collection.", no_args_
 
 
 @contextmanager
-def _errors() -> Iterator[None]:
+def personal_errors() -> Iterator[None]:
+    """Present a local workflow error consistently across personal commands."""
     try:
         yield
     except registration.PERSONAL_ERRORS as exc:
@@ -97,7 +98,7 @@ def add(
     ] = None,
 ) -> None:
     """Preview and register this repository. Hooks are enabled by default."""
-    with _errors():
+    with personal_errors():
         change = registration.add(
             path,
             alias=alias,
@@ -134,7 +135,7 @@ def add(
 @repo_app.command("list")
 def list_repos(as_json: bool = typer.Option(False, "--json")) -> None:
     """Show local aliases, covered checkouts and installed hosts."""
-    with _errors():
+    with personal_errors():
         state = registry()
         if as_json:
             typer.echo(state.model_dump_json())
@@ -159,7 +160,7 @@ def list_repos(as_json: bool = typer.Option(False, "--json")) -> None:
 @repo_app.command("remove")
 def remove(alias: str = typer.Argument(...)) -> None:
     """Stop observation and retain the original history and work."""
-    with _errors():
+    with personal_errors():
         _apply(registration.remove(alias), ["repo", "remove", alias])
         typer.echo(f"Removed {alias}. Local history preserved.")
 
@@ -167,7 +168,7 @@ def remove(alias: str = typer.Argument(...)) -> None:
 @activity_app.command("off")
 def off(repo: str | None = typer.Option(None, "--repo")) -> None:
     """Disable hook collection everywhere or for one alias."""
-    with _errors():
+    with personal_errors():
         _apply(registration.toggle(False, repo), ["activity", "off"])
         typer.echo("Hooks off for " + (repo or "all repositories") + ".")
 
@@ -175,7 +176,7 @@ def off(repo: str | None = typer.Option(None, "--repo")) -> None:
 @activity_app.command("on")
 def on(repo: str | None = typer.Option(None, "--repo")) -> None:
     """Enable the global switch or opt a repository back in."""
-    with _errors():
+    with personal_errors():
         command = ["activity", "on"] + (["--repo", repo] if repo is not None else [])
         _apply(registration.toggle(True, repo), command, confirm=True)
         typer.echo("Updated collection. Run wade repo list for coverage.")
@@ -191,7 +192,7 @@ def sync(
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Import missing commits attributed to your Git email. Works with hooks off."""
-    with _errors():
+    with personal_errors():
         result = activity.sync(alias=repo, days=days, dry_run=dry_run)
         if as_json:
             typer.echo(result.model_dump_json())

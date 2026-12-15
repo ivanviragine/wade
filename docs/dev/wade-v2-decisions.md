@@ -70,11 +70,15 @@ Keep the commit ID and time even for a very large commit. Show a partial path sa
 
 **Keep personal connections local.** A registration can override the project tracker for daily reads. A GitHub origin still supplies PRs when the team's tasks live elsewhere. Check the native ClickUp ID first. On a missing or invalid native ID, [look up a custom ID in the selected workspace](https://developer.clickup.com/reference/gettask) and check the response. Keep the native key for grouping, with the verified custom ID for display and lookup. The environment variable name is the only credential reference.
 
+Treat [authorization errors](https://developer.clickup.com/docs/common_errors) as failures to establish access. A failed authorization alone gives no evidence that the developer meant to use a custom ID.
+
 **Start with local evidence.** Give network requests the time remaining from a shared ten-second budget. A recent window of 25 GitHub PRs and open issues, one ClickUp page and lookups for missing linked tasks keep the daily commands interactive. Label partial windows and cache times. Keep an offline copy per checkout group, origin, connection and exclusion policy. A change of origin or filters cannot reuse the previous feed. Withhold linked activity if current filters leave eligibility uncertain.
 
 **Link work without taking it over.** Store the task association separately from the checkpoint so a developer can link after parking and undo that link offline. Only a unique repository, branch and commit match on refresh can attach a browser PR to a checkpoint. A conflicting issue link or ambiguous PR keeps the evidence separate. Reuse the same observations for all four commands. Status suggestions need current evidence and a known mapping.
 
 After discovery, a verified PR stays attached to its branch when the developer adds a local commit. Report the difference and withhold a status suggestion until the heads agree. Check saved associations on inactive branches before showing provider results under task or list exclusions. Otherwise switching away from a private branch could reveal its PR.
+
+Keep personal links separate from the handoff's own task and PR. A personal link can supply a missing value. Repeated parking must neither copy a temporary association into the permanent checkpoint nor erase an explicit task. Retain one replaceable cache per provider and checkout group. Discard that cache on a scope change without removing the developer's activity history.
 
 When two registrations refer to the same verified task, show it once and identify each checkout's project. Require fresh, compatible tracker observations across that work before suggesting a move. A missing prerequisite is a reason to check the dependency. Only an observed open prerequisite or explicit block holds the work back.
 

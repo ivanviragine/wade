@@ -121,8 +121,13 @@ def _read(common_dir: Path, name: str) -> Checkpoint:
     checkout = saved.snapshot.checkout
     if checkout.common_dir != common_dir or _filename(checkout) != name:
         raise ContinuityError(f"Checkpoint {name} belongs to a different checkout.")
+    return saved
+
+
+def _with_links(saved: Checkpoint) -> Checkpoint:
+    """Overlay personal links for display without freezing them into a checkpoint."""
     try:
-        links = associations.links(checkout, saved.links)
+        links = associations.links(saved.snapshot.checkout, saved.links)
     except associations.AssociationError as exc:
         raise ContinuityError(str(exc)) from exc
     return saved.model_copy(update={"links": links})
@@ -152,7 +157,7 @@ def checkpoints(common_dir: Path, *, notices: list[str] | None = None) -> list[C
         if not name.endswith(".json"):
             continue
         try:
-            saved = _read(common_dir, name)
+            saved = _with_links(_read(common_dir, name))
             records.append(saved.model_copy(update={"snapshot": _visible(saved.snapshot)}))
         except _ExcludedBranchError:
             continue
@@ -185,11 +190,7 @@ def park(
             # Git path/status pairs cannot establish that two dirty files match.
             if last_check is None and not state.changes and state == previous.snapshot:
                 last_check = previous.last_check
-    if links is None:
-        try:
-            links = associations.links(checkout, WorkLinks())
-        except associations.AssociationError as exc:
-            raise ContinuityError(str(exc)) from exc
+    links = links or WorkLinks()
     if links.pr and links.pr.repository != checkout.repository:
         raise ContinuityError("The linked PR belongs to a different repository.")
     task = links.task
@@ -214,9 +215,10 @@ def park(
         )
         saved = saved.model_copy(update={"snapshot": partial})
         data = saved.model_dump_json().encode()
+    resolved = _with_links(saved)
     if not safe_state.atomic_write_state_file(Path.home(), directory, name, data):
         raise ContinuityError("Could not save the private checkpoint. Your edits are intact.")
-    return saved
+    return resolved
 
 
 def resume(
@@ -252,7 +254,12 @@ def resume(
                 continue
             if task.task_id != task_id:
                 link_record = associations.current(saved)
-                if not link_record or not link_record.task or link_record.task.custom_id != task_id:
+                if (
+                    not link_record
+                    or not link_record.task
+                    or link_record.task.key != task
+                    or link_record.task.custom_id != task_id
+                ):
                     continue
             if scoped_task and (task.provider, task.scope) != (
                 scoped_task.provider,

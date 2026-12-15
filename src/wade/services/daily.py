@@ -105,7 +105,13 @@ def _check_links(facts: ProjectFacts) -> None:
             facts.local.pop(name, None)
             if link.checkout.branch:
                 facts.hidden.add(link.checkout.branch)
-            facts.gaps.append("some linked work withheld under exclusions")
+            facts.gaps.append("linked work withheld because task or list eligibility is unverified")
+
+
+def _share(deadline: float, remaining: int) -> float:
+    """Leave time for later sources. Unused time stays in the shared budget."""
+    now = time.monotonic()
+    return min(deadline, now + (deadline - now) / remaining)
 
 
 def _providers(facts: ProjectFacts, *, offline: bool, deadline: float) -> None:
@@ -117,8 +123,10 @@ def _providers(facts: ProjectFacts, *, offline: bool, deadline: float) -> None:
         sources.append(ProviderID.GITHUB)
     if ProviderID.CLICKUP not in sources:
         _check_links(facts)
-    for source in sources:
-        feed, coverage = daily_sources.refresh(facts, source, offline=offline, deadline=deadline)
+    for index, source in enumerate(sources):
+        feed, coverage = daily_sources.refresh(
+            facts, source, offline=offline, deadline=_share(deadline, len(sources) - index)
+        )
         facts.sources.append(coverage)
         if feed is not None:
             facts.tasks.update((task.key, task) for task in feed.tasks)
@@ -370,8 +378,8 @@ def collect(
                 )
             )
     groups: dict[TaskKey | PullRequestKey | str, Work] = {}
-    for facts in valid:
-        _providers(facts, offline=offline, deadline=deadline)
+    for index, facts in enumerate(valid):
+        _providers(facts, offline=offline, deadline=_share(deadline, len(valid) - index))
         _combine(facts, groups)
         if not state.enabled or not facts.project.hooks or not state.installed:
             facts.gaps.append("no hook coverage")

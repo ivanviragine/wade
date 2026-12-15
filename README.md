@@ -496,14 +496,21 @@ association and keeps the checkpoint and verified PR. Neither command
 edits Git or the tracker. A suggested ClickUp status is only a suggestion.
 
 Each refresh starts with local work and shares a ten-second budget for
-provider reads. WADE checks recent GitHub PRs and open issues, the first
-ClickUp task page and explicitly linked tasks. Coverage shows partial
+collection. WADE checks the 25 most recently updated GitHub PRs and open
+issues, the first ClickUp task page and explicitly linked tasks. Older
+reports can miss PRs and reviews outside that window. Coverage shows partial
 results, failures and the time of a cached response. `--offline` skips
-network reads. Personal storage includes task titles, IDs, status, review
+network reads. Refresh may record local commit evidence, update the offline
+copy and remember a verified PR for a link or checkpoint. It never posts
+anything or changes your branch. Personal storage includes task titles, IDs, status, review
 links and PR metadata. It omits task descriptions and review bodies. Use
 `--exclude-task ID` or `--exclude-list ID` at registration to limit collection.
 When a linked task moves into an excluded list, WADE withholds that work.
 Use `wade unlink` to remove the old association before tracking the branch again.
+To reset a personal connection or filters, use `wade repo remove ALIAS` and
+register again with your preferred settings. Original checkpoint and activity
+records stay on disk. A change in scope expires the previous provider cache
+the next time that source is read.
 
 ### Park and resume local work
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import date
-from pathlib import Path
 
 from wade.models.config import ProviderID, Tracker
 from wade.models.daily import Action, Daily, ReportLine, Standup, TaskFact, Work
@@ -175,7 +174,7 @@ def standup(view: Daily, plans: tuple[str, ...]) -> Standup:
             if evidence:
                 parts.append(f"{row.project} · {branch} · " + ", ".join(evidence))
                 if edits or dirty:
-                    refs.append(f"{Path(location.path).name} · {branch}")
+                    refs.append(f"{row.project} · {branch}")
         for pull in work.pulls:
             number = pull.key.number
             if pull.author and pull.merged_at and pull.merged_at.astimezone().date() == view.date:

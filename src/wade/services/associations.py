@@ -97,4 +97,9 @@ def links(place: Checkout, existing: WorkLinks) -> WorkLinks:
     value = current(place)
     if not value:
         return existing
-    return WorkLinks(task=value.task.key if value.task else None, pr=value.pr or existing.pr)
+    task = value.task.key if value.task else None
+    if existing.task and task and existing.task != task:
+        return existing
+    if existing.pr and value.pr and existing.pr != value.pr:
+        return existing
+    return WorkLinks(task=existing.task or task, pr=existing.pr or value.pr)

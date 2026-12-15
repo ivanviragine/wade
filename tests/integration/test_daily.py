@@ -13,7 +13,9 @@ import pytest
 from typer.testing import CliRunner
 
 from wade.cli.main import app
-from wade.services import daily, daily_sources, registration
+from wade.models.config import ProviderID
+from wade.models.continuity import TaskKey, WorkLinks
+from wade.services import continuity, daily, daily_sources, registration
 from wade.utils.http import APIError, HTTPClient
 
 runner = CliRunner()
@@ -236,6 +238,35 @@ def test_markdown_links_are_local_exact_and_require_confirmation_to_replace(
     assert tasks.read_bytes() == original and "PRIVATE BODY" not in files()
 
 
+def test_a_verified_pr_can_supplement_an_explicit_task_on_repark(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add")
+    cli("park")
+    github(monkeypatch, [pull()])
+    cli("status")
+    task = TaskKey(provider=ProviderID.GITHUB, scope=REPO, task_id="42")
+    saved = continuity.park(project, links=WorkLinks(task=task))
+    assert saved.links.pr and saved.links.pr.number == 107
+    assert continuity.resume(project, pr=107).checkpoint.links.task == task
+    assert continuity.park(project).links == saved.links
+    assert continuity.resume(project, task_id="42").checkpoint.links == saved.links
+
+
+def test_unlinked_personal_task_does_not_reappear_after_reparking(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clickup(monkeypatch)
+    connect()
+    cli("link", "PAY-142")
+    cli("park")
+    cli("park", "--next", "Continue")
+    cli("unlink")
+    assert result("park")["links"]["task"] is None
+    cli("resume", "PAY-142", ok=False)
+
+
 @pytest.mark.parametrize("case", ["wrong-head", "fork", "ambiguous", "branch-only"])
 def test_uncertain_browser_activity_does_not_retarget_a_checkpoint(
     project: Path, monkeypatch: pytest.MonkeyPatch, case: str
@@ -330,6 +361,25 @@ def test_submitted_reviews_use_local_dates_and_never_credit_bots_or_replies(
     assert "PRIVATE REVIEW" not in files()
 
 
+def test_slow_first_repository_leaves_time_for_the_second(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add", "--as", "first")
+    second = project.parent / "other"
+    git("clone", "-q", "--local", str(project), str(second))
+    monkeypatch.chdir(second)
+    git("remote", "set-url", "origin", ORIGIN)
+    cli("repo", "add", "--as", "second")
+    request = github(monkeypatch, [pull()])
+    request.side_effect = [subprocess.TimeoutExpired(["gh"], 5), request.return_value]
+    view = daily.collect(seconds=60)
+    timeouts = [call.kwargs["timeout"] for call in request.call_args_list]
+    assert 0 < timeouts[0] <= 30 < timeouts[1] <= 60
+    assert [s.state for s in view.coverage if s.source == "github"] == ["unavailable", "current"]
+    assert any(w.pulls for w in view.work)
+
+
 def test_submitted_summary_counts_even_with_replies_and_flags_partial_comment_evidence(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -420,6 +470,20 @@ def test_new_filters_hide_linked_evidence_in_all_views(
     cli("resume", "PAY-142", ok=False)
     cli("unlink")
     assert "local.txt" in cli("status", "--json")
+
+
+def test_changing_exclusions_expires_the_old_observation_even_offline(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = clickup(monkeypatch)
+    connect()
+    assert "Retry checkout" in cli("status")
+    assert "Retry checkout" in files()
+    cli("repo", "add", "--exclude-task", "PAY-142")
+    request.reset_mock()
+    assert "Retry checkout" not in cli("status", "--offline")
+    assert "Retry checkout" not in files()
+    request.assert_not_called()
 
 
 def test_changed_clickup_list_withholds_previous_branch_and_browser_pr(

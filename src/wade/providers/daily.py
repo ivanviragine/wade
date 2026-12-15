@@ -82,7 +82,15 @@ def _nodes(raw: dict[str, Any], field: str, gaps: set[str]) -> list[dict[str, An
 
 def _github_issue(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> TaskFact:
     labels = {str(item["name"]).casefold() for item in _nodes(row, "labels", gaps)}
-    blocked = any(item.get("state") != "CLOSED" for item in _nodes(row, "blockedBy", gaps))
+    dependencies = _nodes(row, "blockedBy", gaps)
+    blocked: bool | None = "blocked" in labels or any(
+        item.get("state") == "OPEN" for item in dependencies
+    )
+    connection = row.get("blockedBy") or {}
+    if not blocked and (
+        connection.get("nodes") is None or (connection.get("pageInfo") or {}).get("hasNextPage")
+    ):
+        blocked = None
     due = (row.get("milestone") or {}).get("dueOn")
     return TaskFact(
         key=TaskKey(provider=ProviderID.GITHUB, scope=repository, task_id=str(row["number"])),
@@ -92,7 +100,7 @@ def _github_issue(repository: str, row: dict[str, Any], viewer: str, gaps: set[s
         observed_at=datetime.now(UTC),
         url=row["url"],
         assigned=any(a["login"] == viewer for a in _nodes(row, "assignees", gaps)),
-        blocked=blocked or "blocked" in labels,
+        blocked=blocked,
         due=date.fromisoformat(due[:10]) if due else None,
         priority=1 if labels & {"urgent", "priority:high", "p0", "p1"} else None,
     )
