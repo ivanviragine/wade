@@ -89,6 +89,18 @@ def status_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = Fals
                     f"{len(row.snapshot.changes)} changed paths" if row.snapshot else "historical"
                 )
                 typer.echo(literal(f"  {row.project} · {row.location.path} · {branch} · {state}"))
+                if row.delivery:
+                    delivery = row.delivery
+                    checked = (
+                        "no checks yet"
+                        if delivery.passed is None
+                        else ("last check passed" if delivery.passed else "last check failed")
+                    )
+                    typer.echo(
+                        literal(
+                            f"  {delivery.recipe} · {delivery.phase} → {delivery.base} · {checked}"
+                        )
+                    )
                 if row.checkpoint:
                     check = row.checkpoint.last_check or "no check recorded"
                     note = row.checkpoint.next_action or "wade resume"
@@ -102,12 +114,15 @@ def status_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = Fals
                     )
                 )
             if item.suggestion:
-                typer.echo(literal(f"  Suggested status · {item.suggestion}"))
+                typer.echo(literal(f"  Suggested status · {item.suggestion} · {item.command}"))
         _show_coverage(data.coverage)
 
 
 def _attention(action: Action) -> str:
-    return literal(f"{', '.join(action.projects)} · {action.subject} · {action.reason}")
+    label = literal(f"{', '.join(action.projects)} · {action.subject} · {action.reason}")
+    if action.command:
+        label += "\n      " + literal(action.command)
+    return label
 
 
 def today_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = False) -> None:

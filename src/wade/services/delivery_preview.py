@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+import subprocess
+import time
 from contextlib import closing
 from pathlib import Path
 
 import httpx
+from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
-from wade.config.recipes import resolve_recipe
+from wade.config.recipes import recipe_names, resolve_recipe
 from wade.git.checkout import primary_checkout, snapshot
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import TaskKey
@@ -78,13 +81,27 @@ def read_task(root: Path, provider: ProviderConfig, key: TaskKey) -> Task:
                 task = clickup.read_workspace_task(key.task_id)
         else:
             task = MarkdownIssueProvider(provider, project_root=root).read_task(key.task_id)
-    except (APIError, CommandError, httpx.HTTPError, MarkdownProviderError) as exc:
+    except (
+        APIError,
+        CommandError,
+        httpx.HTTPError,
+        MarkdownProviderError,
+        KeyError,
+        TypeError,
+        ValidationError,
+        subprocess.TimeoutExpired,
+    ) as exc:
         raise ConfigError(
             f"Cannot read {key.provider} task {key.task_id!r}. Check the ID, connection and access."
         ) from exc
     if task.id != key.task_id:
         raise ConfigError(f"{key.provider} returned a different task ID. Refresh the task.")
     return task
+
+
+def choices(request: Preview) -> tuple[str, ...]:
+    names = recipe_names(request.target.config)
+    return (request.recipe.name, *(name for name in names if name != request.recipe.name))
 
 
 def preview(
@@ -102,9 +119,19 @@ def preview(
     config = target.config
     checkout = snapshot(path).checkout
     key = task_key(checkout, config.provider, task_id)
+    custom_id = list_id = None
+    if key.provider == ProviderID.CLICKUP:
+        try:
+            with closing(ClickUpProvider(config.provider)) as clickup:
+                task, fact = clickup.resolve_task(task_id, time.monotonic() + 30)
+        except (APIError, httpx.HTTPError, KeyError, TypeError, ValidationError):
+            raise ConfigError("Cannot verify this ClickUp task. Check its ID and access.") from None
+        key = task_key(checkout, config.provider, task.id)
+        custom_id, list_id = fact.custom_id, fact.list_id
+    else:
+        task = read_task(primary_checkout(path), config.provider, key)
     if accepted and accepted.task != key:
         raise ConfigError("This plan belongs to a different task or tracker.")
-    task = read_task(primary_checkout(path), config.provider, key)
     if task.state == TaskState.CLOSED:
         raise ConfigError(f"Task {task_id!r} is closed. Check its status before implementation.")
     digest = scope_digest(task)
@@ -114,6 +141,8 @@ def preview(
         )
     return Preview(
         key=key,
+        custom_id=custom_id,
+        list_id=list_id,
         task=task,
         scope_digest=digest,
         plan=accepted,

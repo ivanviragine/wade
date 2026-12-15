@@ -75,8 +75,11 @@ def _parse_gh_task(raw: dict[str, Any]) -> Task:
     state = TaskState.CLOSED if state_str == "closed" else TaskState.OPEN
 
     body = raw.get("body", "") or ""
+    children = raw.get("sub_issues_summary") or {}
 
     return Task(
+        has_open_children=children.get("total", 0) > children.get("completed", 0),
+        has_open_blockers=bool((raw.get("issue_dependencies_summary") or {}).get("blocked_by")),
         id=str(raw.get("number", "")),
         title=raw.get("title", ""),
         body=body,
@@ -118,6 +121,29 @@ class GitHubProvider(AbstractTaskProvider):
             url=raw["html_url"], createdAt=raw.get("created_at"), updatedAt=raw.get("updated_at")
         )
         return _parse_gh_task(raw)
+
+    def close_issue(self, repository: str, task_id: str) -> None:
+        """Never infer the target from the caller's working directory or retry a write."""
+        if not re.fullmatch(r"[1-9][0-9]*", task_id):
+            raise ValueError("A GitHub issue ID must be a positive decimal number.")
+        host, owner, name = repository.split("/")
+        run(
+            [
+                "gh",
+                "api",
+                "--hostname",
+                host,
+                "--method",
+                "PATCH",
+                f"repos/{owner}/{name}/issues/{task_id}",
+                "-f",
+                "state=closed",
+                "-f",
+                "state_reason=completed",
+            ],
+            check=True,
+            timeout=20,
+        )
 
     def list_tasks(
         self,

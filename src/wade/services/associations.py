@@ -5,13 +5,17 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from wade.models.activity import Exclusions, Location
 from wade.models.config import ProviderID
-from wade.models.continuity import Checkout, WorkLinks
+from wade.models.continuity import Checkout, TaskKey, WorkLinks
 from wade.models.daily import Association, TaskFact
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
+
+if TYPE_CHECKING:
+    from wade.models.recipe import Preview
 
 
 class AssociationError(ValueError):
@@ -78,7 +82,31 @@ def replace(before: Association | None, after: Association) -> None:
             raise AssociationError("Cannot save the local link.")
 
 
-def permitted(task: TaskFact, rules: Exclusions) -> bool:
+def withheld(common: Path, key: TaskKey, *, update: bool | None = None) -> bool:
+    """Remember a moved task without storing a private title or changing a run."""
+    folder = ("personal", "withheld", project_id(common))
+    name = hashlib.sha256(key.model_dump_json().encode()).hexdigest()
+    home = Path.home()
+    try:
+        safe_state.read_state_file_strict(home, folder, name)
+        present = True
+    except safe_state.StateFileError as exc:
+        if not isinstance(exc.__cause__, FileNotFoundError):
+            raise AssociationError("Cannot verify task exclusions.") from exc
+        present = False
+    if update is None or update == present:
+        return present
+    ok = (
+        safe_state.atomic_write_state_file(home, folder, name, b"excluded")
+        if update
+        else safe_state.delete_state_file(home, folder, name)
+    )
+    if not ok:
+        raise AssociationError("Cannot refresh task exclusions.")
+    return update
+
+
+def permitted(task: TaskFact | Preview, rules: Exclusions) -> bool:
     if task.key.task_id in rules.tasks or task.custom_id in rules.tasks:
         return False
     if task.key.provider == ProviderID.CLICKUP and rules.lists:

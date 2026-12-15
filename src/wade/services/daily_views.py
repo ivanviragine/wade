@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from datetime import date
 
 from wade.models.activity import Evidence
@@ -42,11 +43,11 @@ def after_link(row: LocalWork, commit: Evidence) -> bool:
     )
 
 
-def suggestion(work: Work, tracker: Tracker, fresh_pr: bool) -> str | None:
-    """A proposal only. Refuse to guess when labels or evidence conflict."""
-    task = work.task
-    if not task or task.closed or task.blocked is not False or work.uncertain:
-        return None
+def status_names(tracker: Tracker) -> dict[str, tuple[str, ...]]:
+    if tracker.name == ProviderID.MARKDOWN:
+        return {"todo": ("open",), "in_progress": ("in_progress",), "done": ("closed",)}
+    if tracker.name != ProviderID.CLICKUP:
+        return {"todo": ("open",), "done": ("closed",)}
     names: dict[str, tuple[str, ...]] = {
         "todo": ("To Do", "Open", "Backlog"),
         "in_progress": ("In Progress",),
@@ -55,41 +56,84 @@ def suggestion(work: Work, tracker: Tracker, fresh_pr: bool) -> str | None:
         "done": ("Done", "Closed"),
     }
     names.update(tracker.status_aliases.items())
-    states = [k for k, v in names.items() if task.status.casefold() in {n.casefold() for n in v}]
-    if len(states) != 1 or states[0] in ("blocked", "done"):
+    return names
+
+
+def meaning(tracker: Tracker, status: str) -> str | None:
+    states = [
+        k
+        for k, options in status_names(tracker).items()
+        if status.casefold() in {name.casefold() for name in options}
+    ]
+    if len(states) > 1:
+        raise ValueError(
+            f"Ambiguous status {status!r} maps to {', '.join(states)}. Check status_aliases."
+        )
+    return states[0] if states else None
+
+
+def transition(task: TaskFact, tracker: Tracker, target: str) -> str | None:
+    # Markdown can already be in progress. Only ClickUp offers intermediate moves.
+    if tracker.name != ProviderID.CLICKUP and target != "done":
         return None
-    target = None
+    if task.closed or task.blocked is not False:
+        return None
+    current = meaning(tracker, task.status)
+    if current in (None, target, "blocked", "done"):
+        return None
+    names = status_names(tracker).get(target)
+    if names and meaning(tracker, names[0]) == target:
+        return names[0]
+    return None
+
+
+def suggestion(work: Work, tracker: Tracker) -> tuple[str, str | None]:
+    """Route the action to the registration which can verify the evidence again."""
+    task = work.task
+    none = work.project, None
+    if not task or work.uncertain:
+        return none
+    runs = [row for row in work.local if row.delivery]
     if work.pulls:
-        if not fresh_pr or len(work.pulls) != 1:
-            return None
+        if len(work.pulls) != 1:
+            return none
         pull = work.pulls[0]
-        if pull.state in ("closed", "merged"):
-            return None
+        if pull.state == "merged":
+            run = runs[0].delivery if len(runs) == 1 else None
+            if (
+                pull.merged_at
+                and run
+                and run.pr == pull.key
+                and run.covers_task
+                and run.phase == "published"
+                and not _changed(work)
+            ):
+                return runs[0].project, transition(task, tracker, "done")
+            return none
+        source = next((row.project for row in work.local if row.pr == pull.key), None)
+        if not source or pull.state == "closed":
+            return none
         if pull.state == "ready":
-            target = "in_review"
-        elif pull.state == "draft" and states[0] == "in_review":
-            target = "in_progress"
-    if (
-        target is None
-        and states[0] == "todo"
-        and (
-            _changed(work)
-            or any(after_link(row, event) for row in work.local for event in work.commits)
-            or any(e.kind == "edit" for row in work.local for e in row.events)
-        )
-    ):
-        target = "in_progress"
-    if target is None or states[0] == target:
-        return None
-    preferred = names[target][0]
-    return (
-        preferred
-        if sum(
-            preferred.casefold() in {s.casefold() for s in options} for options in names.values()
-        )
-        == 1
-        else None
-    )
+            return source, transition(task, tracker, "in_review")
+        if pull.state == "draft" and meaning(tracker, task.status) == "in_review":
+            return source, transition(task, tracker, "in_progress")
+    if meaning(tracker, task.status) == "todo":
+        for row in work.local:
+            if (
+                (row.delivery and row.delivery.started and row.delivery.phase != "published")
+                or (row.snapshot and row.snapshot.changes)
+                or any(after_link(row, event) for event in work.commits)
+                or any(e.kind == "edit" for e in row.events)
+            ):
+                return row.project, transition(task, tracker, "in_progress")
+    return none
+
+
+def command(project: str, task: TaskFact, status: str) -> str:
+    name = task.custom_id or task.key.task_id
+    args = ["wade", "task", "update"]
+    opts = ["--repo", project, "--status", status]
+    return shlex.join(args + ([*opts, "--", name] if name.startswith("-") else [name, *opts]))
 
 
 def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
@@ -119,7 +163,9 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
         if work.suggestion and task:
             reasons.append((3, f"Consider moving from {task.status} to {work.suggestion}"))
         for row in work.local:
-            if row.checkpoint:
+            if row.delivery and row.delivery.phase in ("parked", "decision"):
+                reasons.append((1, f"Resume {row.delivery.recipe} · {row.delivery.phase}"))
+            elif row.checkpoint and not row.delivery:
                 reasons.append((4, "Resume · " + (row.checkpoint.next_action or "parked checkout")))
         if _changed(work):
             reasons.append((5, "Continue changed files" if task else "Inspect unlinked changes"))
@@ -128,7 +174,16 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
         if not reasons:
             continue
         rank, reason = min(reasons)
+        if work.suggestion and task and not reason.startswith("Consider moving"):
+            reason += f" · {task.status} → {work.suggestion}"
+        if len(work.pulls) == 1:
+            p = work.pulls[0]
+            if p.state == "merged":
+                reason += f" · PR #{p.key.number} merged into {p.base}"
+            elif work.suggestion and f"PR #{p.key.number}" not in reason:
+                reason += f" · PR #{p.key.number} {p.state}"
         action = Action(
+            command=work.command,
             project=work.project,
             projects=work.projects,
             subject=subject(work),
@@ -169,6 +224,14 @@ def standup(view: Daily, plans: tuple[str, ...]) -> Standup:
                 pull = next((p for p in work.pulls if sha in p.commits), None)
                 refs.append(f"https://{pull.key.repository}/commit/{sha}" if pull else sha[:10])
         for row in work.local:
+            delivery = row.delivery
+            if (
+                delivery
+                and delivery.checked_at
+                and delivery.checked_at.astimezone().date() == view.date
+            ):
+                parts.append("Last local check " + ("passed" if delivery.passed else "failed"))
+                refs.append(f"{row.project} · {delivery.recipe}")
             location = row.location
             branch = location.branch or "detached"
             dirty = len(row.snapshot.changes) if row.snapshot and view.date == date.today() else 0
@@ -185,10 +248,22 @@ def standup(view: Daily, plans: tuple[str, ...]) -> Standup:
         for pull in work.pulls:
             number = pull.key.number
             if pull.author and pull.merged_at and pull.merged_at.astimezone().date() == view.date:
-                parts.append(f"PR #{number} merged into {pull.base}")
+                state = ""
+                if work.task and not work.task.closed:
+                    state = f" · task still {work.task.status}"
+                parts.append(f"PR #{number} merged into {pull.base}{state}")
                 refs.append(pull.url)
             elif pull.author and pull.created_at.astimezone().date() == view.date:
                 parts.append(f"Opened PR #{number} for {pull.base} · now {pull.state}")
+                refs.append(pull.url)
+            elif pull.author and any(
+                row.delivery
+                and row.delivery.pr == pull.key
+                and row.delivery.delivered
+                and row.delivery.delivered.astimezone().date() == view.date
+                for row in work.local
+            ):
+                parts.append(f"Updated PR #{number} for {pull.base} · now {pull.state}")
                 refs.append(pull.url)
             submitted = [r for r in pull.reviews if r.submitted_at.astimezone().date() == view.date]
             mine = [r for r in submitted if r.by_viewer and not r.automated]

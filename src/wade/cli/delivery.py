@@ -8,7 +8,7 @@ from pathlib import Path
 import typer
 
 from wade.models.recipe import Participant, Preview, ReviewChoice
-from wade.models.run import Reply
+from wade.models.run import Reply, StatusAction
 from wade.services.delivery.handoff import submit
 from wade.services.delivery_preview import preview
 from wade.services.project_setup import SETUP_ERRORS
@@ -69,7 +69,7 @@ def display_preview(result: Preview, *, reuse: bool = False) -> None:
     task, target, recipe = result.task, result.target, result.recipe
     config = target.config
     source = "approved initial setup" if target.source == "init" else f"origin/{target.base}"
-    typer.echo(f"Task     {literal(task.id)} · {literal(task.title)}")
+    typer.echo(f"Task     {literal(result.custom_id or task.id)} · {literal(task.title)}")
     typer.echo(
         f"Target   {literal(target.base)} at {target.revision[:10]} · {target.reason} · ready PR"
     )
@@ -112,15 +112,53 @@ def run_task(
     use_brief: bool,
     as_json: bool,
     preview_only: bool,
+    edit: bool = False,
 ) -> None:
+    from wade.services import approval, delivery_preview, task_status
     from wade.services.delivery import flow
+    from wade.ui import prompts
 
     try:
         result = preview(Path.cwd(), task_id, base=base, recipe=recipe, use_brief=use_brief)
+        if as_json and edit:
+            raise typer.BadParameter("Use --edit in an interactive preview without --json.")
         if as_json:
             typer.echo(result.model_dump_json())
             return
         display_preview(result)
+        selected: tuple[StatusAction, ...] = ()
+        if edit:
+            if not approval.can_confirm() or not prompts.is_tty():
+                raise ValueError("Edit the preview in a separate interactive terminal.")
+            names = delivery_preview.choices(result)
+            recipe = names[prompts.select("Recipe for this run", list(names))]
+            result = preview(Path.cwd(), task_id, base=base, recipe=recipe, use_brief=use_brief)
+            if (
+                result.recipe.planning == "new"
+                and "plan_review" not in result.target.config.project.required_reviews
+            ):
+                use_brief = prompts.confirm("Use the brief as-is and skip planning?")
+                if use_brief:
+                    result = preview(Path.cwd(), task_id, base=base, recipe=recipe, use_brief=True)
+            actions, warnings = task_status.options(result)
+            for warning in warnings:
+                typer.echo(literal(warning))
+            selected = (
+                tuple(
+                    actions[i]
+                    for i in prompts.multi_select(
+                        "Include optional actions in launch approval",
+                        [literal(task_status.describe(result, a)) for a in actions],
+                    )
+                )
+                if actions
+                else ()
+            )
+            display_preview(result)
+            for action in selected:
+                typer.echo("Included   " + literal(task_status.describe(result, action)))
+        else:
+            typer.echo("Use --edit to change this recipe or include a tracker update.")
         if preview_only:
             typer.echo("Preview only. No writer, check or review started.")
             return
@@ -134,7 +172,9 @@ def run_task(
         if task_id.startswith("-"):
             args.append("--")
         args.append(task_id)
-        display_reply(flow.start(Path.cwd(), result, continuation=shlex.join(args)))
+        display_reply(
+            flow.start(Path.cwd(), result, continuation=shlex.join(args), status_actions=selected)
+        )
     except SETUP_ERRORS as exc:
         typer.echo(literal(str(exc)), err=True)
         raise typer.Exit(1) from None

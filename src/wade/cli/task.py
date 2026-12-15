@@ -211,8 +211,23 @@ def update(
         None, "--plan-file", help="Path to markdown file with new body."
     ),
     comment: str | None = typer.Option(None, "--comment", help="Comment text to add."),
+    status: str | None = typer.Option(None, "--status", help="Apply a verified status suggestion."),
+    repo: str | None = typer.Option(None, "--repo", help="Registered alias for a status change."),
 ) -> None:
-    """Update a task body or add a comment."""
+    """Update a task or apply the suggested move from wade today."""
+    if status is not None:
+        from wade.cli.activity import personal_errors
+        from wade.services import task_status
+        from wade.ui.console import literal
+
+        if plan_file is not None or comment is not None:
+            raise typer.BadParameter("Apply --status separately from body edits and comments.")
+        with personal_errors():
+            typer.echo(literal(task_status.update(repo or ".", number, status)))
+        return
+    if repo is not None:
+        raise typer.BadParameter("Use --repo with --status.")
+
     from wade.services.task_service import update_task
 
     plan_path = Path(plan_file).expanduser() if plan_file else None
@@ -224,8 +239,23 @@ def update(
 def close(
     number: str = typer.Argument(..., help="Task ID to close (e.g. 42 or abc1234)."),
     comment: str | None = typer.Option(None, "--comment", help="Final comment before closing."),
+    repo: str | None = typer.Option(None, "--repo", help="Registered alias for a delivered task."),
 ) -> None:
     """Close a task."""
+    from wade.config.loader import find_config_file, is_delivery_file
+
+    project = find_config_file()
+    if repo is not None or (project and is_delivery_file(project)):
+        from wade.cli.activity import personal_errors
+        from wade.services import task_status
+        from wade.ui.console import literal
+
+        if comment is not None:
+            raise typer.BadParameter("Keep comments separate from a verified status change.")
+        with personal_errors():
+            typer.echo(literal(task_status.update(repo or ".", number, None)))
+        return
+
     from wade.services.task_service import close_task
 
     success = close_task(number, comment=comment)

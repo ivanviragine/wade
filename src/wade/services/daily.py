@@ -23,8 +23,16 @@ from wade.models.daily import (
     PullFact,
     Work,
 )
-from wade.services import activity, associations, continuity, daily_sources, personal
-from wade.services.daily_views import actions, after_link, suggestion
+from wade.services import (
+    activity,
+    associations,
+    continuity,
+    daily_delivery,
+    daily_sources,
+    personal,
+    status_hints,
+)
+from wade.services.daily_views import actions, after_link, command, suggestion
 
 _LOCAL_ERRORS = (ValueError, OSError, GitError)
 
@@ -112,6 +120,7 @@ def _local(project: Registration, day: date) -> ProjectFacts:
                 facts.hidden.add(branch)
             elif saved_link.task and saved_link.checkout.repository == primary.checkout.repository:
                 facts.links.setdefault(associations.filename(saved_link.checkout), saved_link)
+    daily_delivery.attach(facts, day)
     return facts
 
 
@@ -125,7 +134,11 @@ def _check_links(facts: ProjectFacts) -> None:
             facts.local.pop(name, None)
             if link.checkout.branch:
                 facts.hidden.add(link.checkout.branch)
-            facts.gaps.append("linked work withheld because task or list eligibility is unverified")
+            # Old deliveries outside both provider pages deliberately skipped a lookup.
+            if name not in facts.historical:
+                facts.gaps.append(
+                    "linked work withheld because task or list eligibility is unverified"
+                )
 
 
 def _share(deadline: float, remaining: int) -> float:
@@ -135,8 +148,8 @@ def _share(deadline: float, remaining: int) -> float:
 
 
 def _providers(
-    facts: ProjectFacts, pages: dict[str, Feed], *, offline: bool, deadline: float
-) -> None:
+    facts: ProjectFacts, pages: dict[str, Feed], *, day: date, offline: bool, deadline: float
+) -> ProjectFacts:
     tracker = facts.tracker
     sources = [tracker.name] if tracker else []
     if (facts.primary.repository or "").startswith(
@@ -149,12 +162,33 @@ def _providers(
         feed, coverage = daily_sources.refresh(
             facts, source, pages, offline=offline, deadline=_share(deadline, len(sources) - index)
         )
+        if (
+            source == ProviderID.CLICKUP
+            and coverage.state == "current"
+            and feed
+            and facts.recheck
+            and any(t.key in facts.recheck for t in feed.tasks)
+        ):
+            # Only a fresh, filtered task can clear a withheld marker. Rebuild
+            # the local view so approval sees the actual checkout on this read.
+            try:
+                current = _local(facts.project, day)
+            except _LOCAL_ERRORS:
+                facts.gaps.append("could not refresh local delivery evidence")
+            else:
+                if (
+                    current.tracker == tracker
+                    and current.rules == facts.rules
+                    and current.primary == facts.primary
+                ):
+                    facts = current
         facts.sources.append(coverage)
         if feed is not None:
             facts.tasks.update((task.key, task) for task in feed.tasks)
             facts.pulls.update((pull.key, pull) for pull in feed.pulls)
         if source == ProviderID.CLICKUP:
             _check_links(facts)
+    return facts
 
 
 def _match(facts: ProjectFacts, local: LocalWork, pinned: PullRequestKey | None) -> list[PullFact]:
@@ -198,6 +232,8 @@ def _remember(
     facts: ProjectFacts, local: LocalWork, link: Association | None, pull: PullFact
 ) -> LocalWork:
     """Remember a verified PR for an explicit branch link or a parked checkout."""
+    if local.delivery:
+        return local
     saved = local.checkpoint
     if not _fresh(facts, ProviderID.GITHUB) or (link and link.pr == pull.key):
         return local
@@ -242,6 +278,8 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
     used: set[PullRequestKey] = set()
     for name, local in facts.local.items():
         link = facts.links.get(name)
+        if name in facts.historical and (not link or link.pr not in facts.pulls):
+            continue
         task = link.task if link else None
         stale_link = task is not None and not _in_scope(facts, task.key)
         if stale_link:
@@ -253,9 +291,16 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
                     update={"links": saved.links.model_copy(update={"task": None})}
                 )
                 local = local.model_copy(update={"checkpoint": saved})
-        matches = _match(facts, local, link.pr if link else None)
+        run = local.delivery
+        if run and run.pr:
+            # An established delivery can never move to another PR just because
+            # the developer reused a branch name.
+            tracked = facts.pulls.get(run.pr)
+            matches = [tracked] if tracked else []
+        else:
+            matches = _match(facts, local, link.pr if link else None)
         pull = matches[0] if len(matches) == 1 else None
-        ambiguous = len(matches) > 1
+        ambiguous = len(matches) > 1 or name in facts.conflicts
         if pull:
             related = _related(facts, pull)
             if (
@@ -268,7 +313,7 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
             elif related and not task:
                 task = facts.tasks[related]
             if not ambiguous and not stale_link:
-                local = _remember(facts, local, link, pull)
+                local = _remember(facts, local, link, pull).model_copy(update={"pr": pull.key})
         if task:
             latest = facts.tasks.get(task.key)
             if latest:
@@ -287,8 +332,22 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
                 facts.gaps.append("conflicting task status across projects")
             if task.observed_at > group.task.observed_at:
                 group.task = task
-        if stale_link or (task and task.key not in facts.tasks):
+        if stale_link or (task and task.key not in facts.tasks) or (link and link.pr and not pull):
             group.uncertain = True
+        if (
+            run
+            and run.pr
+            and (
+                not pull
+                or pull.key != run.pr
+                or pull.base != run.base
+                or pull.branch != local.location.branch
+                or pull.head_repository != pull.key.repository
+                or (run.head and pull.head != run.head)
+            )
+        ):
+            group.uncertain = True
+            facts.gaps.append("delivery PR unavailable or changed")
         if ambiguous:
             group.uncertain = True
             facts.gaps.append("ambiguous task or PR relationship")
@@ -410,6 +469,7 @@ def collect(
     offline: bool = False,
     day: date | None = None,
     seconds: float = daily_sources.DEFAULT_SECONDS,
+    include_declined: bool = False,
 ) -> Daily:
     day = day or date.today()
     state = personal.registry()
@@ -439,7 +499,10 @@ def collect(
     groups: dict[TaskKey | PullRequestKey | str, Work] = {}
     pages: dict[str, Feed] = {}
     for index, facts in enumerate(valid):
-        _providers(facts, pages, offline=offline, deadline=_share(deadline, len(valid) - index))
+        facts = _providers(
+            facts, pages, day=day, offline=offline, deadline=_share(deadline, len(valid) - index)
+        )
+        valid[index] = facts
         _combine(facts, groups)
         if not state.enabled or not facts.project.hooks or not state.installed:
             facts.gaps.append("no hook coverage")
@@ -457,19 +520,52 @@ def collect(
     _assign_activity(groups, valid)
     by_alias = {f.project.alias: f for f in valid}
     for item in groups.values():
-        if item.task and item.task.key.provider == ProviderID.CLICKUP and not item.uncertain:
-            sources = [by_alias[a] for a in item.projects]
-            tracker = sources[0].tracker
-            if tracker and all(
-                f.tracker
-                and f.tracker.status_aliases == tracker.status_aliases
-                and _fresh(f, ProviderID.CLICKUP)
-                for f in sources
-            ):
-                current_pulls = all(
-                    any(_fresh(f, ProviderID.GITHUB) and f.pulls.get(p.key) == p for f in sources)
-                    for p in item.pulls
+        task = item.task
+        if not task or day != date.today() or item.uncertain or not item.local:
+            continue
+        sources = [by_alias[a] for a in item.projects]
+        tracker = sources[0].tracker
+        if not tracker or not all(
+            f.tracker
+            and f.tracker.status_aliases == tracker.status_aliases
+            and _fresh(f, task.key.provider)
+            for f in sources
+        ):
+            continue
+        current_pulls = all(
+            any(_fresh(f, ProviderID.GITHUB) and f.pulls.get(p.key) == p for f in sources)
+            for p in item.pulls
+        )
+        if not current_pulls:
+            continue
+        try:
+            alias, target = suggestion(item, tracker)
+            visible = True
+            for source in sources:
+                shown = status_hints.observe(
+                    source.project.common_dir,
+                    task,
+                    tracker,
+                    target,
+                    allow_edits=not item.pulls,
                 )
-                item.suggestion = suggestion(item, tracker, current_pulls)
+                if source.project.alias == alias:
+                    visible = shown
+            if target and (visible or include_declined):
+                item.suggestion = target
+                item.command = command(alias, task, target)
+        except (ValueError, OSError) as exc:
+            coverage.append(
+                Coverage(
+                    project=item.project,
+                    source="status",
+                    state="unavailable",
+                    gaps=(
+                        str(exc)
+                        if str(exc).startswith("Ambiguous status")
+                        else "check status hints",
+                    ),
+                )
+            )
     work = tuple(groups.values())
     return Daily(date=day, work=work, attention=actions(work, day), coverage=tuple(coverage))

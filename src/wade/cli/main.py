@@ -385,6 +385,7 @@ def implement_cmd(
     use_brief: bool = typer.Option(
         False, "--use-brief", help="Use a precise brief without new planning."
     ),
+    edit: bool = typer.Option(False, "--edit", help="Edit this run's recipe and optional actions."),
     as_json: bool = typer.Option(False, "--json", help="Show the resolved preview as JSON."),
 ) -> None:
     """Start an implementation session on an issue."""
@@ -394,6 +395,7 @@ def implement_cmd(
     if (
         preview
         or recipe is not None
+        or edit
         or use_brief
         or as_json
         or (project and is_delivery_file(project))
@@ -426,6 +428,7 @@ def implement_cmd(
             use_brief=use_brief,
             as_json=as_json,
             preview_only=preview,
+            edit=edit,
         )
         return
 
@@ -783,6 +786,7 @@ def implement_alias(
     preview: bool = typer.Option(False, "--preview"),
     recipe: str | None = typer.Option(None, "--recipe"),
     use_brief: bool = typer.Option(False, "--use-brief"),
+    edit: bool = typer.Option(False, "--edit"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Alias for implement."""
@@ -802,6 +806,7 @@ def implement_alias(
         review_skill=review_skill,
         refresh_skills=refresh_skills,
         preview=preview,
+        edit=edit,
         recipe=recipe,
         use_brief=use_brief,
         as_json=as_json,

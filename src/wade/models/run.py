@@ -17,12 +17,18 @@ Phase = Literal["preparing", "writing", "closing", "decision", "parked", "publis
 Stage = Literal["writer", "planner", "plan_review", "implementation_review", "docs", "pr_review"]
 
 
+class StatusAction(Settings):
+    when: Literal["ready", "merged"]
+    status: str
+
+
 class Authorization(Settings):
     """What the operator agreed to, including the exact inputs for a later question."""
 
     action: str
     evidence: str
     description: str
+    status_actions: tuple[StatusAction, ...] = ()
     at: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
@@ -165,6 +171,7 @@ class Run(BaseModel):
     setup_in_progress: bool = False
     next_action: str | None = None
     approvals: list[Authorization] = []
+    status_actions: tuple[StatusAction, ...] = ()
     attempts: list[Attempt] = []
     repairs: int = 0
     ticket: str = Field(default_factory=lambda: uuid4().hex)

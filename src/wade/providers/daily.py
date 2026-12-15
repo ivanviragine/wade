@@ -44,7 +44,7 @@ _GITHUB = """query($owner:String!, $name:String!) {
     issues(first:25, states:[OPEN], orderBy:{field:UPDATED_AT, direction:DESC}) {
       pageInfo{hasNextPage}
       nodes {
-        number title url state
+        number title url state body
         assignees(first:15) { nodes{login} }
         milestone{dueOn}
         labels(first:20) {nodes{name}}
@@ -91,6 +91,9 @@ def _github_issue(repository: str, row: dict[str, Any], viewer: str, gaps: set[s
         connection.get("nodes") is None or (connection.get("pageInfo") or {}).get("hasNextPage")
     ):
         blocked = None
+    # Body links are separate from GitHub's native dependency graph. Never
+    # override an active or unknown native block after resolving a text link.
+    refs = parse_dependency_refs(row.get("body") or "")["depends_on"] if blocked is False else []
     due = (row.get("milestone") or {}).get("dueOn")
     return TaskFact(
         key=TaskKey(provider=ProviderID.GITHUB, scope=repository, task_id=str(row["number"])),
@@ -100,7 +103,8 @@ def _github_issue(repository: str, row: dict[str, Any], viewer: str, gaps: set[s
         observed_at=datetime.now(UTC),
         url=row["url"],
         assigned=any(a["login"] == viewer for a in _nodes(row, "assignees", gaps)),
-        blocked=blocked,
+        blocked=None if refs else blocked,
+        prerequisites=tuple(refs),
         due=date.fromisoformat(due[:10]) if due else None,
         priority=1 if labels & {"urgent", "priority:high", "p0", "p1"} else None,
     )
@@ -240,5 +244,6 @@ def task_fact(task: Task, key: TaskKey, completed: dict[str, bool] | None = None
         closed=task.state == TaskState.CLOSED,
         url=task.url,
         observed_at=datetime.now(UTC),
-        blocked=blocked_by(deps, completed),
+        blocked=task.blocked or blocked_by(deps, completed),
+        prerequisites=tuple(deps),
     )

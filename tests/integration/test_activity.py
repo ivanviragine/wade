@@ -908,3 +908,56 @@ def test_hook_matching_and_nested_results_in_an_unconfigured_repo(home: Path) ->
         (20, ()),
         (None, ("edited.py",)),
     ]
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex", "cursor"])
+def test_installed_hooks_spend_a_status_hint_only_on_a_supported_event(
+    home: Path, monkeypatch: pytest.MonkeyPatch, tool: Host
+) -> None:
+    from tests.integration.test_daily import clickup, connect
+
+    root = Path.cwd()
+    clickup(monkeypatch)
+    connect()
+    cli("link", "PAY-142")
+    monkeypatch.delenv("CLIENT_CLICKUP")
+    assert not invoke(
+        tool, "sessionStart" if tool == "cursor" else "SessionStart", root, cwd=str(root)
+    )
+    (root / "fix.py").write_text("pass\n")
+
+    def edit(index: int) -> str:
+        if tool == "cursor":
+            assert not invoke(
+                "cursor",
+                "afterFileEdit",
+                root,
+                workspace_roots=[str(root)],
+                file_path="fix.py",
+                tool_use_id=str(index),
+            )
+            return invoke("cursor", "sessionStart", root, workspace_roots=[str(root)])
+        data = (
+            {"file_path": "fix.py"}
+            if tool == "claude"
+            else {"input": "*** Begin Patch\n*** Update File: fix.py\n@@\n-a\n+b\n*** End Patch"}
+        )
+        return invoke(
+            tool,
+            "PostToolUse",
+            root,
+            cwd=str(root),
+            tool_use_id=str(index),
+            tool_name="Edit" if tool == "claude" else "apply_patch",
+            tool_input=data,
+            tool_response={"success": True},
+        )
+
+    raw = json.loads(edit(1))
+    if tool == "cursor":
+        note = raw["additional_context"]
+    else:
+        note = raw["hookSpecificOutput"]["additionalContext"]
+    assert "wade today" in note
+    assert "wade today" not in edit(2)
+    assert len([e for e in events() if e.kind == "edit"]) == 2

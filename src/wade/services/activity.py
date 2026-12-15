@@ -9,6 +9,7 @@ from pathlib import Path
 from wade.git.activity import local_history, locate, worktree_paths
 from wade.git.repo import GitError
 from wade.models.activity import Evidence, Exclusions, ImportReport, Location, Registration
+from wade.services.associations import filename
 from wade.services.personal import (
     PERSONAL,
     PersonalError,
@@ -39,8 +40,10 @@ def _name(event: Evidence, call: str = "") -> str:
 
 
 def visible_event(event: Evidence, rules: Exclusions) -> Evidence | None:
-    if not observes(event.location, rules):
-        return None
+    return _visible_paths(event, rules) if observes(event.location, rules) else None
+
+
+def _visible_paths(event: Evidence, rules: Exclusions) -> Evidence | None:
     paths = tuple(p for p in event.paths if included(p, rules))
     if event.paths and not paths:
         return None
@@ -86,6 +89,7 @@ def history(
     until = until or datetime.now(UTC)
     cursor = since.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     records = []
+    allowed: dict[str, bool] = {}
     while cursor <= until:
         folder = _bucket(project.common_dir, cursor)
         cursor += timedelta(days=1)
@@ -114,8 +118,11 @@ def history(
                     notices.append(message)
                 continue
             if event.location.common_dir == project.common_dir and since <= event.at <= until:
-                item = visible_event(event, rules)
-                if item:
+                location = event.location
+                key = filename(location)
+                if key not in allowed:
+                    allowed[key] = observes(location, rules)
+                if allowed[key] and (item := _visible_paths(event, rules)):
                     records.append(item)
     return sorted(records, key=lambda e: e.at)
 
@@ -127,7 +134,9 @@ def reconcile(
         return []
     changes = []
     for event in local_history(location, since):
-        item = visible_event(event, rules)
+        # All commits here came from the same checked branch. A detached HEAD
+        # uses the exact commit as its association key.
+        item = _visible_paths(event, rules) if location.branch else visible_event(event, rules)
         if item and record(item, dry_run=dry_run):
             changes.append(item)
     return changes

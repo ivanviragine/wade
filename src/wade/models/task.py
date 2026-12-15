@@ -105,8 +105,20 @@ class Task(BaseModel):
     url: str | None = None
     parent_id: str | None = None
     subtask_ids: list[str] = []
+    has_open_children: bool = False
+    has_open_blockers: bool = False
     created_at: datetime | None = None
     updated_at: datetime | None = None
+
+    @property
+    def blocked(self) -> bool:
+        return self.has_open_blockers or any(
+            label.name.casefold() == "blocked" for label in self.labels
+        )
+
+    @property
+    def keep_open(self) -> bool:
+        return self.has_open_children or self.blocked
 
 
 def parse_complexity_from_body(body: str) -> Complexity | None:

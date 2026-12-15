@@ -9,9 +9,9 @@ from pathlib import Path
 from wade.git import candidate, delivery_work
 from wade.models.continuity import Checkpoint, WorkLinks
 from wade.models.recipe import DeliveryTarget, Preview
-from wade.models.run import Reply, Run
+from wade.models.run import Reply, Run, StatusAction
 from wade.providers import delivery as github
-from wade.services import approval, continuity, delivery_preview
+from wade.services import approval, continuity, delivery_preview, task_status
 from wade.services.delivery import (
     assessment,
     controller,
@@ -31,6 +31,9 @@ def _scope(run: Run, target: DeliveryTarget) -> Reply | None:
     digest = delivery_preview.scope_digest(current)
     previous = run.preview.task
     if digest == run.preview.scope_digest:
+        if current.keep_open and not previous.keep_open:
+            run.preview = run.preview.model_copy(update={"task": current})
+            records.save(run)
         return None
     if run.preview.plan:
         raise DeliveryError("The accepted plan needs review for the new scope before continuing.")
@@ -129,7 +132,11 @@ def close(run: Run) -> Reply:
         if scope != run.preview.scope_digest:
             continue
         try:
-            return publication.publish(run, result, paths)
+            reply = publication.publish(run, result, paths)
+            if reply.kind == "published" and run.status_actions:
+                note = task_status.preapproved(run, "ready")
+                return reply.model_copy(update={"message": reply.message + note})
+            return reply
         except publication.BaseMovedError:
             continue
     return Reply(kind="parked", message="The target keeps moving. Resume once the branch settles.")
@@ -149,8 +156,15 @@ def _preflight(run: Run) -> None:
     run.publication.repository_id = github.access(repository)
 
 
-def start(path: Path, request: Preview, *, continuation: str) -> Reply:
+def start(
+    path: Path,
+    request: Preview,
+    *,
+    continuation: str,
+    status_actions: tuple[StatusAction, ...] = (),
+) -> Reply:
     run = preparation.propose(path, request)
+    run.status_actions = status_actions
     existing = records.conflict(run)
     if existing:
         return handoff.progress(existing)

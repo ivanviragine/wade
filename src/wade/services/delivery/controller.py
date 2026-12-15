@@ -37,7 +37,7 @@ def select(
     matches = [
         run
         for run in records.history(common)
-        if (task_id is None or run.preview.key.task_id == task_id)
+        if (task_id is None or task_id in (run.preview.key.task_id, run.preview.custom_id))
         and (pr is None or (run.pr and run.pr.number == pr and run.pr.repository == repo))
         and (branch is None or run.branch == branch)
         and (not exact_checkout or checkout == run.checkout)

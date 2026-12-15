@@ -17,7 +17,7 @@ from wade.models.run import Authorization, Run
 from wade.models.skill import SkillRef, SkillSource
 from wade.models.task import Task, TaskState, parse_dependency_refs
 from wade.providers import delivery as github
-from wade.services import approval, delivery_preview
+from wade.services import approval, delivery_preview, task_status
 from wade.services.continuity import task_key
 from wade.services.delivery import records, runtime
 from wade.services.delivery.records import DeliveryError
@@ -94,7 +94,10 @@ def current_task(run: Run, target: DeliveryTarget) -> Task:
 
 
 def check_scope(run: Run, target: DeliveryTarget) -> None:
-    if delivery_preview.scope_digest(current_task(run, target)) != run.preview.scope_digest:
+    current = current_task(run, target)
+    if current.keep_open and not run.preview.task.keep_open:
+        raise DeliveryError("Task closure eligibility changed. Recheck the task before continuing.")
+    if delivery_preview.scope_digest(current) != run.preview.scope_digest:
         raise DeliveryError("The requirements changed. Compare the task to the approved brief.")
 
 
@@ -104,13 +107,16 @@ def authorize(run: Run, continuation: str) -> bool:
     runtime.preflight(request, run.root)
     check_scope(run, request.target)
     destination = f"update PR #{run.pr.number}" if run.pr else "open a ready PR"
+    extra = " ".join(task_status.describe(request, action) + "." for action in run.status_actions)
     question = Authorization(
         action="launch",
+        status_actions=run.status_actions,
         evidence=hashlib.sha256(run.model_dump_json().encode()).hexdigest(),
         description=(
             f"Start {request.recipe.name} on {run.branch} in {run.checkout}, run the listed "
             f"checks and internal reviews, push verified work to origin and {destination} "
             f"into {request.target.base}? Reviewer requests and posting findings are separate."
+            + (" " + extra if extra else "")
         ),
     )
     if not approval.confirm_action(question.description, continuation):

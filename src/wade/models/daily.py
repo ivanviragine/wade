@@ -27,6 +27,7 @@ class TaskFact(_Fact):
     url: str | None = None
     assigned: bool | None = None
     blocked: bool | None = False
+    prerequisites: tuple[str, ...] = Field(default=(), exclude=True)
     due: date | None = None
     priority: int | None = None
 
@@ -88,6 +89,22 @@ class Coverage(_Fact):
     gaps: tuple[str, ...] = ()
 
 
+class DeliveryFact(_Fact):
+    """Progress without prompts, review bodies or command output."""
+
+    run_id: str
+    recipe: str
+    phase: str
+    base: str
+    head: str | None
+    pr: PullRequestKey | None
+    started: bool
+    checked_at: AwareDatetime | None
+    passed: bool | None
+    delivered: AwareDatetime | None
+    covers_task: bool
+
+
 class LocalWork(_Fact):
     project: str
     location: Location
@@ -96,6 +113,8 @@ class LocalWork(_Fact):
     snapshot: Snapshot | None = None
     checkpoint: Checkpoint | None = None
     events: tuple[Evidence, ...] = ()
+    delivery: DeliveryFact | None = None
+    pr: PullRequestKey | None = None
 
 
 class ProjectFacts(BaseModel):
@@ -108,6 +127,9 @@ class ProjectFacts(BaseModel):
     tasks: dict[TaskKey, TaskFact] = Field(default_factory=dict)
     pulls: dict[PullRequestKey, PullFact] = Field(default_factory=dict)
     hidden: set[str] = Field(default_factory=set)
+    historical: set[str] = Field(default_factory=set)
+    recheck: set[TaskKey] = Field(default_factory=set, exclude=True)
+    conflicts: set[str] = Field(default_factory=set)
     gaps: list[str] = Field(default_factory=list)
     sources: list[Coverage] = Field(default_factory=list)
 
@@ -121,6 +143,7 @@ class Work(BaseModel):
     pulls: list[PullFact] = Field(default_factory=list)
     commits: list[Evidence] = Field(default_factory=list)
     suggestion: str | None = None
+    command: str | None = None
     uncertain: bool = False
 
     @property
@@ -136,6 +159,7 @@ class Action(_Fact):
     task: TaskKey | None = None
     pr: PullRequestKey | None = None
     actionable: bool = True
+    command: str | None = None
 
 
 class Daily(_Fact):
