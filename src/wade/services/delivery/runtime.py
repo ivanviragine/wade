@@ -143,7 +143,7 @@ def review(
         head=run.head,
         base=(run.trusted or run.preview.target).revision,
         scope=run.preview.scope_digest,
-        explanation=run.submission.explanation if run.submission else "",
+        explanation=run.submission.review_evidence if run.submission else "",
         participant=person,
         material=hashlib.sha256(prompt.encode()).hexdigest(),
         round=number,

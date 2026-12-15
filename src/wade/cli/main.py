@@ -869,6 +869,7 @@ from wade.cli.daily import (  # noqa: E402
 )
 from wade.cli.delivery import submit_cmd  # noqa: E402
 from wade.cli.deps_session import deps_session_app  # noqa: E402
+from wade.cli.feedback import feedback_cmd  # noqa: E402
 from wade.cli.hook import hook_command  # noqa: E402
 from wade.cli.implementation_session import implementation_session_app  # noqa: E402
 from wade.cli.knowledge import knowledge_app  # noqa: E402
@@ -892,6 +893,7 @@ app.add_typer(project_app, name="project", rich_help_panel="Task Management")
 app.add_typer(repo_app, name="repo", rich_help_panel="Daily work")
 app.add_typer(activity_app, name="activity", rich_help_panel="Daily work")
 app.command("submit", hidden=True)(submit_cmd)
+app.command("feedback", rich_help_panel="Daily work")(feedback_cmd)
 app.command("park", rich_help_panel="Daily work")(park_cmd)
 app.command("resume", rich_help_panel="Daily work")(resume_cmd)
 app.command("link", rich_help_panel="Daily work")(link_cmd)

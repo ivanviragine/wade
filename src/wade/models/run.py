@@ -37,6 +37,12 @@ class Decision(Settings):
     approved: bool
 
 
+class FeedbackResponse(Settings):
+    item: int = Field(gt=0)
+    outcome: Literal["fixed", "disputed"]
+    evidence: str = Field(min_length=1, max_length=4000)
+
+
 class Submission(Settings):
     """A writer can describe a correction or dispute, never approve it."""
 
@@ -44,6 +50,13 @@ class Submission(Settings):
     fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
     explanation: str = Field(default="", max_length=16000)
     park: bool = False
+    responses: tuple[FeedbackResponse, ...] = ()
+
+    @property
+    def review_evidence(self) -> str:
+        if not self.responses:
+            return self.explanation
+        return self.model_dump_json(include={"explanation", "responses"})
 
 
 class Reply(Settings):
@@ -91,6 +104,39 @@ class Attempt(BaseModel):
     usage: RunUsage | None = None
 
 
+class ReviewReport(Settings):
+    """A local PR assessment, bound to the actual reviewed revision."""
+
+    id: str = Field(min_length=1)
+    head: str
+    findings: tuple[Finding, ...]
+
+
+class FeedbackItem(Settings):
+    id: str = Field(min_length=1)
+    source: Literal["github", "report"]
+    revision: str
+    text: str
+    paths: tuple[str, ...]
+    url: str | None = None
+    resolved: bool = False
+    can_resolve: bool = False
+    outdated: bool = False
+
+
+class Feedback(BaseModel):
+    """A numbered selection frozen at launch, with per-thread observations."""
+
+    model_config = ConfigDict(extra="forbid")
+    items: tuple[FeedbackItem, ...]
+    resolve: tuple[str, ...]
+    draft: bool
+    outcomes: dict[
+        str,
+        Literal["pending", "resolved", "changed", "unconfirmed", "open", "disputed", "addressed"],
+    ] = {}
+
+
 class PublishedReview(Settings):
     """One published PR has one shared budget across follow-ups and local clones."""
 
@@ -99,6 +145,7 @@ class PublishedReview(Settings):
     reviewers: tuple[str, ...] = ()
     bots: tuple[str, ...] = ()
     heads: tuple[str, ...] = ()
+    reports: tuple[ReviewReport, ...] = ()
 
 
 class Verdict(Settings):
@@ -141,6 +188,7 @@ class Publication(BaseModel):
     editing: str | None = None
     promoting: bool = False
     confirmed: Pull | None = None
+    reviewed_base: str | None = None
     covers_task: bool = False
     delivered: AwareDatetime | None = None
 
@@ -185,4 +233,5 @@ class Run(BaseModel):
     last_failure: str | None = None
     publication: Publication = Publication()
     instructions: str | None = None
+    feedback: Feedback | None = None
     retry_closing: bool = False

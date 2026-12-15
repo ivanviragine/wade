@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from wade.models.continuity import PullRequestKey
 from wade.models.recipe import ReviewChoice
-from wade.models.run import PublishedReview, Run
+from wade.models.run import PublishedReview, ReviewReport, Run
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
 
@@ -106,6 +106,7 @@ def pr_budget(
     choice: ReviewChoice | None,
     *,
     spend_on: str | None = None,
+    report: ReviewReport | None = None,
 ) -> PublishedReview:
     """Remember the first PR limit and recipients, even across separate clones."""
     home = Path.home()
@@ -127,7 +128,7 @@ def pr_budget(
             raise DeliveryError("Cannot verify the PR's existing review allowance.") from None
         if budget.pr != pr:
             raise DeliveryError("The review record belongs to another PR.")
-        if choice is None and spend_on is None:
+        if choice is None and spend_on is None and report is None:
             return budget  # A lookup cannot establish the initial allowance.
         if spend_on is not None:
             if not choice or (choice.reviewers, choice.bots) != (budget.reviewers, budget.bots):
@@ -139,6 +140,14 @@ def pr_budget(
                     "No PR review rounds remain. Review the limit before extending it."
                 )
             budget = budget.model_copy(update={"heads": (*budget.heads, spend_on)})
+        if report:
+            if report.head not in budget.heads:
+                raise DeliveryError("No PR review was recorded for that commit.")
+            previous = next((r for r in budget.reports if r.id == report.id), None)
+            if previous and previous != report:
+                raise DeliveryError("A PR review report changed after it was recorded.")
+            if not previous:
+                budget = budget.model_copy(update={"reports": (*budget.reports, report)})
         if not safe_state.atomic_write_state_file(
             home, _REVIEWS, key, budget.model_dump_json().encode()
         ):

@@ -157,3 +157,20 @@ GitHub can separately report no native blockers while a body lists `Depends on` 
 If several projects share a task, direct the command to the checkout that can reproduce the evidence. Remember eligibility separately from the immutable run when a task moves to a private list. A refresh can look up the exact task even when it no longer appears on the configured list. Only a fresh, eligible observation restores the delivery and its current checkout. A timeout or an offline read leaves the exclusion in place. Each history read reuses that decision only for its duration.
 
 Cursor can supply edit evidence through `afterFileEdit`, but Crossby emits context for Cursor on session start. Save a pending reminder for that event when the dirty work is still present.
+
+
+## P3 · Feedback on a published PR
+
+**One return path.** Reuse the published checkout and the normal controller. Start a fresh implementation allowance for the corrections. Preserve the existing published review budget. A parked correction is already a run, so show the matching `resume --pr` command. An unmanaged PR can be inspected before adoption.
+
+**An explicit selection.** Keep the default action to one confirmation. Offer all live unresolved conversations and saved report findings for this head. Use `--edit` to narrow the selection and the threads WADE may resolve. The writer answers each selected item by number with evidence. A dispute stays local and leaves the conversation open. With only disputes and no edits, there is no reason to push or spend a code review round.
+
+**Review what changed.** Supply the reviewer with both the delta from the reviewed commit and the full PR diff. Focus only when the base and scope still match and the corrections stay in the cited files. Keep the original publication state to avoid unnecessary review notifications. The developer can select another correction recipe for deeper internal review. A different limit or default offer in that recipe leaves the PR allowance intact. A different required reviewer needs a separate decision.
+
+**A reply can cross a resolution.** GitHub resolves by thread ID. Verify the PR and complete conversation immediately before and after resolving. Record the pending action before sending it. Read back an uncertain mutation and retain any changed conversation for the next inspection, including a thread that now looks resolved. A failed resolution leaves the verified push intact.
+
+**Keep the reviewed base separate from the latest base.** A local dispute can finish after someone edits the PR description. It cannot grant coverage of a changed task, or certify a base the PR never incorporated. Carry forward the revision used at the last verified implementation review. If another merge touched only files cited by the reviewer, the base change still demands a full review. Keep empty local commits for the developer to inspect.
+
+If a teammate changes readiness during the correction, ask whether to continue in that state. Preserve their choice on GitHub. A draft shared over an internal disagreement belongs to the parked writer until its original review is settled. Starting another feedback run would bypass that review. Recheck actual readiness before offering that draft. Retain the writer's prior evidence across a park when the submitted files still match.
+
+**A sync alone cannot fix a finding.** When the base has moved, use `git merge-tree --write-tree` to compare the candidate with the result of integrating just the base into the original PR. A reverted fix must leave the conversation open even if an unrelated merge survives. For conflicts, include the resolution in a full assessment. Keep the verified scope coverage of a passing draft correction separate from readiness. A later status action still has to verify the actual PR and commit on GitHub. A disputed draft never earns full coverage.

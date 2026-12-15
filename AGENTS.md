@@ -297,6 +297,12 @@ head, body and state after writes. Only verified steps can advance the
 saved candidate. A new review on a different base consumes a full round.
 Test with a local bare remote and a substitute GitHub transport.
 
+For v2 corrections, `services/delivery/feedback.py` joins live threads with
+reports for the current PR head. The controller owns the approved selection.
+The writer supplies evidence for each numbered item. Verify the pushed PR
+and check the conversation before and after any authorized resolution.
+Keep the PR review allowance in `records.pr_budget` across runs.
+
 Local handoffs use `services/continuity.py` and `git/checkout.py`. Keep `park`
 and standalone `resume` offline. Checkpoints are private context, never a
 publication approval or evidence of a passing check.

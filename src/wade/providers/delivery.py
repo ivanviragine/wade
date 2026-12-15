@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from typing import Any
@@ -9,7 +10,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from wade.models.continuity import PullRequestKey
-from wade.models.run import Pull
+from wade.models.run import FeedbackItem, Pull
 from wade.utils.process import CommandError, run
 
 _FIELDS = """
@@ -116,7 +117,7 @@ def read(key: PullRequestKey) -> Pull:
     return pull
 
 
-def find(repository: str, branch: str) -> Pull | None:
+def open_for_branch(repository: str, branch: str) -> tuple[Pull, ...]:
     repo = _repo(
         repository,
         "pullRequests(first:25,states:[OPEN],headRefName:$head)"
@@ -133,14 +134,19 @@ def find(repository: str, branch: str) -> Pull | None:
             raise ValueError("Cannot establish which repository owns an open PR.")
         if str(source["nameWithOwner"]).lower() == repository.split("/", 1)[1].lower():
             matches.append(item)
-    if (result.get("pageInfo") or {}).get("hasNextPage") is not False or len(matches) > 1:
-        raise ValueError(f"Cannot identify a unique open PR for {branch}.")
-    if not matches:
-        return None
-    pr = _pull(repository, matches[0])
-    if pr.branch != branch or pr.state != "OPEN":
+    if (result.get("pageInfo") or {}).get("hasNextPage") is not False:
+        raise ValueError(f"Cannot list all open PRs for {branch}. Check the branch on GitHub.")
+    pulls = tuple(_pull(repository, item) for item in matches)
+    if any(pr.branch != branch or pr.state != "OPEN" for pr in pulls):
         raise ValueError("GitHub returned a different head branch or PR state.")
-    return pr
+    return pulls
+
+
+def find(repository: str, branch: str) -> Pull | None:
+    matches = open_for_branch(repository, branch)
+    if len(matches) > 1:
+        raise ValueError(f"Cannot identify a unique open PR for {branch}.")
+    return matches[0] if matches else None
 
 
 def create(
@@ -192,4 +198,119 @@ def ready(pr: Pull) -> None:
         "mutation($id:ID!) { markPullRequestReadyForReview(input:{pullRequestId:$id}) "
         "{ pullRequest { id } } }",
         id=pr.node_id,
+    )
+
+
+_THREAD = """
+id path isResolved isOutdated viewerCanResolve
+comments(first:50, after:$commentsAfter) {
+  pageInfo { hasNextPage endCursor }
+  nodes { id url body author { login } }
+}
+"""
+_OWNER = "id state headRefName headRefOid baseRefName isDraft"
+
+
+def _check_owner(pr: Pull, raw: dict[str, Any]) -> None:
+    if (
+        raw.get("id") != pr.node_id
+        or raw.get("state") != pr.state
+        or raw.get("headRefName") != pr.branch
+        or raw.get("baseRefName") != pr.base
+        or raw.get("headRefOid") != pr.head
+        or raw.get("isDraft") is not pr.draft
+    ):
+        raise ValueError("The PR changed. Refresh its feedback before acting.")
+
+
+def _thread(pr: Pull, raw: dict[str, Any]) -> FeedbackItem:
+    comments = raw["comments"]
+    rows = list(comments["nodes"])
+    after = None
+    while comments["pageInfo"]["hasNextPage"] is not False:
+        cursor = comments["pageInfo"].get("endCursor")
+        if not cursor or cursor == after:
+            raise ValueError("A thread is incomplete. Inspect the full discussion on GitHub.")
+        after = cursor
+        comments = _thread_page(pr, raw["id"], after)["comments"]
+        rows.extend(comments["nodes"])
+    if not rows:
+        raise ValueError("A thread is incomplete. Inspect the full discussion on GitHub.")
+    # Pushing a correction may mark the original line outdated. Compare the
+    # conversation itself, independently of its placement and resolution.
+    revision = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+    return FeedbackItem(
+        id=raw["id"],
+        source="github",
+        revision=revision,
+        paths=(raw["path"],),
+        text="\n\n".join(
+            f"{(r.get('author') or {}).get('login', 'deleted')}: {r['body']}" for r in rows
+        ),
+        url=rows[0]["url"],
+        resolved=raw["isResolved"],
+        outdated=raw["isOutdated"],
+        can_resolve=raw["viewerCanResolve"],
+    )
+
+
+def threads(pr: Pull) -> tuple[FeedbackItem, ...]:
+    """Read a complete, PR-bound snapshot including resolved conversations."""
+    query = (
+        "query($id:ID!, $after:String, $commentsAfter:String) {"
+        " node(id:$id) { ... on PullRequest { "
+        + _OWNER
+        + " reviewThreads(first:25,after:$after) { pageInfo { hasNextPage endCursor } "
+        "nodes { " + _THREAD + " } } } } }"
+    )
+    items: list[FeedbackItem] = []
+    cursor = None
+    try:
+        while True:
+            owner = _request(pr.key.repository, query, id=pr.node_id, after=cursor)["node"]
+            _check_owner(pr, owner)
+            page = owner["reviewThreads"]
+            items.extend(_thread(pr, n) for n in page["nodes"])
+            info = page["pageInfo"]
+            if info["hasNextPage"] is False:
+                return tuple(items)
+            if not info["endCursor"] or info["endCursor"] == cursor:
+                raise ValueError("Could not read all PR review threads.")
+            cursor = info["endCursor"]
+    except (KeyError, AttributeError, TypeError, ValidationError) as exc:
+        raise ValueError("Could not verify the complete feedback on this PR.") from exc
+
+
+def _thread_page(pr: Pull, thread_id: str, after: str | None) -> dict[str, Any]:
+    query = (
+        "query($id:ID!, $commentsAfter:String) { node(id:$id) { ... on PullRequestReviewThread { "
+        + _THREAD
+        + " pullRequest { "
+        + _OWNER
+        + " } } } }"
+    )
+    raw: dict[str, Any] = _request(pr.key.repository, query, id=thread_id, commentsAfter=after)[
+        "node"
+    ]
+    _check_owner(pr, raw["pullRequest"])
+    if raw["id"] != thread_id:
+        raise ValueError("GitHub returned a different thread.")
+    return raw
+
+
+def thread(pr: Pull, thread_id: str) -> FeedbackItem:
+    try:
+        return _thread(pr, _thread_page(pr, thread_id, None))
+    except (KeyError, AttributeError, TypeError, ValidationError) as exc:
+        raise ValueError("Cannot verify the selected review thread.") from exc
+
+
+def resolve_thread(pr: Pull, thread_id: str) -> None:
+    """Attempt once. The caller observes the result on the exact PR and head."""
+    if pr.state != "OPEN":
+        raise ValueError("Cannot resolve feedback on a closed PR.")
+    _request(
+        pr.key.repository,
+        "mutation($id:ID!) { resolveReviewThread(input:{threadId:$id}) { thread { id } } }",
+        id=thread_id,
     )

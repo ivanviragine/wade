@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shlex
 from pathlib import Path
+from typing import Annotated
 
 import typer
 
@@ -17,11 +18,25 @@ from wade.ui.console import literal
 
 def submit_cmd(
     explain: str = typer.Option("", "--explain", help="Explain a correction or dispute."),
+    fixed: Annotated[
+        list[str] | None,
+        typer.Option("--fixed", help="Feedback item and evidence, e.g. 1=added a test."),
+    ] = None,
+    dispute: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--dispute", help="Feedback item and counterevidence, e.g. 2=already checked."
+        ),
+    ] = None,
     as_json: bool = typer.Option(False, "--json", help="Print the controller reply as JSON."),
 ) -> None:
     """Submit work to your existing WADE controller or retrieve the previous reply."""
+    from wade.services.delivery import feedback
+
     try:
-        result = submit(Path.cwd(), explanation=explain)
+        result = submit(
+            Path.cwd(), explanation=explain, responses=feedback.parse(fixed or [], dispute or [])
+        )
     except SETUP_ERRORS as exc:
         typer.echo(literal(str(exc)), err=True)
         raise typer.Exit(1) from None
@@ -63,15 +78,16 @@ def _review(choice: ReviewChoice | None) -> str:
     return " · ".join(parts)
 
 
-def display_preview(result: Preview, *, reuse: bool = False) -> None:
+def display_preview(result: Preview, *, reuse: bool = False, draft: bool = False) -> None:
     from wade.services.delivery.publication import reference
 
     task, target, recipe = result.task, result.target, result.recipe
     config = target.config
     source = "approved initial setup" if target.source == "init" else f"origin/{target.base}"
     typer.echo(f"Task     {literal(result.custom_id or task.id)} · {literal(task.title)}")
+    readiness = "draft PR" if draft else "ready PR"
     typer.echo(
-        f"Target   {literal(target.base)} at {target.revision[:10]} · {target.reason} · ready PR"
+        f"Target   {literal(target.base)} at {target.revision[:10]} · {target.reason} · {readiness}"
     )
     typer.echo(f"PR link  {literal(reference(result))}")
     typer.echo(f"Rules    {literal(source)}")

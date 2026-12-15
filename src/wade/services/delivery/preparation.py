@@ -19,7 +19,7 @@ from wade.models.task import Task, TaskState, parse_dependency_refs
 from wade.providers import delivery as github
 from wade.services import approval, delivery_preview, task_status
 from wade.services.continuity import task_key
-from wade.services.delivery import records, runtime
+from wade.services.delivery import feedback, records, runtime
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import resolve_target
 from wade.utils import process
@@ -70,6 +70,10 @@ def propose(path: Path, request: Preview) -> Run:
 
 
 def resume_command(run: Run) -> str:
+    if run.feedback and run.pr:
+        return shlex.join(
+            ["wade", "resume", "--pr", str(run.pr.number), "--repo", str(run.checkout)]
+        )
     task = run.preview.key.task_id
     return shlex.join(["wade", "resume", *(["--"] if task.startswith("-") else []), task])
 
@@ -108,6 +112,8 @@ def authorize(run: Run, continuation: str) -> bool:
     check_scope(run, request.target)
     destination = f"update PR #{run.pr.number}" if run.pr else "open a ready PR"
     extra = " ".join(task_status.describe(request, action) + "." for action in run.status_actions)
+    if run.feedback:
+        extra = (extra + " " + feedback.authorization(run.feedback)).strip()
     question = Authorization(
         action="launch",
         status_actions=run.status_actions,
@@ -134,6 +140,8 @@ def authorize(run: Run, continuation: str) -> bool:
             or current.checkout.head != run.start
         ):
             raise DeliveryError("The PR or checkout changed during approval. Refresh first.")
+        if run.feedback and run.publication.confirmed:
+            feedback.verify_selection(run.feedback, run.publication.confirmed)
     run.approvals.append(question)
     return True
 

@@ -405,6 +405,27 @@ opens no writer on lookup. Adding work keeps the base, checkout and PR
 review allowance, with a fresh confirmation. On interrupted publication,
 resume to verify the remote result before repeating a write.
 
+For review comments, use the PR's existing checkout.
+
+```bash
+wade feedback --preview                     # open PR on this branch
+wade feedback --repo payments --pr 107 --json
+wade feedback --pr 107 --edit               # pick findings and allowed resolutions
+wade feedback --pr 107 --recipe feature     # change the correction recipe
+wade resume --pr 107                        # return to a parked correction
+```
+
+By default, `feedback` offers to investigate all open threads and saved
+report findings for this head. Check the selection before confirming.
+The writer explains each fix or dispute, for example
+`wade submit --fixed '1=Added retry coverage' --dispute '2=Guard in parse()'`.
+WADE checks the changes and applies the recipe's internal review to the
+corrections. Edits outside the cited files require a full assessment.
+The PR keeps its ready or draft state and remaining PR review rounds.
+After verifying the push, WADE may resolve only the approved, unchanged
+threads with a fix. Disputes stay open with local evidence. If a reply
+arrives during resolution, run `wade feedback` again to see it.
+
 This development slice supports a complete brief and WADE's own pre-push
 review. Select `--use-brief` only for a well-defined task. New planning,
 external review runners and sending GitHub review requests are separate

@@ -93,6 +93,7 @@ def _match(run: Run, pull: Pull, head: str, result: Verdict) -> None:
         or pull.branch != run.branch
         or pull.base != run.preview.target.base
         or pull.head != head
+        or (run.feedback and pull.draft != run.feedback.draft)
     ):
         raise DeliveryError(
             "The PR destination, state or head changed. Review it before continuing."
@@ -180,6 +181,17 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
         expected = candidate.branch_tip(run.root, run.branch)
         if not expected:
             raise DeliveryError("The PR branch disappeared. Check its owner.")
+        if run.feedback and existing.draft != run.feedback.draft:
+            state = "draft" if existing.draft else "ready"
+            if decision := gates.decide(
+                run,
+                "readiness",
+                gates.digest(existing.node_id, existing.head, head, state),
+                f"PR #{existing.key.number} is now {state}. "
+                f"Continue corrections and keep it {state}?",
+            ):
+                return decision
+            run.feedback.draft = existing.draft
         _match(run, existing, expected, result)
         if operation.creating:
             if operation.creating != _creation(existing.head, existing.body, existing.draft):
@@ -250,14 +262,15 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
         if _body(current.body) != _body(proposed):
             raise DeliveryError("PR summary update is unconfirmed. Check the PR.")
     operation.editing = None
-    if current.draft and not result.draft:
+    keep_draft = result.draft or bool(run.feedback and run.feedback.draft)
+    if current.draft and not keep_draft:
         _target(run)
         operation.promoting = True
         records.save(run)
         github.ready(current)
         current = github.read(run.pr)
         _match(run, current, head, result)
-    if current.draft != result.draft or _body(current.body) != _body(proposed):
+    if current.draft != keep_draft or _body(current.body) != _body(proposed):
         raise DeliveryError(
             f"Cannot confirm PR readiness and summary. Resume to recheck {current.url}."
         )
@@ -269,9 +282,19 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
     operation.delivered = None
     records.save(run)
     _target(run)
-    operation.covers_task = not result.partial and not current.draft
+    # A corrected draft may be marked ready later. The tracker action still
+    # requires a live, non-draft PR at this exact verified commit.
+    operation.covers_task = not result.partial and not result.draft
+    operation.reviewed_base = (
+        target.revision if run.preview.recipe.implementation_review and not result.draft else None
+    )
     operation.delivered = datetime.now(UTC)
     records.save(run)
+    if current.draft and run.feedback and not result.draft:
+        return Reply(
+            kind="published",
+            message=f"Updated draft {current.url}. PR review deferred until ready.",
+        )
     if current.draft:
         return Reply(
             kind="parked",
