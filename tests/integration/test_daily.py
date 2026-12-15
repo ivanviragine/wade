@@ -591,6 +591,8 @@ def test_shared_task_keeps_project_scope_and_requires_fresh_status_per_checkout(
     second = project.parent / "second"
     git("clone", "-q", "--local", str(project), str(second))
     monkeypatch.chdir(second)
+    git("remote", "set-url", "origin", ORIGIN)
+    github(monkeypatch, [])
     cli(
         "repo",
         "add",
@@ -610,6 +612,13 @@ def test_shared_task_keeps_project_scope_and_requires_fresh_status_per_checkout(
     (second / "change").touch()
     [fresh] = [w for w in result("status")["work"] if w["task"]]
     assert fresh["suggestion"] == "In Progress"
+    request = github(monkeypatch, [pull()])
+    [ready] = [w for w in result("status")["work"] if w["task"]]
+    assert ready["suggestion"] == "In Review"
+    request.side_effect = TimeoutError("Offline")
+    [cached] = [w for w in result("status")["work"] if w["task"]]
+    assert cached["suggestion"] is None
+    request.side_effect = None
     monkeypatch.delenv("OTHER_CLICKUP")
     view = result("today")
     [group] = [w for w in view["work"] if w["task"]]

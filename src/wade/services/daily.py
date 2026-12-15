@@ -398,8 +398,10 @@ def collect(
                 and _fresh(f, ProviderID.CLICKUP)
                 for f in sources
             ):
-                item.suggestion = suggestion(
-                    item, tracker, all(_fresh(f, ProviderID.GITHUB) for f in sources)
+                current_pulls = all(
+                    any(_fresh(f, ProviderID.GITHUB) and f.pulls.get(p.key) == p for f in sources)
+                    for p in item.pulls
                 )
+                item.suggestion = suggestion(item, tracker, current_pulls)
     work = tuple(groups.values())
     return Daily(date=day, work=work, attention=actions(work, day), coverage=tuple(coverage))
