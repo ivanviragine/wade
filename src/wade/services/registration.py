@@ -39,14 +39,14 @@ def _change(
     skills = personal_skills.targets(hosts) if enroll and hosts else None
     notices = (
         ()
-        if desired or not active
+        if hosts or desired or (not active and not enroll)
         else ("No supported coding tools detected. Repeat wade repo add after installation.",)
     )
     return PersonalChange(
         before=before,
         after=after.model_copy(update={"installed": desired}),
         refresh_hosts=discover and active,
-        skill_targets=skills if after.projects else (),
+        skill_targets=() if before.projects and not after.projects else skills,
         notices=notices,
     )
 

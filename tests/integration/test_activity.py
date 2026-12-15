@@ -135,7 +135,7 @@ def test_personal_skills_preserve_edits_and_survive_until_last_removal(
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(alt))
     output = cli("repo", "add", "--as", "one", "--no-hooks")
     assert existing.read_text() == "mine"
-    assert "$wade:today" in output
+    assert "$wade:today" not in output and "$wade:next" in output
     assert "$wade:today" not in cli("repo", "list")
     assert not personal.registry().installed
     core = alt / "skills/wade/SKILL.md"
@@ -191,6 +191,23 @@ def test_personal_skill_refusal_and_linked_directories(
     assert conflict.read_text() == "other skill"
     assert not (home / ".agents/skills/wade-status").exists()
     assert (home / ".cursor/skills/wade/SKILL.md").exists()
+
+
+def test_temporarily_unreadable_skill_does_not_uninstall_shortcuts(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli("repo", "add")
+    installed = personal.registry().skills
+    before = {f: f.read_bytes() for f in home.glob(".*/skills/wade*/SKILL.md")}
+    assert len(before) == 15
+
+    def unavailable(*args: object) -> bytes:
+        raise PermissionError("Unavailable")
+
+    monkeypatch.setattr("wade.services.personal_skills._render", unavailable)
+    cli("repo", "add")
+    assert personal.registry().skills == installed
+    assert all(file.read_bytes() == body for file, body in before.items())
 
 
 def fire(host: Host, event: str, **fields: object) -> str | None:

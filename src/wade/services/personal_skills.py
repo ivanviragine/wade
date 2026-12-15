@@ -33,12 +33,10 @@ def _name(host: Host, intent: str) -> str:
     return f"wade-{intent}" if host == "cursor" else f"wade:{intent}"
 
 
-def shortcuts(skills: PersonalSkills, *, preview: bool = False) -> str:
+def shortcuts(skills: PersonalSkills) -> str:
     prefix = "$" if skills.host == "codex" else "/"
     return " ".join(
-        prefix + _name(skills.host, intent)
-        for intent in _INTENTS
-        if preview or intent in skills.digests
+        prefix + _name(skills.host, intent) for intent in _INTENTS if intent in skills.digests
     )
 
 
@@ -46,11 +44,9 @@ def _render(host: Host, intent: str) -> bytes:
     folder = get_templates_dir() / "personal"
     file = folder / ("shortcut.md" if intent else "wade/SKILL.md")
     command = shlex.join([sys.executable, "-I", "-m", "wade"])
-    return (
-        file.read_text(encoding="utf-8")
-        .format(name=_name(host, intent), command=command, intent=intent)
-        .encode()
-    )
+    text = file.read_text(encoding="utf-8")
+    text = text.replace("{name}", _name(host, intent)).replace("{intent}", intent)
+    return text.replace("{command}", command).encode()
 
 
 def _update(file: Path, previous: str | None, content: bytes | None) -> str | None:
@@ -79,10 +75,11 @@ def _update(file: Path, previous: str | None, content: bytes | None) -> str | No
     if previous == digest and existed:
         return digest
     folder.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as stream:
-        pending = Path(stream.name)
-        stream.write(content)
+    pending = None
     try:
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as stream:
+            pending = Path(stream.name)
+            stream.write(content)
         if not existed:
             file.hardlink_to(pending)  # Exclusive create, even if another installer won.
         elif not file.is_symlink() and hashlib.sha256(file.read_bytes()).hexdigest() == previous:
@@ -90,7 +87,8 @@ def _update(file: Path, previous: str | None, content: bytes | None) -> str | No
         else:
             raise PersonalError("Skill changed during setup. Kept the edit.")
     finally:
-        pending.unlink(missing_ok=True)
+        if pending:
+            pending.unlink(missing_ok=True)
     return digest
 
 
@@ -125,6 +123,8 @@ def reconcile(
                 if isinstance(exc, PersonalError):
                     digests.pop(intent, None)
                 if not intent:
+                    if refresh and not isinstance(exc, PersonalError):
+                        break  # A temporary I/O failure grants no reason to remove shortcuts.
                     # Retire our unchanged shortcuts if their target was replaced.
                     refresh = False
         if digests:
