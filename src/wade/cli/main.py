@@ -388,11 +388,20 @@ def implement_cmd(
     as_json: bool = typer.Option(False, "--json", help="Show the resolved preview as JSON."),
 ) -> None:
     """Start an implementation session on an issue."""
-    if preview or recipe is not None or use_brief or as_json:
-        from wade.cli.delivery import show_preview
+    from wade.config.loader import find_config_file, is_delivery_file
 
-        if not preview:
-            raise typer.BadParameter("Use --preview to inspect a recipe before launching.")
+    project = find_config_file()
+    if (
+        preview
+        or recipe is not None
+        or use_brief
+        or as_json
+        or (project and is_delivery_file(project))
+    ):
+        from wade.cli.delivery import run_task
+
+        if as_json and not preview:
+            raise typer.BadParameter("Use --preview with --json to inspect a recipe.")
         if any(
             (
                 ai,
@@ -409,10 +418,15 @@ def implement_cmd(
                 refresh_skills,
             )
         ):
-            raise typer.BadParameter(
-                "Choose tools and review settings in the project recipe for this preview."
-            )
-        show_preview(target, base=base, recipe=recipe, use_brief=use_brief, as_json=as_json)
+            raise typer.BadParameter("Choose tools and review settings in the project recipe.")
+        run_task(
+            target,
+            base=base,
+            recipe=recipe,
+            use_brief=use_brief,
+            as_json=as_json,
+            preview_only=preview,
+        )
         return
 
     from wade.services.implementation_service import start as do_start

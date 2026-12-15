@@ -11,7 +11,7 @@ from crossby.models.usage_history import RunUsage
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from wade.models.continuity import PullRequestKey
-from wade.models.recipe import Participant, Preview, Settings
+from wade.models.recipe import DeliveryTarget, Participant, Preview, Settings
 
 Phase = Literal["preparing", "writing", "closing", "decision", "parked", "published"]
 Stage = Literal["writer", "planner", "plan_review", "implementation_review", "docs", "pr_review"]
@@ -37,6 +37,7 @@ class Submission(Settings):
     ticket: str
     fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
     explanation: str = Field(default="", max_length=16000)
+    park: bool = False
 
 
 class Reply(Settings):
@@ -60,6 +61,7 @@ class Assessment(Settings):
     docs_reason: str
     docs_paths: tuple[str, ...]
     risks: tuple[str, ...]
+    covers_task: bool
 
 
 class Attempt(BaseModel):
@@ -72,6 +74,10 @@ class Attempt(BaseModel):
     material: str
     round: int = 0
     focused: bool = False
+    head: str | None = None
+    base: str | None = None
+    scope: str | None = None
+    explanation: str = ""
     outcome: Literal[
         "running", "succeeded", "failed", "cancelled", "timed_out", "invalid_output"
     ] = "running"
@@ -87,6 +93,49 @@ class PublishedReview(Settings):
     reviewers: tuple[str, ...] = ()
     bots: tuple[str, ...] = ()
     heads: tuple[str, ...] = ()
+
+
+class Verdict(Settings):
+    review: Assessment
+    draft: bool = False
+    partial: bool = False
+
+
+class CheckResult(Settings):
+    command: str
+    inputs: str
+    passed: bool
+    detail: str
+    at: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class Pull(Settings):
+    key: PullRequestKey
+    node_id: str
+    url: str
+    branch: str
+    head: str
+    base: str
+    body: str
+    draft: bool
+    state: Literal["OPEN", "MERGED", "CLOSED"]
+    closing: tuple[str, ...] = ()
+    merged_at: AwareDatetime | None = None
+    merge_commit: str | None = None
+
+
+class Publication(BaseModel):
+    """Keep requested operations separate from observed results."""
+
+    repository_id: str | None = None
+    expected: str | None = None
+    pushing: str | None = None
+    pushed: str | None = None
+    creating: str | None = None
+    editing: str | None = None
+    promoting: bool = False
+    confirmed: Pull | None = None
+    delivered: AwareDatetime | None = None
 
 
 class Run(BaseModel):
@@ -122,3 +171,10 @@ class Run(BaseModel):
     reply: Reply | None = None
     fingerprint: str | None = None
     reply_fingerprint: str | None = None
+    trusted: DeliveryTarget | None = None
+    head: str | None = None
+    checks: list[CheckResult] = []
+    last_failure: str | None = None
+    publication: Publication = Publication()
+    instructions: str | None = None
+    retry_closing: bool = False

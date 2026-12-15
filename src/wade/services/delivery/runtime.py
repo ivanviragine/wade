@@ -130,6 +130,10 @@ def review(
     _check(req)
     attempt = Attempt(
         stage=stage,
+        head=run.head,
+        base=(run.trusted or run.preview.target).revision,
+        scope=run.preview.scope_digest,
+        explanation=run.submission.explanation if run.submission else "",
         participant=person,
         material=hashlib.sha256(prompt.encode()).hexdigest(),
         round=number,

@@ -16,6 +16,7 @@ from wade.models.recipe import DeliveryTarget, Preview
 from wade.models.run import Authorization, Run
 from wade.models.skill import SkillRef, SkillSource
 from wade.models.task import Task, TaskState, parse_dependency_refs
+from wade.providers import delivery as github
 from wade.services import approval, delivery_preview
 from wade.services.continuity import task_key
 from wade.services.delivery import records, runtime
@@ -102,12 +103,13 @@ def authorize(run: Run, continuation: str) -> bool:
     request = run.preview
     runtime.preflight(request, run.root)
     check_scope(run, request.target)
+    destination = f"update PR #{run.pr.number}" if run.pr else "open a ready PR"
     question = Authorization(
         action="launch",
         evidence=hashlib.sha256(run.model_dump_json().encode()).hexdigest(),
         description=(
             f"Start {request.recipe.name} on {run.branch} in {run.checkout}, run the listed "
-            f"checks and internal reviews, push verified work to origin and open a ready PR "
+            f"checks and internal reviews, push verified work to origin and {destination} "
             f"into {request.target.base}? Reviewer requests and posting findings are separate."
         ),
     )
@@ -117,6 +119,15 @@ def authorize(run: Run, continuation: str) -> bool:
     if target.model_copy(update={"reason": request.target.reason}) != request.target:
         raise DeliveryError("The base changed during approval. Refresh the preview.")
     check_scope(run, target)
+    if run.pr and run.prepared:
+        current = candidate.inspect(run)
+        if (
+            github.read(run.pr) != run.publication.confirmed
+            or candidate.branch_tip(run.root, run.branch) != run.start
+            or current.changes
+            or current.checkout.head != run.start
+        ):
+            raise DeliveryError("The PR or checkout changed during approval. Refresh first.")
     run.approvals.append(question)
     return True
 

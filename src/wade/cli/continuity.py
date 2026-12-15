@@ -9,10 +9,11 @@ import typer
 
 from wade.models.continuity import Checkpoint, Snapshot
 from wade.services import continuity
+from wade.services.project_setup import SETUP_ERRORS
 from wade.ui.console import literal as _literal
 
 
-def _error(exc: continuity.ContinuityError) -> None:
+def _error(exc: Exception) -> None:
     typer.echo("\n".join(_literal(line) for line in str(exc).split("\n")), err=True)
 
 
@@ -53,9 +54,11 @@ def park_cmd(
     as_json: bool = typer.Option(False, "--json", help="Print the saved checkpoint as JSON."),
 ) -> None:
     """Save a local checkpoint without touching staged or unstaged work."""
+    from wade.services.delivery import flow
+
     try:
-        saved = continuity.park(Path.cwd(), next_action=next_action)
-    except continuity.ContinuityError as exc:
+        saved = flow.park(Path.cwd(), next_action=next_action)
+    except SETUP_ERRORS as exc:
         _error(exc)
         raise typer.Exit(1) from None
     if as_json:
@@ -71,13 +74,63 @@ def resume_cmd(
     pr: int | None = typer.Option(None, "--pr", min=1, help="Linked pull request number."),
     repo: str | None = typer.Option(None, "--repo", help="Registered alias or checkout path."),
     branch: str | None = typer.Option(None, "--branch", help="Saved branch or detached commit."),
+    work: str | None = typer.Option(
+        None, "--work", help="Add work to this PR with fresh approval."
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print saved and current facts as JSON."),
 ) -> None:
-    """Show where to continue local work, including changes since parking."""
+    """Continue a managed session or find local work after parking."""
+    from wade.cli.delivery import display_preview, display_reply
+    from wade.services.delivery import controller, flow, records
+
+    if work is not None and (not pr or as_json):
+        raise typer.BadParameter("Use --work with --pr in a terminal.", param_hint="--work")
     if repo == "":
         raise typer.BadParameter("Specify a checkout path.", param_hint="--repo")
     try:
         path, exact = continuity.resume_target(repo)
+        run = (
+            controller.select(path, task_id=task_id, pr=pr, branch=branch, exact_checkout=exact)
+            if path.is_dir()
+            else None
+        )
+        if run:
+            budget = records.pr_budget(run.pr, None) if run.pr else None
+            if as_json:
+                typer.echo(
+                    run.model_dump_json(
+                        include={
+                            "id": True,
+                            "phase": True,
+                            "checkout": True,
+                            "branch": True,
+                            "head": True,
+                            "pr": True,
+                            "next_action": True,
+                            "reply": True,
+                            "repairs": True,
+                            "preview": {"key": True, "recipe": True, "target": {"base"}},
+                        }
+                    )
+                )
+                return
+            typer.echo(f"{_literal(run.branch)} · {_literal(str(run.checkout))} · {run.phase}")
+            if budget:
+                typer.echo(
+                    f"PR #{budget.pr.number} · {budget.limit - len(budget.heads)} of "
+                    f"{budget.limit} PR review rounds left"
+                )
+            if work is not None:
+                args = ["wade", "resume", "--pr", str(pr), "--work", work]
+                if repo:
+                    args.extend(["--repo", repo])
+                typer.echo("Work    " + _literal(work))
+                display_reply(flow.continue_pr(run, work, shlex.join(args), show=display_preview))
+            else:
+                display_reply(flow.resume(run))
+            return
+        if work is not None:
+            raise continuity.ContinuityError("No managed delivery found for this PR.")
         result = continuity.resume(
             path,
             task_id=task_id,
@@ -85,7 +138,7 @@ def resume_cmd(
             branch=branch,
             exact_checkout=exact,
         )
-    except continuity.ContinuityError as exc:
+    except SETUP_ERRORS as exc:
         _error(exc)
         raise typer.Exit(1) from None
     if as_json:

@@ -60,8 +60,15 @@ def fingerprint(run: Run) -> str:
     digest = hashlib.sha256(state.model_dump_json().encode())
     if state.changes:
         digest.update(_read_bytes(run.checkout, "ls-files", "-s", "-z"))
+    digest.update(contents(run.checkout, state))
+    return digest.hexdigest()
+
+
+def contents(root: Path, state: Snapshot) -> bytes:
+    """Hash the same paths across an index update, including deletions and moves."""
+    digest = hashlib.sha256()
     for change in state.changes:
-        path = run.checkout / change.path
+        path = root / change.path
         try:
             mode = path.lstat().st_mode
         except FileNotFoundError:
@@ -75,7 +82,7 @@ def fingerprint(run: Run) -> str:
                 digest.update(hashlib.file_digest(stream, "sha256").digest())
         else:
             raise GitError(f"Cannot verify changes in {change.path}. Inspect the checkout.")
-    return digest.hexdigest()
+    return digest.digest()
 
 
 def ensure_available(run: Run) -> None:

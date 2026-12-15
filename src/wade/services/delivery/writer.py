@@ -29,6 +29,7 @@ def instructions(run: Run) -> str:
         context="\n\n".join(
             item
             for item in (
+                run.instructions,
                 run.next_action,
                 run.reply.message if run.reply and run.reply.kind == "repair" else None,
             )

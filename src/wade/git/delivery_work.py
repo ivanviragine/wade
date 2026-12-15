@@ -1,0 +1,182 @@
+"""Git operations on the approved candidate. Keep normal hooks, signing and history."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+from wade.git import candidate
+from wade.git.checkout import _LOCAL_ENV, _read
+from wade.git.pr import parse_origin_repository
+from wade.git.repo import GitError
+from wade.models.run import Run
+
+
+def _git(path: Path, *args: str) -> str:
+    env = {key: value for key, value in os.environ.items() if key not in _LOCAL_ENV}
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1")
+    try:
+        result = subprocess.run(
+            ["git", *args],
+            cwd=path,
+            capture_output=True,
+            env=env,
+            timeout=300,
+            text=True,
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise GitError(f"Git {args[0]} timed out. Verify the result before retrying.") from exc
+    if result.returncode:
+        message = (result.stderr or result.stdout).strip()[-1200:]
+        raise GitError(f"Git {args[0]} failed. {message}")
+    return result.stdout.strip()
+
+
+def destination(run: Run) -> str:
+    """Verify effective URLs too. A configured push URL can differ from the fetch URL."""
+    candidate.verify_source(run)
+    if not run.repository:
+        raise GitError("A GitHub origin is required to deliver a pull request.")
+    for extra in ([], ["--push"]):
+        urls = _read(
+            run.checkout if run.prepared else run.root,
+            "remote",
+            "get-url",
+            *extra,
+            "--all",
+            "origin",
+        ).splitlines()
+        if len(urls) != 1:
+            raise GitError("Choose one origin destination before delivery.")
+        repo = parse_origin_repository(urls[0])
+        if f"{repo.host}/{repo.owner}/{repo.name}".lower() != run.repository:
+            raise GitError(
+                "Origin points to a different destination. Check the fetch and push URLs."
+            )
+    return run.repository
+
+
+def ancestor(root: Path, expected: str, tip: str) -> bool:
+    return (
+        _read(root, "--no-replace-objects", "merge-base", expected, tip, optional=True).strip()
+        == expected
+    )
+
+
+def paths(root: Path, base: str, head: str) -> tuple[str, ...]:
+    """Both sides of a rename matter to the docs and verifier checks."""
+    data = _read(
+        root, "--no-replace-objects", "diff", "--name-only", "--no-renames", "-z", base, head, "--"
+    )
+    return tuple(name for name in data.split("\0") if name)
+
+
+def blobs(root: Path, head: str, names: tuple[str, ...]) -> str:
+    """Unambiguous object IDs for requested verifier and environment files."""
+    return _read(
+        root, "--no-replace-objects", "--literal-pathspecs", "ls-tree", "-z", head, "--", *names
+    )
+
+
+def _protect(names: tuple[str, ...]) -> None:
+    for name in names:
+        if name.split("/")[0] in {".wade", ".git", ".githooks", ".husky"}:
+            raise GitError(f"Protected workflow or hook file changed. Inspect {name} separately.")
+
+
+def clean(run: Run) -> str:
+    state = candidate.inspect(run)
+    if not state.checkout.head or state.changes:
+        raise GitError(f"Worktree changed in {run.checkout}. Review the edits before continuing.")
+    return state.checkout.head
+
+
+def commit(run: Run, subject: str) -> str:
+    """Keep recovery refs for the old commit, partial staging and complete proposed tree."""
+    root = run.checkout
+    state = candidate.inspect(run)
+    head = state.checkout.head
+    if not head or not ancestor(root, run.start, head):
+        raise GitError("The task head no longer includes its approved starting commit.")
+    if not state.changes:
+        return head
+    before = candidate.contents(root, state)
+    if candidate.fingerprint(run) != run.fingerprint:
+        raise GitError("Work changed since submission. Review the latest edits first.")
+    if _read(root, "ls-files", "-u"):
+        raise GitError("Resolve the outstanding merge conflicts before submitting.")
+    _protect(tuple(change.path for change in state.changes))
+    ref = f"refs/wade/recovery/{run.id}/{run.fingerprint}"
+    _git(root, "update-ref", ref + "/head", head)
+    _git(root, "update-ref", ref + "/index", _git(root, "write-tree"))
+    _git(root, "add", "--all", "--", ".")
+    tree = _git(root, "write-tree")
+    _git(root, "update-ref", ref + "/tree", tree)
+    changed = paths(root, head, tree)
+    _protect(changed)
+    submitted = {p for item in state.changes for p in (item.path, item.original_path)}
+    if not submitted.issuperset(changed) or candidate.contents(root, state) != before:
+        raise GitError("Work changed during staging. Inspect the staged files before resuming.")
+    if not changed:
+        raise GitError("No eligible changes to commit. Inspect the index and working files.")
+    if _read(root, "diff", "--name-only") or _read(
+        root, "ls-files", "--others", "--exclude-standard"
+    ):
+        raise GitError("Files changed during staging. Inspect the checkout and submit again.")
+    _git(root, "commit", "-m", subject)
+    result = clean(run)
+    if (
+        _git(root, "rev-parse", result + "^{tree}") != tree
+        or _git(root, "rev-parse", result + "^") != head
+    ):
+        raise GitError(
+            "A hook changed the candidate. Inspect the resulting commit before continuing."
+        )
+    return result
+
+
+def sync(run: Run, base: str) -> str:
+    """Skip an already integrated base. Leave conflicting files available for judgment."""
+    root = run.checkout
+    head = clean(run)
+    if not ancestor(root, base, head):
+        try:
+            _git(root, "merge", "--no-edit", "-m", "chore: sync the delivery base", base)
+        except GitError as exc:
+            raise GitError(
+                f"Could not sync the base. Inspect and resolve in {root}. {exc}"
+            ) from exc
+        head = clean(run)
+        if not ancestor(root, base, head):
+            raise GitError("The selected base is missing from the candidate.")
+    changed = paths(root, base, head)
+    if not changed:
+        raise GitError("No changes relative to the target branch. Nothing to publish.")
+    _protect(changed)
+    raw = _read(root, "diff", "--raw", "--no-renames", "-z", base, head, "--").split("\0")
+    if any("160000" in item.split()[:2] or item.startswith(":160000 ") for item in raw[::2]):
+        raise GitError("The change modifies a submodule. Review the gitlink separately.")
+    return head
+
+
+def messages(root: Path, base: str, head: str) -> str:
+    return _read(root, "--no-replace-objects", "log", "--format=%B", f"{base}..{head}")
+
+
+def push(run: Run, head: str, expected: str | None) -> None:
+    """Use a compare-and-swap lease only after proving a fast-forward."""
+    destination(run)
+    if clean(run) != head or (expected and not ancestor(run.checkout, expected, head)):
+        raise GitError("The proposed update is no longer a fast-forward of the verified branch.")
+    ref = f"refs/heads/{run.branch}"
+    _git(
+        run.checkout,
+        "push",
+        "--no-follow-tags",
+        f"--force-with-lease={ref}:{expected or ''}",
+        "origin",
+        f"{head}:{ref}",
+    )

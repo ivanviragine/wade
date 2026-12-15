@@ -1,0 +1,218 @@
+"""Run the approved checks and inspect relevant changes to the checks themselves."""
+
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import subprocess
+import tomllib
+from pathlib import Path
+from typing import Any
+
+from wade.git import candidate, delivery_work
+from wade.git.delivery import committed_file
+from wade.models.run import CheckResult, Reply, Run
+from wade.services.delivery import gates, records
+from wade.services.delivery.records import DeliveryError
+from wade.services.knowledge_reconcile import reconcile_knowledge
+from wade.utils import process
+
+_TOOL_FILES = {
+    "pytest": ("pytest.ini", "conftest.py"),
+    "ruff": (".ruff.toml", "ruff.toml"),
+    "mypy": ("mypy.ini", ".mypy.ini"),
+    "coverage": (".coveragerc",),
+    "tox": ("tox.ini",),
+    "pyright": ("pyrightconfig.json",),
+}
+
+
+def commands(run: Run) -> tuple[str, ...]:
+    rules = (run.trusted or run.preview.target).config.checks
+    return tuple(dict.fromkeys((*rules.code, *rules.docs)))
+
+
+def _config(path: Path, rev: str) -> dict[str, Any]:
+    source = committed_file(path, rev, "pyproject.toml") or b""
+    return tomllib.loads(source.decode("utf-8"))
+
+
+def _tools(
+    root: Path, base: str, head: str, names: tuple[str, ...], script: str
+) -> tuple[str, ...]:
+    # Follow ordinary project wrappers, with no shell expansion or execution.
+    words = shlex.split(script, comments=True)
+    wrappers = [
+        s.removeprefix("./")
+        for s in words
+        if s.endswith((".sh", ".py")) and not s.startswith(("/", "-")) and ".." not in s.split("/")
+    ]
+    used = script
+    for word, config in (
+        ("make", "Makefile"),
+        ("just", "justfile"),
+        ("pre-commit", ".pre-commit-config.yaml"),
+    ):
+        if word in words:
+            wrappers.append(config)
+    for file in tuple(wrappers):
+        source = committed_file(root, base, file)
+        if source:
+            used += "\n" + source.decode("utf-8", errors="replace")
+    # A project often wraps its test, lint and type checks in a shared script.
+    for nested in set(re.findall(r"\bscripts/[\w./-]+\.(?:sh|py)\b", used)):
+        if nested not in wrappers and ".." not in nested.split("/"):
+            wrappers.append(nested)
+            source = committed_file(root, base, nested)
+            if source:
+                used += "\n" + source.decode("utf-8", errors="replace")
+    tools = {tool for tool in (*_TOOL_FILES, "hatch") if re.search(rf"\b{tool}\b", used)}
+    if "pytest" in tools and "--cov" in used:
+        tools.add("coverage")
+    if not tools or "tox" in tools:
+        tools.update(_TOOL_FILES)
+    changed = {
+        name
+        for name in names
+        if (
+            name in wrappers
+            or name == "setup.cfg"
+            or (name.startswith("scripts/") and Path(name).name in used)
+            or any(Path(name).name in _TOOL_FILES.get(tool, ()) for tool in tools)
+        )
+    }
+    if "pyproject.toml" in names:
+        try:
+            old, new = (_config(root, rev) for rev in (base, head))
+            before, after = old.get("tool", {}), new.get("tool", {})
+            for tool in sorted(tools):
+                if before.get(tool) != after.get(tool):
+                    keys = set()
+                    a, b = before.get(tool, {}), after.get(tool, {})
+                    if isinstance(a, dict) and isinstance(b, dict):
+                        keys = {k for k in a.keys() | b.keys() if a.get(k) != b.get(k)}
+                    for key in keys or {""}:
+                        changed.add(f"pyproject.toml tool.{tool}.{key}".rstrip("."))
+            if re.search(r"\b(build|hatch|install)\b", used):
+                if old.get("build-system") != new.get("build-system"):
+                    changed.add("pyproject.toml build-system")
+                if before.get("hatch", {}).get("build") != after.get("hatch", {}).get("build"):
+                    changed.add("pyproject.toml tool.hatch.build")
+        except (ValueError, AttributeError):
+            changed.add("pyproject.toml (unable to verify settings)")
+    return tuple(sorted(changed))
+
+
+def rules_changed(run: Run, paths: tuple[str, ...]) -> Reply | None:
+    target = run.trusted or run.preview.target
+    if not run.head:
+        raise DeliveryError("A commit is required for verification.")
+    required = commands(run)
+    if ".wade.yml" in paths:
+        result = gates.decide(
+            run,
+            "policy",
+            gates.digest(
+                target.config_digest, delivery_work.blobs(run.checkout, run.head, (".wade.yml",))
+            ),
+            "Propose the .wade.yml change while using the base rules for this delivery?",
+        )
+        if result:
+            return result
+    if not required:
+        return None
+    changed = _tools(run.checkout, target.revision, run.head, paths, "\n".join(required))
+    if not changed:
+        return None
+    inputs = tuple(
+        sorted(
+            {
+                item.partition(" ")[0] if item.startswith("pyproject.toml ") else item
+                for item in changed
+            }
+            | {"pyproject.toml", "uv.lock", "poetry.lock", "requirements.txt"}
+        )
+    )
+    evidence = gates.digest(
+        target.config_digest,
+        required,
+        changed,
+        delivery_work.blobs(run.checkout, target.revision, inputs),
+        delivery_work.blobs(run.checkout, run.head, inputs),
+    )
+    return gates.decide(
+        run,
+        "verifier",
+        evidence,
+        f"The settings or scripts for {', '.join(required)} changed in {', '.join(changed)}. "
+        f"Inspect {run.head[:10]} in {run.checkout}. Run the checks with these changes?",
+    )
+
+
+def ensure_current(run: Run) -> None:
+    if delivery_work.clean(run) != run.head or candidate.fingerprint(run) != run.fingerprint:
+        raise DeliveryError(
+            "The checkout changed during verification. Inspect the changes before resuming."
+        )
+
+
+def execute(run: Run, command: str) -> CheckResult:
+    target = run.trusted or run.preview.target
+    # Keep just the digest. Environment values can contain credentials.
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in {"_", "SHLVL", "PWD", "OLDPWD", "TERM_SESSION_ID", "SSH_TTY"}
+    }
+    key = gates.digest(
+        target.revision,
+        run.head,
+        target.config_digest,
+        command,
+        run.preview.scope_digest,
+        environment,
+    )
+    last = next((item for item in reversed(run.checks) if item.inputs == key), None)
+    if last and last.passed:
+        return last
+    ensure_current(run)
+    try:
+        result = process.run(["/bin/sh", "-c", command], cwd=run.checkout, timeout=900, check=False)
+        passed = result.returncode == 0
+        detail = (
+            "passed"
+            if passed
+            else (result.stderr or result.stdout).strip()[-2400:] or f"exit {result.returncode}"
+        )
+    except (process.CommandError, subprocess.TimeoutExpired):
+        passed, detail = False, "Check could not finish. Check its environment and timeout."
+    ensure_current(run)
+    receipt = CheckResult(command=command, inputs=key, passed=passed, detail=detail)
+    run.checks.append(receipt)
+    records.save(run)
+    return receipt
+
+
+def verify(run: Run, paths: tuple[str, ...]) -> Reply | None:
+    target = run.trusted or run.preview.target
+    if pending := rules_changed(run, paths):
+        return pending
+    problems = []
+    for command in commands(run):
+        check = execute(run, command)
+        if not check.passed:
+            problems.append(f"{command} failed. {check.detail}")
+    if target.config.knowledge.enabled:
+        report = reconcile_knowledge(
+            run.checkout,
+            target.config.knowledge,
+            main_ref=target.revision,
+            effective_base=target.revision,
+        )
+        if not report.valid or report.local_dirty_paths or report.checked_commit != run.head:
+            problems.append("Check knowledge history and address invalid or uncommitted entries.")
+    if problems:
+        return gates.repair(run, problems)
+    ensure_current(run)
+    return None
