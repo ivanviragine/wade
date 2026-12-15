@@ -185,3 +185,11 @@ If a teammate changes readiness during the correction, ask whether to continue i
 **Review as a bundle.** Reject missing or circular dependencies, invalid targets and ambiguous members before a review. Present the entire proposal and previous feedback. Permit one focused check when only cited members changed or the planner answered a dispute. An identical handoff retrieves the existing assessment. If another PR lands on the same base, fast-forward only a clean planning checkout under unchanged rules and use a full round. Never promote a failed assessment or spend an implementation round on a plan.
 
 **Reuse a specific decision.** A reviewed single plan for an existing task is immediately available within this clone. Compare the origin, qualified task, requirements and base. A change of estimate alone affects the next recipe. An explicit new plan can replace the old one. A multi-task proposal remains separate from the parent. P2 assigns identities to its children.
+
+
+**Keep destination and planning independent.** A developer can opt to use the brief as written, or revisit the plan, without asking to move the task off the team's shared branch. Keep the agreed target and show its source. An explicit `--base` takes precedence. Preserve the approved starting point when the branch advances and record the newer revision used for checks. A changed plan base consumes a new full round.
+
+Read complexity, base and prerequisite filenames only from top-level Markdown sections. An example in a guide can include another plan. Validate the proposal before retiring the handoff so a failed lookup can be retried. An explicit revision replaces the pending answer only once saved. Declining another full round leaves that proposal ready to be reviewed without another planner session. A skipped review can make a proposal ready only when permitted. Keep its assessment status distinct.
+
+
+For an automatic lookup, compare the tracker in the primary checkout's committed settings, or on the requested branch for an explicit target. Check the resolved task again before reuse. A previous tracker can use the same issue number. A newly submitted revision waiting for review takes precedence over automatic reuse of an older answer. Display the saved continuation instead of launching a writer.

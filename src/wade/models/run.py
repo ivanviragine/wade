@@ -141,7 +141,7 @@ class PlanRun(BaseModel):
     inline: bool = False
     branch: str | None = None
     controller: int | None = None
-    phase: Literal["planning", "submitted", "blocked", "reviewed"] = "planning"
+    phase: Literal["planning", "submitted", "blocked", "ready"] = "planning"
     ticket: str = Field(default_factory=lambda: uuid4().hex)
     bundle: PlanBundle | None = None
     tasks: tuple[ProposedTask, ...] = ()

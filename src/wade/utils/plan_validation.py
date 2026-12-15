@@ -49,11 +49,6 @@ def load_plan_file(path: Path, *, strict: bool = False) -> PlanFile:
         if path.is_symlink():
             raise ValueError("Plan files must not be symlinks")
         content = path.read_text(encoding="utf-8")
-    return parse_plan_file(path, content)
-
-
-def parse_plan_file(path: Path, content: str) -> PlanFile:
-    """Validate the same explicit file or collected text without temporary files."""
     fence: str | None = None
     titles = 0
     title_line_index: int | None = None

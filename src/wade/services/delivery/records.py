@@ -72,7 +72,9 @@ def plans(common: Path) -> list[PlanRun]:
         if isinstance(exc.__cause__, FileNotFoundError):
             return []
         raise DeliveryError("Cannot read this repository's saved plans.") from exc
-    items = [p for f in files if f.endswith(".json") and (p := plan(common, f[:-5]))]
+    items = [
+        p for f in files if re.fullmatch(r"[a-f0-9]{32}\.json", f) and (p := plan(common, f[:-5]))
+    ]
     return sorted(items, key=lambda p: p.updated, reverse=True)
 
 

@@ -16,6 +16,7 @@ from tests.integration.test_delivery import SUBMIT, Host, invoke, response
 from wade.models.run import Finding, PlanRun
 from wade.services import approval
 from wade.services.delivery import plan_input, plan_runtime, records
+from wade.utils.http import HTTPClient
 
 host = test_delivery.host
 PLAN = """# Bound retries
@@ -86,7 +87,7 @@ def test_inline_repair_continues_original_task_without_spending_code_round(
     assert "Ready for review" in out, out
     done = host.saved()
     plan = saved(host)
-    assert plan.phase == "reviewed" and done.id == work.id and done.pr == PR
+    assert plan.phase == "ready" and done.id == work.id and done.pr == PR
     assert done.preview.plan == plan.accepted["PLAN.md"]
     assert "Specify rollback" in (host.root.parent / "planning.log").read_text()
     assert "Revert the cap" in (host.root.parent / "writing.log").read_text()
@@ -205,9 +206,10 @@ def test_repeated_proposal_preserves_blocker_and_material_edit_needs_new_round(h
     file(host, PLAN + "\n## Risks\nConcurrent removal.\n", "PLAN-b.md")
     host.prompt.return_value = False
     assert "limit reached" in invoke(*again)
-    assert host.review.call_count == 1 and saved(host).phase == "blocked"
+    assert host.review.call_count == 1 and saved(host).phase == "submitted"
     host.prompt.return_value = True
-    assert "reviewed" in invoke(*again)
+    with patch.object(plan_runtime, "generate", side_effect=AssertionError("Unexpected planner")):
+        assert "reviewed" in invoke("plan", "--resume", job.id)
     assert [(a.round, a.focused) for a in saved(host).attempts] == [(1, False), (2, False)]
 
 
@@ -244,7 +246,7 @@ def test_accepted_scope_must_still_match_and_required_review_cannot_be_skipped(
     test_delivery.change_base(
         host, ".wade.yml", test_delivery.CONFIG + "recipes:\n  defaults:\n    plan_review: false\n"
     )
-    assert "reviewed" in invoke("plan", "--issue", "42", "--from", file(host))
+    assert "review skipped" in invoke("plan", "--issue", "42", "--from", file(host))
     assert not host.review.called and not saved(host).accepted["PLAN.md"].reviewed
     assert "reuse accepted" in invoke(*FEATURE, "--preview")
     test_delivery.change_base(
@@ -341,3 +343,159 @@ def test_collected_plan_uses_the_same_validation_and_reports_usage(
     attempt = job.attempts[0]
     assert attempt.stage == "planner" and attempt.usage and attempt.usage.input_tokens == 122
     assert host.review.call_count == 1 and not host.mutations
+
+
+def test_real_plan_fields_win_over_examples_and_heading_whitespace(host: Host) -> None:
+    supplied = "\n\n# Example guide\n\n~~~md\n## Base Branch\nunknown\n"
+    supplied += "## Depends On\nPLAN-other.md\n## Complexity\neasy\n~~~\n\n## Complexity\ncomplex\n"
+    result = json.loads(invoke("plan", "--from", file(host, supplied), "--json"))
+    assert result["brief"] == "Example guide"
+    assert result["tasks"][0]["base"] == "integration"
+    assert result["tasks"][0]["complexity"] == "complex"
+    assert not result["tasks"][0]["depends_on"]
+    assert "Repeated" in invoke(
+        "plan", "--from", file(host, PLAN + "\n## Complexity\neasy\n"), code=1
+    )
+
+
+def test_unavailable_member_target_leaves_the_pending_handoff_resumable(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planner(host, monkeypatch, "exit 0")
+    invoke("plan", "Other branch")
+    job = saved(host)
+    source = file(host, PLAN + "\n## Base Branch\ntrunk\n")
+    monkeypatch.chdir(job.checkout)
+    invoke("submit", "--plan", source)
+    monkeypatch.chdir(host.root)
+    with patch.object(plan_input, "remote_target", side_effect=ValueError("offline")):
+        assert "offline" in invoke("plan", "--resume", job.id, code=1)
+    assert saved(host).ticket == job.ticket
+    assert "reviewed" in invoke("plan", "--resume", job.id)
+    assert saved(host).tasks[0].base == "trunk"
+    host.review.assert_called_once()
+
+
+def test_inline_moving_base_is_reviewed_and_delivered_on_the_same_branch(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.review.side_effect = [response(BLOCK), response(CLEAN), response(PASS)]
+    filename = file(host)
+    planner(host, monkeypatch, f'{SUBMIT} --plan "{filename}"')
+    assert "Specify rollback" in invoke(*FEATURE)
+    first = host.saved()
+    test_delivery.change_base(host, "new.txt", "Added during review.")
+    file(host, PLAN + "\n## Rollback\nRevert the cap.\n")
+    out = invoke("resume", "42")
+    assert "Ready for review" in out, out
+    final = host.saved()
+    assert final.id == first.id and final.branch == first.branch
+    assert (final.checkout / "new.txt").read_text() == "Added during review."
+    assert final.trusted and final.trusted.revision == saved(host).target.revision
+    assert final.attempts[-1].base == saved(host).target.revision
+    assert [(a.round, a.focused) for a in final.attempts if a.stage == "plan_review"] == [
+        (1, False),
+        (2, False),
+    ]
+
+
+def test_explicit_revision_replaces_a_pending_submission(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planner(host, monkeypatch, "exit 0")
+    invoke("plan", "Choose the final plan")
+    job = saved(host)
+    pending = job.common / ".wade/delivery/plan-input" / (job.ticket + ".json")
+    monkeypatch.chdir(job.checkout)
+    invoke("submit", "--plan", file(host, PLAN + "\nOld cap.\n"))
+    assert pending.is_file()
+    monkeypatch.chdir(host.root)
+    revised = file(host, PLAN + "\nUse the final cap.\n")
+    assert "reviewed" in invoke("plan", "--resume", job.id, "--from", revised)
+    assert not pending.exists()
+    prompt = host.review.call_args.args[0].prompt
+    assert "Use the final cap" in prompt and "Old cap" not in prompt
+
+
+def test_brief_keeps_a_verified_plan_target_only_for_the_same_tracker(host: Host) -> None:
+    invoke("plan", "--issue", "42", "--base", "trunk", "--from", file(host))
+    brief = (*FEATURE, "--preview", "--use-brief")
+    result = json.loads(invoke(*brief, "--json"))
+    assert result["plan"] is None and result["target"]["reason"] == "accepted plan"
+    assert result["target"]["base"] == "trunk"
+    assert "trunk" in invoke("plan", "--issue", "42", "--preview")
+    assert (
+        json.loads(invoke(*brief, "--base", "integration", "--json"))["target"]["base"]
+        == "integration"
+    )
+    (host.root / "NEW.md").write_text((host.root / "ISSUES.md").read_text())
+    test_delivery.change_base(
+        host,
+        ".wade.yml",
+        test_delivery.CONFIG.replace("name: markdown", "name: markdown, settings: {path: NEW.md}"),
+    )
+    assert json.loads(invoke(*brief, "--json"))["target"]["reason"] == "project.base_branch"
+    assert "project.base_branch" in invoke(*FEATURE, "--preview")
+    assert "Planner" in invoke("plan", "--issue", "42", "--preview")
+    assert "work from the brief" in invoke(*brief, "--base", "integration")
+
+
+def test_clickup_reuses_one_verified_plan_by_alias_and_exact_native_id(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery.change_base(
+        host,
+        ".wade.yml",
+        test_delivery.CONFIG.replace(
+            "name: markdown", "name: clickup, settings: {team_id: team, list_id: payments}"
+        ),
+    )
+    data = {
+        "id": "001Ab/z",
+        "custom_id": "PAY-142",
+        "team_id": "team",
+        "name": "Limit retries",
+        "status": {"status": "Open"},
+        "list": {"id": "payments"},
+    }
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "fixture")
+    monkeypatch.setattr(HTTPClient, "get", Mock(return_value=data))
+    assert "reviewed" in invoke("plan", "--issue", "PAY-142", "--from", file(host))
+    for name in ("PAY-142", "001Ab/z"):
+        request = json.loads(invoke("implement", name, "--preview", "--json"))
+        assert request["plan"]["task"]["task_id"] == "001Ab/z"
+        assert request["recipe"]["planning"] == "reuse"
+    data["id"] = "001ab/z"
+    assert "different task" in invoke("implement", "PAY-142", "--preview", code=1)
+    host.review.assert_called_once()
+
+
+@pytest.mark.parametrize("text", ["x" * 2_000_001, "é" * 1_000_001])
+def test_plan_stdin_rejects_excess_bytes(text: str) -> None:
+    with pytest.raises(ValueError, match="2 MB"):
+        plan_input.read([], stdin=text)
+
+
+def test_inline_failure_after_fast_forward_does_not_offer_the_base_as_local_edits(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planner(host, monkeypatch, "exit 0")
+    assert "No plan submitted" in invoke(*FEATURE)
+    test_delivery.change_base(host, "new.txt", "Other PR")
+    planner(host, monkeypatch, "exit 1")
+    assert "did not finish" in invoke("resume", "42")
+    planner(host, monkeypatch, f'{SUBMIT} --plan "{file(host)}"')
+    host.review.side_effect = [response(CLEAN), response(PASS)]
+    assert "Ready for review" in invoke("resume", "42")
+    host.prompt.assert_called_once()
+
+
+def test_unresolved_new_plan_does_not_silently_select_an_old_proposal(host: Host) -> None:
+    host.review.side_effect = [response(CLEAN), response(BLOCK)]
+    args = ("plan", "--issue", "42", "--from")
+    assert "reviewed" in invoke(*args, file(host))
+    assert "Specify rollback" in invoke(*args, file(host, PLAN + "\nNew approach.\n"))
+    latest, _ = records.plans(host.root / ".git")
+    assert latest.id in invoke(*FEATURE, "--preview", code=1)
+    assert not host.mutations
+    assert "work from the brief" in invoke(*FEATURE, "--preview", "--use-brief")

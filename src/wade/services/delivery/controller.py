@@ -172,6 +172,7 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
     if owner is not run:
         return handoff.progress(owner)
     try:
+        planning_needed = run.preview.recipe.planning == "new" and not run.preview.plan
         if resume and run.prepared:
             candidate.inspect(run)
             # The previous writer was verified stopped before taking ownership.
@@ -184,10 +185,12 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
                 handoff.take_submission(run)
             elif run.phase == "closing":
                 handoff.clear_request(run)
-            if not _include_edits(run):
+            # Planning requires a clean checkout and independently verifies its base.
+            # A fast-forward during planning is never an edit to include in the PR.
+            if not planning_needed and not _include_edits(run):
                 return Reply(kind="parked", message=f"Work left unchanged at {run.checkout}.")
         preparation.prepare(run)
-        if run.preview.recipe.planning == "new" and not run.preview.plan:
+        if planning_needed:
             from wade.services.delivery import planning
 
             if waiting := planning.for_delivery(run):

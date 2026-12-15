@@ -12,25 +12,58 @@ from wade.git.checkout import checkout_locations
 from wade.git.delivery import remote_target
 from wade.models.plan_bundle import PlanBundle, PlanMember
 from wade.models.run import PlanInput, PlanRun, ProposedTask
+from wade.models.task import Complexity, PlanFile
 from wade.services import interactive_plan_service, native_plan_service
 from wade.services.delivery import records
 from wade.services.delivery.records import DeliveryError
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
 from wade.utils.gitref import is_valid_git_ref
-from wade.utils.plan_validation import parse_plan_file
+from wade.utils.markdown import scan_markdown_structure
 
 _INPUT = ("delivery", "plan-input")
 _LIMIT = 2_000_000
 
 
+def parse(member: PlanMember) -> PlanFile:
+    """Read only actual top-level plan fields. Examples may contain other plans."""
+    text = member.markdown
+    headings = [h for h in scan_markdown_structure(text).headings if h.level <= 2]
+    titles = [h for h in headings if h.level == 1]
+    if len(titles) != 1 or titles[0] != headings[0] or not titles[0].title:
+        raise DeliveryError(f"{member.filename} needs exactly one # Title before the sections.")
+    title = titles[0]
+    sections: dict[str, str] = {}
+    for index, heading in enumerate(headings[1:], start=1):
+        key = heading.title.lower()
+        if key not in ("complexity", "base branch", "depends on"):
+            continue
+        if key in sections:
+            raise DeliveryError(f"Repeated ## {heading.title} in {member.filename}.")
+        end = headings[index + 1].start if index + 1 < len(headings) else len(text)
+        sections[key] = text[heading.end : end].strip()
+    estimate = re.match(
+        r"^(easy|medium|complex|very_complex)\b", sections.get("complexity", ""), re.I
+    )
+    if not estimate:
+        raise DeliveryError(f"Add a valid ## Complexity in {member.filename}.")
+    base = sections.get("base branch", "").strip("`'\"")
+    if "base branch" in sections and (not base or not is_valid_git_ref(base)):
+        raise DeliveryError(f"Invalid ## Base Branch in {member.filename}.")
+    return PlanFile(
+        path=Path(member.filename),
+        title=title.title,
+        body=text[title.end :].strip(),
+        complexity=Complexity(estimate[1].lower()),
+        base_branch=base or None,
+        sections=sections,
+    )
+
+
 def _members(bundle: PlanBundle) -> PlanBundle:
     members = []
     for member in bundle.plans:
-        parsed = parse_plan_file(Path(member.filename), member.markdown)
-        if not parsed.body:
-            raise DeliveryError(f"{member.filename} needs implementation details.")
-        refs = parsed.sections.get("depends on")
+        refs = parse(member).sections.get("depends on")
         if refs is not None:
             deps = tuple(
                 name.strip().removeprefix("- ").strip()
@@ -74,19 +107,9 @@ def tasks(plan: PlanRun, bundle: PlanBundle) -> tuple[ProposedTask, ...]:
     result = []
     verified = {plan.target.base}
     for member in bundle.plans:
-        parsed = parse_plan_file(Path(member.filename), member.markdown)
-        sections = parsed.sections
-        if not parsed.complexity or not re.match(
-            r"^(easy|medium|complex|very_complex)\b", sections.get("complexity", ""), re.I
-        ):
-            raise DeliveryError(f"Add a valid ## Complexity in {member.filename}.")
+        parsed = parse(member)
+        assert parsed.complexity
         base = parsed.base_branch or plan.target.base
-        if "base branch" in sections and (
-            not parsed.base_branch
-            or len(sections["base branch"].splitlines()) != 1
-            or not is_valid_git_ref(base)
-        ):
-            raise DeliveryError(f"Invalid ## Base Branch in {member.filename}.")
         if plan.task and len(bundle.plans) == 1 and base != plan.target.base:
             raise DeliveryError(
                 "The plan changes the selected base. Review the target with --base."
@@ -141,12 +164,20 @@ def take(plan: PlanRun) -> PlanInput | None:
             if isinstance(exc.__cause__, FileNotFoundError):
                 return None
             raise DeliveryError("Cannot read the pending plan. Inspect the saved files.") from exc
-        submission = PlanInput.model_validate_json(raw)
-        plan.ticket = uuid4().hex
+        try:
+            submission = PlanInput.model_validate_json(raw)
+        except ValidationError:
+            raise DeliveryError("Cannot decode the submitted plan. Submit it again.") from None
         assign(plan, submission)
+        plan.ticket = uuid4().hex
         records.save(plan)
         safe_state.delete_state_file(plan.common, _INPUT, name)
         return submission
+
+
+def discard_superseded(stored: PlanRun) -> None:
+    """Only after the replacement has been durably accepted, under the session lock."""
+    safe_state.delete_state_file(stored.common, _INPUT, stored.ticket + ".json")
 
 
 def assign(plan: PlanRun, submission: PlanInput) -> None:

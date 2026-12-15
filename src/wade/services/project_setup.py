@@ -199,6 +199,13 @@ def save_setup(setup: Setup, *, draft_only: bool, continuation: str = "wade init
     return True
 
 
+def committed_settings(root: Path) -> DeliveryConfig | None:
+    """Read project preferences from the primary checkout's commit."""
+    head = primary_tip(root)
+    content = project_file(root, head) if head else None
+    return parse_settings(content) if content is not None else None
+
+
 def resolve_target(
     path: Path,
     *,
@@ -219,10 +226,9 @@ def resolve_target(
     if requested is None:
         requested, reason = plan_base, "accepted plan"
     if requested is None:
-        head = primary_tip(root)
-        committed = project_file(root, head) if head else None
-        if committed is not None:
-            requested = parse_settings(committed).project.base_branch
+        settings = committed_settings(root)
+        if settings is not None:
+            requested = settings.project.base_branch
         elif receipt:
             requested = receipt.base_branch
         elif data is not None:

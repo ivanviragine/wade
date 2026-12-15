@@ -85,11 +85,15 @@ def plan_v2(
             return
         if not resume:
             typer.echo("Local planning only. No tracker writes, pushes or PRs.")
+            typer.echo(f"After starting, resume with wade plan --resume {plan.id}")
         plan = planning.run_local(
             plan, shlex.join(args), resume=resume is not None, supplied=supplied if resume else None
         )
         typer.echo(f"Plan {plan.id} · {plan.phase}")
-        if plan.phase == "reviewed":
+        if plan.phase == "ready":
+            typer.echo(
+                "Plan reviewed." if plan.recipe.plan_review else "Plan review skipped by recipe."
+            )
             show(plan)
             typer.echo(f"Inspect the saved plan with wade plan --resume {plan.id} --json")
             if plan.task and plan.accepted:

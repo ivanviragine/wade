@@ -46,7 +46,7 @@ def prepare(
         chosen = resolve_recipe(target.config, None, explicit=recipe, plan_requested=True)
         brief = brief.strip()
         if not brief and supplied:
-            brief = "\n".join(p.markdown.splitlines()[0] for p in supplied.bundle.plans)
+            brief = "\n".join(plan_input.parse(p).title for p in supplied.bundle.plans)
         if not brief:
             raise DeliveryError("Give wade plan a brief, --issue or --from PLAN.md.")
         identity = uuid4().hex
@@ -151,7 +151,8 @@ def _can_focus(previous: Attempt, plan: PlanRun, members: dict[str, str]) -> boo
     return bool(claims) and (changed <= cited or (len(members) == 1 and not cited))
 
 
-def _review(plan: PlanRun) -> str:
+def _review(plan: PlanRun) -> str | None:
+    """Return blockers, an empty string on success or None while waiting for a round."""
     choice = plan.recipe.plan_review
     if not choice:
         return ""
@@ -178,7 +179,7 @@ def _review(plan: PlanRun) -> str:
         if not focused and spent >= allowed:
             question = f"Used {spent} plan review rounds. Allow one more for this plan?"
             if not approval.confirm_action(question, continuation(plan)):
-                return "Plan review limit reached. Work preserved."
+                return None
             plan.approvals.append(
                 Authorization(
                     action="extend:plan", evidence=gates.digest(digest, spent), description=question
@@ -239,13 +240,20 @@ def _advance(plan: PlanRun) -> None:
     _verify(plan, sync=True)
     _unchanged(plan)
     assert plan.bundle
-    plan.feedback = _review(plan)
+    feedback = _review(plan)
+    if feedback is None:
+        # Resume the submitted review directly, without paying for a new planner.
+        note = "Plan review limit reached. Work preserved."
+        if not plan.feedback.startswith(note):
+            plan.feedback = (note + "\n" + plan.feedback).strip()
+        return
+    plan.feedback = feedback
     if plan.feedback:
         plan.phase = "blocked"
         return
     _unchanged(plan)
     _verify(plan)
-    plan.phase = "reviewed"
+    plan.phase = "ready"
     if plan.task and len(plan.tasks) == 1:
         member = plan.bundle.plans[0]
         plan.accepted[member.filename] = AcceptedPlan(
@@ -267,7 +275,7 @@ def run_local(
 ) -> PlanRun:
     if plan.inline:
         raise DeliveryError("This plan belongs to a delivery. Continue with " + continuation(plan))
-    if plan.phase == "reviewed" and not supplied:
+    if plan.phase == "ready" and not supplied:
         return plan
     if supplied:
         plan_input.assign(plan, supplied)
@@ -302,6 +310,8 @@ def run_local(
             create_detached_worktree(plan.root, plan.checkout, plan.target.revision)
         plan.controller = os.getpid()
         records.save(plan)
+        if stored and supplied:
+            plan_input.discard_superseded(stored)
     try:
         _advance(plan)
     except SETUP_ERRORS as exc:
@@ -321,7 +331,7 @@ def for_delivery(run: Run) -> Reply | None:
     plan.controller = run.controller
     records.save(plan)
     try:
-        if plan.phase != "reviewed":
+        if plan.phase != "ready":
             _advance(plan)
         run.fingerprint = candidate.fingerprint(run)
         if not plan.accepted:
@@ -331,8 +341,10 @@ def for_delivery(run: Run) -> Reply | None:
         accepted = next(iter(plan.accepted.values()))
         if accepted.task != run.preview.key or accepted.scope_digest != run.preview.scope_digest:
             raise DeliveryError("Plan and task no longer agree.")
-        preparation.check_scope(run, run.preview.target)
+        preparation.check_scope(run, plan.target)
         _unchanged(plan)
+        if plan.target.revision != run.preview.target.revision:
+            run.trusted = plan.target
         run.preview = run.preview.model_copy(update={"plan": accepted})
         run.phase = "preparing"
         return None

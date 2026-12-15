@@ -393,7 +393,12 @@ A standalone session uses its own checkout and keeps the proposal local.
 Save the plan ID to inspect or revise it. An accepted single plan for an
 existing issue is available to `implement` in any checkout of this clone.
 A change in requirements calls for revisiting the plan. A relabel can
-change the next recipe without invalidating the plan.
+change the next recipe without invalidating the plan. If a revised plan
+still needs review, the preview shows how to finish it.
+
+Replanning or choosing `--use-brief` keeps the accepted destination.
+To change branches, use `--base` explicitly. The preview identifies
+which rule selected the branch.
 
 Use one Markdown file per task. Give it a single `# Title`, steps,
 acceptance criteria and a `## Complexity` section containing `easy`,
