@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 from wade.git import delivery_work
 from wade.models.run import Assessment, Attempt, Reply, Run, Stage, Verdict
+from wade.providers import delivery as github
 from wade.services.delivery import gates, runtime, verification
 from wade.services.delivery.records import DeliveryError
 from wade.utils.templates import load_prompt_template
@@ -72,8 +73,9 @@ def _prompt(
     )
     if run.feedback and run.head:
         delta = patch.with_name("corrections.diff")
-        delta.write_bytes(delivery_work.patch(run.checkout, run.start, run.head))
-        changed = set(delivery_work.paths(run.checkout, run.start, run.head))
+        baseline = delivery_work.correction_base(run, target.revision)
+        delta.write_bytes(delivery_work.patch(run.checkout, baseline, run.head))
+        changed = set(delivery_work.paths(run.checkout, baseline, run.head))
         cited = {p for item in run.feedback.items for p in item.paths}
         focused = (
             target.revision == run.publication.reviewed_base
@@ -185,7 +187,7 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
             and any(f.blocking for f in previous.findings)
             and _affected(result) <= _affected(previous)
         ):
-            if run.publication.confirmed and not run.publication.confirmed.draft:
+            if run.pr and not github.read(run.pr).draft:
                 return Reply(
                     kind="parked",
                     message="Disputed findings on a ready PR. Discuss them before continuing.",

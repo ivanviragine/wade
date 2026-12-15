@@ -121,11 +121,19 @@ def close(run: Run) -> Reply:
         target = run.trusted or run.preview.target
         head = delivery_work.commit(run, publication.title(run), on_staged=save_index)
         _accept_commit(run, head)
+        if not run.feedback or head != run.start:
+            head = delivery_work.sync(run, target.revision)
+            _accept_commit(run, head)
         if (
             run.feedback
             and run.submission
             and run.pr
-            and not delivery_work.paths(run.checkout, run.start, head)
+            and (
+                head == run.start
+                or not delivery_work.paths(
+                    run.checkout, delivery_work.correction_base(run, target.revision), head
+                )
+            )
         ):
             if any(r.outcome == "fixed" for r in run.submission.responses):
                 return gates.repair(
@@ -146,7 +154,6 @@ def close(run: Run) -> Reply:
                 run,
                 Reply(kind="published", message="Disputes recorded locally. No PR changes sent."),
             )
-        _accept_commit(run, delivery_work.sync(run, target.revision))
         if not run.head:
             raise DeliveryError("No verified candidate.")
         paths = delivery_work.paths(run.checkout, target.revision, run.head)

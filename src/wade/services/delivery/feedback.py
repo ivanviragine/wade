@@ -72,7 +72,7 @@ def inspect(path: Path, pr: Pull) -> Inbox:
     revisit = set()
     seen = set()
     for run in runs:
-        if run.feedback is None or not run.submission:
+        if run.feedback is None or not run.submission or run.submission.park:
             continue
         for response in run.submission.responses:
             item = run.feedback.items[response.item - 1]

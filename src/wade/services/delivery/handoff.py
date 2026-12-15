@@ -129,6 +129,9 @@ def take_submission(run: Run) -> bool:
             raise DeliveryError("Completion request belongs to another submission.")
         if not request.park:
             feedback.validate(run, request.responses)
+        elif run.submission and request.fingerprint == run.reply_fingerprint:
+            # A checkpoint is a change of session, not a new answer to a reviewer.
+            request = request.model_copy(update={"responses": run.submission.responses})
         run.submission = request
         run.fingerprint = request.fingerprint
         if request.park:

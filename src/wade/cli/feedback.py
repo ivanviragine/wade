@@ -16,7 +16,7 @@ from wade.ui import prompts
 from wade.ui.console import literal
 
 
-def _label(n: int, item: FeedbackItem) -> str:
+def _label(item: FeedbackItem) -> str:
     where = ", ".join(item.paths) or "PR"
     flag = (
         " · resolved, check conversation"
@@ -25,7 +25,12 @@ def _label(n: int, item: FeedbackItem) -> str:
         if item.outdated
         else ""
     )
-    return literal(f"{n}. {item.source} · {where}{flag} · {item.url or item.id}")
+    return literal(f"{item.source} · {where}{flag} · {item.url or item.id}")
+
+
+def _choice(item: FeedbackItem) -> str:
+    # Keep the same readable identity in both menus, even after narrowing the list.
+    return literal(" ".join(item.text.split())[:80]) + " · " + _label(item)
 
 
 def feedback_cmd(
@@ -69,7 +74,7 @@ def feedback_cmd(
             typer.echo("Previous  " + literal(previous))
         items = inbox.items
         for i, item in enumerate(items, 1):
-            typer.echo(_label(i, item))
+            typer.echo(f"{i}. {_label(item)}")
             for line in item.text.splitlines():
                 typer.echo("    " + literal(line))
         target = ["--pr", str(inbox.key.number), "--repo", repo or str(path.resolve())]
@@ -98,23 +103,21 @@ def feedback_cmd(
             typer.echo("Continue in a separate terminal with " + literal(command))
             return
         if edit:
-            indexes = prompts.multi_select(
-                "Investigate", [_label(i, item) for i, item in enumerate(items, 1)]
-            )
+            indexes = prompts.multi_select("Investigate", [_choice(item) for item in items])
             items = tuple(items[i] for i in indexes)
             if not items:
                 typer.echo("No changes selected.")
                 return
-        candidates = [(i, t) for i, t in enumerate(items, 1) if t.can_resolve and not t.resolved]
+        candidates = [t for t in items if t.can_resolve and not t.resolved]
         if edit and candidates:
             pick = prompts.multi_select(
-                "May resolve after a verified fix", [_label(i, t) for i, t in candidates]
+                "May resolve after a verified fix", [_choice(t) for t in candidates]
             )
             candidates = [candidates[n] for n in pick]
-        selected = feedback.choose(inbox, items, tuple(t.id for _, t in candidates))
-        typer.echo("Selected corrections")
+        selected = feedback.choose(inbox, items, tuple(t.id for t in candidates))
+        typer.echo("Selected corrections for this run")
         for i, item in enumerate(selected.items, 1):
-            typer.echo(_label(i, item))
+            typer.echo(f"{i}. {_choice(item)}")
         typer.echo("Use --edit to change the selection. No new PR review request in this action.")
         display_reply(
             flow.continue_pr(

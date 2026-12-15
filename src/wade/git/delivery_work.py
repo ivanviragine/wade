@@ -67,6 +67,23 @@ def ancestor(root: Path, expected: str, tip: str) -> bool:
     )
 
 
+def correction_base(run: Run, base: str) -> str:
+    """Compute the PR with only the base integrated, leaving the checkout untouched."""
+    if ancestor(run.checkout, base, run.start):
+        return run.start
+    merged = _read(
+        run.checkout,
+        "--no-replace-objects",
+        "merge-tree",
+        "--write-tree",
+        run.start,
+        base,
+        optional=True,
+    ).strip()
+    # A conflict required a real resolution. Include it in the full assessment.
+    return merged or run.start
+
+
 def paths(root: Path, base: str, head: str) -> tuple[str, ...]:
     """Both sides of a rename matter to the docs and verifier checks."""
     data = _read(

@@ -17,7 +17,7 @@ from wade.git import candidate
 from wade.models.recipe import AcceptedPlan
 from wade.models.run import Finding, ReviewReport
 from wade.providers import delivery as github
-from wade.services import approval
+from wade.services import approval, task_status
 from wade.services.delivery import records
 
 host = test_delivery.host
@@ -292,12 +292,17 @@ def test_draft_and_unapproved_threads_stay_unchanged(
     host: Host, reviews: Conversations, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host.pull["isDraft"] = True
+    reviews.items.append(point(2))
     monkeypatch.setattr("wade.ui.prompts.is_tty", lambda: True)
-    monkeypatch.setattr("wade.ui.prompts.multi_select", Mock(side_effect=[[0], []]))
+    menus = Mock(side_effect=[[1], []])
+    monkeypatch.setattr("wade.ui.prompts.multi_select", menus)
     fake_writer(
         host.root, monkeypatch, f"echo fix > fix.py\n{SUBMIT} --fixed '1=done' > ../answer\n"
     )
     out = invoke(*ARGS, "--edit")
+    choices = menus.call_args_list[0].args[1]
+    assert "Check case 2" in choices[1] and menus.call_args_list[1].args[1] == [choices[1]]
+    assert "1. reviewer: Check case 2" in out
     assert "Updated draft" in out and host.pull["isDraft"] and not reviews.writes
     assert "markPullRequestReadyForReview" not in host.mutations
 
@@ -434,6 +439,12 @@ def test_changed_pr_readiness_needs_a_decision_only_once(
     assert "Updated draft" in invoke("resume", "--pr", "107")
     assert host.prompt.call_count == 2 and host.review.call_count == 1
     assert host.pull["isDraft"] and reviews.writes == ["T1"]
+    # The reviewed commit covers the task. Only the live PR can prove readiness.
+    assert host.saved().publication.covers_task
+    with pytest.raises(ValueError, match="state"):
+        task_status._delivered(host.saved(), merged=False)
+    host.pull["isDraft"] = False
+    task_status._delivered(host.saved(), merged=False)
 
 
 def test_dispute_with_empty_local_commit_preserves_the_checkout(
@@ -450,3 +461,54 @@ def test_dispute_with_empty_local_commit_preserves_the_checkout(
     assert run.phase == "parked" and run.head != first.head
     assert test_delivery.git(run.checkout, "log", "-1", "--format=%s") == "local"
     assert candidate.branch_tip(host.root, run.branch) == first.head and not reviews.writes
+
+
+def test_reverted_fix_after_sync_cannot_resolve_a_thread(
+    host: Host, reviews: Conversations, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = host.saved()
+    test_delivery.change_base(host, "new_feature.py", "base change\n")
+    host.review.side_effect = [response(BLOCK), response(PASS)]
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"""
+echo patch > fix.py
+{SUBMIT} --fixed '1=patched' > ../reviewed
+test -e new_feature.py
+echo first > fix.py
+{SUBMIT} --fixed '1=corrected' > ../reverted
+""",
+    )
+    invoke(*ARGS)
+    assert "claimed fix" in (host.root.parent / "reverted").read_text()
+    assert host.review.call_count == 1 and not reviews.writes
+    assert candidate.branch_tip(host.root, first.branch) == first.head
+
+
+def test_explanation_after_parking_rechecks_the_actual_readiness(
+    host: Host, reviews: Conversations, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.pull["isDraft"] = True
+    host.review.return_value = response(BLOCK)
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"""
+echo changed > fix.py
+{SUBMIT} --fixed '1=tested retries' > ../decision
+{CLI} park --next 'Discuss the internal finding' > ../paused
+""",
+    )
+    invoke(*ARGS)
+    assert host.saved().phase == "parked"
+    host.pull["isDraft"] = False
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"{SUBMIT} --explain 'Retry is tested in the first case' > ../result\n",
+    )
+    out = invoke("resume", "--pr", "107")
+    assert "Disputed findings on a ready PR" in out
+    assert not host.pull["isDraft"] and host.review.call_count == 2 and not reviews.writes
+    assert "tested retries" in host.review.call_args.args[0].prompt

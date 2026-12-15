@@ -282,7 +282,9 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
     operation.delivered = None
     records.save(run)
     _target(run)
-    operation.covers_task = not result.partial and not current.draft
+    # A corrected draft may be marked ready later. The tracker action still
+    # requires a live, non-draft PR at this exact verified commit.
+    operation.covers_task = not result.partial and not result.draft
     operation.reviewed_base = (
         target.revision if run.preview.recipe.implementation_review and not result.draft else None
     )

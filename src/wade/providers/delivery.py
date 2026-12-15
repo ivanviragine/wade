@@ -135,7 +135,7 @@ def open_for_branch(repository: str, branch: str) -> tuple[Pull, ...]:
         if str(source["nameWithOwner"]).lower() == repository.split("/", 1)[1].lower():
             matches.append(item)
     if (result.get("pageInfo") or {}).get("hasNextPage") is not False:
-        raise ValueError(f"Cannot list all open PRs for {branch}. Select --pr NUMBER.")
+        raise ValueError(f"Cannot list all open PRs for {branch}. Check the branch on GitHub.")
     pulls = tuple(_pull(repository, item) for item in matches)
     if any(pr.branch != branch or pr.state != "OPEN" for pr in pulls):
         raise ValueError("GitHub returned a different head branch or PR state.")
