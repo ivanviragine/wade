@@ -11,7 +11,7 @@ import typer
 
 from wade.models.activity import PersonalChange
 from wade.models.config import ProviderID
-from wade.services import activity, registration
+from wade.services import activity, personal_skills, registration
 from wade.services.personal import registry, tracker
 from wade.ui.console import literal
 
@@ -54,6 +54,15 @@ def _apply(change: PersonalChange, command: list[str], *, confirm: bool = False)
                         f"  Exclude tasks {project.exclude.tasks} · lists {project.exclude.lists}"
                     )
                 )
+        if change.skill_targets:
+            typer.echo("Personal skills · available across projects, including when hooks are off.")
+            for target in change.skill_targets:
+                names = personal_skills.shortcuts(target, preview=True)
+                typer.echo(literal(f"  {target.host} · {target.directory} · {names}"))
+            typer.echo(
+                "The tool sees requested CLI results, including task and PR details. "
+                "Reload after setup."
+            )
         if change.refresh_hosts and change.after.installed:
             typer.echo("Tools send local events to WADE. Only registered work is recorded.")
             typer.echo(
@@ -141,6 +150,8 @@ def list_repos(as_json: bool = typer.Option(False, "--json")) -> None:
             typer.echo(state.model_dump_json())
             return
         hosts = ", ".join(i.host for i in state.installed)
+        for skill in state.skills:
+            typer.echo(literal(f"{skill.host} · {personal_skills.shortcuts(skill)}"))
         if not state.projects:
             typer.echo("No registrations. Run wade repo add PATH.")
         for project in state.projects:

@@ -12,7 +12,7 @@ from wade.git.checkout import checkout_locations, primary_checkout
 from wade.git.repo import GitError
 from wade.models.activity import Exclusions, HostInstall, PersonalChange, Registration, Registry
 from wade.models.config import ProviderID, Tracker
-from wade.services import personal_hooks
+from wade.services import personal_hooks, personal_skills
 from wade.services.approval import confirm_action
 from wade.services.personal import (
     REGISTRY,
@@ -28,11 +28,15 @@ from wade.utils.filelock import file_lock
 PERSONAL_ERRORS = (ValueError, GitError, OSError)
 
 
-def _change(before: Registry, after: Registry, *, discover: bool = False) -> PersonalChange:
+def _change(
+    before: Registry, after: Registry, *, discover: bool = False, enroll: bool = False
+) -> PersonalChange:
     active = after.enabled and any(p.hooks for p in after.projects)
+    hosts = personal_hooks.detected() if enroll or (discover and active) else ()
     desired = before.installed if active else ()
     if discover and active:
-        desired = personal_hooks.detected()
+        desired = hosts
+    skills = personal_skills.targets(hosts) if enroll and hosts else None
     notices = (
         ()
         if desired or not active
@@ -42,6 +46,7 @@ def _change(before: Registry, after: Registry, *, discover: bool = False) -> Per
         before=before,
         after=after.model_copy(update={"installed": desired}),
         refresh_hosts=discover and active,
+        skill_targets=skills if after.projects else (),
         notices=notices,
     )
 
@@ -124,7 +129,10 @@ def add(
     exclusions(project)
     others = tuple(p for p in state.projects if p != previous)
     return _change(
-        state, state.model_copy(update={"projects": (*others, project)}), discover=project.hooks
+        state,
+        state.model_copy(update={"projects": (*others, project)}),
+        discover=project.hooks,
+        enroll=True,
     )
 
 
@@ -171,5 +179,10 @@ def apply(change: PersonalChange, *, command: list[str], confirm: bool) -> tuple
                 notices.append(f"{file} · {exc}")
                 if old:
                     installed.append(old)
-        save_registry(change.after.model_copy(update={"installed": tuple(installed)}))
+        skills = change.before.skills
+        if change.skill_targets is not None:
+            skills = personal_skills.reconcile(skills, change.skill_targets, notices)
+        save_registry(
+            change.after.model_copy(update={"installed": tuple(installed), "skills": skills})
+        )
     return tuple(notices)

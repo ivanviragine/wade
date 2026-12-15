@@ -454,6 +454,30 @@ Omit `--repo` for the machine switch. Switching
 it on preserves per-repository opt-outs. Explicit commands still work.
 `wade repo remove payments` stops tracking without deleting history or work.
 
+### Use WADE inside your coding tool
+
+Confirm the personal setup in `wade repo add`, then reload your tool. Ask
+“use WADE to link this branch to PAY-142” or “park this and remember to
+test the retry”. Later, even in a different tool, ask “resume PAY-142” or
+“resume PR 107”. A bare number selects a task.
+
+| Read-only view | Claude Code | Codex | Cursor |
+| --- | --- | --- | --- |
+| Status | `/wade:status` | `$wade:status` | `/wade-status` |
+| Today | `/wade:today` | `$wade:today` | `/wade-today` |
+| Next | `/wade:next` | `$wade:next` | `/wade-next` |
+| Standup | `/wade:standup` | `$wade:standup` | `/wade-standup` |
+
+Use the general `/wade` or `$wade` skill for other requests. It calls the
+installation you used for setup and shows a terminal command when a decision
+needs your approval. A standup stays in your conversation. As with any
+in-tool command, the tool can read the results, including task and PR details.
+
+Personal skills work with hooks off, including with `--no-hooks`. Check
+`wade repo list` for the installed names. If a name is taken, use the CLI.
+Repeat `wade repo add` after changing installations to refresh unchanged
+copies. Removing the last registration removes WADE's unmodified copies.
+
 ### See your day and link existing work
 
 Run these commands from any registered checkout. You can use them on days

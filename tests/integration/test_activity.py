@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+import yaml
 from crossby.hooks import parse_event
 from typer.testing import CliRunner
 
@@ -54,6 +55,142 @@ def cli(*args: str, success: bool = True) -> str:
 
 def events(alias: str = "client") -> list[activity.Evidence]:
     return activity.history(personal.by_alias(alias), since)
+
+
+def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
+    root = Path.cwd()
+    tasks = root / "team.md"
+    tasks.write_text("# Team\n\n## #001 Retry\n\n## #1 Other\n")
+    before = git(root, "status", "--porcelain")
+    output = cli("repo", "add", "--as", "team", "--provider", "markdown", "--tasks-file", "team.md")
+    inventory = cli("repo", "list")
+    commands = {}
+    for host, prefix, sep in ((".claude", "/", ":"), (".agents", "$", ":"), (".cursor", "/", "-")):
+        for intent in ("", "status", "today", "next", "standup"):
+            directory = "wade" + ("-" + intent if intent else "")
+            file = home / host / "skills" / directory / "SKILL.md"
+            _, meta, body = file.read_text().split("---", 2)
+            name = yaml.safe_load(meta)["name"]
+            assert name == directory.replace("-", sep)
+            assert prefix + name in output and prefix + name in inventory
+            command = shlex.split(body.split("```sh\n")[1].split("\n")[0])
+            assert command == [sys.executable, "-I", "-m", "wade", *([intent] if intent else [])]
+            commands[host, intent] = command
+
+    # A competing executable and a module in the checkout must never take over.
+    fake = home / "bin"
+    fake.mkdir()
+    (fake / "wade").write_text("#!/bin/sh\nexit 17\n")
+    (fake / "wade").chmod(0o755)
+    (fake / "wade.py").write_text("raise SystemExit(17)")
+    env = {
+        **os.environ,
+        "PATH": f"{fake}:/usr/bin:/bin",
+        "PYTHONPATH": str(fake),
+        "WADE_NO_UPDATE_CHECK": "1",
+    }
+
+    def invoke_skill(host: str, intent: str, *args: str) -> str:
+        return subprocess.check_output(
+            [*commands[host, intent], *args],
+            text=True,
+            env=env,
+            timeout=15,
+        )
+
+    def facts(raw: str) -> object:
+        # Each fresh invocation records its own observation time.
+        return json.loads(
+            raw,
+            object_hook=lambda row: {
+                k: v for k, v in row.items() if k not in ("at", "observed_at")
+            },
+        )
+
+    invoke_skill(".agents", "", "link", "001")
+    invoke_skill(".agents", "", "park", "--next", "Check retry")
+    cli("activity", "off")
+    assert len(list(home.glob(".*/skills/wade*/SKILL.md"))) == 15
+    assert "Check retry" in invoke_skill(".claude", "", "resume", "001")
+    for host, intent in (
+        (".cursor", "status"),
+        (".claude", "today"),
+        (".agents", "next"),
+        (".cursor", "standup"),
+    ):
+        actual = invoke_skill(host, intent, "--offline", "--json")
+        assert facts(actual) == facts(cli(intent, "--offline", "--json"))
+    assert git(root, "status", "--porcelain") == before
+
+
+def test_personal_skills_preserve_edits_and_survive_until_last_removal(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = Path.cwd().parent / "twin"
+    git(Path.cwd(), "clone", "-q", str(Path.cwd()), str(other))
+    existing = home / ".agents/skills/wade-today/SKILL.md"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("mine")
+    alt = home / "custom Claude"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(alt))
+    output = cli("repo", "add", "--as", "one", "--no-hooks")
+    assert existing.read_text() == "mine"
+    assert "$wade:today" in output
+    assert "$wade:today" not in cli("repo", "list")
+    assert not personal.registry().installed
+    core = alt / "skills/wade/SKILL.md"
+    edited = home / ".cursor/skills/wade-next/SKILL.md"
+    edited.write_text("custom edit")
+    assert not (home / ".claude").exists()
+    original = core.stat().st_mtime_ns
+    cli("repo", "add", str(other), "--as", "two")
+    assert core.stat().st_mtime_ns == original
+    assert edited.read_text() == "custom edit"
+    core.write_text("replaced core")
+    cli("repo", "add", str(other))
+    assert not (alt / "skills/wade-status/SKILL.md").exists()
+    assert "/wade:status" not in cli("repo", "list")
+    cli("repo", "remove", "one")
+    assert core.is_file()
+    cli("repo", "remove", "two")
+    assert core.read_text() == "replaced core"
+    assert not (home / ".agents/skills/wade/SKILL.md").exists()
+    assert edited.read_text() == "custom edit" and existing.read_text() == "mine"
+
+
+def test_refresh_personal_skills_updates_the_approved_interpreter(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CODEX_HOME", str(home / "Codex settings"))
+    cli("repo", "add")
+    file = home / ".agents/skills/wade-next/SKILL.md"
+    assert sys.executable in file.read_text()
+    updated = str(home / "new WADE's interpreter")
+    monkeypatch.setattr(sys, "executable", updated)
+    cli("repo", "add")
+    for item in home.glob(".*/skills/wade*/SKILL.md"):
+        assert shlex.quote(updated) in item.read_text()
+    assert (home / "Codex settings/hooks.json").is_file()
+    assert file.is_file()
+
+
+def test_personal_skill_refusal_and_linked_directories(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as mock:
+        mock.setattr(registration, "confirm_action", lambda *args: False)
+        cli("repo", "add", success=False)
+        assert not list(home.rglob("SKILL.md"))
+    (home / ".claude").mkdir()
+    (home / ".claude/skills").symlink_to(Path.cwd(), target_is_directory=True)
+    conflict = home / ".agents/skills/wade/SKILL.md"
+    conflict.parent.mkdir(parents=True)
+    conflict.write_text("other skill")
+    cli("repo", "add")
+    assert not (Path.cwd() / "wade").exists()
+    assert conflict.read_text() == "other skill"
+    assert not (home / ".agents/skills/wade-status").exists()
+    assert (home / ".cursor/skills/wade/SKILL.md").exists()
 
 
 def fire(host: Host, event: str, **fields: object) -> str | None:
