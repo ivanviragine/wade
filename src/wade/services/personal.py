@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from wade.models.activity import Exclusions, Location, Registration, Registry
 from wade.models.config import Tracker
 from wade.models.continuity import Checkout, Snapshot
+from wade.models.run import Run
 from wade.services import associations
 from wade.utils import safe_state
 
@@ -109,7 +110,9 @@ def project_exclusions(root: Path, local: Exclusions | None = None) -> Exclusion
     )
 
 
-def observes(location: Location | Checkout, rules: Exclusions) -> bool:
+def observes(
+    location: Location | Checkout, rules: Exclusions, *, delivery: Run | None = None
+) -> bool:
     if any(fnmatchcase(location.branch or "", glob) for glob in rules.branches):
         return False
     if rules.tasks or rules.lists:
@@ -118,7 +121,9 @@ def observes(location: Location | Checkout, rules: Exclusions) -> bool:
             if location.branch:
                 from wade.services.delivery import records
 
-                for run in records.history(location.common_dir):
+                # Daily refresh has already selected the latest delivery for this checkout.
+                runs = (delivery,) if delivery else records.history(location.common_dir)
+                for run in runs:
                     if (run.checkout, run.branch) != (location.path, location.branch):
                         continue
                     if not associations.permitted(run.preview, rules) or associations.withheld(

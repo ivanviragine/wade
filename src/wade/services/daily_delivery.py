@@ -61,7 +61,7 @@ def attach(facts: ProjectFacts, day: date) -> None:
         seen.add(name)
         key = run.preview.key
         if not associations.permitted(run.preview, facts.rules) or not personal.observes(
-            place, facts.rules
+            place, facts.rules, delivery=run
         ):
             facts.hidden.add(run.branch)
             facts.local.pop(name, None)
