@@ -105,6 +105,7 @@ class Task(BaseModel):
     url: str | None = None
     parent_id: str | None = None
     subtask_ids: list[str] = []
+    has_open_children: bool = Field(False, exclude=True)
     created_at: datetime | None = None
     updated_at: datetime | None = None
 

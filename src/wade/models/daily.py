@@ -88,6 +88,22 @@ class Coverage(_Fact):
     gaps: tuple[str, ...] = ()
 
 
+class DeliveryFact(_Fact):
+    """Progress without prompts, review bodies or command output."""
+
+    run_id: str
+    recipe: str
+    phase: str
+    base: str
+    head: str | None
+    pr: PullRequestKey | None
+    started: bool
+    checked_at: AwareDatetime | None
+    passed: bool | None
+    delivered: AwareDatetime | None
+    covers_task: bool
+
+
 class LocalWork(_Fact):
     project: str
     location: Location
@@ -96,6 +112,7 @@ class LocalWork(_Fact):
     snapshot: Snapshot | None = None
     checkpoint: Checkpoint | None = None
     events: tuple[Evidence, ...] = ()
+    delivery: DeliveryFact | None = None
 
 
 class ProjectFacts(BaseModel):
@@ -121,6 +138,7 @@ class Work(BaseModel):
     pulls: list[PullFact] = Field(default_factory=list)
     commits: list[Evidence] = Field(default_factory=list)
     suggestion: str | None = None
+    command: str | None = None
     uncertain: bool = False
 
     @property
@@ -136,6 +154,7 @@ class Action(_Fact):
     task: TaskKey | None = None
     pr: PullRequestKey | None = None
     actionable: bool = True
+    command: str | None = None
 
 
 class Daily(_Fact):

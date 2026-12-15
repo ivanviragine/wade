@@ -320,6 +320,13 @@ and grouping and attribution out of CLI commands. Connections and branch
 links in `~/.wade/personal/` grant no delivery or tracker authority. Apply
 the same exclusions before saving facts and when reading offline.
 
+Project only run metadata into daily work through `services/daily_delivery.py`.
+`services/status_hints.py` owns local mismatch reminders. Keep task writes in
+`services/task_status.py`. A standalone action refreshes evidence after
+confirmation. A managed action must match the named launch choice. Recheck
+full coverage and the merge destination before closing a task. Confirm the
+outcome by reading the provider even if its write response was lost.
+
 WADE v2 task branches and PRs target `wade-v2`. With v1, pass `--base wade-v2` on each individual launch. See the [delivery map](docs/dev/wade-v2-delivery.md) and record design choices in the [decision log](docs/dev/wade-v2-decisions.md).
 
 Read these on-demand when working in a specific area:

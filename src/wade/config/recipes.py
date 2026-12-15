@@ -134,6 +134,10 @@ def _review(config: DeliveryConfig, name: str, stage: Stage) -> Review | None:
     return review
 
 
+def recipe_names(config: DeliveryConfig) -> tuple[str, ...]:
+    return tuple(dict.fromkeys((*_BUILTINS, *config.recipes.definitions)))
+
+
 def resolve_recipe(
     config: DeliveryConfig,
     task: Task,

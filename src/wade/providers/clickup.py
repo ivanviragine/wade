@@ -91,6 +91,10 @@ def _parse_clickup_task(raw: dict[str, Any]) -> Task:
     body = raw.get("markdown_description") or raw.get("description") or ""
 
     return Task(
+        has_open_children=any(
+            not _is_canonical_closed(child.get("status") or {})
+            for child in raw.get("subtasks") or []
+        ),
         id=str(raw.get("id", "")),
         title=raw.get("name", ""),
         body=body,
@@ -314,22 +318,35 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
             ),
         )
 
-    def observe_task(self, task_id: str, deadline: float) -> TaskFact:
+    def _lookup(self, task_id: str, deadline: float, *, delivery: bool = False) -> dict[str, Any]:
         """Accept an exact native ID or a verified workspace custom ID."""
+        params = {"include_markdown_description": "true"} if delivery else {}
         try:
-            raw = self._client.get(_task_path(task_id), timeout=remaining(deadline))
+            raw = self._client.get(
+                _task_path(task_id), params=params or None, timeout=remaining(deadline)
+            )
         except APIError as exc:
             if exc.status_code not in (400, 404):
                 raise
             raw = self._client.get(
                 _task_path(task_id),
-                params={"custom_task_ids": "true", "team_id": self._team_id},
+                params={**params, "custom_task_ids": "true", "team_id": self._team_id},
                 timeout=remaining(deadline),
             )
-        task = self._fact(raw)
-        if task_id not in (task.key.task_id, task.custom_id):
+        if task_id not in (str(raw.get("id", "")), raw.get("custom_id")):
             raise ValueError("ClickUp returned a different task.")
-        return task
+        return raw
+
+    def observe_task(self, task_id: str, deadline: float) -> TaskFact:
+        return self._fact(self._lookup(task_id, deadline))
+
+    def resolve_task(self, task_id: str, deadline: float) -> tuple[Task, TaskFact]:
+        raw = self._lookup(task_id, deadline, delivery=True)
+        return _parse_clickup_task(raw), self._fact(raw)
+
+    def move(self, native_id: str, status: str) -> None:
+        """One write to the verified native task. The caller reads back even on timeout."""
+        self._client.put(_task_path(native_id), json={"status": status})
 
     def daily(self, deadline: float) -> Feed:
         viewer = self._client.get("/api/v2/user", timeout=remaining(deadline))["user"]

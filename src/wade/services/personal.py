@@ -115,7 +115,20 @@ def observes(location: Location | Checkout, rules: Exclusions) -> bool:
     if rules.tasks or rules.lists:
         try:
             link = associations.read(location)
-        except associations.AssociationError:
+            if location.branch and location.branch.startswith("wade/"):
+                from wade.services.delivery import records
+
+                for run in records.history(location.common_dir):
+                    if (run.checkout, run.branch) != (location.path, location.branch):
+                        continue
+                    if (
+                        run.preview.key.task_id in rules.tasks
+                        or run.preview.custom_id in rules.tasks
+                        or run.preview.list_id in rules.lists
+                    ):
+                        return False
+                    break
+        except ValueError:
             return False
         if link and link.task and not associations.permitted(link.task, rules):
             return False

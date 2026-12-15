@@ -6,7 +6,7 @@ import hashlib
 import shlex
 import subprocess
 import time
-from contextlib import closing
+from contextlib import closing, suppress
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -24,14 +24,14 @@ from wade.providers import daily as sources
 from wade.providers.clickup import ClickUpProvider, MissingClickUpTokenError
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
-from wade.services import associations, personal
+from wade.services import associations, personal, status_hints
 from wade.services.approval import confirm_action
 from wade.services.continuity import task_key
 from wade.utils import safe_state
 from wade.utils.http import APIError
 from wade.utils.process import CommandError
 
-_READ_ERRORS = (
+PROVIDER_ERRORS = (
     GitError,
     ValueError,
     KeyError,
@@ -48,7 +48,7 @@ DEFAULT_SECONDS = 10
 _TIMEOUTS = (TimeoutError, subprocess.TimeoutExpired, httpx.TimeoutException)
 
 
-def _read_one(
+def read_one(
     project: Registration,
     tracker: Tracker,
     checkout: Checkout,
@@ -77,7 +77,7 @@ def _read_one(
         raise TimeoutError("Task lookup timed out. Check the connection and try again.") from None
     except MissingClickUpTokenError as exc:
         raise personal.PersonalError(str(exc)) from None
-    except _READ_ERRORS:
+    except PROVIDER_ERRORS:
         raise personal.PersonalError(
             f"Cannot verify this {tracker.name} task. Check the ID, connection and access."
         ) from None
@@ -94,6 +94,7 @@ def link(path: Path, task_id: str | None) -> Association:
         raise personal.PersonalError("Register this checkout with wade repo add first.")
     before = associations.read(place)
     same = before and before.checkout.repository == place.repository
+    tracker = None
     if task_id is None:
         if not before or not before.task:
             return Association(checkout=place)
@@ -110,9 +111,7 @@ def link(path: Path, task_id: str | None) -> Association:
                 "Choose a tracker with wade repo add . --provider markdown or "
                 "--provider clickup --team-id WORKSPACE --list-id LIST."
             )
-        task = _read_one(
-            project, tracker, place, task_id, rules, time.monotonic() + DEFAULT_SECONDS
-        )
+        task = read_one(project, tracker, place, task_id, rules, time.monotonic() + DEFAULT_SECONDS)
         if not associations.permitted(task, rules):
             raise personal.PersonalError(
                 "Cannot verify eligibility under task and list exclusions."
@@ -147,6 +146,9 @@ def link(path: Path, task_id: str | None) -> Association:
     if snapshot(path).checkout != place:
         raise personal.PersonalError("Checkout changed. Repeat the command.")
     associations.replace(before, after)
+    if tracker and after.task:
+        with suppress(ValueError, OSError):
+            status_hints.observe(project.common_dir, after.task, tracker, None, allow_edits=True)
     return after
 
 
@@ -280,13 +282,13 @@ def refresh(
                         continue
                     try:
                         extra.append(
-                            _read_one(project, tracker, place, key.task_id, rules, deadline)
+                            read_one(project, tracker, place, key.task_id, rules, deadline)
                         )
                     except TimeoutError:
                         gaps.append("linked task refresh timed out")
                         timed_out = True
                         break
-                    except _READ_ERRORS:
+                    except PROVIDER_ERRORS:
                         gaps.append("linked task unavailable")
             feed = feed.model_copy(
                 update={"tasks": (*feed.tasks, *extra), "gaps": tuple(dict.fromkeys(gaps))}
@@ -295,7 +297,10 @@ def refresh(
                 # Remember just the exclusion on a previously allowed link. The next
                 # hook or offline resume must not use its former eligibility.
                 denied = {t.key: t for t in feed.tasks if not associations.permitted(t, rules)}
-                for link in links.values():
+                for name_key, link in links.items():
+                    row = facts.local.get(name_key)
+                    if row and row.delivery:
+                        continue  # A run projection is not a personal link.
                     if link.task and link.task.key in denied:
                         observed = denied[link.task.key]
                         task = link.task.model_copy(
@@ -333,7 +338,7 @@ def refresh(
             message = str(exc)
         except (KeyError, TypeError, AttributeError):
             message = "unexpected provider response"
-        except _READ_ERRORS:
+        except PROVIDER_ERRORS:
             pass
     if cached:
         return cached, Coverage(

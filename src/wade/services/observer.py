@@ -17,6 +17,7 @@ from crossby.hooks import SHELL_TOOL_NAMES, HookEvent
 from wade.git.activity import locate
 from wade.git.checkout import origin_repository, snapshot
 from wade.models.activity import Evidence, Host, Location, Registry
+from wade.services import status_hints
 from wade.services.activity import reconcile, record, visible_event
 from wade.services.personal import exclusions, observes, registration, registry, visible_snapshot
 
@@ -193,7 +194,8 @@ def _pr_number(event: HookEvent, root: Path, outcome: bool | None) -> int | None
 
 def _edits(
     state: Registry, host: Host, paths: set[str], cwd: Path | None, call: str, now: datetime
-) -> None:
+) -> str | None:
+    hint = None
     groups: dict[Location, set[str]] = defaultdict(set)
     for name in paths:
         if not name or "\0" in name or (not Path(name).is_absolute() and not cwd):
@@ -213,8 +215,9 @@ def _edits(
             )
             with suppress(OSError, ValueError):
                 item = visible_event(edit, exclusions(project))
-                if item:
-                    record(item, call=call)
+                if item and record(item, call=call) and not hint:
+                    hint = status_hints.edit(project, location)
+    return hint
 
 
 def observe(host: Host, event: HookEvent) -> str | None:
@@ -233,8 +236,7 @@ def observe(host: Host, event: HookEvent) -> str | None:
             return None
         paths = _paths(host, event, outcome)
         if paths:
-            _edits(state, host, paths, cwd, call, now)
-            return None
+            return _edits(state, host, paths, cwd, call, now)
     location = locate(cwd, state.projects) if cwd else None
     if not location:
         return None
@@ -268,6 +270,16 @@ def observe(host: Host, event: HookEvent) -> str | None:
             return None
         place = location.model_copy(update={"head": live.checkout.head})
         record(Evidence(kind="start", at=now, source=host, location=place), call=call)
+        from wade.services.delivery import records
+
+        with suppress(records.DeliveryError):
+            if any(
+                run.checkout == location.path
+                and run.branch == location.branch
+                and run.phase != "published"
+                for run in records.history(location.common_dir)
+            ):
+                return "WADE has an active delivery here. Run wade status --repo . to inspect it."
         if has_checkpoint(live.checkout):
             return "WADE has a parked checkpoint here. Use wade resume to inspect it."
         if live.changes:

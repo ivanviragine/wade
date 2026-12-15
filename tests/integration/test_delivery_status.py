@@ -1,0 +1,299 @@
+"""Recipes and ordinary work share one cockpit. Status writes are separately authorized."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from datetime import UTC, datetime
+from typing import Any
+from unittest.mock import Mock
+
+import pytest
+
+from tests.integration import test_delivery
+from tests.integration.delivery_project import PR, fake_writer, git
+from tests.integration.test_activity import fire
+from tests.integration.test_delivery import (
+    CONFIG,
+    SUBMIT,
+    URL,
+    Host,
+    change_base,
+    invoke,
+)
+from wade.services import approval, daily, personal, registration, task_status
+from wade.services.delivery import records
+from wade.utils.http import APIError, HTTPClient
+
+host = test_delivery.host
+
+
+def register(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(registration, "confirm_action", lambda *_: True)
+    monkeypatch.setattr("wade.services.personal_hooks.detected", lambda: ())
+    invoke("repo", "add", "--as", "client")
+
+
+def github_view(example: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    def read(args: list[str], **kwargs: Any) -> Mock:
+        assert "mutation" not in " ".join(args)
+        rows = []
+        if example.pull:
+            rows.append(
+                {
+                    **example.pull,
+                    "createdAt": datetime.now(UTC).isoformat(),
+                    "reviewRequests": {"nodes": []},
+                    "reviews": {"nodes": []},
+                    "viewerDidAuthor": True,
+                    "reviewThreads": {"nodes": []},
+                    "commits": {"nodes": []},
+                    "changes": {"nodes": [{"commit": {"oid": example.pull["headRefOid"]}}]},
+                }
+            )
+        return Mock(
+            returncode=0,
+            stdout=json.dumps(
+                {
+                    "data": {
+                        "viewer": {"login": "user"},
+                        "repository": {
+                            "nameWithOwner": "example/test",
+                            "pullRequests": {"nodes": rows},
+                            "issues": {"nodes": []},
+                        },
+                    }
+                }
+            ),
+        )
+
+    monkeypatch.setattr("wade.providers.daily.run", read)
+
+
+def merge(example: Host) -> None:
+    saved = example.saved()
+    assert saved.head
+    git(example.root, "push", "origin", f"{saved.head}:refs/heads/integration")
+    example.pull.update(
+        state="MERGED", mergedAt=datetime.now(UTC).isoformat(), mergeCommit={"oid": saved.head}
+    )
+
+
+def test_parked_run_and_ordinary_checkout_then_markdown_merge(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    register(monkeypatch)
+    github_view(host, monkeypatch)
+    (host.root / "restaurant.py").touch()
+    fake_writer(host.root, monkeypatch, "echo first > fix.py\n")
+    assert "parked" in invoke("implement", "42")
+    saved = host.saved()
+    with monkeypatch.context() as context:
+        context.chdir(saved.checkout)
+        assert "active delivery" in (fire("claude", "SessionStart") or "")
+    view = daily.collect("client", offline=True)
+    [work] = [w for w in view.work if w.task and w.task.key.task_id == "42"]
+    [row] = work.local
+    assert row.delivery and row.delivery.phase == "parked" and row.delivery.started
+    assert row.delivery.run_id == saved.id and row.delivery.base == "integration"
+    assert "Resume" in view.attention[0].reason
+    assert (
+        "restaurant.py" in view.model_dump_json()
+        and "Use precise tests" not in view.model_dump_json()
+    )
+    fake_writer(host.root, monkeypatch, f"{SUBMIT} > ../first\n")
+    assert "published" in invoke("resume", "42")
+    assert invoke("today", "--json").count('"url":"' + URL + '/pull/107"') == 1
+    assert "last check passed" in invoke("status")
+    assert invoke("standup").count("PR #107") == 1
+    args = ("task", "update", "42", "--status", "closed")
+    assert "No matching" in invoke(*args, code=1)
+    merge(host)
+    assert "PR #107 merged into integration" in invoke("today")
+    assert "merged into integration · task still open" in invoke("standup")
+    host.prompt.reset_mock()
+    assert "Verified" in invoke("task", "close", "42")
+    assert "Already closed" in invoke(*args)
+    host.prompt.assert_called_once()
+    assert invoke("standup").count("PR #107") == 1
+    assert "still open" not in invoke("standup")
+    assert (host.root / "ISSUES.md").read_text().count("state: closed") == 1
+    assert not git(host.root, "diff", "--cached", "--stat")
+
+
+def issue_project(
+    example: Host, monkeypatch: pytest.MonkeyPatch
+) -> tuple[dict[str, Any], list[str]]:
+    change_base(example, ".wade.yml", CONFIG.replace("name: markdown", "name: github"))
+    register(monkeypatch)
+    github_view(example, monkeypatch)
+    issue = {
+        "number": 42,
+        "title": "Fix checkout",
+        "state": "open",
+        "body": "One retry per call",
+        "html_url": URL + "/issues/42",
+        "labels": [{"name": "complexity:easy"}],
+    }
+    writes: list[str] = []
+
+    def respond(args: list[str], **kwargs: Any) -> Mock:
+        assert args[:4] == ["gh", "api", "--hostname", "github.com"]
+        assert "repos/example/test/issues/42" in args
+        if "PATCH" in args:
+            assert "state=closed" in args and "state_reason=completed" in args
+            issue["state"] = "closed"
+            writes.append("42")
+            raise subprocess.TimeoutExpired(args, 20)
+        return Mock(returncode=0, stdout=json.dumps(issue))
+
+    monkeypatch.setattr("wade.providers.github.run", respond)
+    fake_writer(example.root, monkeypatch, f"echo one > fix.py\n{SUBMIT} > ../first\n")
+    assert "published" in invoke("implement", "42")
+    assert "Refs #42" in str(example.pull["body"])
+    merge(example)
+    example.prompt.reset_mock()
+    return issue, writes
+
+
+def test_only_full_verified_integration_delivery_can_close_the_individual_issue(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue, writes = issue_project(host, monkeypatch)
+    args = ("task", "update", "42", "--repo", "client", "--status", "closed")
+    assert "wade task update 42" in invoke("status")
+    with monkeypatch.context() as context:
+        context.setattr(approval, "can_confirm", lambda: False)
+        assert "published" in invoke("resume", "--pr", "107")
+    assert writes == []
+    saved = host.saved()
+    assert saved.pr == PR
+    saved.publication.covers_task = False
+    records.save(saved)
+    assert "No matching" in invoke(*args, code=1)
+    saved.publication.covers_task = True
+    records.save(saved)
+    host.pull["baseRefName"] = "trunk"
+    assert "No matching" in invoke(*args, code=1)
+    host.pull["baseRefName"] = "integration"
+    host.pull["mergeCommit"] = {"oid": "0" * 40}
+    assert "on the agreed branch" in invoke(*args, code=1)
+    host.pull["mergeCommit"] = {"oid": saved.head}
+    issue["body"] = "Different scope"
+    assert "changed requirements" in invoke(*args, code=1)
+    issue["body"] = "One retry per call"
+    issue["sub_issues_summary"] = {"total": 2, "completed": 1}
+    assert "child tasks" in invoke(*args, code=1)
+    issue.pop("sub_issues_summary")
+    host.prompt.assert_not_called()
+    monkeypatch.chdir(host.root.parent)
+    assert "Verified #42" in invoke(*args)
+    assert "Already closed" in invoke(*args)
+    assert writes == ["42"] and "integration" in host.prompt.call_args.args[0]
+    host.prompt.assert_called_once()
+    assert "wade task update" not in invoke("status")
+
+
+def test_git_auto_closure_or_late_retarget_keeps_status_read_only(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue, writes = issue_project(host, monkeypatch)
+    args = ("task", "update", "42", "--repo", "client", "--status", "closed")
+    issue["state"] = "closed"
+    assert "Already closed" in invoke(*args)
+    host.prompt.assert_not_called()
+
+    def change(*_: str) -> bool:
+        host.pull["baseRefName"] = "trunk"
+        return True
+
+    issue["state"] = "open"
+    host.prompt.side_effect = change
+    assert "No matching" in invoke(*args, code=1)
+    assert writes == []
+
+
+@pytest.mark.parametrize("mode", ["ready", "merge", "failure", "blocked", "standard"])
+def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
+    host: Host, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    config = CONFIG.replace(
+        "provider: {name: markdown}",
+        """provider:
+  name: clickup
+  settings: {team_id: workspace, list_id: payments}
+  status_aliases: {in_review: [QA, In Review]}""",
+    )
+    change_base(host, ".wade.yml", config)
+    register(monkeypatch)
+    github_view(host, monkeypatch)
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "PRIVATE TOKEN")
+    issue: dict[str, Any] = {
+        "id": "42",
+        "custom_id": "PAY-142",
+        "name": "Fix checkout",
+        "team_id": "workspace",
+        "status": {"status": "Blocked" if mode == "blocked" else "In Progress", "type": "open"},
+        "list": {"id": "payments"},
+        "tags": [{"name": "complexity:easy"}],
+    }
+    writes = []
+
+    def get(path: str, **kwargs: Any) -> dict[str, Any]:
+        if path == "/api/v2/user":
+            return {"user": {"id": 1}}
+        if path == "/api/v2/list/payments/task":
+            return {"tasks": [issue]}
+        if path == "/api/v2/task/PAY-142":
+            if kwargs["params"].get("custom_task_ids") != "true":
+                raise APIError(404, "Unknown native task")
+            assert kwargs["params"]["team_id"] == "workspace"
+            return issue
+        assert path == "/api/v2/task/42"
+        return issue
+
+    def put(path: str, json: dict[str, str]) -> None:
+        assert path == "/api/v2/task/42"
+        writes.append(json["status"])
+        if mode == "failure":
+            raise TimeoutError
+        issue["status"]["status"] = json["status"]
+
+    monkeypatch.setattr(HTTPClient, "get", Mock(side_effect=get))
+    monkeypatch.setattr(HTTPClient, "put", Mock(side_effect=put))
+    monkeypatch.setattr("wade.ui.prompts.is_tty", lambda: True)
+    monkeypatch.setattr("wade.ui.prompts.select", lambda *_: 0)
+    monkeypatch.setattr("wade.ui.prompts.multi_select", lambda *_: [1 if mode == "merge" else 0])
+    fake_writer(host.root, monkeypatch, f"echo one > fix.py\n{SUBMIT} > ../first\n")
+    options = () if mode == "standard" else ("--edit",)
+    output = invoke("implement", "PAY-142", *options)
+    assert "published" in output and "PRIVATE TOKEN" not in output
+    host.prompt.assert_called_once()
+    question = host.prompt.call_args.args[0]
+    saved = host.saved()
+    assert saved.phase == "published" and saved.pr == PR
+    assert saved.preview.key.task_id == "42" and saved.preview.custom_id == "PAY-142"
+    assert json.loads(invoke("resume", "PAY-142", "--json"))["id"] == saved.id
+    if mode == "standard":
+        assert not saved.status_actions and writes == []
+        assert "QA" in invoke("today") and writes == []
+    elif mode == "merge":
+        assert "after full merge into integration" in question
+        assert writes == []
+        merge(host)
+        assert "Done" in invoke("status") and writes == []
+        assert "Verified" in task_status.preapproved(saved, "merged")
+        task_status.preapproved(saved, "merged")
+        issue["status"]["status"] = "In Progress"
+        task_status.preapproved(saved, "merged")
+        assert writes == ["Done"]
+    elif mode == "blocked":
+        assert not writes
+    else:
+        assert "to 'QA' when the PR is ready" in question
+        assert writes == ["QA"]
+        if mode == "failure":
+            assert "optional status change" in output
+        else:
+            assert "Verified" in output
+    assert personal.by_alias("client").root == host.root

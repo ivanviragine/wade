@@ -180,6 +180,8 @@ class Setup(Settings):
 
 class Preview(Settings):
     key: TaskKey
+    custom_id: str | None = None
+    list_id: str | None = None
     task: Task
     scope_digest: str
     plan: AcceptedPlan | None

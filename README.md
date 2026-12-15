@@ -563,7 +563,34 @@ Use `--provider markdown --tasks-file team.md` for a local task file.
 the task. For ClickUp you can also use a verified custom ID. Replacing a
 different link requires confirmation. `wade unlink` removes the local task
 association and keeps the checkpoint and verified PR. Neither command
-edits Git or the tracker. A suggested ClickUp status is only a suggestion.
+edits Git or the tracker.
+
+### Keep a task in sync
+
+`status` and `today` show suggested moves with the command to apply each one.
+They combine managed runs, linked branches and browser PRs. For example,
+when a linked PR becomes ready, you can run this from any directory.
+
+```bash
+wade task update PAY-142 --repo client --status "In Review"
+```
+
+Check the proposed task and transition, then confirm once in your terminal.
+No writer starts. Declining hides that suggestion until the situation changes.
+An edit hook can hint once per mismatch, even offline. Reads never update the tracker.
+Set `provider.status_aliases.in_review: [QA, In Review]` in your project settings
+to recognize both names and write `QA`. Explicit blocks take precedence.
+
+Use `wade implement PAY-142 --edit` to select a recipe, use an existing brief
+or include a named status change in this run's launch approval. A ready PR can
+move the ClickUp task to review. If that optional update fails, the PR stays ready.
+
+A complete merge into the chosen branch can finish the individual task.
+`wade task close 42 --repo client` checks the delivered head, merge commit,
+target and current scope before closing a GitHub issue or Markdown task.
+For ClickUp the command uses the project's preferred completion status.
+A merge into a feature branch leaves the parent feature and final release separate.
+If GitHub already closed the issue, WADE skips the write.
 
 Each refresh starts with local work and shares a ten-second budget for
 collection. WADE checks the 25 most recently updated GitHub PRs and open
@@ -631,7 +658,7 @@ as `abc1234` (see [Task IDs and references](#task-ids-and-references)). Only the
 | `wade task create` | Create a task interactively (in your configured provider) |
 | `wade task list` | List open tasks |
 | `wade task read <N>` | Show task details |
-| `wade task update <N>` | Update a task body or add a comment |
+| `wade task update <N>` | Update a task body, add a comment or apply a suggested `--status` |
 | `wade task close <N>` | Close a task |
 | `wade task deps <N> <M> ...` | Analyze dependencies between tasks |
 | `wade worktree list` | List active worktrees |

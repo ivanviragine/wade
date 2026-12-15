@@ -954,3 +954,145 @@ def test_conflicting_github_links_cannot_attach_a_browser_pr(
     github(monkeypatch, [pull(closingIssuesReferences={"nodes": [reference]})])
     assert "ambiguous" in cli("status")
     cli("resume", "--pr", "107", ok=False)
+
+
+def test_standalone_clickup_approval_readback_and_retry(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shlex
+
+    from tests.integration.test_activity import fire
+    from wade.services import approval
+
+    git("remote", "add", "origin", ORIGIN)
+    (project / ".wade.yml").write_text(
+        "version: 3\nprovider:\n  name: clickup\n  api_token_env: CLIENT_CLICKUP\n"
+        "  settings: {team_id: workspace, list_id: list}\n"
+        "  status_aliases: {in_review: [QA, In Review]}\n"
+    )
+    cli("repo", "add", "--as", "client")
+    request = clickup(monkeypatch)
+    cli("link", "PAY-142")
+    get_count = request.call_count
+
+    def edit(index: int) -> str | None:
+        return fire(
+            "claude",
+            "PostToolUse",
+            tool_name="Edit",
+            tool_use_id=str(index),
+            tool_input={"file_path": f"file {index}.py"},
+        )
+
+    assert "wade today" in (edit(0) or "")
+    assert all(edit(i) is None for i in range(1, 20))
+    assert request.call_count == get_count
+    github(monkeypatch, [])
+
+    def linked() -> dict[str, Any]:
+        [item] = [w for w in result("today")["work"] if w["task"]]
+        return item
+
+    work = linked()
+    assert work["suggestion"] == "In Progress"
+    assert edit(20) is None
+    approve = Mock(return_value=False)
+    monkeypatch.setattr(approval, "confirm_action", approve)
+    assert "dismissed" in cli(*shlex.split(work["command"])[1:])
+    assert linked()["suggestion"] is None
+    assert edit(21) is None
+
+    github(monkeypatch, [pull()])
+    ready = linked()
+    assert ready["suggestion"] == "QA"
+    assert "PR #107 ready" in cli("today") and "wade task update PAY-142" in cli("status")
+    assert edit(22) and edit(23) is None
+    raw = request("/api/v2/task/86Ab", timeout=1)
+    writes = []
+
+    def lost(path: str, *, json: dict[str, str]) -> None:
+        writes.append((path, json))
+        raw["status"]["status"] = json["status"]
+        raise TimeoutError("PRIVATE TOKEN")
+
+    monkeypatch.setattr(HTTPClient, "put", Mock(side_effect=lost))
+    approve.return_value = True
+    command = ("task", "update", "PAY-142", "--repo", "client", "--status", "In Review")
+    monkeypatch.chdir(project.parent)
+    assert "Verified PAY-142 · QA" in cli(*command)
+    assert "Already QA" in cli(*command)
+    assert writes == [("/api/v2/task/86Ab", {"status": "QA"})]
+    assert approve.call_count == 2 and "to 'QA'" in approve.call_args.args[0]
+    assert not linked()["suggestion"]
+    assert "PRIVATE TOKEN" not in files() and "PRIVATE TASK" not in files()
+    monkeypatch.chdir(project)
+    assert edit(24) is None
+    github(monkeypatch, [pull(isDraft=True)])
+    assert linked()["suggestion"] == "In Progress"
+
+
+@pytest.mark.parametrize("event", ["unlink", "draft", "block", "exclude", "lost", "moved"])
+def test_status_move_rechecks_link_task_and_pr_after_the_answer(
+    project: Path, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    from wade.services import approval
+
+    git("remote", "add", "origin", ORIGIN)
+    request = clickup(monkeypatch)
+    connect()
+    cli("link", "PAY-142")
+    github(monkeypatch, [pull()])
+    args = ("task", "update", "PAY-142", "--repo", "client", "--status", "In Review")
+    pending = runner.invoke(app, args, input="y\n")
+    assert pending.exit_code == 1
+    assert "separate terminal" in pending.output and "wade task update PAY-142" in pending.output
+    assert "In Review" in pending.output and "pull/107" in pending.output
+    cli(*args, "--comment", "no", ok=False)
+    cli(*args, "--yes", ok=False)
+
+    def change(*_: str) -> bool:
+        if event == "unlink":
+            daily_sources.link(project, None)
+        elif event == "draft":
+            github(monkeypatch, [pull(isDraft=True)])
+        elif event == "block":
+            request("/api/v2/task/86Ab", timeout=1)["status"]["status"] = "Blocked"
+        elif event == "exclude":
+            (project / ".wade.yml").write_text("exclude: {lists: [list]}\n")
+        elif event == "moved":
+            request("/api/v2/task/86Ab", timeout=1)["list"]["id"] = "different"
+        else:
+            request.side_effect = TimeoutError
+        return True
+
+    monkeypatch.setattr(approval, "confirm_action", change)
+    output = cli(*args, ok=False)
+    assert "PRIVATE" not in output
+
+
+def test_status_never_uses_ambiguous_or_unconfirmed_values(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wade.services import approval
+
+    (project / ".wade.yml").write_text(
+        "version: 3\nprovider:\n  name: clickup\n  api_token_env: CLIENT_CLICKUP\n"
+        "  settings: {team_id: workspace, list_id: list}\n"
+        "  status_aliases: {in_progress: [Coding], blocked: [Coding]}\n"
+    )
+    cli("repo", "add", "--as", "client")
+    clickup(monkeypatch)
+    cli("link", "86Ab")
+    (project / "fix").touch()
+    command = ("task", "update", "86Ab", "--status")
+    assert "Ambiguous" in cli("today")
+    assert "Ambiguous" in cli(*command, "Coding", ok=False)
+    (project / ".wade.yml").write_text(
+        (project / ".wade.yml").read_text().replace(", blocked: [Coding]", "")
+    )
+    monkeypatch.setattr(approval, "confirm_action", lambda *_: True)
+    send = Mock(side_effect=APIError(429, "PRIVATE TOKEN"))
+    monkeypatch.setattr(HTTPClient, "put", send)
+    output = cli(*command, "Coding", ok=False)
+    assert "did not confirm" in output and "PRIVATE" not in output
+    send.assert_called_once()

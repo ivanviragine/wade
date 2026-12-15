@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from contextlib import closing
 from pathlib import Path
 
 import httpx
 
 from wade.config.loader import ConfigError
-from wade.config.recipes import resolve_recipe
+from wade.config.recipes import recipe_names, resolve_recipe
 from wade.git.checkout import primary_checkout, snapshot
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import TaskKey
@@ -87,6 +88,11 @@ def read_task(root: Path, provider: ProviderConfig, key: TaskKey) -> Task:
     return task
 
 
+def choices(request: Preview) -> tuple[str, ...]:
+    names = recipe_names(request.target.config)
+    return (request.recipe.name, *(name for name in names if name != request.recipe.name))
+
+
 def preview(
     path: Path,
     task_id: str,
@@ -102,9 +108,19 @@ def preview(
     config = target.config
     checkout = snapshot(path).checkout
     key = task_key(checkout, config.provider, task_id)
+    custom_id = list_id = None
+    if key.provider == ProviderID.CLICKUP:
+        try:
+            with closing(ClickUpProvider(config.provider)) as clickup:
+                task, fact = clickup.resolve_task(task_id, time.monotonic() + 30)
+        except (APIError, httpx.HTTPError, KeyError, TypeError):
+            raise ConfigError("Cannot verify this ClickUp task. Check its ID and access.") from None
+        key = task_key(checkout, config.provider, task.id)
+        custom_id, list_id = fact.custom_id, fact.list_id
+    else:
+        task = read_task(primary_checkout(path), config.provider, key)
     if accepted and accepted.task != key:
         raise ConfigError("This plan belongs to a different task or tracker.")
-    task = read_task(primary_checkout(path), config.provider, key)
     if task.state == TaskState.CLOSED:
         raise ConfigError(f"Task {task_id!r} is closed. Check its status before implementation.")
     digest = scope_digest(task)
@@ -114,6 +130,8 @@ def preview(
         )
     return Preview(
         key=key,
+        custom_id=custom_id,
+        list_id=list_id,
         task=task,
         scope_digest=digest,
         plan=accepted,
