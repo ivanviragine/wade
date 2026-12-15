@@ -208,8 +208,15 @@ def test_unborn_detached_and_redirected_git(
     fresh = tmp_path / "empty"
     git(tmp_path, "init", "-q", str(fresh))
     git(tmp_git_repo, "switch", "--detach", "-q")
+    excludes = tmp_path / "excludes"
+    excludes.write_text("local-only.txt\n")
+    (fresh / "local-only.txt").touch()
+    config = tmp_path / "gitconfig"
+    git(tmp_path, "config", "--file", str(config), "core.excludesfile", str(excludes))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
     monkeypatch.setenv("GIT_DIR", str(tmp_git_repo / ".git"))
     monkeypatch.setenv("GIT_WORK_TREE", str(tmp_git_repo))
+    assert not snapshot(fresh).changes
     assert park(fresh).snapshot.checkout.head is None
     assert resume(fresh).checkpoint.snapshot.checkout.path == fresh.resolve()
     assert park(tmp_git_repo).snapshot.checkout.branch is None
