@@ -81,7 +81,7 @@ def _should_print_version_banner(invoked_subcommand: str | None, argv: list[str]
 
 def _should_register_update_hint(invoked_subcommand: str | None, argv: list[str]) -> bool:
     """Return whether startup should register the delayed update hint."""
-    if invoked_subcommand in {"update", "park", "resume", "init"}:
+    if invoked_subcommand in {"update", "park", "resume", "init", "repo", "activity"}:
         return False
     return not _is_passthrough_subcommand(argv)
 
@@ -824,6 +824,7 @@ def reviews_alias(
 
 # --- Register subcommand groups ---
 
+from wade.cli.activity import activity_app, repo_app  # noqa: E402
 from wade.cli.admin import admin_app  # noqa: E402
 from wade.cli.continuity import park_cmd, resume_cmd  # noqa: E402
 from wade.cli.deps_session import deps_session_app  # noqa: E402
@@ -847,6 +848,8 @@ app.add_typer(
 )
 app.add_typer(task_app, name="tasks", hidden=True)  # alias
 app.add_typer(project_app, name="project", rich_help_panel="Task Management")
+app.add_typer(repo_app, name="repo", rich_help_panel="Daily work")
+app.add_typer(activity_app, name="activity", rich_help_panel="Daily work")
 app.command("park", rich_help_panel="Daily work")(park_cmd)
 app.command("resume", rich_help_panel="Daily work")(resume_cmd)
 app.add_typer(

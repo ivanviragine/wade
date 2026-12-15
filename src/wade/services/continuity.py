@@ -21,6 +21,7 @@ from wade.models.continuity import (
     TaskKey,
     WorkLinks,
 )
+from wade.services import personal
 from wade.utils import safe_state
 from wade.utils.task_identity import TaskIdentityError, validate_task_id
 
@@ -29,9 +30,33 @@ class ContinuityError(ValueError):
     """No safe checkpoint could be saved or selected."""
 
 
+def resume_target(repo: str | None) -> tuple[Path, bool]:
+    """An alias selects all linked worktrees. A path narrows the selection."""
+    if repo is None:
+        return Path.cwd(), False
+    try:
+        project = next((p for p in personal.registry().projects if p.alias == repo), None)
+    except personal.PersonalError as exc:
+        raise ContinuityError(str(exc)) from exc
+    return (project.root, False) if project else (Path(repo), True)
+
+
+def _visible(state: Snapshot) -> Snapshot:
+    try:
+        project = personal.registration(state.checkout.common_dir)
+        if not project:
+            return state
+        rules = personal.exclusions(project)
+        if not personal.observes(state.checkout, rules):
+            raise ContinuityError("This branch is excluded from personal tracking.")
+        return personal.visible_snapshot(state, rules)
+    except personal.PersonalError as exc:
+        raise ContinuityError(str(exc)) from exc
+
+
 def _snapshot(path: Path) -> Snapshot:
     try:
-        return snapshot(path)
+        return _visible(snapshot(path))
     except GitError as exc:
         raise ContinuityError(str(exc)) from exc
 
@@ -112,7 +137,8 @@ def checkpoints(common_dir: Path, *, notices: list[str] | None = None) -> list[C
         if not name.endswith(".json"):
             continue
         try:
-            records.append(_read(common_dir, name))
+            saved = _read(common_dir, name)
+            records.append(saved.model_copy(update={"snapshot": _visible(saved.snapshot)}))
         except ContinuityError as exc:
             if notices is None:
                 raise
@@ -227,7 +253,7 @@ def resume(
     checkpoint = choices[0]
     old = checkpoint.snapshot.checkout
     try:
-        current = state if old.path == here.path else snapshot(old.path)
+        current = state if old.path == here.path else _visible(snapshot(old.path))
     except GitError as exc:
         current = None
         if old.path.exists():

@@ -64,7 +64,8 @@ def _read_bytes(path: Path, *args: str, optional: bool = False) -> bytes:
     raise GitError(f"Cannot read Git {args[0]} at {path}: {detail}")
 
 
-def _repository(path: Path) -> str | None:
+def origin_repository(path: Path) -> str | None:
+    """Return a unique normalized host/owner/name for origin, when available."""
     urls = _read(path, "config", "--get-all", "remote.origin.url", optional=True).splitlines()
     if len(urls) != 1:
         return None
@@ -129,7 +130,7 @@ def snapshot(path: Path) -> Snapshot:
         checkout=Checkout(
             common_dir=common,
             path=root,
-            repository=_repository(root),
+            repository=origin_repository(root),
             branch=None if branch == "(detached)" else branch,
             head=None if head == "(initial)" else head,
         ),

@@ -1,0 +1,153 @@
+"""Personal setup and local evidence commands."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from wade.models.activity import PersonalChange
+from wade.services import activity, registration
+from wade.services.personal import registry
+from wade.ui.console import literal
+
+repo_app = typer.Typer(
+    help="Register local repositories and their linked worktrees.", no_args_is_help=True
+)
+activity_app = typer.Typer(help="Control offline activity collection.", no_args_is_help=True)
+
+
+@contextmanager
+def _errors() -> Iterator[None]:
+    try:
+        yield
+    except registration.PERSONAL_ERRORS as exc:
+        typer.echo(literal(str(exc)), err=True)
+        raise typer.Exit(1) from None
+
+
+def _apply(change: PersonalChange, command: list[str], *, confirm: bool = False) -> None:
+    if confirm:
+        typer.echo("Personal setup · applies to all linked worktrees of each registered checkout.")
+        for project in change.after.projects:
+            mode = "hooks on" if change.after.enabled and project.hooks else "hooks off"
+            typer.echo(literal(f"  {project.alias} · {project.root} · {mode}"))
+            if project.exclude.paths:
+                typer.echo(literal("  Excluding " + ", ".join(project.exclude.paths)))
+        if change.after.installed:
+            typer.echo("Tools send local events to WADE. Only registered work is recorded.")
+            typer.echo(
+                "~/.wade/personal stores times, Git identity, paths and PR numbers. "
+                "No file contents or commands."
+            )
+            for item in change.after.installed:
+                typer.echo(literal(f"  {item.host} · {item.file}"))
+            typer.echo(
+                "Reload your tools and check host permissions. Use wade activity off to stop."
+            )
+    notices = registration.apply(change, command=command, confirm=confirm)
+    for notice in notices:
+        typer.echo("Coverage · " + literal(notice), err=True)
+
+
+@repo_app.command("add")
+def add(
+    path: Annotated[Path, typer.Argument(help="Any checkout in the repository.")] = Path("."),
+    alias: str | None = typer.Option(None, "--as", help="Short personal name."),
+    no_hooks: bool = typer.Option(
+        False, "--no-hooks", help="Register without collecting hook events."
+    ),
+    exclude: Annotated[
+        list[str] | None,
+        typer.Option("--exclude", help="Relative path or glob to omit. Repeat to add more."),
+    ] = None,
+) -> None:
+    """Preview and register this repository. Hooks are enabled by default."""
+    with _errors():
+        change = registration.add(
+            path, alias=alias, hooks=False if no_hooks else None, exclude=tuple(exclude or ())
+        )
+        project = change.after.projects[-1]
+        command = ["repo", "add", str(project.root), "--as", project.alias]
+        if no_hooks:
+            command.append("--no-hooks")
+        for pattern in exclude or []:
+            command.extend(["--exclude", pattern])
+        _apply(change, command, confirm=True)
+        typer.echo(f"Registered {project.alias}. Run wade repo list for coverage.")
+
+
+@repo_app.command("list")
+def list_repos(as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show local aliases, covered checkouts and installed hosts."""
+    with _errors():
+        state = registry()
+        if as_json:
+            typer.echo(state.model_dump_json())
+            return
+        hosts = ", ".join(i.host for i in state.installed)
+        if not state.projects:
+            typer.echo("No registrations. Run wade repo add PATH.")
+        for project in state.projects:
+            active = state.enabled and project.hooks
+            mode = (hosts or "hooks unavailable") if active else "hooks off"
+            if not project.root.is_dir():
+                mode = "checkout unavailable"
+            typer.echo(literal(f"{project.alias} · {project.root} + linked worktrees · {mode}"))
+
+
+@repo_app.command("remove")
+def remove(alias: str = typer.Argument(...)) -> None:
+    """Stop observation and retain the original history and work."""
+    with _errors():
+        _apply(registration.remove(alias), ["repo", "remove", alias])
+        typer.echo(f"Removed {alias}. Local history preserved.")
+
+
+@activity_app.command("off")
+def off(repo: str | None = typer.Option(None, "--repo")) -> None:
+    """Disable hook collection everywhere or for one alias."""
+    with _errors():
+        _apply(registration.toggle(False, repo), ["activity", "off"])
+        typer.echo("Hooks off for " + (repo or "all repositories") + ".")
+
+
+@activity_app.command("on")
+def on(repo: str | None = typer.Option(None, "--repo")) -> None:
+    """Enable the global switch or opt a repository back in."""
+    with _errors():
+        command = ["activity", "on"] + (["--repo", repo] if repo is not None else [])
+        _apply(registration.toggle(True, repo), command, confirm=True)
+        typer.echo("Updated collection. Run wade repo list for coverage.")
+
+
+@activity_app.command("sync")
+def sync(
+    repo: str | None = typer.Option(None, "--repo", help="One registered alias."),
+    days: int = typer.Option(7, "--days", min=1, help="Days of local commit history."),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Preview missing commits without importing."
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Import missing commits attributed to your Git email. Works with hooks off."""
+    with _errors():
+        result = activity.sync(alias=repo, days=days, dry_run=dry_run)
+        if as_json:
+            typer.echo(result.model_dump_json())
+            return
+        for item in result.events:
+            place = item.location
+            typer.echo(
+                literal(
+                    f"{item.at.date()} · {place.path} · {(place.head or '')[:10]} · "
+                    f"{len(item.paths)} paths"
+                )
+            )
+        for message in result.notices:
+            typer.echo("Coverage · " + literal(message), err=True)
+        verb = "Would import" if dry_run else "Imported"
+        typer.echo(f"{verb} {len(result.events)} local commits.")

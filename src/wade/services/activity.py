@@ -1,0 +1,137 @@
+"""Private, daily activity. Git results retain their original times and identity."""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from wade.git.activity import local_history, locate, worktree_paths
+from wade.git.repo import GitError
+from wade.models.activity import Evidence, Exclusions, ImportReport, Location, Registration
+from wade.services.personal import (
+    PERSONAL,
+    PersonalError,
+    by_alias,
+    exclusions,
+    included,
+    observes,
+    registry,
+)
+from wade.utils import safe_state
+
+
+def _bucket(common: Path, at: datetime) -> tuple[str, ...]:
+    project = hashlib.sha256(bytes(common)).hexdigest()
+    return (*PERSONAL, "activity", project, at.astimezone(UTC).date().isoformat())
+
+
+def _name(event: Evidence, call: str = "") -> str:
+    if event.kind == "commit":
+        # The same change can be reachable from several local branches.
+        key = "git:" + str(event.location.head)
+    else:
+        # Without a call ID, retain one observation per identical path set
+        # and branch for this session/day. Never persist a raw host payload.
+        key = event.model_dump_json(exclude={"at"}) + "\0" + call
+    return hashlib.sha256(key.encode()).hexdigest() + ".json"
+
+
+def visible_event(event: Evidence, rules: Exclusions) -> Evidence | None:
+    if not observes(event.location, rules):
+        return None
+    paths = tuple(p for p in event.paths if included(p, rules))
+    if event.paths and not paths:
+        return None
+    return event.model_copy(update={"paths": paths})
+
+
+def record(event: Evidence, *, call: str = "", dry_run: bool = False) -> bool:
+    """Exclusive creation deduplicates parallel callbacks without a shared mutable index."""
+    folder = _bucket(event.location.common_dir, event.at)
+    name = _name(event, call)
+    if safe_state.read_state_file(Path.home(), folder, name) is not None:
+        return False
+    if dry_run:
+        return True
+    content = event.model_dump_json()
+    if len(content.encode()) > safe_state.MAX_STATE_FILE_BYTES:
+        raise PersonalError("Activity is too large to record. Check the project's exclusions.")
+    if safe_state.exclusive_write_state_file(Path.home(), folder, name, content):
+        return True
+    if safe_state.read_state_file(Path.home(), folder, name) is not None:
+        return False
+    raise PersonalError("Cannot save activity. Check ~/.wade/personal.")
+
+
+def history(
+    project: Registration, since: datetime, until: datetime | None = None
+) -> list[Evidence]:
+    """Apply current privacy rules again to previously captured observations."""
+    rules = exclusions(project)
+    until = until or datetime.now(UTC)
+    cursor = since.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    records = []
+    while cursor <= until:
+        folder = _bucket(project.common_dir, cursor)
+        cursor += timedelta(days=1)
+        for name in safe_state.list_state_files(Path.home(), folder) or ():
+            if not name.endswith(".json"):
+                continue
+            try:
+                event = Evidence.model_validate_json(
+                    safe_state.read_state_file(Path.home(), folder, name) or b""
+                )
+            except ValueError:
+                raise PersonalError(f"{project.alias} · incomplete local activity.") from None
+            if event.location.common_dir == project.common_dir and since <= event.at <= until:
+                item = visible_event(event, rules)
+                if item:
+                    records.append(item)
+    return sorted(records, key=lambda e: e.at)
+
+
+def reconcile(
+    location: Location, rules: Exclusions, since: datetime, *, dry_run: bool = False
+) -> list[Evidence]:
+    if not observes(location, rules):
+        return []
+    changes = []
+    for event in local_history(location, since):
+        item = visible_event(event, rules)
+        if item and record(item, dry_run=dry_run):
+            changes.append(item)
+    return changes
+
+
+def sync(*, alias: str | None, days: int, dry_run: bool) -> ImportReport:
+    state = registry()
+    projects = (by_alias(alias, state),) if alias is not None else state.projects
+    since = datetime.now(UTC) - timedelta(days=days)
+    notices: list[str] = []
+    events: dict[tuple[Path, str | None], Evidence] = {}
+    for project in projects:
+        try:
+            rules = exclusions(project)
+            roots = worktree_paths(project.root, project.common_dir)
+        except (PersonalError, GitError, OSError) as exc:
+            notices.append(str(exc))
+            continue
+        for root in roots:
+            try:
+                location = locate(root)
+                if (
+                    not location
+                    or location.path != root
+                    or location.common_dir != project.common_dir
+                ):
+                    raise PersonalError("One worktree is unavailable.")
+                for item in reconcile(location, rules, since, dry_run=dry_run):
+                    events.setdefault((project.common_dir, item.location.head), item)
+            except (ValueError, GitError, OSError) as exc:
+                notices.append(f"{project.alias} · {exc}")
+    return ImportReport(
+        events=tuple(sorted(events.values(), key=lambda e: e.at)),
+        notices=tuple(dict.fromkeys(notices)),
+        dry_run=dry_run,
+    )

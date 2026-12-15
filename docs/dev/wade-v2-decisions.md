@@ -51,3 +51,11 @@ Keep a handoff useful in a large checkout. If a generated directory would push t
 An overriding base uses its own committed rules. It cannot consume the initial approval of the shared branch, even when the override points to an old config. A project that explicitly requires plan review must supply a current accepted plan or start a planning recipe. A brief alone cannot meet that requirement.
 
 **Preview first.** `wade implement TASK --preview` reads live task and Git information and returns the choices a controller will use. It never grants permission or spends a review round. The accepted-plan input is separate from issue text to prevent a copied heading from redirecting a task or bypassing planning. P1 supplies accepted plans. R2 materializes the selected methods from the pinned source before writing starts.
+
+## D1 and D2 · Personal activity
+
+Install one shared set of observation hooks per supported host. The registry ties an alias to the primary checkout and physical Git directory. Check the nearest checkout of each edited path, including the Git backlink for a linked worktree. This catches a patch spanning two repositories while leaving a second clone and nested repositories alone. Reading the Git marker and HEAD avoids launching Git on every edit.
+
+Use Crossby for host capabilities, normalized input and context output. WADE owns the personal entries because Crossby's project sync also enables a Codex feature flag, and Cursor exposes native after-edit and after-command events outside the generic event mapping. Honor disabled hooks. Pin the interpreter that performed setup and run it in isolated mode so a different PATH or a checkout-local Python module cannot redirect the callback. Remove only unchanged entries.
+
+Personal filters and the primary checkout's project exclusions combine on every read and write. Keep one private file per observation under its repository and UTC day. Exclusive creation keeps concurrent callbacks independent. Hash the host call identity into the filename. If no ID is available, coalesce identical path sets within that session and day. Commit evidence uses the original time and SHA across worktrees. A stop checks recent attributable commits. Explicit sync looks back seven days by default. These facts support a daily summary, never a claim about hours spent or a delivery approval.
