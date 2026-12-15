@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 from collections import defaultdict
@@ -9,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from crossby.hooks import HookEvent
+from crossby.hooks import SHELL_TOOL_NAMES, HookEvent
 
 from wade.git.activity import locate
 from wade.git.checkout import origin_repository, snapshot
@@ -34,6 +35,12 @@ def _outcome(raw: dict[str, Any]) -> bool | None:
                 return False
         if not isinstance(data, dict):
             continue
+        if isinstance(data.get("metadata"), dict):
+            code = data["metadata"].get("exit_code")
+            if code is not None:
+                if code not in (0, "0"):
+                    return False
+                confirmed = True
         if any(data.get(k) for k in ("error", "is_error", "isError", "interrupted", "denied")):
             return False
         status = str(data.get("status", "")).lower()
@@ -82,6 +89,13 @@ def _paths(host: Host, event: HookEvent, outcome: bool | None) -> set[str]:
 
 
 def _cwd(event: HookEvent) -> Path | None:
+    data = event.raw.get("tool_input")
+    if isinstance(data, dict):
+        workdir = data.get("workdir")
+        if isinstance(workdir, str) and workdir:
+            if Path(workdir).is_absolute():
+                return Path(workdir)
+            return Path(event.cwd) / workdir if event.cwd else None
     if event.cwd and Path(event.cwd).is_absolute():
         return Path(event.cwd)
     roots = event.raw.get("workspace_roots")
@@ -92,11 +106,13 @@ def _cwd(event: HookEvent) -> Path | None:
     return None
 
 
-def _pr_number(event: HookEvent, root: Path) -> int | None:
+def _pr_number(event: HookEvent, root: Path, outcome: bool | None) -> int | None:
     # Only request a refresh. A provider read must still verify the PR and state.
     if event.event not in ("post_tool_use", "afterShellExecution", "afterMCPExecution"):
         return None
     if event.command:
+        if event.tool_name not in SHELL_TOOL_NAMES and event.event != "afterShellExecution":
+            return None
         if re.search(r"[;&|$<>\x60\n]", event.command):
             return None
         args = shlex.split(event.command)
@@ -111,13 +127,24 @@ def _pr_number(event: HookEvent, root: Path) -> int | None:
             for a in args
         ):
             return None
-        if args[2] != "create" and len(args) > 3 and args[3].isdecimal():
+        if outcome and args[2] != "create" and len(args) > 3 and args[3].isdecimal():
             return int(args[3])
-    elif not re.fullmatch(r"mcp__.+__(create|update|merge)_pull_request", event.tool_name or ""):
+    elif not re.fullmatch(
+        r"(?:mcp__.+__)?(?:create|update|merge)_pull_request", event.tool_name or ""
+    ):
         return None
-    response = event.raw.get("tool_response", event.raw.get("result", event.raw.get("output")))
+    # Hosts often return a PR URL instead of a separate shell exit code.
+    response = event.raw.get("tool_response") or event.raw.get("result") or event.raw.get("output")
+    if isinstance(response, list) and len(response) == 1 and isinstance(response[0], dict):
+        response = response[0].get("text")
+    if response is None:
+        response = event.raw.get("result_json")
+    if isinstance(response, str) and response.lstrip().startswith("{"):
+        response = json.loads(response)
     if isinstance(response, dict):
-        response = response.get("html_url") or response.get("stdout")
+        if response.get("isError") or response.get("merged") is False:
+            return None
+        response = response.get("html_url") or response.get("url") or response.get("stdout")
     if isinstance(response, str):
         match = re.fullmatch(r"https://([^/]+/[^/]+/[^/]+)/pull/([1-9][0-9]*)", response.strip())
         if match and match[1].lower() == origin_repository(root):
@@ -156,6 +183,7 @@ def observe(host: Host, event: HookEvent) -> str | None:
     session = event.raw.get("session_id") or event.raw.get("conversation_id") or ""
     call_id = event.raw.get("tool_use_id") or event.raw.get("tool_call_id") or ""
     call = f"{session}:{call_id}"
+    outcome = None
     if event.event not in ("session_start", "stop"):
         outcome = _outcome(event.raw)
         if outcome is False:
@@ -163,8 +191,6 @@ def observe(host: Host, event: HookEvent) -> str | None:
         paths = _paths(host, event, outcome)
         if paths:
             _edits(state, host, paths, cwd, call, now)
-            return None
-        if not outcome:
             return None
     location = locate(cwd) if cwd else None
     if not location:
@@ -176,7 +202,7 @@ def observe(host: Host, event: HookEvent) -> str | None:
     if not observes(location, rules):
         return None
     if event.event not in ("session_start", "stop"):
-        number = _pr_number(event, location.path)
+        number = _pr_number(event, location.path, outcome)
         if not number:
             return None
         record(

@@ -383,7 +383,33 @@ def test_pr_refresh_requires_a_successful_action_in_this_repo(home: Path) -> Non
             exit_code=status,
             output=f"https://github.com/org/{name}/pull/23",
         )
-    assert [(e.kind, e.pr) for e in events()] == [("pr_action", 23)]
+    fire(
+        "claude",
+        "PostToolUse",
+        tool_name="mcp__github__create_pull_request",
+        tool_response=[
+            {"type": "text", "text": json.dumps({"url": "https://github.com/org/client/pull/24"})}
+        ],
+    )
+    fire(
+        "claude",
+        "PostToolUse",
+        tool_name="Bash",
+        tool_input={"command": "gh pr create --fill"},
+        tool_response={"stdout": "https://github.com/org/client/pull/25\n"},
+    )
+    fire(
+        "claude",
+        "PostToolUse",
+        tool_name="Read",
+        tool_input={"command": "gh pr merge 26"},
+        tool_response={"success": True},
+    )
+    assert [(e.kind, e.pr) for e in events()] == [
+        ("pr_action", 23),
+        ("pr_action", 24),
+        ("pr_action", 25),
+    ]
 
 
 def test_no_piped_approval_and_no_hook_effect_for_an_unregistered_repo(
