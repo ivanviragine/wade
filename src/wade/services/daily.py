@@ -134,7 +134,11 @@ def _check_links(facts: ProjectFacts) -> None:
             facts.local.pop(name, None)
             if link.checkout.branch:
                 facts.hidden.add(link.checkout.branch)
-            facts.gaps.append("linked work withheld because task or list eligibility is unverified")
+            # Old deliveries outside both provider pages deliberately skipped a lookup.
+            if name not in facts.historical:
+                facts.gaps.append(
+                    "linked work withheld because task or list eligibility is unverified"
+                )
 
 
 def _share(deadline: float, remaining: int) -> float:

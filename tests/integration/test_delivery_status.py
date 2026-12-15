@@ -332,6 +332,11 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
         assert "wade task update PAY-142" in invoke("today")
         assert "Verified" in invoke("task", "close", "PAY-142")
         assert writes == ["Done"]
+        # Once both pages move on, the archived delivery should disappear quietly.
+        host.pull.clear()
+        (host.root / ".wade.yml").write_text(config + "exclude: {lists: [private]}\n")
+        quiet = invoke("status", "--json")
+        assert "eligibility is unverified" not in quiet and saved.id not in quiet
     elif mode == "ambiguous":
         assert "Ambiguous status" in output and "to 'QA'" not in question
         assert [a.when for a in saved.status_actions] == ["merged"] and not writes
