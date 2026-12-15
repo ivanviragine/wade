@@ -56,10 +56,9 @@ def submit(path: Path, *, explanation: str = "", wait: float = 10) -> Reply:
         raise DeliveryError("Run wade submit from the active task worktree.")
     with file_lock(_lock_key(run), create_parent=False):
         run = records.load(common, run.id)
-        if run.phase != "writing" or not records.alive(run.controller):
+        if run.phase not in ("writing", "closing") or not records.alive(run.controller):
             return progress(run)
-        pending = _pending(root, _REQUEST, run.ticket)
-        if pending is None:
+        if run.phase == "writing" and _pending(root, _REQUEST, run.ticket) is None:
             previous = run.submission
             if (
                 previous
@@ -77,7 +76,7 @@ def submit(path: Path, *, explanation: str = "", wait: float = 10) -> Reply:
     while time.monotonic() < deadline:
         current = records.load(common, run.id)
         if current.phase != "closing" and (
-            current.ticket != run.ticket or current.phase != "writing"
+            run.phase == "closing" or current.ticket != run.ticket or current.phase != "writing"
         ):
             return progress(current)
         if not records.alive(current.controller):
@@ -136,6 +135,8 @@ def answer(run: Run) -> Reply:
         latest = records.load(run.common, run.id)
         if latest.reply != run.reply or latest.ticket != run.ticket or latest.phase != "decision":
             return progress(latest)
+        if candidate.fingerprint(latest) != latest.fingerprint:
+            raise DeliveryError("Work changed during confirmation. Recheck before deciding.")
         response = Decision(question=question, approved=approved)
         if _pending(
             run.common, _ANSWER, run.ticket

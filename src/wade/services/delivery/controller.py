@@ -61,7 +61,12 @@ def _advance(run: Run, advance: Advance) -> Reply:
     result = advance(run)
     if result.kind == "progress" or (result.kind == "decision" and not result.question):
         raise DeliveryError("Incomplete controller result. Progress preserved.")
-    run.fingerprint = candidate.fingerprint(run)
+    # Only the operation that made and verified a change (commit, sync) may
+    # move the recorded candidate. A late edit cannot inherit the assessment.
+    if candidate.fingerprint(run) != run.fingerprint:
+        result = Reply(
+            kind="parked", message="Work changed during verification. Inspect it before resuming."
+        )
     run.reply_fingerprint = run.fingerprint
     run.reply = result
     run.next_action = None
@@ -79,9 +84,16 @@ def _advance(run: Run, advance: Advance) -> Reply:
 
 
 def _step(run: Run, advance: Advance) -> None:
-    requested = handoff.take_submission(run) or handoff.take_answer(run)
-    if requested and run.phase == "closing":
-        _advance(run, advance)
+    try:
+        requested = handoff.take_submission(run) or handoff.take_answer(run)
+        if requested and run.phase == "closing":
+            _advance(run, advance)
+    except SETUP_ERRORS as exc:
+        # A rejected request must leave a response for the still-open tool.
+        run.phase = "parked"
+        run.next_action = str(exc)
+        run.reply = None
+        records.save(run)
 
 
 def _serve(run: Run, advance: Advance) -> None:
@@ -163,6 +175,9 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
             if not _include_edits(run):
                 return Reply(kind="parked", message=f"Work left unchanged at {run.checkout}.")
         preparation.prepare(run)
+        if run.phase == "parked" and run.reply and run.reply.question:
+            run.phase = "decision"
+            records.save(run)
         was_decision = run.phase == "decision"
         if was_decision and not handoff.take_answer(run):
             handoff.answer(run)
@@ -177,8 +192,6 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
         return handoff.progress(run)
     except SETUP_ERRORS as exc:
         run.next_action = str(exc)
-        if run.prepared and run.phase == "preparing":
-            run.fingerprint = candidate.fingerprint(run)
         raise
     finally:
         run.controller = None

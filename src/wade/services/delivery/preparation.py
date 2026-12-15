@@ -125,6 +125,7 @@ def prepare(run: Run) -> None:
     if not run.prepared:
         candidate.prepare(run)
         run.prepared = True
+        run.fingerprint = candidate.fingerprint(run)
         records.save(run)
     candidate.inspect(run)
     commands = run.preview.target.config.project.setup
@@ -148,6 +149,5 @@ def prepare(run: Run) -> None:
         run.setup_completed += 1
         run.setup_in_progress = False
         records.save(run)
-        state = candidate.inspect(run)
-        if state.changes or state.checkout.head != run.start:
+        if candidate.fingerprint(run) != run.fingerprint:
             raise DeliveryError(f"Setup changed the task worktree. Inspect {run.checkout} first.")

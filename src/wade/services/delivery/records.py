@@ -127,6 +127,8 @@ def pr_budget(
             raise DeliveryError("Cannot verify the PR's existing review allowance.") from None
         if budget.pr != pr:
             raise DeliveryError("The review record belongs to another PR.")
+        if choice is None and spend_on is None:
+            return budget  # A lookup cannot establish the initial allowance.
         if spend_on is not None:
             if not choice or (choice.reviewers, choice.bots) != (budget.reviewers, budget.bots):
                 raise DeliveryError("Review recipients changed. Confirm the new request first.")

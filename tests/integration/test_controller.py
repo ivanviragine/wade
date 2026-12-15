@@ -397,6 +397,9 @@ def test_crossby_structured_review_has_one_attempt_per_call(
         status=api.AskStatus.TIMED_OUT if problem == "timeout" else api.AskStatus.SUCCEEDED,
         delivery="prompt",
         duration_seconds=1,
+        usage=api.UsageReport(
+            source="fixture", input_tokens=18, output_tokens=2, total_tokens=20, complete=True
+        ),
         provenance=api.CliProvenance(
             tool=AIToolID.CODEX if problem == "wrong-tool" else AIToolID.CLAUDE
         ),
@@ -432,6 +435,7 @@ def test_crossby_structured_review_has_one_attempt_per_call(
     (attempt,) = records.load(run.common, run.id).attempts
     assert (attempt.outcome == "succeeded") == (problem is None)
     assert attempt.round == 1 and not attempt.focused and attempt.finished
+    assert attempt.usage and attempt.usage.total_tokens == 20
     assert usage.call_args.args[0].attempt_id == attempt.id
     assert usage.call_args.args[0].outcome == attempt.outcome
     if problem == "timeout":
@@ -489,3 +493,130 @@ def test_interrupted_closing_can_finish_without_another_writer(
     assert controller.resume(run, advance).kind == "published"
     advance.assert_called_once()
     assert not records.load(run.common, run.id).attempts
+
+
+def test_setup_changes_cannot_become_approved_by_parking(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = run.preview.target.config
+    setup = config.project.model_copy(update={"setup": ("echo unplanned >> README.md",)})
+    target = run.preview.target.model_copy(
+        update={"config": config.model_copy(update={"project": setup})}
+    )
+    run.preview = run.preview.model_copy(update={"target": target})
+    start = Mock(side_effect=AssertionError("Must not launch a writer before confirmation"))
+    monkeypatch.setattr(controller, "_serve", start)
+    with pytest.raises(DeliveryError, match="Setup changed"):
+        controller._drive(run, Mock(), resume=False)
+    with pytest.raises(approval.NeedsTerminalError):
+        controller.resume(run, Mock())
+    assert (run.checkout / "README.md").read_text().count("unplanned") == 1
+    assert not start.called
+
+
+def test_inspection_cannot_freeze_a_missing_budget(project: Path) -> None:
+    assert records.pr_budget(PR, None).limit == 0
+    assert not (Path.home() / ".wade/delivery/published").exists()
+    choice = ReviewChoice(runner="github", max_rounds=2, reviewers=("user",))
+    assert records.pr_budget(PR, choice).limit == 2
+
+
+def test_retry_waits_for_the_same_closing_request(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(run)
+    handoff.submit(run.checkout, wait=0)
+    assert handoff.take_submission(run)
+    reply = Reply(kind="repair", message="Add a test.")
+    advance = Mock(return_value=reply)
+
+    def tick(_: float) -> None:
+        controller._advance(run, advance)
+
+    monkeypatch.setattr(handoff.time, "sleep", tick)
+    assert handoff.submit(run.checkout, wait=1) == reply
+    advance.assert_called_once()
+
+
+def test_late_edit_does_not_get_bound_to_a_review_or_decision(run: Run) -> None:
+    ready(run)
+    handoff.submit(run.checkout, wait=0)
+
+    def changed_while_reviewing(current: Run) -> Reply:
+        (current.checkout / "late").write_text("new work\n")
+        return Reply(
+            kind="decision",
+            message="Approve?",
+            question=Authorization(
+                action="extend", evidence="original", description="Another round?"
+            ),
+        )
+
+    controller._step(run, changed_while_reviewing)
+    assert run.phase == "parked" and run.fingerprint != candidate.fingerprint(run)
+    assert handoff.submit(run.checkout).kind == "parked"
+    assert not run.approvals
+
+
+def test_declined_decision_can_be_revisited_without_a_new_writer(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(run)
+    handoff.submit(run.checkout, wait=0)
+    question = Authorization(action="extend", evidence="abc", description="Extend one round?")
+    controller._step(run, lambda _: Reply(kind="decision", message="Use resume", question=question))
+    monkeypatch.setattr(approval, "confirm_action", Mock(side_effect=[False, True]))
+    handoff.answer(run)
+    assert handoff.take_answer(run)
+    assert run.phase == "parked" and not run.approvals
+    run.controller = None
+    records.save(run)
+    monkeypatch.setattr(controller, "_serve", Mock(side_effect=AssertionError("No writer needed")))
+    assert (
+        controller.resume(run, lambda _: Reply(kind="published", message="ok")).kind == "published"
+    )
+    assert records.load(run.common, run.id).approvals == [question]
+
+
+def test_changed_while_answering_does_not_post_an_answer(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(run)
+    handoff.submit(run.checkout, wait=0)
+    question = Authorization(action="extend", evidence="abc", description="Extend one round?")
+    controller._step(run, lambda _: Reply(kind="decision", message="Use resume", question=question))
+
+    def edit(*args: str) -> bool:
+        (run.checkout / "late").write_text("new work")
+        return True
+
+    monkeypatch.setattr(approval, "confirm_action", edit)
+    with pytest.raises(DeliveryError, match="changed"):
+        handoff.answer(run)
+    assert not (run.common / ".wade/delivery/answers").exists()
+
+
+@pytest.mark.parametrize(
+    ("tool", "model", "level", "detail"),
+    [
+        (AIToolID.VSCODE, None, None, "interactive CLI"),
+        (AIToolID.CLAUDE, "gpt-model", None, "compatible model"),
+        (AIToolID.ANTIGRAVITY_CLI, None, "max", "effort"),
+    ],
+)
+def test_no_lossy_interactive_launch(
+    run: Run,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: AIToolID,
+    model: str | None,
+    level: str | None,
+    detail: str,
+) -> None:
+    monkeypatch.setattr(runtime.AbstractAITool, "detect_installed", lambda: [tool])
+    writer = run.preview.recipe.writer.model_copy(
+        update={"tool": tool, "model": model, "effort": level}
+    )
+    choice = run.preview.recipe.model_copy(update={"writer": writer})
+    with pytest.raises(DeliveryError, match=detail):
+        runtime.preflight(run.preview.model_copy(update={"recipe": choice}), run.root)
+    assert not run.checkout.exists()

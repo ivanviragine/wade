@@ -54,9 +54,23 @@ def preflight(preview: Preview, root: Path) -> None:
     available = AbstractAITool.detect_installed()
     for author in (recipe.planner, recipe.writer):
         if author:
-            effort(author)
+            level = effort(author)
             if author.tool not in available:
                 raise DeliveryError(f"Install {author.tool} or select an available writer.")
+            adapter = AbstractAITool.get(author.tool)
+            caps = adapter.capabilities()
+            if not caps.supports_initial_message or not caps.blocks_until_exit:
+                raise DeliveryError(
+                    f"{author.tool} cannot receive this task. Choose an interactive CLI."
+                )
+            if author.model and (
+                not caps.supports_model_flag or not adapter.is_model_compatible(author.model)
+            ):
+                raise DeliveryError(f"Choose a compatible model for {author.tool}.")
+            if level and (not caps.supports_effort or level not in caps.supported_efforts):
+                raise DeliveryError(
+                    f"{author.tool} cannot use {level} effort. Adjust the model settings."
+                )
     assessors = {
         choice.reviewer
         for choice in (recipe.plan_review, recipe.implementation_review)
