@@ -273,7 +273,7 @@ Verify shortcut names on each host and show the installed forms at setup. If una
 
 Use confirmed outcomes from each host. Crossby’s `is_write` includes unknown tools, and a single `file_path` can miss a multi-file edit. Check Claude edits, Codex patch paths and moves, and Cursor workspace roots against DALE’s real event shapes. Where Crossby lacks a normalized fact, extend its public hook support or reconcile from Git. Never count a guessed edit or failed PR command.
 
-Collect time, checkout, paths, event kind and relevant identifiers. Exclude contents, prompts, credentials and raw commands. The next view reconciles Git and refreshes providers, picking up shell edits, missed events and browser changes. Show coverage gaps. `wade activity sync --dry-run` previews local history before an explicit import.
+Collect time, checkout, paths, event kind and relevant identifiers. Exclude contents, prompts, credentials and raw commands. The next view reconciles Git and refreshes providers, picking up shell edits, missed events and browser changes. Show coverage gaps. `wade activity sync --dry-run` previews local Git history. Run `wade activity sync` to import missing activity.
 
 Prefer a verified link or authoritative provider relationship. A branch name alone is a hint. Keep ambiguous work unlinked. Preserve original commit times and require author or committer evidence for attribution. Count each accomplishment once across sources. A dirty file shows a change, never hours worked.
 
