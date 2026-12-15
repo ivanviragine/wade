@@ -27,3 +27,11 @@ These are local preflights and replayed hook events. They establish which reques
 **Own the terminal from launch.** In a disposable experiment, a CLI process used Crossby's internal UI session manager to launch an echo program on a pseudo-terminal. Two independent clients waited for stream readiness, sent different inputs and received replies from the same process after disconnecting and reconnecting. The process exited when its owner shut down.
 
 An ordinary inherited terminal has no such attachment handle. Crossby needs to expose a supported session handle for scoped attachment, input, resizing and disconnect before U3. Keep terminal transport in Crossby. WADE owns the mapping from the approved run to the live session and offers the checkpoint if that session ends.
+
+## F1 and D5 · Local handoffs
+
+Group linked worktrees by the physical Git common directory. Key a handoff by checkout path and branch, or by commit for detached work. This keeps a second clone separate and lets two worktrees park at the same time without rewriting a shared list. Save one private JSON file per handoff using WADE's existing atomic file helpers.
+
+Store the exact task ID with its provider and scope. Use the GitHub host and repository, ClickUp workspace or absolute Markdown file as the scope. A PR has a separate repository and number. Only a verified link can select a checkpoint by task or PR. A branch name is insufficient.
+
+Standalone resume reads the live checkout alongside the saved facts and leaves both intact. A handoff can be read again in another tool. Since paths and Git status cannot prove that file contents stayed the same, managed recovery must check the actual candidate again.

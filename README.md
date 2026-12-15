@@ -334,6 +334,29 @@ wade plan ─▶ tasks + draft PRs ─▶ wade <N> ─▶ AI implements in an is
 
 ## Commands
 
+### Park and resume local work
+
+In the v2 development build, save a handoff in any Git checkout. You can do this
+from an ordinary editor or terminal, without setup, hooks or a running model.
+
+```bash
+wade park --next "Try two workers and check the timeout"
+wade resume
+wade resume --repo ../payments
+```
+
+Parking saves the branch, commit, changed paths, staging state, optional note and
+any known work links under `~/.wade/personal/checkpoints/`. Each branch of each
+worktree has its own checkpoint. Repeating `park` updates that checkpoint.
+No file contents are backed up. Keep the worktree until you have saved your edits.
+
+Resume shows the saved handoff and current Git state. It never switches branches,
+modifies files or starts a writer. If several worktrees match, choose a path with
+`--repo` or a branch with `--branch`. When a checkpoint has a verified link,
+`wade resume 107` looks for a task and `wade resume --pr 107` looks for a PR.
+Neither command infers links from branch names. Use `--json` with either
+`park` or `resume` for structured output.
+
 ### Commands you run
 
 `<N>` is any task ID your provider reports — `42`, or an opaque ClickUp ID such

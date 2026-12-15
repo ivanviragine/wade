@@ -275,6 +275,10 @@ not own or satisfy that step. This repo's own checklist above is unaffected.
 
 ## Detailed Reference
 
+Local handoffs use `services/continuity.py` and `git/checkout.py`. Keep `park`
+and standalone `resume` offline. Checkpoints are private context, never a
+publication approval or evidence of a passing check.
+
 WADE v2 task branches and PRs target `wade-v2`. With v1, pass `--base wade-v2` on each individual launch. See the [delivery map](docs/dev/wade-v2-delivery.md) and record design choices in the [decision log](docs/dev/wade-v2-decisions.md).
 
 Read these on-demand when working in a specific area:

@@ -1,0 +1,211 @@
+"""Real Git and CLI handoffs, with no remote or AI process."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from wade.cli.main import _should_register_update_hint, app
+from wade.git.checkout import snapshot
+from wade.models.config import ProviderConfig, ProviderID
+from wade.models.continuity import PullRequestKey, WorkLinks
+from wade.services.continuity import ContinuityError, checkpoints, park, resume, task_key
+
+
+@pytest.fixture(autouse=True)
+def home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    private = tmp_path / "home"
+    private.mkdir()
+    monkeypatch.setenv("HOME", str(private))
+    return private
+
+
+def git(root: Path, *args: str) -> bytes:
+    return subprocess.check_output(["git", *args], cwd=root)
+
+
+def linked(root: Path, name: str) -> Path:
+    other = root.parent / name
+    git(root, "worktree", "add", "-q", "-b", name, str(other))
+    return other
+
+
+def test_cross_tool_checkpoint_preserves_dirty_work(
+    tmp_git_repo: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_git_repo
+    git(root, "mv", "README.md", "first file.md")
+    (root / "first file.md").write_text("unstaged secret")
+    (root / "line\nbreak.txt").write_text("untracked secret")
+    (root / "sub").mkdir()
+    monkeypatch.chdir(root / "sub")
+    monkeypatch.setenv("CODEX_THREAD_ID", "secret-thread")
+    index = root / ".git/index"
+    before = index.read_bytes(), git(root, "rev-parse", "HEAD"), git(root, "stash", "list")
+    runner = CliRunner()
+    result = runner.invoke(app, ["park", "--next", "Test two workers", "--json"])
+    assert result.exit_code == 0, result.output
+    saved = json.loads(result.stdout)
+    assert saved["links"] == {"task": None, "pr": None}
+    assert saved["snapshot"]["checkout"]["path"] == str(root.resolve())
+    assert saved["snapshot"]["changes"] == [
+        {"path": "first file.md", "status": "RM", "original_path": "README.md"},
+        {"path": "line\nbreak.txt", "status": "??", "original_path": None},
+    ]
+    [file] = (home / ".wade/personal/checkpoints").glob("*/*.json")
+    assert "secret" not in file.read_text()
+    assert file.stat().st_mode & 0o777 == 0o600
+    assert not (root / ".wade").exists()
+
+    monkeypatch.delenv("CODEX_THREAD_ID")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    (root / "later").write_text("also untracked")
+    result = runner.invoke(app, ["resume"])
+    assert result.exit_code == 0, result.output
+    assert "Test two workers" in result.stdout
+    assert "staging state differ" in result.stdout
+    assert "later" in result.stdout
+    assert r"line\nbreak.txt" in result.stdout
+    assert before == (
+        index.read_bytes(),
+        git(root, "rev-parse", "HEAD"),
+        git(root, "stash", "list"),
+    )
+    assert git(root, "show", ":first file.md") == b"# Test Repo\n"
+    assert (root / "first file.md").read_text() == "unstaged secret"
+    for command in ("park", "resume"):
+        assert not _should_register_update_hint(command, ["wade", command])
+
+
+def test_worktrees_repark_and_disambiguate(tmp_git_repo: Path) -> None:
+    root = tmp_git_repo
+    one, two = linked(root, "one"), linked(root, "two")
+    park(one, next_action="Old note")
+    park(two, next_action="Keep me")
+    park(one, next_action="New note")
+    assert resume(one).checkpoint.next_action == "New note"
+    assert resume(root, branch="two").checkpoint.next_action == "Keep me"
+    with pytest.raises(ContinuityError, match="Choose a checkout"):
+        resume(root)
+    result = CliRunner().invoke(app, ["resume", "--repo", str(one), "--json"])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["checkpoint"]["next_action"] == "New note"
+    assert len(checkpoints(snapshot(root).checkout.common_dir)) == 2
+    git(root, "worktree", "remove", str(one))
+    recovery = resume(root, branch="one")
+    assert recovery.current is None
+    assert "missing" in recovery.notices[0]
+    assert recovery.checkpoint.next_action == "New note"
+
+
+def test_no_guessing_from_names_or_switching_dirty_branches(tmp_git_repo: Path) -> None:
+    root = tmp_git_repo
+    git(root, "switch", "-qc", "feat/107-fix")
+    park(root, next_action="Review PR 107")
+    for kwargs in ({"task_id": "107"}, {"pr": 107}):
+        with pytest.raises(ContinuityError, match="No matching"):
+            resume(root, **kwargs)
+    git(root, "switch", "-qc", "different")
+    git(root, "commit", "--allow-empty", "-qm", "advance")
+    (root / "README.md").write_text("manual change")
+    recovery = resume(root)
+    assert any("different" in note for note in recovery.notices)
+    assert any("HEAD moved" in note for note in recovery.notices)
+    assert git(root, "branch", "--show-current").strip() == b"different"
+    assert (root / "README.md").read_text() == "manual change"
+
+
+def test_qualified_task_and_pr_selectors(
+    tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_git_repo
+    git(root, "remote", "add", "origin", "git@github.com:Acme/Payments.git")
+    other = linked(root, "other")
+    tracker = ProviderConfig(name=ProviderID.CLICKUP, settings={"team_id": "team-A"})
+    here = snapshot(root).checkout
+    assert here.repository == "github.com/acme/payments"
+    task = task_key(here, tracker, "107")
+    pr = PullRequestKey(repository=here.repository, number=107)
+    park(root, links=WorkLinks(task=task), next_action="Task change")
+    park(other, links=WorkLinks(pr=pr), next_action="PR change", last_check="tests passed")
+    assert resume(root, pr=107).checkpoint.last_check == "tests passed"
+    assert park(other).links.pr == pr
+    assert resume(other).checkpoint.last_check == "tests passed"
+    monkeypatch.chdir(root)
+    runner = CliRunner()
+    assert "Task change" in runner.invoke(app, ["resume", "107"]).stdout
+    assert "PR change" in runner.invoke(app, ["resume", "--pr", "107"]).stdout
+    assert runner.invoke(app, ["resume", "107", "--pr", "107"]).exit_code != 0
+    assert runner.invoke(app, ["resume", "--pr", "0"]).exit_code != 0
+    assert resume(other, task_id="107", provider=tracker).checkpoint.links.task == task
+    with pytest.raises(ContinuityError, match="No matching"):
+        resume(other, task_id="107", provider=ProviderConfig())
+    different = ProviderConfig(name=ProviderID.CLICKUP, settings={"team_id": "team-B"})
+    with pytest.raises(ContinuityError, match="No matching"):
+        resume(root, task_id="107", provider=different)
+    opaque = task_key(here, tracker, "00Aa/b")
+    park(root, links=WorkLinks(task=opaque))
+    assert resume(root, task_id="00Aa/b").checkpoint.links.task == opaque
+    with pytest.raises(ContinuityError, match="No matching"):
+        resume(root, task_id="00aa/b")
+    provider = ProviderConfig(name=ProviderID.MARKDOWN)
+    assert task_key(here, provider, "107") == task_key(snapshot(other).checkout, provider, "107")
+    assert task_key(here, provider, "107").scope == str(root.resolve() / "ISSUES.md")
+
+
+def test_separate_clones_and_changed_remote_do_not_share_pr_numbers(
+    tmp_git_repo: Path, tmp_path: Path
+) -> None:
+    root = tmp_git_repo
+    clone = tmp_path / "clone"
+    git(root, "clone", "-q", str(root), str(clone))
+    git(root, "remote", "add", "origin", "https://github.com/acme/client")
+    git(clone, "remote", "set-url", "origin", "https://github.com/acme/client")
+    pr = PullRequestKey(repository="github.com/acme/client", number=107)
+    park(root, links=WorkLinks(pr=pr))
+    with pytest.raises(ContinuityError, match="No matching"):
+        resume(clone, pr=107)
+    git(clone, "remote", "set-url", "origin", "https://github.com/acme/another")
+    with pytest.raises(ContinuityError, match="different repository"):
+        park(clone, links=WorkLinks(pr=pr))
+    other = PullRequestKey(repository="github.com/acme/another", number=107)
+    park(clone, links=WorkLinks(pr=other))
+    assert resume(root, pr=107).checkpoint.links.pr == pr
+    assert resume(clone, pr=107).checkpoint.links.pr == other
+    git(root, "remote", "set-url", "origin", "https://me:secret@github.com/acme/client")
+    assert snapshot(root).checkout.repository is None
+    with pytest.raises(ContinuityError, match="No matching"):
+        resume(root, pr=107)
+
+
+def test_unborn_detached_and_redirected_git(
+    tmp_git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fresh = tmp_path / "empty"
+    git(tmp_path, "init", "-q", str(fresh))
+    git(tmp_git_repo, "switch", "--detach", "-q")
+    monkeypatch.setenv("GIT_DIR", str(tmp_git_repo / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(tmp_git_repo))
+    assert park(fresh).snapshot.checkout.head is None
+    assert resume(fresh).checkpoint.snapshot.checkout.path == fresh.resolve()
+    assert park(tmp_git_repo).snapshot.checkout.branch is None
+    assert resume(tmp_git_repo).checkpoint.snapshot.checkout.head
+
+
+def test_corrupt_or_redirected_store_preserves_data(tmp_git_repo: Path, home: Path) -> None:
+    park(tmp_git_repo)
+    [file] = (home / ".wade/personal/checkpoints").glob("*/*.json")
+    file.write_text('{"version": 99}')
+    with pytest.raises(ContinuityError, match="preserved"):
+        park(tmp_git_repo)
+    assert file.read_text() == '{"version": 99}'
+    original = file.with_suffix(".original")
+    file.rename(original)
+    file.symlink_to(original)
+    with pytest.raises(ContinuityError, match="preserved"):
+        resume(tmp_git_repo)
+    assert file.is_symlink() and original.read_text() == '{"version": 99}'

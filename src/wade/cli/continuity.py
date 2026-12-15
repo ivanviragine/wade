@@ -1,0 +1,99 @@
+"""Thin terminal and JSON views of a local handoff."""
+
+from __future__ import annotations
+
+import json
+import shlex
+from pathlib import Path
+
+import typer
+
+from wade.models.continuity import Checkpoint, Snapshot
+from wade.services import continuity
+
+
+def _literal(value: str) -> str:
+    return value if value.isprintable() else json.dumps(value, ensure_ascii=True)
+
+
+def _describe(saved: Checkpoint) -> None:
+    checkout = saved.snapshot.checkout
+    ref = checkout.branch or "detached HEAD"
+    task = saved.links.task
+    pr = saved.links.pr
+    typer.echo(f"Parked  {_literal(ref)}  ·  {(checkout.head or 'unborn')[:10]}")
+    typer.echo(f"Folder  {_literal(str(checkout.path))}")
+    if task:
+        typer.echo(f"Task    {task.provider}  {_literal(task.task_id)}  ({_literal(task.scope)})")
+    if pr:
+        typer.echo(f"PR      {pr.repository}#{pr.number}")
+    if saved.last_check:
+        typer.echo(f"Check   {_literal(saved.last_check)} (at park)")
+    if saved.next_action:
+        typer.echo(f"Next    {_literal(saved.next_action)}")
+
+
+def _changes(state: Snapshot) -> None:
+    if not state.changes:
+        typer.echo("Working tree clean")
+        return
+    count = len(state.changes)
+    typer.echo(f"{count} changed path{'s' if count != 1 else ''}  ·  index / working tree")
+    for item in state.changes[:10]:
+        old = f"{_literal(item.original_path)} → " if item.original_path else ""
+        typer.echo(f"  {item.status}  {old}{_literal(item.path)}")
+    if count > 10:
+        typer.echo(f"  … {count - 10} more. Use --json for all paths.")
+
+
+def park_cmd(
+    next_action: str | None = typer.Option(None, "--next", help="What to do when you return."),
+    as_json: bool = typer.Option(False, "--json", help="Print the saved checkpoint as JSON."),
+) -> None:
+    """Save a local checkpoint without touching staged or unstaged work."""
+    try:
+        saved = continuity.park(Path.cwd(), next_action=next_action)
+    except continuity.ContinuityError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    if as_json:
+        typer.echo(saved.model_dump_json())
+        return
+    _describe(saved)
+    _changes(saved.snapshot)
+    typer.echo("Return with wade resume.")
+
+
+def resume_cmd(
+    task_id: str | None = typer.Argument(None, help="Exact task ID linked to the checkpoint."),
+    pr: int | None = typer.Option(None, "--pr", min=1, help="Linked pull request number."),
+    repo: str | None = typer.Option(None, "--repo", help="Path to a specific checkout."),
+    branch: str | None = typer.Option(None, "--branch", help="Saved branch or detached commit."),
+    as_json: bool = typer.Option(False, "--json", help="Print saved and current facts as JSON."),
+) -> None:
+    """Show where to continue local work, including changes since parking."""
+    try:
+        result = continuity.resume(
+            Path(repo).expanduser() if repo else Path.cwd(),
+            task_id=task_id,
+            pr=pr,
+            branch=branch,
+            exact_checkout=bool(repo),
+        )
+    except continuity.ContinuityError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    if as_json:
+        typer.echo(result.model_dump_json())
+        return
+    _describe(result.checkpoint)
+    for message in result.notices:
+        typer.echo(message)
+    if result.current is None:
+        typer.echo("At the time of parking")
+        _changes(result.checkpoint.snapshot)
+        return
+    _changes(result.current)
+    folder = result.current.checkout.path
+    if not Path.cwd().resolve().is_relative_to(folder) and str(folder).isprintable():
+        typer.echo(f"Open    cd -- {shlex.quote(str(folder))}")
