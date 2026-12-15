@@ -79,6 +79,8 @@ hooks. Keep the existing `pypi` environment and registered `publish.yml` filenam
 
 ## Detailed Reference
 
+For the [WADE v2 work](docs/dev/wade-v2-delivery.md), branch from and open PRs against `wade-v2`. If using v1, run `wade implement <id> --base wade-v2` for each task. Include the delivery IDs in the PR and explain design choices in the [decision log](docs/dev/wade-v2-decisions.md).
+
 | Topic | File |
 |-------|------|
 | Architecture, config, commands | `docs/dev/architecture.md` |
