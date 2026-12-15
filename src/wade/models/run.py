@@ -35,6 +35,7 @@ class Submission(Settings):
     """A writer can describe a correction or dispute, never approve it."""
 
     ticket: str
+    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
     explanation: str = Field(default="", max_length=16000)
 
 

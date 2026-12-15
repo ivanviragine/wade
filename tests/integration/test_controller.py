@@ -19,7 +19,7 @@ from wade.git import candidate
 from wade.git.repo import GitError
 from wade.models.continuity import PullRequestKey
 from wade.models.recipe import ReviewChoice
-from wade.models.run import Assessment, Authorization, Reply, Run
+from wade.models.run import Assessment, Attempt, Authorization, Reply, Run
 from wade.models.task import Task, TaskState
 from wade.services import approval, delivery_preview
 from wade.services.delivery import controller, handoff, preparation, records, runtime
@@ -440,6 +440,8 @@ def test_crossby_structured_review_has_one_attempt_per_call(
     assert usage.call_args.args[0].outcome == attempt.outcome
     if problem == "timeout":
         assert attempt.outcome == "timed_out"
+    if problem in ("denied", "wrong-tool"):
+        assert attempt.outcome == "failed"
 
 
 def test_correction_before_early_exit_is_a_new_submission(
@@ -638,3 +640,61 @@ def test_parked_reply_cannot_end_a_replacement_writer(
     advance = Mock(return_value=Reply(kind="published", message="ok"))
     assert controller.resume(run, advance).kind == "published"
     advance.assert_called_once()
+
+
+@pytest.mark.parametrize("later", [False, True])
+def test_interrupted_before_claim_keeps_only_submitted_content(
+    run: Run, monkeypatch: pytest.MonkeyPatch, later: bool
+) -> None:
+    ready(run)
+    edit = run.checkout / "retry.py"
+    edit.write_text("submitted\n")
+    run.attempts.append(
+        Attempt(stage="writer", participant=run.preview.recipe.writer, material="test")
+    )
+    records.save(run)
+    assert handoff.submit(run.checkout, wait=0).kind == "progress"
+    run.controller = None
+    records.save(run)
+    if later:
+        edit.write_text("later\n")
+    prompt = Mock(return_value=False)
+    monkeypatch.setattr(approval, "confirm_action", prompt)
+    monkeypatch.setattr(controller, "_serve", Mock(side_effect=AssertionError("No writer needed")))
+    advance = Mock(return_value=Reply(kind="published", message="ok"))
+    result = controller.resume(run, advance)
+    (prior,) = records.load(run.common, run.id).attempts
+    assert prior.outcome == "cancelled" and prior.finished is not None
+    assert not list((run.checkout / ".wade/handoff").glob("*.json"))
+    if later:
+        assert result.kind == "parked" and edit.read_text() == "later\n"
+        prompt.assert_called_once()
+        assert "retry.py" in prompt.call_args.args[0] and "handoff" not in prompt.call_args.args[0]
+        advance.assert_not_called()
+    else:
+        assert result.kind == "published"
+        prompt.assert_not_called()
+        advance.assert_called_once()
+
+
+def test_late_edits_before_claim_never_enter_review(run: Run) -> None:
+    ready(run)
+    edit = run.checkout / "work.py"
+    edit.write_text("first\n")
+    handoff.submit(run.checkout, wait=0)
+    edit.write_text("later\n")
+    advance = Mock(return_value=Reply(kind="published", message="ok"))
+    controller._step(run, advance)
+    assert run.phase == "parked" and edit.read_text() == "later\n"
+    advance.assert_not_called()
+
+
+def test_downstream_links_between_paragraphs_leave_the_brief_intact() -> None:
+    task = Task(id="42", title="Two paragraphs", body="Retry once.\n\nKeep the timeout.")
+    inserted = (
+        "Retry once.\n\n<!-- wade:deps:start -->\n## Dependencies\n\n"
+        "**Blocks:** #99\n<!-- wade:deps:end -->\n\nKeep the timeout."
+    )
+    assert scope_digest(task.model_copy(update={"body": inserted})) == scope_digest(task)
+    note = inserted.replace("#99", "a second retry during shutdown.")
+    assert scope_digest(task.model_copy(update={"body": note})) != scope_digest(task)

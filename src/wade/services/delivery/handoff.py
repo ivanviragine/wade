@@ -59,16 +59,19 @@ def submit(path: Path, *, explanation: str = "", wait: float = 10) -> Reply:
         if run.phase not in ("writing", "closing") or not records.alive(run.controller):
             return progress(run)
         if run.phase == "writing" and _pending(root, _REQUEST, run.ticket) is None:
+            fingerprint = candidate.fingerprint(run)
             previous = run.submission
             if (
                 previous
                 and run.reply
                 and run.reply.kind == "repair"
-                and candidate.fingerprint(run) == run.reply_fingerprint
+                and fingerprint == run.reply_fingerprint
                 and (not explanation or explanation == previous.explanation)
             ):
                 return run.reply
-            request = Submission(ticket=run.ticket, explanation=explanation)
+            request = Submission(
+                ticket=run.ticket, fingerprint=fingerprint, explanation=explanation
+            )
             if not safe_state.atomic_write_state_file(
                 root, _REQUEST, run.ticket + ".json", request.model_dump_json().encode()
             ):
@@ -104,13 +107,12 @@ def take_submission(run: Run) -> bool:
         if request.ticket != run.ticket:
             raise DeliveryError("Completion request belongs to another submission.")
         run.submission = request
+        run.fingerprint = request.fingerprint
         run.phase = "closing"
         run.ticket = uuid4().hex
         run.reply = None
         records.save(run)
         clear_request(run)
-        run.fingerprint = candidate.fingerprint(run)
-        records.save(run)
         return True
 
 

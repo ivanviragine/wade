@@ -58,6 +58,8 @@ def select(
 
 def _advance(run: Run, advance: Advance) -> Reply:
     """Save the complete reply for any caller who missed the original handoff."""
+    if candidate.fingerprint(run) != run.fingerprint:
+        raise DeliveryError("Work changed after submission. Inspect it before resuming.")
     result = advance(run)
     if result.kind == "progress" or (result.kind == "decision" and not result.question):
         raise DeliveryError("Incomplete controller result. Progress preserved.")
@@ -170,7 +172,15 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
     try:
         if resume and run.prepared:
             candidate.inspect(run)
-            if run.phase == "closing":
+            # The previous writer was verified stopped before taking ownership.
+            # An abrupt shutdown cannot supply a successful tool exit.
+            for attempt in run.attempts:
+                if attempt.stage == "writer" and attempt.outcome == "running":
+                    attempt.outcome = "cancelled"
+                    runtime.finish(run, attempt)
+            if run.phase == "writing":
+                handoff.take_submission(run)
+            elif run.phase == "closing":
                 handoff.clear_request(run)
             if not _include_edits(run):
                 return Reply(kind="parked", message=f"Work left unchanged at {run.checkout}.")

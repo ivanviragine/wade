@@ -148,7 +148,9 @@ def review(
             attempt.outcome = "timed_out"
         elif result.status == api.AskStatus.CANCELLED:
             attempt.outcome = "cancelled"
-        elif result.status in (api.AskStatus.SUCCEEDED, api.AskStatus.INVALID_OUTPUT):
+        elif result.status == api.AskStatus.INVALID_OUTPUT or (
+            result.succeeded and not result.denials and result.provenance.tool == person.tool
+        ):
             attempt.outcome = "invalid_output"
         assessment = _assessment(result, person)
         attempt.outcome = "succeeded"
