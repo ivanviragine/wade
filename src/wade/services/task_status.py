@@ -186,7 +186,7 @@ def _proposal(alias: str, task_id: str, requested: str | None) -> Change | str:
     if not tracker:
         raise ValueError("Select a tracker with wade repo add first.")
     rules = personal.exclusions(project)
-    task = _read(project, tracker, rules, task_id)
+    task = _read(project, tracker, rules, task_id, resolve_dependencies=True)
     target = daily_views.meaning(tracker, requested) if requested is not None else "done"
     if not target:
         raise ValueError("Unknown status. Choose the suggested status from wade today.")
@@ -199,7 +199,7 @@ def _proposal(alias: str, task_id: str, requested: str | None) -> Change | str:
         or not work.task
         or work.task.status != task.status
         or work.task.closed != task.closed
-        or task.blocked is True
+        or task.blocked is not False
         or (tracker.name == ProviderID.CLICKUP and not task.list_id)
         or work.task.list_id != task.list_id
         or work.task.custom_id != task.custom_id

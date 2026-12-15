@@ -83,27 +83,38 @@ def read_one(
         raise personal.PersonalError(
             f"Cannot verify this {tracker.name} task. Check the ID, connection and access."
         ) from None
-    if (
-        resolve_dependencies
-        and associations.permitted(item, rules)
-        and item.blocked is None
-        and item.prerequisites
-    ):
-        # Single-task observations lack the list's completion map. Verify only
-        # direct dependencies within the original shared lookup deadline.
-        for dependency in item.prerequisites:
-            try:
-                sources.remaining(deadline)
-                prerequisite = read_one(project, tracker, checkout, dependency, rules, deadline)
-            except (personal.PersonalError, TimeoutError):
-                # We verified the task itself. Its eligibility is still unknown.
-                return item
-            if not associations.permitted(prerequisite, rules):
-                return item
-            if not prerequisite.closed:
-                return item.model_copy(update={"blocked": True})
-        return item.model_copy(update={"blocked": False})
+    if resolve_dependencies:
+        return _with_prerequisites(item, project, tracker, checkout, rules, deadline)
     return item
+
+
+def _with_prerequisites(
+    item: TaskFact,
+    project: Registration,
+    tracker: Tracker,
+    checkout: Checkout,
+    rules: Exclusions,
+    deadline: float,
+) -> TaskFact:
+    """Complete only unresolved direct references, within the original read budget."""
+    if (
+        item.blocked is not None
+        or not item.prerequisites
+        or not associations.permitted(item, rules)
+    ):
+        return item
+    for dependency in item.prerequisites:
+        try:
+            sources.remaining(deadline)
+            prerequisite = read_one(project, tracker, checkout, dependency, rules, deadline)
+        except (personal.PersonalError, TimeoutError):
+            # We verified the task itself. Its eligibility is still unknown.
+            return item
+        if not associations.permitted(prerequisite, rules):
+            return item
+        if not prerequisite.closed:
+            return item.model_copy(update={"blocked": True})
+    return item.model_copy(update={"blocked": False})
 
 
 def link(path: Path, task_id: str | None) -> Association:
@@ -314,6 +325,18 @@ def refresh(
                 and (name not in facts.historical or link.pr in recent)
             }
             if tracker and tracker.name == source:
+                # A listed task can have dependencies outside the page. Resolve
+                # them for linked work only, leaving unverified items unknown.
+                feed = feed.model_copy(
+                    update={
+                        "tasks": tuple(
+                            _with_prerequisites(task, project, tracker, place, rules, deadline)
+                            if task.key in linked
+                            else task
+                            for task in feed.tasks
+                        )
+                    }
+                )
                 for key in sorted(linked - known, key=lambda k: k.task_id):
                     if key.provider != source:
                         continue

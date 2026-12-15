@@ -44,6 +44,8 @@ def after_link(row: LocalWork, commit: Evidence) -> bool:
 
 
 def status_names(tracker: Tracker) -> dict[str, tuple[str, ...]]:
+    if tracker.name == ProviderID.MARKDOWN:
+        return {"todo": ("open",), "in_progress": ("in_progress",), "done": ("closed",)}
     if tracker.name != ProviderID.CLICKUP:
         return {"todo": ("open",), "done": ("closed",)}
     names: dict[str, tuple[str, ...]] = {
@@ -71,6 +73,9 @@ def meaning(tracker: Tracker, status: str) -> str | None:
 
 
 def transition(task: TaskFact, tracker: Tracker, target: str) -> str | None:
+    # Markdown can already be in progress. Only ClickUp offers intermediate moves.
+    if tracker.name != ProviderID.CLICKUP and target != "done":
+        return None
     if task.closed or task.blocked is not False:
         return None
     current = meaning(tracker, task.status)

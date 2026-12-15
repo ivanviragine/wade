@@ -11,7 +11,7 @@ from unittest.mock import Mock
 import pytest
 
 from tests.integration import test_delivery
-from tests.integration.delivery_project import PR, fake_writer, git
+from tests.integration.delivery_project import PR, TASKS, fake_writer, git
 from tests.integration.test_activity import fire
 from tests.integration.test_delivery import (
     CONFIG,
@@ -34,7 +34,9 @@ def register(monkeypatch: pytest.MonkeyPatch) -> None:
     invoke("repo", "add", "--as", "client")
 
 
-def github_view(example: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+def github_view(
+    example: Host, monkeypatch: pytest.MonkeyPatch, issues: list[dict[str, Any]] | None = None
+) -> None:
     def read(args: list[str], **kwargs: Any) -> Mock:
         assert "mutation" not in " ".join(args)
         rows = []
@@ -60,7 +62,7 @@ def github_view(example: Host, monkeypatch: pytest.MonkeyPatch) -> None:
                         "repository": {
                             "nameWithOwner": "example/test",
                             "pullRequests": {"nodes": rows},
-                            "issues": {"nodes": []},
+                            "issues": {"nodes": issues or []},
                         },
                     }
                 }
@@ -79,14 +81,19 @@ def merge(example: Host) -> None:
     )
 
 
+@pytest.mark.parametrize("initial", ["open", "in_progress"])
 def test_parked_run_and_ordinary_checkout_then_markdown_merge(
-    host: Host, monkeypatch: pytest.MonkeyPatch
+    host: Host, monkeypatch: pytest.MonkeyPatch, initial: str
 ) -> None:
+    if initial == "in_progress":
+        change_base(host, "ISSUES.md", TASKS.replace("state: open", "state: in_progress", 1))
     register(monkeypatch)
     github_view(host, monkeypatch)
     (host.root / "restaurant.py").touch()
     fake_writer(host.root, monkeypatch, "echo first > fix.py\n")
     assert "parked" in invoke("implement", "42")
+    if initial == "open":
+        assert "No matching" in invoke("task", "update", "42", "--status", "in_progress", code=1)
     saved = host.saved()
     with monkeypatch.context() as context:
         context.chdir(saved.checkout)
@@ -118,19 +125,23 @@ def test_parked_run_and_ordinary_checkout_then_markdown_merge(
     assert "No matching" in invoke(*args, code=1)
     merge(host)
     assert "PR #107 merged into integration" in invoke("today")
-    assert "merged into integration · task still open" in invoke("standup")
+    assert f"merged into integration · task still {initial}" in invoke("standup")
     host.prompt.reset_mock()
     assert "Verified" in invoke("task", "close", "42")
     assert "Already closed" in invoke(*args)
     host.prompt.assert_called_once()
     assert invoke("standup").count("PR #107") == 1
-    assert "still open" not in invoke("standup")
+    assert "task still" not in invoke("standup")
     assert (host.root / "ISSUES.md").read_text().count("state: closed") == 1
     assert not git(host.root, "diff", "--cached", "--stat")
 
 
 def issue_project(
-    example: Host, monkeypatch: pytest.MonkeyPatch, *, parent: bool = False
+    example: Host,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    parent: bool = False,
+    dependency: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     change_base(example, ".wade.yml", CONFIG.replace("name: markdown", "name: github"))
     register(monkeypatch)
@@ -143,12 +154,28 @@ def issue_project(
         "html_url": URL + "/issues/42",
         "labels": [{"name": "complexity:easy"}],
     }
+    if dependency is not None:
+        issue["body"] += "\n\n**Depends on:** #39"
     if parent:
         issue["sub_issues_summary"] = {"total": 3, "completed": 2}
     writes: list[str] = []
 
     def respond(args: list[str], **kwargs: Any) -> Mock:
         assert args[:4] == ["gh", "api", "--hostname", "github.com"]
+        if dependency is not None and "repos/example/test/issues/39" in args:
+            if dependency["state"] == "unknown":
+                return Mock(returncode=1, stdout="")
+            return Mock(
+                returncode=0,
+                stdout=json.dumps(
+                    {
+                        "number": 39,
+                        "title": "Prepare checkout",
+                        "html_url": URL + "/issues/39",
+                        "state": dependency["state"],
+                    }
+                ),
+            )
         assert "repos/example/test/issues/42" in args
         if "PATCH" in args:
             assert "state=closed" in args and "state_reason=completed" in args
@@ -164,6 +191,46 @@ def issue_project(
     merge(example)
     example.prompt.reset_mock()
     return issue, writes
+
+
+def test_standalone_closure_rechecks_body_dependencies_even_on_the_github_page(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dependency = {"state": "closed"}
+    issue, writes = issue_project(host, monkeypatch, dependency=dependency)
+    row = {
+        "number": 42,
+        "title": issue["title"],
+        "state": "OPEN",
+        "url": issue["html_url"],
+        "body": issue["body"],
+        "labels": {"nodes": []},
+        "assignees": {"nodes": []},
+        "blockedBy": {"nodes": []},
+    }
+    github_view(host, monkeypatch, [row])
+    args = ("task", "close", "42")
+    for state in ("open", "unknown"):
+        dependency["state"] = state
+        assert "wade task update 42" not in invoke("today")
+        assert "No matching" in invoke(*args, code=1)
+    host.prompt.assert_not_called()
+
+    # Even a list page without dependency details cannot overrule a fresh single read.
+    row.pop("body")
+    dependency["state"] = "closed"
+
+    def reopen(*_: str) -> bool:
+        dependency["state"] = "open"
+        return True
+
+    host.prompt.side_effect = reopen
+    assert "No matching" in invoke(*args, code=1)
+    assert issue["state"] == "open" and not writes
+    host.prompt.side_effect = None
+    dependency["state"] = "closed"
+    row["body"] = issue["body"]
+    assert "Verified" in invoke(*args) and writes == ["42"]
 
 
 def test_only_full_verified_integration_delivery_can_close_the_individual_issue(
