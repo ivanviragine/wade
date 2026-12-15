@@ -1,0 +1,259 @@
+"""Park and inspect local work. Never switch branches, run tools or write to a tracker."""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import UTC, datetime
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from wade.config.loader import CONFIG_FILENAME, ConfigError, parse_config_file
+from wade.git.checkout import primary_checkout, snapshot
+from wade.git.repo import GitError
+from wade.models.config import ProviderConfig, ProviderID
+from wade.models.continuity import (
+    Checkout,
+    Checkpoint,
+    Recovery,
+    Snapshot,
+    TaskKey,
+    WorkLinks,
+)
+from wade.utils import safe_state
+from wade.utils.task_identity import TaskIdentityError, validate_task_id
+
+
+class ContinuityError(ValueError):
+    """No safe checkpoint could be saved or selected."""
+
+
+def _snapshot(path: Path) -> Snapshot:
+    try:
+        return snapshot(path)
+    except GitError as exc:
+        raise ContinuityError(str(exc)) from exc
+
+
+def task_key(checkout: Checkout, provider: ProviderConfig, task_id: str) -> TaskKey:
+    """Qualify a provider's exact ID without making a network request."""
+    if provider.name == ProviderID.GITHUB:
+        scope = checkout.repository
+    elif provider.name == ProviderID.CLICKUP:
+        scope = provider.settings.get("team_id")
+    else:
+        configured = provider.settings.get("path", "ISSUES.md")
+        if not configured.strip():
+            raise ContinuityError("Provide the path to the Markdown tasks file.")
+        file = Path(configured).expanduser()
+        scope = str((primary_checkout(checkout.path) / file).resolve())
+    if not scope or not scope.strip():
+        raise ContinuityError(f"Missing repository or account for {provider.name}.")
+    return TaskKey(provider=provider.name, scope=scope, task_id=validate_task_id(task_id))
+
+
+def _task_selector(
+    checkout: Checkout, task_id: str, provider: ProviderConfig | None
+) -> TaskKey | None:
+    """Apply the configured tracker scope when available, even inside a linked checkout."""
+    try:
+        validate_task_id(task_id)
+        if provider is None:
+            config = primary_checkout(checkout.path) / CONFIG_FILENAME
+            if not config.is_file():
+                return None
+            provider = parse_config_file(config).provider
+        return task_key(checkout, provider, task_id)
+    except TaskIdentityError as exc:
+        raise ContinuityError(str(exc)) from exc
+    except (GitError, ConfigError, OSError, ValueError, RuntimeError) as exc:
+        raise ContinuityError(
+            "Cannot verify the configured task scope. Check your settings or resume by branch."
+        ) from exc
+
+
+def _directory(common_dir: Path) -> tuple[str, ...]:
+    return ("personal", "checkpoints", hashlib.sha256(bytes(common_dir)).hexdigest())
+
+
+def _filename(checkout: Checkout) -> str:
+    # Use the commit on detached HEAD so unrelated detached checkouts never collide.
+    ref = "head:" + (checkout.head or "") if checkout.branch is None else "ref:" + checkout.branch
+    key = bytes(checkout.path) + b"\0" + ref.encode()
+    return hashlib.sha256(key).hexdigest() + ".json"
+
+
+def _read(common_dir: Path, name: str) -> Checkpoint:
+    data = safe_state.read_state_file(Path.home(), _directory(common_dir), name)
+    try:
+        saved = Checkpoint.model_validate_json(data or b"")
+    except ValidationError:
+        file = Path.home() / ".wade" / Path(*_directory(common_dir)) / name
+        raise ContinuityError(f"Cannot read checkpoint {file}. The file was preserved.") from None
+    checkout = saved.snapshot.checkout
+    if checkout.common_dir != common_dir or _filename(checkout) != name:
+        raise ContinuityError(f"Checkpoint {name} belongs to a different checkout.")
+    return saved
+
+
+def _names(directory: tuple[str, ...]) -> tuple[str, ...]:
+    try:
+        return safe_state.list_state_files_strict(Path.home(), directory)
+    except safe_state.StateFileError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return ()
+        raise ContinuityError("Cannot read the private checkpoint directory.") from exc
+
+
+def checkpoints(common_dir: Path, *, notices: list[str] | None = None) -> list[Checkpoint]:
+    records = []
+    for name in _names(_directory(common_dir)):
+        if not name.endswith(".json"):
+            continue
+        try:
+            records.append(_read(common_dir, name))
+        except ContinuityError as exc:
+            if notices is None:
+                raise
+            notices.append(str(exc))
+    return sorted(records, key=lambda item: item.saved_at, reverse=True)
+
+
+def park(
+    path: Path,
+    *,
+    next_action: str | None = None,
+    links: WorkLinks | None = None,
+    last_check: str | None = None,
+) -> Checkpoint:
+    """Replace only this branch's checkpoint. Verified links come from WADE services."""
+    state = _snapshot(path)
+    checkout = state.checkout
+    directory = _directory(checkout.common_dir)
+    name = _filename(checkout)
+    if name in _names(directory):
+        previous = _read(checkout.common_dir, name)
+        if next_action is None:
+            next_action = previous.next_action
+        if previous.snapshot.checkout.repository == checkout.repository:
+            if links is None:
+                links = previous.links
+            # Git path/status pairs cannot establish that two dirty files match.
+            if last_check is None and not state.changes and state == previous.snapshot:
+                last_check = previous.last_check
+    links = links or WorkLinks()
+    if links.pr and links.pr.repository != checkout.repository:
+        raise ContinuityError("The linked PR belongs to a different repository.")
+    task = links.task
+    if task and task.provider == ProviderID.GITHUB and task.scope != checkout.repository:
+        raise ContinuityError("The linked issue belongs to a different repository.")
+    saved = Checkpoint(
+        snapshot=state,
+        links=links,
+        saved_at=datetime.now(UTC),
+        next_action=next_action,
+        last_check=last_check,
+    )
+    # Generated output can dwarf the handoff. Preserve the note and path count
+    # even when listing every dirty path would exceed the private store limit.
+    data = saved.model_dump_json().encode()
+    while len(data) > safe_state.MAX_STATE_FILE_BYTES and saved.snapshot.changes:
+        keep = len(saved.snapshot.changes) // 2
+        partial = Snapshot(
+            checkout=checkout,
+            changes=state.changes[:keep],
+            omitted_paths=len(state.changes) - keep,
+        )
+        saved = saved.model_copy(update={"snapshot": partial})
+        data = saved.model_dump_json().encode()
+    if not safe_state.atomic_write_state_file(Path.home(), directory, name, data):
+        raise ContinuityError("Could not save the private checkpoint. Your edits are intact.")
+    return saved
+
+
+def resume(
+    path: Path,
+    *,
+    task_id: str | None = None,
+    pr: int | None = None,
+    branch: str | None = None,
+    provider: ProviderConfig | None = None,
+    exact_checkout: bool = False,
+) -> Recovery:
+    """Select a saved checkpoint without guessing from branch names or numeric IDs."""
+    if task_id is not None and pr is not None:
+        raise ContinuityError("Choose a task ID or --pr, not both.")
+    # A removed worktree can still be selected by its saved path from a
+    # sibling. Only search the current repository and require an exact match.
+    missing = exact_checkout and not path.exists()
+    state = _snapshot(Path.cwd() if missing else path)
+    here = state.checkout
+    selected_path = path.resolve() if missing else here.path
+    scoped_task = _task_selector(here, task_id, provider) if task_id is not None else None
+    choices = []
+    notices: list[str] = []
+    for item in checkpoints(here.common_dir, notices=notices):
+        saved = item.snapshot.checkout
+        if exact_checkout and saved.path != selected_path:
+            continue
+        if branch is not None and (saved.branch or saved.head) != branch:
+            continue
+        if task_id is not None:
+            task = item.links.task
+            if task is None or task.task_id != task_id or (scoped_task and task != scoped_task):
+                continue
+            if task.provider == ProviderID.GITHUB and task.scope != here.repository:
+                continue
+        if pr is not None:
+            link = item.links.pr
+            if not link or link.repository != here.repository or link.number != pr:
+                continue
+        choices.append(item)
+    if not choices:
+        if notices:
+            raise ContinuityError("\n".join(notices))
+        raise ContinuityError("No matching checkpoint. Use wade park to save local work.")
+    if task_id is None and pr is None and branch is None:
+        local = [c for c in choices if _filename(c.snapshot.checkout) == _filename(here)]
+        if not local and notices:
+            raise ContinuityError("\n".join(notices))
+        choices = local or choices
+    if len(choices) > 1:
+        matches = (item.snapshot.checkout for item in choices)
+        options = "\n".join(f"  {str(c.path)!r}  {c.branch or c.head}" for c in matches)
+        raise ContinuityError(f"Choose a checkout with --repo PATH or --branch NAME:\n{options}")
+
+    checkpoint = choices[0]
+    old = checkpoint.snapshot.checkout
+    try:
+        current = state if old.path == here.path else snapshot(old.path)
+    except GitError as exc:
+        current = None
+        if old.path.exists():
+            notices.append(str(exc))
+    if current is None or (current.checkout.common_dir, current.checkout.path) != (
+        old.common_dir,
+        old.path,
+    ):
+        return Recovery(
+            checkpoint=checkpoint,
+            current=None,
+            notices=(*notices, "Saved checkout is missing or unreadable. Check its location."),
+        )
+
+    live = current.checkout
+    if live.repository != old.repository:
+        notices.append("The repository remote changed. Verify links before continuing.")
+    if live.branch != old.branch:
+        notices.append(f"Now on {live.branch or 'detached HEAD'}. No branch was switched.")
+    if live.head != old.head:
+        notices.append(f"HEAD moved to {live.head or 'an unborn branch'}.")
+    paths = checkpoint.snapshot.changes
+    if checkpoint.snapshot.omitted_paths:
+        notices.append(f"{checkpoint.snapshot.omitted_paths} paths omitted when parking.")
+    if (
+        len(current.changes) != len(paths) + checkpoint.snapshot.omitted_paths
+        or current.changes[: len(paths)] != paths
+    ):
+        notices.append("The changed paths or staging state differ from the checkpoint.")
+    return Recovery(checkpoint=checkpoint, current=current, notices=tuple(notices))

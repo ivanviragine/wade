@@ -843,7 +843,11 @@ def origin_github_repository(repo_root: Path) -> GitHubRepository:
     urls = result.stdout.splitlines()
     if result.returncode != 0 or len(urls) != 1:
         raise GitError("origin must have exactly one configured repository URL")
-    raw = urls[0]
+    return parse_origin_repository(urls[0])
+
+
+def parse_origin_repository(raw: str) -> GitHubRepository:
+    """Parse a single configured repository URL without contacting the host."""
     scp = re.fullmatch(r"git@([A-Za-z0-9.-]+):([^/]+)/([^/]+)", raw)
     if scp:
         host, owner, name = scp.groups()

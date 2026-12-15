@@ -43,6 +43,21 @@ uv run python scripts/changelog.py --stdout
 
 ## Package Structure
 
+### Local continuity
+
+`cli/continuity.py` exposes `park` and `resume`. The service in
+`services/continuity.py` matches the checkout and verified task or PR, then
+compares saved and current facts. `git/checkout.py` reads Git's NUL-delimited
+porcelain output with optional index writes disabled. A changed path is evidence
+of working state. It cannot validate a check, establish authorship or prove
+that two file versions are identical.
+
+`models/continuity.py` separates provider-scoped task IDs from repository-scoped
+PR numbers. The personal checkpoint store uses the existing atomic state helpers
+under the user's home directory. Managed run evidence stays with the repository.
+
+### Modules
+
 ```
 src/wade/
 ├── __init__.py          # __version__
