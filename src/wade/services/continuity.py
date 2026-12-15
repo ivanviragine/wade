@@ -183,14 +183,18 @@ def resume(
     """Select a saved checkpoint without guessing from branch names or numeric IDs."""
     if task_id is not None and pr is not None:
         raise ContinuityError("Choose a task ID or --pr, not both.")
-    state = _snapshot(path)
+    # A removed worktree can still be selected by its saved path from a
+    # sibling. Only search the current repository and require an exact match.
+    missing = exact_checkout and not path.exists()
+    state = _snapshot(Path.cwd() if missing else path)
     here = state.checkout
+    selected_path = path.resolve() if missing else here.path
     scoped_task = _task_selector(here, task_id, provider) if task_id is not None else None
     choices = []
     notices: list[str] = []
     for item in checkpoints(here.common_dir, notices=notices):
         saved = item.snapshot.checkout
-        if exact_checkout and saved.path != here.path:
+        if exact_checkout and saved.path != selected_path:
             continue
         if branch is not None and (saved.branch or saved.head) != branch:
             continue

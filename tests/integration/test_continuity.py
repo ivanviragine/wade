@@ -84,7 +84,9 @@ def test_cross_tool_checkpoint_preserves_dirty_work(
         assert not _should_register_update_hint(command, ["wade", command])
 
 
-def test_worktrees_repark_and_disambiguate(tmp_git_repo: Path) -> None:
+def test_worktrees_repark_and_disambiguate(
+    tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = tmp_git_repo
     one, two = linked(root, "one"), linked(root, "two")
     park(one, next_action="Old note")
@@ -103,6 +105,15 @@ def test_worktrees_repark_and_disambiguate(tmp_git_repo: Path) -> None:
     assert recovery.current is None
     assert "missing" in recovery.notices[0]
     assert recovery.checkpoint.next_action == "New note"
+    monkeypatch.chdir(root)
+    runner = CliRunner()
+    missing = runner.invoke(app, ["resume", "--repo", str(one), "--json"])
+    assert missing.exit_code == 0
+    handoff = json.loads(missing.stdout)
+    assert handoff["current"] is None
+    assert handoff["checkpoint"]["next_action"] == "New note"
+    assert runner.invoke(app, ["resume", "--repo", "unknown"]).exit_code == 1
+    assert runner.invoke(app, ["resume", "--repo", ""]).exit_code == 2
 
 
 def test_no_guessing_from_names_or_switching_dirty_branches(tmp_git_repo: Path) -> None:
