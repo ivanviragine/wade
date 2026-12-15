@@ -79,6 +79,7 @@ def _parse_gh_task(raw: dict[str, Any]) -> Task:
 
     return Task(
         has_open_children=children.get("total", 0) > children.get("completed", 0),
+        has_open_blockers=bool((raw.get("issue_dependencies_summary") or {}).get("blocked_by")),
         id=str(raw.get("number", "")),
         title=raw.get("title", ""),
         body=body,

@@ -293,6 +293,19 @@ def refresh(
             # Inactive branch links are also loaded to filter private PRs.
             # They must not turn a refresh into one request per historical task.
             recent = {p.key for p in feed.pulls}
+            if (
+                facts.historical
+                and not offline
+                and source != ProviderID.GITHUB
+                and place.repository
+                and place.repository.startswith("github.com/")
+            ):
+                # ClickUp and Markdown run first so their exclusions can filter
+                # GitHub before caching. Share the same in-memory PR page now.
+                with suppress(*PROVIDER_ERRORS):
+                    if place.repository not in github_pages:
+                        github_pages[place.repository] = sources.github(place.repository, deadline)
+                    recent.update(p.key for p in github_pages[place.repository].pulls)
             linked = {
                 link.task.key
                 for name, link in links.items()

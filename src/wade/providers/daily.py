@@ -240,7 +240,6 @@ def task_fact(task: Task, key: TaskKey, completed: dict[str, bool] | None = None
         closed=task.state == TaskState.CLOSED,
         url=task.url,
         observed_at=datetime.now(UTC),
-        blocked=any(label.name.casefold() == "blocked" for label in task.labels)
-        or blocked_by(deps, completed),
+        blocked=task.blocked or blocked_by(deps, completed),
         prerequisites=tuple(deps),
     )

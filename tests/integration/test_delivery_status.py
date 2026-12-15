@@ -198,6 +198,9 @@ def test_only_full_verified_integration_delivery_can_close_the_individual_issue(
     issue["labels"].append({"name": "Blocked"})
     assert "No matching" in invoke(*args, code=1)
     issue["labels"].pop()
+    issue["issue_dependencies_summary"] = {"blocked_by": 1, "total_blocked_by": 2}
+    assert "No matching" in invoke(*args, code=1)
+    issue["issue_dependencies_summary"]["blocked_by"] = 0
 
     from wade.providers.github import GitHubProvider
 
@@ -243,7 +246,7 @@ def test_git_auto_closure_or_late_retarget_keeps_status_read_only(
 
 
 @pytest.mark.parametrize(
-    "mode", ["ready", "merge", "failure", "blocked", "standard", "waiting", "ambiguous"]
+    "mode", ["ready", "merge", "failure", "blocked", "standard", "waiting", "ambiguous", "off_page"]
 )
 def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
     host: Host, monkeypatch: pytest.MonkeyPatch, mode: str
@@ -287,9 +290,9 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
         if path == "/api/v2/user":
             return {"user": {"id": 1}}
         if path == "/api/v2/list/payments/task":
-            return {"tasks": [issue]}
+            return {"tasks": [] if mode == "off_page" else [issue]}
         if path == "/api/v2/task/PAY-142":
-            if kwargs["params"].get("custom_task_ids") != "true":
+            if (kwargs["params"] or {}).get("custom_task_ids") != "true":
                 raise APIError(404, "Unknown native task")
             assert kwargs["params"]["team_id"] == "workspace"
             return issue
@@ -311,7 +314,7 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
     monkeypatch.setattr("wade.ui.prompts.select", lambda *_: 0)
     monkeypatch.setattr("wade.ui.prompts.multi_select", lambda *_: [1 if mode == "merge" else 0])
     fake_writer(host.root, monkeypatch, f"echo one > fix.py\n{SUBMIT} > ../first\n")
-    options = () if mode == "standard" else ("--edit",)
+    options = () if mode in ("standard", "off_page") else ("--edit",)
     output = invoke("implement", "PAY-142", *options)
     assert "published" in output and "PRIVATE TOKEN" not in output
     host.prompt.assert_called_once()
@@ -323,6 +326,12 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
     if mode == "standard":
         assert not saved.status_actions and writes == []
         assert "QA" in invoke("today") and writes == []
+    elif mode == "off_page":
+        merge(host)
+        remove_old_checkout(host)
+        assert "wade task update PAY-142" in invoke("today")
+        assert "Verified" in invoke("task", "close", "PAY-142")
+        assert writes == ["Done"]
     elif mode == "ambiguous":
         assert "Ambiguous status" in output and "to 'QA'" not in question
         assert [a.when for a in saved.status_actions] == ["merged"] and not writes
@@ -374,12 +383,9 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
             assert saved.id not in output and saved.branch not in output
 
 
-def test_browser_merge_after_checkout_was_removed_still_offers_task_closure(
-    host: Host, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def remove_old_checkout(host: Host) -> None:
     from wade.utils import safe_state
 
-    _, writes = issue_project(host, monkeypatch)
     saved = host.saved()
     git(host.root, "worktree", "remove", str(saved.checkout))
     saved.updated = saved.created - timedelta(days=1)
@@ -389,6 +395,13 @@ def test_browser_merge_after_checkout_was_removed_still_offers_task_closure(
         saved.id + ".json",
         saved.model_dump_json().encode(),
     )
+
+
+def test_browser_merge_after_checkout_was_removed_still_offers_task_closure(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, writes = issue_project(host, monkeypatch)
+    remove_old_checkout(host)
     assert "task update 42" in invoke("today")
     assert "PR #107 merged into integration" in invoke("standup")
     assert "Verified #42" in invoke("task", "close", "42")
