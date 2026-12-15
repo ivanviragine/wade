@@ -1,0 +1,491 @@
+"""Managed delivery with a real Git remote, disposable writer and no live model calls."""
+
+from __future__ import annotations
+
+import os
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+from crossby import api
+from crossby.models.ai import AIToolID
+from typer.testing import CliRunner
+
+from wade.cli.main import app
+from wade.git import candidate
+from wade.git.repo import GitError
+from wade.models.continuity import PullRequestKey
+from wade.models.recipe import ReviewChoice
+from wade.models.run import Assessment, Authorization, Reply, Run
+from wade.models.task import Task, TaskState
+from wade.services import approval, delivery_preview
+from wade.services.delivery import controller, handoff, preparation, records, runtime
+from wade.services.delivery.records import DeliveryError
+from wade.services.delivery_preview import preview, scope_digest
+
+RULES = """version: 3
+provider: {name: markdown}
+project:
+  base_branch: integration
+  setup: [echo once >> ../setup.log]
+ai: {default_tool: claude}
+methods: {writer: 'project:implement-test'}
+"""
+TASKS = """## #42 Duplicate retries
+
+<!-- wade
+state: open
+labels: complexity:easy
+-->
+
+Keep one retry per call.
+
+## #43 Early return
+
+<!-- wade
+state: open
+labels: complexity:easy
+-->
+
+Correct the early return.
+"""
+PR = PullRequestKey(repository="github.com/example/test", number=107)
+PASS = Assessment(
+    summary="One bounded retry.",
+    findings=(),
+    docs="not_needed",
+    docs_reason="Existing API documented.",
+    docs_paths=(),
+    risks=(),
+)
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+
+@pytest.fixture
+def project(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_git_repo.resolve()
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("HOME", str(root.parent))
+    (root / ".wade.yml").write_text(RULES)
+    (root / "ISSUES.md").write_text(TASKS)
+    method = root / ".agents/skills/implement-test/SKILL.md"
+    method.parent.mkdir(parents=True)
+    method.write_text("Use precise tests.")
+    git(root, "add", ".")
+    git(root, "commit", "-m", "Set up")
+    git(root, "branch", "-M", "trunk")
+    origin = root.parent / "origin.git"
+    git(root, "clone", "--bare", str(root), str(origin))
+    git(root, "remote", "add", "origin", str(origin))
+    git(root, "push", "origin", "HEAD:refs/heads/integration")
+    method.write_text("Unapproved method.")
+    monkeypatch.setattr(runtime.AbstractAITool, "detect_installed", lambda: [AIToolID.CLAUDE])
+    monkeypatch.setattr(
+        api,
+        "preflight",
+        Mock(return_value=Mock(unmet=(), provenance=api.CliProvenance(tool=AIToolID.CLAUDE))),
+    )
+    monkeypatch.setattr(api, "record_usage_attempt", Mock())
+    monkeypatch.setattr(api, "ask", Mock(side_effect=AssertionError("Unexpected live review")))
+    return root
+
+
+@pytest.fixture
+def run(project: Path) -> Run:
+    return preparation.propose(project, preview(project, "42"))
+
+
+def ready(run: Run) -> None:
+    assert records.claim(run) is run
+    preparation.prepare(run)
+    run.phase = "writing"
+    run.fingerprint = candidate.fingerprint(run)
+    records.save(run)
+
+
+def fake_writer(root: Path, monkeypatch: pytest.MonkeyPatch, script: str) -> None:
+    # Crossby itself launches a disposable executable in the worktree. Never look
+    # for the operator's CLI, user profile or network.
+    directory = root.parent / "tools"
+    directory.mkdir(exist_ok=True)
+    tool = directory / "claude"
+    tool.write_text("#!/bin/sh\nset -eu\n" + script)
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(directory), "/usr/bin", "/bin"]))
+
+
+def test_real_writer_and_cli_roundtrip(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    cmd = shlex.join([sys.executable, "-I", "-m", "wade", "submit", "--json"])
+    fake_writer(
+        run.root,
+        monkeypatch,
+        f"""
+printf '%s' "$*" > ../launch
+printf first > fix.py
+{cmd} > ../first
+{cmd} > ../duplicate
+printf repaired > fix.py
+{cmd} > ../second
+""",
+    )
+    prompt = Mock(return_value=True)
+    monkeypatch.setattr(approval, "confirm_action", prompt)
+    calls = []
+
+    def complete(current: Run) -> Reply:
+        assert current.phase == "closing"
+        assert current.writer and current.submission
+        calls.append(current.submission.ticket)
+        if len(calls) == 1:
+            current.repairs += 1
+            return Reply(kind="repair", message="Cover retry count.")
+        assert (current.checkout / "fix.py").read_text() == "repaired"
+        return Reply(kind="published", message="Delivered")
+
+    result = controller.start(run.root, run.preview, complete, continuation="wade implement 42")
+    assert result.kind == "published"
+    assert len(set(calls)) == len(calls) == 2
+    prompt.assert_called_once()
+    parent = run.root.parent
+    assert (parent / "first").read_bytes() == (parent / "duplicate").read_bytes()
+    assert Reply.model_validate_json((parent / "second").read_bytes()) == result
+    command = (parent / "launch").read_text()
+    assert "Use precise tests." in command and "Unapproved method" not in command
+    assert "Duplicate retries" in command and "wade submit" in command
+    assert "--dangerously-skip" not in command and "--allowedTools" not in command
+    saved = controller.select(run.root, task_id="42")
+    assert saved and not records.busy(saved) and saved.repairs == 1
+    assert saved.attempts[0].stage == "writer" and saved.attempts[0].outcome == "succeeded"
+    assert saved.approvals[0].action == "launch"
+    assert saved.start == git(run.root, "rev-parse", "HEAD")
+    assert (parent / "setup.log").read_text() == "once\n"
+    assert (run.root / ".agents/skills/implement-test/SKILL.md").read_text() == "Unapproved method."
+    assert not (run.root / "fix.py").exists()
+    assert not list((run.checkout / ".wade/handoff").glob("*.json"))
+
+
+def test_approval_and_schema_unavailable_leave_no_run(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(approval.NeedsTerminalError, match="wade implement 42"):
+        controller.start(
+            run.root, run.preview, Mock(), continuation="wade implement 42 --recipe quick-fix"
+        )
+    prompt = Mock(return_value=False)
+    monkeypatch.setattr(approval, "confirm_action", prompt)
+    assert controller.start(run.root, run.preview, Mock(), continuation="test").kind == "parked"
+    prompt.assert_called_once()
+    monkeypatch.setattr(api, "preflight", Mock(side_effect=api.AskError("No JSON support")))
+    with pytest.raises(DeliveryError, match="Change reviewer"):
+        controller.start(run.root, run.preview, Mock(), continuation="test")
+    prompt.assert_called_once()
+    assert not records.history(run.common) and not run.checkout.exists()
+    assert not (run.root.parent / "setup.log").exists()
+    assert CliRunner().invoke(app, ["submit", "--yes"]).exit_code != 0
+
+
+def test_timeout_and_terminal_answer_return_to_same_controller(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(run)
+    (run.checkout / "test.py").write_text("assert True\n")
+    assert handoff.submit(run.checkout, wait=0).kind == "progress"
+    assert handoff.submit(run.checkout, wait=0).kind == "progress"
+    question = Authorization(action="extend", evidence="abc", description="Extend one round?")
+    pending = Reply(kind="decision", message="wade resume 42", question=question)
+    advance = Mock(side_effect=[pending, Reply(kind="published", message="ok")])
+    controller._step(run, advance)
+    assert handoff.submit(run.checkout) == pending
+    controller._step(run, advance)
+    advance.assert_called_once()
+    with pytest.raises(approval.NeedsTerminalError, match="wade resume 42"):
+        controller.resume(run, advance)
+    assert not run.approvals
+    monkeypatch.setattr(approval, "confirm_action", lambda *args: True)
+    assert controller.resume(run, advance).kind == "progress"
+    assert records.load(run.common, run.id).controller == os.getpid()
+    controller._step(run, advance)
+    assert run.approvals == [question]
+    assert handoff.submit(run.checkout).kind == "published"
+    assert run.repairs == 0 and not run.attempts and advance.call_count == 2
+    assert CliRunner().invoke(app, ["submit"]).exit_code == 1  # main checkout
+
+
+def test_closed_writer_changed_content_and_relabel(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_writer(run.root, monkeypatch, "printf first > fix.py\n")
+    monkeypatch.setattr(approval, "confirm_action", lambda *args: True)
+    advance = Mock(side_effect=AssertionError("No submission"))
+    result = controller.start(run.root, run.preview, advance, continuation="wade implement 42")
+    assert result.kind == "parked"
+    saved = controller.select(run.root, task_id="42")
+    assert saved and saved.phase == "parked"
+    (run.root / "ISSUES.md").write_text(TASKS.replace("complexity:easy", "complexity:complex"))
+    assert preview(run.root, "42").recipe.name == "rigorous"
+    edit = saved.checkout / "fix.py"
+    edit.write_text("later")
+    prompt = Mock(side_effect=[False, True])
+    monkeypatch.setattr(approval, "confirm_action", prompt)
+    assert controller.resume(saved, advance).kind == "parked"
+    assert "fix.py" in prompt.call_args.args[0] and edit.read_text() == "later"
+    fake_writer(run.root, monkeypatch, "exit 0\n")
+    assert controller.resume(saved, advance).kind == "parked"
+    assert controller.resume(saved, advance).kind == "parked"
+    assert prompt.call_count == 2
+    updated = records.load(saved.common, saved.id)
+    assert updated.preview.recipe.name == "quick-fix" and edit.read_text() == "later"
+    assert [a.action for a in updated.approvals] == ["launch", "include"]
+    assert (run.root.parent / "setup.log").read_text() == "once\n"
+    assert updated.repairs == 0 and len(updated.attempts) == 3
+
+
+def test_parallel_tasks_share_a_base_but_never_a_writer(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(run)
+    same = preparation.propose(run.root, run.preview)
+    assert records.claim(same).id == run.id
+    assert controller.start(run.root, run.preview, Mock(), continuation="test").kind == "progress"
+    second = preparation.propose(run.root, preview(run.root, "43"))
+    ready(second)
+    assert second.start == run.start and second.checkout != run.checkout
+    assert len(records.history(run.common)) == 2
+    with pytest.raises(DeliveryError, match="Several"):
+        controller.select(run.root)
+    run.pr = PR
+    records.save(run)
+    monkeypatch.setattr(controller, "origin_repository", lambda _: PR.repository)
+    by_pr = controller.select(run.root, pr=107)
+    assert by_pr and by_pr == controller.select(run.root, task_id="42")
+    assert not controller.select(run.root, task_id="107")
+    with pytest.raises(DeliveryError, match="not both"):
+        controller.select(run.root, task_id="42", pr=107)
+    assert controller.select(second.checkout) == second
+    assert controller.resume(run, Mock()).kind == "progress"
+    run.controller, run.writer = None, os.getpid()
+    records.save(run)
+    with pytest.raises(DeliveryError, match="still be running"):
+        controller.resume(run, Mock())
+
+
+def test_pr_allowance_survives_new_recipe_and_duplicate_request(project: Path) -> None:
+    choice = ReviewChoice(runner="github", max_rounds=1, bots=("codex",))
+    assert records.pr_budget(PR, choice).limit == 1
+    spent = records.pr_budget(PR, choice, spend_on="first")
+    assert spent.heads == ("first",)
+    with pytest.raises(DeliveryError, match="already"):
+        records.pr_budget(PR, choice, spend_on="first")
+    with pytest.raises(DeliveryError, match="recipients"):
+        records.pr_budget(PR, choice.model_copy(update={"bots": ("new",)}), spend_on="next")
+    with pytest.raises(DeliveryError, match="No PR review rounds"):
+        records.pr_budget(PR, choice.model_copy(update={"max_rounds": 5}), spend_on="next")
+    assert records.pr_budget(PR, None) == spent
+    assert not records.pr_budget(PR.model_copy(update={"number": 108}), choice).heads
+
+
+def test_scope_and_eligibility_recheck(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    task = run.preview.task
+    downstream = (
+        "\n\n<!-- wade:deps:start -->\n## Dependencies\n\n**Blocks:** #43\n<!-- wade:deps:end -->"
+    )
+    assert scope_digest(task.model_copy(update={"body": task.body + downstream})) == scope_digest(
+        task
+    )
+    prerequisite = downstream.replace("Blocks", "Depends on")
+    updated = task.model_copy(update={"body": task.body + prerequisite})
+    assert scope_digest(updated) != scope_digest(task)
+    assert scope_digest(
+        task.model_copy(update={"body": task.body + "\n\n**Blocks:** first required step"})
+    ) != scope_digest(task)
+    target = run.preview.target
+    other = Task(id="43", title="Other")
+    read = Mock(
+        side_effect=[
+            updated,
+            other,
+            updated,
+            other.model_copy(update={"state": TaskState.CLOSED}),
+            task.model_copy(update={"state": TaskState.CLOSED}),
+        ]
+    )
+    monkeypatch.setattr(delivery_preview, "read_task", read)
+    with pytest.raises(DeliveryError, match="Waiting for prerequisite 43"):
+        preparation.check_scope(run, target)
+    with pytest.raises(DeliveryError, match="requirements changed"):
+        preparation.check_scope(run, target)
+    with pytest.raises(DeliveryError, match="task is closed"):
+        preparation.check_scope(run, target)
+
+
+def test_base_moves_during_launch_approval(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    def approve(*args: str) -> bool:
+        git(run.root, "commit", "--allow-empty", "-m", "Another delivery")
+        git(run.root, "push", "origin", "HEAD:integration")
+        return True
+
+    monkeypatch.setattr(approval, "confirm_action", approve)
+    with pytest.raises(DeliveryError, match="base changed"):
+        controller.start(run.root, run.preview, Mock(), continuation="test")
+    assert not run.checkout.exists() and not records.history(run.common)
+
+
+def test_existing_checkout_or_branch_and_switched_origin(run: Run) -> None:
+    run.checkout.mkdir()
+    marker = run.checkout / "keep"
+    marker.write_text("mine")
+    with pytest.raises(GitError, match="already exists"):
+        candidate.prepare(run)
+    assert marker.read_text() == "mine"
+    run.checkout = run.checkout.with_name("second")
+    git(run.root, "branch", run.branch)
+    with pytest.raises(GitError, match="already exists"):
+        candidate.prepare(run)
+    assert not run.checkout.exists()
+    git(run.root, "remote", "set-url", "origin", "wrong-remote")
+    with pytest.raises(GitError, match="origin changed"):
+        candidate.prepare(run)
+
+
+def test_interrupted_setup_needs_approval_only_for_incomplete_command(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = run.preview.target.config.project.model_copy(
+        update={
+            "setup": ("echo ok >> ../first.log", "echo ran >> ../second.log && test -e ../fixed")
+        }
+    )
+    config = run.preview.target.config.model_copy(update={"project": project})
+    run.preview = run.preview.model_copy(
+        update={"target": run.preview.target.model_copy(update={"config": config})}
+    )
+    records.claim(run)
+    with pytest.raises(DeliveryError, match="Setup failed"):
+        preparation.prepare(run)
+    pending = records.load(run.common, run.id)
+    assert pending.setup_in_progress and pending.setup_completed == 1 and not pending.attempts
+    with pytest.raises(approval.NeedsTerminalError):
+        preparation.prepare(pending)
+    monkeypatch.setattr(approval, "confirm_action", Mock(return_value=True))
+    parent = run.root.parent
+    (parent / "fixed").touch()
+    preparation.prepare(pending)
+    preparation.prepare(pending)
+    assert pending.setup_completed == 2
+    assert (parent / "first.log").read_text() == "ok\n"
+    assert (parent / "second.log").read_text() == "ran\nran\n"
+
+
+@pytest.mark.parametrize(
+    "problem", ["prose", "wrong-tool", "denied", "timeout", "invalid", "blank", None]
+)
+def test_crossby_structured_review_has_one_attempt_per_call(
+    run: Run, monkeypatch: pytest.MonkeyPatch, problem: str | None
+) -> None:
+    data = PASS.model_dump(mode="json")
+    if problem == "invalid":
+        data["findings"] = [{"description": "x", "paths": [], "blocking": "true"}]
+    if problem == "blank":
+        data["summary"] = "   "
+    result = api.AskResult(
+        status=api.AskStatus.TIMED_OUT if problem == "timeout" else api.AskStatus.SUCCEEDED,
+        delivery="prompt",
+        duration_seconds=1,
+        provenance=api.CliProvenance(
+            tool=AIToolID.CODEX if problem == "wrong-tool" else AIToolID.CLAUDE
+        ),
+        denials=("read",) if problem == "denied" else (),
+        error="Timed out" if problem == "timeout" else None,
+        output=None
+        if problem == "timeout"
+        else api.TextOutput(text="Looks good")
+        if problem == "prose"
+        else api.JsonOutput(value=data),
+    )
+    call = Mock(return_value=result)
+    monkeypatch.setattr(api, "ask", call)
+    usage = Mock()
+    monkeypatch.setattr(api, "record_usage_attempt", usage)
+    ready(run)
+    person = run.preview.recipe.writer
+
+    def review() -> Assessment:
+        return runtime.review(run, "implementation_review", person, "fixture", number=1)
+
+    if problem:
+        with pytest.raises(DeliveryError):
+            review()
+    else:
+        assert review() == PASS
+    req = call.call_args.args[0]
+    assert req.response_schema == Assessment.model_json_schema()
+    assert req.require_blocked == {
+        api.RestrictionChannel.FILE_EDITS,
+        api.RestrictionChannel.SHELL_WRITES,
+    }
+    (attempt,) = records.load(run.common, run.id).attempts
+    assert (attempt.outcome == "succeeded") == (problem is None)
+    assert attempt.round == 1 and not attempt.focused and attempt.finished
+    assert usage.call_args.args[0].attempt_id == attempt.id
+    assert usage.call_args.args[0].outcome == attempt.outcome
+    if problem == "timeout":
+        assert attempt.outcome == "timed_out"
+
+
+def test_correction_before_early_exit_is_a_new_submission(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    command = shlex.join([sys.executable, "-I", "-m", "wade", "submit"])
+    fake_writer(
+        run.root, monkeypatch, f"echo first > retry.py\n{command}\necho second > retry.py\n"
+    )
+    monkeypatch.setattr(approval, "confirm_action", Mock(return_value=True))
+    advance = Mock(
+        side_effect=[
+            Reply(kind="repair", message="Make it bounded."),
+            Reply(kind="published", message="ok"),
+        ]
+    )
+    assert controller.start(run.root, run.preview, advance, continuation="test").kind == "parked"
+    saved = controller.select(run.root, task_id="42")
+    assert saved and saved.reply_fingerprint != saved.fingerprint
+    fake_writer(run.root, monkeypatch, command + "\n")
+    assert controller.resume(saved, advance).kind == "published"
+    assert advance.call_count == 2
+
+
+def test_decision_is_bound_to_the_actual_content(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    ready(run)
+    handoff.submit(run.checkout, wait=0)
+    question = Authorization(action="approve", evidence="submitted", description="Approve review?")
+    decision = Reply(kind="decision", message="Review limit reached.", question=question)
+    controller._step(run, lambda _: decision)
+    monkeypatch.setattr(approval, "confirm_action", Mock(return_value=True))
+    handoff.answer(run)
+    (run.checkout / "changed.py").write_text("later\n")
+    with pytest.raises(DeliveryError, match="no longer matches"):
+        handoff.take_answer(run)
+    assert records.load(run.common, run.id).approvals == []
+
+
+def test_interrupted_closing_can_finish_without_another_writer(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready(run)
+    (run.checkout / "changes.py").write_text("done\n")
+    handoff.submit(run.checkout, wait=0)
+    assert handoff.take_submission(run)
+    run.controller = None
+    records.save(run)
+    monkeypatch.setattr(controller, "_serve", Mock(side_effect=AssertionError("No new writer")))
+    advance = Mock(return_value=Reply(kind="published", message="Delivered"))
+    assert controller.resume(run, advance).kind == "published"
+    assert controller.resume(run, advance).kind == "published"
+    advance.assert_called_once()
+    assert not records.load(run.common, run.id).attempts

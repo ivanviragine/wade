@@ -1,0 +1,172 @@
+"""The writer requests completion. Only the controller may advance the delivery."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from uuid import uuid4
+
+from pydantic import ValidationError
+
+from wade.git import candidate
+from wade.git.checkout import checkout_locations
+from wade.models.run import Decision, Reply, Run, Submission
+from wade.services import approval
+from wade.services.delivery import records
+from wade.services.delivery.preparation import resume_command
+from wade.services.delivery.records import DeliveryError
+from wade.utils import safe_state
+from wade.utils.filelock import file_lock
+
+_REQUEST = ("handoff",)
+_ANSWER = ("delivery", "answers")
+
+
+def progress(run: Run) -> Reply:
+    if run.phase == "decision" and run.reply:
+        return run.reply
+    if run.phase == "published" and run.reply:
+        return run.reply
+    if not records.alive(run.controller) or run.phase == "parked":
+        detail = run.next_action or "Work preserved."
+        return Reply(kind="parked", message=f"{detail} Continue with {resume_command(run)}.")
+    if run.phase == "writing" and run.reply and run.reply.kind == "repair":
+        return run.reply
+    return Reply(kind="progress", message=f"{run.branch} · {run.phase} in {run.checkout}")
+
+
+def _lock_key(run: Run) -> Path:
+    return run.common / ".wade" / "delivery" / run.id
+
+
+def _pending(root: Path, directory: tuple[str, ...], ticket: str) -> bytes | None:
+    try:
+        return safe_state.read_state_file_strict(root, directory, ticket + ".json")
+    except safe_state.StateFileError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return None
+        raise DeliveryError("Could not read the pending handoff. Inspect the saved work.") from exc
+
+
+def submit(path: Path, *, explanation: str = "", wait: float = 10) -> Reply:
+    """Bound the caller's wait without cancelling the request or creating a new one."""
+    root, common = checkout_locations(path)
+    run = next((r for r in records.history(common) if r.checkout == root), None)
+    if not run:
+        raise DeliveryError("Run wade submit from the active task worktree.")
+    with file_lock(_lock_key(run), create_parent=False):
+        run = records.load(common, run.id)
+        if run.phase != "writing" or not records.alive(run.controller):
+            return progress(run)
+        pending = _pending(root, _REQUEST, run.ticket)
+        if pending is None:
+            previous = run.submission
+            if (
+                previous
+                and run.reply
+                and candidate.fingerprint(run) == run.reply_fingerprint
+                and (not explanation or explanation == previous.explanation)
+            ):
+                return run.reply
+            request = Submission(ticket=run.ticket, explanation=explanation)
+            if not safe_state.atomic_write_state_file(
+                root, _REQUEST, run.ticket + ".json", request.model_dump_json().encode()
+            ):
+                raise DeliveryError("Could not save the completion request in this checkout.")
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        current = records.load(common, run.id)
+        if current.phase != "closing" and (
+            current.ticket != run.ticket or current.phase != "writing"
+        ):
+            return progress(current)
+        if not records.alive(current.controller):
+            return progress(current)
+        time.sleep(0.2)
+    return Reply(
+        kind="progress",
+        message="WADE is checking this submission. Repeat wade submit for the result.",
+    )
+
+
+def take_submission(run: Run) -> bool:
+    """Claim once before dispatch. An interrupted claim remains recoverable."""
+    if run.phase != "writing":
+        return False
+    with file_lock(_lock_key(run), create_parent=False):
+        raw = _pending(run.checkout, _REQUEST, run.ticket)
+        if raw is None:
+            return False
+        try:
+            request = Submission.model_validate_json(raw)
+        except ValidationError:
+            raise DeliveryError("Invalid writer request. Inspect the checkout.") from None
+        if request.ticket != run.ticket:
+            raise DeliveryError("Completion request belongs to another submission.")
+        run.submission = request
+        run.phase = "closing"
+        run.ticket = uuid4().hex
+        run.reply = None
+        records.save(run)
+        clear_request(run)
+        run.fingerprint = candidate.fingerprint(run)
+        records.save(run)
+        return True
+
+
+def clear_request(run: Run) -> None:
+    if not run.submission:
+        return
+    ticket = run.submission.ticket
+    if _pending(run.checkout, _REQUEST, ticket) is not None and not safe_state.delete_state_file(
+        run.checkout, _REQUEST, ticket + ".json"
+    ):
+        raise DeliveryError("Could not remove the writer request. Work preserved.")
+
+
+def answer(run: Run) -> Reply:
+    """Prompt in the operator's terminal. Never take an answer from the skill."""
+    if run.phase != "decision" or not run.reply or not run.reply.question:
+        return progress(run)
+    question = run.reply.question
+    if candidate.fingerprint(run) != run.fingerprint:
+        raise DeliveryError("Work changed while waiting. Park and recheck it before deciding.")
+    approved = approval.confirm_action(question.description, resume_command(run))
+    with file_lock(_lock_key(run), create_parent=False):
+        latest = records.load(run.common, run.id)
+        if latest.reply != run.reply or latest.ticket != run.ticket or latest.phase != "decision":
+            return progress(latest)
+        response = Decision(question=question, approved=approved)
+        if _pending(
+            run.common, _ANSWER, run.ticket
+        ) is None and not safe_state.atomic_write_state_file(
+            run.common, _ANSWER, run.ticket + ".json", response.model_dump_json().encode()
+        ):
+            raise DeliveryError("Could not relay your decision. Try resume again.")
+    return Reply(kind="progress", message=f"Decision saved for the existing run in {run.checkout}.")
+
+
+def take_answer(run: Run) -> bool:
+    if run.phase != "decision" or not run.reply or not run.reply.question:
+        return False
+    with file_lock(_lock_key(run), create_parent=False):
+        ticket = run.ticket
+        raw = _pending(run.common, _ANSWER, ticket)
+        if raw is None:
+            return False
+        response = Decision.model_validate_json(raw)
+        if response.question != run.reply.question or candidate.fingerprint(run) != run.fingerprint:
+            raise DeliveryError(
+                "The decision no longer matches the work. Recheck before continuing."
+            )
+        if response.approved:
+            run.approvals.append(response.question)
+            run.phase = "closing"
+            run.reply = None
+        else:
+            run.phase = "parked"
+            run.next_action = "Decision declined. Work preserved."
+        run.ticket = uuid4().hex
+        records.save(run)
+        safe_state.delete_state_file(run.common, _ANSWER, ticket + ".json")
+        return True

@@ -281,6 +281,14 @@ approved settings, then `services/delivery_preview.py` to select work.
 Keep `config/recipes.py` free of network and filesystem access. The v1
 config builder, migrations and blanket allowlist must never handle v3 runs.
 
+For v2 delivery, `services/delivery/controller.py` owns the run in the
+shared Git directory. The Crossby writer child and `wade submit` can
+request completion. Only the controller records decisions and advances
+the work. Keep terminal confirmation in `services/approval.py`, Git
+inspection in `git/candidate.py`, typed results in `models/run.py` and
+review transport in `services/delivery/runtime.py`. Use disposable
+writer executables and isolated storage in tests.
+
 Local handoffs use `services/continuity.py` and `git/checkout.py`. Keep `park`
 and standalone `resume` offline. Checkpoints are private context, never a
 publication approval or evidence of a passing check.

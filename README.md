@@ -369,6 +369,12 @@ The preview reads the task and verifies the remote branch. It shows which
 recipe WADE selected, what will run and when it will ask for another decision.
 It starts no writer and runs no checks or reviews.
 
+The development build also includes a writer handoff. Inside a managed
+session the writer runs `wade submit`. Repeating the command after a timeout
+retrieves the result. Use `--explain` to describe a disputed finding.
+The command cannot launch a run or approve a request. The full v2 launch
+and publication flow is still in development.
+
 | Task | Default recipe | New plan review | Implementation review |
 | --- | --- | --- | --- |
 | Easy | `quick-fix` | Skip planning | One round |

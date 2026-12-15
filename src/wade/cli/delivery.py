@@ -7,9 +7,26 @@ from pathlib import Path
 import typer
 
 from wade.models.recipe import Participant, Preview, ReviewChoice
+from wade.services.delivery.handoff import submit
 from wade.services.delivery_preview import preview
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui.console import literal
+
+
+def submit_cmd(
+    explain: str = typer.Option("", "--explain", help="Explain a correction or dispute."),
+    as_json: bool = typer.Option(False, "--json", help="Print the controller reply as JSON."),
+) -> None:
+    """Submit work to your existing WADE controller or retrieve the previous reply."""
+    try:
+        result = submit(Path.cwd(), explanation=explain)
+    except SETUP_ERRORS as exc:
+        typer.echo(literal(str(exc)), err=True)
+        raise typer.Exit(1) from None
+    if as_json:
+        typer.echo(result.model_dump_json())
+    else:
+        typer.echo(f"{result.kind} · {literal(result.message)}")
 
 
 def _person(choice: Participant) -> str:

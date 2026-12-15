@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from contextlib import closing
 from pathlib import Path
 
@@ -21,11 +22,36 @@ from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
 from wade.services.continuity import task_key
 from wade.services.project_setup import resolve_target
 from wade.utils.http import APIError
+from wade.utils.markdown import MarkdownStructureError, scan_markdown_structure
 from wade.utils.process import CommandError
 
 
 def scope_digest(task: Task) -> str:
     """A relabel or status change alone does not rewrite the task's brief."""
+    task = task.model_copy(update={"body": task.body.rstrip()})
+    if "<!-- wade:deps:start -->" in task.body:
+        try:
+            block = scan_markdown_structure(task.body).owned("deps")
+        except MarkdownStructureError:
+            block = None  # Preserve ambiguous content as requirements.
+        if block:
+            body = task.body
+            inside = body[block.start : block.end].splitlines()[1:-1]
+            # Disregard only the generated list of downstream links. Preserve
+            # prerequisite links and any free-form text in the managed block.
+            kept = [s for s in inside if not re.fullmatch(r"\*\*Blocks:\*\* .+", s)]
+            if "\n".join(kept).strip() == "## Dependencies":
+                kept = []
+            body = "\n".join(
+                s
+                for s in (
+                    body[: block.start].rstrip(),
+                    "\n".join(kept).strip(),
+                    body[block.end :].lstrip(),
+                )
+                if s
+            )
+            task = task.model_copy(update={"body": body})
     return hashlib.sha256(
         task.model_dump_json(include={"id", "title", "body"}).encode()
     ).hexdigest()

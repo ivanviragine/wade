@@ -67,7 +67,7 @@ def _is_passthrough_subcommand(argv: list[str]) -> bool:
     # ``wade hook`` is invoked by AI tools as a PreToolUse/Stop hook — its stdout
     # is a machine-read decision payload, so the version banner and update nag
     # must stay off it regardless of the positional event argument.
-    if path[:1] == ["hook"]:
+    if path[:1] in (["hook"], ["submit"]):
         return True
     return path in (["shell-init"], ["knowledge", "get"])
 
@@ -848,6 +848,7 @@ from wade.cli.daily import (  # noqa: E402
     today_cmd,
     unlink_cmd,
 )
+from wade.cli.delivery import submit_cmd  # noqa: E402
 from wade.cli.deps_session import deps_session_app  # noqa: E402
 from wade.cli.hook import hook_command  # noqa: E402
 from wade.cli.implementation_session import implementation_session_app  # noqa: E402
@@ -871,6 +872,7 @@ app.add_typer(task_app, name="tasks", hidden=True)  # alias
 app.add_typer(project_app, name="project", rich_help_panel="Task Management")
 app.add_typer(repo_app, name="repo", rich_help_panel="Daily work")
 app.add_typer(activity_app, name="activity", rich_help_panel="Daily work")
+app.command("submit", hidden=True)(submit_cmd)
 app.command("park", rich_help_panel="Daily work")(park_cmd)
 app.command("resume", rich_help_panel="Daily work")(resume_cmd)
 app.command("link", rich_help_panel="Daily work")(link_cmd)
