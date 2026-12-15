@@ -10,7 +10,8 @@ import pytest
 from typer.testing import CliRunner
 
 from wade.cli.main import _should_register_update_hint, app
-from wade.git.checkout import snapshot
+from wade.git.checkout import primary_checkout, snapshot
+from wade.git.repo import GitError
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import PullRequestKey, WorkLinks
 from wade.services.continuity import ContinuityError, checkpoints, park, resume, task_key
@@ -240,6 +241,56 @@ def test_origin_change_keeps_the_note_and_drops_old_links(tmp_git_repo: Path) ->
     assert r"conexão\ncom duas requisições" in view.stdout
 
 
+def test_repark_only_inherits_checks_for_the_same_clean_commit(tmp_git_repo: Path) -> None:
+    root = tmp_git_repo
+    park(root, last_check="clean tests passed", next_action="Exercise retries")
+    assert park(root).last_check == "clean tests passed"
+    (root / "README.md").write_text("first edit")
+    assert park(root).last_check is None
+    current = park(root, last_check="checked dirty file")
+    assert current.last_check == "checked dirty file"
+    (root / "README.md").write_text("changed contents, same status")
+    updated = park(root)
+    assert updated.snapshot == current.snapshot
+    assert updated.last_check is None
+    assert updated.next_action == "Exercise retries"
+
+
+def test_invalid_scopes_and_ids_are_not_links(tmp_git_repo: Path) -> None:
+    checkout = snapshot(tmp_git_repo).checkout
+    for source in (
+        ProviderConfig(name=ProviderID.MARKDOWN, settings={"path": ""}),
+        ProviderConfig(name=ProviderID.CLICKUP, settings={"team_id": "   "}),
+    ):
+        with pytest.raises(ContinuityError):
+            task_key(checkout, source, "42")
+    for provider in (None, ProviderConfig()):
+        with pytest.raises(ContinuityError, match=r"Task ID.*whitespace"):
+            resume(tmp_git_repo, task_id="bad id", provider=provider)
+
+
+def test_bare_repository_is_not_a_project_checkout(tmp_git_repo: Path, tmp_path: Path) -> None:
+    bare, linked_path = tmp_path / "repo.git", tmp_path / "branch"
+    git(tmp_git_repo, "clone", "--bare", str(tmp_git_repo), str(bare))
+    git(bare, "worktree", "add", "-b", "topic", str(linked_path))
+    with pytest.raises(GitError, match="no primary checkout"):
+        primary_checkout(linked_path)
+    saved = park(linked_path, next_action="Finish tests")
+    assert resume(linked_path).checkpoint == saved
+
+
+def test_saved_status_is_printed_literally(tmp_git_repo: Path, home: Path) -> None:
+    (tmp_git_repo / "file").touch()
+    park(tmp_git_repo)
+    [file] = (home / ".wade/personal/checkpoints").glob("*/*.json")
+    data = json.loads(file.read_text())
+    data["snapshot"]["changes"][0]["status"] = "\x1b]0;fake\x07"
+    file.write_text(json.dumps(data))
+    output = CliRunner().invoke(app, ["resume", "--repo", str(tmp_git_repo)])
+    assert output.exit_code == 0
+    assert r"\u001b]0;fake\u0007" in output.stdout
+
+
 def test_large_change_preserves_note_and_reports_omitted_paths(
     tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -257,3 +308,7 @@ def test_large_change_preserves_note_and_reports_omitted_paths(
     assert result.notices == (f"{saved.snapshot.omitted_paths} paths omitted when parking.",)
     (tmp_git_repo / "one more file").touch()
     assert any("differ" in n for n in resume(tmp_git_repo).notices)
+    display = CliRunner().invoke(app, ["resume", "--repo", str(tmp_git_repo)])
+    assert "When parked\n50 changed paths" in display.stdout
+    assert "Now\n51 changed paths" in display.stdout
+    assert f"{len(saved.snapshot.changes) - 10} more listed in --json" in display.stdout

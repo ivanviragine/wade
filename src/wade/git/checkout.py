@@ -56,7 +56,10 @@ def checkout_locations(path: Path) -> tuple[Path, Path]:
 
 def primary_checkout(path: Path) -> Path:
     """Resolve shared project files from the same repository as the snapshot."""
-    first = _read(path, "worktree", "list", "--porcelain").partition("\n")[0]
+    primary = _read(path, "worktree", "list", "--porcelain").partition("\n\n")[0]
+    if "bare" in primary.splitlines():
+        raise GitError("A bare repository has no primary checkout for project settings.")
+    first = primary.partition("\n")[0]
     if not first.startswith("worktree "):
         raise GitError(f"Cannot locate the primary checkout at {path}.")
     return Path(first.removeprefix("worktree ")).resolve()

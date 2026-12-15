@@ -45,11 +45,11 @@ def _changes(state: Snapshot) -> None:
     typer.echo(f"{count} changed path{'s' if count != 1 else ''}  ·  index / working tree")
     for item in state.changes[:10]:
         old = f"{_literal(item.original_path)} → " if item.original_path else ""
-        typer.echo(f"  {item.status}  {old}{_literal(item.path)}")
+        typer.echo(f"  {_literal(item.status)}  {old}{_literal(item.path)}")
+    if len(state.changes) > 10:
+        typer.echo(f"  … {len(state.changes) - 10} more listed in --json.")
     if state.omitted_paths:
         typer.echo(f"  {state.omitted_paths} paths omitted from the checkpoint.")
-    elif count > 10:
-        typer.echo(f"  … {count - 10} more. Use --json for all paths.")
 
 
 def park_cmd(
@@ -100,7 +100,7 @@ def resume_cmd(
         _changes(result.checkpoint.snapshot)
         return
     saved = result.checkpoint.snapshot
-    if not saved.omitted_paths and saved.changes != result.current.changes:
+    if saved.omitted_paths or saved.changes != result.current.changes:
         typer.echo("When parked")
         _changes(saved)
         typer.echo("Now")

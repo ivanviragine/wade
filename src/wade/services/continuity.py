@@ -21,7 +21,7 @@ from wade.models.continuity import (
     WorkLinks,
 )
 from wade.utils import safe_state
-from wade.utils.task_identity import validate_task_id
+from wade.utils.task_identity import TaskIdentityError, validate_task_id
 
 
 class ContinuityError(ValueError):
@@ -42,9 +42,12 @@ def task_key(checkout: Checkout, provider: ProviderConfig, task_id: str) -> Task
     elif provider.name == ProviderID.CLICKUP:
         scope = provider.settings.get("team_id")
     else:
-        file = Path(provider.settings.get("path", "ISSUES.md")).expanduser()
+        configured = provider.settings.get("path", "ISSUES.md")
+        if not configured.strip():
+            raise ContinuityError("Provide the path to the Markdown tasks file.")
+        file = Path(configured).expanduser()
         scope = str((primary_checkout(checkout.path) / file).resolve())
-    if not scope:
+    if not scope or not scope.strip():
         raise ContinuityError(f"Missing repository or account for {provider.name}.")
     return TaskKey(provider=provider.name, scope=scope, task_id=validate_task_id(task_id))
 
@@ -54,12 +57,15 @@ def _task_selector(
 ) -> TaskKey | None:
     """Apply the configured tracker scope when available, even inside a linked checkout."""
     try:
+        validate_task_id(task_id)
         if provider is None:
             config = primary_checkout(checkout.path) / CONFIG_FILENAME
             if not config.is_file():
                 return None
             provider = parse_config_file(config).provider
         return task_key(checkout, provider, task_id)
+    except TaskIdentityError as exc:
+        raise ContinuityError(str(exc)) from exc
     except (GitError, ConfigError, OSError, ValueError, RuntimeError) as exc:
         raise ContinuityError(
             "Cannot verify the configured task scope. Check your settings or resume by branch."
@@ -132,7 +138,8 @@ def park(
         if previous.snapshot.checkout.repository == checkout.repository:
             if links is None:
                 links = previous.links
-            if last_check is None and previous.snapshot.checkout.head == checkout.head:
+            # Git path/status pairs cannot establish that two dirty files match.
+            if last_check is None and not state.changes and state == previous.snapshot:
                 last_check = previous.last_check
     links = links or WorkLinks()
     if links.pr and links.pr.repository != checkout.repository:
