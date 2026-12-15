@@ -369,11 +369,47 @@ The preview reads the task and verifies the remote branch. It shows which
 recipe WADE selected, what will run and when it will ask for another decision.
 It starts no writer and runs no checks or reviews.
 
-The development build also includes a writer handoff. Inside a managed
-session the writer runs `wade submit`. Repeating the command after a timeout
-retrieves the result. Use `--explain` to describe a disputed finding.
-The command cannot launch a run or approve a request. The full v2 launch
-and publication flow is still in development.
+### Deliver a change with v2
+
+```bash
+wade implement 42
+wade implement PAY-142 --recipe feature --use-brief
+```
+
+Start in a terminal. For an easy task, one confirmation lets WADE create
+an isolated checkout, run the listed setup, open the writer, check and
+review the change, then push and open a ready PR. A GitHub origin with
+write access is required even when the task lives in ClickUp or Markdown.
+A shared branch gets a plain issue reference. A complete fix targeting
+the default branch can close its GitHub issue on merge. The preview shows
+the intended reference.
+
+The writer runs `wade submit` when ready. Repeat after a timeout to retrieve
+the result. A quick fix includes one full implementation review and up to
+one focused check of the correction. A broader rewrite or a new base can
+require another full review. WADE asks before exceeding the limit. A dispute
+can be explained with `wade submit --explain 'reason'`. Sharing a disputed
+draft needs separate approval.
+
+```bash
+wade park --next 'Exercise the retry path'   # in the task checkout
+wade resume 42                              # also answers a pending decision
+wade resume --pr 107                        # same session by PR
+wade resume --pr 107 --json                 # inspect locally without launching
+wade resume --pr 107 --work 'Add a test'    # new work on a delivered PR
+```
+
+Close the parked writer before resuming in another terminal. If it is still
+running, WADE shows its location or relays your decision. A delivered PR
+opens no writer on lookup. Adding work keeps the base, checkout and PR
+review allowance, with a fresh confirmation. On interrupted publication,
+resume to verify the remote result before repeating a write.
+
+This development slice supports a complete brief and WADE's own pre-push
+review. Select `--use-brief` only for a well-defined task. New planning,
+external review runners and sending GitHub review requests are separate
+steps on the [delivery map](docs/dev/wade-v2-delivery.md). A pending PR
+review is shown separately from the internal review.
 
 | Task | Default recipe | New plan review | Implementation review |
 | --- | --- | --- | --- |
@@ -386,7 +422,10 @@ review stays at the chosen depth. Use `--recipe pr-only` to explicitly
 request the first code review on the published PR. This needs an identified
 reviewer and a project that permits skipping internal implementation review.
 For GitHub requests, `reviewers` accepts logins and teams such as `acme/core-team`.
-Use `bots` for configured names such as `codex`.
+Use `bots` for configured names such as `codex`. WADE checks support for
+structured, read-only assessments before launch. If your writer cannot return
+the required JSON, choose a separate implementation reviewer as shown below.
+With `pr-only`, the writer's tool must support a separate docs assessment.
 
 Here is a complete file for a project that uses a shared branch, asks Codex
 to review implementations and names a GitHub bot for PR review.

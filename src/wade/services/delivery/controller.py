@@ -92,6 +92,7 @@ def _step(run: Run, advance: Advance) -> None:
             _advance(run, advance)
     except SETUP_ERRORS as exc:
         # A rejected request must leave a response for the still-open tool.
+        run.retry_closing = run.phase == "closing" and run.head is not None
         run.phase = "parked"
         run.next_action = str(exc)
         run.reply = None
@@ -158,6 +159,7 @@ def _include_edits(run: Run) -> bool:
         raise DeliveryError("Work changed during confirmation. The edits are preserved.")
     run.approvals.append(question)
     run.fingerprint = fingerprint
+    run.retry_closing = False
     run.reply = None
     run.phase = "parked"
     run.next_action = "Inspect the developer's added edits and recheck them before delivery."
@@ -185,6 +187,10 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
             if not _include_edits(run):
                 return Reply(kind="parked", message=f"Work left unchanged at {run.checkout}.")
         preparation.prepare(run)
+        if run.retry_closing:
+            run.phase = "closing"
+            run.retry_closing = False
+            records.save(run)
         if run.phase == "parked" and run.reply and run.reply.question:
             run.phase = "decision"
             records.save(run)
@@ -198,6 +204,8 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
                 return result
         elif was_decision:
             return handoff.progress(run)
+        if resume:
+            runtime.preflight(run.preview, run.root)
         _serve(run, advance)
         return handoff.progress(run)
     except SETUP_ERRORS as exc:
@@ -209,11 +217,15 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
 
 
 def start(path: Path, request: Preview, advance: Advance, *, continuation: str) -> Reply:
-    run = preparation.propose(path, request)
+    return launch(preparation.propose(path, request), advance, continuation=continuation)
+
+
+def launch(run: Run, advance: Advance, *, continuation: str) -> Reply:
     existing = records.conflict(run)
     if existing:
         return handoff.progress(existing)
-    candidate.ensure_available(run)
+    if not run.prepared:
+        candidate.ensure_available(run)
     if not preparation.authorize(run, continuation):
         return Reply(kind="parked", message="Launch declined. No worktree created.")
     return _drive(run, advance, resume=False)
@@ -232,6 +244,5 @@ def resume(run: Run, advance: Advance) -> Reply:
             f"Writer may still be running at {latest.checkout}. Close it before resuming."
         )
     candidate.verify_source(latest)
-    preparation.check_scope(latest, latest.preview.target)
-    runtime.preflight(latest.preview, latest.root)
+    preparation.current_task(latest, latest.trusted or latest.preview.target)
     return _drive(latest, advance, resume=True)

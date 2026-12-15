@@ -289,6 +289,14 @@ inspection in `git/candidate.py`, typed results in `models/run.py` and
 review transport in `services/delivery/runtime.py`. Use disposable
 writer executables and isolated storage in tests.
 
+In v2, `services/delivery/flow.py` links task eligibility, prepared Git
+work, checks, assessment and publication. Use `git/delivery_work.py` for
+candidate commits, base integration and fast-forward pushes. Keep GitHub
+transport in `providers/delivery.py`. Confirm the actual destination, PR
+head, body and state after writes. Only verified steps can advance the
+saved candidate. A new review on a different base consumes a full round.
+Test with a local bare remote and a substitute GitHub transport.
+
 Local handoffs use `services/continuity.py` and `git/checkout.py`. Keep `park`
 and standalone `resume` offline. Checkpoints are private context, never a
 publication approval or evidence of a passing check.

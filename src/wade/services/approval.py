@@ -13,7 +13,11 @@ class NeedsTerminalError(ValueError):
     """The caller can show the preview but cannot authorize it."""
 
 
+def can_confirm() -> bool:
+    return not under_agent() and sys.stdin.isatty() and sys.stdout.isatty()
+
+
 def confirm_action(question: str, continuation: str) -> bool:
-    if under_agent() or not (sys.stdin.isatty() and sys.stdout.isatty()):
+    if not can_confirm():
         raise NeedsTerminalError(f"Review and confirm in a separate terminal with {continuation}.")
     return prompts.confirm(question, default=False)

@@ -9,7 +9,7 @@ from crossby.models.ai import AIToolID
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 from wade.models.activity import Exclusions
-from wade.models.config import Tracker
+from wade.models.config import KnowledgeConfig, Tracker
 from wade.models.continuity import TaskKey
 from wade.models.skill import BUILTIN_METHODOLOGY_SKILLS, SkillRef, SkillSource
 from wade.models.task import Complexity, Task
@@ -33,6 +33,7 @@ class Project(Settings):
     base_branch: str | None = None
     required_reviews: tuple[Stage, ...] = ()
     setup: tuple[Command, ...] = ()
+    docs: tuple[Annotated[str, Field(min_length=1)], ...] = ()
 
 
 class Checks(Settings):
@@ -105,6 +106,7 @@ class DeliveryConfig(Settings):
     exclude: Exclusions | None = None
     project: Project = Project()
     provider: Tracker = Tracker()
+    knowledge: KnowledgeConfig = KnowledgeConfig()
     checks: Checks = Checks()
     ai: Tools = Tools()
     models: dict[AIToolID, dict[Complexity, ModelChoice]] = {}

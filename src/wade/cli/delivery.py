@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 
 import typer
 
 from wade.models.recipe import Participant, Preview, ReviewChoice
+from wade.models.run import Reply
 from wade.services.delivery.handoff import submit
 from wade.services.delivery_preview import preview
 from wade.services.project_setup import SETUP_ERRORS
@@ -26,7 +28,12 @@ def submit_cmd(
     if as_json:
         typer.echo(result.model_dump_json())
     else:
-        typer.echo(f"{result.kind} · {literal(result.message)}")
+        display_reply(result)
+
+
+def display_reply(result: Reply) -> None:
+    message = "\n".join(literal(line) for line in result.message.split("\n"))
+    typer.echo(f"{result.kind} · {message}")
 
 
 def _person(choice: Participant) -> str:
@@ -56,7 +63,9 @@ def _review(choice: ReviewChoice | None) -> str:
     return " · ".join(parts)
 
 
-def display_preview(result: Preview) -> None:
+def display_preview(result: Preview, *, reuse: bool = False) -> None:
+    from wade.services.delivery.publication import reference
+
     task, target, recipe = result.task, result.target, result.recipe
     config = target.config
     source = "approved initial setup" if target.source == "init" else f"origin/{target.base}"
@@ -64,6 +73,7 @@ def display_preview(result: Preview) -> None:
     typer.echo(
         f"Target   {literal(target.base)} at {target.revision[:10]} · {target.reason} · ready PR"
     )
+    typer.echo(f"PR link  {literal(reference(result))}")
     typer.echo(f"Rules    {literal(source)}")
     typer.echo(f"Recipe   {recipe.name} · {recipe.complexity or 'unknown'} · {recipe.reason}")
     if recipe.planner:
@@ -77,35 +87,54 @@ def display_preview(result: Preview) -> None:
     else:
         typer.echo("Plan     " + ("reuse accepted plan" if result.plan else "work from the brief"))
     typer.echo(f"Writer   {literal(_person(recipe.writer))} · {recipe.max_repairs} repairs max")
+    if reuse and config.project.setup:
+        typer.echo("Setup    Reuse the prepared checkout. No new setup commands.")
     for label, commands in (
-        ("Setup", config.project.setup),
+        ("Setup", () if reuse else config.project.setup),
         ("Checks", config.checks.code),
     ):
         if commands:
             typer.echo(f"{label:9}{literal(' · '.join(commands))}")
     if not config.checks.code:
         typer.echo("Checks   No code checks configured")
-    docs = ("Assess changes before publishing", *config.checks.docs)
+    how = "with implementation review" if recipe.implementation_review else "separately"
+    docs = (f"Assess changes before publishing ({how})", *config.checks.docs)
     typer.echo(f"Docs     {literal(' · '.join(docs))}")
     typer.echo(f"Before push    {literal(_review(recipe.implementation_review))}")
     typer.echo(f"On ready PR    {literal(_review(recipe.pr_review))}")
 
 
-def show_preview(
+def run_task(
     task_id: str,
     *,
     base: str | None,
     recipe: str | None,
     use_brief: bool,
     as_json: bool,
+    preview_only: bool,
 ) -> None:
+    from wade.services.delivery import flow
+
     try:
         result = preview(Path.cwd(), task_id, base=base, recipe=recipe, use_brief=use_brief)
+        if as_json:
+            typer.echo(result.model_dump_json())
+            return
+        display_preview(result)
+        if preview_only:
+            typer.echo("Preview only. No writer, check or review started.")
+            return
+        args = ["wade", "implement"]
+        if base:
+            args.extend(["--base", base])
+        if recipe:
+            args.extend(["--recipe", recipe])
+        if use_brief:
+            args.append("--use-brief")
+        if task_id.startswith("-"):
+            args.append("--")
+        args.append(task_id)
+        display_reply(flow.start(Path.cwd(), result, continuation=shlex.join(args)))
     except SETUP_ERRORS as exc:
         typer.echo(literal(str(exc)), err=True)
         raise typer.Exit(1) from None
-    if as_json:
-        typer.echo(result.model_dump_json())
-    else:
-        display_preview(result)
-        typer.echo("Preview only. No writer, check or review started.")

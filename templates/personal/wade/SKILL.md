@@ -23,7 +23,8 @@ Respect the requested project, date and offline scope. Keep evidence links, unce
 
 - `link -- PAY-142` verifies and associates this branch locally. Preserve exact IDs. `unlink` removes that association.
 - `park` saves progress. Add `--next 'Run the retry test'` for a supplied next step. Leave the index and working files alone.
-- `resume` shows where to continue. `resume 107` selects a task. Use `resume --pr 107` for a pull request. Add `--repo ALIAS` or `--branch NAME` to disambiguate. Show any active writer or pending decision.
+- `resume` shows where to continue. `resume 107` selects a task. Use `resume --pr 107` for a pull request. Add `--repo ALIAS` or `--branch NAME` to disambiguate. Show any active writer or pending decision. For additional work on a delivered PR, relay `resume --pr 107 --work 'the requested change'` for terminal approval.
+- In a managed writer session, use `submit` when ready. Repeat after a timeout for the same result. Report a pending decision and wait. After parking, leave the checkout intact and finish the session.
 - For “start issue 42”, run `implement 42 --preview` with the requested recipe override, if any. Show the review stages, destination and approval scope. Give the developer one command for a separate terminal, using the same installed command and arguments without `--preview`.
 
 Pass each supplied value as a separate literal argument, escaping it for the shell. When WADE asks for a terminal decision, relay the continuation using the installed command above. Never supply approval, change permission settings or launch another writer on the developer's behalf.

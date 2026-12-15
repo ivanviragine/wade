@@ -48,7 +48,7 @@ def _pending(root: Path, directory: tuple[str, ...], ticket: str) -> bytes | Non
         raise DeliveryError("Could not read the pending handoff. Inspect the saved work.") from exc
 
 
-def submit(path: Path, *, explanation: str = "", wait: float = 10) -> Reply:
+def submit(path: Path, *, explanation: str = "", wait: float = 10, park: bool = False) -> Reply:
     """Bound the caller's wait without cancelling the request or creating a new one."""
     root, common = checkout_locations(path)
     run = next((r for r in records.history(common) if r.checkout == root), None)
@@ -56,13 +56,16 @@ def submit(path: Path, *, explanation: str = "", wait: float = 10) -> Reply:
         raise DeliveryError("Run wade submit from the active task worktree.")
     with file_lock(_lock_key(run), create_parent=False):
         run = records.load(common, run.id)
+        if park and (run.phase != "writing" or _pending(root, _REQUEST, run.ticket)):
+            raise DeliveryError("WADE is busy. Wait for the current result before parking.")
         if run.phase not in ("writing", "closing") or not records.alive(run.controller):
             return progress(run)
         if run.phase == "writing" and _pending(root, _REQUEST, run.ticket) is None:
             fingerprint = candidate.fingerprint(run)
             previous = run.submission
             if (
-                previous
+                not park
+                and previous
                 and run.reply
                 and run.reply.kind == "repair"
                 and fingerprint == run.reply_fingerprint
@@ -70,7 +73,7 @@ def submit(path: Path, *, explanation: str = "", wait: float = 10) -> Reply:
             ):
                 return run.reply
             request = Submission(
-                ticket=run.ticket, fingerprint=fingerprint, explanation=explanation
+                ticket=run.ticket, fingerprint=fingerprint, explanation=explanation, park=park
             )
             if not safe_state.atomic_write_state_file(
                 root, _REQUEST, run.ticket + ".json", request.model_dump_json().encode()
@@ -108,9 +111,15 @@ def take_submission(run: Run) -> bool:
             raise DeliveryError("Completion request belongs to another submission.")
         run.submission = request
         run.fingerprint = request.fingerprint
-        run.phase = "closing"
+        if request.park:
+            run.phase = "parked"
+            run.next_action = request.explanation or (
+                run.reply.message if run.reply else "Continue writing."
+            )
+        else:
+            run.phase = "closing"
+            run.reply = None
         run.ticket = uuid4().hex
-        run.reply = None
         records.save(run)
         clear_request(run)
         return True
