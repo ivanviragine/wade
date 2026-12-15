@@ -175,7 +175,8 @@ def _pr_number(event: HookEvent, root: Path, outcome: bool | None) -> int | None
                 return None
             response = response.get("html_url") or response.get("url") or response.get("stdout")
         if isinstance(response, str):
-            for line in response.splitlines():
+            # Without an exit status, only a standalone URL is positive evidence.
+            for line in response.splitlines() if outcome else [response]:
                 match = re.fullmatch(
                     r"https://([^/]+/[^/]+/[^/]+)/pull/([1-9][0-9]*)", line.strip()
                 )

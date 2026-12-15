@@ -72,8 +72,6 @@ def project_exclusions(root: Path, local: Exclusions | None = None) -> Exclusion
 
     try:
         raw = yaml.load(path.read_text(encoding="utf-8"), Loader=_ProjectLoader)
-        if raw is None:
-            return local
         if not isinstance(raw, dict):
             raise PersonalError("Expected a project settings file.")
         if raw.get("exclude") is None:

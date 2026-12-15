@@ -452,6 +452,8 @@ def test_git_style_globs_apply_to_all_evidence_including_root_files(home: Path) 
     cli("repo", "add", "--exclude", "!secret.env", success=False)
     settings.write_text("version: 3\nexclude: {paths: ['!secret.env']}\n")
     assert "cannot verify" in cli("park", success=False)
+    settings.write_text("")
+    assert "cannot verify" in cli("park", success=False)
     settings.write_text("version: 3\nexclude:\n")
     assert "secret.env" not in cli("park", "--json")
 
@@ -545,7 +547,6 @@ def test_malformed_hook_status_is_not_a_command_receipt(home: Path) -> None:
 
 def test_hook_matching_and_nested_results_in_an_unconfigured_repo(home: Path) -> None:
     root = Path.cwd()
-    (root / ".wade.yml").write_text("# project setup pending\n")
     git(root, "remote", "add", "origin", "https://github.com/acme/client")
     cli("repo", "add", "--as", "client")
     settings = json.loads((home / ".codex/hooks.json").read_text())
@@ -563,13 +564,19 @@ def test_hook_matching_and_nested_results_in_an_unconfigured_repo(home: Path) ->
         tool_output='{"exit_code":0}',
     )
     url = "https://github.com/acme/client/pull/"
-    for output in (f"warning\n{url}20\n", f"{url}21\n{url}22", f"{url}23\n"):
+    for output, code, result in (
+        (f"warning\n{url}20\n", 0, None),
+        (f"{url}21\n{url}22", 0, None),
+        (f"{url}23\n", 0, '{"success":false}'),
+        (f"Could not create a PR\n{url}24", None, None),
+    ):
         fire(
             "cursor",
             "afterShellExecution",
             command="gh pr create",
             output=output,
-            result_json='{"success":false}' if "23" in output else None,
+            exit_code=code,
+            result_json=result,
         )
     fire(
         "codex",
