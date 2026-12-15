@@ -98,7 +98,7 @@ def _paths(host: Host, event: HookEvent, outcome: bool | None) -> set[str]:
         patch = (
             data.get("input") or data.get("patch") or data.get("command") or event.raw.get("patch")
         )
-        return set(_PATCH.findall(patch)) if isinstance(patch, str) else set()
+        return set(_PATCH.findall(patch.replace("\r\n", "\n"))) if isinstance(patch, str) else set()
     paths = {event.file_path} if event.file_path else set()
     edits = data.get("edits")
     for edit in edits if isinstance(edits, list) else []:
@@ -114,7 +114,9 @@ def _cwd(event: HookEvent) -> Path | None:
         if isinstance(workdir, str) and workdir:
             if Path(workdir).is_absolute():
                 return Path(workdir)
-            return Path(event.cwd) / workdir if event.cwd else None
+            if event.cwd and Path(event.cwd).is_absolute():
+                return Path(event.cwd) / workdir
+            return None
     if event.cwd and Path(event.cwd).is_absolute():
         return Path(event.cwd)
     roots = event.raw.get("workspace_roots")
@@ -256,19 +258,18 @@ def observe(host: Host, event: HookEvent) -> str | None:
         record(Evidence(kind="stop", at=now, source=host, location=location), call=call)
         reconcile(location, rules, now - timedelta(days=1))
     else:
-        from wade.services.continuity import checkpoints
+        from wade.services.continuity import has_checkpoint
 
         live = visible_snapshot(snapshot(location.path), rules)
+        if (
+            live.checkout.common_dir != location.common_dir
+            or live.checkout.branch != location.branch
+        ):
+            return None
         place = location.model_copy(update={"head": live.checkout.head})
         record(Evidence(kind="start", at=now, source=host, location=place), call=call)
-        for item in checkpoints(place.common_dir, notices=[]):
-            saved = item.snapshot.checkout
-            if (
-                saved.path == place.path
-                and saved.branch == place.branch
-                and (place.branch or saved.head == place.head)
-            ):
-                return "WADE has a parked checkpoint here. Use wade resume to inspect it."
+        if has_checkpoint(live.checkout):
+            return "WADE has a parked checkpoint here. Use wade resume to inspect it."
         if live.changes:
             return f"WADE found {len(live.changes)} changed paths. Use wade park to save a handoff."
     return None

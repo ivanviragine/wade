@@ -248,6 +248,8 @@ def test_startup_checkpoint_and_private_paths(home: Path) -> None:
     cli("repo", "add", "--exclude", "visible")
     assert "visible" not in cli("resume", "--repo", "client", "--json")
     assert "secret" not in "\n".join(p.read_text() for p in (home / ".wade").rglob("*.json"))
+    git(root, "switch", "-qc", "another")
+    assert not fire("claude", "SessionStart")
 
 
 def test_shared_hooks_machine_and_project_controls(home: Path) -> None:
@@ -353,6 +355,56 @@ def test_excluded_branch_and_nested_clone(home: Path) -> None:
     assert not fire("claude", "SessionStart")
     assert not events()
     cli("park", success=False)
+
+
+def test_patch_line_endings_keep_exclusions_and_edits_in_their_project(home: Path) -> None:
+    cli("repo", "add", "--as", "client", "--exclude", "*.env")
+    patch = (
+        "*** Begin Patch\r\n*** Add File: secret.env\r\n+x\r\n"
+        "*** Update File: visible\r\n*** End Patch\r\n"
+    )
+    cli("repo", "add", "--exclude", "*.env\n", success=False)
+    fire(
+        "codex",
+        "PostToolUse",
+        tool_name="apply_patch",
+        tool_input={"input": patch},
+        tool_output={"exit_code": 0},
+    )
+    fire(
+        "codex",
+        "PostToolUse",
+        tool_name="apply_patch",
+        cwd="relative",
+        tool_input={"input": "*** Add File: uncertain", "workdir": "."},
+        tool_response={"success": True},
+    )
+    assert [event.paths for event in events()] == [("visible",)]
+    assert "secret.env" not in "".join(p.read_text() for p in (home / ".wade").rglob("*.json"))
+
+
+def test_manual_enrollment_leaves_existing_hooks_alone_and_updates_preserve_ownership(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path.cwd()
+    other = root.parent / "other"
+    git(root, "clone", "-q", str(root), str(other))
+    cli("repo", "add", "--as", "client")
+    path = home / ".codex/hooks.json"
+    data = json.loads(path.read_text())
+    del data["hooks"]["Stop"]
+    path.write_text(json.dumps(data))
+    before = path.read_bytes()
+    output = cli("repo", "add", str(other), "--as", "manual", "--no-hooks")
+    assert str(path) not in output
+    assert path.read_bytes() == before
+    monkeypatch.setattr("wade.services.personal_hooks.SHELL_TOOL_NAMES", frozenset({"new_shell"}))
+    cli("repo", "add")
+    rows = json.loads(path.read_text())["hooks"]
+    assert "new_shell" in rows["PostToolUse"][0]["matcher"]
+    assert len(rows["PostToolUse"]) == len(rows["Stop"]) == 1
+    cli("activity", "off")
+    assert not json.loads(path.read_text())["hooks"]
 
 
 @pytest.mark.parametrize("layout", ["separate", "submodule"])

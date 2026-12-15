@@ -29,7 +29,7 @@ class Exclusions(_Record):
                 not pattern.strip()
                 or pattern.startswith(("/", "!"))
                 or ".." in pattern.split("/")
-                or len(pattern.splitlines()) != 1
+                or pattern.splitlines() != [pattern]
             ):
                 raise ValueError("Use relative exclusion paths without negation.")
         return patterns
@@ -47,6 +47,7 @@ class HostInstall(_Record):
     host: Host
     file: Path
     command: str
+    post_matcher: str | None
 
 
 class Registry(_Record):
@@ -58,6 +59,7 @@ class Registry(_Record):
 class PersonalChange(_Record):
     before: Registry
     after: Registry
+    refresh_hosts: bool
     notices: tuple[str, ...] = ()
 
 

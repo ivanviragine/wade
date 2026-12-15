@@ -127,6 +127,15 @@ def _read(common_dir: Path, name: str) -> Checkpoint:
     return saved
 
 
+def has_checkpoint(checkout: Checkout) -> bool:
+    """Session start already knows the visible checkout. Read its record only."""
+    try:
+        saved = _read(checkout.common_dir, _filename(checkout))
+    except ContinuityError:
+        return False
+    return saved.snapshot.checkout.repository == checkout.repository
+
+
 def _names(directory: tuple[str, ...]) -> tuple[str, ...]:
     try:
         return safe_state.list_state_files_strict(Path.home(), directory)

@@ -38,7 +38,10 @@ def _change(before: Registry, after: Registry, *, discover: bool = False) -> Per
         else ("No supported coding tools detected. Repeat wade repo add after installation.",)
     )
     return PersonalChange(
-        before=before, after=after.model_copy(update={"installed": desired}), notices=notices
+        before=before,
+        after=after.model_copy(update={"installed": desired}),
+        refresh_hosts=discover and active,
+        notices=notices,
     )
 
 
@@ -120,7 +123,7 @@ def apply(change: PersonalChange, *, command: list[str], confirm: bool) -> tuple
         for file in sorted(before.keys() | after.keys()):
             old, new = before.get(file), after.get(file)
             try:
-                if old != new or confirm:
+                if old != new or change.refresh_hosts:
                     personal_hooks.update_host(old, new)
                 if new:
                     installed.append(new)

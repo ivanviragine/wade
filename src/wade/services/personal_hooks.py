@@ -36,6 +36,13 @@ _CURSOR = {
 def detected() -> tuple[HostInstall, ...]:
     tools = AbstractAITool.detect_installed()
     result = []
+    # Save the matcher we actually installed. Crossby can add shell tools
+    # between setup and opt-out without changing ownership of the old row.
+    shells = "|".join(sorted(SHELL_TOOL_NAMES | {"Bash", "PowerShell"}))
+    matcher = (
+        f"^(Edit|MultiEdit|Write|NotebookEdit|apply_patch|{shells}|"
+        "(mcp__.+__)?(create|merge|update)_pull_request)$"
+    )
     for host, filename in _FILES.items():
         file = Path.home() / filename
         if host == "codex" and os.environ.get("CODEX_HOME"):
@@ -50,7 +57,14 @@ def detected() -> tuple[HostInstall, ...]:
         # Keep this interpreter (including a development venv) even when the
         # user opens a host with a different PATH or repository-local imports.
         command = shlex.join([sys.executable, "-I", "-m", "wade.hooks.activity", host])
-        result.append(HostInstall(host=host, file=file, command=command))
+        result.append(
+            HostInstall(
+                host=host,
+                file=file,
+                command=command,
+                post_matcher=None if host == "cursor" else matcher,
+            )
+        )
     return tuple(result)
 
 
@@ -65,12 +79,8 @@ def _rows(install: HostInstall) -> dict[str, dict[str, Any]]:
             entry: dict[str, Any] = {
                 "hooks": [{"type": "command", "command": command, "timeout": 5}]
             }
-            if event == "post_tool_use":
-                shells = "|".join(sorted(SHELL_TOOL_NAMES | {"Bash", "PowerShell"}))
-                entry["matcher"] = (
-                    f"^(Edit|MultiEdit|Write|NotebookEdit|apply_patch|{shells}|"
-                    "(mcp__.+__)?(create|merge|update)_pull_request)$"
-                )
+            if event == "post_tool_use" and install.post_matcher:
+                entry["matcher"] = install.post_matcher
             rows[name] = entry
     return rows
 

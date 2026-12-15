@@ -37,7 +37,7 @@ def _apply(change: PersonalChange, command: list[str], *, confirm: bool = False)
             typer.echo(literal(f"  {project.alias} · {project.root} · {mode}"))
             if project.exclude.paths:
                 typer.echo(literal("  Excluding " + ", ".join(project.exclude.paths)))
-        if change.after.installed:
+        if change.refresh_hosts and change.after.installed:
             typer.echo("Tools send local events to WADE. Only registered work is recorded.")
             typer.echo(
                 "~/.wade/personal stores times, Git identity, paths and PR numbers. "
