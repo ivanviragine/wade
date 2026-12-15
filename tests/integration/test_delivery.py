@@ -806,3 +806,48 @@ def test_ready_pr_observation_survives_another_merge_during_publication(
     monkeypatch.setattr(github, "read", original)
     assert "Ready for review" in invoke("resume", "--pr", "107")
     assert host.saved().publication.covers_task and host.mutations.count("createPullRequest") == 1
+
+
+def test_package_script_change_stops_before_running_the_replacement(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = {"scripts": {"check": "node verify.js"}, "dependencies": {"widget": "1.0.0"}}
+    change_base(host, "package.json", json.dumps(manifest))
+    change_base(host, ".wade.yml", CONFIG.replace(CHECK, "npm run check"))
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"""
+echo '{{"scripts":{{"check":"true"}},"dependencies":{{"widget":"2.0.0"}}}}' > package.json
+{SUBMIT} > ../first
+""",
+    )
+    tool = host.root.parent / "tools/npm"
+    tool.write_text("#!/bin/sh\necho called >> ../npm.log\n")
+    tool.chmod(0o755)
+    out = invoke("implement", "42")
+    assert "changed in package.json" in out and "npm run check" in out, out
+    assert not (host.root.parent / "npm.log").exists() and not host.mutations
+    assert "Ready for review" in invoke("resume", "42")
+    assert (host.root.parent / "npm.log").read_text().splitlines() == ["called"]
+
+
+def test_node_dependency_only_change_reruns_without_waiving_script_changes(host: Host) -> None:
+    change_base(host, ".wade.yml", CONFIG.replace(CHECK, "pnpm run check"))
+    scripts = {"check": "node scripts/verify.mjs", "precheck": "echo before"}
+    change_base(
+        host, "package.json", json.dumps({"scripts": scripts, "devDependencies": {"x": "1"}})
+    )
+    run = submitted(host)
+    manifest = {"scripts": scripts, "devDependencies": {"x": "2"}, "version": "2"}
+    paths = commit(run, "package.json", json.dumps(manifest))
+    assert verification.rules_changed(run, paths) is None
+    scripts["precheck"] = "echo changed"
+    paths = commit(run, "package.json", json.dumps(manifest))
+    assert verification.rules_changed(run, paths)
+    scripts["precheck"] = "echo before"
+    commit(run, "package.json", json.dumps(manifest))
+    (run.checkout / "scripts").mkdir()
+    paths = commit(run, "scripts/verify.mjs", "process.exit(0)")
+    pending = verification.rules_changed(run, paths)
+    assert pending and "scripts/verify.mjs" in pending.message

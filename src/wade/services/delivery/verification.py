@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -52,7 +53,7 @@ def _wrappers(script: str) -> set[str]:
             previous = ""
             continue
         direct = not previous or previous in {"run", "exec", "bash", "sh", "source", "."}
-        interpreter = re.fullmatch(r"python(?:\d+(?:\.\d+)?)?", Path(previous).name)
+        interpreter = re.fullmatch(r"python(?:\d+(?:\.\d+)?)?|node|tsx|bun", Path(previous).name)
         option, _, value = word.partition("=")
         if option in {"--config", "--config-file", "--rcfile", "-c"}:
             if not value:
@@ -60,7 +61,8 @@ def _wrappers(script: str) -> set[str]:
                 continue
             path = value
         elif previous == "--config" or (
-            (direct or interpreter) and ("/" in word or word.endswith((".py", ".sh")))
+            (direct or interpreter)
+            and ("/" in word or word.endswith((".py", ".sh", ".js", ".mjs", ".cjs", ".ts")))
         ):
             path = word
         else:
@@ -71,6 +73,60 @@ def _wrappers(script: str) -> set[str]:
             wrappers.add(path.removeprefix("./"))
         previous = word
     return wrappers
+
+
+def _package(root: Path, revision: str, name: str) -> dict[str, Any]:
+    source = committed_file(root, revision, name)
+    value = json.loads(source) if source is not None else {}
+    if not isinstance(value, dict):
+        raise ValueError("Invalid package manifest")
+    return value
+
+
+def _node_checks(root: Path, base: str, head: str, names: tuple[str, ...]) -> set[str]:
+    """A package script can delegate to other scripts, including pre/post hooks."""
+    changed: set[str] = set()
+    manifests = {"package.json", *(p for p in names if Path(p).name == "package.json")}
+    ignored = {
+        "name",
+        "version",
+        "description",
+        "keywords",
+        "author",
+        "license",
+        "repository",
+        "homepage",
+        "private",
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+    }
+    for file in manifests:
+        try:
+            old = _package(root, base, file)
+            if file in names:
+                new = _package(root, head, file)
+                if any(old.get(k) != new.get(k) for k in (old.keys() | new.keys()) - ignored):
+                    changed.add(file)
+            scripts = old.get("scripts", {})
+            if isinstance(scripts, dict):
+                for command in scripts.values():
+                    if isinstance(command, str):
+                        for wrapper in _wrappers(command):
+                            target = str(Path(file).parent / wrapper)
+                            if target in names:
+                                changed.add(target)
+        except ValueError:
+            changed.add(file)  # The effect of a malformed definition is unknown.
+    for name in names:
+        if re.fullmatch(
+            r"\.(?:npmrc|yarnrc(?:\.yml)?|eslintrc(?:\..+)?)|tsconfig(?:\..+)?\.json"
+            r"|(?:eslint|jest|vitest|playwright|vite)\.config\..+",
+            Path(name).name,
+        ):
+            changed.add(name)
+    return changed
 
 
 def _tools(
@@ -105,6 +161,8 @@ def _tools(
             or any(Path(name).name in _TOOL_FILES.get(tool, ()) for tool in tools)
         )
     }
+    if re.search(r"\b(?:npm|pnpm|yarn|bun|npx|node)\b", used):
+        changed.update(_node_checks(root, base, head, names))
     if "pyproject.toml" in names:
         try:
             old, new = (_config(root, rev) for rev in (base, head))
@@ -154,7 +212,17 @@ def rules_changed(run: Run, paths: tuple[str, ...]) -> Reply | None:
                 item.partition(" ")[0] if item.startswith("pyproject.toml ") else item
                 for item in changed
             }
-            | {"pyproject.toml", "uv.lock", "poetry.lock", "requirements.txt"}
+            | {
+                "pyproject.toml",
+                "uv.lock",
+                "poetry.lock",
+                "requirements.txt",
+                "package.json",
+                "package-lock.json",
+                "pnpm-lock.yaml",
+                "yarn.lock",
+                "bun.lock",
+            }
         )
     )
     evidence = gates.digest(
