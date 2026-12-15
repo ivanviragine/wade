@@ -5,9 +5,10 @@ from __future__ import annotations
 import time
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
 from wade.git.activity import worktree_paths
-from wade.git.checkout import snapshot
+from wade.git.checkout import checkout_locations, snapshot
 from wade.git.repo import GitError
 from wade.models.activity import Evidence, Location, Registration
 from wade.models.config import ProviderID
@@ -412,6 +413,12 @@ def collect(
 ) -> Daily:
     day = day or date.today()
     state = personal.registry()
+    if alias == ".":
+        _, common = checkout_locations(Path.cwd())
+        here = personal.registration(common, state)
+        if not here:
+            raise personal.PersonalError("Register this checkout first with wade repo add .")
+        alias = here.alias
     projects = (personal.by_alias(alias, state),) if alias is not None else state.projects
     coverage = []
     valid = []

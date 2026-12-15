@@ -293,6 +293,11 @@ discovery and commit attribution. Apply exclusions both when recording and
 when displaying history. Test host configuration only with an isolated home,
 including overrides for the Claude and Codex settings directories.
 
+The personal WADE skill and four read-only shortcuts are rendered from
+`templates/personal/` by `services/personal_skills.py` at registration.
+Keep them independent of session methodology and hook collection. Run
+their pinned command from the developer's checkout, including in tests.
+
 Use `services/daily.py` for the common view of local work and provider
 observations. Keep deadlines, filtering and caching in `daily_sources.py`
 and grouping and attribution out of CLI commands. Connections and branch

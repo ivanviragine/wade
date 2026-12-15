@@ -9,9 +9,9 @@ from typing import Annotated
 
 import typer
 
-from wade.models.activity import PersonalChange
+from wade.models.activity import PersonalChange, PersonalSkills
 from wade.models.config import ProviderID
-from wade.services import activity, registration
+from wade.services import activity, personal_skills, registration
 from wade.services.personal import registry, tracker
 from wade.ui.console import literal
 
@@ -54,6 +54,16 @@ def _apply(change: PersonalChange, command: list[str], *, confirm: bool = False)
                         f"  Exclude tasks {project.exclude.tasks} · lists {project.exclude.lists}"
                     )
                 )
+        if change.skill_targets is not None:
+            requested = {s.directory for s in change.skill_targets}
+            for old in change.before.skills:
+                if old.directory not in requested:
+                    typer.echo(literal(f"Remove unchanged WADE skills from {old.directory}"))
+        if change.skill_targets:
+            typer.echo("Personal WADE skill · status, today, next and standup across projects.")
+            for target in change.skill_targets:
+                typer.echo(literal(f"  {target.host} · {target.directory}"))
+            typer.echo("Works with hooks off. The tool sees requested task and PR details.")
         if change.refresh_hosts and change.after.installed:
             typer.echo("Tools send local events to WADE. Only registered work is recorded.")
             typer.echo(
@@ -129,7 +139,17 @@ def add(
             for pattern in values or []:
                 command.extend([flag, pattern])
         _apply(change, command, confirm=True)
+        if change.skill_targets:
+            skills = registry().skills
+            if skills:
+                _installed_skills(skills)
+                typer.echo("Reload your tools to use installed skills.")
         typer.echo(f"Registered {project.alias}. Run wade repo list for coverage.")
+
+
+def _installed_skills(skills: tuple[PersonalSkills, ...]) -> None:
+    for skill in skills:
+        typer.echo(literal(f"{skill.host} · {personal_skills.shortcuts(skill)}"))
 
 
 @repo_app.command("list")
@@ -141,6 +161,7 @@ def list_repos(as_json: bool = typer.Option(False, "--json")) -> None:
             typer.echo(state.model_dump_json())
             return
         hosts = ", ".join(i.host for i in state.installed)
+        _installed_skills(state.skills)
         if not state.projects:
             typer.echo("No registrations. Run wade repo add PATH.")
         for project in state.projects:

@@ -25,7 +25,16 @@ temporary `.wade/operations/<kind>/<invocation>/` bundle.
 When developing WADE, edit only source templates. Never edit `.wade/session/`
 or `.claude/skills/` in a bootstrapped worktree: they are generated artifacts.
 
-## Two kinds of skill-related content
+## Personal commands
+
+In the v2 build, `wade repo add` offers a user-level WADE skill and four
+shortcuts from `templates/personal/`. They remain available in ordinary
+sessions, linked worktrees and with hooks off. They never enter the
+methodology catalog or a project's skill folders. Use an isolated home for
+installation tests. The [decision log](wade-v2-decisions.md#d9--in-tool-commands)
+describes discovery and ownership.
+
+## Two kinds of session skill
 
 1. **Replaceable methodology skills** — `planning`, `implementation`,
    `review-comments`, `plan-review`, `code-review`, `batch-review`, and

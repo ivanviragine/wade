@@ -53,16 +53,24 @@ class HostInstall(_Record):
     post_matcher: str | None
 
 
+class PersonalSkills(_Record):
+    host: Host
+    directory: Path
+    digests: dict[str, str] = Field(default_factory=dict)
+
+
 class Registry(_Record):
     enabled: bool = True
     projects: tuple[Registration, ...] = ()
     installed: tuple[HostInstall, ...] = ()
+    skills: tuple[PersonalSkills, ...] = ()
 
 
 class PersonalChange(_Record):
     before: Registry
     after: Registry
     refresh_hosts: bool
+    skill_targets: tuple[PersonalSkills, ...] | None = None
     notices: tuple[str, ...] = ()
 
 
