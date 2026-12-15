@@ -210,6 +210,47 @@ def test_temporarily_unreadable_skill_does_not_uninstall_shortcuts(
     assert all(file.read_bytes() == body for file, body in before.items())
 
 
+def test_refresh_retires_only_owned_skills_after_a_profile_move(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli("repo", "add", "--as", "team")
+    original = home / ".claude/skills"
+    custom = original / "wade-today/SKILL.md"
+    custom.write_text("private addition")
+    moved = home / "personal Claude"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(moved))
+    output = cli("repo", "add")
+    assert (moved / "skills/wade/SKILL.md").is_file()
+    assert output.count("/wade:today") == 1
+    assert not (original / "wade/SKILL.md").exists()
+    assert custom.read_text() == "private addition"
+    assert {row.directory for row in personal.registry().skills if row.host == "claude"} == {
+        moved / "skills"
+    }
+
+    # Switching to a user-managed symlink must never delete through it.
+    current = moved / "skills"
+    destination = home / "shared"
+    current.rename(destination)
+    current.symlink_to(destination, target_is_directory=True)
+    cli("repo", "remove", "team")
+    assert (destination / "wade/SKILL.md").exists()
+    assert not personal.registry().skills
+
+
+def test_unusable_skill_name_does_not_advertise_or_leave_orphan_shortcuts(home: Path) -> None:
+    cli("repo", "add")
+    for folder in home.glob(".*/skills/wade"):
+        (folder / "SKILL.md").unlink()
+        folder.rmdir()
+        folder.write_text("file in place of folder")
+    output = cli("repo", "add")
+    assert not personal.registry().skills
+    assert "Reload your tools to use installed skills" not in output
+    assert not list(home.glob(".*/skills/wade*/SKILL.md"))
+    assert (home / ".agents/skills/wade").read_text() == "file in place of folder"
+
+
 def fire(host: Host, event: str, **fields: object) -> str | None:
     raw = {"cwd": str(Path.cwd()), "hook_event_name": event, **fields}
     return observe(host, parse_event(json.dumps(raw)))

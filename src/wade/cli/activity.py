@@ -54,6 +54,11 @@ def _apply(change: PersonalChange, command: list[str], *, confirm: bool = False)
                         f"  Exclude tasks {project.exclude.tasks} · lists {project.exclude.lists}"
                     )
                 )
+        if change.skill_targets is not None:
+            requested = {s.directory for s in change.skill_targets}
+            for old in change.before.skills:
+                if old.directory not in requested:
+                    typer.echo(literal(f"Remove unchanged WADE skills from {old.directory}"))
         if change.skill_targets:
             typer.echo("Personal WADE skill · status, today, next and standup across projects.")
             for target in change.skill_targets:
@@ -135,8 +140,10 @@ def add(
                 command.extend([flag, pattern])
         _apply(change, command, confirm=True)
         if change.skill_targets:
-            _installed_skills(registry().skills)
-            typer.echo("Reload your tools to use installed skills.")
+            skills = registry().skills
+            if skills:
+                _installed_skills(skills)
+                typer.echo("Reload your tools to use installed skills.")
         typer.echo(f"Registered {project.alias}. Run wade repo list for coverage.")
 
 

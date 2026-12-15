@@ -54,6 +54,8 @@ def _update(file: Path, previous: str | None, content: bytes | None) -> str | No
     folder = file.parent
     if folder.is_symlink() or file.is_symlink():
         raise PersonalError("Linked skill preserved.")
+    if folder.exists() and not folder.is_dir():
+        raise PersonalError("Existing file in place of the skill folder preserved.")
     existed = file.exists()
     if existed:
         if (
@@ -98,15 +100,21 @@ def reconcile(
     notices: list[str],
 ) -> tuple[PersonalSkills, ...]:
     """Refresh approved host folders. Remove unmodified copies on last unregister."""
-    installed = {item.directory: item for item in current}
-    for target in desired or current:
-        root = target.directory
-        if not root.is_absolute() or root.is_symlink() or root.parent.is_symlink():
+    previous = {item.directory: item for item in current}
+    requested = {item.directory: item for item in desired}
+    installed = []
+    for root, target in (previous | requested).items():
+        if (
+            not root.is_absolute()
+            or root.is_symlink()
+            or root.parent.is_symlink()
+            or (root.exists() and not root.is_dir())
+        ):
             notices.append(f"{root} · Check the skills directory. Use the CLI.")
             continue
-        old = installed.pop(root, target)
+        old = previous.get(root, target)
         digests = dict(old.digests)
-        refresh = bool(desired)
+        refresh = root in requested
         for intent in _INTENTS:
             if not refresh and intent not in digests:
                 continue
@@ -128,5 +136,5 @@ def reconcile(
                     # Retire our unchanged shortcuts if their target was replaced.
                     refresh = False
         if digests:
-            installed[root] = target.model_copy(update={"digests": digests})
-    return tuple(installed.values())
+            installed.append(target.model_copy(update={"digests": digests}))
+    return tuple(installed)

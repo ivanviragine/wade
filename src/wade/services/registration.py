@@ -36,7 +36,7 @@ def _change(
     desired = before.installed if active else ()
     if discover and active:
         desired = hosts
-    skills = personal_skills.targets(hosts) if enroll and hosts else None
+    skills = personal_skills.targets(hosts) if enroll else None
     notices = (
         ()
         if hosts or desired or (not active and not enroll)

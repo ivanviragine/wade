@@ -100,4 +100,6 @@ Keep the three personal locations independent of hook settings. Use the [Claude 
 
 Keep a digest for each installed file. A repeated registration can update an unchanged copy. A name collision keeps the user's file. If the main skill is replaced, withdraw WADE's remaining unchanged shortcuts in that folder so they cannot invoke someone else's skill. Turning off activity leaves explicit commands alone. The last unregister removes only unchanged copies.
 
+Show the host locations before registration and the actual shortcut names afterwards. A profile change retires the old location's unchanged files. A temporary read failure leaves existing shortcuts intact. For a linked folder, leave it alone and show the CLI fallback.
+
 Resolve “here” with `--repo .` by shared Git directory. A linked worktree can live anywhere, so a tool cannot reliably infer the project from an alias or path prefix. An unregistered checkout gets setup guidance without opening other projects.
