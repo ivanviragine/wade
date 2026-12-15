@@ -253,6 +253,8 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
     used: set[PullRequestKey] = set()
     for name, local in facts.local.items():
         link = facts.links.get(name)
+        if name in facts.historical and (not link or link.pr not in facts.pulls):
+            continue
         task = link.task if link else None
         stale_link = task is not None and not _in_scope(facts, task.key)
         if stale_link:
@@ -273,7 +275,7 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
         else:
             matches = _match(facts, local, link.pr if link else None)
         pull = matches[0] if len(matches) == 1 else None
-        ambiguous = len(matches) > 1
+        ambiguous = len(matches) > 1 or name in facts.conflicts
         if pull:
             related = _related(facts, pull)
             if (
@@ -286,7 +288,7 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
             elif related and not task:
                 task = facts.tasks[related]
             if not ambiguous and not stale_link:
-                local = _remember(facts, local, link, pull)
+                local = _remember(facts, local, link, pull).model_copy(update={"pr": pull.key})
         if task:
             latest = facts.tasks.get(task.key)
             if latest:
@@ -509,13 +511,21 @@ def collect(
         if not current_pulls:
             continue
         try:
-            target = suggestion(item, tracker, current_pulls)
-            visible = status_hints.observe(
-                sources[0].project.common_dir, task, tracker, target, allow_edits=not item.pulls
-            )
+            alias, target = suggestion(item, tracker)
+            visible = True
+            for source in sources:
+                shown = status_hints.observe(
+                    source.project.common_dir,
+                    task,
+                    tracker,
+                    target,
+                    allow_edits=not item.pulls,
+                )
+                if source.project.alias == alias:
+                    visible = shown
             if target and (visible or include_declined):
                 item.suggestion = target
-                item.command = command(item.project, task, target)
+                item.command = command(alias, task, target)
         except (ValueError, OSError) as exc:
             coverage.append(
                 Coverage(

@@ -821,9 +821,14 @@ def test_shared_task_keeps_project_scope_and_requires_fresh_status_per_checkout(
     (second / "change").touch()
     [fresh] = [w for w in result("status")["work"] if w["task"]]
     assert fresh["suggestion"] == "In Progress"
+    assert "--repo other" in fresh["command"]
     request = github(monkeypatch, [pull()])
     [ready] = [w for w in result("status")["work"] if w["task"]]
     assert ready["suggestion"] == "In Review"
+    assert "--repo other" in ready["command"]
+    assert "separate terminal" in cli(
+        "task", "update", "PAY-142", "--repo", "other", "--status", "In Review", ok=False
+    )
     request.side_effect = TimeoutError("Offline")
     [cached] = [w for w in result("status")["work"] if w["task"]]
     assert cached["suggestion"] is None

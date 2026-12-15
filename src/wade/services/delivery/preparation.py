@@ -94,7 +94,10 @@ def current_task(run: Run, target: DeliveryTarget) -> Task:
 
 
 def check_scope(run: Run, target: DeliveryTarget) -> None:
-    if delivery_preview.scope_digest(current_task(run, target)) != run.preview.scope_digest:
+    current = current_task(run, target)
+    if current.keep_open and not run.preview.task.keep_open:
+        raise DeliveryError("Task closure eligibility changed. Recheck the task before continuing.")
+    if delivery_preview.scope_digest(current) != run.preview.scope_digest:
         raise DeliveryError("The requirements changed. Compare the task to the approved brief.")
 
 

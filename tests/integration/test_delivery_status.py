@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import Mock
 
@@ -97,6 +97,14 @@ def test_parked_run_and_ordinary_checkout_then_markdown_merge(
     assert row.delivery and row.delivery.phase == "parked" and row.delivery.started
     assert row.delivery.run_id == saved.id and row.delivery.base == "integration"
     assert "Resume" in view.attention[0].reason
+    with monkeypatch.context() as context:
+        context.chdir(saved.checkout)
+        invoke("link", "43")
+        conflict = daily.collect("client", offline=True)
+        [managed] = [w for w in conflict.work if any(r.delivery for r in w.local)]
+        assert managed.uncertain and managed.local[0].snapshot and managed.local[0].snapshot.changes
+        assert not managed.suggestion and "delivery conflicts" in invoke("status", "--offline")
+        invoke("unlink")
     assert (
         "restaurant.py" in view.model_dump_json()
         and "Use precise tests" not in view.model_dump_json()
@@ -122,12 +130,12 @@ def test_parked_run_and_ordinary_checkout_then_markdown_merge(
 
 
 def issue_project(
-    example: Host, monkeypatch: pytest.MonkeyPatch
+    example: Host, monkeypatch: pytest.MonkeyPatch, *, parent: bool = False
 ) -> tuple[dict[str, Any], list[str]]:
     change_base(example, ".wade.yml", CONFIG.replace("name: markdown", "name: github"))
     register(monkeypatch)
     github_view(example, monkeypatch)
-    issue = {
+    issue: dict[str, Any] = {
         "number": 42,
         "title": "Fix checkout",
         "state": "open",
@@ -135,6 +143,8 @@ def issue_project(
         "html_url": URL + "/issues/42",
         "labels": [{"name": "complexity:easy"}],
     }
+    if parent:
+        issue["sub_issues_summary"] = {"total": 3, "completed": 2}
     writes: list[str] = []
 
     def respond(args: list[str], **kwargs: Any) -> Mock:
@@ -185,6 +195,25 @@ def test_only_full_verified_integration_delivery_can_close_the_individual_issue(
     issue["sub_issues_summary"] = {"total": 2, "completed": 1}
     assert "child tasks" in invoke(*args, code=1)
     issue.pop("sub_issues_summary")
+    issue["labels"].append({"name": "Blocked"})
+    assert "No matching" in invoke(*args, code=1)
+    issue["labels"].pop()
+
+    from wade.providers.github import GitHubProvider
+
+    read = GitHubProvider.read_issue
+    with monkeypatch.context() as context:
+
+        def unavailable(
+            client: GitHubProvider, repo: str, key: str, *, timeout: float = 120
+        ) -> Any:
+            if timeout == 120:
+                raise subprocess.TimeoutExpired(["gh", "PRIVATE"], timeout)
+            return read(client, repo, key, timeout=timeout)
+
+        context.setattr(GitHubProvider, "read_issue", unavailable)
+        output = invoke(*args, code=1)
+        assert "Cannot verify" in output and "PRIVATE" not in output
     host.prompt.assert_not_called()
     monkeypatch.chdir(host.root.parent)
     assert "Verified #42" in invoke(*args)
@@ -213,7 +242,9 @@ def test_git_auto_closure_or_late_retarget_keeps_status_read_only(
     assert writes == []
 
 
-@pytest.mark.parametrize("mode", ["ready", "merge", "failure", "blocked", "standard"])
+@pytest.mark.parametrize(
+    "mode", ["ready", "merge", "failure", "blocked", "standard", "waiting", "ambiguous"]
+)
 def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
     host: Host, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
@@ -224,6 +255,8 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
   settings: {team_id: workspace, list_id: payments}
   status_aliases: {in_review: [QA, In Review]}""",
     )
+    if mode == "ambiguous":
+        config = config.replace("[QA, In Review]", "[QA, In Review], blocked: [QA]")
     change_base(host, ".wade.yml", config)
     register(monkeypatch)
     github_view(host, monkeypatch)
@@ -238,8 +271,19 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
         "tags": [{"name": "complexity:easy"}],
     }
     writes = []
+    if mode in ("ready", "waiting"):
+        issue["dependencies"] = [{"task_id": "42", "depends_on": "prereq"}]
 
     def get(path: str, **kwargs: Any) -> dict[str, Any]:
+        if path == "/api/v2/task/prereq":
+            status = "closed" if mode == "ready" else "open"
+            return {
+                **issue,
+                "id": "prereq",
+                "custom_id": None,
+                "status": {"status": status, "type": status},
+                "dependencies": [],
+            }
         if path == "/api/v2/user":
             return {"user": {"id": 1}}
         if path == "/api/v2/list/payments/task":
@@ -250,6 +294,8 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
             assert kwargs["params"]["team_id"] == "workspace"
             return issue
         assert path == "/api/v2/task/42"
+        if (kwargs.get("params") or {}).get("include_markdown_description"):
+            assert kwargs["params"]["include_subtasks"] == "true"
         return issue
 
     def put(path: str, json: dict[str, str]) -> None:
@@ -277,17 +323,24 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
     if mode == "standard":
         assert not saved.status_actions and writes == []
         assert "QA" in invoke("today") and writes == []
+    elif mode == "ambiguous":
+        assert "Ambiguous status" in output and "to 'QA'" not in question
+        assert [a.when for a in saved.status_actions] == ["merged"] and not writes
     elif mode == "merge":
         assert "after full merge into integration" in question
         assert writes == []
         merge(host)
         assert "Done" in invoke("status") and writes == []
+        issue["subtasks"] = [{"status": {"type": "open"}}]
+        assert "optional status change" in task_status.preapproved(saved, "merged")
+        assert not writes
+        issue["subtasks"] = [{"status": {"type": "closed"}}]
         assert "Verified" in task_status.preapproved(saved, "merged")
         task_status.preapproved(saved, "merged")
         issue["status"]["status"] = "In Progress"
         task_status.preapproved(saved, "merged")
         assert writes == ["Done"]
-    elif mode == "blocked":
+    elif mode in ("blocked", "waiting"):
         assert not writes
     else:
         assert "to 'QA' when the PR is ready" in question
@@ -297,3 +350,59 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
         else:
             assert "Verified" in output
     assert personal.by_alias("client").root == host.root
+    if mode == "standard":
+        (host.root / ".wade.yml").write_text(config + "exclude: {lists: [private]}\n")
+        issue["list"]["id"] = "private"
+        assert saved.id not in invoke("status", "--json")
+        with monkeypatch.context() as context:
+            context.chdir(saved.checkout)
+            assert not fire("claude", "SessionStart")
+            assert not fire(
+                "claude", "PostToolUse", tool_name="Edit", tool_input={"file_path": "private-file"}
+            )
+        issue["list"]["id"] = "payments"
+        invoke("status")
+        active = invoke("status", "--json")
+        assert saved.id in active and "private-file" not in active
+        # A missing list does not establish permission to observe this branch.
+        saved.preview = saved.preview.model_copy(update={"list_id": None})
+        records.save(saved)
+        with monkeypatch.context() as context:
+            context.chdir(saved.checkout)
+            assert not fire("claude", "SessionStart")
+            output = invoke("status", "--offline", "--json")
+            assert saved.id not in output and saved.branch not in output
+
+
+def test_browser_merge_after_checkout_was_removed_still_offers_task_closure(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wade.utils import safe_state
+
+    _, writes = issue_project(host, monkeypatch)
+    saved = host.saved()
+    git(host.root, "worktree", "remove", str(saved.checkout))
+    saved.updated = saved.created - timedelta(days=1)
+    assert safe_state.atomic_write_state_file(
+        saved.common,
+        ("delivery", "runs"),
+        saved.id + ".json",
+        saved.model_dump_json().encode(),
+    )
+    assert "task update 42" in invoke("today")
+    assert "PR #107 merged into integration" in invoke("standup")
+    assert "Verified #42" in invoke("task", "close", "42")
+    assert writes == ["42"]
+
+
+def test_parent_does_not_get_auto_closed_when_the_target_is_default(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git(host.root.parent / "origin.git", "symbolic-ref", "HEAD", "refs/heads/integration")
+    _, writes = issue_project(host, monkeypatch, parent=True)
+    run = host.saved()
+    assert run.preview.target.default_branch == "integration"
+    assert run.preview.task.has_open_children and not run.publication.covers_task
+    assert "Closes" not in str(host.pull["body"])
+    assert "task update" not in invoke("today")
+    assert not writes

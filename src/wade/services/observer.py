@@ -215,7 +215,9 @@ def _edits(
             )
             with suppress(OSError, ValueError):
                 item = visible_event(edit, exclusions(project))
-                if item and record(item, call=call) and not hint:
+                # Cursor's afterFileEdit has no output channel. Keep the hint for
+                # sessionStart if there is still work to resume.
+                if item and record(item, call=call) and not hint and host != "cursor":
                     hint = status_hints.edit(project, location)
     return hint
 
@@ -283,5 +285,8 @@ def observe(host: Host, event: HookEvent) -> str | None:
         if has_checkpoint(live.checkout):
             return "WADE has a parked checkpoint here. Use wade resume to inspect it."
         if live.changes:
-            return f"WADE found {len(live.changes)} changed paths. Use wade park to save a handoff."
+            note = f"WADE found {len(live.changes)} changed paths. Use wade park to save a handoff."
+            if host == "cursor" and (hint := status_hints.edit(project, location)):
+                note += " " + hint
+            return note
     return None

@@ -82,41 +82,46 @@ def transition(task: TaskFact, tracker: Tracker, target: str) -> str | None:
     return None
 
 
-def suggestion(work: Work, tracker: Tracker, fresh_pr: bool) -> str | None:
-    """A proposal only. Refuse to guess when labels or evidence conflict."""
+def suggestion(work: Work, tracker: Tracker) -> tuple[str, str | None]:
+    """Route the action to the registration which can verify the evidence again."""
     task = work.task
+    none = work.project, None
     if not task or work.uncertain:
-        return None
-    runs = [row.delivery for row in work.local if row.delivery]
+        return none
+    runs = [row for row in work.local if row.delivery]
     if work.pulls:
-        if not fresh_pr or len(work.pulls) != 1:
-            return None
+        if len(work.pulls) != 1:
+            return none
         pull = work.pulls[0]
         if pull.state == "merged":
+            run = runs[0].delivery if len(runs) == 1 else None
             if (
                 pull.merged_at
-                and len(runs) == 1
-                and runs[0].pr == pull.key
-                and runs[0].covers_task
-                and runs[0].phase == "published"
+                and run
+                and run.pr == pull.key
+                and run.covers_task
+                and run.phase == "published"
                 and not _changed(work)
             ):
-                return transition(task, tracker, "done")
-            return None
-        if pull.state == "closed":
-            return None
+                return runs[0].project, transition(task, tracker, "done")
+            return none
+        source = next((row.project for row in work.local if row.pr == pull.key), None)
+        if not source or pull.state == "closed":
+            return none
         if pull.state == "ready":
-            return transition(task, tracker, "in_review")
+            return source, transition(task, tracker, "in_review")
         if pull.state == "draft" and meaning(tracker, task.status) == "in_review":
-            return transition(task, tracker, "in_progress")
-    if meaning(tracker, task.status) == "todo" and (
-        any(run.started and run.phase != "published" for run in runs)
-        or _changed(work)
-        or any(after_link(row, event) for row in work.local for event in work.commits)
-        or any(e.kind == "edit" for row in work.local for e in row.events)
-    ):
-        return transition(task, tracker, "in_progress")
-    return None
+            return source, transition(task, tracker, "in_progress")
+    if meaning(tracker, task.status) == "todo":
+        for row in work.local:
+            if (
+                (row.delivery and row.delivery.started and row.delivery.phase != "published")
+                or (row.snapshot and row.snapshot.changes)
+                or any(after_link(row, event) for event in work.commits)
+                or any(e.kind == "edit" for e in row.events)
+            ):
+                return row.project, transition(task, tracker, "in_progress")
+    return none
 
 
 def command(project: str, task: TaskFact, status: str) -> str:

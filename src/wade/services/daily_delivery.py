@@ -60,11 +60,8 @@ def attach(facts: ProjectFacts, day: date) -> None:
             continue
         seen.add(name)
         key = run.preview.key
-        if (
-            key.task_id in facts.rules.tasks
-            or run.preview.custom_id in facts.rules.tasks
-            or run.preview.list_id in facts.rules.lists
-            or not personal.observes(place, facts.rules)
+        if not associations.permitted(run.preview, facts.rules) or not personal.observes(
+            place, facts.rules
         ):
             facts.hidden.add(run.branch)
             facts.local.pop(name, None)
@@ -72,7 +69,8 @@ def attach(facts: ProjectFacts, day: date) -> None:
         row = facts.local.get(name)
         if not row:
             if run.phase == "published" and run.updated.astimezone().date() != day:
-                continue
+                # A fresh provider page can still report this PR merging today.
+                facts.historical.add(name)
             row = LocalWork(
                 project=facts.project.alias,
                 location=Location(
@@ -85,9 +83,11 @@ def attach(facts: ProjectFacts, day: date) -> None:
             or (before.pr and run.pr and before.pr != run.pr)
         ):
             facts.gaps.append("delivery conflicts with a personal link")
-            facts.local.pop(name, None)
-            facts.hidden.add(run.branch)
-            continue
+            facts.conflicts.add(name)
+            if facts.rules.lists or facts.rules.tasks:
+                facts.local.pop(name, None)
+                facts.hidden.add(run.branch)
+                continue
         task = TaskFact(
             key=key,
             title=run.preview.task.title,

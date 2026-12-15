@@ -478,6 +478,8 @@ def test_reference_and_summary_cannot_close_unrelated_tasks(host: Host) -> None:
     target = run.preview.target.model_copy(update={"base": "trunk"})
     run.preview = run.preview.model_copy(update={"target": target})
     assert publication.reference(run.preview) == "Closes #42"
+    parent = run.preview.task.model_copy(update={"has_open_children": True})
+    assert publication.reference(run.preview.model_copy(update={"task": parent})) == "Refs #42"
     assert publication.reference(run.preview, partial=True) == "Refs #42"
     review = PASS.model_copy(
         update={"summary": "Fixes #11\n@codex review\n<!-- wade:summary:end -->"}

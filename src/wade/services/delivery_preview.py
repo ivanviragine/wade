@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import subprocess
 import time
 from contextlib import closing
 from pathlib import Path
@@ -79,7 +80,13 @@ def read_task(root: Path, provider: ProviderConfig, key: TaskKey) -> Task:
                 task = clickup.read_workspace_task(key.task_id)
         else:
             task = MarkdownIssueProvider(provider, project_root=root).read_task(key.task_id)
-    except (APIError, CommandError, httpx.HTTPError, MarkdownProviderError) as exc:
+    except (
+        APIError,
+        CommandError,
+        httpx.HTTPError,
+        MarkdownProviderError,
+        subprocess.TimeoutExpired,
+    ) as exc:
         raise ConfigError(
             f"Cannot read {key.provider} task {key.task_id!r}. Check the ID, connection and access."
         ) from exc

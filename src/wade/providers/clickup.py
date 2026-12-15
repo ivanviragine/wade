@@ -277,7 +277,7 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
 
     def read_workspace_task(self, task_id: str) -> Task:
         """Do not attribute a task from another accessible workspace to this project."""
-        data = self._read_task_data(task_id)
+        data = self._read_task_data(task_id, True)
         if str(data.get("team_id", "")) != self._team_id:
             raise ValueError("Cannot verify the ClickUp workspace for this task.")
         return _parse_clickup_task(data)
@@ -294,6 +294,11 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         due = _epoch_ms_to_datetime(raw.get("due_date"))
         home = (raw.get("list") or {}).get("id")
         priority = (raw.get("priority") or {}).get("id")
+        deps = [
+            str(link["depends_on"])
+            for link in raw.get("dependencies") or []
+            if str(link.get("task_id")) == str(raw["id"]) and link.get("depends_on")
+        ]
         return TaskFact(
             key=TaskKey(provider=ProviderID.CLICKUP, scope=self._team_id, task_id=str(raw["id"])),
             custom_id=raw.get("custom_id"),
@@ -308,19 +313,15 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
             else None,
             due=due.astimezone().date() if due else None,
             priority=priority,
-            blocked=blocked_by(
-                [
-                    str(link["depends_on"])
-                    for link in raw.get("dependencies") or []
-                    if str(link.get("task_id")) == str(raw["id"]) and link.get("depends_on")
-                ],
-                completed,
-            ),
+            blocked=blocked_by(deps, completed),
+            prerequisites=tuple(deps),
         )
 
     def _lookup(self, task_id: str, deadline: float, *, delivery: bool = False) -> dict[str, Any]:
         """Accept an exact native ID or a verified workspace custom ID."""
-        params = {"include_markdown_description": "true"} if delivery else {}
+        params = (
+            {"include_markdown_description": "true", "include_subtasks": "true"} if delivery else {}
+        )
         try:
             raw = self._client.get(
                 _task_path(task_id), params=params or None, timeout=remaining(deadline)
@@ -544,12 +545,12 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
 
     # --- Internal helpers ---
 
-    def _read_task_data(self, task_id: str) -> dict[str, Any]:
+    def _read_task_data(self, task_id: str, children: bool = False) -> dict[str, Any]:
         """Retain raw canonical status and home List metadata for close verification."""
-        return self._client.get(
-            _task_path(task_id),
-            params={"include_markdown_description": "true"},
-        )
+        params = {"include_markdown_description": "true"}
+        if children:
+            params["include_subtasks"] = "true"
+        return self._client.get(_task_path(task_id), params=params)
 
     def _resolve_space_id(self) -> str:
         """Lazily resolve the space ID from the configured list."""

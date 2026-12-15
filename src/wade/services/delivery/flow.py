@@ -31,6 +31,9 @@ def _scope(run: Run, target: DeliveryTarget) -> Reply | None:
     digest = delivery_preview.scope_digest(current)
     previous = run.preview.task
     if digest == run.preview.scope_digest:
+        if current.keep_open and not previous.keep_open:
+            run.preview = run.preview.model_copy(update={"task": current})
+            records.save(run)
         return None
     if run.preview.plan:
         raise DeliveryError("The accepted plan needs review for the new scope before continuing.")

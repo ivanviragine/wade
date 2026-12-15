@@ -31,7 +31,7 @@ def reference(request: Preview, *, partial: bool = False) -> str:
     ref = TaskReference(provider=request.key.provider, task_id=request.key.task_id)
     if not ref.is_github_issue:
         return "Refs " + ref.label
-    if partial or request.target.base != request.target.default_branch:
+    if partial or request.task.keep_open or request.target.base != request.target.default_branch:
         return f"Refs {ref.label}"
     return ref.reference_line(True)
 
@@ -155,6 +155,8 @@ def _creation(head: str, body: str, draft: bool) -> str:
 
 
 def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
+    if run.preview.task.keep_open:
+        result = result.model_copy(update={"partial": True})
     head = run.head
     target = run.trusted or run.preview.target
     repository = delivery_work.destination(run)

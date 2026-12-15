@@ -45,7 +45,7 @@ def _remember(
         raw = safe_state.read_state_file(home, folder, name)
         old = Notice.model_validate_json(raw) if raw else None
         current = Notice(observed=task.observed_at, mismatch=_digest(task, status))
-        if old and old.observed >= current.observed:
+        if old and (hint or old.observed > current.observed):
             current = old
         elif old and old.mismatch == current.mismatch:
             current.hinted = old.hinted

@@ -140,13 +140,19 @@ def run_task(
                 use_brief = prompts.confirm("Use the brief as-is and skip planning?")
                 if use_brief:
                     result = preview(Path.cwd(), task_id, base=base, recipe=recipe, use_brief=True)
-            actions = task_status.options(result)
-            selected = tuple(
-                actions[i]
-                for i in prompts.multi_select(
-                    "Include optional actions in launch approval",
-                    [literal(task_status.describe(result, a)) for a in actions],
+            actions, warnings = task_status.options(result)
+            for warning in warnings:
+                typer.echo(literal(warning))
+            selected = (
+                tuple(
+                    actions[i]
+                    for i in prompts.multi_select(
+                        "Include optional actions in launch approval",
+                        [literal(task_status.describe(result, a)) for a in actions],
+                    )
                 )
+                if actions
+                else ()
             )
             display_preview(result)
             for action in selected:

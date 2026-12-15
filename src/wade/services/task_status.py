@@ -65,21 +65,30 @@ class Receipt(BaseModel):
     confirmed: bool = False
 
 
-def options(preview: Preview) -> tuple[StatusAction, ...]:
+def options(preview: Preview) -> tuple[tuple[StatusAction, ...], tuple[str, ...]]:
     tracker = preview.target.config.provider
     names = daily_views.status_names(tracker)
     actions = []
     if "in_review" in names:
         actions.append(StatusAction(when="ready", status=names["in_review"][0]))
     actions.append(StatusAction(when="merged", status=names["done"][0]))
-    return tuple(actions)
+    available = []
+    warnings = []
+    for action in actions:
+        try:
+            daily_views.meaning(tracker, action.status)
+        except ValueError as exc:
+            warnings.append(str(exc))
+        else:
+            available.append(action)
+    return tuple(available), tuple(warnings)
 
 
 def describe(preview: Preview, action: StatusAction) -> str:
     when = (
         "when the PR is ready"
         if action.when == "ready"
-        else (f"after full merge into {preview.target.base}")
+        else (f"after full merge into {preview.target.base} with WADE")
     )
     label = preview.custom_id or preview.key.task_id
     return f"Move {preview.key.provider} task {label!r} to {action.status!r} {when}"
@@ -95,12 +104,25 @@ def _project(alias: str) -> Registration:
     return project
 
 
-def _read(project: Registration, tracker: Tracker, rules: Exclusions, task_id: str) -> TaskFact:
+def _read(
+    project: Registration,
+    tracker: Tracker,
+    rules: Exclusions,
+    task_id: str,
+    *,
+    resolve_dependencies: bool = False,
+) -> TaskFact:
     place = snapshot(project.root).checkout
     if place.common_dir != project.common_dir:
         raise ValueError("The registered checkout changed. Inspect the project first.")
     task = daily_sources.read_one(
-        project, tracker, place, task_id, rules, time.monotonic() + DEFAULT_SECONDS
+        project,
+        tracker,
+        place,
+        task_id,
+        rules,
+        time.monotonic() + DEFAULT_SECONDS,
+        resolve_dependencies=resolve_dependencies,
     )
     if not associations.permitted(task, rules):
         raise ValueError("This task or list is excluded.")
@@ -147,7 +169,7 @@ def _delivered(run: Run, *, merged: bool) -> None:
         )
     except ConfigError:
         raise ValueError("Cannot verify the delivered requirements.") from None
-    if task.has_open_children or delivery_preview.scope_digest(task) != run.preview.scope_digest:
+    if task.keep_open or delivery_preview.scope_digest(task) != run.preview.scope_digest:
         raise ValueError("Check child tasks or changed requirements before closing this task.")
 
 
@@ -177,6 +199,7 @@ def _proposal(alias: str, task_id: str, requested: str | None) -> Change | str:
         or not work.task
         or work.task.status != task.status
         or work.task.closed != task.closed
+        or task.blocked is True
         or (tracker.name == ProviderID.CLICKUP and not task.list_id)
         or work.task.list_id != task.list_id
         or work.task.custom_id != task.custom_id
@@ -303,7 +326,8 @@ def preapproved(run: Run, when: Literal["ready", "merged"]) -> str:
     try:
         key = run.preview.key
         with file_lock(_lock(key), create_parent=False):
-            if action not in options(run.preview) or not any(
+            available, _ = options(run.preview)
+            if action not in available or not any(
                 a.action == "launch" and action in a.status_actions for a in run.approvals
             ):
                 raise ValueError("The requested action changed.")
@@ -322,8 +346,11 @@ def preapproved(run: Run, when: Literal["ready", "merged"]) -> str:
                 or state.checkout.head != run.head
             ):
                 raise ValueError("The checkout changed or is excluded.")
+            link = associations.current(state.checkout)
+            if link and ((link.task and link.task.key != key) or (link.pr and link.pr != run.pr)):
+                raise ValueError("Delivery conflicts with a personal link.")
             _delivered(run, merged=when == "merged")
-            task = _read(project, tracker, rules, key.task_id)
+            task = _read(project, tracker, rules, key.task_id, resolve_dependencies=True)
             target = daily_views.transition(
                 task, tracker, "done" if when == "merged" else "in_review"
             )

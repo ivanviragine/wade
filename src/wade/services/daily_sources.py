@@ -55,6 +55,8 @@ def read_one(
     task_id: str,
     rules: Exclusions,
     deadline: float,
+    *,
+    resolve_dependencies: bool = False,
 ) -> TaskFact:
     key = task_key(checkout, tracker, task_id)
     if task_id in rules.tasks or (
@@ -81,6 +83,22 @@ def read_one(
         raise personal.PersonalError(
             f"Cannot verify this {tracker.name} task. Check the ID, connection and access."
         ) from None
+    if (
+        resolve_dependencies
+        and associations.permitted(item, rules)
+        and item.blocked is None
+        and item.prerequisites
+    ):
+        # Single-task observations lack the list's completion map. Verify only
+        # direct dependencies within the original shared lookup deadline.
+        for dependency in item.prerequisites:
+            sources.remaining(deadline)
+            prerequisite = read_one(project, tracker, checkout, dependency, rules, deadline)
+            if not associations.permitted(prerequisite, rules):
+                return item
+            if not prerequisite.closed:
+                return item.model_copy(update={"blocked": True})
+        return item.model_copy(update={"blocked": False})
     return item
 
 
@@ -270,8 +288,13 @@ def refresh(
             extra = []
             # Inactive branch links are also loaded to filter private PRs.
             # They must not turn a refresh into one request per historical task.
+            recent = {p.key for p in feed.pulls}
             linked = {
-                link.task.key for name, link in links.items() if link.task and name in facts.local
+                link.task.key
+                for name, link in links.items()
+                if link.task
+                and name in facts.local
+                and (name not in facts.historical or link.pr in recent)
             }
             if tracker and tracker.name == source:
                 for key in sorted(linked - known, key=lambda k: k.task_id):
@@ -282,7 +305,15 @@ def refresh(
                         continue
                     try:
                         extra.append(
-                            read_one(project, tracker, place, key.task_id, rules, deadline)
+                            read_one(
+                                project,
+                                tracker,
+                                place,
+                                key.task_id,
+                                rules,
+                                deadline,
+                                resolve_dependencies=True,
+                            )
                         )
                     except TimeoutError:
                         gaps.append("linked task refresh timed out")
@@ -297,9 +328,14 @@ def refresh(
                 # Remember just the exclusion on a previously allowed link. The next
                 # hook or offline resume must not use its former eligibility.
                 denied = {t.key: t for t in feed.tasks if not associations.permitted(t, rules)}
+                for task_fact in feed.tasks:
+                    if task_fact.key not in denied:
+                        associations.withheld(project.common_dir, task_fact.key, update=False)
                 for name_key, link in links.items():
                     row = facts.local.get(name_key)
                     if row and row.delivery:
+                        if link.task and link.task.key in denied:
+                            associations.withheld(project.common_dir, link.task.key, update=True)
                         continue  # A run projection is not a personal link.
                     if link.task and link.task.key in denied:
                         observed = denied[link.task.key]
