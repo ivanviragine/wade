@@ -96,7 +96,7 @@ class GitHubProvider(AbstractTaskProvider):
         super().__init__(config)
         self._repo_nwo: str | None = None
 
-    def read_issue(self, repository: str, task_id: str) -> Task:
+    def read_issue(self, repository: str, task_id: str, *, timeout: float = 120) -> Task:
         """Read exactly this issue, even when the caller is in another repository."""
         if not re.fullmatch(r"[1-9][0-9]*", task_id):
             raise ValueError("A GitHub issue ID must be a positive decimal number.")
@@ -104,6 +104,7 @@ class GitHubProvider(AbstractTaskProvider):
         result = run(
             ["gh", "api", "--hostname", host, f"repos/{owner}/{name}/issues/{task_id}"],
             check=True,
+            timeout=timeout,
         )
         raw = json.loads(result.stdout)
         if "pull_request" in raw:

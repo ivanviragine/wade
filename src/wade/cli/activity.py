@@ -10,8 +10,9 @@ from typing import Annotated
 import typer
 
 from wade.models.activity import PersonalChange
+from wade.models.config import ProviderID
 from wade.services import activity, registration
-from wade.services.personal import registry
+from wade.services.personal import registry, tracker
 from wade.ui.console import literal
 
 repo_app = typer.Typer(
@@ -37,10 +38,25 @@ def _apply(change: PersonalChange, command: list[str], *, confirm: bool = False)
             typer.echo(literal(f"  {project.alias} · {project.root} · {mode}"))
             if project.exclude.paths:
                 typer.echo(literal("  Excluding " + ", ".join(project.exclude.paths)))
+            try:
+                provider = tracker(project) if project.root.is_dir() else project.provider
+            except registration.PERSONAL_ERRORS:
+                typer.echo("  Daily provider unavailable. Check .wade.yml.")
+                provider = None
+            if provider:
+                scope = " ".join(f"{k}={v}" for k, v in provider.settings.items())
+                ref = provider.api_token_env or ""
+                typer.echo(literal(f"  Daily reads · {provider.name} {scope} {ref}".rstrip()))
+            if project.exclude.tasks or project.exclude.lists:
+                typer.echo(
+                    literal(
+                        f"  Exclude tasks {project.exclude.tasks} · lists {project.exclude.lists}"
+                    )
+                )
         if change.refresh_hosts and change.after.installed:
             typer.echo("Tools send local events to WADE. Only registered work is recorded.")
             typer.echo(
-                "~/.wade/personal stores times, Git identity, paths and PR numbers. "
+                "~/.wade/personal stores times, Git identity, paths, task and PR metadata. "
                 "No file contents or commands."
             )
             for item in change.after.installed:
@@ -64,18 +80,53 @@ def add(
         list[str] | None,
         typer.Option("--exclude", help="Relative path or glob to omit. Repeat to add more."),
     ] = None,
+    provider: Annotated[
+        ProviderID | None, typer.Option("--provider", help="Personal task connection.")
+    ] = None,
+    team_id: str | None = typer.Option(None, "--team-id", help="ClickUp workspace ID."),
+    list_id: str | None = typer.Option(None, "--list-id", help="ClickUp list ID."),
+    token_env: str | None = typer.Option(
+        None, "--token-env", help="Name of the ClickUp token variable."
+    ),
+    tasks_file: str | None = typer.Option(None, "--tasks-file", help="Markdown tasks file."),
+    exclude_task: Annotated[
+        list[str] | None, typer.Option("--exclude-task", help="Exact task ID. Repeatable.")
+    ] = None,
+    exclude_list: Annotated[
+        list[str] | None, typer.Option("--exclude-list", help="ClickUp list ID. Repeatable.")
+    ] = None,
 ) -> None:
     """Preview and register this repository. Hooks are enabled by default."""
     with _errors():
         change = registration.add(
-            path, alias=alias, hooks=False if no_hooks else None, exclude=tuple(exclude or ())
+            path,
+            alias=alias,
+            hooks=False if no_hooks else None,
+            exclude=tuple(exclude or ()),
+            provider=registration.connection(provider, team_id, list_id, token_env, tasks_file),
+            exclude_tasks=tuple(exclude_task or ()),
+            exclude_lists=tuple(exclude_list or ()),
         )
         project = change.after.projects[-1]
         command = ["repo", "add", str(project.root), "--as", project.alias]
         if no_hooks:
             command.append("--no-hooks")
-        for pattern in exclude or []:
-            command.extend(["--exclude", pattern])
+        for flag, value in (
+            ("--provider", provider),
+            ("--team-id", team_id),
+            ("--list-id", list_id),
+            ("--token-env", token_env),
+            ("--tasks-file", tasks_file),
+        ):
+            if value is not None:
+                command.extend([flag, value])
+        for flag, values in (
+            ("--exclude", exclude),
+            ("--exclude-task", exclude_task),
+            ("--exclude-list", exclude_list),
+        ):
+            for pattern in values or []:
+                command.extend([flag, pattern])
         _apply(change, command, confirm=True)
         typer.echo(f"Registered {project.alias}. Run wade repo list for coverage.")
 
@@ -96,6 +147,12 @@ def list_repos(as_json: bool = typer.Option(False, "--json")) -> None:
             mode = (hosts or "hooks unavailable") if active else "hooks off"
             if not project.root.is_dir():
                 mode = "checkout unavailable"
+            else:
+                try:
+                    provider = tracker(project)
+                    mode += f" · {provider.name if provider else 'local only'}"
+                except registration.PERSONAL_ERRORS:
+                    mode += " · provider unavailable"
             typer.echo(literal(f"{project.alias} · {project.root} + linked worktrees · {mode}"))
 
 

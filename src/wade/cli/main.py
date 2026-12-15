@@ -81,7 +81,20 @@ def _should_print_version_banner(invoked_subcommand: str | None, argv: list[str]
 
 def _should_register_update_hint(invoked_subcommand: str | None, argv: list[str]) -> bool:
     """Return whether startup should register the delayed update hint."""
-    if invoked_subcommand in {"update", "park", "resume", "init", "repo", "activity"}:
+    if invoked_subcommand in {
+        "update",
+        "park",
+        "resume",
+        "init",
+        "repo",
+        "activity",
+        "status",
+        "today",
+        "next",
+        "standup",
+        "link",
+        "unlink",
+    }:
         return False
     return not _is_passthrough_subcommand(argv)
 
@@ -827,6 +840,14 @@ def reviews_alias(
 from wade.cli.activity import activity_app, repo_app  # noqa: E402
 from wade.cli.admin import admin_app  # noqa: E402
 from wade.cli.continuity import park_cmd, resume_cmd  # noqa: E402
+from wade.cli.daily import (  # noqa: E402
+    link_cmd,
+    next_cmd,
+    standup_cmd,
+    status_cmd,
+    today_cmd,
+    unlink_cmd,
+)
 from wade.cli.deps_session import deps_session_app  # noqa: E402
 from wade.cli.hook import hook_command  # noqa: E402
 from wade.cli.implementation_session import implementation_session_app  # noqa: E402
@@ -852,6 +873,12 @@ app.add_typer(repo_app, name="repo", rich_help_panel="Daily work")
 app.add_typer(activity_app, name="activity", rich_help_panel="Daily work")
 app.command("park", rich_help_panel="Daily work")(park_cmd)
 app.command("resume", rich_help_panel="Daily work")(resume_cmd)
+app.command("link", rich_help_panel="Daily work")(link_cmd)
+app.command("unlink", rich_help_panel="Daily work")(unlink_cmd)
+app.command("status", rich_help_panel="Daily work")(status_cmd)
+app.command("today", rich_help_panel="Daily work")(today_cmd)
+app.command("next", rich_help_panel="Daily work")(next_cmd)
+app.command("standup", rich_help_panel="Daily work")(standup_cmd)
 app.add_typer(
     worktree_app,
     name="worktree",

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,7 +20,8 @@ from wade.models.continuity import (
     TaskKey,
     WorkLinks,
 )
-from wade.services import personal
+from wade.services import associations, personal
+from wade.services.associations import filename as _filename
 from wade.utils import safe_state
 from wade.utils.task_identity import TaskIdentityError, validate_task_id
 
@@ -55,7 +55,7 @@ def _visible(state: Snapshot) -> Snapshot:
         if not personal.observes(state.checkout, rules):
             raise _ExcludedBranchError("This branch is excluded from personal tracking.")
         return personal.visible_snapshot(state, rules)
-    except (GitError, personal.PersonalError) as exc:
+    except (GitError, personal.PersonalError, associations.AssociationError) as exc:
         raise ContinuityError(str(exc)) from exc
 
 
@@ -90,6 +90,10 @@ def _task_selector(
     try:
         validate_task_id(task_id)
         if provider is None:
+            project = personal.registration(checkout.common_dir)
+            if project:
+                provider = personal.tracker(project)
+        if provider is None:
             config = primary_checkout(checkout.path) / CONFIG_FILENAME
             if not config.is_file() or not is_delivery_file(config):
                 return None
@@ -104,14 +108,7 @@ def _task_selector(
 
 
 def _directory(common_dir: Path) -> tuple[str, ...]:
-    return ("personal", "checkpoints", hashlib.sha256(bytes(common_dir)).hexdigest())
-
-
-def _filename(checkout: Checkout) -> str:
-    # Use the commit on detached HEAD so unrelated detached checkouts never collide.
-    ref = "head:" + (checkout.head or "") if checkout.branch is None else "ref:" + checkout.branch
-    key = bytes(checkout.path) + b"\0" + ref.encode()
-    return hashlib.sha256(key).hexdigest() + ".json"
+    return ("personal", "checkpoints", associations.project_id(common_dir))
 
 
 def _read(common_dir: Path, name: str) -> Checkpoint:
@@ -124,7 +121,11 @@ def _read(common_dir: Path, name: str) -> Checkpoint:
     checkout = saved.snapshot.checkout
     if checkout.common_dir != common_dir or _filename(checkout) != name:
         raise ContinuityError(f"Checkpoint {name} belongs to a different checkout.")
-    return saved
+    try:
+        links = associations.links(checkout, saved.links)
+    except associations.AssociationError as exc:
+        raise ContinuityError(str(exc)) from exc
+    return saved.model_copy(update={"links": links})
 
 
 def has_checkpoint(checkout: Checkout) -> bool:
@@ -184,7 +185,11 @@ def park(
             # Git path/status pairs cannot establish that two dirty files match.
             if last_check is None and not state.changes and state == previous.snapshot:
                 last_check = previous.last_check
-    links = links or WorkLinks()
+    if links is None:
+        try:
+            links = associations.links(checkout, WorkLinks())
+        except associations.AssociationError as exc:
+            raise ContinuityError(str(exc)) from exc
     if links.pr and links.pr.repository != checkout.repository:
         raise ContinuityError("The linked PR belongs to a different repository.")
     task = links.task
@@ -243,7 +248,16 @@ def resume(
             continue
         if task_id is not None:
             task = item.links.task
-            if task is None or task.task_id != task_id or (scoped_task and task != scoped_task):
+            if task is None:
+                continue
+            if task.task_id != task_id:
+                link_record = associations.current(saved)
+                if not link_record or not link_record.task or link_record.task.custom_id != task_id:
+                    continue
+            if scoped_task and (task.provider, task.scope) != (
+                scoped_task.provider,
+                scoped_task.scope,
+            ):
                 continue
             if task.provider == ProviderID.GITHUB and task.scope != here.repository:
                 continue

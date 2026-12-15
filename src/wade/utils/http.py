@@ -51,9 +51,14 @@ class HTTPClient:
         self,
         path: str,
         params: dict[str, Any] | None = None,
+        *,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         """Send a GET request and return parsed JSON."""
-        resp = self._client.get(path, params=params)
+        if timeout is None:
+            resp = self._client.get(path, params=params)
+        else:
+            resp = self._client.get(path, params=params, timeout=timeout)
         self._raise_for_status(resp)
         return self._parse_json(resp)
 

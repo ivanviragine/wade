@@ -1,0 +1,150 @@
+"""Facts for personal use. None of these records approve work or satisfy a review."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+from wade.models.activity import Evidence, Exclusions, Location, Registration
+from wade.models.config import Tracker
+from wade.models.continuity import Checkout, Checkpoint, PullRequestKey, Snapshot, TaskKey
+
+
+class _Fact(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class TaskFact(_Fact):
+    key: TaskKey
+    title: str
+    status: str
+    closed: bool
+    observed_at: AwareDatetime
+    custom_id: str | None = None
+    list_id: str | None = None
+    url: str | None = None
+    assigned: bool | None = None
+    blocked: bool = False
+    due: date | None = None
+    priority: int | None = None
+
+
+class ReviewFact(_Fact):
+    submitted_at: AwareDatetime
+    by_viewer: bool
+    automated: bool
+    state: str
+    url: str
+
+
+class PullFact(_Fact):
+    key: PullRequestKey
+    url: str
+    branch: str
+    head_repository: str | None
+    head: str
+    base: str
+    state: Literal["draft", "ready", "closed", "merged"]
+    created_at: AwareDatetime
+    merged_at: AwareDatetime | None = None
+    author: bool
+    requested: bool
+    checks: str | None
+    decision: str | None
+    open_threads: int | None
+    tasks: tuple[TaskKey, ...] = ()
+    reviews: tuple[ReviewFact, ...] = ()
+    commits: tuple[str, ...] = ()
+
+
+class Feed(_Fact):
+    observed_at: AwareDatetime
+    tasks: tuple[TaskFact, ...] = ()
+    pulls: tuple[PullFact, ...] = ()
+    gaps: tuple[str, ...] = ()
+
+
+class Association(_Fact):
+    """An explicit branch link or a PR verified during refresh."""
+
+    checkout: Checkout
+    task: TaskFact | None = None
+    pr: PullRequestKey | None = None
+
+
+class Coverage(_Fact):
+    project: str
+    source: str
+    at: AwareDatetime | None = None
+    state: Literal["current", "cached", "unavailable"]
+    gaps: tuple[str, ...] = ()
+
+
+class LocalWork(_Fact):
+    project: str
+    location: Location
+    linked_at: AwareDatetime | None = None
+    snapshot: Snapshot | None = None
+    checkpoint: Checkpoint | None = None
+    events: tuple[Evidence, ...] = ()
+
+
+class ProjectFacts(BaseModel):
+    project: Registration
+    rules: Exclusions
+    primary: Checkout
+    tracker: Tracker | None
+    local: dict[str, LocalWork] = Field(default_factory=dict)
+    links: dict[str, Association] = Field(default_factory=dict)
+    tasks: dict[TaskKey, TaskFact] = Field(default_factory=dict)
+    pulls: dict[PullRequestKey, PullFact] = Field(default_factory=dict)
+    hidden: set[str] = Field(default_factory=set)
+    gaps: list[str] = Field(default_factory=list)
+    sources: list[Coverage] = Field(default_factory=list)
+
+
+class Work(BaseModel):
+    """One verified task, distinct PR or independent checkout."""
+
+    project: str
+    task: TaskFact | None = None
+    local: list[LocalWork] = Field(default_factory=list)
+    pulls: list[PullFact] = Field(default_factory=list)
+    commits: list[Evidence] = Field(default_factory=list)
+    suggestion: str | None = None
+    uncertain: bool = False
+
+
+class Action(_Fact):
+    project: str
+    subject: str
+    reason: str
+    task: TaskKey | None = None
+    pr: PullRequestKey | None = None
+    actionable: bool = True
+
+
+class Daily(_Fact):
+    date: date
+    work: tuple[Work, ...]
+    attention: tuple[Action, ...]
+    coverage: tuple[Coverage, ...]
+
+
+class NextAction(_Fact):
+    action: Action | None
+    coverage: tuple[Coverage, ...]
+
+
+class ReportLine(_Fact):
+    text: str
+    evidence: tuple[str, ...]
+
+
+class Standup(_Fact):
+    date: date
+    observed: tuple[ReportLine, ...]
+    plans: tuple[str, ...]
+    coverage: tuple[Coverage, ...]

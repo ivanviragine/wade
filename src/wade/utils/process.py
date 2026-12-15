@@ -39,7 +39,7 @@ def _decode_stream(value: str | bytes | None) -> str | None:
 def run(
     command: list[str],
     cwd: Path | str | None = None,
-    timeout: int = 120,
+    timeout: float = 120,
     check: bool = True,
     capture: bool = True,
     input_text: str | None = None,

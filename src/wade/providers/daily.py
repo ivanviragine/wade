@@ -1,0 +1,225 @@
+"""Bounded, read-only provider observations. Never retain task or review bodies."""
+
+from __future__ import annotations
+
+import json
+import time
+from datetime import UTC, date, datetime
+from typing import Any, Literal
+
+from wade.models.config import ProviderID
+from wade.models.continuity import PullRequestKey, TaskKey
+from wade.models.daily import Feed, PullFact, ReviewFact, TaskFact
+from wade.models.task import Task, TaskState, parse_dependency_refs
+from wade.utils.process import run
+
+# One request per repository. Surface truncation rather than presenting a
+# partial or inaccessible review history as complete.
+_GITHUB = """query($owner:String!, $name:String!) {
+  viewer { login }
+  repository(owner:$owner, name:$name) {
+    nameWithOwner
+    pullRequests(first:25, orderBy:{field:UPDATED_AT, direction:DESC}) {
+      pageInfo{hasNextPage}
+      nodes {
+        number url headRefName headRefOid baseRefName state isDraft createdAt mergedAt
+        viewerDidAuthor headRepository { nameWithOwner }
+        closingIssuesReferences(first:5) {
+          pageInfo{hasNextPage} nodes {number repository{nameWithOwner}}
+        }
+        reviewDecision
+        reviewRequests(first:10) {nodes {requestedReviewer {... on User {login}}}}
+        reviews(last:15) {
+          pageInfo{hasPreviousPage}
+          nodes {
+            state url viewerDidAuthor submittedAt author{__typename login}
+            comments(first:10){ nodes{replyTo{id}} }
+          }
+        }
+        reviewThreads(first:30) {pageInfo{hasNextPage} nodes {isResolved isOutdated}}
+        changes: commits(last:50) {pageInfo{hasPreviousPage} nodes{commit{oid}}}
+        commits(last:1) {nodes{commit { oid statusCheckRollup{state} }}}
+      }
+    }
+    issues(first:25, states:[OPEN], orderBy:{field:UPDATED_AT, direction:DESC}) {
+      pageInfo{hasNextPage}
+      nodes {
+        number title url state
+        assignees(first:15) { nodes{login} }
+        milestone{dueOn}
+        labels(first:20) {nodes{name}}
+        blockedBy(first:10) {pageInfo{hasNextPage} nodes{number state repository{nameWithOwner}}}
+      }
+    }
+  }
+}"""
+
+
+def remaining(deadline: float) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("Daily refresh deadline reached.")
+    return left
+
+
+def _nodes(raw: dict[str, Any], field: str, gaps: set[str]) -> list[dict[str, Any]]:
+    connection = raw.get(field)
+    label = {
+        "pullRequests": "pull requests",
+        "reviewThreads": "review threads",
+        "closingIssuesReferences": "issue links",
+        "changes": "PR commits",
+        "reviewRequests": "review requests",
+        "blockedBy": "prerequisites",
+    }.get(field, field)
+    if not isinstance(connection, dict) or not isinstance(connection.get("nodes"), list):
+        gaps.add(f"{label} unavailable")
+        return []
+    if any(connection.get("pageInfo", {}).values()):
+        gaps.add(f"partial {label}")
+    return [value for value in connection["nodes"] if isinstance(value, dict)]
+
+
+def _github_issue(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> TaskFact:
+    labels = {str(item["name"]).casefold() for item in _nodes(row, "labels", gaps)}
+    blocked = any(item.get("state") != "CLOSED" for item in _nodes(row, "blockedBy", gaps))
+    due = (row.get("milestone") or {}).get("dueOn")
+    return TaskFact(
+        key=TaskKey(provider=ProviderID.GITHUB, scope=repository, task_id=str(row["number"])),
+        title=row["title"],
+        status=row["state"].lower(),
+        closed=row["state"] == "CLOSED",
+        observed_at=datetime.now(UTC),
+        url=row["url"],
+        assigned=any(a["login"] == viewer for a in _nodes(row, "assignees", gaps)),
+        blocked=blocked or "blocked" in labels,
+        due=date.fromisoformat(due[:10]) if due else None,
+        priority=1 if labels & {"urgent", "priority:high", "p0", "p1"} else None,
+    )
+
+
+def _pull(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> PullFact:
+    host = repository.split("/")[0]
+    reviews = []
+    for item in _nodes(row, "reviews", gaps):
+        if not item.get("submittedAt") or item.get("state") == "PENDING":
+            continue
+        comments = (item.get("comments") or {}).get("nodes") or []
+        if item["state"] == "COMMENTED" and comments and all(c.get("replyTo") for c in comments):
+            continue
+        author = item.get("author") or {}
+        reviews.append(
+            ReviewFact(
+                submitted_at=item["submittedAt"],
+                url=item["url"],
+                state=item["state"],
+                by_viewer=item["viewerDidAuthor"],
+                automated=author.get("__typename") == "Bot"
+                or str(author.get("login", "")).endswith("[bot]"),
+            )
+        )
+    commits = _nodes(row, "commits", gaps)
+    commit = commits[-1]["commit"] if commits else {}
+    checks = (
+        (commit.get("statusCheckRollup") or {}).get("state")
+        if commit.get("oid") == row["headRefOid"]
+        else None
+    )
+    refs = tuple(
+        TaskKey(
+            provider=ProviderID.GITHUB,
+            scope=f"{host}/{ref['repository']['nameWithOwner']}".lower(),
+            task_id=str(ref["number"]),
+        )
+        for ref in _nodes(row, "closingIssuesReferences", gaps)
+    )
+    head_repo = (row.get("headRepository") or {}).get("nameWithOwner")
+    threads = _nodes(row, "reviewThreads", gaps)
+    state: Literal["draft", "ready", "closed", "merged"]
+    if row["state"] == "MERGED":
+        state = "merged"
+    elif row["state"] == "CLOSED":
+        state = "closed"
+    elif row["state"] == "OPEN":
+        state = "draft" if row["isDraft"] else "ready"
+    else:
+        raise ValueError("Unrecognized pull request state.")
+    return PullFact(
+        key=PullRequestKey(repository=repository, number=row["number"]),
+        url=row["url"],
+        branch=row["headRefName"],
+        head=row["headRefOid"],
+        base=row["baseRefName"],
+        head_repository=f"{host}/{head_repo}".lower() if head_repo else None,
+        created_at=row["createdAt"],
+        merged_at=row.get("mergedAt"),
+        state=state,
+        author=row["viewerDidAuthor"],
+        requested=any(
+            (r.get("requestedReviewer") or {}).get("login") == viewer
+            for r in _nodes(row, "reviewRequests", gaps)
+        ),
+        checks=checks,
+        decision=row.get("reviewDecision"),
+        tasks=refs,
+        reviews=tuple(reviews),
+        commits=tuple(c["commit"]["oid"] for c in _nodes(row, "changes", gaps)),
+        open_threads=sum(not t["isResolved"] and not t["isOutdated"] for t in threads)
+        if (row.get("reviewThreads") or {}).get("nodes") is not None
+        else None,
+    )
+
+
+def github(repository: str, deadline: float) -> Feed:
+    host, owner, name = repository.split("/")
+    response = run(
+        [
+            "gh",
+            "api",
+            "graphql",
+            "--hostname",
+            host,
+            "-f",
+            "query=" + _GITHUB,
+            "-f",
+            "owner=" + owner,
+            "-f",
+            "name=" + name,
+        ],
+        timeout=remaining(deadline),
+        check=False,
+    )
+    if response.returncode:
+        raise ValueError("GitHub read failed.")
+    result = json.loads(response.stdout)
+    if result.get("errors"):
+        raise ValueError("GitHub returned an incomplete response.")
+    data = result["data"]
+    repo = data["repository"]
+    viewer = data["viewer"]["login"]
+    if not viewer or repo["nameWithOwner"].lower() != f"{owner}/{name}":
+        raise ValueError("Could not verify the repository and viewer.")
+    gaps: set[str] = set()
+    tasks = tuple(
+        _github_issue(repository, row, viewer, gaps) for row in _nodes(repo, "issues", gaps)
+    )
+    pulls = tuple(
+        _pull(repository, row, viewer, gaps) for row in _nodes(repo, "pullRequests", gaps)
+    )
+    return Feed(observed_at=datetime.now(UTC), tasks=tasks, pulls=pulls, gaps=tuple(sorted(gaps)))
+
+
+def task_fact(task: Task, key: TaskKey, closed: set[str] | None = None) -> TaskFact:
+    """Single verified issue or Markdown task. Keep the body out of personal storage."""
+    if task.id != key.task_id:
+        raise ValueError("Provider returned another task.")
+    deps = parse_dependency_refs(task.body, key.provider.value)["depends_on"]
+    return TaskFact(
+        key=key,
+        title=task.title,
+        status=task.state.value,
+        closed=task.state == TaskState.CLOSED,
+        url=task.url,
+        observed_at=datetime.now(UTC),
+        blocked=any(dep not in (closed or set()) for dep in deps),
+    )

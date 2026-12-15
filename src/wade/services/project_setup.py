@@ -21,7 +21,7 @@ from wade.git.delivery import (
     remote_target,
 )
 from wade.git.repo import GitError
-from wade.models.config import ProviderID
+from wade.models.config import ProviderID, Tracker
 from wade.models.recipe import (
     Checks,
     DeliveryConfig,
@@ -32,7 +32,6 @@ from wade.models.recipe import (
     Setup,
     SetupApproval,
     Tools,
-    Tracker,
 )
 from wade.models.task import Complexity
 from wade.services.approval import confirm_action

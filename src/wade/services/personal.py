@@ -10,7 +10,9 @@ from pathspec import GitIgnoreSpec
 from pydantic import ValidationError
 
 from wade.models.activity import Exclusions, Location, Registration, Registry
+from wade.models.config import Tracker
 from wade.models.continuity import Checkout, Snapshot
+from wade.services import associations
 from wade.utils import safe_state
 
 PERSONAL = ("personal",)
@@ -53,6 +55,26 @@ def by_alias(alias: str, state: Registry | None = None) -> Registration:
     raise PersonalError(f"Unknown repository {alias!r}. Run wade repo list.")
 
 
+def tracker(project: Registration) -> Tracker | None:
+    """A personal connection is scoped to this registration, never to delivery."""
+    from wade.config.loader import ConfigError, is_delivery_file
+    from wade.config.recipes import parse_settings
+    from wade.git.checkout import origin_repository
+
+    if project.provider:
+        return project.provider
+    path = project.root / ".wade.yml"
+    if path.is_symlink():
+        raise PersonalError("Cannot read project settings through a symlink.")
+    if path.is_file() and is_delivery_file(path):
+        try:
+            return parse_settings(path.read_bytes()).provider
+        except ConfigError:
+            raise PersonalError("Check the provider and project settings in .wade.yml.") from None
+    origin = origin_repository(project.root)
+    return Tracker() if origin and origin.startswith("github.com/") else None
+
+
 def exclusions(project: Registration) -> Exclusions:
     """Personal filters always apply, including while working on a different branch."""
     return project_exclusions(project.root, project.exclude)
@@ -88,7 +110,16 @@ def project_exclusions(root: Path, local: Exclusions | None = None) -> Exclusion
 
 
 def observes(location: Location | Checkout, rules: Exclusions) -> bool:
-    return not any(fnmatchcase(location.branch or "", glob) for glob in rules.branches)
+    if any(fnmatchcase(location.branch or "", glob) for glob in rules.branches):
+        return False
+    if rules.tasks or rules.lists:
+        try:
+            link = associations.read(location)
+        except associations.AssociationError:
+            return False
+        if link and link.task and not associations.permitted(link.task, rules):
+            return False
+    return True
 
 
 @lru_cache(maxsize=64)
