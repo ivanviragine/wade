@@ -128,6 +128,7 @@ class ProjectFacts(BaseModel):
     pulls: dict[PullRequestKey, PullFact] = Field(default_factory=dict)
     hidden: set[str] = Field(default_factory=set)
     historical: set[str] = Field(default_factory=set)
+    recheck: set[TaskKey] = Field(default_factory=set, exclude=True)
     conflicts: set[str] = Field(default_factory=set)
     gaps: list[str] = Field(default_factory=list)
     sources: list[Coverage] = Field(default_factory=list)

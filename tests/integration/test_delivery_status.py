@@ -357,7 +357,8 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
         if path == "/api/v2/user":
             return {"user": {"id": 1}}
         if path == "/api/v2/list/payments/task":
-            return {"tasks": [] if mode == "off_page" else [issue]}
+            on_page = mode != "off_page" and issue["list"]["id"] == "payments"
+            return {"tasks": [issue] if on_page else []}
         if path == "/api/v2/task/PAY-142":
             if (kwargs["params"] or {}).get("custom_task_ids") != "true":
                 raise APIError(404, "Unknown native task")
@@ -441,10 +442,24 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
             assert not fire(
                 "claude", "PostToolUse", tool_name="Edit", tool_input={"file_path": "private-file"}
             )
-        issue["list"]["id"] = "payments"
-        invoke("status")
+        issue["list"]["id"] = "other-allowed"
+        with monkeypatch.context() as context:
+            context.setattr(HTTPClient, "get", Mock(side_effect=TimeoutError))
+            assert saved.id not in invoke("status", "--json")
+        assert saved.id not in invoke("status", "--offline", "--json")
         active = invoke("status", "--json")
-        assert saved.id in active and "private-file" not in active
+        assert saved.id in active and "private-file" not in active and "QA" in active
+        assert saved.id in invoke("status", "--offline", "--json")
+        issue["list"]["id"] = "private"
+        assert saved.id not in invoke("status", "--json")
+        issue["list"]["id"] = "payments"
+        assert saved.id in invoke("status", "--json")
+        merge(host)
+        issue["list"]["id"] = "private"
+        assert saved.id not in invoke("status", "--json")
+        issue["list"]["id"] = "other-allowed"
+        assert "Verified" in invoke("task", "close", "PAY-142")
+        assert writes == ["Done"]
         # A missing list does not establish permission to observe this branch.
         saved.preview = saved.preview.model_copy(update={"list_id": None})
         records.save(saved)

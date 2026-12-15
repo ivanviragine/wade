@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 from wade.models.activity import Location
+from wade.models.config import ProviderID
 from wade.models.continuity import Checkout
 from wade.models.daily import Association, DeliveryFact, LocalWork, ProjectFacts, TaskFact
 from wade.models.run import Run
@@ -65,6 +66,14 @@ def attach(facts: ProjectFacts, day: date) -> None:
         ):
             facts.hidden.add(run.branch)
             facts.local.pop(name, None)
+            # The task can move again, including to a different allowed list.
+            # Carry only its identity until a fresh provider read permits it.
+            if (
+                key.provider == ProviderID.CLICKUP
+                and associations.permitted(run.preview, facts.rules)
+                and associations.withheld(run.common, key)
+            ):
+                facts.recheck.add(key)
             continue
         row = facts.local.get(name)
         if not row:

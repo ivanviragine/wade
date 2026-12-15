@@ -324,6 +324,8 @@ def refresh(
                 and name in facts.local
                 and (name not in facts.historical or link.pr in recent)
             }
+            if source == ProviderID.CLICKUP:
+                linked.update(facts.recheck)
             if tracker and tracker.name == source:
                 # A listed task can have dependencies outside the page. Resolve
                 # them for linked work only, leaving unverified items unknown.

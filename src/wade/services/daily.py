@@ -148,8 +148,8 @@ def _share(deadline: float, remaining: int) -> float:
 
 
 def _providers(
-    facts: ProjectFacts, pages: dict[str, Feed], *, offline: bool, deadline: float
-) -> None:
+    facts: ProjectFacts, pages: dict[str, Feed], *, day: date, offline: bool, deadline: float
+) -> ProjectFacts:
     tracker = facts.tracker
     sources = [tracker.name] if tracker else []
     if (facts.primary.repository or "").startswith(
@@ -162,12 +162,33 @@ def _providers(
         feed, coverage = daily_sources.refresh(
             facts, source, pages, offline=offline, deadline=_share(deadline, len(sources) - index)
         )
+        if (
+            source == ProviderID.CLICKUP
+            and coverage.state == "current"
+            and feed
+            and facts.recheck
+            and any(t.key in facts.recheck for t in feed.tasks)
+        ):
+            # Only a fresh, filtered task can clear a withheld marker. Rebuild
+            # the local view so approval sees the actual checkout on this read.
+            try:
+                current = _local(facts.project, day)
+            except _LOCAL_ERRORS:
+                facts.gaps.append("could not refresh local delivery evidence")
+            else:
+                if (
+                    current.tracker == tracker
+                    and current.rules == facts.rules
+                    and current.primary == facts.primary
+                ):
+                    facts = current
         facts.sources.append(coverage)
         if feed is not None:
             facts.tasks.update((task.key, task) for task in feed.tasks)
             facts.pulls.update((pull.key, pull) for pull in feed.pulls)
         if source == ProviderID.CLICKUP:
             _check_links(facts)
+    return facts
 
 
 def _match(facts: ProjectFacts, local: LocalWork, pinned: PullRequestKey | None) -> list[PullFact]:
@@ -478,7 +499,10 @@ def collect(
     groups: dict[TaskKey | PullRequestKey | str, Work] = {}
     pages: dict[str, Feed] = {}
     for index, facts in enumerate(valid):
-        _providers(facts, pages, offline=offline, deadline=_share(deadline, len(valid) - index))
+        facts = _providers(
+            facts, pages, day=day, offline=offline, deadline=_share(deadline, len(valid) - index)
+        )
+        valid[index] = facts
         _combine(facts, groups)
         if not state.enabled or not facts.project.hooks or not state.installed:
             facts.gaps.append("no hook coverage")
