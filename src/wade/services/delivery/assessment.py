@@ -105,7 +105,11 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
     author = choice.reviewer if choice else run.preview.recipe.writer
     if not author:
         raise DeliveryError("This review needs its configured runner. Select a supported reviewer.")
-    attempts = [item for item in run.attempts if item.stage == stage]
+    # Explicit cancellation preserves the pending round, even during a focused
+    # verification. Failed calls and timeouts still consume their allowance.
+    attempts = [
+        item for item in run.attempts if item.stage == stage and item.outcome != "cancelled"
+    ]
     last = attempts[-1] if attempts else None
     explanation = run.submission.explanation if run.submission else ""
     result = None

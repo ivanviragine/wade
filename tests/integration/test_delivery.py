@@ -851,3 +851,32 @@ def test_node_dependency_only_change_reruns_without_waiving_script_changes(host:
     paths = commit(run, "scripts/verify.mjs", "process.exit(0)")
     pending = verification.rules_changed(run, paths)
     assert pending and "scripts/verify.mjs" in pending.message
+
+
+@pytest.mark.parametrize("focused", [False, True])
+def test_explicit_cancellation_keeps_the_same_pending_round(
+    host: Host, monkeypatch: pytest.MonkeyPatch, focused: bool
+) -> None:
+    cancelled = api.AskResult(
+        status=api.AskStatus.CANCELLED,
+        delivery="prompt",
+        duration_seconds=1,
+        provenance=api.CliProvenance(tool=AIToolID.CLAUDE),
+        error="Cancelled",
+    )
+    host.review.side_effect = [*([response(BLOCK)] if focused else []), cancelled, response(PASS)]
+    script = f"echo first > fix.py\n{SUBMIT} > ../one\n"
+    if focused:
+        script += f"echo repaired > fix.py\n{SUBMIT} > ../two\n"
+    fake_writer(host.root, monkeypatch, script)
+    assert "parked" in invoke("implement", "42")
+    paused = host.saved()
+    assert paused.attempts[-1].outcome == "cancelled" and not host.mutations
+    assert "Ready for review" in invoke("resume", "42")
+    saved = host.saved()
+    assert [(a.round, a.focused, a.outcome) for a in saved.attempts[-2:]] == [
+        (1, focused, "cancelled"),
+        (1, focused, "succeeded"),
+    ]
+    assert saved.repairs == int(focused)
+    host.prompt.assert_called_once()
