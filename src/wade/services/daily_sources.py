@@ -18,10 +18,10 @@ from wade.git.repo import GitError
 from wade.models.activity import Exclusions, Registration
 from wade.models.config import ProviderID, Tracker
 from wade.models.continuity import Checkout, TaskKey
-from wade.models.daily import Association, Coverage, Feed, TaskFact
+from wade.models.daily import Association, Coverage, Feed, ProjectFacts, TaskFact
 from wade.models.task import TaskState
 from wade.providers import daily as sources
-from wade.providers.clickup import ClickUpProvider
+from wade.providers.clickup import ClickUpProvider, MissingClickUpTokenError
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
 from wade.services import associations, personal
@@ -45,6 +45,7 @@ _READ_ERRORS = (
     subprocess.TimeoutExpired,
 )
 DEFAULT_SECONDS = 10
+_TIMEOUTS = (TimeoutError, subprocess.TimeoutExpired, httpx.TimeoutException)
 
 
 def _read_one(
@@ -72,6 +73,10 @@ def _read_one(
         else:
             task = MarkdownIssueProvider(tracker, project_root=project.root).read_task(task_id)
             item = sources.task_fact(task, key)
+    except _TIMEOUTS:
+        raise TimeoutError("Task lookup timed out. Check the connection and try again.") from None
+    except MissingClickUpTokenError as exc:
+        raise personal.PersonalError(str(exc)) from None
     except _READ_ERRORS:
         raise personal.PersonalError(
             f"Cannot verify this {tracker.name} task. Check the ID, connection and access."
@@ -90,9 +95,9 @@ def link(path: Path, task_id: str | None) -> Association:
     before = associations.read(place)
     same = before and before.checkout.repository == place.repository
     if task_id is None:
-        if not same or not before or not before.task:
+        if not before or not before.task:
             return Association(checkout=place)
-        after = before.model_copy(update={"task": None})
+        after = Association(checkout=place, pr=before.pr if same else None)
     else:
         rules = personal.exclusions(project)
         if not personal.observes(place, rules):
@@ -156,12 +161,12 @@ def _fetch(
     tasks = MarkdownIssueProvider(tracker, project_root=project.root).list_tasks(
         state=None, limit=501
     )
-    closed = {t.id for t in tasks if t.state == TaskState.CLOSED}
+    completed = {t.id: t.state == TaskState.CLOSED for t in tasks}
     scope = task_key(checkout, tracker, tasks[0].id).scope if tasks else ""
     return Feed(
         observed_at=datetime.now(UTC),
         tasks=tuple(
-            sources.task_fact(t, TaskKey(provider=source, scope=scope, task_id=t.id), closed)
+            sources.task_fact(t, TaskKey(provider=source, scope=scope, task_id=t.id), completed)
             for t in tasks[:500]
         ),
         gaps=("partial Markdown list",) if len(tasks) > 500 else (),
@@ -198,22 +203,18 @@ def _filter(
 
 
 def refresh(
-    project: Registration,
-    tracker: Tracker | None,
-    place: Checkout,
+    facts: ProjectFacts,
     source: ProviderID,
-    rules: Exclusions,
-    links: dict[str, Association],
-    hidden: set[str],
     *,
     offline: bool,
     deadline: float,
 ) -> tuple[Feed | None, Coverage]:
+    project, tracker, place = facts.project, facts.tracker, facts.primary
+    rules, links, hidden = facts.rules, facts.links, facts.hidden
     identity = (
         place.repository,
         tracker.model_dump_json() if tracker else None,
         rules.model_dump_json(),
-        sorted(hidden),
     )
     name = source.value + "-" + hashlib.sha256(repr(identity).encode()).hexdigest() + ".json"
     folder = ("personal", "observations", associations.project_id(project.common_dir))
@@ -226,10 +227,13 @@ def refresh(
         )
     if not skip:
         try:
+            if not local:
+                sources.remaining(deadline)
             feed = _fetch(source, project, tracker, place, deadline)
             # A linked issue can be closed or outside the first provider page.
             known = {t.key for t in feed.tasks}
             gaps = list(feed.gaps)
+            timed_out = False
             extra = []
             linked = {b.task.key for b in links.values() if b.task}
             if tracker and tracker.name == source:
@@ -243,6 +247,10 @@ def refresh(
                         extra.append(
                             _read_one(project, tracker, place, key.task_id, rules, deadline)
                         )
+                    except TimeoutError:
+                        gaps.append("linked task refresh timed out")
+                        timed_out = True
+                        break
                     except _READ_ERRORS:
                         gaps.append("linked task unavailable")
             feed = feed.model_copy(
@@ -270,7 +278,7 @@ def refresh(
                         except (OSError, ValueError):
                             gaps.append("could not save changed exclusions")
             feed = _filter(feed, rules, tracker, hidden)
-            if not safe_state.atomic_write_state_file(
+            if not timed_out and not safe_state.atomic_write_state_file(
                 Path.home(), folder, name, feed.model_dump_json().encode()
             ):
                 gaps.append("could not save offline copy")
@@ -281,8 +289,10 @@ def refresh(
                 state="current",
                 gaps=tuple(dict.fromkeys(gaps)),
             )
-        except (TimeoutError, subprocess.TimeoutExpired, httpx.TimeoutException):
+        except _TIMEOUTS:
             message = "refresh timed out"
+        except MissingClickUpTokenError as exc:
+            message = str(exc)
         except _READ_ERRORS:
             pass
     data = safe_state.read_state_file(Path.home(), folder, name)

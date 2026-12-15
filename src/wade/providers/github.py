@@ -103,9 +103,11 @@ class GitHubProvider(AbstractTaskProvider):
         host, owner, name = repository.split("/")
         result = run(
             ["gh", "api", "--hostname", host, f"repos/{owner}/{name}/issues/{task_id}"],
-            check=True,
+            check=False,
             timeout=timeout,
         )
+        if result.returncode:
+            raise ValueError("Cannot read this GitHub issue. Check the ID and gh authentication.")
         raw = json.loads(result.stdout)
         if "pull_request" in raw:
             raise ValueError(f"#{task_id} is a pull request. Use wade resume --pr {task_id}.")

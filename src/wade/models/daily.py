@@ -26,7 +26,7 @@ class TaskFact(_Fact):
     list_id: str | None = None
     url: str | None = None
     assigned: bool | None = None
-    blocked: bool = False
+    blocked: bool | None = False
     due: date | None = None
     priority: int | None = None
 
@@ -116,9 +116,14 @@ class Work(BaseModel):
     suggestion: str | None = None
     uncertain: bool = False
 
+    @property
+    def projects(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys([self.project, *(row.project for row in self.local)]))
+
 
 class Action(_Fact):
     project: str
+    projects: tuple[str, ...]
     subject: str
     reason: str
     task: TaskKey | None = None

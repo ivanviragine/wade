@@ -33,7 +33,7 @@ def _changed(work: Work) -> bool:
 def suggestion(work: Work, tracker: Tracker, fresh_pr: bool) -> str | None:
     """A proposal only. Refuse to guess when labels or evidence conflict."""
     task = work.task
-    if not task or task.closed or task.blocked or work.uncertain:
+    if not task or task.closed or task.blocked is not False or work.uncertain:
         return None
     names: dict[str, tuple[str, ...]] = {
         "todo": ("To Do", "Open", "Backlog"),
@@ -106,6 +106,8 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
                 reasons.append((1, f"Review feedback on PR #{p.key.number}"))
         if blocked:
             reasons.append((0, "Blocked by task status or prerequisites"))
+        elif task and not task.closed and task.blocked is None:
+            reasons.append((3, "Check unresolved prerequisites"))
         if task and not task.closed and task.due and task.due <= day:
             reasons.append((1, f"Due {task.due}"))
         if work.suggestion and task:
@@ -122,6 +124,7 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
         rank, reason = min(reasons)
         action = Action(
             project=work.project,
+            projects=work.projects,
             subject=subject(work),
             reason=reason,
             task=task.key if task else None,
@@ -184,7 +187,8 @@ def standup(view: Daily, plans: tuple[str, ...]) -> Standup:
             submitted = [r for r in pull.reviews if r.submitted_at.astimezone().date() == view.date]
             mine = [r for r in submitted if r.by_viewer and not r.automated]
             if mine and not pull.author:
-                parts.append(f"Reviewed {work.project} #{number}")
+                project = work.project if len(work.projects) == 1 else pull.key.repository
+                parts.append(f"Reviewed {project} #{number}")
                 refs.extend(r.url for r in mine)
             if pull.author:
                 for automated, kind in ((True, "Automated review"), (False, "Incoming review")):

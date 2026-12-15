@@ -32,8 +32,8 @@ _GITHUB = """query($owner:String!, $name:String!) {
         reviews(last:15) {
           pageInfo{hasPreviousPage}
           nodes {
-            state url viewerDidAuthor submittedAt author{__typename login}
-            comments(first:10){ nodes{replyTo{id}} }
+            state url body viewerDidAuthor submittedAt author{__typename login}
+            comments(first:10){ pageInfo{hasNextPage} nodes{replyTo{id}} }
           }
         }
         reviewThreads(first:30) {pageInfo{hasNextPage} nodes {isResolved isOutdated}}
@@ -104,9 +104,12 @@ def _pull(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> 
     for item in _nodes(row, "reviews", gaps):
         if not item.get("submittedAt") or item.get("state") == "PENDING":
             continue
-        comments = (item.get("comments") or {}).get("nodes") or []
-        if item["state"] == "COMMENTED" and comments and all(c.get("replyTo") for c in comments):
-            continue
+        if item["state"] == "COMMENTED" and not (item.get("body") or "").strip():
+            # GitHub also records a review when someone only replies in a thread.
+            # A summary or an original inline comment is positive evidence.
+            comments = _nodes(item, "comments", gaps)
+            if not any("replyTo" in c and c["replyTo"] is None for c in comments):
+                continue
         author = item.get("author") or {}
         reviews.append(
             ReviewFact(
@@ -209,7 +212,15 @@ def github(repository: str, deadline: float) -> Feed:
     return Feed(observed_at=datetime.now(UTC), tasks=tasks, pulls=pulls, gaps=tuple(sorted(gaps)))
 
 
-def task_fact(task: Task, key: TaskKey, closed: set[str] | None = None) -> TaskFact:
+def blocked_by(ids: list[str], completed: dict[str, bool] | None) -> bool | None:
+    """A missing prerequisite is unknown. An observed open one blocks the task."""
+    states = completed or {}
+    if any(states.get(i) is False for i in ids):
+        return True
+    return None if any(i not in states for i in ids) else False
+
+
+def task_fact(task: Task, key: TaskKey, completed: dict[str, bool] | None = None) -> TaskFact:
     """Single verified issue or Markdown task. Keep the body out of personal storage."""
     if task.id != key.task_id:
         raise ValueError("Provider returned another task.")
@@ -221,5 +232,5 @@ def task_fact(task: Task, key: TaskKey, closed: set[str] | None = None) -> TaskF
         closed=task.state == TaskState.CLOSED,
         url=task.url,
         observed_at=datetime.now(UTC),
-        blocked=any(dep not in (closed or set()) for dep in deps),
+        blocked=blocked_by(deps, completed),
     )

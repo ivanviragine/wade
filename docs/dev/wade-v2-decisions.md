@@ -74,4 +74,8 @@ Keep the commit ID and time even for a very large commit. Show a partial path sa
 
 **Link work without taking it over.** Store the task association separately from the checkpoint so a developer can link after parking and undo that link offline. Only a unique repository, branch and commit match on refresh can attach a browser PR to a checkpoint. A conflicting issue link or ambiguous PR keeps the evidence separate. Reuse the same observations for all four commands. Status suggestions need current evidence and a known mapping.
 
+After discovery, a verified PR stays attached to its branch when the developer adds a local commit. Report the difference and withhold a status suggestion until the heads agree. Check saved associations on inactive branches before showing provider results under task or list exclusions. Otherwise switching away from a private branch could reveal its PR.
+
+When two registrations refer to the same verified task, show it once and identify each checkout's project. Require fresh, compatible tracker observations across that work before suggesting a move. A missing prerequisite is a reason to check the dependency. Only an observed open prerequisite or explicit block holds the work back.
+
 **Count what happened once.** A checkout can contain a day's worth of already merged changes. Attribute local commits using membership in the observed PRs and leave ambiguous history separate. A review needs a submission, the correct viewer and the local reporting date. Group the commit and PR evidence on one line, keep all the links in JSON and use the PR link in the copyable report. A parked note records context. Only an explicit plan belongs in the standup's plans.

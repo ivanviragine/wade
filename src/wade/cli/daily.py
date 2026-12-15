@@ -69,9 +69,13 @@ def status_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = Fals
             typer.echo(data.model_dump_json())
             return
         for item in data.work:
-            title = f"{item.project} · {daily_views.subject(item)}"
+            title = f"{', '.join(item.projects)} · {daily_views.subject(item)}"
             if item.task:
                 title += f" · {item.task.status}"
+                if item.task.blocked is None:
+                    title += " · prerequisites unknown"
+                elif item.task.blocked:
+                    title += " · blocked"
             if item.uncertain:
                 title += " · verify link"
             if item.commits:
@@ -82,7 +86,7 @@ def status_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = Fals
                 state = (
                     f"{len(row.snapshot.changes)} changed paths" if row.snapshot else "historical"
                 )
-                typer.echo(literal(f"  {row.location.path} · {branch} · {state}"))
+                typer.echo(literal(f"  {row.project} · {row.location.path} · {branch} · {state}"))
                 if row.checkpoint:
                     check = row.checkpoint.last_check or "no check recorded"
                     note = row.checkpoint.next_action or "wade resume"
@@ -101,7 +105,7 @@ def status_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = Fals
 
 
 def _attention(action: Action) -> str:
-    return literal(f"{action.project} · {action.subject} · {action.reason}")
+    return literal(f"{', '.join(action.projects)} · {action.subject} · {action.reason}")
 
 
 def today_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = False) -> None:

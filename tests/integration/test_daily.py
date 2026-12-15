@@ -314,6 +314,7 @@ def test_submitted_reviews_use_local_dates_and_never_credit_bots_or_replies(
                 "nodes": [
                     {
                         **review(109, submitted=now, mine=True),
+                        "body": "",
                         "comments": {"nodes": [{"replyTo": {"id": "reply"}}]},
                     }
                 ]
@@ -326,6 +327,38 @@ def test_submitted_reviews_use_local_dates_and_never_credit_bots_or_replies(
     assert "Incoming review" in today and "Reviewed" not in today
     past = cli("standup", "--date", yesterday.date().isoformat())
     assert "Reviewed client #108" in past and "#107" not in past and "#109" not in past
+    assert "PRIVATE REVIEW" not in files()
+
+
+def test_submitted_summary_counts_even_with_replies_and_flags_partial_comment_evidence(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add", "--as", "client")
+    now = datetime.now(UTC)
+    partial = {"nodes": [{"replyTo": {"id": "reply"}}], "pageInfo": {"hasNextPage": True}}
+    summary = {**review(107, submitted=now, mine=True), "comments": partial}
+    unknown = {**review(108, submitted=now, mine=True), "comments": partial, "body": ""}
+    inline = {
+        **review(109, submitted=now, mine=True),
+        "comments": {"nodes": [{"replyTo": None}]},
+        "body": "",
+    }
+    github(
+        monkeypatch,
+        [
+            pull(
+                number,
+                headRefName=f"peer-{number}",
+                viewerDidAuthor=False,
+                reviews={"nodes": [item]},
+            )
+            for number, item in [(107, summary), (108, unknown), (109, inline)]
+        ],
+    )
+    report = cli("standup")
+    assert "Reviewed client #107" in report and "Reviewed client #109" in report
+    assert "#108" not in report and "partial comments" in report
     assert "PRIVATE REVIEW" not in files()
 
 
@@ -410,6 +443,181 @@ def test_changed_clickup_list_withholds_previous_branch_and_browser_pr(
     assert "sensitive" not in cli("activity", "sync", "--json")
     cli("unlink")
     assert "sensitive.py" in cli("status", "--json")
+
+
+def test_different_tracker_does_not_inherit_titles_or_associate_new_edits(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clickup(monkeypatch)
+    connect()
+    cli("link", "PAY-142")
+    cli("park", "--next", "Review with new tracker")
+    (project / "team.md").write_text("## #86Ab A different task\n")
+    cli("repo", "add", "--provider", "markdown", "--tasks-file", "team.md")
+    status = result("status")
+    assert "Retry checkout" not in json.dumps(status)
+    assert "outside current tracker" in json.dumps(status)
+    [work] = [entry for entry in status["work"] if entry["local"]]
+    assert work["task"] is None and work["uncertain"]
+    cli("resume", "86Ab", ok=False)
+    assert "Review with new tracker" in cli("resume")
+
+
+def test_hidden_links_cover_inactive_branches_and_can_be_cleared_after_a_move(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    git("switch", "-qc", "topic")
+    clickup(monkeypatch)
+    connect()
+    cli("link", "86Ab")
+    hidden = pull(107)
+    other = pull(108, headRefName="unrelated")
+    github(monkeypatch, [hidden, other])
+    git("switch", "-qc", "new-work")
+    cli("repo", "add", "--exclude-task", "PAY-142")
+    for flags in [(), ("--offline",)]:
+        output = cli("status", *flags, "--json")
+        assert "/pull/107" not in output and "/pull/108" in output
+    git("switch", "-q", "topic")
+    assert "/pull/108" in cli("status", "--offline")
+    git("remote", "set-url", "origin", "https://github.com/acme/other")
+    cli("unlink")
+    cli("park")
+    assert result("resume")["checkpoint"]["links"] == {"task": None, "pr": None}
+
+
+def test_commit_history_follows_pr_when_switching_without_parking(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add")
+    pr = pull()
+    cli("activity", "sync")
+    git("switch", "-qc", "unrelated")
+    github(monkeypatch, [pr])
+    [line] = result("standup")["observed"]
+    assert "1 commit" in line["text"] and "#107" in line["text"]
+
+
+def test_pinned_pr_survives_a_local_commit_without_claiming_matching_heads(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    clickup(monkeypatch)
+    connect()
+    cli("link", "PAY-142")
+    github(monkeypatch, [pull()])
+    assert "/pull/107" in cli("status")
+    assert result("park")["links"]["pr"]["number"] == 107
+    (project / "new.py").touch()
+    git("add", "new.py")
+    git("commit", "-qm", "fix: local work")
+    cli("park")
+    view = result("status")
+    [group] = [w for w in view["work"] if w["task"]]
+    assert group["pulls"][0]["key"]["number"] == 107
+    assert group["suggestion"] is None
+    assert "differs from" in json.dumps(view)
+    assert result("resume", "--pr", "107")["current"]["checkout"]["head"] == git(
+        "rev-parse", "HEAD"
+    )
+
+
+def test_missing_clickup_credential_keeps_local_work_and_explains_recovery(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLIENT_CLICKUP", raising=False)
+    connect()
+    (project / "local.txt").touch()
+    output = cli("status", "--json")
+    assert "local.txt" in output
+    assert "CLIENT_CLICKUP" in output and "unavailable" in output
+    assert "CLIENT_CLICKUP" in cli("link", "PAY-142", ok=False)
+
+
+def test_lookup_timeouts_keep_the_page_and_dependency_evidence_is_explicit(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add")
+    raw = {
+        "number": 42,
+        "title": "Payment",
+        "html_url": f"{ORIGIN}/issues/42",
+        "body": "**Depends on:** #39",
+    }
+    lookup = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(raw)))
+    monkeypatch.setattr("wade.providers.github.run", lookup)
+    cli("link", "42")
+    reference = {"number": 42, "repository": {"nameWithOwner": "Acme/Client"}}
+    github(monkeypatch, [pull(closingIssuesReferences={"nodes": [reference]})])
+    assert "prerequisites unknown" in cli("status")
+    cached = result("status", "--offline")["coverage"][-1]["at"]
+    lookup.side_effect = subprocess.TimeoutExpired(["gh"], 1)
+    assert "timed out" in cli("link", "42", ok=False)
+    view = result("status")
+    [work] = view["work"]
+    assert work["pulls"][0]["key"]["number"] == 107 and work["task"]["key"]["task_id"] == "42"
+    assert "timed out" in json.dumps(view["coverage"])
+    assert result("status", "--offline")["coverage"][-1]["at"] == cached
+
+
+def test_clickup_dependencies_use_observed_completion(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connect()
+    request = clickup(monkeypatch)
+    get = request.side_effect
+    task = get("/api/v2/task/86Ab", timeout=5)
+    task["dependencies"] = [{"task_id": "86Ab", "depends_on": "initial"}]
+    [task_view] = [w["task"] for w in result("status")["work"] if w["task"]]
+    assert task_view["blocked"] is None
+    dep = {**task, "dependencies": [], "assignees": [], "id": "initial", "custom_id": None}
+    request.side_effect = lambda path, **kw: (
+        {"tasks": [task, dep]} if path.endswith("/task") else get(path, **kw)
+    )
+    assert result("next")["action"] is None
+    dep["status"] = {"status": "Closed", "type": "closed"}
+    assert result("next")["action"]["task"]["task_id"] == "86Ab"
+
+
+def test_shared_task_keeps_project_scope_and_requires_fresh_status_per_checkout(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clickup(monkeypatch)
+    connect()
+    cli("link", "PAY-142")
+    second = project.parent / "second"
+    git("clone", "-q", "--local", str(project), str(second))
+    monkeypatch.chdir(second)
+    cli(
+        "repo",
+        "add",
+        "--as",
+        "other",
+        "--provider",
+        "clickup",
+        "--team-id",
+        "workspace",
+        "--list-id",
+        "list",
+        "--token-env",
+        "OTHER_CLICKUP",
+    )
+    monkeypatch.setenv("OTHER_CLICKUP", "SECOND TOKEN")
+    cli("link", "86Ab")
+    (second / "change").touch()
+    [fresh] = [w for w in result("status")["work"] if w["task"]]
+    assert fresh["suggestion"] == "In Progress"
+    monkeypatch.delenv("OTHER_CLICKUP")
+    view = result("today")
+    [group] = [w for w in view["work"] if w["task"]]
+    assert {row["project"] for row in group["local"]} == {"client", "other"}
+    assert group["suggestion"] is None
+    assert view["attention"][0]["projects"] == ["client", "other"]
+    assert '"path":"change"' not in cli("status", "--repo", "client", "--json")
+    assert "SECOND TOKEN" not in files()
 
 
 def test_project_status_names_blocks_and_suggestions_require_actual_work(

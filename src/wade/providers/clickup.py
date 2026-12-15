@@ -27,7 +27,7 @@ from wade.models.task import (
 )
 from wade.providers._pr_delegate import GitHubPRDelegateMixin
 from wade.providers.base import AbstractTaskProvider
-from wade.providers.daily import remaining
+from wade.providers.daily import blocked_by, remaining
 from wade.utils.http import APIError, HTTPClient
 
 if TYPE_CHECKING:
@@ -103,6 +103,10 @@ def _parse_clickup_task(raw: dict[str, Any]) -> Task:
     )
 
 
+class MissingClickUpTokenError(ValueError):
+    """The named credential is unset. No provider response or token is included."""
+
+
 class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
     """ClickUp tasks + tags via REST API v2.
 
@@ -120,7 +124,7 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         token_env = self._config.api_token_env or "CLICKUP_API_TOKEN"
         api_key = os.environ.get(token_env, "")
         if not api_key:
-            raise ValueError(
+            raise MissingClickUpTokenError(
                 f"ClickUp API token not found. Set the {token_env} environment variable."
             )
 
@@ -274,7 +278,12 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
             raise ValueError("Cannot verify the ClickUp workspace for this task.")
         return _parse_clickup_task(data)
 
-    def _fact(self, raw: dict[str, Any], viewer: str | None = None) -> TaskFact:
+    def _fact(
+        self,
+        raw: dict[str, Any],
+        viewer: str | None = None,
+        completed: dict[str, bool] | None = None,
+    ) -> TaskFact:
         if str(raw.get("team_id", "")) != self._team_id or not raw.get("id"):
             raise ValueError("Cannot verify ClickUp workspace or task.")
         status = raw["status"]
@@ -295,9 +304,13 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
             else None,
             due=due.astimezone().date() if due else None,
             priority=priority,
-            blocked=any(
-                str(link.get("task_id")) == str(raw["id"]) and link.get("depends_on")
-                for link in raw.get("dependencies", [])
+            blocked=blocked_by(
+                [
+                    str(link["depends_on"])
+                    for link in raw.get("dependencies") or []
+                    if str(link.get("task_id")) == str(raw["id"]) and link.get("depends_on")
+                ],
+                completed,
             ),
         )
 
@@ -331,9 +344,10 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
             timeout=remaining(deadline),
         )
         rows = data["tasks"]
+        completed = {str(row["id"]): _is_canonical_closed(row["status"]) for row in rows}
         return Feed(
             observed_at=datetime.now(UTC),
-            tasks=tuple(self._fact(raw, str(viewer["id"])) for raw in rows),
+            tasks=tuple(self._fact(raw, str(viewer["id"]), completed) for raw in rows),
             gaps=("partial task list",) if len(rows) >= self._PAGE_SIZE else (),
         )
 

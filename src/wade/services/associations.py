@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
 from pathlib import Path
 
 from wade.models.activity import Exclusions, Location
@@ -26,14 +27,32 @@ def filename(place: Location | Checkout) -> str:
     return hashlib.sha256(bytes(place.path) + b"\0" + ref.encode()).hexdigest() + ".json"
 
 
-def _folder(place: Location | Checkout) -> tuple[str, ...]:
-    return ("personal", "links", project_id(place.common_dir))
+def _folder(common: Path) -> tuple[str, ...]:
+    return ("personal", "links", project_id(common))
 
 
 def read(place: Checkout | Location) -> Association | None:
-    name = filename(place)
+    return _read(place.common_dir, filename(place))
+
+
+def saved_links(common: Path) -> Iterator[Association]:
+    """Include links on branches no longer checked out, for exclusion checks."""
     try:
-        data = safe_state.read_state_file_strict(Path.home(), _folder(place), name)
+        names = safe_state.list_state_files_strict(Path.home(), _folder(common))
+    except safe_state.StateFileError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return
+        raise AssociationError("Cannot verify local links.") from exc
+    for name in names:
+        if name.endswith(".json"):
+            value = _read(common, name)
+            if value:
+                yield value
+
+
+def _read(common: Path, name: str) -> Association | None:
+    try:
+        data = safe_state.read_state_file_strict(Path.home(), _folder(common), name)
         value = Association.model_validate_json(data)
     except safe_state.StateFileError as exc:
         if isinstance(exc.__cause__, FileNotFoundError):
@@ -42,14 +61,14 @@ def read(place: Checkout | Location) -> Association | None:
     except ValueError:
         raise AssociationError("Cannot read this local link. The record was preserved.") from None
     saved = value.checkout
-    if saved.common_dir != place.common_dir or filename(saved) != name:
+    if saved.common_dir != common or filename(saved) != name:
         raise AssociationError("This link belongs to another checkout.")
     return value
 
 
 def replace(before: Association | None, after: Association) -> None:
     place = after.checkout
-    folder, name = _folder(place), filename(place)
+    folder, name = _folder(place.common_dir), filename(place)
     with file_lock(Path.home() / ".wade" / Path(*folder) / name, create_parent=False):
         if read(place) != before:
             raise AssociationError("The local link changed. Repeat the command.")
