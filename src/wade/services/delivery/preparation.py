@@ -139,6 +139,8 @@ def prepare(run: Run) -> None:
         run.fingerprint = candidate.fingerprint(run)
         records.save(run)
     candidate.inspect(run)
+    if run.setup_completed is None:
+        return
     commands = run.preview.target.config.project.setup
     for command in commands[run.setup_completed :]:
         if run.setup_in_progress and not approval.confirm_action(
@@ -155,7 +157,7 @@ def prepare(run: Run) -> None:
         except (process.CommandError, subprocess.TimeoutExpired) as exc:
             raise DeliveryError(f"Setup could not finish {command!r} in {run.checkout}.") from exc
         if result.returncode:
-            output = (result.stderr or result.stdout).strip()[-1000:]
+            output = (result.stdout.strip()[-500:] + "\n" + result.stderr.strip()[-500:]).strip()
             raise DeliveryError(f"Setup failed in {run.checkout} running {command!r}. {output}")
         run.setup_completed += 1
         run.setup_in_progress = False

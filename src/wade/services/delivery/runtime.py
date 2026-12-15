@@ -25,11 +25,14 @@ def effort(person: Participant) -> api.EffortLevel | None:
         raise DeliveryError(f"Unknown effort {person.effort!r} for {person.tool}.") from None
 
 
-def request(person: Participant, root: Path, prompt: str) -> api.AskRequest:
+def request(
+    person: Participant, root: Path, prompt: str, *, readable_dirs: tuple[Path, ...] = ()
+) -> api.AskRequest:
     return api.AskRequest(
         backend=api.CliBackend(tool=person.tool, model=person.model, effort=effort(person)),
         workspace=api.ProjectWorkspace(path=root),
         prompt=prompt,
+        readable_dirs=readable_dirs,
         timeout_seconds=900,
         require_blocked=frozenset(
             {api.RestrictionChannel.FILE_EDITS, api.RestrictionChannel.SHELL_WRITES}
@@ -123,10 +126,17 @@ def finish(run: Run, attempt: Attempt) -> None:
 
 
 def review(
-    run: Run, stage: Stage, person: Participant, prompt: str, *, number: int, focused: bool = False
+    run: Run,
+    stage: Stage,
+    person: Participant,
+    prompt: str,
+    *,
+    number: int,
+    focused: bool = False,
+    readable_dirs: tuple[Path, ...] = (),
 ) -> Assessment:
     """Persist the invocation before dispatch. Never parse prose or accept a partial."""
-    req = request(person, run.checkout, prompt)
+    req = request(person, run.checkout, prompt, readable_dirs=readable_dirs)
     _check(req)
     attempt = Attempt(
         stage=stage,

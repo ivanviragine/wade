@@ -64,9 +64,10 @@ def _refresh(run: Run) -> Reply | None:
     old = (run.trusted or original).config
     new = target.config
     for stage in new.project.required_reviews:
-        if not getattr(run.preview.recipe, stage) and not (
-            stage == "plan_review" and run.preview.plan
-        ):
+        choice = getattr(run.preview.recipe, stage)
+        if stage == "plan_review" and run.preview.plan:
+            continue
+        if not choice or not choice.required:
             raise DeliveryError(
                 f"The updated base requires {stage}. Revisit the recipe before delivery."
             )
@@ -181,7 +182,7 @@ def continue_pr(
     run = preparation.propose(saved.root, request)
     run.checkout, run.branch, run.start = saved.checkout, pr.branch, pr.head
     run.prepared = True
-    run.setup_completed = len(request.target.config.project.setup)
+    run.setup_completed = None
     run.pr = pr.key
     run.publication.expected = pr.head
     run.publication.confirmed = pr

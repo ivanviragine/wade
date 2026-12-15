@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shlex
 from pathlib import Path
 
@@ -97,22 +98,24 @@ def resume_cmd(
         if run:
             budget = records.pr_budget(run.pr, None) if run.pr else None
             if as_json:
-                typer.echo(
-                    run.model_dump_json(
-                        include={
-                            "id": True,
-                            "phase": True,
-                            "checkout": True,
-                            "branch": True,
-                            "head": True,
-                            "pr": True,
-                            "next_action": True,
-                            "reply": True,
-                            "repairs": True,
-                            "preview": {"key": True, "recipe": True, "target": {"base"}},
-                        }
-                    )
+                snapshot = run.model_dump(
+                    mode="json",
+                    include={
+                        "id": True,
+                        "phase": True,
+                        "checkout": True,
+                        "branch": True,
+                        "head": True,
+                        "pr": True,
+                        "next_action": True,
+                        "reply": True,
+                        "repairs": True,
+                        "publication": {"delivered", "covers_task"},
+                        "preview": {"key": True, "recipe": True, "target": {"base"}},
+                    },
                 )
+                snapshot["pr_review"] = budget.model_dump(mode="json") if budget else None
+                typer.echo(json.dumps(snapshot))
                 return
             typer.echo(f"{_literal(run.branch)} · {_literal(str(run.checkout))} · {run.phase}")
             if budget:
@@ -125,7 +128,14 @@ def resume_cmd(
                 if repo:
                     args.extend(["--repo", repo])
                 typer.echo("Work    " + _literal(work))
-                display_reply(flow.continue_pr(run, work, shlex.join(args), show=display_preview))
+                display_reply(
+                    flow.continue_pr(
+                        run,
+                        work,
+                        shlex.join(args),
+                        show=lambda result: display_preview(result, reuse=True),
+                    )
+                )
             else:
                 display_reply(flow.resume(run))
             return

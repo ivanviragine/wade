@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
 
 from wade.git import delivery_work
 from wade.models.run import Assessment, Attempt, Reply, Run, Stage, Verdict
@@ -18,8 +19,7 @@ def documents(run: Run, paths: tuple[str, ...]) -> tuple[str, ...]:
         for p in paths
         if (
             p.split("/")[0] == "docs"
-            or PurePosixPath(p).suffix.lower() in (".md", ".rst", ".mdx")
-            or p.lower().startswith("readme")
+            or ("/" not in p and p.partition(".")[0].lower() == "readme")
             or any(
                 p == d or p.startswith(d.rstrip("/") + "/") or PurePosixPath(p).match(d)
                 for d in declared
@@ -43,7 +43,12 @@ def doc_problem(result: Assessment, docs: tuple[str, ...]) -> str | None:
 
 
 def _prompt(
-    run: Run, stage: Stage, paths: tuple[str, ...], docs: tuple[str, ...], prior: Assessment | None
+    run: Run,
+    stage: Stage,
+    paths: tuple[str, ...],
+    docs: tuple[str, ...],
+    prior: Assessment | None,
+    patch: Path,
 ) -> str:
     target = run.trusted or run.preview.target
     plan = run.preview.plan
@@ -56,6 +61,7 @@ def _prompt(
         plan=plan.content if plan else "None",
         base=target.revision,
         head=run.head,
+        patch=patch,
         paths="\n".join(paths),
         docs="\n".join(docs) or "None",
         checks="\n".join(verification.commands(run)) or "None configured",
@@ -121,21 +127,35 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
             return extra
         prior = last.assessment if focused and last else None
         verification.ensure_current(run)
-        result = runtime.review(
-            run,
-            stage,
-            author,
-            _prompt(run, stage, paths, docs, prior),
-            number=spent if focused else spent + 1,
-            focused=focused,
-        )
+        if not run.head:
+            raise DeliveryError("Cannot review an unverified commit.")
+        # A read-only reviewer may have a file reader and no shell, even for git diff.
+        with TemporaryDirectory(prefix="wade-review-") as directory:
+            patch = Path(directory).resolve() / "candidate.diff"
+            patch.write_bytes(delivery_work.patch(run.checkout, target.revision, run.head))
+            result = runtime.review(
+                run,
+                stage,
+                author,
+                _prompt(run, stage, paths, docs, prior, patch),
+                number=spent if focused else spent + 1,
+                focused=focused,
+                readable_dirs=(patch.parent,),
+            )
         verification.ensure_current(run)
     problems = [f.description for f in result.findings if f.blocking]
     missing = doc_problem(result, docs)
     if missing:
         problems.append(missing)
     if problems:
-        recent = [item for item in run.attempts if item.stage == stage]
+        recent = [
+            item
+            for item in run.attempts
+            if item.stage == stage
+            and item.outcome == "succeeded"
+            and item.base == target.revision
+            and item.scope == run.preview.scope_digest
+        ]
         previous = recent[-2].assessment if len(recent) > 1 else None
         if (
             not missing

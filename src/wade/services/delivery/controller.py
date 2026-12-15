@@ -204,6 +204,8 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
                 return result
         elif was_decision:
             return handoff.progress(run)
+        if resume:
+            runtime.preflight(run.preview, run.root)
         _serve(run, advance)
         return handoff.progress(run)
     except SETUP_ERRORS as exc:
@@ -243,5 +245,4 @@ def resume(run: Run, advance: Advance) -> Reply:
         )
     candidate.verify_source(latest)
     preparation.current_task(latest, latest.trusted or latest.preview.target)
-    runtime.preflight(latest.preview, latest.root)
     return _drive(latest, advance, resume=True)

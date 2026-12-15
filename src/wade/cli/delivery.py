@@ -63,7 +63,7 @@ def _review(choice: ReviewChoice | None) -> str:
     return " · ".join(parts)
 
 
-def display_preview(result: Preview) -> None:
+def display_preview(result: Preview, *, reuse: bool = False) -> None:
     from wade.services.delivery.publication import reference
 
     task, target, recipe = result.task, result.target, result.recipe
@@ -87,8 +87,10 @@ def display_preview(result: Preview) -> None:
     else:
         typer.echo("Plan     " + ("reuse accepted plan" if result.plan else "work from the brief"))
     typer.echo(f"Writer   {literal(_person(recipe.writer))} · {recipe.max_repairs} repairs max")
+    if reuse and config.project.setup:
+        typer.echo("Setup    Reuse the prepared checkout. No new setup commands.")
     for label, commands in (
-        ("Setup", config.project.setup),
+        ("Setup", () if reuse else config.project.setup),
         ("Checks", config.checks.code),
     ):
         if commands:

@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 from wade.git import candidate
-from wade.git.checkout import _LOCAL_ENV, _read
+from wade.git.checkout import _LOCAL_ENV, _read, _read_bytes
 from wade.git.pr import parse_origin_repository
 from wade.git.repo import GitError
 from wade.models.run import Run
@@ -30,7 +30,7 @@ def _git(path: Path, *args: str) -> str:
     except subprocess.TimeoutExpired as exc:
         raise GitError(f"Git {args[0]} timed out. Verify the result before retrying.") from exc
     if result.returncode:
-        message = (result.stderr or result.stdout).strip()[-1200:]
+        message = (result.stdout.strip()[-600:] + "\n" + result.stderr.strip()[-600:]).strip()
         raise GitError(f"Git {args[0]} failed. {message}")
     return result.stdout.strip()
 
@@ -74,6 +74,21 @@ def paths(root: Path, base: str, head: str) -> tuple[str, ...]:
     return tuple(name for name in data.split("\0") if name)
 
 
+def patch(root: Path, base: str, head: str) -> bytes:
+    return _read_bytes(
+        root,
+        "--no-replace-objects",
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--full-index",
+        base,
+        head,
+        "--",
+    )
+
+
 def blobs(root: Path, head: str, names: tuple[str, ...]) -> str:
     """Unambiguous object IDs for requested verifier and environment files."""
     return _read(
@@ -81,9 +96,13 @@ def blobs(root: Path, head: str, names: tuple[str, ...]) -> str:
     )
 
 
-def _protect(names: tuple[str, ...]) -> None:
+def _protect(root: Path, names: tuple[str, ...]) -> None:
+    hooks = Path(_read(root, "rev-parse", "--git-path", "hooks").rstrip("\n"))
+    directory = (root / hooks).resolve()
     for name in names:
-        if name.split("/")[0] in {".wade", ".git", ".githooks", ".husky"}:
+        if name.split("/")[0].casefold() in {".wade", ".git", ".githooks", ".husky"} or (
+            root / name
+        ).is_relative_to(directory):
             raise GitError(f"Protected workflow or hook file changed. Inspect {name} separately.")
 
 
@@ -108,7 +127,11 @@ def commit(run: Run, subject: str) -> str:
         raise GitError("Work changed since submission. Review the latest edits first.")
     if _read(root, "ls-files", "-u"):
         raise GitError("Resolve the outstanding merge conflicts before submitting.")
-    _protect(tuple(change.path for change in state.changes))
+    _protect(root, tuple(p for c in state.changes for p in (c.path, c.original_path) if p))
+    if head != run.start:
+        base = (run.trusted or run.preview.target).revision
+        common = _git(root, "merge-base", base, head)
+        _protect(root, paths(root, common, head))
     ref = f"refs/wade/recovery/{run.id}/{run.fingerprint}"
     _git(root, "update-ref", ref + "/head", head)
     _git(root, "update-ref", ref + "/index", _git(root, "write-tree"))
@@ -116,7 +139,7 @@ def commit(run: Run, subject: str) -> str:
     tree = _git(root, "write-tree")
     _git(root, "update-ref", ref + "/tree", tree)
     changed = paths(root, head, tree)
-    _protect(changed)
+    _protect(root, changed)
     submitted = {p for item in state.changes for p in (item.path, item.original_path)}
     if not submitted.issuperset(changed) or candidate.contents(root, state) != before:
         raise GitError("Work changed during staging. Inspect the staged files before resuming.")
@@ -155,7 +178,7 @@ def sync(run: Run, base: str) -> str:
     changed = paths(root, base, head)
     if not changed:
         raise GitError("No changes relative to the target branch. Nothing to publish.")
-    _protect(changed)
+    _protect(root, changed)
     raw = _read(root, "diff", "--raw", "--no-renames", "-z", base, head, "--").split("\0")
     if any("160000" in item.split()[:2] or item.startswith(":160000 ") for item in raw[::2]):
         raise GitError("The change modifies a submodule. Review the gitlink separately.")

@@ -38,16 +38,41 @@ def _config(path: Path, rev: str) -> dict[str, Any]:
     return tomllib.loads(source.decode("utf-8"))
 
 
+def _wrappers(script: str) -> set[str]:
+    """Read simple executable and config positions, leaving check inputs editable."""
+    wrappers: set[str] = set()
+    tokens = shlex.shlex(script.replace("\n", " ; "), posix=True, punctuation_chars=True)
+    tokens.whitespace_split = True
+    previous = ""
+    for word in tokens:
+        if word in {"&&", "||", "|", ";", "(", "&"}:
+            previous = ""
+            continue
+        direct = not previous or previous in {"run", "exec", "bash", "sh", "source", "."}
+        interpreter = re.fullmatch(r"python(?:\d+(?:\.\d+)?)?", Path(previous).name)
+        option, _, value = word.partition("=")
+        if option in {"--config", "--config-file", "--rcfile", "-c"}:
+            if not value:
+                previous = "--config"
+                continue
+            path = value
+        elif previous == "--config" or ((direct or interpreter) and word.endswith((".py", ".sh"))):
+            path = word
+        else:
+            if not word.startswith("-") and not (not previous and "=" in word):
+                previous = word
+            continue
+        if not path.startswith(("/", "-")) and ".." not in path.split("/"):
+            wrappers.add(path.removeprefix("./"))
+        previous = word
+    return wrappers
+
+
 def _tools(
     root: Path, base: str, head: str, names: tuple[str, ...], script: str
 ) -> tuple[str, ...]:
-    # Follow ordinary project wrappers, with no shell expansion or execution.
-    words = shlex.split(script, comments=True)
-    wrappers = [
-        s.removeprefix("./")
-        for s in words
-        if s.endswith((".sh", ".py")) and not s.startswith(("/", "-")) and ".." not in s.split("/")
-    ]
+    words = shlex.split(script)
+    wrappers = _wrappers(script)
     used = script
     for word, config in (
         ("make", "Makefile"),
@@ -55,15 +80,15 @@ def _tools(
         ("pre-commit", ".pre-commit-config.yaml"),
     ):
         if word in words:
-            wrappers.append(config)
+            wrappers.add(config)
     for file in tuple(wrappers):
         source = committed_file(root, base, file)
         if source:
             used += "\n" + source.decode("utf-8", errors="replace")
     # A project often wraps its test, lint and type checks in a shared script.
-    for nested in set(re.findall(r"\bscripts/[\w./-]+\.(?:sh|py)\b", used)):
+    for nested in set(re.findall(r"\bscripts/[\w./-]+\.(?:sh|py)\b", used[len(script) :])):
         if nested not in wrappers and ".." not in nested.split("/"):
-            wrappers.append(nested)
+            wrappers.add(nested)
             source = committed_file(root, base, nested)
             if source:
                 used += "\n" + source.decode("utf-8", errors="replace")
@@ -75,10 +100,11 @@ def _tools(
     changed = {
         name
         for name in names
-        if (
+        if name != "pyproject.toml"
+        and (
             name in wrappers
             or name == "setup.cfg"
-            or (name.startswith("scripts/") and Path(name).name in used)
+            or (name.startswith("scripts/") and Path(name).name in used[len(script) :])
             or any(Path(name).name in _TOOL_FILES.get(tool, ()) for tool in tools)
         )
     }
@@ -183,7 +209,8 @@ def execute(run: Run, command: str) -> CheckResult:
         detail = (
             "passed"
             if passed
-            else (result.stderr or result.stdout).strip()[-2400:] or f"exit {result.returncode}"
+            else (result.stdout.strip()[-1700:] + "\n" + result.stderr.strip()[-700:]).strip()
+            or f"exit {result.returncode}"
         )
     except (process.CommandError, subprocess.TimeoutExpired):
         passed, detail = False, "Check could not finish. Check its environment and timeout."
@@ -211,7 +238,8 @@ def verify(run: Run, paths: tuple[str, ...]) -> Reply | None:
             effective_base=target.revision,
         )
         if not report.valid or report.local_dirty_paths or report.checked_commit != run.head:
-            problems.append("Check knowledge history and address invalid or uncommitted entries.")
+            detail = " / ".join((*report.problems, *report.local_dirty_paths))[:1200]
+            problems.append("Check knowledge history. " + (detail or "The commit changed."))
     if problems:
         return gates.repair(run, problems)
     ensure_current(run)

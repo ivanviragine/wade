@@ -19,10 +19,18 @@ from wade.cli.main import app
 from wade.git import candidate, delivery_work
 from wade.git.repo import GitError
 from wade.models.config import ProviderID
-from wade.models.run import Assessment, Finding, Reply, Run, Verdict
+from wade.models.continuity import PullRequestKey
+from wade.models.run import Assessment, Finding, Pull, Reply, Run, Verdict
 from wade.providers import delivery as github
-from wade.services import approval
-from wade.services.delivery import controller, preparation, publication, records, verification
+from wade.services import approval, delivery_preview
+from wade.services.delivery import (
+    assessment,
+    controller,
+    preparation,
+    publication,
+    records,
+    verification,
+)
 from wade.services.delivery_preview import preview
 
 CLI = shlex.join([sys.executable, "-I", "-m", "wade"])
@@ -104,11 +112,19 @@ class Host:
             if name == self.drop:
                 raise subprocess.TimeoutExpired(args, timeout)
             return Mock(stdout=json.dumps({"data": {name: {"pullRequest": {"number": 107}}}}))
+        if "pullRequests(" in query:
+            assert values.pop("head") == "wade/42"
         assert values == {"owner": "example", "name": "test"}
         if self.pull:
             self.pull["headRefOid"] = candidate.branch_tip(self.root, str(self.pull["headRefName"]))
         if "pullRequests(" in query:
-            repo["pullRequests"] = {"nodes": [self.pull] if self.pull else []}
+            repo["pullRequests"] = {
+                "pageInfo": {"hasNextPage": False},
+                "nodes": [
+                    {"headRepository": {"nameWithOwner": "fork/test"}},
+                    *([self.pull] if self.pull else []),
+                ],
+            }
         elif "pullRequest(" in query:
             assert "pullRequest(number:107)" in query
             repo["pullRequest"] = self.pull
@@ -147,7 +163,16 @@ def host(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
 def test_easy_delivery_repair_and_new_work_on_the_same_pr(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    host.review.side_effect = [response(BLOCK), response(PASS), response(PASS)]
+    outcomes = iter((BLOCK, PASS, PASS))
+
+    def inspect_change(req: api.AskRequest) -> api.AskResult:
+        (folder,) = req.readable_dirs
+        patch = folder / "candidate.diff"
+        assert str(patch) in req.prompt and "diff --git a/fix.py b/fix.py" in patch.read_text()
+        assert not folder.is_relative_to(host.root)
+        return response(next(outcomes))
+
+    host.review.side_effect = inspect_change
     fake_writer(
         host.root,
         monkeypatch,
@@ -180,7 +205,11 @@ printf repaired > fix.py
     body = str(host.pull["body"])
     assert "Closes" not in body and "One bounded retry." in body and CHECK in body
     assert "implementation_review" in host.review.call_args.args[0].prompt
-    assert json.loads(invoke("resume", "--pr", "107", "--json"))["phase"] == "published"
+    assert not host.review.call_args.args[0].readable_dirs[0].exists()
+    state = json.loads(invoke("resume", "--pr", "107", "--json"))
+    assert state["phase"] == "published" and state["publication"]["covers_task"]
+    assert state["pr_review"]["limit"] == 1 and state["pr_review"]["heads"] == []
+    assert "task" not in state["preview"] and "methods" not in state
     assert "--work" in invoke("resume", "--pr", "107")
     assert host.saved().id == run.id
     host.prompt.assert_called_once()
@@ -199,6 +228,7 @@ printf regression > test_fix.py
     assert "Ready for review" in out, out
     latest = host.saved()
     assert latest.pr == PR and latest.checkout == run.checkout and latest.id != run.id
+    assert latest.setup_completed is None and "Reuse the prepared checkout" in out
     assert latest.head == candidate.branch_tip(run.root, run.branch) != run.head
     assert "Add another case." in (parent / "more").read_text()
     assert (parent / "setup.log").read_text().splitlines() == ["once"]
@@ -226,9 +256,20 @@ def test_lost_create_and_update_responses_reuse_verified_results(
     host.prompt.assert_called_once()
     host.review.assert_called_once()
     host.drop = "updatePullRequest"
+    original = github.read
+    delayed = []
+
+    def lagged(key: PullRequestKey) -> Pull:
+        pull = original(key)
+        if not delayed and pull.head != published.head:
+            delayed.append(pull)
+            return pull.model_copy(update={"head": published.head})
+        return pull
+
+    monkeypatch.setattr(github, "read", lagged)
     fake_writer(host.root, monkeypatch, f"echo extra > test.py\n{SUBMIT} > ../next\n")
     assert "Cannot confirm" in invoke("resume", "--pr", "107", "--work", "Test it.")
-    assert host.saved().publication.editing
+    assert delayed and host.saved().publication.editing
     assert "Ready for review" in invoke("resume", "--pr", "107")
     assert not host.saved().publication.editing
     assert host.review.call_count == 2
@@ -397,7 +438,7 @@ def test_check_related_settings_in_mixed_files(tmp_git_repo: Path, config: str, 
         base,
         "HEAD",
         ("pyproject.toml", "scripts/unrelated.py"),
-        "pytest --cov=wade && ruff check && mypy src && hatch build",
+        "pytest --cov=wade && ruff check && mypy --config-file pyproject.toml src && hatch build",
     )
     assert (name in " ".join(result)) if name else not result
 
@@ -556,3 +597,168 @@ def test_cannot_start_new_work_after_remote_changed_during_approval(
     assert "changed during approval" in invoke("resume", "--pr", "107", "--work", "More", code=1)
     assert host.saved().id == saved.id and (saved.checkout / "fix.py").read_text() == "human work"
     assert host.mutations == ["createPullRequest"]
+
+
+def test_verification_inputs_are_not_executable_wrappers(tmp_git_repo: Path) -> None:
+    check = "test -s retry.py && pytest tests/test_retry.py\nruff check scripts/helper.py"
+    wrappers = "./verify.sh && uv run python -I scripts/check.py\nmypy --config-file=my.ini src/"
+    changed = (
+        "retry.py",
+        "tests/test_retry.py",
+        "scripts/helper.py",
+        "verify.sh",
+        "scripts/check.py",
+        "my.ini",
+    )
+    assert not verification._tools(tmp_git_repo, "HEAD", "HEAD", changed, check)
+    assert set(verification._tools(tmp_git_repo, "HEAD", "HEAD", changed, wrappers)) == {
+        "verify.sh",
+        "scripts/check.py",
+        "my.ini",
+    }
+
+
+def test_relevant_documentation_and_diagnostics(host: Host) -> None:
+    change_base(
+        host, ".wade.yml", CONFIG.replace("project:\n", "project:\n  docs: [guide, API.rst]\n")
+    )
+    run = submitted(host)
+    assert assessment.documents(
+        run,
+        (
+            "README.md",
+            "src/note.md",
+            "docs/page",
+            "guide/tutorial",
+            "API.rst",
+            "ISSUES.md",
+            "templates/prompts/skill.md",
+            "README-old",
+            "tests/data/example.rst",
+        ),
+    ) == ("README.md", "docs/page", "guide/tutorial", "API.rst")
+    commit(run, "first", "proposal")
+    result = verification.execute(run, "echo 'failure details'; echo warning >&2; exit 2")
+    assert not result.passed and "failure details" in result.detail and "warning" in result.detail
+
+
+def test_worktree_hooks_are_protected_before_staging(host: Host) -> None:
+    run = submitted(host)
+    root = run.checkout
+    git(root, "config", "core.hooksPath", "dev/git-hooks")
+    for path in (".GitHooks/test", "dev/git-hooks/pre-commit", ".WADE/file"):
+        (root / path).parent.mkdir(exist_ok=True, parents=True)
+        with pytest.raises(GitError, match="Protected"):
+            commit(run, path, "proposed")
+        assert git(root, "ls-files", "--", path) == ""
+        (root / path).unlink()
+
+
+def test_partial_coverage_can_publish_only_after_confirming_and_keeps_task_open(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.review.return_value = response(PASS.model_copy(update={"covers_task": False}))
+    fake_writer(host.root, monkeypatch, f"echo first > fix.py\n{SUBMIT} > ../first\n")
+    assert "Partial coverage" in invoke("implement", "42")
+    assert not host.mutations and not candidate.branch_tip(host.root, host.saved().branch)
+    assert "Ready for review" in invoke("resume", "42")
+    latest = host.saved()
+    assert latest.publication.delivered and not latest.publication.covers_task
+    assert "Partial delivery" in str(host.pull["body"])
+    assert host.prompt.call_count == 2 and host.review.call_count == 1
+
+
+def test_resume_after_successful_push_with_lost_confirmation(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = delivery_work.push
+    pushes = []
+
+    def lose_confirmation(run: Run, head: str, expected: str | None) -> None:
+        original(run, head, expected)
+        pushes.append(head)
+        raise GitError("Lost connection to origin.")
+
+    monkeypatch.setattr(delivery_work, "push", lose_confirmation)
+    fake_writer(host.root, monkeypatch, f"echo first > fix.py\n{SUBMIT} > ../first\n")
+    assert "Lost connection" in invoke("implement", "42")
+    saved = host.saved()
+    assert saved.head and saved.publication.pushing == saved.head
+    assert candidate.branch_tip(saved.root, saved.branch) == saved.head and not host.mutations
+    monkeypatch.setattr(api, "preflight", Mock(side_effect=AssertionError("No new model needed")))
+    assert "Ready for review" in invoke("resume", "42")
+    assert host.saved().publication.pushed == saved.head
+    assert pushes == [saved.head] and host.mutations == ["createPullRequest"]
+    host.review.assert_called_once()
+    host.prompt.assert_called_once()
+
+
+def test_knowledge_checks_inspect_candidate_history_and_do_not_rewrite_it(host: Host) -> None:
+    change_base(host, ".wade.yml", CONFIG + "knowledge: {enabled: true}\n")
+    run = submitted(host)
+    assert verification.verify(run, commit(run, "file", "fix")) is None
+    file = "KNOWLEDGE.ratings.jsonl"
+    result = verification.verify(run, commit(run, file, "malformed\n"))
+    assert result and result.kind == "repair" and "knowledge history" in result.message
+    assert (run.checkout / file).read_text() == "malformed\n"
+    assert not host.mutations
+
+
+def test_new_required_pr_review_cannot_be_met_by_an_optional_choice(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_writer(host.root, monkeypatch, "echo fix > fix.py")
+    assert "parked" in invoke("implement", "42")
+    settings = CONFIG.replace("project:\n", "project:\n  required_reviews: [pr_review]\n")
+    change_base(host, ".wade.yml", settings)
+    fake_writer(host.root, monkeypatch, f"{SUBMIT} > ../first\n")
+    assert "requires pr_review" in invoke("resume", "42")
+    assert not host.mutations and not host.saved().checks
+    assert not candidate.branch_tip(host.root, host.saved().branch)
+
+
+def test_timeout_costs_a_call_but_preserves_the_dispute(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.review.side_effect = [response(BLOCK), api.AskError("No result"), response(BLOCK)]
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"""
+echo first > fix.py
+{SUBMIT} > ../first
+{SUBMIT} --explain "Intentional backoff." > ../dispute
+""",
+    )
+    assert "No result" in invoke("implement", "42")
+    assert "Allow one more" in invoke("resume", "42")
+    assert host.review.call_count == 2 and not host.mutations
+    assert "Share only a draft" in invoke("resume", "42")
+    run = host.saved()
+    assert run.attempts[-1].round == 2 and run.repairs == 1 and not host.mutations
+
+
+def test_partial_followup_waits_for_closing_link_correction_before_push(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = preview(host.root, "42").task
+    monkeypatch.setattr(delivery_preview, "read_task", Mock(return_value=task))
+    settings = CONFIG.replace("name: markdown", "name: github")
+    change_base(host, ".wade.yml", settings)
+    git(host.root, "push", "origin", "HEAD:refs/heads/trunk")
+    fake_writer(host.root, monkeypatch, f"echo first > fix.py\n{SUBMIT} > ../first\n")
+    assert "Ready for review" in invoke("implement", "42", "--base", "trunk")
+    previous = host.saved()
+    assert "Closes #42" in str(host.pull["body"])
+    host.pull["body"] = "Human notes\n\n" + str(host.pull["body"])
+    host.review.return_value = response(PASS.model_copy(update={"covers_task": False}))
+    fake_writer(host.root, monkeypatch, f"echo more >> fix.py\n{SUBMIT} > ../next\n")
+    assert "Partial coverage" in invoke("resume", "--pr", "107", "--work", "One more change")
+    assert "change the keyword" in invoke("resume", "42", code=1)
+    assert candidate.branch_tip(previous.root, previous.branch) == previous.head
+    assert host.mutations == ["createPullRequest"]
+    host.pull["body"] = str(host.pull["body"]).replace("Closes #42", "Refs #42")
+    assert "Ready for review" in invoke("resume", "--pr", "107")
+    assert "Refs #42" in str(host.pull["body"]) and "Human notes" in str(host.pull["body"])
+    assert host.review.call_count == 2 and not host.saved().publication.covers_task
+    assert host.mutations == ["createPullRequest", "updatePullRequest"]

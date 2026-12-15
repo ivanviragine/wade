@@ -45,14 +45,18 @@ def _request(repository: str, query: str, **variables: object) -> dict[str, Any]
         ) from exc
 
 
-def _repo(repository: str, selection: str) -> dict[str, Any]:
+def _repo(repository: str, selection: str, *, branch: str | None = None) -> dict[str, Any]:
     _, owner, name = repository.split("/")
+    variable = ", $head:String!" if branch is not None else ""
     result = _request(
         repository,
-        "query($owner:String!, $name:String!) { repository(owner:$owner, name:$name) { "
+        "query($owner:String!, $name:String!"
+        + variable
+        + ") { repository(owner:$owner, name:$name) { "
         "nameWithOwner " + selection + " } }",
         owner=owner,
         name=name,
+        **({"head": branch} if branch is not None else {}),
     )
     repo = result.get("repository")
     if (
@@ -113,10 +117,23 @@ def read(key: PullRequestKey) -> Pull:
 
 
 def find(repository: str, branch: str) -> Pull | None:
-    field = "pullRequests(first:2,states:[OPEN],headRefName:" + json.dumps(branch) + ")"
-    repo = _repo(repository, field + "{nodes{" + _FIELDS + "}}")
-    matches = (repo.get("pullRequests") or {}).get("nodes")
-    if not isinstance(matches, list) or len(matches) > 1:
+    repo = _repo(
+        repository,
+        "pullRequests(first:25,states:[OPEN],headRefName:$head)"
+        "{pageInfo{hasNextPage} nodes{" + _FIELDS + "}}",
+        branch=branch,
+    )
+    result = repo.get("pullRequests") or {}
+    if not isinstance(result, dict) or not isinstance(result.get("nodes"), list):
+        raise ValueError("Cannot check the open PRs for this branch.")
+    matches = []
+    for item in result["nodes"]:
+        source = item.get("headRepository") if isinstance(item, dict) else None
+        if not isinstance(source, dict) or not source.get("nameWithOwner"):
+            raise ValueError("Cannot establish which repository owns an open PR.")
+        if str(source["nameWithOwner"]).lower() == repository.split("/", 1)[1].lower():
+            matches.append(item)
+    if (result.get("pageInfo") or {}).get("hasNextPage") is not False or len(matches) > 1:
         raise ValueError(f"Cannot identify a unique open PR for {branch}.")
     if not matches:
         return None

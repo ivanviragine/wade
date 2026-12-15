@@ -135,6 +135,7 @@ class Publication(BaseModel):
     editing: str | None = None
     promoting: bool = False
     confirmed: Pull | None = None
+    covers_task: bool = False
     delivered: AwareDatetime | None = None
 
 
@@ -160,7 +161,7 @@ class Run(BaseModel):
     controller: int | None = Field(default=None, gt=0)
     writer: int | None = Field(default=None, gt=0)
     prepared: bool = False
-    setup_completed: int = 0
+    setup_completed: int | None = 0  # None when reusing an already prepared checkout.
     setup_in_progress: bool = False
     next_action: str | None = None
     approvals: list[Authorization] = []

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from datetime import UTC, datetime
 
 from wade.git import candidate, delivery_work
@@ -108,7 +109,8 @@ def _closure(run: Run, result: Verdict, body: str, links: tuple[str, ...]) -> No
         allowed.add(run.repository.split("/", 1)[1] + "#" + run.preview.key.task_id)
     if set(links) - allowed or any(match.group() != intended for match in _CLOSE.finditer(body)):
         raise DeliveryError(
-            "A PR link or closing keyword would close an unapproved task. Inspect it first."
+            "A PR link or closing keyword would close an unapproved task. "
+            "Remove the closing link or change the keyword to Refs on the PR, then resume."
         )
 
 
@@ -216,6 +218,20 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
     else:
         run.pr = existing.key
     current = github.read(run.pr)
+    # The PR can briefly lag a verified branch push. Only wait for the known old
+    # commit. An unfamiliar head or destination requires immediate attention.
+    for delay in (0.4, 1.0):
+        if (
+            not existing
+            or current.head == head
+            or current.head != existing.head
+            or current.state != "OPEN"
+            or current.branch != run.branch
+            or current.base != target.base
+        ):
+            break
+        time.sleep(delay)
+        current = github.read(run.pr)
     _match(run, current, head, result)
     if operation.creating and _body(current.body) != _body(proposed):
         raise DeliveryError("The new PR content differs from the requested summary. Inspect it.")
@@ -246,6 +262,7 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
     _target(run)
     operation.promoting = False
     operation.confirmed = current
+    operation.covers_task = not result.partial and not current.draft
     operation.delivered = datetime.now(UTC)
     records.save(run)
     if current.draft:
