@@ -497,6 +497,7 @@ observed activity from explicit plans. It counts your reviews on the local
 date you submitted them and labels incoming and automated reviews separately.
 Use `--date YYYY-MM-DD` and `--format plain|markdown|slack|json`. Nothing is
 posted. The four commands support `--repo ALIAS`, `--offline` and `--json`.
+Use `--repo .` to see just this repository from any of its worktrees.
 
 WADE reads the tracker in the primary checkout's v3 settings, or GitHub
 Issues for a GitHub origin. You can connect a tracker just for your personal

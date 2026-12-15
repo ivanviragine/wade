@@ -13,7 +13,7 @@ Use the developer's checkout. Append the requested arguments to this installed c
 
 ## Read the day
 
-- `status` shows branches, tasks, PRs and checks. For “here”, use `repo list` to identify the checkout's registered alias and pass `--repo ALIAS` when known.
+- `status` shows branches, tasks, PRs and checks. Use `--repo .` for “here” in any view or `--repo ALIAS` for a named project. Keep that scope even if a registration is missing.
 - `today` shows what needs attention. `next` recommends one action. Let the developer choose whether to act.
 - `standup` prepares a copyable update in the conversation. Use `--format markdown` or `--format slack` on request. Only include `--plan` for explicit commitments.
 

@@ -14,7 +14,9 @@ from wade.models.daily import Action, Coverage, NextAction, Standup
 from wade.services import daily, daily_sources, daily_views
 from wade.ui.console import literal
 
-Repo = Annotated[str | None, typer.Option("--repo", help="One registered alias.")]
+Repo = Annotated[
+    str | None, typer.Option("--repo", help="One registered alias or . for this repo.")
+]
 Offline = Annotated[bool, typer.Option("--offline", help="Use local and cached evidence only.")]
 Json = Annotated[bool, typer.Option("--json", help="Output structured evidence.")]
 

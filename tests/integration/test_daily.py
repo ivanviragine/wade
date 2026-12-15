@@ -213,6 +213,26 @@ def test_manual_work_from_park_to_browser_pr_task_and_standup(
     assert before == (git("status", "--porcelain"), git("rev-parse", "HEAD"))
 
 
+def test_here_uses_the_registered_project_even_in_a_linked_worktree(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    twin, other = project.parent / "topic", project.parent / "unrelated"
+    git("worktree", "add", "-qb", "topic", str(twin))
+    git("clone", "-q", str(project), str(other))
+    cli("repo", "add", "--as", "client")
+    monkeypatch.chdir(other)
+    assert "register" in cli("status", "--repo", ".", ok=False).lower()
+    cli("repo", "add", "--as", "private")
+    (other / "secret.txt").touch()
+    (twin / "payment.py").touch()
+    monkeypatch.chdir(twin)
+    for view in ("status", "today", "next", "standup"):
+        page = result(view, "--repo", ".", "--offline")
+        assert {row["project"] for row in page["coverage"]} == {"client"}
+        assert "secret.txt" not in json.dumps(page)
+    assert "payment.py" in cli("status", "--repo", ".", "--offline", "--json")
+
+
 def test_markdown_links_are_local_exact_and_require_confirmation_to_replace(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
