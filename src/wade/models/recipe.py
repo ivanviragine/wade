@@ -14,6 +14,9 @@ from wade.models.skill import BUILTIN_METHODOLOGY_SKILLS, SkillRef, SkillSource
 from wade.models.task import Complexity, Task
 
 Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
+GitHubReviewer = Annotated[
+    str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)?$")
+]
 Command = Annotated[str, Field(pattern=r"^[^\s\x00][^\r\n\x00]*$")]
 Limit = Annotated[StrictInt, Field(gt=0)]
 Stage = Literal["plan_review", "implementation_review", "pr_review"]
@@ -69,7 +72,7 @@ class Review(Settings):
     tool: AIToolID | None = None
     profile: Name | None = None
     max_rounds: Limit | None = None
-    reviewers: tuple[Name, ...] | None = None
+    reviewers: tuple[GitHubReviewer, ...] | None = None
     bots: tuple[Name, ...] | None = None
 
 
@@ -137,7 +140,7 @@ class ReviewChoice(Settings):
     max_rounds: Limit
     reviewer: Participant | None = None
     profile: Name | None = None
-    reviewers: tuple[Name, ...] = ()
+    reviewers: tuple[GitHubReviewer, ...] = ()
     bots: tuple[Name, ...] = ()
     required: bool = True
     optional: bool = False

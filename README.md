@@ -379,6 +379,8 @@ Use `--use-brief` when the requirements are already clear. Implementation
 review stays at the chosen depth. Use `--recipe pr-only` to explicitly
 request the first code review on the published PR. This needs an identified
 reviewer and a project that permits skipping internal implementation review.
+For GitHub requests, `reviewers` accepts logins and teams such as `acme/core-team`.
+Use `bots` for configured names such as `codex`.
 
 Here is a complete file for a project that uses a shared branch, asks Codex
 to review implementations and names a GitHub bot for PR review.

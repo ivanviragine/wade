@@ -176,6 +176,16 @@ def test_settings_are_strict(invalid: str) -> None:
         parse_settings(invalid.encode())
 
 
+def test_github_reviewers_support_users_and_teams_but_bots_use_registry_names() -> None:
+    config = settings("recipes: {defaults: {pr_review: {reviewers: [pat, acme/core-team]}}}")
+    result = resolve_recipe(config, task(), explicit="pr-only")
+    assert result.pr_review and result.pr_review.reviewers == ("pat", "acme/core-team")
+    assert ResolvedRecipe.model_validate_json(result.model_dump_json()) == result
+    for field in ("reviewers: [a/b/c]", "reviewers: [../x]", "bots: [acme/bot]"):
+        with pytest.raises(ConfigError):
+            settings(f"recipes:\n  defaults:\n    pr_review: {{{field}}}")
+
+
 def test_no_implicit_switch_when_a_stage_is_disabled() -> None:
     config = settings("""
 project: {required_reviews: [plan_review]}
