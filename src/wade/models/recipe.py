@@ -121,7 +121,7 @@ class Methods(Settings):
 
 class DeliveryConfig(Settings):
     version: Literal[3]
-    exclude: Exclusions = Exclusions()
+    exclude: Exclusions | None = None
     project: Project = Project()
     provider: Tracker = Tracker()
     checks: Checks = Checks()

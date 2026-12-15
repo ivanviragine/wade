@@ -440,13 +440,15 @@ email must match the author or committer. Repeating the import is safe.
 Personal records under `~/.wade/personal/` contain times, tools, checkout and
 branch details, commit IDs, paths and PR numbers. Activity records omit file
 contents, conversation text and shell commands. Repeat `--exclude` to add
-checkout-relative paths or globs. Team settings in the primary checkout's
+relative paths or Git-style globs. For example, `**/secret.env` covers the
+root and all subdirectories. Rules can only exclude. Team settings in the primary checkout's
 `.wade.yml` can add `exclude: {paths: ["generated/**"], branches: ["private/*"]}`.
 Updated filters apply to the next observation and to reads of saved activity.
 
 Use `wade repo add . --no-hooks` for manual use, or
-`wade activity off --repo payments` to pause collection. Use `wade activity on
---repo payments` to restart. Omit `--repo` for the machine switch. Switching
+`wade activity off --repo payments` to pause collection.
+Run `wade activity on --repo payments` to restart.
+Omit `--repo` for the machine switch. Switching
 it on preserves per-repository opt-outs. Explicit commands still work.
 `wade repo remove payments` stops tracking without deleting history or work.
 

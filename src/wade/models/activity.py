@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 Host = Literal["claude", "codex", "cursor"]
 Alias = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")]
@@ -20,6 +20,19 @@ class Exclusions(_Record):
     branches: tuple[str, ...] = ()
     tasks: tuple[str, ...] = ()
     lists: tuple[str, ...] = ()
+
+    @field_validator("paths")
+    @classmethod
+    def validate_paths(cls, patterns: tuple[str, ...]) -> tuple[str, ...]:
+        for pattern in patterns:
+            if (
+                not pattern.strip()
+                or pattern.startswith(("/", "!"))
+                or ".." in pattern.split("/")
+                or len(pattern.splitlines()) != 1
+            ):
+                raise ValueError("Use relative exclusion paths without negation.")
+        return patterns
 
 
 class Registration(_Record):
@@ -63,6 +76,7 @@ class Evidence(_Record):
     location: Location
     source: Literal["claude", "codex", "cursor", "git"]
     paths: tuple[str, ...] = ()
+    partial: bool = False
     pr: int | None = Field(None, gt=0)
 
 

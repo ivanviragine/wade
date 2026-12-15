@@ -6,6 +6,7 @@ import json
 import re
 import shlex
 from collections import defaultdict
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -57,7 +58,7 @@ def _outcome(raw: dict[str, Any]) -> bool | None:
         if data.get("success") is True or status in ("success", "succeeded"):
             confirmed = True
         for key in ("exit_code", "exitCode", "returncode", "return_code", "exit_status"):
-            if key in data:
+            if data.get(key) is not None:
                 if data[key] not in (0, "0"):
                     return False
                 confirmed = True
@@ -159,19 +160,23 @@ def _edits(
     for name in paths:
         if not name or "\0" in name or (not Path(name).is_absolute() and not cwd):
             continue
-        target = ((cwd or Path("/")) / name).resolve()
-        place = locate(target.parent)
-        if place:
-            groups[place].add(target.relative_to(place.path).as_posix())
+        # A broken worktree or unreadable project must not silence the rest
+        # of a patch spanning several repositories.
+        with suppress(OSError, ValueError, RuntimeError):
+            target = ((cwd or Path("/")) / name).resolve()
+            place = locate(target.parent)
+            if place:
+                groups[place].add(target.relative_to(place.path).as_posix())
     for location, names in groups.items():
         project = registration(location.common_dir, state)
         if project and project.hooks:
             edit = Evidence(
                 kind="edit", at=now, source=host, location=location, paths=tuple(sorted(names))
             )
-            item = visible_event(edit, exclusions(project))
-            if item:
-                record(item, call=call)
+            with suppress(OSError, ValueError):
+                item = visible_event(edit, exclusions(project))
+                if item:
+                    record(item, call=call)
 
 
 def observe(host: Host, event: HookEvent) -> str | None:

@@ -53,14 +53,18 @@ def add(
         raise PersonalError("That alias belongs to another repository. Choose another --as NAME.")
     local = previous.exclude if previous else Exclusions()
     paths = tuple(dict.fromkeys((*local.paths, *exclude)))
-    if any(not p.strip() or p.startswith("/") or ".." in p.split("/") for p in paths):
-        raise PersonalError("Use relative paths or globs with --exclude.")
+    try:
+        filters = Exclusions.model_validate({**local.model_dump(), "paths": paths})
+    except ValidationError:
+        raise PersonalError(
+            "Use relative paths or globs without negation with --exclude."
+        ) from None
     try:
         project = Registration(
             root=root,
             common_dir=common,
             alias=name,
-            exclude=local.model_copy(update={"paths": paths}),
+            exclude=filters,
             hooks=hooks if hooks is not None else previous.hooks if previous else True,
         )
     except ValidationError:

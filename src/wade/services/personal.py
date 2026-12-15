@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from fnmatch import fnmatchcase
+from functools import lru_cache
 from pathlib import Path
 
+from pathspec import GitIgnoreSpec
 from pydantic import ValidationError
 
 from wade.models.activity import Exclusions, Location, Registration, Registry
@@ -53,11 +55,16 @@ def by_alias(alias: str, state: Registry | None = None) -> Registration:
 
 def exclusions(project: Registration) -> Exclusions:
     """Personal filters always apply, including while working on a different branch."""
-    path = project.root / ".wade.yml"
-    if not project.root.is_dir() or path.is_symlink():
-        raise PersonalError(f"{project.alias} · cannot verify project exclusions.")
+    return project_exclusions(project.root, project.exclude)
+
+
+def project_exclusions(root: Path, local: Exclusions | None = None) -> Exclusions:
+    local = local or Exclusions()
+    path = root / ".wade.yml"
+    if not root.is_dir() or path.is_symlink():
+        raise PersonalError(f"{root} · cannot verify project exclusions.")
     if not path.exists():
-        return project.exclude
+        return local
     import yaml
 
     from wade.config.loader import ConfigError
@@ -67,10 +74,11 @@ def exclusions(project: Registration) -> Exclusions:
         raw = yaml.load(path.read_text(encoding="utf-8"), Loader=_ProjectLoader)
         if not isinstance(raw, dict):
             raise PersonalError("Expected a project settings file.")
-        rules = Exclusions.model_validate(raw.get("exclude", {}))
+        if raw.get("exclude") is None:
+            return local
+        rules = Exclusions.model_validate(raw["exclude"])
     except (OSError, ValueError, RecursionError, ConfigError, yaml.YAMLError):
-        raise PersonalError(f"{project.alias} · cannot verify exclusions in .wade.yml.") from None
-    local = project.exclude
+        raise PersonalError(f"{root} · cannot verify exclusions in .wade.yml.") from None
     return Exclusions(
         paths=local.paths + rules.paths,
         branches=local.branches + rules.branches,
@@ -83,16 +91,17 @@ def observes(location: Location | Checkout, rules: Exclusions) -> bool:
     return not any(fnmatchcase(location.branch or "", glob) for glob in rules.branches)
 
 
+@lru_cache(maxsize=64)
+def _paths(patterns: tuple[str, ...]) -> GitIgnoreSpec:
+    # Patterns are exclusions only. A project must never negate a local rule.
+    return GitIgnoreSpec.from_lines("\\#" + p[1:] if p.startswith("#") else p for p in patterns)
+
+
 def included(path: str, rules: Exclusions) -> bool:
-    """Match checkout-relative paths and directory prefixes, including deleted files."""
+    """Match Git-style globs including zero directories for **/."""
     if not path or path.startswith("/") or {"..", ".git", ".wade"} & set(path.split("/")):
         return False
-    return not any(
-        path == pattern.rstrip("/")
-        or path.startswith(pattern.rstrip("/") + "/")
-        or fnmatchcase(path, pattern)
-        for pattern in rules.paths
-    )
+    return not _paths(rules.paths).match_file(path)
 
 
 def visible_snapshot(snapshot: Snapshot, rules: Exclusions) -> Snapshot:

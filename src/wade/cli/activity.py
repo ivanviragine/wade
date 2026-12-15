@@ -144,7 +144,7 @@ def sync(
             typer.echo(
                 literal(
                     f"{item.at.date()} · {place.path} · {(place.head or '')[:10]} · "
-                    f"{len(item.paths)} paths"
+                    f"{len(item.paths)} paths" + (" (partial)" if item.partial else "")
                 )
             )
         for message in result.notices:

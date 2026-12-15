@@ -425,3 +425,75 @@ def test_no_piped_approval_and_no_hook_effect_for_an_unregistered_repo(
     assert not (home / ".wade/personal").exists()
     fire("claude", "PostToolUse", tool_name="Write", tool_input={"file_path": "secret.txt"})
     assert not (home / ".wade/personal").exists()
+
+
+def test_git_style_globs_apply_to_all_evidence_including_root_files(home: Path) -> None:
+    root = Path.cwd()
+    settings = root / ".wade.yml"
+    settings.write_text("version: 3\nexclude: {paths: ['src/**/*.gen.py']}\n")
+    (root / "src").mkdir()
+    (root / "src/generated.gen.py").touch()
+    assert "generated.gen.py" not in cli("park", "--json")
+    cli("repo", "add", "--as", "client", "--exclude", "**/secret.env")
+    files = ["secret.env", "src/secret.env", "src/generated.gen.py", "src/ok.py"]
+    for name in files:
+        (root / name).touch()
+        fire("claude", "PostToolUse", tool_name="Edit", tool_input={"file_path": name})
+    git(root, "add", *files)
+    git(root, "commit", "-qm", "private and public")
+    preview = cli("activity", "sync", "--dry-run", "--json")
+    assert "secret.env" not in preview and "generated.gen.py" not in preview
+    assert "src/ok.py" in preview
+    assert [event.paths for event in events()] == [("src/ok.py",)]
+    cli("repo", "add", "--exclude", "!secret.env", success=False)
+    settings.write_text("version: 3\nexclude: {paths: ['!secret.env']}\n")
+    assert "cannot verify" in cli("park", success=False)
+    settings.write_text("version: 3\nexclude:\n")
+    assert "secret.env" not in cli("park", "--json")
+
+
+def test_changing_exclusions_hides_only_that_branch(home: Path) -> None:
+    root = Path.cwd()
+    cli("repo", "add", "--as", "client")
+    git(root, "switch", "-qc", "public")
+    continuity.park(root, next_action="public")
+    git(root, "switch", "-qc", "private")
+    continuity.park(root, next_action="private")
+    (root / ".wade.yml").write_text("version: 3\nexclude: {branches: [private]}\n")
+    saved = continuity.checkpoints(personal.by_alias("client").common_dir)
+    assert [item.next_action for item in saved] == ["public"]
+    handoff = json.loads(cli("resume", "--branch", "public", "--json"))
+    assert handoff["current"] is None and handoff["checkpoint"]["next_action"] == "public"
+
+
+def test_one_bad_worktree_does_not_drop_the_rest_of_a_patch(home: Path) -> None:
+    root = Path.cwd()
+    cli("repo", "add", "--as", "client")
+    bad = root / "broken"
+    (bad / ".git").mkdir(parents=True)
+    patch = "*** Begin Patch\n*** Add File: broken/a\n+x\n*** Add File: b\n+y\n*** End Patch"
+    fire(
+        "codex",
+        "PostToolUse",
+        tool_name="apply_patch",
+        tool_input={"command": patch},
+        tool_output={"metadata": {"exit_code": 0}},
+    )
+    assert [event.paths for event in events()] == [("b",)]
+
+
+def test_large_commit_retains_attribution_and_matches_preview(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path.cwd()
+    cli("repo", "add", "--as", "client")
+    for index in range(140):
+        (root / f"generated-artifact-{index}.txt").touch()
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "many files")
+    monkeypatch.setattr(activity.safe_state, "MAX_STATE_FILE_BYTES", 2048)
+    preview = json.loads(cli("activity", "sync", "--dry-run", "--json"))
+    imported = json.loads(cli("activity", "sync", "--json"))
+    assert preview["events"] == imported["events"]
+    assert len(imported["events"]) == 2 and not imported["notices"]
+    assert len([event for event in events() if event.partial]) == 1

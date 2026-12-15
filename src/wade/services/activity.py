@@ -43,7 +43,12 @@ def visible_event(event: Evidence, rules: Exclusions) -> Evidence | None:
     paths = tuple(p for p in event.paths if included(p, rules))
     if event.paths and not paths:
         return None
-    return event.model_copy(update={"paths": paths})
+    # A vendor import can exceed the private file limit. Apply the same
+    # bound in a preview as in a real import, preserving attribution.
+    item = event.model_copy(update={"paths": paths})
+    if len(item.model_dump_json().encode()) > safe_state.MAX_STATE_FILE_BYTES:
+        item = item.model_copy(update={"paths": paths[:10], "partial": True})
+    return item
 
 
 def record(event: Evidence, *, call: str = "", dry_run: bool = False) -> bool:
@@ -52,11 +57,11 @@ def record(event: Evidence, *, call: str = "", dry_run: bool = False) -> bool:
     name = _name(event, call)
     if safe_state.read_state_file(Path.home(), folder, name) is not None:
         return False
-    if dry_run:
-        return True
     content = event.model_dump_json()
     if len(content.encode()) > safe_state.MAX_STATE_FILE_BYTES:
         raise PersonalError("Activity is too large to record. Check the project's exclusions.")
+    if dry_run:
+        return True
     if safe_state.exclusive_write_state_file(Path.home(), folder, name, content):
         return True
     if safe_state.read_state_file(Path.home(), folder, name) is not None:

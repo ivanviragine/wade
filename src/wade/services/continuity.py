@@ -30,6 +30,10 @@ class ContinuityError(ValueError):
     """No safe checkpoint could be saved or selected."""
 
 
+class _ExcludedBranchError(ContinuityError):
+    """Do not return a previously saved handoff on an excluded branch."""
+
+
 def resume_target(repo: str | None) -> tuple[Path, bool]:
     """An alias selects all linked worktrees. A path narrows the selection."""
     if repo is None:
@@ -44,11 +48,14 @@ def resume_target(repo: str | None) -> tuple[Path, bool]:
 def _visible(state: Snapshot) -> Snapshot:
     try:
         project = personal.registration(state.checkout.common_dir)
-        if not project:
+        if project:
+            rules = personal.exclusions(project)
+        elif state.checkout.common_dir.name == ".git":
+            rules = personal.project_exclusions(state.checkout.common_dir.parent)
+        else:
             return state
-        rules = personal.exclusions(project)
         if not personal.observes(state.checkout, rules):
-            raise ContinuityError("This branch is excluded from personal tracking.")
+            raise _ExcludedBranchError("This branch is excluded from personal tracking.")
         return personal.visible_snapshot(state, rules)
     except personal.PersonalError as exc:
         raise ContinuityError(str(exc)) from exc
@@ -56,7 +63,7 @@ def _visible(state: Snapshot) -> Snapshot:
 
 def _snapshot(path: Path) -> Snapshot:
     try:
-        return _visible(snapshot(path))
+        return snapshot(path)
     except GitError as exc:
         raise ContinuityError(str(exc)) from exc
 
@@ -139,6 +146,8 @@ def checkpoints(common_dir: Path, *, notices: list[str] | None = None) -> list[C
         try:
             saved = _read(common_dir, name)
             records.append(saved.model_copy(update={"snapshot": _visible(saved.snapshot)}))
+        except _ExcludedBranchError:
+            continue
         except ContinuityError as exc:
             if notices is None:
                 raise
@@ -154,7 +163,7 @@ def park(
     last_check: str | None = None,
 ) -> Checkpoint:
     """Replace only this branch's checkpoint. Verified links come from WADE services."""
-    state = _snapshot(path)
+    state = _visible(_snapshot(path))
     checkout = state.checkout
     directory = _directory(checkout.common_dir)
     name = _filename(checkout)
@@ -253,7 +262,10 @@ def resume(
     checkpoint = choices[0]
     old = checkpoint.snapshot.checkout
     try:
-        current = state if old.path == here.path else _visible(snapshot(old.path))
+        current = _visible(state if old.path == here.path else snapshot(old.path))
+    except _ExcludedBranchError:
+        notices.append("The current branch is excluded from personal tracking.")
+        return Recovery(checkpoint=checkpoint, current=None, notices=tuple(notices))
     except GitError as exc:
         current = None
         if old.path.exists():

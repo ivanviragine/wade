@@ -34,6 +34,7 @@ dependencies = [
     "questionary>=2.0",
     "httpx>=0.27,<1.0",
     "markdown-it-py>=4.2,<5",
+    "pathspec>=1.1,<2",
 ]
 
 [project.optional-dependencies]
