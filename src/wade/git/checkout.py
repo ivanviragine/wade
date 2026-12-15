@@ -85,7 +85,7 @@ def checkout_locations(path: Path) -> tuple[Path, Path]:
     return Path(paths[0]).resolve(), (path / paths[1]).resolve()
 
 
-def primary_checkout(path: Path) -> Path:
+def primary_checkout(path: Path, *, allow_bare_worktree: bool = False) -> Path:
     """Resolve shared project files from the same repository as the snapshot."""
     root, common = checkout_locations(path)
     # Git lists the metadata directory as the first worktree for a submodule
@@ -94,6 +94,8 @@ def primary_checkout(path: Path) -> Path:
         return root
     primary = _read(path, "worktree", "list", "--porcelain").partition("\n\n")[0]
     if "bare" in primary.splitlines():
+        if allow_bare_worktree:
+            return root
         raise GitError("A bare repository has no primary checkout for project settings.")
     first = primary.partition("\n")[0]
     if not first.startswith("worktree "):
@@ -102,6 +104,20 @@ def primary_checkout(path: Path) -> Path:
     if candidate == common or checkout_locations(candidate) != (candidate, common):
         raise GitError("Cannot identify the primary checkout. Run this from the primary checkout.")
     return candidate
+
+
+def checkpoint_root(checkout: Checkout) -> Path:
+    """Find project filters without requiring a personal registration."""
+    path, common = checkout.path, checkout.common_dir
+    if common == path / ".git":
+        return path
+    # A removed linked worktree can still have a handoff in a normal repository.
+    if not path.exists() and common.name == ".git":
+        path = common.parent
+    root = primary_checkout(path, allow_bare_worktree=True)
+    if checkout_locations(root)[1] != common:
+        raise GitError("Cannot verify project exclusions for this checkout.")
+    return root
 
 
 def snapshot(path: Path) -> Snapshot:

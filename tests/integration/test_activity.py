@@ -385,6 +385,22 @@ def test_gitfile_registration_tracks_only_the_verified_root_and_its_worktrees(
     git(component, "config", "user.email", "test@test.com")
     twin = home / "linked checkout"
     git(component, "worktree", "add", "-qb", "topic", str(twin))
+    # Standalone handoffs must honor exclusions even before registration.
+    settings = component / ".wade.yml"
+    settings.write_text("version: 3\nexclude: {paths: [private.txt]}\n")
+    (component / "private.txt").touch()
+    (component / "public.txt").touch()
+    saved = continuity.park(component, next_action="verify")
+    assert "public.txt" in saved.model_dump_json()
+    (file,) = (home / ".wade/personal/checkpoints").glob("*/*.json")
+    assert "private.txt" not in file.read_text()
+    settings.write_text("version: 3\nexclude: {paths: ['*.txt']}\n")
+    assert "public.txt" not in continuity.resume(component).model_dump_json()
+    settings.write_text("version: 3\nexclude: {branches: ['*']}\n")
+    with pytest.raises(continuity.ContinuityError, match="excluded"):
+        continuity.park(component)
+    assert not continuity.checkpoints(saved.snapshot.checkout.common_dir)
+    settings.write_text("version: 3\nexclude: {paths: [private.txt]}\n")
     cli("repo", "add", "--as", "parent")
     edit = {"tool_name": "Write", "tool_input": {"file_path": "component/changed"}}
     fire("claude", "PostToolUse", **edit)

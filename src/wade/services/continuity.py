@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from wade.config.loader import CONFIG_FILENAME, ConfigError, is_delivery_file
 from wade.config.recipes import parse_settings
-from wade.git.checkout import primary_checkout, snapshot
+from wade.git.checkout import checkpoint_root, primary_checkout, snapshot
 from wade.git.repo import GitError
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import (
@@ -50,14 +50,12 @@ def _visible(state: Snapshot) -> Snapshot:
         project = personal.registration(state.checkout.common_dir)
         if project:
             rules = personal.exclusions(project)
-        elif state.checkout.common_dir.name == ".git":
-            rules = personal.project_exclusions(state.checkout.common_dir.parent)
         else:
-            return state
+            rules = personal.project_exclusions(checkpoint_root(state.checkout))
         if not personal.observes(state.checkout, rules):
             raise _ExcludedBranchError("This branch is excluded from personal tracking.")
         return personal.visible_snapshot(state, rules)
-    except personal.PersonalError as exc:
+    except (GitError, personal.PersonalError) as exc:
         raise ContinuityError(str(exc)) from exc
 
 

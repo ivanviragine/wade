@@ -299,7 +299,10 @@ def test_bare_repository_is_not_a_project_checkout(tmp_git_repo: Path, tmp_path:
     git(bare, "worktree", "add", "-b", "topic", str(linked_path))
     with pytest.raises(GitError, match="no primary checkout"):
         primary_checkout(linked_path)
+    (linked_path / ".wade.yml").write_text("version: 3\nexclude: {paths: [local-only]}\n")
+    (linked_path / "local-only").touch()
     saved = park(linked_path, next_action="Finish tests")
+    assert "local-only" not in saved.model_dump_json()
     assert resume(linked_path).checkpoint == saved
 
 
