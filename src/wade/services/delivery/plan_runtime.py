@@ -62,6 +62,7 @@ def preflight(recipe: ResolvedRecipe, root: Path, *, generate: bool) -> None:
     template = load_prompt_template("delivery-plan.md")
     try:
         if tool.capabilities().supports_plan_mode:
+            runtime.check_choice(person, tool)
             tool.validate_plan_mode_request(
                 plan_mode=True,
                 initial_message=template,

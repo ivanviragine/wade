@@ -23,8 +23,8 @@ from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
 from wade.services.continuity import task_key
-from wade.services.delivery import records
-from wade.services.project_setup import committed_settings, resolve_target
+from wade.services.delivery import plan_input, records
+from wade.services.project_setup import preferred_settings, resolve_target
 from wade.utils.http import APIError
 from wade.utils.markdown import MarkdownStructureError, scan_markdown_structure
 from wade.utils.process import CommandError
@@ -117,7 +117,11 @@ def saved_plan(
     history = records.plans(checkout.common_dir)
     if not history:
         return None
-    settings = explicit.config if explicit else committed_settings(primary_checkout(checkout.path))
+    settings = (
+        explicit.config
+        if explicit
+        else preferred_settings(primary_checkout(checkout.path), checkout.common_dir)
+    )
     origin = origin_fingerprint(checkout.path)
 
     def matches(key: TaskKey, alias: str | None) -> bool:
@@ -137,10 +141,10 @@ def saved_plan(
             reuse
             and not plan.inline
             and plan.task
-            and plan.bundle
             and plan.phase != "ready"
             and (not explicit or plan.target.base == explicit.base)
             and matches(plan.task, plan.custom_id)
+            and (plan.bundle or plan_input.pending(plan) is not None)
         ):
             raise ConfigError(
                 f"A revised plan awaits review. Continue with wade plan --resume {plan.id}."

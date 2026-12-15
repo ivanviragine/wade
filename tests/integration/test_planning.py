@@ -151,7 +151,7 @@ def test_new_brief_with_different_bases_and_dependencies(host: Host) -> None:
     second = file(
         host,
         PLAN.replace("medium", "complex")
-        + "\n## Depends On\n- PLAN-copy.md\n\n## Base Branch\ntrunk\n",
+        + "\n## Depends On\n* `PLAN-copy.md`\n\n## Base Branch\ntrunk\n",
         "PLAN-migrate.md",
     )
     args = ("plan", "Roll out in steps", "--from", second, "--from", first)
@@ -499,3 +499,111 @@ def test_unresolved_new_plan_does_not_silently_select_an_old_proposal(host: Host
     assert latest.id in invoke(*FEATURE, "--preview", code=1)
     assert not host.mutations
     assert "work from the brief" in invoke(*FEATURE, "--preview", "--use-brief")
+
+
+def test_checkout_failure_cannot_replace_a_ready_plan(host: Host) -> None:
+    invoke("plan", "--issue", "42", "--from", file(host))
+    original = saved(host)
+    edits = original.checkout / "uncommitted.md"
+    edits.write_text("Local work.")
+    revision = file(host, PLAN + "\nRevised.\n")
+    assert "checkout changed" in invoke("plan", "--resume", original.id, "--from", revision, code=1)
+    after = saved(host)
+    assert after.bundle == original.bundle and after.accepted == original.accepted
+    assert after.phase == "ready" and after.ticket == original.ticket
+    assert edits.read_text() == "Local work."
+    host.review.assert_called_once()
+
+
+def test_single_plan_finding_can_cite_the_source_that_needs_a_change(host: Host) -> None:
+    host.review.side_effect = [response(test_delivery.BLOCK), response(CLEAN)]
+    invoke("plan", "--issue", "42", "--from", file(host))
+    original = saved(host)
+    revised = file(host, PLAN + "\n## Retry path\nCall retry() once in fix.py.\n")
+    assert "reviewed" in invoke("plan", "--resume", original.id, "--from", revised)
+    assert saved(host).attempts[-1].focused
+    host.prompt.assert_called_once()
+
+
+def test_resuming_a_writer_needs_no_finished_planner(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Freeze the approved recipe as it would appear just after accepting the inline plan.
+    from wade.services.delivery import runtime
+    from wade.services.delivery_preview import preview
+
+    invoke("plan", "--issue", "42", "--from", file(host), "--recipe", "feature")
+    accepted = saved(host).accepted["PLAN.md"]
+    test_delivery.change_base(
+        host, ".wade.yml", test_delivery.CONFIG + "recipes:\n  defaults: {planner: codex}\n"
+    )
+    request = preview(host.root, "42", recipe="feature", plan_requested=True)
+    assert request.recipe.planner and request.recipe.planner.tool == AIToolID.CODEX
+    monkeypatch.setattr(AbstractAITool, "detect_installed", lambda: [AIToolID.CLAUDE])
+    runtime.preflight(request.model_copy(update={"plan": accepted}), host.root)
+
+
+def test_first_run_respects_a_newly_approved_tracker(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.integration.test_delivery_preview import approve
+
+    root = host.root
+    invoke("plan", "--issue", "42", "--base", "trunk", "--from", file(host))
+    git(root, "rm", "--cached", ".wade.yml")
+    git(root, "commit", "-m", "Leave setup local")
+    git(root, "push", "origin", "HEAD:refs/heads/integration")
+    (root / "NEW.md").write_text((root / "ISSUES.md").read_text())
+    (root / ".wade.yml").write_text(
+        test_delivery.CONFIG.replace("name: markdown", "name: markdown, settings: {path: NEW.md}")
+    )
+    approve(root, monkeypatch)
+    data = json.loads(invoke(*FEATURE, "--preview", "--json"))
+    assert data["target"]["source"] == "init" and data["key"]["scope"].endswith("/NEW.md")
+    assert data["plan"] is None
+
+
+def test_cancelled_revision_keeps_the_last_blocker(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.review.return_value = response(BLOCK)
+    planner(host, monkeypatch, "exit 0")
+    assert "Specify rollback." in invoke("plan", "--issue", "42", "--from", file(host))
+    again = ("plan", "--resume", saved(host).id)
+    for _ in range(2):
+        out = invoke(*again)
+        assert out.count("No plan submitted") == 1 and out.count("Specify rollback.") == 1
+    assert (host.root.parent / "planning.log").read_text().count("Specify rollback.") == 2
+    host.review.assert_called_once()
+
+
+def test_pending_handoff_takes_precedence_over_automatic_reuse(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planner(host, monkeypatch, "exit 0")
+    invoke("plan", "--issue", "42", "--from", file(host))
+    invoke("plan", "--issue", "42")
+    latest, _ = records.plans(host.root / ".git")
+    assert "reuse" in invoke(*FEATURE, "--preview", "--json")
+    monkeypatch.chdir(latest.checkout)
+    invoke("submit", "--plan", file(host, PLAN + "\nUpdated approach.\n"))
+    monkeypatch.chdir(host.root)
+    assert latest.id in invoke(*FEATURE, "--preview", code=1)
+    assert "reviewed" in invoke("plan", "--resume", latest.id)
+    assert "Updated approach" in invoke(*FEATURE, "--preview", "--json")
+
+
+def test_terminal_planning_rejects_unknown_effort_before_prompting(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery.change_base(
+        host,
+        ".wade.yml",
+        test_delivery.CONFIG
+        + "models: {claude: {medium: {effort: invalid}}}\n"
+        + "recipes: {defaults: {plan_review: false}}\n",
+    )
+    planner(host, monkeypatch, "exit 1")
+    assert "Unknown effort" in invoke("plan", "Improve retries", code=1)
+    host.prompt.assert_not_called()
+    assert not records.plans(host.root / ".git")

@@ -182,7 +182,7 @@ def close(run: Run) -> Reply:
 
 def _preflight(run: Run) -> None:
     recipe = run.preview.recipe
-    if recipe.planning == "new":
+    if recipe.planning == "new" and not run.preview.plan:
         from wade.services.delivery import plan_runtime
 
         plan_runtime.preflight(recipe, run.root, generate=True)

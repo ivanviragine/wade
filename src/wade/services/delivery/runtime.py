@@ -52,12 +52,25 @@ def check_review(req: api.AskRequest) -> None:
         raise DeliveryError(f"Cannot verify read-only review with {req.backend.tool}.")
 
 
+def check_choice(author: Participant, adapter: AbstractAITool) -> None:
+    level = effort(author)
+    caps = adapter.capabilities()
+    if author.model and (
+        not caps.supports_model_flag or not adapter.is_model_compatible(author.model)
+    ):
+        raise DeliveryError(f"Choose a compatible model for {author.tool}.")
+    if level and (not caps.supports_effort or level not in caps.supported_efforts):
+        raise DeliveryError(f"{author.tool} cannot use {level} effort. Adjust the model settings.")
+
+
 def preflight(preview: Preview, root: Path) -> None:
     recipe = preview.recipe
+    if preview.plan:
+        # Resuming an approved plan needs only the remaining participants.
+        recipe = recipe.model_copy(update={"planner": None, "plan_review": None})
     available = AbstractAITool.detect_installed()
     for author in (recipe.planner, recipe.writer):
         if author:
-            level = effort(author)
             if author.tool not in available:
                 raise DeliveryError(f"Install {author.tool} or select an available writer.")
             adapter = AbstractAITool.get(author.tool)
@@ -66,14 +79,7 @@ def preflight(preview: Preview, root: Path) -> None:
                 raise DeliveryError(
                     f"{author.tool} cannot receive this task. Choose an interactive CLI."
                 )
-            if author.model and (
-                not caps.supports_model_flag or not adapter.is_model_compatible(author.model)
-            ):
-                raise DeliveryError(f"Choose a compatible model for {author.tool}.")
-            if level and (not caps.supports_effort or level not in caps.supported_efforts):
-                raise DeliveryError(
-                    f"{author.tool} cannot use {level} effort. Adjust the model settings."
-                )
+            check_choice(author, adapter)
     assessors = {
         choice.reviewer
         for choice in (recipe.plan_review, recipe.implementation_review)

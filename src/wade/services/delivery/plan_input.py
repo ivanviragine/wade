@@ -66,7 +66,7 @@ def _members(bundle: PlanBundle) -> PlanBundle:
         refs = parse(member).sections.get("depends on")
         if refs is not None:
             deps = tuple(
-                name.strip().removeprefix("- ").strip()
+                re.sub(r"^[-*+]\s+", "", name.strip()).strip("`")
                 for name in re.split("[,\n]", refs)
                 if name.strip()
             )
@@ -155,29 +155,35 @@ def submit(path: Path, value: PlanInput) -> str:
     return f"Plan received for {plan.id}. Close the planner to continue review."
 
 
-def take(plan: PlanRun) -> PlanInput | None:
+def pending(plan: PlanRun) -> bytes | None:
+    """A missing input directory is normal until the first terminal submission."""
+    try:
+        return safe_state.read_state_file_strict(
+            plan.common, _INPUT, plan.ticket + ".json", max_bytes=4_000_000
+        )
+    except safe_state.StateFileError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return None
+        raise DeliveryError("Cannot read the pending plan. Inspect the saved files.") from exc
+
+
+def take(plan: PlanRun, submission: PlanInput | None = None) -> PlanInput | None:
+    """Accept one explicit revision or collect the pending handoff under the same lock."""
     name = plan.ticket + ".json"
     with file_lock(plan.common / ".wade" / plan.id, create_parent=False):
-        try:
-            raw = safe_state.read_state_file_strict(plan.common, _INPUT, name, max_bytes=4_000_000)
-        except safe_state.StateFileError as exc:
-            if isinstance(exc.__cause__, FileNotFoundError):
+        if submission is None:
+            raw = pending(plan)
+            if raw is None:
                 return None
-            raise DeliveryError("Cannot read the pending plan. Inspect the saved files.") from exc
-        try:
-            submission = PlanInput.model_validate_json(raw)
-        except ValidationError:
-            raise DeliveryError("Cannot decode the submitted plan. Submit it again.") from None
+            try:
+                submission = PlanInput.model_validate_json(raw)
+            except ValidationError:
+                raise DeliveryError("Cannot decode the submitted plan. Submit it again.") from None
         assign(plan, submission)
         plan.ticket = uuid4().hex
         records.save(plan)
         safe_state.delete_state_file(plan.common, _INPUT, name)
         return submission
-
-
-def discard_superseded(stored: PlanRun) -> None:
-    """Only after the replacement has been durably accepted, under the session lock."""
-    safe_state.delete_state_file(stored.common, _INPUT, stored.ticket + ".json")
 
 
 def assign(plan: PlanRun, submission: PlanInput) -> None:

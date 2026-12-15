@@ -61,8 +61,6 @@ def plan_v2(
                 raise ValueError("Resume the saved target and recipe. Use --from to revise it.")
             plan = planning.existing(Path.cwd(), resume)
             args.extend(["--resume", resume])
-            if supplied and (as_json or preview):
-                plan_input.assign(plan, supplied)
         else:
             if not issue and not brief and not files and approval.can_confirm() and not as_json:
                 brief = prompts.input_prompt("What should this plan accomplish?")
@@ -76,10 +74,16 @@ def plan_v2(
             args.extend(["--from", str(file)])
         if brief:
             args.extend(["--", brief])
+        display = plan
+        if resume and supplied:
+            display = plan.model_copy(deep=True)
+            plan_input.assign(display, supplied)
         if as_json:
-            typer.echo(plan.model_dump_json(exclude={"methods", "controller", "origin", "ticket"}))
+            typer.echo(
+                display.model_dump_json(exclude={"methods", "controller", "origin", "ticket"})
+            )
             return
-        show(plan)
+        show(display)
         if preview:
             typer.echo("Preview only. No planner, review or tracker write.")
             return

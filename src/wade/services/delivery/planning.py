@@ -148,7 +148,7 @@ def _can_focus(previous: Attempt, plan: PlanRun, members: dict[str, str]) -> boo
     claims = [f for f in previous.assessment.findings if f.blocking]
     cited = {path for finding in claims for path in finding.paths}
     changed = {p for p in members if members[p] != plan.reviewed_members[p]}
-    return bool(claims) and (changed <= cited or (len(members) == 1 and not cited))
+    return bool(claims) and (len(members) == 1 or changed <= cited)
 
 
 def _review(plan: PlanRun) -> str | None:
@@ -226,15 +226,17 @@ def continuation(plan: PlanRun) -> str:
     return f"wade plan --resume {plan.id}"
 
 
-def _advance(plan: PlanRun) -> None:
+def _advance(plan: PlanRun, supplied: PlanInput | None = None) -> None:
     _verify(plan, sync=True)
     _unchanged(plan)
-    if plan.phase != "submitted" and not plan_input.take(plan):
+    if supplied:
+        plan_input.take(plan, supplied)
+    elif plan.phase != "submitted" and not plan_input.take(plan):
         plan_runtime.preflight(plan.recipe, plan.checkout, generate=True)
         if not plan_runtime.generate(plan):
-            plan.feedback = (
-                f"No plan submitted. In {plan.checkout} run wade submit --plan /path/to/PLAN.md."
-            )
+            note = f"No plan submitted. In {plan.checkout} run wade submit --plan /path/to/PLAN.md."
+            if not plan.feedback.startswith(note):
+                plan.feedback = (note + "\n" + plan.feedback).strip()
             return
     _unchanged(plan)
     _verify(plan, sync=True)
@@ -277,10 +279,6 @@ def run_local(
         raise DeliveryError("This plan belongs to a delivery. Continue with " + continuation(plan))
     if plan.phase == "ready" and not supplied:
         return plan
-    if supplied:
-        plan_input.assign(plan, supplied)
-        # A prior pending handoff must never supersede an explicit revision.
-        plan.ticket = uuid4().hex
     if not resume:
         plan_runtime.preflight(plan.recipe, plan.root, generate=not plan.bundle)
         _verify(plan)
@@ -310,10 +308,8 @@ def run_local(
             create_detached_worktree(plan.root, plan.checkout, plan.target.revision)
         plan.controller = os.getpid()
         records.save(plan)
-        if stored and supplied:
-            plan_input.discard_superseded(stored)
     try:
-        _advance(plan)
+        _advance(plan, supplied)
     except SETUP_ERRORS as exc:
         raise DeliveryError(f"{exc} Work preserved. Continue with {continuation(plan)}.") from exc
     finally:
