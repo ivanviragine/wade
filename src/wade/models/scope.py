@@ -55,11 +55,11 @@ class Suggestion(BaseModel):
 
 class ScopeCheck(BaseModel):
     checkout: Checkout
+    origin: str
     task: TaskKey
     title: str
     base: str
     inputs: str
-    agreement: str
     visibility: str
     local: str
     paths: tuple[str, ...]

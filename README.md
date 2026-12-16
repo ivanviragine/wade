@@ -759,7 +759,10 @@ Use an ID from your result with `--snooze` to hide it for one day or
 `--create` previews a separate task for approval. It uses the same GitHub
 repository, Markdown file or verified ClickUp home list as the source.
 The source task stays unchanged. If the reply is lost, repeat the same
-command to check for the existing task.
+command to check for the existing task. If the tracker has no match,
+WADE asks before trying again. An identical task that was already verified
+stays out of later comparisons, even when the evidence changes. Use
+`--preview` while another terminal is asking for approval.
 
 ### Keep a task in sync
 

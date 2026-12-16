@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from crossby.models.ai import AIToolID
@@ -11,8 +12,9 @@ from wade.config.recipes import parse_settings
 from wade.git import candidate, scope
 from wade.git.checkout import primary_checkout, snapshot
 from wade.git.delivery import origin_fingerprint, project_file, remote_target
+from wade.models.activity import Exclusions
 from wade.models.config import ProviderID, Tracker
-from wade.models.continuity import Checkout
+from wade.models.continuity import Checkout, TaskKey
 from wade.models.recipe import DeliveryConfig, ModelChoice, Participant, ReferenceBase
 from wade.models.scope import ScopeCheck
 from wade.models.task import Complexity, TaskState
@@ -21,10 +23,13 @@ from wade.services.delivery import gates, records
 from wade.utils.templates import load_prompt_template
 
 
-class Evidence(BaseModel):
-    check: ScopeCheck
+class Destination(BaseModel):
     config: DeliveryConfig
     root: Path
+
+
+class Evidence(Destination):
+    check: ScopeCheck
     prompt: str = Field(exclude=True, repr=False)
 
 
@@ -45,6 +50,41 @@ def _base(place: Checkout, root: Path, base: str | None, plan_base: str | None) 
             raise ValueError("Connect a tracker with wade repo add first.")
         settings = DeliveryConfig(version=3, provider=tracker)
     return ReferenceBase(base=name, revision=revision, config=settings)
+
+
+def _visible(
+    place: Checkout, root: Path, target: ReferenceBase
+) -> tuple[ReferenceBase, Exclusions]:
+    config = target.config
+    visible = personal.project_exclusions(root, personal.delivery_rules(place.common_dir, None))
+    rules = personal.combine(visible, config.exclude) if config.exclude else visible
+    if not personal.observes(place, rules):
+        raise ValueError("The checkout is excluded.")
+    config = config.model_copy(update={"exclude": rules})
+    return target.model_copy(update={"config": config}), visible
+
+
+def _destination(config: DeliveryConfig, key: TaskKey, list_id: str | None) -> tuple[Tracker, str]:
+    tracker = config.provider
+    if key.provider == ProviderID.CLICKUP:
+        if not list_id:
+            raise ValueError("Cannot verify the task's ClickUp list.")
+        tracker = tracker.model_copy(update={"settings": {**tracker.settings, "list_id": list_id}})
+        destination = f"ClickUp workspace {key.scope}, list {list_id}"
+    else:
+        destination = f"{key.provider} {key.scope}"
+    return tracker, destination
+
+
+def readback(place: Checkout, check: ScopeCheck) -> Destination:
+    """A closed or revised brief need not block verification of a previous write."""
+    root = primary_checkout(place.path)
+    target, _ = _visible(place, root, _base(place, root, check.base, None))
+    _, key, _, list_id = delivery_preview.resolve_task(place, target.config, check.task.task_id)
+    tracker, where = _destination(target.config, key, list_id)
+    if key != check.task or where != check.destination or origin_fingerprint(root) != check.origin:
+        raise ValueError("Tracker or origin changed. Verify the original follow-up manually.")
+    return Destination(root=root, config=target.config.model_copy(update={"provider": tracker}))
 
 
 def inspect(
@@ -81,13 +121,10 @@ def inspect(
     )
     prior = delivery_preview.saved_plan(place, identity, explicit, reuse=True) if not run else None
     target = explicit or _base(place, root, base, prior.base if prior else None)
+    target, visible = _visible(place, root, target)
     config = target.config
-    visible = personal.project_exclusions(root, personal.delivery_rules(place.common_dir, None))
-    rules = personal.combine(visible, config.exclude) if config.exclude else visible
-    if not personal.observes(place, rules, delivery=run):
-        raise ValueError("The checkout is excluded.")
-    config = config.model_copy(update={"exclude": rules})
-    target = target.model_copy(update={"config": config})
+    rules = config.exclude
+    assert rules is not None
     task, key, alias, list_id = delivery_preview.resolve_task(place, config, identity)
     if (linked and linked != key) or (prior and prior.task != key):
         raise ValueError("The checkout is linked to a different task. Check wade status.")
@@ -98,15 +135,7 @@ def inspect(
     plan = run.preview.plan if run else prior.plan if prior and prior.base == target.base else None
     if (run and run.preview.scope_digest != digest) or (plan and plan.scope_digest != digest):
         raise ValueError("The agreed scope changed. Revisit the plan or resume the delivery first.")
-    tracker = config.provider
-    if key.provider == ProviderID.CLICKUP:
-        if not list_id:
-            raise ValueError("Cannot verify the task's ClickUp list.")
-        tracker = tracker.model_copy(update={"settings": {**tracker.settings, "list_id": list_id}})
-        destination = f"ClickUp workspace {key.scope}, list {list_id}"
-    else:
-        destination = f"{key.provider} {key.scope}"
-
+    tracker, destination = _destination(config, key, list_id)
     # The Markdown task store may contain other people's tasks. Omit the same path
     # in linked checkouts, including when this command itself appends an issue.
     tracker_file = None
@@ -134,6 +163,7 @@ def inspect(
             plan.content if plan else "",
             f"Changes against {target.base} at fork {changes.base}. "
             f"Partial evidence: {changes.partial}.",
+            "Visible files: " + json.dumps(changes.paths, ensure_ascii=False),
             changes.excerpt,
         )
     )
@@ -142,6 +172,7 @@ def inspect(
     )
     check = ScopeCheck(
         checkout=place,
+        origin=origin_fingerprint(root),
         task=key,
         title=task.title,
         base=target.base,
@@ -152,7 +183,6 @@ def inspect(
         destination=destination,
         list_id=list_id,
         inputs=gates.digest(place, agreement, prompt, changes.paths, changes.digest),
-        agreement=agreement,
         visibility=gates.digest(visible),
         local=scope.local_stamp(state, changes.paths),
     )

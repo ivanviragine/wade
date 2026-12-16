@@ -14,9 +14,13 @@ from crossby.models.ai import AIToolID
 from tests.integration import test_delivery, test_delivery_status, test_planning, test_requirements
 from tests.integration.delivery_project import TASKS, fake_writer, git
 from tests.integration.test_delivery import Host, change_base, invoke
+from wade.git.checkout import snapshot
 from wade.providers import delivery as github
 from wade.providers import github as issues
-from wade.services import approval, registration
+from wade.services import approval, associations, registration
+from wade.services.approval import confirm_action
+from wade.services.delivery import planned_tasks
+from wade.utils.filelock import file_lock
 from wade.utils.http import HTTPClient
 
 host = test_delivery.host
@@ -125,11 +129,8 @@ def test_create_displays_payload_and_rechecks_before_one_append(
     command = ("scope-check", "--create", identity)
     assert "Measure retries" in invoke(*command, "--preview")
     with monkeypatch.context() as blocked:
-        blocked.setattr(
-            approval,
-            "confirm_action",
-            lambda *args: (_ for _ in ()).throw(approval.NeedsTerminalError("separate terminal")),
-        )
+        blocked.setattr(approval, "can_confirm", lambda: False)
+        blocked.setattr(approval, "confirm_action", confirm_action)
         assert "separate terminal" in invoke(*command, code=1)
     path = host.root / "ISSUES.md"
     assert path.read_text() == TASKS
@@ -175,8 +176,10 @@ def test_parked_implementation_uses_its_own_scope_without_resuming(
     assert host.saved() == before and not host.mutations
 
 
+@pytest.mark.parametrize("lost", ["create", "readback"])
 def test_clickup_uses_verified_home_list_and_recovers_a_lost_response(
     host: Host,
+    lost: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     change_base(
@@ -196,12 +199,16 @@ def test_clickup_uses_verified_home_list_and_recovers_a_lost_response(
         status={"status": "open", "type": "open"},
     )
     created: list[dict[str, Any]] = []
+    unavailable = [True] if lost == "readback" else []
 
     def get(client: HTTPClient, path: str, params: dict | None = None, **kwargs: object) -> dict:
         if path == "/api/v2/team/team/task":
             assert params and params["list_ids[]"] == "actual"
             return {"tasks": created}
         if path == "/api/v2/task/001Ab%2Fz":
+            if unavailable:
+                unavailable.pop()
+                raise KeyError("temporary missing response")
             return created[0]
         assert path in ("/api/v2/task/PAY-142", "/api/v2/task/a0")
         return task
@@ -218,7 +225,9 @@ def test_clickup_uses_verified_home_list_and_recovers_a_lost_response(
                 "tags": [{"name": t} for t in json["tags"]],
             }
         )
-        raise TimeoutError("no response")
+        if lost == "create":
+            raise TimeoutError("no response")
+        return created[0]
 
     monkeypatch.setattr(HTTPClient, "get", get)
     monkeypatch.setattr(HTTPClient, "post", post)
@@ -232,6 +241,8 @@ def test_clickup_uses_verified_home_list_and_recovers_a_lost_response(
     task["list"] = {"id": "actual"}
     assert "Creation unconfirmed" in invoke(*args, code=1)
     (host.root / "retry.py").write_text("more work before checking the result\n")
+    task["status"] = {"status": "closed", "type": "closed"}
+    task["description"] = "Linked the follow-up"
     assert "001Ab/z" in invoke(*args) and len(created) == 1
     assert "Follow-up to clickup:a0" in created[0]["markdown_description"]
     assert "001Ab/z" in invoke(*args) and len(created) == 1
@@ -305,11 +316,8 @@ def test_no_external_edits_without_operator_and_no_unstructured_response(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with monkeypatch.context() as blocked:
-        blocked.setattr(
-            approval,
-            "confirm_action",
-            lambda *args: (_ for _ in ()).throw(approval.NeedsTerminalError(args[1])),
-        )
+        blocked.setattr(approval, "can_confirm", lambda: False)
+        blocked.setattr(approval, "confirm_action", confirm_action)
         assert "--base integration" in invoke("scope-check", "42", code=1)
         assert not host.review.called
     assert "schema" in invoke("scope-check", "42", code=1)
@@ -330,11 +338,13 @@ def test_respects_exclusions_and_approved_plan_in_a_large_real_diff(
     git(host.root, "commit", "-m", "local work")
     (host.root / "secrets/tmp").write_text("hidden-from-review")
     (host.root / "zzz").write_text("truncated" * 10000 + "tail")
+    (host.root / "zzz-tests.py").write_text("unseen_test()\n")
     identity = run_check(host, "42")
     req = host.review.call_args.args[0]
     assert "secrets/" not in req.prompt and "hidden-from-review" not in req.prompt
     assert "Add a cap and a regression test." in req.prompt and "truncatedtruncated" in req.prompt
     assert not req.prompt.endswith("tail")
+    assert "zzz-tests.py" in req.prompt and "unseen_test()" not in req.prompt
     assert "Partial evidence" in invoke("scope-check", "42")
     (host.root / "zzz").write_text("truncated" * 10000 + "new tail")
     assert "changed" in invoke("scope-check", "--create", identity, code=1)
@@ -369,4 +379,119 @@ def test_stale_dirty_files_do_not_resurface_a_saved_suggestion(
     (host.root / "retry.py").write_text("now_with_metrics()\n")
     assert identity not in invoke("status")
     assert "Measure retries" not in invoke("today")
+    host.review.assert_called_once()
+
+
+def test_retry_when_no_write_landed_needs_fresh_confirmation(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    identity = run_check(host, "42")
+    args = ("scope-check", "--create", identity)
+    with monkeypatch.context() as offline:
+        offline.setattr(planned_tasks, "create_in", Mock(side_effect=OSError("not sent")))
+        assert "unconfirmed" in invoke(*args, code=1)
+    assert "Measure retries" not in (host.root / "ISSUES.md").read_text()
+    host.prompt.return_value = False
+    assert "tracker" in invoke(*args).lower()
+    assert "retry" in host.prompt.call_args.args[0].lower()
+    assert "Measure retries" not in (host.root / "ISSUES.md").read_text()
+    host.prompt.return_value = True
+    assert "Verified" in invoke(*args)
+    assert "Already created" in invoke(*args)
+    assert (host.root / "ISSUES.md").read_text().count("Measure retries") == 1
+
+
+def test_a_new_comparison_does_not_reopen_a_created_follow_up(host: Host) -> None:
+    identity = run_check(host, "42")
+    assert "Verified" in invoke("scope-check", "--create", identity)
+    (host.root / "retry.py").write_text("bounded_call(after=1)\n")
+    report(host, {**FOLLOW, "evidence": "No metric in the new version."})
+    text = invoke("scope-check", "42")
+    assert "--create" not in text and host.review.call_count == 2
+    assert (host.root / "ISSUES.md").read_text().count("Measure retries") == 1
+
+
+def test_preview_never_waits_for_the_controller_or_a_scope_checkout_lock(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    identity = run_check(host, "42")
+    monkeypatch.setattr(
+        "wade.services.scope_check.file_lock", Mock(side_effect=AssertionError("pending prompt"))
+    )
+    assert identity in invoke("scope-check", "42", "--json")
+    assert FOLLOW["title"] in invoke("scope-check", "--create", identity, "--preview")
+    assert host.prompt.call_count == 1 and host.review.call_count == 1
+
+
+def test_changes_in_a_large_untracked_set_invalidate_the_comparison(host: Host) -> None:
+    files = host.root / "sample"
+    files.mkdir()
+    for n in range(135):
+        (files / f"part-{n:03}.txt").write_text("record")
+    identity = run_check(host, "42")
+    result = json.loads(invoke("scope-check", "42", "--json"))
+    assert result["partial"] and len(result["paths"]) <= 128
+    (files / "part-134.txt").write_text("new data")
+    assert "changed" in invoke("scope-check", "--create", identity, code=1)
+    assert (host.root / "ISSUES.md").read_text() == TASKS
+
+
+def test_follow_up_and_status_move_are_presented_with_their_own_commands(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    change_base(
+        host,
+        ".wade.yml",
+        test_delivery.CONFIG.replace(
+            "name: markdown", "name: clickup, settings: {team_id: team, list_id: actual}"
+        ),
+    )
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "fixture")
+    task = dict(
+        id="a0",
+        custom_id="PAY-142",
+        team_id="team",
+        list={"id": "actual"},
+        name="Retry",
+        status={"status": "To Do", "type": "open"},
+        assignees=[{"id": 1}],
+    )
+
+    def get(client: HTTPClient, path: str, **kwargs: object) -> dict:
+        if path == "/api/v2/user":
+            return {"user": {"id": 1}}
+        if path == "/api/v2/list/actual/task":
+            return {"tasks": [task]}
+        assert path in ("/api/v2/task/PAY-142", "/api/v2/task/a0")
+        return task
+
+    monkeypatch.setattr(HTTPClient, "get", get)
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(host, monkeypatch)
+    invoke("link", "PAY-142")
+    identity = run_check(host)
+    for view in ("today", "next", "status"):
+        output = invoke(view)
+        assert "wade task update PAY-142" in output and "--create " + identity in output
+        assert output.index("Measure retries") < output.index("--create " + identity)
+    assert not host.mutations
+
+
+def test_pending_prompt_does_not_stall_other_terminals(host: Host) -> None:
+    identity = run_check(host, "42")
+    place = snapshot(host.root).checkout
+    path = place.common_dir / ".wade/delivery/scope-checks" / associations.filename(place)
+    with file_lock(path):
+        assert identity in invoke("scope-check", "42", "--preview")
+        for args in (
+            ("42",),
+            ("--dismiss", identity),
+            ("--snooze", identity),
+            ("--create", identity),
+        ):
+            assert "in progress" in invoke("scope-check", *args, code=1)
+    assert "Would dismiss" in invoke("scope-check", "--dismiss", identity, "--preview")
+    assert identity in invoke("scope-check", "42")
+    assert "Dismissed" in invoke("scope-check", "--dismiss", identity)
+    assert (host.root / "ISSUES.md").read_text() == TASKS
     host.review.assert_called_once()

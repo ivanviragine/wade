@@ -53,9 +53,7 @@ def scope_check_cmd(
             result = scope_check.act(path, identity, action, preview=preview or as_json)
             typer.echo(json.dumps({"message": result}) if as_json else _render(result))
             return
-        check = scope_check.compare(
-            path, task_id, base, scope_check.reviewer(tool), preview=preview or as_json
-        )
+        check = scope_check.compare(path, task_id, base, tool, preview=preview or as_json)
         if as_json:
             typer.echo(check.model_dump_json())
             return
@@ -75,6 +73,9 @@ def scope_check_cmd(
             )
             typer.echo(literal(scope_check.command(check, "--create", item.id)))
         typer.echo("No tracker changes. Use --snooze ID or --dismiss ID for a suggestion.")
+    except BlockingIOError:
+        typer.echo("A scope check or follow-up is in progress. Use --preview or retry.", err=True)
+        raise typer.Exit(1) from None
     except SETUP_ERRORS as exc:
         typer.echo(_render(str(exc)), err=True)
         raise typer.Exit(1) from None

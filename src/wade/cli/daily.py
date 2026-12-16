@@ -131,6 +131,9 @@ def _attention(action: Action) -> str:
     label = literal(f"{', '.join(action.projects)} · {action.subject} · {action.reason}")
     if action.command:
         label += "\n      " + literal(action.command)
+    for follow_up in action.follow_ups:
+        label += "\n      " + literal(f"Follow-up · {follow_up.title} · {follow_up.evidence}")
+        label += "\n      " + literal(follow_up.command)
     return label
 
 

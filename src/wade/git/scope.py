@@ -24,17 +24,17 @@ _DIFF = (
 )
 
 
-def _untracked(path: Path) -> tuple[bytes, bytes] | None:
+def _untracked(path: Path) -> bytes | None:
     if path.is_symlink() or not path.is_file():
         return None
     with path.open("rb") as stream:
         data = stream.read(_LIMIT + 1)
         if b"\0" in data:
             return None
-        return data, hashlib.file_digest(stream, "sha256").digest()
+        return data
 
 
-def local_stamp(state: Snapshot, paths: tuple[str, ...]) -> str:
+def local_stamp(state: Snapshot, paths: tuple[str, ...] | set[str]) -> str:
     """Hide stale reminders cheaply. Creation always rechecks the full comparison."""
     digest = hashlib.sha256()
     for change in state.changes:
@@ -65,6 +65,9 @@ def compare(
     digest = hashlib.sha256()
     paths: set[str] = set()
     partial = False
+    # Include visible dirty paths beyond the excerpt without scanning huge untracked files.
+    dirty = {c.path for c in state.changes if c.path != tracker_file and include(c.path)}
+    digest.update(local_stamp(state, dirty).encode())
 
     def add(chunk: bytes) -> None:
         nonlocal partial
@@ -105,8 +108,7 @@ def compare(
             partial = True
             continue
         paths.add(change.path)
-        add(f"\nNew file {change.path}\n".encode() + data[0])
-        digest.update(data[1])
+        add(f"\nNew file {change.path}\n".encode() + data)
     try:
         text = parts.decode()
     except UnicodeError:

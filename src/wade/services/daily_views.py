@@ -162,7 +162,7 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
             reasons.append((3, "Check unresolved prerequisites"))
         if task and not task.closed and task.due and task.due <= day:
             reasons.append((1, f"Due {task.due}"))
-        if work.follow_ups:
+        if work.follow_ups and not work.suggestion:
             reasons.append((3, "Review a follow-up"))
         if work.suggestion and task:
             reasons.append((3, f"Consider moving from {task.status} to {work.suggestion}"))
@@ -191,11 +191,9 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
                 reason += f" · PR #{p.key.number} merged into {p.base}"
             elif work.suggestion and f"PR #{p.key.number}" not in reason:
                 reason += f" · PR #{p.key.number} {p.state}"
-        follow_up = work.follow_ups[0] if work.follow_ups else None
-        if follow_up:
-            reason += f" · {follow_up.title} · {follow_up.evidence}"
         action = Action(
-            command=work.command or (follow_up.command if follow_up else None),
+            command=work.command,
+            follow_ups=work.follow_ups,
             project=work.project,
             projects=work.projects,
             subject=subject(work),

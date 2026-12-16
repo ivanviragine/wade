@@ -167,6 +167,7 @@ class Work(BaseModel):
 
 
 class Action(_Fact):
+    follow_ups: tuple[ScopeReminder, ...] = ()
     project: str
     projects: tuple[str, ...]
     subject: str
