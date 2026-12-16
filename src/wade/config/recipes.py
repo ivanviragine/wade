@@ -146,6 +146,7 @@ def resolve_recipe(
     has_plan: bool = False,
     use_brief: bool = False,
     plan_requested: bool = False,
+    estimate: Complexity | None = None,
 ) -> ResolvedRecipe:
     complexity = (
         (
@@ -155,7 +156,7 @@ def resolve_recipe(
         )
         if task
         else None
-    )
+    ) or estimate
     recipes = config.recipes
     if explicit is not None:
         name, reason = explicit, "--recipe"

@@ -8,7 +8,7 @@ import stat
 from pathlib import Path
 
 from wade.git.checkout import _read, _read_bytes, checkout_locations, origin_repository, snapshot
-from wade.git.delivery import origin_fingerprint
+from wade.git.delivery import origin_fingerprint, remote_target
 from wade.git.repo import GitError
 from wade.git.worktree import create_worktree
 from wade.models.continuity import Snapshot
@@ -90,7 +90,14 @@ def ensure_available(run: Run) -> None:
     verify_source(run)
     if run.checkout.exists() or run.checkout.is_symlink():
         raise GitError(f"Work already exists at {run.checkout}. Park or move it first.")
-    if run.branch == run.preview.target.base or branch_tip(run.root, run.branch):
+    expected = run.publication.expected if run.pr else None
+    # A single-branch clone can lose the local scaffold object between sessions.
+    actual = (
+        remote_target(run.root, run.branch)[2] if expected else branch_tip(run.root, run.branch)
+    )
+    if run.branch == run.preview.target.base or actual != expected:
+        if expected:
+            raise GitError("The remote PR branch changed. Check the approved tip before starting.")
         raise GitError(f"Branch {run.branch} already exists on origin. Check the open PR first.")
     if _read(
         run.root, "rev-parse", "--verify", "--quiet", f"refs/heads/{run.branch}", optional=True

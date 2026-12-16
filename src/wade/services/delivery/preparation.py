@@ -112,6 +112,9 @@ def authorize(run: Run, continuation: str) -> bool:
     check_scope(run, request.target)
     destination = f"update PR #{run.pr.number}" if run.pr else "open a ready PR"
     extra = " ".join(task_status.describe(request, action) + "." for action in run.status_actions)
+    if request.scaffold:
+        action = "Include the accepted plan in" if request.plan else "Remove the old plan from"
+        extra = f"{action} the draft and mark it ready after checks. {extra}".strip()
     if run.feedback:
         extra = (extra + " " + feedback.authorization(run.feedback)).strip()
     question = Authorization(
@@ -131,6 +134,8 @@ def authorize(run: Run, continuation: str) -> bool:
     if target.model_copy(update={"reason": request.target.reason}) != request.target:
         raise DeliveryError("The base changed during approval. Refresh the preview.")
     check_scope(run, target)
+    if run.pr and not run.prepared and github.read(run.pr) != run.publication.confirmed:
+        raise DeliveryError("The planning draft changed during approval. Refresh first.")
     if run.pr and run.prepared:
         current = candidate.inspect(run)
         if (

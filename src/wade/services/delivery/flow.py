@@ -18,6 +18,7 @@ from wade.services.delivery import (
     feedback,
     gates,
     handoff,
+    plan_drafts,
     preparation,
     publication,
     records,
@@ -207,8 +208,7 @@ def start(
     if existing:
         return handoff.progress(existing)
     _preflight(run)
-    if github.find(delivery_work.destination(run), run.branch):
-        raise DeliveryError("An open PR already uses this branch. Use wade resume --pr NUMBER.")
+    plan_drafts.attach(run, github.find(delivery_work.destination(run), run.branch))
     return controller.launch(run, close, continuation=continuation)
 
 
@@ -247,6 +247,8 @@ def continue_pr(
     )
     if request.key != saved.preview.key:
         raise DeliveryError("The PR's tracker changed. Review the task link.")
+    # The PR has already been implemented. Preserve its current body on follow-ups.
+    request = request.model_copy(update={"scaffold": None})
     # Corrections and additional work may change the internal review depth.
     # A different allowance or default offer cannot rewrite a published PR.
     original, selected = saved.preview.recipe.pr_review, request.recipe.pr_review

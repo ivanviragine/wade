@@ -41,9 +41,14 @@ def destination(run: Run) -> str:
     candidate.verify_source(run)
     if not run.repository:
         raise GitError("A GitHub origin is required to deliver a pull request.")
+    verify_destination(run.checkout if run.prepared else run.root, run.repository)
+    return run.repository
+
+
+def verify_destination(path: Path, repository: str) -> None:
     for extra in ([], ["--push"]):
         urls = _read(
-            run.checkout if run.prepared else run.root,
+            path,
             "remote",
             "get-url",
             *extra,
@@ -53,11 +58,17 @@ def destination(run: Run) -> str:
         if len(urls) != 1:
             raise GitError("Choose one origin destination before delivery.")
         repo = parse_origin_repository(urls[0])
-        if f"{repo.host}/{repo.owner}/{repo.name}".lower() != run.repository:
+        if f"{repo.host}/{repo.owner}/{repo.name}".lower() != repository:
             raise GitError(
                 "Origin points to a different destination. Check the fetch and push URLs."
             )
-    return run.repository
+
+
+def push_scaffold(root: Path, repository: str, branch: str, head: str) -> None:
+    """Only create a previously absent ref. Never replace a branch."""
+    verify_destination(root, repository)
+    ref = f"refs/heads/{branch}"
+    _git(root, "push", "--no-follow-tags", f"--force-with-lease={ref}:", "origin", f"{head}:{ref}")
 
 
 def ancestor(root: Path, expected: str, tip: str) -> bool:

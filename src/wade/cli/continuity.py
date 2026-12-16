@@ -82,7 +82,7 @@ def resume_cmd(
 ) -> None:
     """Continue a managed session or find local work after parking."""
     from wade.cli.delivery import display_preview, display_reply
-    from wade.services.delivery import controller, flow, records
+    from wade.services.delivery import controller, flow, plan_drafts, records
 
     if work is not None and (not pr or as_json):
         raise typer.BadParameter("Use --work with --pr in a terminal.", param_hint="--work")
@@ -143,13 +143,37 @@ def resume_cmd(
             return
         if work is not None:
             raise continuity.ContinuityError("No managed delivery found for this PR.")
-        result = continuity.resume(
-            path,
-            task_id=task_id,
-            pr=pr,
-            branch=branch,
-            exact_checkout=exact,
-        )
+        try:
+            result = continuity.resume(
+                path, task_id=task_id, pr=pr, branch=branch, exact_checkout=exact
+            )
+        except continuity.NoCheckpointError:
+            found = (
+                plan_drafts.lookup(path, pr, branch, exact=exact) if pr and path.is_dir() else None
+            )
+            if not found:
+                raise
+            draft, task, root = found
+            command = shlex.join(["wade", "implement", "--", task.task_id])
+            if as_json:
+                typer.echo(
+                    json.dumps(
+                        {
+                            "phase": "planned",
+                            "pr": draft.pr.model_dump(),
+                            "task": task.model_dump(),
+                            "branch": draft.branch,
+                            "base": draft.base,
+                            "root": str(root),
+                            "next_action": command,
+                        }
+                    )
+                )
+            else:
+                typer.echo(
+                    _literal(f"Planning draft #{pr} → {draft.base}. Start in {root} with {command}")
+                )
+            return
     except SETUP_ERRORS as exc:
         _error(exc)
         raise typer.Exit(1) from None

@@ -1,0 +1,331 @@
+"""One approval covers an ordered bundle. Persist every external write independently."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from graphlib import TopologicalSorter
+
+import httpx
+
+from wade.config.recipes import resolve_recipe
+from wade.git import delivery_work
+from wade.git.checkout import origin_repository, snapshot
+from wade.git.delivery import origin_fingerprint
+from wade.models.config import ProviderID
+from wade.models.recipe import AcceptedPlan
+from wade.models.run import (
+    Authorization,
+    PlanItem,
+    PlanOffer,
+    PlanPermission,
+    PlanPublication,
+    PlanRun,
+)
+from wade.models.task import Task, parse_dependency_refs
+from wade.providers import delivery as github
+from wade.providers.markdown import MarkdownProviderError
+from wade.services import approval, delivery_preview
+from wade.services.continuity import task_scope
+from wade.services.delivery import (
+    gates,
+    plan_drafts,
+    planned_tasks,
+    planning,
+    publication,
+    records,
+)
+from wade.services.delivery.records import DeliveryError
+from wade.services.project_setup import SETUP_ERRORS, resolve_target
+from wade.utils.filelock import file_lock
+from wade.utils.http import APIError
+from wade.utils.process import CommandError
+
+_TRACKER_ERRORS = (
+    APIError,
+    httpx.HTTPError,
+    CommandError,
+    subprocess.TimeoutExpired,
+    KeyError,
+    TypeError,
+)
+
+
+def _repository(plan: PlanRun, drafts: bool) -> tuple[str | None, str | None]:
+    if plan.target.config.provider.name != ProviderID.GITHUB and not drafts:
+        return None, None
+    repo = origin_repository(plan.root)
+    if not repo or origin_fingerprint(plan.root) != plan.origin:
+        raise DeliveryError("Check the original GitHub repository before publication.")
+    if drafts:
+        delivery_work.verify_destination(plan.root, repo)
+    if plan.target.config.provider.name == ProviderID.GITHUB:
+        identity = github.issue_repository(repo)
+        if not drafts:
+            return repo, identity
+    return repo, github.access(repo)
+
+
+def permission(plan: PlanRun, limit: int, drafts: bool) -> PlanPermission:
+    if not plan.recipe.plan_review:
+        raise DeliveryError("Preapproved publication needs a reviewed plan. Use --publish instead.")
+    repo, identity = _repository(plan, drafts)
+    return PlanPermission(
+        destination=_destination(plan, repo, drafts),
+        repository_id=identity,
+        base=plan.target.base,
+        limit=limit,
+        drafts=drafts,
+    )
+
+
+def _destination(plan: PlanRun, repository: str | None, drafts: bool) -> str:
+    destination = planned_tasks.destination(plan)
+    if drafts and plan.target.config.provider.name != ProviderID.GITHUB:
+        destination += f", drafts in {repository}"
+    return destination
+
+
+def _original(plan: PlanRun) -> Task | None:
+    if not plan.task:
+        return None
+    provider = plan.target.config.provider
+    try:
+        if provider.name == ProviderID.CLICKUP:
+            task, _ = planned_tasks.clickup_task(plan, plan.task)
+        else:
+            task = delivery_preview.read_task(plan.root, provider, plan.task)
+    except _TRACKER_ERRORS:
+        raise DeliveryError("Cannot verify the original task. Check tracker access.") from None
+    if task.state == "closed" or delivery_preview.scope_digest(task) != plan.scope_digest:
+        raise DeliveryError("The original task changed. Revisit the plan before publishing.")
+    return task
+
+
+def offer(plan: PlanRun, drafts: bool) -> PlanOffer:
+    """Resolve each target and show the recipe the resulting task would select."""
+    if plan.inline:
+        raise DeliveryError("Continue the original delivery with " + planning.continuation(plan))
+    if plan.publication:
+        if drafts and not plan.publication.offer.drafts:
+            raise DeliveryError("This publication was approved without drafts. Use wade implement.")
+        return plan.publication.offer
+    if not plan.bundle or not plan.tasks:
+        raise DeliveryError("Submit a plan before publishing it.")
+    provider = plan.target.config.provider
+    checkout = snapshot(plan.root).checkout
+    repository, identity = _repository(plan, drafts)
+    existing = plan.task if len(plan.tasks) == 1 else None
+    parent = plan.task if len(plan.tasks) > 1 else None
+    if (
+        drafts
+        and existing
+        and (
+            known := records.scaffold(
+                records.plans(plan.common), plan.origin, existing, plan.target.base
+            )
+        )
+    ):
+        raise DeliveryError(
+            f"Draft #{known.pr.number} already exists. Use wade implement with the new plan."
+        )
+    task = _original(plan)
+    by_name = {item.filename: item for item in plan.tasks}
+    source = resolve_target(plan.root, explicit=plan.target.base)
+    if source.config_digest != plan.target.config_digest or not delivery_work.ancestor(
+        plan.root, plan.target.revision, source.revision
+    ):
+        raise DeliveryError("The planning base changed. Revisit the plan before publishing.")
+    targets = {source.base: source}
+    items = []
+    for name in TopologicalSorter(
+        {name: item.depends_on for name, item in by_name.items()}
+    ).static_order():
+        proposal = by_name[name]
+        if proposal.base not in targets:
+            targets[proposal.base] = resolve_target(plan.root, explicit=proposal.base)
+        target = targets[proposal.base]
+        config = target.config
+        if (
+            config.provider.name != provider.name
+            or task_scope(checkout, config.provider) != task_scope(checkout, provider)
+            or (
+                provider.name == ProviderID.CLICKUP
+                and config.provider.settings.get("list_id") != provider.settings.get("list_id")
+            )
+        ):
+            raise DeliveryError(
+                f"{proposal.base} uses a different tracker. Check the publication destination."
+            )
+        if "plan_review" in config.project.required_reviews and not plan.recipe.plan_review:
+            raise DeliveryError(f"{proposal.base} requires plan review. Choose a reviewed recipe.")
+        if len(proposal.title) > 256:
+            raise DeliveryError(f"Shorten the task title in {name} before publishing.")
+        estimate = task.complexity if task and existing and task.complexity else proposal.complexity
+        recipe = resolve_recipe(config, None, estimate=estimate, has_plan=True)
+        content = next(m.markdown for m in plan.bundle.plans if m.filename == name)
+        if not existing and parse_dependency_refs(content, provider.name)["depends_on"]:
+            raise DeliveryError(
+                f"Replace the tracker dependency line in {name} with prerequisite filenames "
+                "under ## Depends On before publishing."
+            )
+        if drafts:
+            publication.draft_body("Planned work", content)
+        items.append(
+            PlanItem(
+                **proposal.model_dump(exclude={"complexity"}),
+                complexity=estimate,
+                recipe=recipe.name,
+                existing=existing,
+                revision=target.revision,
+                config_digest=target.config_digest,
+            )
+        )
+    return PlanOffer(
+        destination=_destination(plan, repository, drafts),
+        repository=repository,
+        repository_id=identity,
+        parent=parent,
+        tasks=tuple(items),
+        drafts=drafts,
+        content=gates.digest(plan.bundle.model_dump_json(), plan.scope_digest),
+    )
+
+
+def continuation(plan: PlanRun, drafts: bool) -> str:
+    return planning.continuation(plan) + " --publish" + (" --drafts" if drafts else "")
+
+
+def _authorized(plan: PlanRun, request: PlanOffer) -> bool:
+    limit = plan.permission
+    bounded = (
+        limit
+        and request.destination == limit.destination
+        and limit.repository_id == request.repository_id
+        and len(request.tasks) <= limit.limit
+        and all(item.base == limit.base for item in request.tasks)
+        and limit.drafts == request.drafts
+    )
+    action = (
+        "Reuse the existing issue"
+        if request.tasks[0].existing
+        else f"Create {len(request.tasks)} tasks"
+    )
+    if request.parent:
+        action += f" under {request.parent.task_id} and leave the parent open"
+    drafts = "push empty branches and open draft PRs" if request.drafts else "no branches or PRs"
+    detail = f"{action} in {request.destination} with these links and targets, {drafts}?"
+    if not bounded and not approval.confirm_action(detail, continuation(plan, request.drafts)):
+        return False
+    plan.approvals.append(
+        Authorization(
+            action="publish-plan",
+            description=detail,
+            evidence=gates.digest(request.model_dump_json()),
+        )
+    )
+    return True
+
+
+def _current(plan: PlanRun, request: PlanOffer) -> None:
+    """Keep a retry on the approved branches, including when a teammate merged first."""
+    if (
+        not plan.bundle
+        or gates.digest(plan.bundle.model_dump_json(), plan.scope_digest) != request.content
+    ):
+        raise DeliveryError("The saved proposal changed. Review the plan before continuing.")
+    if (
+        origin_fingerprint(plan.root) != plan.origin
+        or _repository(plan, request.drafts) != (request.repository, request.repository_id)
+        or _destination(plan, request.repository, request.drafts) != request.destination
+    ):
+        raise DeliveryError("The approved publication destination changed.")
+    _original(plan)
+    targets = {item.base: (item.config_digest, item.revision) for item in request.tasks}
+    targets.setdefault(plan.target.base, (plan.target.config_digest, plan.target.revision))
+    for branch, (digest, before) in targets.items():
+        target = resolve_target(plan.root, explicit=branch)
+        if target.config_digest != digest or not delivery_work.ancestor(
+            plan.root, before, target.revision
+        ):
+            raise DeliveryError(f"The rules or history of {branch} changed. Verify the target.")
+
+
+def _publish_member(plan: PlanRun, item: PlanItem, command: str) -> None:
+    progress = plan.publication
+    assert progress
+    name = item.filename
+    key = progress.created.get(name) or item.existing
+    if key is None and progress.pending == "task " + name:
+        key = planned_tasks.recover(plan, item)
+        if not key:
+            if not approval.confirm_action(
+                f"No match for {name} after interruption. Check the tracker. Retry creation?",
+                command,
+            ):
+                raise DeliveryError("Task creation paused.")
+            _current(plan, progress.offer)
+            key = planned_tasks.recover(plan, item)
+    if key is None:
+        progress.pending = "task " + name
+        records.save(plan)
+        key = planned_tasks.create(plan, progress.offer, item)
+    if name not in progress.created:
+        progress.created[name] = key
+        progress.pending = None
+        records.save(plan)
+    task, alias = planned_tasks.verify(plan, item, key)
+    scope = delivery_preview.scope_digest(task)
+    if (previous := plan.accepted.get(name)) and (
+        previous.task != key or previous.scope_digest != scope
+    ):
+        raise DeliveryError(f"Check changes to task {task.id} before resuming.")
+    plan.accepted[name] = AcceptedPlan(
+        task=key,
+        custom_id=alias,
+        scope_digest=scope,
+        plan_id=plan.id,
+        base_branch=item.base,
+        content=planned_tasks.member_text(plan, item),
+        estimate=item.complexity,
+        reviewed=plan.recipe.plan_review is not None,
+    )
+    records.save(plan)
+    if progress.offer.drafts and name not in progress.drafts:
+        plan_drafts.create(plan, item, key, command, recheck=lambda: _current(plan, progress.offer))
+
+
+def publish(plan: PlanRun, request: PlanOffer) -> bool:
+    if plan.inline or plan.phase != "ready":
+        raise DeliveryError("Finish reviewing the standalone plan before publishing.")
+    if plan.publication and plan.publication.complete:
+        return True
+    command = continuation(plan, request.drafts)
+    try:
+        if not plan.publication and not _authorized(plan, request):
+            return False
+        if not plan.publication and request != offer(plan, request.drafts):
+            raise DeliveryError("The publication preview changed during approval.")
+        _current(plan, request)
+        with file_lock(plan.common / ".wade" / plan.id, create_parent=False):
+            saved = planning.existing(plan.root, plan.id)
+            if saved.updated != plan.updated or records.alive(saved.controller):
+                raise DeliveryError(
+                    "The plan changed or is in use. Check progress before retrying."
+                )
+            plan.controller = os.getpid()
+            plan.publication = plan.publication or PlanPublication(offer=request)
+            records.save(plan)
+        # Reserve the controller once. No provider calls or questions under a file lock.
+        try:
+            for item in request.tasks:
+                _publish_member(plan, item, command)
+            plan.publication.complete = True
+        finally:
+            plan.controller = None
+            records.save(plan)
+    except _TRACKER_ERRORS:
+        raise DeliveryError(f"Cannot confirm the tracker result. Resume with {command}.") from None
+    except (*SETUP_ERRORS, MarkdownProviderError) as exc:
+        raise DeliveryError(f"{exc} Resume with {command}.") from exc
+    return True

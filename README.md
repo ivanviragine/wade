@@ -412,6 +412,43 @@ In an interactive planning checkout, submit the answer with
 Close the planner to start the review. Closing without a handoff leaves
 the plan open. WADE never searches your tool history for an answer.
 
+### Publish a reviewed plan
+
+A plan stays local until you choose to publish. Use the ID from `wade plan`.
+For example, check the split and correct the copy task's estimate before
+creating the tasks.
+
+```bash
+wade plan --resume PLAN_ID --publish --preview
+wade plan --resume PLAN_ID --publish --estimate PLAN-copy.md=easy
+```
+
+A correction goes through plan review again. The final preview shows the
+tracker, dependencies, branches and suggested recipes. Confirm once. If a
+write is interrupted, repeat `wade plan --resume PLAN_ID --publish` to
+check what reached the tracker and finish the remaining work.
+
+With `--issue 42`, one plan reuses 42 and its current estimate. A split
+creates children and leaves 42 open on its own branch. For example,
+the copy fix and a complex migration can both target `feature/checkout`
+while the parent still targets `main`. Each child gets its own estimate.
+Run `wade implement CHILD_ID` when its prerequisites are complete.
+
+For optional draft PRs, include `--drafts` at publication. Each draft
+starts with an empty commit and the plan. There are no review requests.
+`wade resume --pr 107` shows the task to start. Implementation uses the
+same PR after verifying its branch and tip. `--use-brief` removes the
+old plan from that PR during delivery. Notes outside the managed sections
+stay in place.
+
+To include publication in the original planning approval, use
+`wade plan "Improve retries" --publish-up-to 3`. WADE confirms the tracker
+and branch at launch. It asks again if the reviewed proposal exceeds
+the limit or uses another branch. Add `--drafts` if you want those too.
+Before any publication starts, `--resume PLAN_ID --publish` selects tasks
+only. Add `--drafts` to include draft PRs. Once a write has started, a
+retry continues the same approved bundle.
+
 ### Deliver a change with v2
 
 ```bash
