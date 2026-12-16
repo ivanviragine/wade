@@ -88,7 +88,10 @@ def test_preview_refusal_or_decline_is_not_a_paid_attempt(
     host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, result: str
 ) -> None:
     monkeypatch.setenv("PANEL_RESULT", result)
-    assert "Comitia" in invoke("plan", "--issue", "42", "--from", file(host), code=1)
+    out = invoke("plan", "--issue", "42", "--from", file(host), code=1)
+    assert "Comitia" in out
+    if result == "refused":
+        assert "Reviewer unavailable" in out
     plan = saved(host)
     assert not plan.accepted and not list(panel.glob("*.report"))
     assert not plan.attempts or plan.attempts[0].outcome == "cancelled"
@@ -240,3 +243,86 @@ def test_external_profile_supplies_its_own_review_method(host: Host, panel: Path
     change_base(host, ".wade.yml", config)
     assert "Plan reviewed" in invoke("plan", "--issue", "42", "--from", file(host))
     assert "plan_review" not in saved(host).methods
+
+
+def test_controller_restart_finds_the_finished_native_run(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PANEL_RESULT", "interrupted read")
+    invoke("plan", "--issue", "42", "--from", file(host), code=1)
+    job = saved(host)
+    (attempt,) = job.attempts
+    assert attempt.comitia
+    # State on disk while Comitia owns the terminal, before our process gets its exit.
+    attempt.comitia.run_id = None
+    attempt.comitia.status = None
+    attempt.outcome = "running"
+    attempt.finished = None
+    records.save(job)
+    monkeypatch.delenv("PANEL_RESULT")
+    assert "Plan reviewed." in invoke("plan", "--resume", job.id)
+    (restored,) = saved(host).attempts
+    assert restored.outcome == "succeeded" and restored.finished
+    assert len(list(panel.glob("*.report"))) == 1
+
+
+def test_permanent_report_loss_allows_a_confirmed_replacement(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PANEL_RESULT", "gone")
+    invoke("plan", "--issue", "42", "--from", file(host), code=1)
+    resume = ("plan", "--resume", saved(host).id)
+    host.prompt.return_value = False
+    invoke(*resume, code=1)
+    assert "unverified" in host.prompt.call_args.args[0]
+    assert len(list(panel.glob("*.report"))) == 1 and not saved(host).accepted
+    host.prompt.return_value = True
+    assert "Plan reviewed." in invoke(*resume)
+    a, b = saved(host).attempts
+    assert a.outcome == "failed" and b.round == 2 and b.outcome == "succeeded"
+
+
+def test_unreported_usage_is_not_a_review_failure(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PANEL_RESULT", "sparse")
+    assert "Plan reviewed" in invoke("plan", "--issue", "42", "--from", file(host))
+    report = saved(host).attempts[-1].comitia
+    assert report and report.sessions is None
+
+
+def test_an_incomplete_followup_cannot_erase_a_previous_blocker(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PANEL_RESULT", "blocking")
+    assert "Need a rollback" in invoke("plan", "--issue", "42", "--from", file(host))
+    resume = ("plan", "--resume", saved(host).id)
+    monkeypatch.setenv("PANEL_RESULT", "dropped")
+    invoke(*resume, "--from", file(host, PLAN + "\nClarification.\n"), code=1)
+    assert not saved(host).accepted
+    monkeypatch.delenv("PANEL_RESULT")
+    result = invoke(*resume, code=1)
+    assert "account for each finding" in result and not saved(host).accepted
+    assert saved(host).attempts[-1].round == 3
+    assert "--prior 83" not in (panel / "calls").read_text()
+
+
+def test_delivery_shows_the_recovered_attempt_once(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = file(host)
+    planner(host, monkeypatch, f'{SUBMIT} --plan - < "{source}"')
+    monkeypatch.setenv("PANEL_RESULT", "interrupted read")
+    assert "Comitia report failed" in invoke(*FEATURE)
+    original = host.saved()
+    assert not host.mutations and not original.preview.plan
+    (before,) = [a for a in original.attempts if a.stage == "plan_review"]
+    assert before.outcome == "failed" and before.comitia and before.comitia.run_id == 82
+    monkeypatch.delenv("PANEL_RESULT")
+    assert "Ready for review" in invoke("resume", "42")
+    (plan_review,) = [a for a in saved(host).attempts if a.stage == "plan_review"]
+    (delivered,) = [a for a in host.saved().attempts if a.stage == "plan_review"]
+    assert before.id == delivered.id == plan_review.id
+    assert plan_review.outcome == "succeeded"
+    assert delivered == plan_review
+    assert len(list(panel.glob("*.report"))) == 1

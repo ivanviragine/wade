@@ -11,7 +11,7 @@ from typing import TypeVar
 
 from pydantic import BaseModel
 
-from wade.models.comitia import Answer, ComitiaReview, History, Person, Preview, Report
+from wade.models.comitia import Answer, ComitiaReview, History, Person, Preview, Refusal, Report
 from wade.models.run import Assessment, Attempt, Finding, PlanRun
 from wade.services import approval, requirements
 from wade.services.delivery import records, runtime
@@ -34,16 +34,19 @@ def _read(root: Path, binary: str, schema: type[_Result], *args: str) -> _Result
         result = subprocess.run(
             [binary, *args, "--json"], cwd=root, capture_output=True, timeout=120
         )
-        if result.returncode:
-            raise DeliveryError(
-                f"Comitia could not {args[0]} this plan. Check the profile and access in {root}."
-            )
-        return schema.model_validate_json(result.stdout, strict=True)
     except subprocess.TimeoutExpired:
         raise DeliveryError(f"Comitia {args[0]} timed out.") from None
-    except ValueError as exc:
-        if isinstance(exc, DeliveryError):
-            raise
+    if result.returncode:
+        try:
+            refusal = Refusal.model_validate_json(result.stdout)
+            detail = refusal.error or " ".join(refusal.refusals)
+        except ValueError:
+            detail = ""
+        hint = " ".join(detail.split())[:360] or f"Check the profile and access in {root}."
+        raise DeliveryError(f"Comitia {args[0]} failed. {hint}")
+    try:
+        return schema.model_validate_json(result.stdout, strict=True)
+    except ValueError:
         raise DeliveryError(f"Comitia returned an invalid {args[0]} result.") from None
 
 
@@ -72,8 +75,9 @@ def _report(
 ) -> Assessment:
     # Native approval needs the real terminal. Identify the new run by the unique
     # material path, even if another Comitia user ran a different panel concurrently.
-    preview = receipt
-    paths = tuple(item.path for item in preview.material)
+    if receipt.prior != (previous.run_id if previous else None):
+        raise DeliveryError("Cannot verify the earlier Comitia review.")
+    paths = tuple(item.path for item in receipt.material)
     history = _read(root, binary, History, "runs")
     matches = [row for row in history.runs if row.material == paths]
     if len(matches) != 1 or (receipt.run_id and matches[0].run != receipt.run_id):
@@ -83,18 +87,20 @@ def _report(
     receipt.run_id = entry.run
     if entry.status not in ("done", "partial"):
         receipt.status = entry.status
+        if entry.status in ("running", "starting"):
+            raise DeliveryError(f"Comitia run {entry.run} is still active. Resume when it ends.")
         raise DeliveryError(f"Comitia run {entry.run} did not finish. Inspect it in {root}.")
     report = _read(root, binary, Report, "report", str(entry.run))
     receipt.status = report.status
-    writer = next(s for s in preview.seats if s.role == "report writer")
+    writer = next(s for s in receipt.seats if s.role == "report writer")
     if (
         report.run != entry.run
         or report.material != paths
-        or report.recipe != preview.recipe
-        or report.goal != preview.goal
-        or report.format != preview.format
-        or report.prior != preview.prior
-        or report.approval != preview.approval
+        or report.recipe != receipt.recipe
+        or report.goal != receipt.goal
+        or report.format != receipt.format
+        or report.prior != receipt.prior
+        or report.approval != receipt.approval
         or not report.approved_via.strip()
         or not _matches(writer, report.written_by)
     ):
@@ -103,21 +109,23 @@ def _report(
     receipt.disagreements = report.disagreements
     receipt.findings = report.findings
     receipt.sessions = report.sessions
+    ids = {f.id for f in report.findings}
+    if len(ids) != len(report.findings) or (
+        previous and any(f.id not in ids for f in previous.findings if f.status == "open")
+    ):
+        # Do not let a partial result replace an earlier list it failed to carry.
+        receipt.status = "inconsistent"
+        raise DeliveryError("Comitia did not account for each finding.")
     if (
         report.status != "done"
         or entry.status != "done"
         or report.failures
         or (not report.findings and any(a.stated for a in report.participants))
-        or not _participants(preview, report.participants)
+        or not _participants(receipt, report.participants)
     ):
         raise DeliveryError(f"Comitia report {entry.run} is incomplete. No review credit.")
-    ids = {f.id for f in report.findings}
-    if len(ids) != len(report.findings) or (
-        previous and any(f.id not in ids for f in previous.findings if f.status == "open")
-    ):
-        raise DeliveryError("Comitia did not account for each finding.")
     return Assessment(
-        summary=f"Comitia {preview.recipe} · run {entry.run}",
+        summary=f"Comitia {receipt.recipe} · run {entry.run}",
         findings=tuple(
             Finding(
                 description=f"{f.id} · {f.title}\n{f.detail}".strip(),
@@ -216,29 +224,42 @@ def _last_review(plan: PlanRun) -> ComitiaReview | None:
             for a in reversed(plan.attempts)
             if a.stage == "plan_review"
             and a.comitia
-            and (
-                a.outcome == "succeeded"
-                or (a.comitia.status == "partial" and a.comitia.sessions is not None)
-            )
+            and a.comitia.approved_via
+            and a.comitia.status in ("done", "partial")
         ),
         None,
     )
 
 
-def recover(plan: PlanRun) -> None:
-    """Finish reading a completed panel before considering another paid launch."""
+def recover(plan: PlanRun, command: str) -> None:
+    """Consult the matching run after a controller restart or interrupted read."""
     if not plan.attempts:
         return
     attempt = plan.attempts[-1]
     receipt = attempt.comitia
-    if not receipt or receipt.status != "awaiting_report":
+    if not receipt or (attempt.outcome != "running" and receipt.status != "awaiting_report"):
         return
     previous = _last_review(plan) if receipt.prior else None
-    result = _report(plan.checkout, executable(), receipt, previous)
-    if attempt.stage == "plan_review":
-        attempt.assessment = result
-    attempt.outcome = "succeeded"
-    runtime.finish(plan, attempt)
+    receipt.status = "awaiting_report"
+    try:
+        result = _report(plan.checkout, executable(), receipt, previous)
+    except DeliveryError as exc:
+        if receipt.status in ("running", "starting"):
+            raise
+        attempt.outcome = "failed"
+        if receipt.status != "awaiting_report" or not approval.confirm_action(
+            f"{exc} Leave the result unverified and allow a new paid attempt within the limit?",
+            command,
+        ):
+            raise
+        receipt.status = "unavailable"
+    else:
+        if attempt.stage == "plan_review":
+            attempt.assessment = result
+        attempt.outcome = "succeeded"
+    finally:
+        if attempt.outcome != "running":
+            runtime.finish(plan, attempt)
 
 
 def review(plan: PlanRun, digest: str, number: int) -> Assessment:

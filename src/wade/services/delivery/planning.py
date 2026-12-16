@@ -281,7 +281,7 @@ def continuation(plan: PlanRun) -> str:
 def _advance(plan: PlanRun, supplied: PlanInput | None = None) -> None:
     _verify(plan, sync=True)
     _unchanged(plan)
-    comitia.recover(plan)
+    comitia.recover(plan, continuation(plan))
     if plan.options and not plan.approach:
         comitia.discuss(plan)
         _verify(plan)
@@ -426,6 +426,9 @@ def for_delivery(run: Run) -> Reply | None:
     finally:
         plan.controller = None
         records.save(plan)
-        known = {a.id for a in run.attempts}
-        run.attempts.extend(a for a in plan.attempts if a.id not in known)
+        # A recovered report completes the original attempt. Preserve its
+        # position and refresh the delivery's copy without a second charge.
+        attempts = {a.id: a for a in run.attempts}
+        attempts.update({a.id: a for a in plan.attempts})
+        run.attempts = list(attempts.values())
         records.save(run)

@@ -7,6 +7,11 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+class Refusal(BaseModel):
+    error: str | None = None
+    refusals: tuple[str, ...] = ()
+
+
 class Person(BaseModel):
     tool: str
     model: str | None
@@ -82,11 +87,11 @@ class Disagreement(BaseModel):
 
 class Totals(BaseModel):
     turns: int
-    reported_turns: dict[str, int]
-    total_tokens: int | None
-    input_tokens: int | None
-    output_tokens: int | None
-    cached_tokens: int | None
+    reported_turns: dict[str, int] = {}
+    total_tokens: int | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cached_tokens: int | None = None
 
 
 class Sessions(BaseModel):
@@ -101,7 +106,7 @@ class Report(Entry):
     approved_via: str
     participants: tuple[Answer, ...]
     written_by: Person
-    sessions: Sessions
+    sessions: Sessions | None = None
     failures: tuple[object, ...]
     findings: tuple[Finding, ...]
     disagreements: tuple[Disagreement, ...]

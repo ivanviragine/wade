@@ -46,7 +46,7 @@ if action in ("check", "run"):
             root=str(Path.cwd()),
             material=[{"path": str(material), "sha256": "0" if mode == "bad hash" else current}],
             seats=[seat, writer],
-            refusals=[],
+            refusals=["Reviewer unavailable"] if mode == "refused" else [],
         )
         sys.exit(2 if mode == "refused" else 0)
     assert "--json" not in args and option("--plan") == token
@@ -73,7 +73,7 @@ if action in ("check", "run"):
     report = dict(
         **common,
         run=run,
-        status="partial" if mode == "partial" else "done",
+        status="partial" if mode in ("partial", "dropped") else "done",
         approved_via="the terminal",
         material=[str(material)],
         participants=[
@@ -95,9 +95,12 @@ elif action == "runs":
     show(runs=[*reports, other])
 else:
     assert action == "report"
-    if mode == "interrupted read":
+    if mode == "interrupted read" or (mode == "gone" and args[0] == "82"):
         sys.exit(1)
+
     report = json.loads((home / f"{args[0]}.report").read_text())
+    if mode == "sparse":
+        report.pop("sessions")
     if mode == "wrong profile":
         report["recipe"] = "other"
     if mode == "wrong run":
