@@ -205,6 +205,9 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
         if not reasons:
             continue
         rank, reason = min(reasons)
+        for row in work.local:
+            if row.delivery and row.delivery.question_action:
+                reason += " · " + row.delivery.question_action
         if work.waiting_for:
             if rank == 6:
                 blocked = True

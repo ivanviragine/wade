@@ -559,8 +559,12 @@ question, recipient and issue. Only the question goes into the comment.
 The recipient starts a new comment with the short tag from the question
 followed by a space and the answer. Resume checks for the latest matching
 reply from that account. Use a new comment for a correction. Replacing a
-question in the parked checkout gives it a new tag.
+question in the parked checkout gives it a new tag. If the connection
+drops while posting, resume first. If the comment is missing, park the
+question again in the task checkout before sending a replacement.
 
+`wade today`, `wade status` and the cockpit remind you when to check for
+a reply. Only a managed resume reads the issue conversation for answers.
 Replies add context for the writer and reviewer. They cannot grant
 permissions. For any task provider you can answer locally, even if the
 tracker is unavailable. Delivery still needs the usual live checks.

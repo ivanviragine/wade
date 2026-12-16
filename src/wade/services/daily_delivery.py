@@ -53,7 +53,18 @@ def progress(run: Run) -> DeliveryFact:
         if local and choice and budget and run.head
         else None
     )
+    question_action = None
+    if question := run.scope_question:
+        if post := question.post:
+            question_action = (
+                f"Check for a reply from @{post.login}"
+                if post.comment_id
+                else "Check whether the question reached GitHub"
+            )
+        else:
+            question_action = "Answer the parked question"
     return DeliveryFact(
+        question_action=question_action,
         run_id=run.id,
         terminal=terminal.identity(run),
         recipe=run.preview.recipe.name,

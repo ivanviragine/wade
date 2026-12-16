@@ -106,6 +106,8 @@ def status_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = Fals
                             f"  {delivery.recipe} · {delivery.phase} → {delivery.base} · {checked}"
                         )
                     )
+                    if delivery.question_action:
+                        typer.echo(literal(f"  {delivery.question_action}"))
                     if delivery.review_limit:
                         typer.echo(
                             f"  PR review rounds · {delivery.rounds}/{delivery.review_limit}"

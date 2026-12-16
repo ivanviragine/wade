@@ -57,7 +57,10 @@ def send(key: TaskKey, post: QuestionPost, body: str) -> QuestionPost:
         input={"subjectId": post.issue_id, "body": body},
     )
     edge = (result.get("addComment") or {}).get("commentEdge") or {}
-    note = edge.get("node") or {}
+    return _verified(key, post, body, edge.get("node") or {})
+
+
+def _verified(key: TaskKey, post: QuestionPost, body: str, note: dict[str, Any]) -> QuestionPost:
     expected = f"https://{key.scope}/issues/{key.task_id}#issuecomment-"
     if (
         not note.get("id")
@@ -102,7 +105,7 @@ def _comments(key: TaskKey, post: QuestionPost) -> Iterator[dict[str, Any]]:
         before = page["startCursor"]
 
 
-def reply(key: TaskKey, post: QuestionPost, body: str, tag: str) -> str | None:
+def reply(key: TaskKey, post: QuestionPost, body: str, tag: str) -> tuple[QuestionPost, str | None]:
     """Only a new tagged comment after this exact question can supply context."""
     latest = None
     for comment in _comments(key, post):
@@ -115,20 +118,28 @@ def reply(key: TaskKey, post: QuestionPost, body: str, tag: str) -> str | None:
         if original:
             if not _matches(comment, post, body):
                 raise ValueError("The posted question changed.")
+            confirmed = _verified(key, post, body, comment)
+            if not latest:
+                return confirmed, None
             if (
-                latest
-                and _original(latest)
+                _original(latest)
                 and isinstance(latest.get("createdAt"), str)
                 and isinstance(comment.get("createdAt"), str)
                 and latest["createdAt"] >= comment["createdAt"]
             ):
                 answer = str(latest["body"]).strip()[len(tag) :].strip()
                 if answer and len(answer) <= 4000 and "\0" not in answer:
-                    return answer
-            return None
+                    return confirmed, answer
+            raise ValueError(
+                "The latest tagged reply was edited, hidden or incomplete. "
+                "Ask for a new comment with the tag and up to 4000 characters."
+            )
         if latest or _author(comment) != post.recipient_id:
             continue
         text = comment.get("body")
         if isinstance(text, str) and text.split(maxsplit=1)[:1] == [tag]:
             latest = comment
-    raise ValueError("The original question is missing or has changed.")
+    raise ValueError(
+        "The original question is missing or has changed. Check the issue. "
+        "To replace it, run wade park --question in the parked checkout."
+    )

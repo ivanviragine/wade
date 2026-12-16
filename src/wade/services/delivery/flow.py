@@ -266,6 +266,15 @@ def park(path: Path, *, next_action: str | None, question: str | None = None) ->
         if response.kind != "parked":
             raise DeliveryError(response.message)
         run = records.load(run.common, run.id)
+        # A stopped controller also reports "parked". Only the saved run
+        # can confirm that the writer's question reached the controller.
+        if question is not None and (
+            not run.scope_question or run.scope_question.text != question.strip()
+        ):
+            raise DeliveryError(
+                "WADE could not confirm the question was saved. "
+                "Close the writer and resume before asking again."
+            )
     elif question is not None:
         questions.replace(run, question)
     last = run.checks[-1] if run.checks else None

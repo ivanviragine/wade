@@ -134,9 +134,13 @@ def answer(run: Run) -> Reply | None:
     print(literal(question.text))
     if remote := question.post:
         try:
-            text = github.reply(
+            confirmed, text = github.reply(
                 run.preview.key, remote, _body(question, remote.login), question.tag
             )
+            if confirmed != remote:
+                run.scope_question = question.model_copy(update={"post": confirmed})
+                run.next_action = f"Waiting for @{confirmed.login} · {question.text}"
+                records.save(run)
             if text:
                 _current(run, question)
                 source = f"@{remote.login} on GitHub"
