@@ -462,6 +462,14 @@ def collect(repo: str | None = None, *, offline: bool = False) -> Statistics:
                 reports,
             )
 
+        if isinstance(work, Run) and work.comparison:
+            # Preserve the provider's successful response and its cost. The WADE
+            # attempt still failed if it produced no usable local change.
+            for option in work.comparison.options:
+                call = attempts.get(option.attempt_id or "")
+                if call and call.outcome == "succeeded" and option.problem is not None:
+                    attempts[call.id] = call.model_copy(update={"outcome": "proposal_failed"})
+
     # Use the same completed receipt for a stage's outcome and its cost, even if
     # a more recently saved run still has a stale copy of a shared attempt.
     samples = []

@@ -340,6 +340,10 @@ def test_both_failed_proposals_leave_the_interactive_writer_available(
     run = host.saved()
     assert run.comparison and run.comparison.selected == "writer"
     assert all(c.problem and not c.head for c in run.comparison.options)
+    assert all(a.outcome == "succeeded" for a in run.attempts if a.stage == "alternative")
+    report = test_stats.stats("--offline")
+    assert report.totals.failed_attempts == 2
+    assert sum(a.outcome == "proposal_failed" for a in report.attempts) == 2
     assert not (run.common / "hooks/pre-commit").exists()
     assert "Continue with" in pick.call_args.args[1][1]
     assert [a.stage for a in run.attempts].count("writer") == 1

@@ -769,6 +769,8 @@ before either call, fix the problem and resume to try again.
 The comparison branches hold local snapshots. Choosing one stages its
 changes in the prepared task checkout. Normal commit hooks, sync, checks,
 docs assessment and reviews run there. The regular writer handles repairs.
+If a tool returns a valid response but WADE cannot apply the edits,
+`wade stats --json` reports `proposal_failed` and keeps any reported cost.
 
 The comparison branches stay local. After merge, `wade merge --pr 107 --cleanup`
 asks separately before removing clean comparison checkouts and their local
