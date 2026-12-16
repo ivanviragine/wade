@@ -23,7 +23,7 @@ Two distinct worlds interact in this codebase. Always be clear which one you are
 
 **This `AGENTS.md` governs development of WADE itself.** Skills, the pointer, and the progressive disclosure architecture are all *outputs* of WADE — artifacts installed into inited projects, not rules for developing WADE.
 
-**WADE uses its own workflow.** This repo is itself an inited project. Follow the `## Git Workflow` pointer at the bottom, then the fixed `.wade/session/WORKFLOW.md` and its selected WORK methodology.
+**WADE uses its own workflow.** The integration branch uses the v2 development build and the checked-in `.wade.yml`. Use the instructions supplied with an active WADE session when present.
 
 ## Commands
 
@@ -354,7 +354,13 @@ confirmation. A managed action must match the named launch choice. Recheck
 full coverage and the merge destination before closing a task. Confirm the
 outcome by reading the provider even if its write response was lost.
 
-WADE v2 task branches and PRs target `wade-v2`. With v1, pass `--base wade-v2` on each individual launch. See the [delivery map](docs/dev/wade-v2-delivery.md) and record design choices in the [decision log](docs/dev/wade-v2-decisions.md).
+WADE v2 task branches and PRs target `wade-v2`. Use a separate clone with
+`wade-v2` checked out in its primary checkout. Run `uv sync --locked --all-extras`,
+then `.venv/bin/wade check-config` and `.venv/bin/wade implement <id> --preview`.
+In a linked checkout whose primary checkout still uses v1, pass `--base wade-v2`
+to the v2 preview. Keep the released installation separate. See the
+[delivery map](docs/dev/wade-v2-delivery.md) and record design choices in
+the [decision log](docs/dev/wade-v2-decisions.md).
 
 Read these on-demand when working in a specific area:
 

@@ -221,3 +221,12 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Confirm the merge separately.** Prefer a merge commit, then squash or rebase where the host permits it. Show the actual method and commits. Recheck the task, closure links, PR, target tip, mandatory review stages, host rules and checks after approval. A partial history cannot satisfy a required group. For optional reviews disclose that gap in the prompt. Use [GitHub's expected head](https://docs.github.com/en/graphql/reference/pulls#mergepullrequestinput). GitHub offers no corresponding expected base in that mutation. Recheck the target immediately before merging and verify the actual merge commit on that branch afterward. An uncertain result triggers a read, never another automatic attempt.
 
 **Offer local cleanup separately.** Use the exact merged PR head and fresh base ancestry even for a squash. Confirm the checkout and local branch, then recheck the branch, worktree, checkpoints and recovery state. Unforced Git removal deletes ignored files too. Include ignored files and directories in the same confirmation and compare that list again. Respect branch deletion refusals. Preserve the PR, run history and remote branch.
+
+
+## Using v2 on the integration branch
+
+**Choose the base once.** The repository’s v3 settings target `wade-v2`. A fresh clone on that branch can plan, implement and respond to feedback while GitHub keeps `main` as its default. Keep the existing Codex model choices by complexity, GitHub tracker and committed knowledge. Require Codex on the published PR for this project. The normal planning and implementation review depths still follow complexity. The project can switch its internal review runner when E3 lands.
+
+**Use the locked project environment.** Prepare each checkout with `uv sync --locked --all-extras`. The branch carries its own configuration. There is no need to copy credentials or overwrite checkout files. The former hook installer only reports that version hooks are retired.
+
+**Allow a complete check.** WADE’s own `./scripts/check-all.sh` took over 26 minutes before the switch. Give each configured check one hour, keep the check bounded and report a timeout distinctly. This keeps the full suite as a single required command without adding a setting or changing model and setup timeouts.

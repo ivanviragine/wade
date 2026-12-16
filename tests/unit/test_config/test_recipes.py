@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from wade.config.loader import ConfigError
@@ -240,3 +242,16 @@ recipes:
     assert choice
     assert choice.bots == ("myreviewbot", "codex", "coderabbit")
     assert choice.automatic == ("myreviewbot", "codex")
+
+
+def test_wade_uses_its_own_project_contract() -> None:
+    root = Path(__file__).resolve().parents[3]
+    project = parse_settings((root / ".wade.yml").read_bytes())
+    assert project.provider.name == "github"
+    assert "./scripts/check-all.sh" in project.checks.code
+    assert (root / "scripts/check-all.sh").is_file()
+    for tier in Complexity:
+        recipe = resolve_recipe(project, task(tier.value))
+        assert recipe.implementation_review
+        assert recipe.pr_review and recipe.pr_review.required
+        assert "codex" in recipe.pr_review.bots

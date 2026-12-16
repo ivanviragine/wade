@@ -38,6 +38,12 @@ def _neutral_sandbox_signals(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
+def cli_project(tmp_wade_project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise the old CLI dispatch in its own project, independent of the caller."""
+    monkeypatch.chdir(tmp_wade_project)
+
+
+@pytest.fixture
 def tmp_git_repo(tmp_path: Path) -> Path:
     """Create a temporary git repository with an initial commit.
 

@@ -63,6 +63,7 @@ class TestImplementationSessionSubApp:
         assert result.exit_code == 4
         assert "NOT_IN_GIT_REPO" in result.output
 
+    @pytest.mark.usefixtures("cli_project")
     def test_done_no_issue(self) -> None:
         with (
             patch("wade.cli.session_shared.require_ready"),
@@ -72,6 +73,7 @@ class TestImplementationSessionSubApp:
         assert result.exit_code == 1
         assert "Cannot extract issue number" in result.output
 
+    @pytest.mark.usefixtures("cli_project")
     def test_done_blocks_before_completion_when_runtime_loses_github_access(self) -> None:
         """A stale first-action check must not let `done` reach a push or PR write."""
         from wade.services.check_service import CheckExitCode, CheckResult, CheckStatus
@@ -176,6 +178,7 @@ class TestReviewPrCommentsSessionSubApp:
         assert result.exit_code == 4
         assert "NOT_IN_GIT_REPO" in result.output
 
+    @pytest.mark.usefixtures("cli_project")
     def test_done_no_issue(self) -> None:
         with (
             patch("wade.cli.session_shared.require_ready"),
@@ -419,6 +422,7 @@ class TestShortAliases:
         assert result.exit_code == 1  # no AI tool → exits 1
         assert "No AI tool specified and none detected" in result.output
 
+    @pytest.mark.usefixtures("cli_project")
     def test_i_alias_invokes_implement(self) -> None:
         from wade.services.implementation_service import ImplementResult
 

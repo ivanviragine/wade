@@ -1,41 +1,18 @@
-version: 2
+version: 3
 project:
-  main_branch: main
-  issue_label: feature-plan
-  worktrees_dir: ../.worktrees
-  branch_prefix: feat
-  merge_strategy: PR
+  base_branch: wade-v2
+  required_reviews: [pr_review]
+  setup: [uv sync --locked --all-extras]
+  docs: [AGENTS.md, templates/personal]
+provider:
+  name: github
+knowledge:
+  enabled: true
+  path: KNOWLEDGE.md
+checks:
+  code: [./scripts/check-all.sh]
 ai:
   default_tool: codex
-  default_model: gpt-6.1-terra
-  effort: xhigh
-  permission_mode: yolo
-  plan:
-    tool: codex
-    model: gpt-6.2-sol
-    effort: high
-  deps:
-    mode: headless
-    timeout: 900
-  review_plan:
-    tool: antigravity-cli
-    model: gemini-3.8-flash
-    mode: headless
-    effort: high
-    enabled: true
-    timeout: 900
-  review_implementation:
-    tool: antigravity-cli
-    model: gemini-3.8-flash
-    mode: headless
-    effort: high
-    enabled: true
-    timeout: 900
-  review_batch:
-    mode: interactive
-    enabled: true
-  review_pr_comments:
-    enabled: true
 models:
   codex:
     easy:
@@ -50,27 +27,6 @@ models:
     very_complex:
       model: gpt-6.2-sol
       effort: xhigh
-provider:
-  name: github
-bot_review:
-  auto_trigger: true
-  arrival_timeout: 900
-  ack_timeout: 900
-  bots:
-  - name: coderabbit
-    trigger: '@coderabbitai review'
-    enabled: true
-  - name: codex
-    trigger: '@codex review'
-    enabled: true
-  - name: bugbot
-    trigger: bugbot run
-    enabled: false
-knowledge:
-  enabled: true
-  path: KNOWLEDGE.md
-hooks:
-  post_worktree_create: scripts/setup-worktree.sh
-  copy_to_worktree:
-  - .env
-  - .wade.yml
+recipes:
+  defaults:
+    pr_review: {runner: github, bots: [codex]}

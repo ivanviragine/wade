@@ -62,6 +62,7 @@ def review_preflight(monkeypatch: pytest.MonkeyPatch) -> PreparedDelegationMetho
     return prepared
 
 
+@pytest.mark.usefixtures("cli_project")
 class TestReviewImplementationReceipts:
     def test_no_diff_records_satisfying_no_diff_outcome(
         self, tmp_path: Path, review_preflight: PreparedDelegationMethod
@@ -702,6 +703,7 @@ class TestImplementationReviewPreflightCap:
         )
 
 
+@pytest.mark.usefixtures("cli_project")
 class TestAnnounceReviewPassBudget:
     def test_remaining_budget_message(self, capsys: pytest.CaptureFixture[str]) -> None:
         rds._announce_review_pass_budget(1, 2, host_session=SessionKind.IMPLEMENTATION)
@@ -770,6 +772,7 @@ class TestAnnounceReviewPassBudget:
         announce.assert_not_called()
 
 
+@pytest.mark.usefixtures("cli_project")
 class TestUnattemptedReviewGate:
     """A reviewer that never started must leave every gate exactly as it was (#480)."""
 
