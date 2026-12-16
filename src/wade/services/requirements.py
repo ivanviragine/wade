@@ -15,7 +15,7 @@ from wade.git.checkout import checkout_locations, origin_repository
 from wade.git.delivery import committed_file
 from wade.git.delivery_work import ancestor
 from wade.git.repo import GitError
-from wade.models.recipe import DeliveryTarget, Preview, Requirement, Requirements
+from wade.models.recipe import Preview, ReferenceBase, Requirement, Requirements
 from wade.models.run import PlanRun, ProposedTask
 from wade.services import personal
 from wade.utils.markdown import MarkdownStructureError
@@ -75,7 +75,7 @@ def sources(brief: str) -> tuple[str, ...]:
     return tuple(found)
 
 
-def _location(root: Path, source: str, target: DeliveryTarget) -> tuple[str, str] | None:
+def _location(root: Path, source: str, target: ReferenceBase) -> tuple[str, str] | None:
     path = unquote(source.split("#", 1)[0].split("?", 1)[0])
     revision = target.revision
     if path.startswith("https://github.com/"):
@@ -97,12 +97,12 @@ def _location(root: Path, source: str, target: DeliveryTarget) -> tuple[str, str
     return PurePosixPath(path).as_posix(), revision
 
 
-def read(root: Path, target: DeliveryTarget, brief: str) -> Requirements:
+def read(root: Path, target: ReferenceBase, brief: str) -> Requirements:
     """Use only regular text blobs from the chosen base. Never read a writer's edits."""
     return _read(root, target, sources(brief))
 
 
-def refresh(root: Path, target: DeliveryTarget, documents: Requirements) -> Requirements:
+def refresh(root: Path, target: ReferenceBase, documents: Requirements) -> Requirements:
     return _read(root, target, tuple(doc.source for doc in documents))
 
 
@@ -127,7 +127,7 @@ def _section(content: str, anchor: str) -> str:
     return "".join(content.splitlines(keepends=True)[start:end])
 
 
-def _read(root: Path, target: DeliveryTarget, refs: tuple[str, ...]) -> Requirements:
+def _read(root: Path, target: ReferenceBase, refs: tuple[str, ...]) -> Requirements:
     if not refs:
         return ()
     root, common = checkout_locations(root)

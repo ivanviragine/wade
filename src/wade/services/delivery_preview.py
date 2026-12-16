@@ -18,7 +18,14 @@ from wade.git.delivery import origin_fingerprint
 from wade.models.activity import Exclusions
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import Checkout, TaskKey
-from wade.models.recipe import AcceptedPlan, DeliveryTarget, PlanMatch, Preview, Requirements
+from wade.models.recipe import (
+    AcceptedPlan,
+    DeliveryConfig,
+    DeliveryTarget,
+    PlanMatch,
+    Preview,
+    Requirements,
+)
 from wade.models.run import PlanRun
 from wade.models.task import Task, TaskState, format_task_ref, parse_task_refs
 from wade.providers import published
@@ -216,6 +223,30 @@ def saved_plan(
     return None
 
 
+def resolve_task(
+    checkout: Checkout, config: DeliveryConfig, task_id: str
+) -> tuple[Task, TaskKey, str | None, str | None]:
+    """Resolve aliases and verify the actual task and list before using their contents."""
+    key = task_key(checkout, config.provider, task_id)
+    rules = personal.delivery_rules(checkout.common_dir, config.exclude)
+    if task_id in rules.tasks:
+        raise ConfigError("This task is excluded by the project or personal settings.")
+    custom_id = list_id = None
+    if key.provider == ProviderID.CLICKUP:
+        try:
+            with closing(ClickUpProvider(config.provider)) as clickup:
+                task, fact = clickup.resolve_task(task_id, time.monotonic() + 30)
+        except (APIError, httpx.HTTPError, KeyError, TypeError, ValidationError):
+            raise ConfigError("Cannot verify this ClickUp task. Check its ID and access.") from None
+        if not associations.permitted(fact, rules):
+            raise ConfigError("The task or list is excluded or cannot be verified.")
+        key = task_key(checkout, config.provider, task.id)
+        custom_id, list_id = fact.custom_id, fact.list_id
+    else:
+        task = read_task(primary_checkout(checkout.path), config.provider, key)
+    return task, key, custom_id, list_id
+
+
 def preview(
     path: Path,
     task_id: str,
@@ -243,23 +274,7 @@ def preview(
     ):
         accepted = prior.plan
     config = target.config
-    key = task_key(checkout, config.provider, task_id)
-    rules = personal.delivery_rules(checkout.common_dir, config.exclude)
-    if task_id in rules.tasks:
-        raise ConfigError("This task is excluded by the project or personal settings.")
-    custom_id = list_id = None
-    if key.provider == ProviderID.CLICKUP:
-        try:
-            with closing(ClickUpProvider(config.provider)) as clickup:
-                task, fact = clickup.resolve_task(task_id, time.monotonic() + 30)
-        except (APIError, httpx.HTTPError, KeyError, TypeError, ValidationError):
-            raise ConfigError("Cannot verify this ClickUp task. Check its ID and access.") from None
-        if not associations.permitted(fact, rules):
-            raise ConfigError("The task or list is excluded or cannot be verified.")
-        key = task_key(checkout, config.provider, task.id)
-        custom_id, list_id = fact.custom_id, fact.list_id
-    else:
-        task = read_task(primary_checkout(path), config.provider, key)
+    task, key, custom_id, list_id = resolve_task(checkout, config, task_id)
     if (
         prior
         and (accepted or prior.scaffold or target.reason == "accepted plan")

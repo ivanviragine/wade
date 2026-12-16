@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import time
 from contextlib import closing
+from pathlib import Path
 
 from wade.git.checkout import snapshot
-from wade.models.config import ProviderID
+from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import TaskKey
 from wade.models.run import PlanItem, PlanOffer, PlanRun
 from wade.models.task import Task, TaskState, format_task_ref, parse_dependency_refs
@@ -76,19 +77,41 @@ def create(plan: PlanRun, offer: PlanOffer, item: PlanItem) -> TaskKey:
     config = plan.target.config.provider
     content = body(plan, item)
     parent = offer.parent.task_id if offer.parent else None
+    return create_in(
+        plan.root,
+        config,
+        item.title,
+        content,
+        item.complexity,
+        repository=offer.repository,
+        repository_id=offer.repository_id,
+        parent=parent,
+    )
+
+
+def create_in(
+    root: Path,
+    config: ProviderConfig,
+    title: str,
+    content: str,
+    estimate: str,
+    *,
+    repository: str | None,
+    repository_id: str | None,
+    parent: str | None = None,
+) -> TaskKey:
+    """One create on an already confirmed destination. The caller verifies the result."""
     if config.name == ProviderID.GITHUB:
-        assert offer.repository and offer.repository_id
-        node = github.issue_identity(offer.repository, parent)[0] if parent else None
-        identity = github.create_issue(
-            offer.repository, offer.repository_id, item.title, content, node
-        )
+        assert repository and repository_id
+        node = github.issue_identity(repository, parent)[0] if parent else None
+        identity = github.create_issue(repository, repository_id, title, content, node)
     elif config.name == ProviderID.CLICKUP:
         with closing(ClickUpProvider(config)) as client:
-            identity = client.create_planned(item.title, content, item.complexity, parent)
+            identity = client.create_planned(title, content, estimate, parent)
     else:
-        file = MarkdownIssueProvider(config, project_root=plan.root)
-        identity = file.create_planned(item.title, content, item.complexity, parent).id
-    return task_key(snapshot(plan.root).checkout, config, identity)
+        file = MarkdownIssueProvider(config, project_root=root)
+        identity = file.create_planned(title, content, estimate, parent).id
+    return task_key(snapshot(root).checkout, config, identity)
 
 
 def recover(plan: PlanRun, item: PlanItem) -> TaskKey | None:
@@ -96,20 +119,27 @@ def recover(plan: PlanRun, item: PlanItem) -> TaskKey | None:
     assert plan.publication
     config = plan.target.config.provider
     token = _token(plan, item)
+    return find_in(plan.root, config, token, plan.publication.offer.repository)
+
+
+def find_in(
+    root: Path, config: ProviderConfig, token: str, repository: str | None
+) -> TaskKey | None:
+    """Search the original destination after a lost response, including closed tasks."""
     if config.name == ProviderID.GITHUB:
         results = GitHubProvider(config).find_tasks_by_body_marker(
-            token, state=None, repository=plan.publication.offer.repository
+            token, state=None, repository=repository
         )
     elif config.name == ProviderID.CLICKUP:
         with closing(ClickUpProvider(config)) as client:
             results = client.find_tasks_by_body_marker(token, state=None, include_subtasks=True)
     else:
-        results = MarkdownIssueProvider(config, project_root=plan.root).find_tasks_by_body_marker(
+        results = MarkdownIssueProvider(config, project_root=root).find_tasks_by_body_marker(
             token, state=None
         )
     if len(results) > 1:
         raise DeliveryError(f"Several tasks contain {token}. Check the tracker before continuing.")
-    return task_key(snapshot(plan.root).checkout, config, results[0].id) if results else None
+    return task_key(snapshot(root).checkout, config, results[0].id) if results else None
 
 
 def verify(plan: PlanRun, item: PlanItem, key: TaskKey) -> tuple[Task, str | None]:

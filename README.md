@@ -728,6 +728,39 @@ different link requires confirmation. `wade unlink` removes the local task
 association and keeps the checkpoint and verified PR. Neither command
 edits Git or the tracker.
 
+### Check what's left
+
+Use `wade scope-check` in a linked branch or delivery checkout. On another
+branch, pass the task ID. A personal tracker connection works without
+project setup. Choose a reviewer with `--tool` if the project has none.
+
+```bash
+wade scope-check 42 --preview
+wade scope-check 42
+wade scope-check --snooze 0c6a9eb0229b
+wade scope-check --create 0c6a9eb0229b
+```
+
+The preview names the base, requirements, changed files, reviewer and
+follow-up destination. Confirm one read-only comparison of your task,
+accepted plan and linked documents with the changes since the fork.
+Include committed, staged and local edits, including visible new files.
+WADE leaves out the Markdown task store, ignored new files and excluded
+paths. It flags partial coverage, including changes beyond 128 paths or
+64 KiB. Use `--base` on an ordinary branch to choose its target.
+
+The result stays in the shared Git directory with the checkout and branch
+that produced it. The same inputs reuse it. `--preview` and `--json` spend
+no model calls. A comparison never starts a writer or counts as a review
+round. For linked work, `status` and `today` show follow-ups with evidence.
+Use an ID from your result with `--snooze` to hide it for one day or
+`--dismiss` to hide it for those inputs.
+
+`--create` previews a separate task for approval. It uses the same GitHub
+repository, Markdown file or verified ClickUp home list as the source.
+The source task stays unchanged. If the reply is lost, repeat the same
+command to check for the existing task.
+
 ### Keep a task in sync
 
 `status` and `today` show suggested moves with the command to apply each one.
@@ -740,6 +773,8 @@ wade task update PAY-142 --repo client --status "In Review"
 
 Check the proposed task and transition, then confirm once in your terminal.
 No writer starts. Declining hides that suggestion until the situation changes.
+Append `--snooze` to a suggested status command to hide that move for one
+day without writing to the tracker. A different suggested move appears immediately.
 An edit hook can hint once per mismatch, even offline. Reads never update the tracker.
 Set `provider.status_aliases.in_review: [QA, In Review]` in your project settings
 to recognize both names and write `QA`. Explicit blocks take precedence.

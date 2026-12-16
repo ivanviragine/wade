@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from pydantic import AwareDatetime, BaseModel
@@ -22,6 +23,10 @@ class Notice(BaseModel):
     mismatch: str | None
     hinted: bool = False
     declined: bool = False
+    until: AwareDatetime | None = None
+
+    def visible(self) -> bool:
+        return not self.declined and (self.until is None or self.until <= datetime.now(UTC))
 
 
 def _digest(task: TaskFact, target: str | None) -> str | None:
@@ -37,7 +42,13 @@ def _notice(common: Path, key: TaskKey) -> tuple[tuple[str, ...], str]:
 
 
 def _remember(
-    common: Path, task: TaskFact, status: str | None, *, hint: bool = False, decline: bool = False
+    common: Path,
+    task: TaskFact,
+    status: str | None,
+    *,
+    hint: bool = False,
+    decline: bool = False,
+    snooze: bool = False,
 ) -> bool:
     folder, name = _notice(common, task.key)
     home = Path.home()
@@ -50,17 +61,19 @@ def _remember(
         elif old and old.mismatch == current.mismatch:
             current.hinted = old.hinted
             current.declined = old.declined
+            current.until = old.until
         if hint:
-            if current.hinted or current.declined or current.mismatch is None:
+            if current.hinted or not current.visible() or current.mismatch is None:
                 return False
             current.hinted = True
-        if decline and current.mismatch == _digest(task, status):
-            current.declined = True
+        if (decline or snooze) and current.mismatch == _digest(task, status):
+            current.declined = decline
+            current.until = datetime.now(UTC) + timedelta(days=1) if snooze else None
         if not safe_state.atomic_write_state_file(
             home, folder, name, current.model_dump_json().encode()
         ):
             raise ValueError("Could not remember this status suggestion.")
-        return not current.declined
+        return current.visible()
 
 
 def observe(
@@ -70,6 +83,10 @@ def observe(
     if not status and allow_edits and meaning(tracker, task.status) == "todo":
         status = transition(task, tracker, "in_progress")
     return _remember(common, task, status)
+
+
+def snooze(common: Path, task: TaskFact, status: str) -> None:
+    _remember(common, task, status, snooze=True)
 
 
 def decline(common: Path, task: TaskFact, status: str) -> None:
