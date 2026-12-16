@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="light dark">
   <title>Today · WADE</title>
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/app.css">
@@ -21,6 +21,13 @@
       </nav>
       <div class="controls">
         <span id="fresh"></span>
+        <label class="theme secondary" title="Color theme">
+          <select id="theme" aria-label="Color theme">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
         <button type="button" id="refresh" class="secondary">Refresh</button>
       </div>
     </div>
@@ -50,13 +57,19 @@
   </dialog>
   <template id="landscape">
     <svg viewBox="0 0 252 136" fill="none" aria-hidden="true" class="art">
-      <circle cx="171" cy="48" r="28" fill="#f5b45b"/>
-      <path fill="#b9dad0" d="M0 136Q41 126 79 88Q123 50 152 73Q193 105 252 62V136Z"/>
-      <path fill="#81bbb0" d="M48 136C120 127 132 61 170 70S213 101 252 84V136Z"/>
-      <path fill="#46938b" d="M93 136C159 115 198 59 252 53V136Z"/>
-      <path fill="#236961" d="M132 136C164 113 187 125 211 98Q223 84 252 81V136Z"/>
-      <path d="M98 47q6-2 10 3q4-7 12-7M124 34q4-1 7 2q3-4 7-4" stroke="#276e65" stroke-width="1.6" stroke-linecap="round"/>
-      <path d="M107 136Q198 115 167 103C147 94 182 88 202 82Q170 92 188 101Q219 116 160 136" fill="#e7f4e9"/>
+      <circle cx="171" cy="48" r="28" class="sun"/>
+      <circle cx="183" cy="39" r="24" class="shade"/>
+      <path class="stars" d="M108 33l1.6 5.4L115 40l-5.4 1.6L108 47l-1.6-5.4L101 40l5.4-1.6Z M131 16l1 3 3 1-3 1-1 3-1-3-3-1 3-1Z M220 34l1.2 4 4 1.2-4 1.2-1.2 4-1.2-4-4-1.2 4-1.2Z"/>
+      <g class="stars">
+        <circle cx="85" cy="59" r="1.4"/><circle cx="127" cy="50" r="1.1"/>
+        <circle cx="193" cy="14" r="1.4"/><circle cx="206" cy="52" r="1.2"/>
+      </g>
+      <path class="ridge" d="M0 136Q41 126 79 88Q123 50 152 73Q193 105 252 62V136Z"/>
+      <path class="hills" d="M48 136C120 127 132 61 170 70S213 101 252 84V136Z"/>
+      <path class="slope" d="M93 136C159 115 198 59 252 53V136Z"/>
+      <path class="bank" d="M132 136C164 113 187 125 211 98Q223 84 252 81V136Z"/>
+      <path d="M98 47q6-2 10 3q4-7 12-7M124 34q4-1 7 2q3-4 7-4" class="birds" stroke-width="1.6" stroke-linecap="round"/>
+      <path d="M107 136Q198 115 167 103C147 94 182 88 202 82Q170 92 188 101Q219 116 160 136" class="river"/>
     </svg>
   </template>
 </body>

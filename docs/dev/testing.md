@@ -91,6 +91,19 @@ human-readable output and machine-readable reports separately. The table
 above maps each step to repeatable coverage. For a live run, use only
 authorized tools and test accounts.
 
+## Check the cockpit appearance
+
+Open `wade ui --offline` with a registered checkout. With **System** selected,
+switch the device between light and dark. Use the keyboard to pick the
+opposite theme, then reload the same tab. The override should stick until
+you select **System**. With browser storage blocked the picker still works
+for the open page. Switching themes should leave the filter, selection
+and loaded data in place without a request to the server.
+
+Check Today, the detail panel, Standup, Usage and Sources on a narrow phone
+and a desktop. Read the status labels, focus ring and search field in both
+themes. No controls should overlap or require horizontal scrolling.
+
 ## Test browser attachment
 
 The ordinary locked install supports CLI writers and checkpoints. The
