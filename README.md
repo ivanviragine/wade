@@ -622,7 +622,10 @@ separate reviews. Each follow-up uses the earlier run number with
 `--prior` and spends a full round. Use the same checkout for follow-ups
 so Magoo can verify the earlier result.
 
-Findings stay local. Use `wade review pr --pr 107` to check the results,
+Findings stay local. For a branch review, run the displayed `magoo report`
+command from the original checkout. A disputed draft describes the need
+for human review without copying the conversation into the PR body.
+Use `wade review pr --pr 107` to check the published PR review,
 then `wade feedback --pr 107 --edit` to work through them alongside any
 GitHub threads. WADE treats open P0, P1 and explicit Blocker findings as
 blocking. A required review needs a complete result for the current head

@@ -175,13 +175,20 @@ def _branch(
     plan = receipt.plan
     interrupted = attempts and attempts[-1].outcome == "running"
     if interrupted or run.magoo.get(plan.recipe) != plan.method():
-        why = "Previous review interrupted." if interrupted else "The method changed."
+        if interrupted:
+            evidence = gates.digest(attempt.round, plan.plan_id)
+            question = (
+                "Previous review interrupted. Run a full branch review "
+                f"at {plan.target.checkout_revision[:10]}?"
+            )
+        else:
+            evidence = gates.digest(run.id, "branch", plan.method().model_dump(mode="json"))
+            question = "The method changed. Use this method for the remaining branch rounds?"
         if pending := gates.decide(
             run,
             "magoo",
-            gates.digest(attempt.round, plan.plan_id),
-            f"{why} Run a full branch review at {plan.target.checkout_revision[:10]}? "
-            + magoo.describe(plan),
+            evidence,
+            f"{question} {magoo.describe(plan)}",
         ):
             return pending
     # Magoo reviews code. A separate read-only call supplies WADE's docs
@@ -238,6 +245,15 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
             prior = last.assessment if focused and last else None
             result = _crossby(run, stage, paths, docs, spent if focused else spent + 1, prior)
         verification.ensure_current(run)
+    # Gate on the full assessment, but publish only the separate docs and
+    # coverage review. Magoo findings and panel disagreements stay local.
+    public = result
+    if choice and choice.runner == "magoo":
+        docs_attempt = next((a for a in reversed(run.attempts) if a.stage == "docs"), None)
+        summary = _current(run, docs_attempt)
+        if not summary:
+            raise DeliveryError("No matching documentation assessment. Review the change again.")
+        public = summary
     problems = [f.description for f in result.findings if f.blocking]
     missing = doc_problem(result, docs)
     if missing:
@@ -274,7 +290,7 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
                 "Share only a draft for human review and keep the task open?",
             ):
                 return decision
-            return Verdict(review=result, draft=True, partial=True)
+            return Verdict(review=public, draft=True, partial=True)
         return gates.repair(run, problems)
     if not result.covers_task and (
         decision := gates.decide(
@@ -285,4 +301,4 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
         )
     ):
         return decision
-    return Verdict(review=result, partial=not result.covers_task)
+    return Verdict(review=public, partial=not result.covers_task)

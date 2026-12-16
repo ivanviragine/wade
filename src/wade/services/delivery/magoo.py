@@ -151,6 +151,9 @@ def preflight(run: Run) -> str:
             continue
         assert choice.profile
         if choice is recipe.pr_review and run.pr:
+            if run.feedback and run.feedback.draft:
+                details.append("PR review deferred until ready.")
+                continue
             remaining = records.pr_budget(run.pr, None)
             if remaining.limit and len(remaining.heads) >= remaining.limit:
                 details.append("PR review allowance used. Extra rounds require your approval.")
@@ -304,10 +307,10 @@ def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Findi
     plan = receipt.plan
     target = plan.target
     ref = str(target.pull_request.number) if target.pull_request else target.label
+    attempt.outcome = "failed"
     args = _args(
         target.kind, ref, target.base_revision, plan.recipe, plan.prior, attempt.explanation
     )
-    attempt.outcome = "failed"
     try:
         response = _invoke(
             Path(plan.root),
@@ -319,6 +322,16 @@ def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Findi
     except subprocess.TimeoutExpired:
         attempt.outcome = "timed_out"
         raise DeliveryError("Magoo timed out. Inspect the interrupted review.") from None
+    if response.returncode == 4:
+        # An incomplete method has no classification. Preserve the run number
+        # for inspection without treating it as a later --prior baseline.
+        try:
+            failed = native.Incomplete.model_validate_json(response.stdout, strict=True)
+        except ValueError:
+            raise DeliveryError("Magoo did not complete its review. Inspect magoo runs.") from None
+        receipt.run_id = failed.run
+        reason = literal(" ".join(failed.gate_reasons))[:360] or "Inspect magoo runs."
+        raise DeliveryError(f"Magoo run {failed.run} incomplete. {reason}")
     try:
         result = native.Result.model_validate_json(response.stdout, strict=True)
     except ValueError:

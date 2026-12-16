@@ -13,6 +13,7 @@ from tests.integration import test_delivery, test_delivery_status, test_pr_coord
 from tests.integration.delivery_project import PR, fake_writer
 from tests.integration.test_delivery import CONFIG, SUBMIT, Host, change_base, invoke
 from tests.integration.test_pr_coordination import MERGE, REVIEW, GitHub
+from wade.models.run import FeedbackItem
 from wade.providers import delivery as github
 from wade.services.delivery import coordination, magoo, records
 
@@ -63,6 +64,7 @@ def test_branch_and_pr_use_distinct_targets_and_budgets(site: GitHub, panel: Pat
     assert not (panel / "calls").exists()
     out = invoke(*args)
     assert "Ready for review" in out and "Local Magoo review 52" in out, out
+    assert f"magoo report 51 in {dev.root}" in out
     dev.prompt.assert_called_once()
     assert dev.prompt.call_args.args[0].count("up to 10 sessions") == 2
     saved = dev.saved()
@@ -142,7 +144,7 @@ def test_preflight_refusal_precedes_work(
     assert not records.history(host.root / ".git")
 
 
-@pytest.mark.parametrize("bad", ["wrong repo", "relabeled", "partial", "decline"])
+@pytest.mark.parametrize("bad", ["wrong repo", "relabeled", "partial", "decline", "started-error"])
 def test_pr_only_does_not_grant_review_on_bad_or_refused_result(
     site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch, bad: str
 ) -> None:
@@ -278,3 +280,101 @@ def test_approval_changed_before_launch_never_authorizes_a_different_method(
     assert "changed" in dev.prompt.call_args.args[0]
     assert not records.pr_budget(PR, None).heads
     assert "Magoo" in json.loads(invoke(*REVIEW, "--json"))["missing"]
+
+
+def test_failed_native_review_identifies_the_failed_stage(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings(host, branch=1)
+    monkeypatch.setenv("MAGOO_MODE", "incomplete")
+    out = invoke("implement", "42")
+    assert "run 51" in out and "Challenger stage did not complete" in out
+    saved = host.saved()
+    assert not saved.publication.delivered
+    assert saved.attempts[-1].outcome == "failed"
+    assert saved.attempts[-1].magoo and saved.attempts[-1].magoo.run_id == 51
+
+
+def test_native_refusal_does_not_leave_a_larger_limit_for_future_pushes(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings(site.host, pr=1)
+    monkeypatch.setenv("MAGOO_MODE", "partial")
+    assert "Review pending" in invoke("implement", "42")
+    assert len(records.pr_budget(PR, None).heads) == 1
+    monkeypatch.setenv("MAGOO_MODE", "decline")
+    assert "Plan changed" in invoke(*REVIEW, "--request", code=1)
+    assert "Add one round" in site.host.prompt.call_args.args[0]
+    budget = records.pr_budget(PR, None)
+    assert budget.limit == len(budget.heads) == 1
+    assert budget.attempts[-1].outcome == "cancelled"
+
+
+def test_approved_branch_method_survives_repair_but_does_not_authorize_new_pr_reviewers(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = site.host
+    settings(dev, branch=2, pr=1)
+    # Use the same profile on the branch and PR to test their independent approvals.
+    change_base(
+        dev,
+        ".wade.yml",
+        (dev.root / ".wade.yml").read_text().replace("profile: deep", "profile: standard"),
+    )
+    monkeypatch.setenv("MAGOO_MODE", "changed-and-blocked")
+    assert "method changed" in invoke("implement", "42")
+    fake_writer(dev.root, monkeypatch, f"echo corrected > fix.py\n{SUBMIT} > ../second\n")
+    dev.prompt.side_effect = [True, False]
+    out = invoke("resume", "42")
+    assert "Ready for review" in out and "Review declined" in out, out
+    assert len(reviews(panel)) == 2 and all(args[0] == "branch" for args in reviews(panel))
+    assert "full review of" in dev.prompt.call_args.args[0]
+    assert not records.pr_budget(PR, None).heads
+
+
+def test_branch_advice_and_disagreement_stay_local(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings(host, branch=1)
+    monkeypatch.setenv("MAGOO_MODE", "p2")
+    assert "Ready for review" in invoke("implement", "42")
+    local = host.saved().attempts[-1].assessment
+    assert local and "Retry is unbounded" in local.findings[0].description
+    assert "Retry delay" in local.risks[0]
+    body = str(host.pull["body"])
+    assert "Retry is unbounded" not in body and "Retry delay" not in body
+
+
+def test_branch_dispute_discloses_state_without_posting_local_findings(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings(host, branch=2)
+    monkeypatch.setenv("MAGOO_MODE", "dispute")
+    fake_writer(
+        host.root, monkeypatch, WRITE + f"{SUBMIT} --explain 'Confidential evidence' > ../dispute\n"
+    )
+    assert "Share only a draft" in invoke("implement", "42")
+    assert "Draft shared" in invoke("resume", "42")
+    body = str(host.pull["body"])
+    assert "disputed" in body and "Retry is unbounded" not in body
+    assert "Confidential evidence" not in body and "Retry delay" not in body
+
+
+def test_deferred_draft_feedback_does_not_require_pr_runner(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = site.host
+    settings(dev, pr=2)
+    assert "Local Magoo review" in invoke("implement", "42")
+    dev.pull["isDraft"] = True
+    item = FeedbackItem(
+        id="T1", revision="abc", text="Check case", paths=("fix.py",), source="github"
+    )
+    monkeypatch.setattr(github, "threads", lambda _: (item,))
+    monkeypatch.setenv("MAGOO_MODE", "refused")
+    calls = (panel / "calls").read_bytes()
+    fake_writer(
+        dev.root, monkeypatch, f"echo fixed > fix.py\n{SUBMIT} --fixed '1=Tested' > ../second\n"
+    )
+    out = invoke("feedback", "--pr", "107")
+    assert "Updated draft" in out and (panel / "calls").read_bytes() == calls

@@ -80,7 +80,7 @@ seats = [
         id=name,
         stage=name,
         tool="claude",
-        model="changed" if mode == "change" and not first else "model",
+        model="changed" if mode in ("change", "changed-and-blocked") and not first else "model",
         effort="high",
         companies=["example"],
         restrictions={"file_edits": "enforced", "shell_writes": "enforced"},
@@ -118,6 +118,18 @@ if checking:
     )
 
 assert flag("--plan") == identifier and not first
+if mode == "started-error":
+    emit(
+        dict(
+            exit_code=2,
+            outcome="error",
+            trustworthy=False,
+            gate_passed=None,
+            error="Failed",
+            run=51,
+        ),
+        2,
+    )
 if mode == "decline":
     emit(
         dict(
@@ -126,6 +138,17 @@ if mode == "decline":
         2,
     )
 number = 51 + len(list(home.glob("[0-9]*")))
+if mode == "incomplete":
+    emit(
+        dict(
+            run=number,
+            exit_code=4,
+            trustworthy=False,
+            gate_passed=False,
+            gate_reasons=["Challenger stage did not complete", "Final challenge missing"],
+        ),
+        4,
+    )
 stage = {"status": "confirmed"}
 receipts = dict(
     recipe=profile,
@@ -139,7 +162,8 @@ receipts = dict(
     final_challenge=stage if mode != "partial" else {"status": "pending"},
 )
 findings = []
-block = mode in ("p0", "p1", "p2", "held", "drop") and not prior
+block = mode in ("p0", "p1", "p2", "held", "drop", "changed-and-blocked") and not prior
+block = block or mode == "dispute"
 if block or (prior and mode != "drop"):
     findings.append(
         dict(
@@ -154,7 +178,11 @@ if block or (prior and mode != "drop"):
         )
     )
 status = "findings" if block and mode != "held" else "clean"
-code = (2 if mode == "p0" else 1) if block and mode in ("p0", "p1", "drop") else 0
+code = (
+    (2 if mode == "p0" else 1)
+    if block and mode in ("p0", "p1", "drop", "changed-and-blocked", "dispute")
+    else 0
+)
 if mode == "relabeled":
     target.update(kind="branch", pull_request=None)
 if mode == "profile":

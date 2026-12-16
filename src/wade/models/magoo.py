@@ -122,7 +122,15 @@ class History(BaseModel):
     usage: Sessions | None = None
 
 
+class Incomplete(BaseModel):
+    run: int = Field(gt=0)
+    trustworthy: Literal[False]
+    exit_code: Literal[4]
+    gate_reasons: tuple[str, ...]
+
+
 class Refused(BaseModel):
+    run: None = None  # A numbered run is not a pre-launch refusal.
     exit_code: Literal[2]
     outcome: Literal["error"]
     trustworthy: Literal[False]

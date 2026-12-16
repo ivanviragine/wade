@@ -245,7 +245,11 @@ def pr_budget(
                     raise DeliveryError("This PR review is no longer pending.")
                 budget = budget.model_copy(update={"attempts": (*budget.attempts[:-1], attempt)})
                 if attempt.outcome == "cancelled":
-                    budget = budget.model_copy(update={"heads": budget.heads[:-1]})
+                    # A rejected preview releases this reservation, including
+                    # any extra round approved just for this invocation.
+                    budget = budget.model_copy(
+                        update={"heads": budget.heads[:-1], "limit": budget.limit - int(extend)}
+                    )
         if spend_on is not None:
             if not attempt and spend_on in budget.heads:
                 raise DeliveryError("A review is already recorded for this head.")

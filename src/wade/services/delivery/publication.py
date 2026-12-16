@@ -73,7 +73,10 @@ def summary(run: Run, result: Verdict, paths: tuple[str, ...], body: str) -> str
     if result.draft:
         lines.extend(("\n### Disputed findings", ""))
         lines.extend("- " + plain(f.description) for f in result.review.findings if f.blocking)
-        if run.submission:
+        review = run.preview.recipe.implementation_review
+        if review and review.runner == "magoo":
+            lines.append("The writer disputes the local review. Human review is needed.")
+        elif run.submission:
             lines.extend(("", "Writer response — " + plain(run.submission.explanation)))
     lines.extend(("", "### Changed paths", ""))
     lines.extend(f"- {plain(p)}" for p in paths[:30])
@@ -342,6 +345,8 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
     )
     operation.delivered = datetime.now(UTC)
     records.save(run)
+    choice = run.preview.recipe.pr_review
+    records.pr_budget(current.key, choice)
     if current.draft and run.feedback and not result.draft:
         return Reply(
             kind="published",
@@ -352,7 +357,5 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
             kind="parked",
             message=f"Draft shared at {current.url}. Resolve the dispute to continue.",
         )
-    choice = run.preview.recipe.pr_review
-    records.pr_budget(current.key, choice)
     pending = " PR review pending." if choice and not choice.optional else ""
     return Reply(kind="published", message=f"Ready for review · {current.url}.{pending}")

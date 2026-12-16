@@ -535,6 +535,9 @@ echo first > fix.py
     assert "Draft shared" in invoke("resume", "42")
     assert "Intentional backoff" in str(host.pull["body"])
     assert host.pull["isDraft"] and host.saved().pr == PR
+    choice = host.saved().preview.recipe.pr_review
+    budget = records.pr_budget(PR, None)
+    assert choice and budget.limit == choice.max_rounds and not budget.heads
     host.pull["body"] = "Human notes\n\n" + str(host.pull["body"])
     fake_writer(host.root, monkeypatch, f"echo corrected > fix.py\n{SUBMIT} > ../fixed\n")
     assert "Allow one more" in invoke("resume", "--pr", "107")

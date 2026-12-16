@@ -17,6 +17,7 @@ from wade.services.delivery import (
     feedback,
     gates,
     handoff,
+    magoo,
     plan_drafts,
     preparation,
     publication,
@@ -99,6 +100,9 @@ def close(run: Run) -> Reply:
             continue
         try:
             reply = publication.publish(run, result, paths)
+            if branch := magoo.previous(run.attempts):
+                note = f"\nLocal branch review · magoo report {branch.run_id} in {run.root}"
+                reply = reply.model_copy(update={"message": reply.message + note})
             if reply.kind == "published" and run.feedback:
                 reply = feedback.finish(run, reply)
             if reply.kind == "published" and run.status_actions:

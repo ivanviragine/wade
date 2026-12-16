@@ -241,7 +241,7 @@ def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
         report = ReviewReport(id=attempt.id, head=pr.head, findings=findings)
     finally:
         attempt.finished = datetime.now(UTC)
-        records.pr_budget(pr.key, choice, attempt=attempt, report=report)
+        records.pr_budget(pr.key, choice, attempt=attempt, report=report, extend=extend)
     after = published.inspect(pr.key)
     if after.pr.head != pr.head or after.pr.base != pr.base:
         return f"Magoo reviewed the previous revision {pr.head[:10]}. Refresh the PR."
