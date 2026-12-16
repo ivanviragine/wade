@@ -132,7 +132,9 @@ def _respond(request: httpx.Request) -> httpx.Response:
                             "custom",
                         )
                         task["status"] = {"status": value, "type": kind}
-                    else:
+                    elif key == "markdown_content":
+                        task["markdown_description"] = value
+                    elif key != "markdown_description":
                         task[key] = value
             data = task
         elif parts[4] == "tag" and len(parts) == 6:
@@ -168,7 +170,7 @@ def _respond(request: httpx.Request) -> httpx.Response:
         data = make_task(
             task_id,
             payload["name"],
-            payload.get("markdown_description", ""),
+            payload.get("markdown_content", ""),
             tags=tuple(payload.get("tags", [])),
         )
         tasks[task_id] = data

@@ -209,6 +209,10 @@ def update(source: Project, number: str, file: Path | None, comment: str | None)
         if not body.strip():
             raise ValueError("The replacement body is empty.")
         action += f"\nReplace the whole body with {literal(body)}"
+        if source.config.provider.name != ProviderID.MARKDOWN:
+            action += (
+                "\nA simultaneous remote edit could be overwritten. Use --comment to add a note."
+            )
         args.extend(("--plan-file", str(file)))
     if comment:
         action += f"\nPost a comment saying {literal(comment)}"
@@ -216,12 +220,12 @@ def update(source: Project, number: str, file: Path | None, comment: str | None)
     if body is None and not comment:
         raise ValueError("Supply --plan-file, --comment or a suggested --status.")
     _confirm(source, action, args)
-    current, identity, _, current_home = delivery_preview.resolve_task(
-        source.checkout, source.config, number
-    )
-    if (current, identity, current_home) != (before, key, home):
-        raise ValueError("The task changed. Review it again before updating.")
     with provider(source) as client:
+        current, identity, _, current_home = delivery_preview.resolve_task(
+            source.checkout, source.config, number
+        )
+        if (current, identity, current_home) != (before, key, home):
+            raise ValueError("The task changed. Review it again before updating.")
         if body is not None:
             if isinstance(client, MarkdownIssueProvider):
                 changed = client.update_task(key.task_id, body=body, expected=before)

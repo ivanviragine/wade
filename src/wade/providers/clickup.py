@@ -173,6 +173,7 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
             params: dict[str, Any] = {
                 "page": str(page),
                 "subtasks": "false",
+                "include_markdown_description": "true",
                 "include_closed": "true" if state is None or state == TaskState.CLOSED else "false",
             }
 
@@ -284,7 +285,7 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         """Create a task in the configured ClickUp list."""
         payload: dict[str, Any] = {
             "name": title,
-            "markdown_description": body,
+            "markdown_content": body,
         }
         if labels:
             payload["tags"] = labels
@@ -411,7 +412,7 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         """Update a task's title and/or body."""
         payload: dict[str, Any] = {}
         if body is not None:
-            payload["markdown_description"] = body
+            payload["markdown_content"] = body
         if title is not None:
             payload["name"] = title
 

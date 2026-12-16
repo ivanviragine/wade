@@ -471,7 +471,9 @@ custom IDs and native IDs from the same lookup.
 
 Creating a task, posting a comment and replacing a whole task body with
 `task update 42 --plan-file PATH` require your confirmation. Read the task
-again before retrying an interrupted write. To change a suggested status,
+again before retrying an interrupted write. WADE rechecks the task before
+editing. A simultaneous edit on GitHub or ClickUp could still be overwritten.
+Use `--comment` to add a note without replacing the body. To change a suggested status,
 use the command from `wade today` separately. `task deps` checks the declared
 links among the supplied tasks. It reports missing members and cycles,
 leaving every description unchanged.

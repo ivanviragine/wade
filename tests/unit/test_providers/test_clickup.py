@@ -186,6 +186,10 @@ class TestListTasks:
 
         tasks = provider.list_tasks()
 
+        assert (
+            provider._client.get.call_args.kwargs["params"]["include_markdown_description"]
+            == "true"
+        )
         assert len(tasks) == 2
         assert tasks[0].id == "abc123"
         assert tasks[1].id == "def456"
@@ -298,6 +302,10 @@ class TestCreateTask:
         provider._client.post.assert_called_once()
         call_args = provider._client.post.call_args
         assert "/api/v2/list/901/task" in call_args[0][0]
+        assert call_args.kwargs["json"] == {
+            "name": "New Task",
+            "markdown_content": "Description here",
+        }
 
     def test_create_task_with_labels(self, provider: ClickUpProvider) -> None:
         provider._client = MagicMock()
@@ -362,7 +370,7 @@ class TestUpdateTask:
 
         provider._client.put.assert_called_once()
         call_json = provider._client.put.call_args[1]["json"]
-        assert call_json["markdown_description"] == "New body"
+        assert call_json == {"markdown_content": "New body"}
         assert task.id == "abc123"
 
     def test_update_title(self, provider: ClickUpProvider) -> None:
