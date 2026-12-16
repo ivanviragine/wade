@@ -64,9 +64,9 @@ def reconcile(run: Run, target: DeliveryTarget) -> Reply | None:
     run.preview = updated
     # A resubmission of the same work now answers a different question.
     run.last_failure = None
+    # Keep a deliberate park note, not the previous scope's recovery instructions.
+    run.next_action = run.submission.explanation if run.submission and run.submission.park else None
     if run.reply and run.reply.kind == "repair":
-        if run.next_action == run.reply.message:
-            run.next_action = None
         run.reply = None
         run.reply_fingerprint = None
     run.publication.covers_task = False

@@ -137,7 +137,9 @@ def tasks(plan: PlanRun, bundle: PlanBundle) -> tuple[ProposedTask, ...]:
                 requirements=documents,
             )
         )
-    return tuple(result)
+    proposed = tuple(result)
+    requirements.texts(plan.requirements, proposed)
+    return proposed
 
 
 def submit(path: Path, value: PlanInput) -> str:

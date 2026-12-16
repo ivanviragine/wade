@@ -14,6 +14,7 @@ from tests.integration.delivery_project import PASS, fake_writer, git
 from tests.integration.test_delivery import SUBMIT, Host, change_base, invoke, response
 from wade.models.activity import Exclusions, Registration, Registry
 from wade.services import personal, requirements
+from wade.services.delivery import records
 from wade.services.delivery_preview import preview
 
 host = test_delivery.host
@@ -204,6 +205,7 @@ def test_accept_revised_plan_in_place_with_work_preserved(
     assert "parked" in invoke("implement", "42", "--recipe", "feature")
     original = host.saved()
     change_base(host, "policy.md", REVISED)
+    assert "needs review" in invoke("resume", "42")
     revised = test_planning.file(host, test_planning.PLAN.replace("One retry", "One network retry"))
     invoke("plan", "--issue", "42", "--from", revised)
     fake_writer(host.root, monkeypatch, f'printf %s "$*" > ../prompt\n{SUBMIT} > ../response\n')
@@ -215,6 +217,7 @@ def test_accept_revised_plan_in_place_with_work_preserved(
     host.prompt.return_value = True
     assert "Ready for review" in invoke("resume", "42")
     assert "One network retry" in (host.root.parent / "prompt").read_text()
+    assert "needs review" not in (host.root.parent / "prompt").read_text()
     latest = host.saved()
     assert latest.id == original.id and latest.checkout == original.checkout
     assert (latest.checkout / "fix.py").read_text() == "first\n"
@@ -366,3 +369,77 @@ def test_spec_and_delivery_map_fit_the_same_brief(host: Host) -> None:
     link(host, "PRD: spec.md\nSpec: delivery.md")
     documents = preview(host.root, "42").requirements
     assert [len(d.content) for d in documents] == [67000, 26000]
+
+
+def test_permalink_stays_on_its_original_commit_after_tip_moves(host: Host) -> None:
+    change_base(host, "policy.md", DOCUMENT)
+    pin = git(host.root, "rev-parse", "HEAD")
+    link(host, f"[PRD](https://github.com/example/test/blob/{pin}/policy.md)")
+    original = preview(host.root, "42")
+    assert original.requirements[0].content == DOCUMENT
+    change_base(host, "policy.md", REVISED)
+    current = preview(host.root, "42")
+    assert current.scope_digest == original.scope_digest
+    git(host.root, "commit", "--allow-empty", "-m", "unpublished")
+    local = git(host.root, "rev-parse", "HEAD")
+    unmerged = f"PRD: https://github.com/example/test/blob/{local}/policy.md"
+    assert requirements.read(host.root, current.target, unmerged)[0].gap
+
+
+def test_linked_section_ends_at_a_managed_heading(host: Host) -> None:
+    change_base(
+        host,
+        "AGENTS.md",
+        "# Project\n\n## Rules\nOne call.\n\n<!-- wade:pointer:start -->\n"
+        "## Git Workflow\nOther instructions.\n<!-- wade:pointer:end -->\n",
+    )
+    link(host, "PRD: AGENTS.md#rules")
+    (doc,) = preview(host.root, "42").requirements
+    assert "One call." in doc.content and "Other instructions" not in doc.content
+
+
+def test_shared_document_is_sent_and_stored_once_for_the_whole_plan(host: Host) -> None:
+    change_base(host, "policy.md", DOCUMENT)
+    files = [
+        test_planning.file(
+            host, test_planning.PLAN.replace("Bound retries", title) + "\nPRD: policy.md\n", name
+        )
+        for title, name in (("Step A", "PLAN-a.md"), ("Step B", "PLAN-b.md"))
+    ]
+    invoke("plan", "--from", files[0], "--from", files[1])
+    prompt = host.review.call_args.args[0].prompt
+    assert prompt.count(DOCUMENT.strip()) == 1
+    plan = test_planning.saved(host)
+    assert "Published" in invoke("plan", "--resume", plan.id, "--publish")
+    path = plan.common / ".wade" / "delivery" / "plans" / (plan.id + ".json")
+    assert path.read_text().count("Only retry after a timeout.") == 1
+    loaded = test_planning.saved(host)
+    assert len(loaded.accepted) == 2
+    for saved in loaded.accepted.values():
+        assert saved.requirements[0].content == DOCUMENT
+        assert preview(host.root, saved.task.task_id).requirements == saved.requirements
+    data = json.loads(path.read_text())
+    del data["document_texts"]
+    path.write_text(json.dumps(data))
+    with pytest.raises(records.DeliveryError, match="Cannot read the saved plan"):
+        records.plan(plan.common, plan.id)
+
+
+def test_plan_budget_applies_to_the_combined_unique_documents(host: Host) -> None:
+    files = []
+    for name in ("a", "b"):
+        change_base(host, name + ".md", name * 60000)
+        files.append(
+            test_planning.file(host, test_planning.PLAN + f"\nPRD: {name}.md\n", f"PLAN-{name}.md")
+        )
+    out = invoke("plan", "--from", files[0], "--from", files[1], code=1)
+    assert "96 KiB" in out and not host.review.called and not host.mutations
+
+
+def test_excluded_task_cannot_be_read_from_an_empty_draft(host: Host) -> None:
+    invoke("plan", "--issue", "42", "--from", test_planning.file(host))
+    invoke("plan", "--resume", test_planning.saved(host).id, "--publish", "--drafts")
+    assert '"task_id": "42"' in invoke("resume", "--pr", "107", "--json")
+    change_base(host, ".wade.yml", test_delivery.CONFIG + "exclude: {tasks: ['42']}\n")
+    reply = invoke("resume", "--pr", "107", "--json", code=1)
+    assert "excluded" in reply and '"task_id"' not in reply and "wade/42" not in reply

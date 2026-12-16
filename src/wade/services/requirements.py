@@ -13,11 +13,12 @@ from markdown_it import MarkdownIt
 
 from wade.git.checkout import checkout_locations, origin_repository
 from wade.git.delivery import committed_file
+from wade.git.delivery_work import ancestor
 from wade.git.repo import GitError
 from wade.models.recipe import DeliveryTarget, Preview, Requirement, Requirements
-from wade.models.run import PlanRun
+from wade.models.run import PlanRun, ProposedTask
 from wade.services import personal
-from wade.utils.markdown import MarkdownStructureError, scan_markdown_structure
+from wade.utils.markdown import MarkdownStructureError
 
 _LABEL = r"(?:prd|(?:product )?requirements?(?: doc(?:ument)?)?|spec(?:ification)?)"
 _PREFIX = re.compile(rf"^{_LABEL}\s*:\s*", re.I)
@@ -74,20 +75,26 @@ def sources(brief: str) -> tuple[str, ...]:
     return tuple(found)
 
 
-def _path(root: Path, source: str, target: DeliveryTarget) -> str | None:
+def _location(root: Path, source: str, target: DeliveryTarget) -> tuple[str, str] | None:
     path = unquote(source.split("#", 1)[0].split("?", 1)[0])
+    revision = target.revision
     if path.startswith("https://github.com/"):
         repo = origin_repository(root)
-        if repo and path.lower().startswith(f"https://{repo}/"):
-            relative = path[len(f"https://{repo}/") :]
-            for ref in (target.base, target.revision):
-                prefix = f"blob/{ref}/"
-                if relative.startswith(prefix):
-                    path = relative[len(prefix) :]
-                    break
+        if not repo or not path.lower().startswith(f"https://{repo}/blob/"):
+            return None
+        relative = path[len(f"https://{repo}/blob/") :]
+        if relative.startswith(target.base + "/"):
+            path = relative[len(target.base) + 1 :]
+        else:
+            pin, _, path = relative.partition("/")
+            if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", pin) or not ancestor(
+                root, pin, revision
+            ):
+                return None
+            revision = pin
     if ":" in path or path.startswith("/") or "\\" in path or not path.isprintable():
         return None
-    return PurePosixPath(path).as_posix()
+    return PurePosixPath(path).as_posix(), revision
 
 
 def read(root: Path, target: DeliveryTarget, brief: str) -> Requirements:
@@ -101,18 +108,23 @@ def refresh(root: Path, target: DeliveryTarget, documents: Requirements) -> Requ
 
 def _section(content: str, anchor: str) -> str:
     """Select one heading and its subsections, preserving the document's source text."""
-    headings = scan_markdown_structure(content).headings
-    matches = [
-        h for h in headings if re.sub(r"[^\w -]", "", h.title.lower()).replace(" ", "-") == anchor
-    ]
-    if len(matches) != 1:
-        raise MarkdownStructureError("Missing or ambiguous heading")
-    start = matches[0]
-    end = next(
-        (h.start for h in headings if h.start > start.start and h.level <= start.level),
-        len(content),
-    )
-    return content[start.start : end]
+    tokens = MarkdownIt("commonmark").parse(content)
+    start = end = None
+    level = 0
+    for i, token in enumerate(tokens):
+        if token.type != "heading_open" or token.map is None:
+            continue
+        depth = int(token.tag[1:])
+        if start is not None and end is None and depth <= level:
+            end = token.map[0]
+        title = "".join(child.content for child in tokens[i + 1].children or [])
+        if re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-") == anchor:
+            if start is not None:
+                raise MarkdownStructureError("Ambiguous heading")
+            start, level = token.map[0], depth
+    if start is None:
+        raise MarkdownStructureError("Missing heading")
+    return "".join(content.splitlines(keepends=True)[start:end])
 
 
 def _read(root: Path, target: DeliveryTarget, refs: tuple[str, ...]) -> Requirements:
@@ -123,10 +135,11 @@ def _read(root: Path, target: DeliveryTarget, refs: tuple[str, ...]) -> Requirem
     documents = []
     remaining = _MAX_BYTES
     for source in refs[:_MAX_FILES]:
-        path = _path(root, source, target)
-        if path is None:
+        location = _location(root, source, target)
+        if location is None:
             documents.append(Requirement(source=source, gap="Needs a repository path or a reader"))
             continue
+        path, revision = location
         if not personal.included(path, rules) or any(
             fnmatchcase(target.base, pattern) for pattern in rules.branches
         ):
@@ -139,7 +152,7 @@ def _read(root: Path, target: DeliveryTarget, refs: tuple[str, ...]) -> Requirem
         try:
             anchor = unquote(source.partition("#")[2]) if suffix in {".md", ".mdx"} else ""
             data = committed_file(
-                root, target.revision, path, max_bytes=1024 * 1024 if anchor else remaining
+                root, revision, path, max_bytes=1024 * 1024 if anchor else remaining
             )
             if data and b"\x00" not in data and (content := data.decode("utf-8")).strip():
                 if anchor:
@@ -180,6 +193,33 @@ def version(digest: str, documents: Requirements) -> str:
     for document in documents:
         value.update(document.model_dump_json(exclude={"content"}).encode())
     return value.hexdigest()
+
+
+def texts(brief: Requirements, tasks: tuple[ProposedTask, ...]) -> dict[str, str]:
+    """Share a single version across all tasks in a review or local plan record."""
+    documents = {
+        d.version: d.content
+        for group in (brief, *(item.requirements for item in tasks))
+        for d in group
+        if d.version
+    }
+    if sum(len(value.encode()) for value in documents.values()) > _MAX_BYTES:
+        raise ValueError("Limit linked requirements to 96 KiB per plan. Link specific headings.")
+    return documents
+
+
+def plan_material(plan: PlanRun) -> str:
+    remaining = texts(plan.requirements, plan.tasks)
+    parts = [plan.brief]
+    for label, group in (
+        ("Brief", plan.requirements),
+        *((t.filename, t.requirements) for t in plan.tasks),
+    ):
+        for document in group:
+            parts.append(f"{label} · {summary(document)}")
+            if document.version and (content := remaining.pop(document.version, None)):
+                parts.append(content)
+    return "\n\n".join(parts)
 
 
 def plan_scope(plan: PlanRun) -> str:

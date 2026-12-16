@@ -184,10 +184,7 @@ def _review(plan: PlanRun) -> str | None:
     assert choice.reviewer and plan.bundle
     content = plan.bundle.model_dump_json()
     digest = hashlib.sha256(content.encode()).hexdigest()
-    brief = requirements.material(plan.brief, plan.requirements)
-    for item in plan.tasks:
-        if item.requirements:
-            brief += "\n\n" + requirements.material(item.filename, item.requirements)
+    brief = requirements.plan_material(plan)
     attempts = [a for a in plan.attempts if a.stage == "plan_review" and a.outcome != "cancelled"]
     previous = attempts[-1] if attempts else None
     members = {p.filename: gates.digest(p.model_dump_json()) for p in plan.bundle.plans}

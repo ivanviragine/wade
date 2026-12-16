@@ -228,8 +228,8 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
                 # A new project requirement leaves the same run resumable,
                 # whether it was detected before the writer or during closing.
                 run.phase = "parked"
-                run.next_action = str(exc)
-                return handoff.progress(run)
+                run.next_action = str(exc).partition("\n")[0]
+                return Reply(kind="parked", message=str(exc))
             runtime.preflight(run.preview, run.root)
         _serve(run, advance)
         return handoff.progress(run)

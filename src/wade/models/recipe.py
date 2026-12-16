@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -13,6 +14,7 @@ from pydantic import (
     Field,
     FieldSerializationInfo,
     StrictInt,
+    ValidationInfo,
     field_serializer,
     field_validator,
     model_validator,
@@ -173,8 +175,18 @@ class Requirement(Settings):
 
     source: str
     version: str | None = None
-    content: str = Field(default="", repr=False)
+    content: str = Field(default="", repr=False, validate_default=True)
     gap: str | None = None
+
+    @field_validator("content")
+    @classmethod
+    def _saved_text(cls, value: str, info: ValidationInfo) -> str:
+        if isinstance(info.context, dict) and (version := info.data.get("version")):
+            text = info.context.get(version)
+            if not isinstance(text, str) or hashlib.sha256(text.encode()).hexdigest() != version:
+                raise ValueError("Missing or changed saved document")
+            return text
+        return value
 
     @field_serializer("content")
     def _contents(self, value: str, info: FieldSerializationInfo) -> str:
