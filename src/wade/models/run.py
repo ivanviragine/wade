@@ -153,6 +153,7 @@ class Attempt(BaseModel):
         "running", "succeeded", "failed", "cancelled", "timed_out", "invalid_output"
     ] = "running"
     assessment: Assessment | None = None
+    docs_valid: bool | None = None
     usage: RunUsage | None = None
 
 

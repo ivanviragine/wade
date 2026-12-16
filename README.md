@@ -940,7 +940,9 @@ Each row covers whole runs, so the same work can appear in multiple rows.
 **Sent** counts confirmed publications, including drafts. A later push or change
 of target appears under **changed**, even on an open PR.
 **Reviews** counts runs with a completed assessment or a decisive PR response
-from that reviewer. Pending requests, abandoned attempts and work without
+from that reviewer. A completed review can still report incomplete coverage
+or require documentation. `--json` includes those outcomes for each attempt.
+Pending requests, abandoned attempts and work without
 a PR remain visible. **Approvals** counts recorded decisions beyond launch.
 **Reworked** counts runs with a new revision after assessment or a later
 feedback push. A changed head alone doesn't tell you why someone changed it.

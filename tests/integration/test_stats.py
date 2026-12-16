@@ -273,3 +273,39 @@ def test_offline_cannot_fetch_or_guess_a_missing_target(
     report = stats("--offline")
     assert not report.samples and any("base" in g for g in report.gaps)
     assert "base" in invoke("stats", "--offline")
+
+
+def test_incomplete_plan_is_a_completed_review_but_not_clean(host: Host) -> None:
+    from tests.integration import test_planning
+
+    partial = test_planning.CLEAN.model_copy(update={"covers_task": False})
+    host.review.return_value = test_delivery.response(partial)
+    assert "Incomplete coverage" in invoke(
+        "plan", "--issue", "42", "--from", test_planning.file(host)
+    )
+    assert test_planning.saved(host).phase == "blocked"
+
+    report = stats("--offline")
+    review = report.samples[0].reviews[0]
+    assert review.result == "incomplete coverage" and review.blockers == 0
+    assert report.attempts[0].covers_task is False
+    assert any(c.completed_reviews == 1 for c in report.comparisons)
+
+
+@pytest.mark.parametrize("decision", ["missing", "updated"])
+def test_doc_gap_is_reported_without_inventing_a_finding(
+    host: Host, monkeypatch: pytest.MonkeyPatch, decision: str
+) -> None:
+    mismatch = test_delivery.PASS.model_copy(update={"docs": decision})
+    host.review.return_value = test_delivery.response(mismatch)
+    test_delivery.fake_writer(
+        host.root, monkeypatch, f"echo first > fix.py\n{test_delivery.SUBMIT} > ../first\n"
+    )
+    invoke("implement", "42")
+    assert host.saved().repairs == 1
+    report = stats("--offline")
+    review = report.samples[0].reviews[1]
+    assert review.result == "documentation required" and review.blockers == 0
+    (call,) = [a for a in report.attempts if a.stage == "implementation_review"]
+    assert call.outcome == "succeeded" and call.docs == decision and call.docs_valid is False
+    assert review.reviewers[call.actor] == review.result

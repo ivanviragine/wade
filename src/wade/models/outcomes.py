@@ -26,6 +26,9 @@ class Execution(Settings):
     outcome: str
     round: int
     focused: bool
+    covers_task: bool | None = None
+    docs: str | None = None
+    docs_valid: bool | None = None
     blockers: int = 0
     advisory: int = 0
     source: Literal["crossby", "local", "panel", "missing"]

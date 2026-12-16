@@ -87,6 +87,9 @@ def _execution(
         round=item.round,
         focused=item.focused,
         outcome=outcome,
+        covers_task=item.assessment.covers_task if item.assessment else None,
+        docs=item.assessment.docs if item.assessment else None,
+        docs_valid=item.docs_valid,
         started=item.started,
         finished=item.finished,
         source="crossby" if shared else "local" if item.usage else "panel" if panel else "missing",
@@ -103,7 +106,12 @@ def _internal(stage: Stage, calls: list[Execution], enabled: bool, target: str |
     actors = {call.actor: call.outcome for call in calls}
     completed = [a for a in calls if a.outcome == "succeeded"]
     for call in completed:
-        actors[call.actor] = "findings" if call.blockers or call.advisory else "clean"
+        if call.docs_valid is False or call.docs == "missing":
+            actors[call.actor] = "documentation required"
+        elif call.covers_task is False:
+            actors[call.actor] = "incomplete coverage"
+        else:
+            actors[call.actor] = "findings" if call.blockers or call.advisory else "clean"
     charged = [a for a in calls if a.outcome != "cancelled"]
     last = (completed or calls)[-1] if calls else None
     result = actors[last.actor] if last else "not started" if enabled else "skipped"

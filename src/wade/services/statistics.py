@@ -12,7 +12,14 @@ from wade.models.outcomes import Comparison, Counts, Execution, Sample, Statisti
 from wade.models.recipe import Stage
 from wade.models.task import Complexity
 
-_COMPLETE = {"approved", "clean", "changes requested", "findings"}
+_COMPLETE = {
+    "approved",
+    "clean",
+    "changes requested",
+    "findings",
+    "documentation required",
+    "incomplete coverage",
+}
 _Key = tuple[str, Complexity | None, bool, Literal["recipe", "pair", "reviewer"], str, Stage | None]
 
 
