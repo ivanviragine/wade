@@ -23,6 +23,7 @@ from pydantic import (
 from wade.models.activity import Exclusions
 from wade.models.config import KnowledgeConfig, Tracker
 from wade.models.continuity import PullRequestKey, TaskKey
+from wade.models.project import GitHubProjectsConfig
 from wade.models.skill import BUILTIN_METHODOLOGY_SKILLS, SkillRef, SkillSource
 from wade.models.task import Complexity, Task
 
@@ -125,12 +126,18 @@ class DeliveryConfig(Settings):
     exclude: Exclusions | None = None
     project: Project = Project()
     provider: Tracker = Tracker()
+    github_projects: GitHubProjectsConfig | None = None
     knowledge: KnowledgeConfig = KnowledgeConfig()
     checks: Checks = Checks()
     ai: Tools = Tools()
     models: dict[AIToolID, dict[Complexity, ModelChoice]] = {}
     recipes: Recipes = Recipes()
     methods: Methods = Methods()
+
+    @field_serializer("github_projects", when_used="unless-none")
+    def _board(self, value: GitHubProjectsConfig) -> dict[str, object]:
+        # Board settings distinguish an omitted target or WIP rule from an invalid null.
+        return value.model_dump(mode="json", exclude_none=True)
 
 
 class Participant(Settings):

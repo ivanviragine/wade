@@ -163,10 +163,12 @@ CLI modules are thin dispatch — they parse flags via Typer, then call service 
 Projects operations are not AbstractTaskProvider methods. Pure `models/project.py`
 models define the optional top-level `github_projects` settings and typed results.
 Keep project identity, project-item ID, content ID and qualified repository/task
-identity distinct. Read/default sync never writes; only explicit `sync --apply`
-can update configured existing numeric fields, with full baseline refresh and
-sequential drift/readback checks. Preserve the independent best-effort startup
-Status move. See README and developer architecture/testing docs for contracts.
+identity distinct. Reads and default sync never write. For version 3 settings
+`sync --apply` previews the actual numeric changes for operator confirmation
+before refreshing the baseline and checking each write and readback.
+Standalone task commands use `services/project_tasks.py` and the primary
+checkout's committed or init-approved tracker. Keep declared dependency
+checks read-only. Use `task_status` separately for verified status changes.
 
 ### Key Design Patterns
 

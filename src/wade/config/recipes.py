@@ -70,6 +70,8 @@ def parse_settings(content: bytes) -> DeliveryConfig:
                 "WADE v2 requires version: 3. Preserve the old .wade.yml separately and "
                 "run wade init for a fresh setup."
             )
+        if "github_projects" in raw and not isinstance(raw["github_projects"], dict):
+            raise ConfigError("Supply a mapping for github_projects or omit that section.")
         config = DeliveryConfig.model_validate(raw)
     except (yaml.YAMLError, UnicodeError, RecursionError):
         raise ConfigError("Cannot read .wade.yml as UTF-8 YAML. Check the file.") from None

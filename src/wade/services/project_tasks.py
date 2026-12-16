@@ -1,0 +1,224 @@
+"""Work with the project's tracker without starting or approving a delivery."""
+
+from __future__ import annotations
+
+import shlex
+import subprocess
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from graphlib import CycleError, TopologicalSorter
+from pathlib import Path
+
+import httpx
+from pydantic import BaseModel
+
+from wade.git.checkout import checkout_locations, primary_checkout, snapshot
+from wade.models.activity import Exclusions
+from wade.models.config import ProviderID
+from wade.models.continuity import Checkout
+from wade.models.recipe import DeliveryConfig
+from wade.models.task import Task, TaskState, parse_dependency_refs
+from wade.providers.base import AbstractTaskProvider
+from wade.providers.clickup import ClickUpProvider
+from wade.providers.github import GitHubProvider
+from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
+from wade.services import approval, delivery_preview, personal, project_setup
+from wade.services.continuity import task_scope
+from wade.ui.console import literal
+from wade.utils.http import APIError
+from wade.utils.process import CommandError
+
+
+class Project(BaseModel, frozen=True):
+    root: Path
+    checkout: Checkout
+    config: DeliveryConfig
+    rules: Exclusions
+    scope: str
+
+
+def settings(path: Path) -> DeliveryConfig:
+    root = primary_checkout(path)
+    _, common = checkout_locations(root)
+    config = project_setup.preferred_settings(root, common)
+    if config is None:
+        raise ValueError("Run wade init in the primary checkout or commit its project settings.")
+    return config
+
+
+def project(path: Path) -> Project:
+    root = primary_checkout(path)
+    checkout = snapshot(root).checkout
+    config = settings(root)
+    rules = personal.delivery_rules(checkout.common_dir, config.exclude)
+    scope = task_scope(checkout, config.provider)
+    if (
+        config.provider.name == ProviderID.MARKDOWN
+        and Path(scope).is_relative_to(root)
+        and not personal.included(Path(scope).relative_to(root).as_posix(), rules)
+    ):
+        raise ValueError("The task file is excluded.")
+    return Project(root=root, checkout=checkout, config=config, rules=rules, scope=scope)
+
+
+@contextmanager
+def provider(source: Project) -> Iterator[AbstractTaskProvider]:
+    config = source.config.provider
+    if config.name == ProviderID.GITHUB:
+        yield GitHubProvider(config, repository=source.scope)
+    elif config.name == ProviderID.CLICKUP:
+        with closing(ClickUpProvider(config)) as clickup:
+            yield clickup
+    else:
+        yield MarkdownIssueProvider(config, project_root=source.root)
+
+
+@contextmanager
+def access(path: Path) -> Iterator[Project]:
+    """Keep raw provider payloads out of diagnostics, including after uncertain writes."""
+    try:
+        yield project(path)
+    except MarkdownProviderError as exc:
+        raise ValueError(literal(str(exc))) from None
+    except (
+        APIError,
+        httpx.HTTPError,
+        CommandError,
+        TimeoutError,
+        subprocess.TimeoutExpired,
+        KeyError,
+    ) as exc:
+        raise ValueError(
+            "Tracker request failed. Check the destination and any recent changes before retrying."
+        ) from exc
+
+
+def read(source: Project, number: str) -> Task:
+    return delivery_preview.resolve_task(source.checkout, source.config, number)[0]
+
+
+def _list(source: Project) -> str:
+    name = source.config.provider.settings.get("list_id")
+    if not name or name in source.rules.lists:
+        raise ValueError("The configured ClickUp list is missing or excluded.")
+    return name
+
+
+def tasks(source: Project, state: str) -> list[Task]:
+    if state not in {"all", "open", "closed"}:
+        raise ValueError("Use --state open, closed or all.")
+    selected = None if state == "all" else TaskState(state)
+    with provider(source) as client:
+        if isinstance(client, ClickUpProvider):
+            _list(source)
+            return client.list_tasks(state=selected, exclusions=source.rules)
+        return [t for t in client.list_tasks(state=selected) if t.id not in source.rules.tasks]
+
+
+def _confirm(source: Project, action: str, args: list[str]) -> None:
+    question = f"{action} on {source.config.provider.name} {literal(source.scope)}?"
+    command = shlex.join(["wade", "task", *args])
+    if not approval.can_confirm():
+        raise approval.NeedsTerminalError(
+            f"{question}\nReview and confirm in a separate terminal with {command}."
+        )
+    if not approval.confirm_action(question, command):
+        raise ValueError("Cancelled. No tracker changes.")
+    current = project(Path.cwd())
+    if (current.root, current.scope, current.config.provider, current.rules) != (
+        source.root,
+        source.scope,
+        source.config.provider,
+        source.rules,
+    ):
+        raise ValueError("The tracker changed. Review the destination again.")
+
+
+def create(
+    source: Project, title: str, body: str, labels: list[str], *, body_file: str | None = None
+) -> Task:
+    if not title.strip() or len(title) > 256 or not title.isprintable():
+        raise ValueError("Supply a one-line title of up to 256 characters.")
+    title = title.strip()
+    if any(not name.strip() or not name.isprintable() for name in labels):
+        raise ValueError("Use one nonempty line per label.")
+    details = f"Create {literal(title)}"
+    args = ["create", "--title", title]
+    if source.config.provider.name == ProviderID.CLICKUP:
+        details += f" in list {literal(_list(source))}"
+    if labels:
+        details += " with labels " + literal(", ".join(labels))
+        for label in labels:
+            args.extend(("--label", label))
+    if body or body_file:
+        details += "\n" + literal(body)
+        args.extend(("--body-file", body_file) if body_file else ("--body", body))
+    _confirm(source, details, args)
+    with provider(source) as client:
+        created = client.create_task(title, body, labels)
+    result, _, _, home = delivery_preview.resolve_task(source.checkout, source.config, created.id)
+    if (
+        result.title != title
+        or (result.state != TaskState.OPEN)
+        or (source.config.provider.name == ProviderID.CLICKUP and home != _list(source))
+    ):
+        raise ValueError(
+            f"Check the new task {literal(created.id)} before retrying. Its details differ."
+        )
+    return result
+
+
+def update(source: Project, number: str, file: Path | None, comment: str | None) -> None:
+    before, key, _, home = delivery_preview.resolve_task(source.checkout, source.config, number)
+    args = ["update", number]
+    action = f"Update {literal(key.task_id)} · {literal(before.title)}"
+    body = None
+    if file is not None:
+        body = file.read_text(encoding="utf-8")
+        if not body.strip():
+            raise ValueError("The replacement body is empty.")
+        action += f"\nReplace the whole body with {literal(body)}"
+        args.extend(("--plan-file", str(file)))
+    if comment:
+        action += f"\nPost a comment saying {literal(comment)}"
+        args.extend(("--comment", comment))
+    if body is None and not comment:
+        raise ValueError("Supply --plan-file, --comment or a suggested --status.")
+    _confirm(source, action, args)
+    current, identity, _, current_home = delivery_preview.resolve_task(
+        source.checkout, source.config, number
+    )
+    if (current, identity, current_home) != (before, key, home):
+        raise ValueError("The task changed. Review it again before updating.")
+    with provider(source) as client:
+        if body is not None:
+            changed = client.update_task(key.task_id, body=body)
+            if changed.id != key.task_id or changed.body.strip() != body.strip():
+                raise ValueError(
+                    "The body update could not be verified. Read the task before retrying."
+                )
+        if comment:
+            client.comment_on_task(key.task_id, comment)
+
+
+def dependencies(source: Project, numbers: list[str]) -> list[str]:
+    """Read only declared links. No implicit agent, edits or tracker writes."""
+    if not numbers:
+        raise ValueError("Supply the task IDs to check.")
+    selected = {t.id: t for t in (read(source, number) for number in numbers)}
+    edges: set[tuple[str, str]] = set()
+    for task in selected.values():
+        refs = parse_dependency_refs(task.body, source.config.provider.name)
+        edges.update((task.id, dependency) for dependency in refs["depends_on"])
+        edges.update((blocked, task.id) for blocked in refs["blocks"])
+    graph: TopologicalSorter[str] = TopologicalSorter()
+    for task_id, dependency in sorted(edges):
+        for name in (task_id, dependency):
+            if name not in selected:
+                raise ValueError(f"Include referenced task {literal(name)} in the check.")
+        graph.add(task_id, dependency)
+    try:
+        graph.prepare()
+    except CycleError as exc:
+        raise ValueError("Dependency cycle involving " + literal(", ".join(exc.args[1]))) from None
+    return [f"{task} depends on {other}" for task, other in sorted(edges)]

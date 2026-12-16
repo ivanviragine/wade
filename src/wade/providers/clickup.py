@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 import structlog
 
+from wade.models.activity import Exclusions
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import TaskKey
 from wade.models.daily import Feed, TaskFact
@@ -161,6 +162,8 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         state: TaskState | None = TaskState.OPEN,
         limit: int = 50,
         exclude_labels: list[str] | None = None,
+        *,
+        exclusions: Exclusions | None = None,
     ) -> list[Task]:
         """List tasks using the filtered team tasks endpoint."""
         tasks: list[Task] = []
@@ -180,7 +183,7 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
             params["list_ids[]"] = self._list_id
 
             data = self._client.get(
-                f"/api/v2/team/{self._team_id}/task",
+                f"/api/v2/team/{_segment(self._team_id)}/task",
                 params=params,
             )
 
@@ -189,6 +192,12 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
                 break
 
             for raw in raw_tasks:
+                if exclusions is not None:
+                    fact = self._fact(raw)
+                    if fact.list_id != self._list_id or fact.list_id in exclusions.lists:
+                        continue
+                    if fact.key.task_id in exclusions.tasks or fact.custom_id in exclusions.tasks:
+                        continue
                 task = _parse_clickup_task(raw)
 
                 # Apply state filter
@@ -281,7 +290,7 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
             payload["tags"] = labels
 
         data = self._client.post(
-            f"/api/v2/list/{self._list_id}/task",
+            f"/api/v2/list/{_segment(self._list_id)}/task",
             json=payload,
         )
 

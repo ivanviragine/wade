@@ -508,7 +508,14 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         for section in sections:
             body_parts.append("\n" + _format_section(section))
 
-        self._write_text("".join(body_parts))
+        text = "".join(body_parts)
+        # A pasted task heading can add a task. An unclosed code fence can hide the next one.
+        parsed = _parse_sections(text.replace("\r\n", "\n").replace("\r", "\n"))
+        if [s.id for s in parsed] != [s.id for s in sections]:
+            raise MarkdownProviderError(
+                "Check issue headings and code fences. The task file is unchanged."
+            )
+        self._write_text(text)
 
     # --- Section helpers ---
 

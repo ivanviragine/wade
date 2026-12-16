@@ -134,14 +134,14 @@ wade implement-batch 42 43 44   # three worktrees, three AI sessions, zero stash
 ## GitHub Projects v2
 
 `wade project items`, `rank`, `pick`, and `sync` operate on one explicit user or
-organization board. They currently require `provider.name: github`; other task
-providers and the existing best-effort startup Status move retain their behavior.
-Only `sync --apply` writes, and only to configured existing numeric fields.
-Outputs must have `isIssueField: false` in GitHub’s schema: organization issue
-fields and unknown ownership are rejected before any mutation, including when
-the output has no value yet.
+organization board and require `provider.name: github`. A board item has its
+own identity and fields. Changing an issue’s status is a separate command.
+Only `sync --apply` can update existing numeric fields. It shows the affected
+items and proposed values for confirmation in your terminal, then checks the
+board again before writing. GitHub must report `isIssueField: false` for
+each output field, including fields without a value.
 
-Configure optional top-level `github_projects` in `.wade.yml` (version stays 2):
+Add the optional top-level `github_projects` section to a `version: 3` project.
 
 ```yaml
 github_projects:
@@ -199,8 +199,7 @@ Enterprise host setup). Replace example option IDs before use. A field reference
 needs an ID or exact unique name and its expected type. IDs are authoritative;
 when both ID and name are supplied, both must match. Option aliases follow the
 same rules. Renames, ambiguous names, stale IDs, unknown nested settings and
-present-null sections fail explicitly. Init/update preserves this optional section
-without querying GitHub. It does not create a board or fields.
+null sections fail explicitly. Setup preserves your settings and leaves the board and fields alone.
 
 ```bash
 wade project items --columns repository,number,title,impact --sort impact:desc --json
@@ -451,6 +450,29 @@ In an interactive planning checkout, submit the answer with
 `wade submit --plan -`. Use `--explain` to include evidence for a dispute.
 Close the planner to start the review. Closing without a handoff leaves
 the plan open. WADE never searches your tool history for an answer.
+
+### Work directly with the tracker
+
+```bash
+wade task list --deps
+wade task read 42 --json
+wade task create --title "Describe retry limits" --body-file notes.md --label docs
+wade task update 42 --comment "Reproduced on a slow connection."
+wade task deps --check 42 43
+```
+
+These commands use the primary checkout’s committed tracker settings or its
+confirmed initial setup. They work from linked checkouts too. GitHub commands
+use the repository on `origin`. ClickUp accepts a verified custom ID such as
+`PAY-142`. With Markdown, check the displayed file path. A shared task file
+can live outside the checkout.
+
+Creating a task, posting a comment and replacing a whole task body with
+`task update 42 --plan-file PATH` require your confirmation. Read the task
+again before retrying an interrupted write. To change a suggested status,
+use the command from `wade today` separately. `task deps` checks the declared
+links among the supplied tasks. It reports missing members and cycles,
+leaving every description unchanged.
 
 ### Compare approaches and review a plan with Comitia
 
@@ -1235,12 +1257,12 @@ as `abc1234` (see [Task IDs and references](#task-ids-and-references)). Only the
 | `wade review implementation` | AI-powered code review of the current diff |
 | `wade review batch <N>` | Coherence review across parallel implementation branches |
 | `wade cd <N>` | Navigate to a task's worktree (requires shell integration) |
-| `wade task create` | Create a task interactively (in your configured provider) |
+| `wade task create --title TITLE` | Preview and confirm a task on your configured tracker |
 | `wade task list` | List open tasks |
 | `wade task read <N>` | Show task details |
 | `wade task update <N>` | Update a task body, add a comment or apply a suggested `--status` |
 | `wade task close <N>` | Close a task |
-| `wade task deps <N> <M> ...` | Analyze dependencies between tasks |
+| `wade task deps <N> <M> ...` | Check declared dependencies without editing tasks |
 | `wade worktree list` | List active worktrees |
 | `wade worktree remove <N>` | Remove a worktree |
 | `wade init` | Initialize WADE in the current project |

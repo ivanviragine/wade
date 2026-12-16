@@ -11,7 +11,7 @@ from functools import cmp_to_key
 from pathlib import Path
 from urllib.parse import urlparse
 
-from wade.config.loader import load_config
+from wade.config.loader import find_config_file, is_delivery_file, load_config
 from wade.git import repo
 from wade.models.config import ProjectConfig
 from wade.models.project import (
@@ -34,7 +34,11 @@ from wade.models.project import (
     ProjectSyncOperation,
     ProjectValue,
 )
+from wade.models.recipe import DeliveryConfig
 from wade.providers.github_projects import GitHubProjectsProvider
+from wade.services import approval, project_tasks
+from wade.services.project_setup import SETUP_ERRORS
+from wade.ui.console import literal
 
 _QUANTUM = Decimal("0.000001")
 
@@ -557,12 +561,18 @@ def execute(
     request: ProjectRequest,
     *,
     cwd: Path | None = None,
-    project_config: ProjectConfig | None = None,
+    project_config: ProjectConfig | DeliveryConfig | None = None,
     provider: GitHubProjectsProvider | None = None,
 ) -> ProjectResult:
     """Orchestrate read-only evaluation or explicit, verified sequential numeric writes."""
     cwd = cwd or Path.cwd()
-    settings = project_config or load_config(cwd)
+    try:
+        path = find_config_file(cwd)
+        settings = project_config or (
+            project_tasks.settings(cwd) if path and is_delivery_file(path) else load_config(cwd)
+        )
+    except SETUP_ERRORS as exc:
+        raise ProjectError(str(exc)) from None
     if settings.provider.name != "github":
         raise ProjectError("Project commands currently require provider.name: github.")
     config = settings.github_projects or GitHubProjectsConfig()
@@ -627,6 +637,19 @@ def execute(
         raise ProjectError(
             "Apply requires project write permission; dry-run needs only read access."
         )
+    edits = [op for op in result.operations if op.status == "planned"]
+    if edits and isinstance(settings, DeliveryConfig):
+        details = "\n".join(
+            f"{literal(op.identity)} · {literal(op.field)} {op.old} → {op.new}" for op in edits
+        )
+        board = literal(snapshot.project.url)
+        prompt = f"Apply {len(edits)} numeric changes on {board}?\n{details}"
+        if not approval.can_confirm():
+            raise ProjectError(
+                prompt + "\nRun the same wade project sync --apply command in a separate terminal."
+            )
+        if not approval.confirm_action(prompt, "wade project sync --apply"):
+            raise ProjectError("Cancelled. No board values changed.")
     fresh_schema = provider.schema(target, multi_select=multi)
     fresh = provider.snapshot(fresh_schema, required, labels=labels, assignees=assignees)
     if _canonical(fresh) != _canonical(snapshot):
