@@ -23,7 +23,7 @@ _GITHUB = """query($owner:String!, $name:String!) {
     pullRequests(first:25, orderBy:{field:UPDATED_AT, direction:DESC}) {
       pageInfo{hasNextPage}
       nodes {
-        number url headRefName headRefOid baseRefName state isDraft createdAt mergedAt
+        number url headRefName headRefOid baseRefName baseRefOid state isDraft createdAt mergedAt
         viewerDidAuthor headRepository { nameWithOwner }
         closingIssuesReferences(first:5) {
           pageInfo{hasNextPage} nodes {number repository{nameWithOwner}}
@@ -173,6 +173,7 @@ def _pull(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> 
         branch=row["headRefName"],
         head=row["headRefOid"],
         base=row["baseRefName"],
+        base_head=row.get("baseRefOid"),
         head_repository=f"{host}/{head_repo}".lower() if head_repo else None,
         created_at=row["createdAt"],
         merged_at=row.get("mergedAt"),

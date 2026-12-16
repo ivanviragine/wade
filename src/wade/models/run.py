@@ -12,6 +12,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from wade.models.comitia import ComitiaReview
 from wade.models.continuity import PullRequestKey, TaskKey
+from wade.models.magoo import MagooReview, Method
 from wade.models.plan_bundle import PlanBundle
 from wade.models.recipe import (
     AcceptedPlan,
@@ -113,6 +114,7 @@ class Attempt(BaseModel):
     stage: Stage
     participant: Participant | None = None
     comitia: ComitiaReview | None = None
+    magoo: MagooReview | None = None
     material: str
     round: int = 0
     focused: bool = False
@@ -221,6 +223,7 @@ class ReviewReport(Settings):
 
     id: str = Field(min_length=1)
     head: str
+    base: str | None = None
     findings: tuple[Finding, ...]
 
 
@@ -269,6 +272,8 @@ class PublishedReview(Settings):
     requests: tuple[ReviewRequest, ...] = ()
     heads: tuple[str, ...] = ()
     reports: tuple[ReviewReport, ...] = ()
+    magoo_profile: str | None = None
+    attempts: tuple[Attempt, ...] = ()
 
 
 class Verdict(Settings):
@@ -292,6 +297,7 @@ class Pull(Settings):
     branch: str
     head: str
     base: str
+    base_head: str | None = None
     body: str
     draft: bool
     state: Literal["OPEN", "MERGED", "CLOSED"]
@@ -332,6 +338,7 @@ class Run(BaseModel):
     branch: str
     start: str
     preview: Preview
+    magoo: dict[str, Method] = {}
     methods: dict[str, str]
     pr: PullRequestKey | None = None
     phase: Phase = "preparing"

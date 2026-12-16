@@ -138,14 +138,15 @@ def run(
 
 
 def run_project_command(
-    command: str, *, cwd: Path, timeout: int
+    command: str | list[str], *, cwd: Path, timeout: int
 ) -> subprocess.CompletedProcess[str]:
-    """Stop the shell and its pipelines together if a setup or check is interrupted."""
-    args = ["/bin/sh", "-c", command]
+    """Stop the command and its children together. Only project strings need a shell."""
+    args = ["/bin/sh", "-c", command] if isinstance(command, str) else command
     try:
         child = subprocess.Popen(
             args,
             cwd=cwd,
+            stdin=None if isinstance(command, str) else subprocess.DEVNULL,
             start_new_session=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

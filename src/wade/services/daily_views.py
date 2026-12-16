@@ -136,13 +136,37 @@ def command(project: str, task: TaskFact, status: str) -> str:
     return shlex.join(args + ([*opts, "--", name] if name.startswith("-") else [name, *opts]))
 
 
+def local_feedback(work: Work) -> tuple[str, ...]:
+    """Surface unposted findings only for an observed, matching PR revision."""
+    if work.uncertain:
+        return ()
+    notes = []
+    for pull in work.pulls:
+        if pull.state not in ("ready", "draft"):
+            continue
+        for row in work.local:
+            saved = row.delivery
+            if (
+                saved
+                and saved.local_findings
+                and saved.pr == pull.key
+                and saved.base == pull.base
+                and saved.head == pull.head
+                and (not pull.base_head or saved.magoo_base == pull.base_head)
+            ):
+                args = ["wade", "feedback", "--repo", row.project, "--pr", str(pull.key.number)]
+                notes.append(f"Review local findings · {shlex.join(args)}")
+                break
+    return tuple(notes)
+
+
 def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
     """One primary reason per group. Blocked items stay visible below the choices."""
     ranked = []
     for work in groups:
         task = work.task
         blocked = bool(task and task.blocked and not task.closed)
-        reasons: list[tuple[int, str]] = []
+        reasons = [(1, note) for note in local_feedback(work)]
         for p in work.pulls:
             if p.state not in ("draft", "ready"):
                 continue

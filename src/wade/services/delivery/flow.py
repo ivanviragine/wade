@@ -17,6 +17,7 @@ from wade.services.delivery import (
     feedback,
     gates,
     handoff,
+    magoo,
     plan_drafts,
     preparation,
     publication,
@@ -99,6 +100,9 @@ def close(run: Run) -> Reply:
             continue
         try:
             reply = publication.publish(run, result, paths)
+            if branch := magoo.previous(run.attempts):
+                note = f"\nLocal branch review · magoo report {branch.run_id} in {run.root}"
+                reply = reply.model_copy(update={"message": reply.message + note})
             if reply.kind == "published" and run.feedback:
                 reply = feedback.finish(run, reply)
             if reply.kind == "published" and run.status_actions:
@@ -116,10 +120,6 @@ def _preflight(run: Run) -> None:
         from wade.services.delivery import plan_runtime
 
         plan_runtime.preflight(recipe, run.root, generate=True)
-    if recipe.implementation_review and recipe.implementation_review.runner != "wade":
-        raise DeliveryError("This installation needs a WADE implementation reviewer.")
-    if recipe.pr_review and recipe.pr_review.runner == "magoo":
-        raise DeliveryError("This installation cannot start a Magoo PR review yet.")
     repository = delivery_work.destination(run)
     run.publication.repository_id = github.access(repository)
 

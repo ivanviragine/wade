@@ -59,7 +59,7 @@ def review_pr_cmd(
             if not run:
                 raise ValueError("A confirmed delivery is required to request a review.")
             typer.echo(literal(coordination.request(run, health)))
-        elif status.actions:
+        elif status.actions or status.magoo_available:
             typer.echo("Include --request to confirm a review.")
     except SETUP_ERRORS as exc:
         typer.echo(literal(str(exc)), err=True)

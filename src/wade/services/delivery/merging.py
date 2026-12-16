@@ -36,6 +36,8 @@ def preview(run: Run, health: PullHealth) -> MergePreview:
         if review.required:
             if review.missing:
                 blocked.append("Waiting for the current head from " + ", ".join(review.missing))
+            if review.local_blockers:
+                blocked.append("Address blocking Magoo findings with wade feedback.")
             if health.unresolved or health.truncated:
                 blocked.append("Inspect outstanding conversations and review feedback.")
         if any(

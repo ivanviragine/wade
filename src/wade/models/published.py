@@ -55,6 +55,8 @@ class ReviewStatus(Settings):
     triggered: tuple[str, ...]
     missing: tuple[str, ...]
     actions: tuple[ReviewRequest, ...] = ()
+    magoo_available: bool = False
+    local_blockers: int = 0
     notes: tuple[str, ...] = ()
 
 

@@ -11,7 +11,8 @@ from typing import TypeVar
 
 from pydantic import BaseModel
 
-from wade.models.comitia import Answer, ComitiaReview, History, Person, Preview, Refusal, Report
+from wade.models.comitia import Answer, ComitiaReview, History, Person, Preview, Report
+from wade.models.review_panel import Refusal
 from wade.models.run import Assessment, Attempt, Finding, PlanRun
 from wade.services import approval, requirements
 from wade.services.delivery import records, runtime

@@ -14,7 +14,7 @@ from wade.models.run import FeedbackItem, Pull
 from wade.utils.process import CommandError, run
 
 _FIELDS = """
-id number url state body isDraft baseRefName headRefName headRefOid
+id number url state body isDraft baseRefName baseRefOid headRefName headRefOid
 headRepository { nameWithOwner }
 mergedAt mergeCommit { oid }
 closingIssuesReferences(first:50) {
@@ -109,6 +109,7 @@ def _pull(repository: str, item: dict[str, Any]) -> Pull:
             branch=item["headRefName"],
             head=item["headRefOid"],
             base=item["baseRefName"],
+            base_head=item.get("baseRefOid"),
             closing=refs,
             merged_at=item["mergedAt"],
             merge_commit=(item["mergeCommit"] or {}).get("oid"),

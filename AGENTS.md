@@ -304,6 +304,15 @@ Keep its native CLI attached to the operator for approval. Check the
 exact material and profile, then verify the structured report for that
 run. A discussion supplies a developer-selected approach only. Comitia
 owns its participants' usage. Keep the aggregate local to the attempt.
+
+Optional Magoo reviews use `services/delivery/magoo.py` for native
+previews, explicit plan IDs and evidence. A branch assessment stays on
+the delivery. A PR review reserves a round in the shared PR allowance
+before dispatch and stores its findings there. Keep these reviews local
+and distinct from GitHub approvals. A follow-up must verify the earlier
+run number and spend a full round. Both external CLIs share the usage
+and disagreement formats in `models/review_panel.py`.
+
 Resolve explicit document references in `services/requirements.py` on the
 selected base. Keep file contents out of tracker updates and PR summaries.
 Use `delivery/scope.py` to compare changes. Verify against the current

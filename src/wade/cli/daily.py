@@ -117,6 +117,8 @@ def status_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = Fals
                         f" · {threads} open threads · {p.decision or 'no decision'}"
                     )
                 )
+            for note in daily_views.local_feedback(item):
+                typer.echo(literal("  " + note))
             if item.waiting_for:
                 typer.echo(literal("  Waiting for review from " + ", ".join(item.waiting_for)))
             for follow_up in item.follow_ups:
