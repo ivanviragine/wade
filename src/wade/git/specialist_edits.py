@@ -117,7 +117,7 @@ def preserve_test(run: Run, tree: str) -> None:
 
 
 def includes_test(run: Run, test: TestFirst) -> bool:
-    """A dry reverse application checks the demonstrated edit, allowing sibling tests."""
+    """Keep the demonstrated edit and allow other tests in the same files."""
     if not run.head:
         return False
     root = run.checkout
@@ -125,12 +125,29 @@ def includes_test(run: Run, test: TestFirst) -> bool:
         root, test.tree, test.paths
     ):
         return True
+    modified = []
+    for name in test.paths:
+        if committed_file(root, run.start, name) is not None:
+            modified.append(name)
+            continue
+        # Reversing a creation would delete the entire file. Require the original
+        # block on full lines so that a commented-out assertion cannot match.
+        original = committed_file(root, test.tree, name)
+        current = committed_file(root, run.head, name)
+        if not original or not current:
+            return False
+        block = b"\n" + original.removesuffix(b"\n") + b"\n"
+        if block not in b"\n" + current + b"\n":
+            return False
+    if not modified:
+        return True
     with TemporaryDirectory(prefix="wade-test-") as directory:
         index = Path(directory) / "index"
         patch = Path(directory) / "test.diff"
         _git(root, "read-tree", run.head, index=index)
         _git(
             root,
+            "--literal-pathspecs",
             "diff",
             "--no-ext-diff",
             "--no-textconv",
@@ -141,9 +158,20 @@ def includes_test(run: Run, test: TestFirst) -> bool:
             run.start,
             test.tree,
             "--",
+            *modified,
         )
         try:
-            _git(root, "apply", "--cached", "--reverse", "--check", str(patch), index=index)
+            # Keep the context above, but allow new siblings beyond a hunk at EOF.
+            _git(
+                root,
+                "apply",
+                "--cached",
+                "--reverse",
+                "--check",
+                "--unidiff-zero",
+                str(patch),
+                index=index,
+            )
         except GitError:
             return False
     return True

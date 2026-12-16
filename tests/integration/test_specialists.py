@@ -168,12 +168,28 @@ def test_wrong_failure_or_unexpected_pass_cannot_start_implementation(
     assert host.review.call_count == 1
 
 
-@pytest.mark.parametrize("substitute", ["", "echo 'exit 0' > tests/retry.sh"])
+@pytest.mark.parametrize(
+    "substitute",
+    ["", "echo 'exit 0' > tests/retry.sh", "sed 's/^/#/' ../saved-test > tests/retry.sh"],
+)
+@pytest.mark.parametrize("existing", [False, True])
 def test_weakening_the_regression_test_does_not_make_it_pass(
-    host: Host, monkeypatch: pytest.MonkeyPatch, substitute: str
+    host: Host, monkeypatch: pytest.MonkeyPatch, substitute: str, existing: bool
 ) -> None:
     setup(host, monkeypatch)
-    host.review.side_effect = [regression(), response(PASS)]
+    change = regression()
+    if existing:
+        (host.root / "tests").mkdir(exist_ok=True)
+        original = "# Regression cases\n"
+        test_delivery.change_base(host, "tests/retry.sh", original)
+        change = proposal(
+            "tests/retry.sh",
+            original,
+            original + TEST,
+            check=1,
+            expected_failure="Expected one retry",
+        )
+    host.review.side_effect = [change, response(PASS)]
     fake_writer(
         host.root,
         monkeypatch,
@@ -411,11 +427,12 @@ def test_sibling_test_can_be_updated_without_weakening_regression(
         f"""echo 1 > limit
 sed '1s/= 2/= 1/' tests/retry.sh > ../edited
 mv ../edited tests/retry.sh
+echo 'test -s limit' >> tests/retry.sh
 {SUBMIT}""",
     )
     result = invoke("implement", "42", "--recipe", "focused")
     assert "Ready for review" in result, result
-    assert (host.saved().checkout / "tests/retry.sh").read_text().endswith(TEST)
+    assert (host.saved().checkout / "tests/retry.sh").read_text().endswith(TEST + "test -s limit\n")
 
 
 def test_green_base_after_fix_allows_recovery_before_test_proposal(
@@ -472,3 +489,22 @@ fi
     fake_writer(host.root, monkeypatch, "touch ../launched")
     result = invoke("implement", "42", "--recipe", "focused")
     assert "test setup" in result and not (host.root.parent / "launched").exists()
+
+
+def test_sibling_test_can_be_added_to_a_new_regression_file(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch)
+    host.review.side_effect = [regression(), response(PASS)]
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"""echo 1 > limit
+echo 'test -s limit' >> tests/retry.sh
+{SUBMIT}""",
+    )
+    out = invoke("implement", "42", "--recipe", "focused")
+    assert "Ready for review" in out, out
+    run = host.saved()
+    assert run.repairs == 0
+    assert (run.checkout / "tests/retry.sh").read_text() == TEST + "test -s limit\n"
