@@ -934,9 +934,9 @@ def get_annotated_knowledge(
     # Pre-parse search query
     parsed_query = parse_query(search_query) if search_query else None
 
-    from wade.config.loader import load_config
     from wade.git.repo import GitError
     from wade.services.knowledge_reconcile import reconcile_knowledge
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.utils.knowledge_events import body_digest, exact_duplicate_groups
 
     representatives = {
@@ -946,7 +946,7 @@ def get_annotated_knowledge(
     }
     try:
         evidence_report = reconcile_knowledge(
-            project_root, config, main_ref=load_config(project_root).project.main_branch
+            project_root, config, main_ref=knowledge_settings(project_root).main_ref
         )
         # A tolerant read must never promote the arbitrary first payload of a
         # corrupt durable identity into a correctness assertion.

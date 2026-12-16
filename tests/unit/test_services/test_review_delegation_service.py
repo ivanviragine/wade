@@ -1079,6 +1079,7 @@ class TestCommittedDiffFallback:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("cli_project")
 class TestReviewImplementationChangeSets:
     @patch("wade.services.review_delegation_service.delegate")
     @patch("wade.services.review_delegation_service.load_config")

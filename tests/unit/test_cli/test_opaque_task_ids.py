@@ -27,6 +27,7 @@ runner = CliRunner()
         (["close", "abc1234"], "wade.services.task_service.close_task", "abc1234"),
     ],
 )
+@pytest.mark.usefixtures("cli_project")
 def test_task_commands_pass_the_raw_id(args: list[str], service: str, expected: str) -> None:
     with patch(service, return_value=True) as call:
         result = runner.invoke(task_app, args)
@@ -59,6 +60,7 @@ def test_review_batch_accepts_an_opaque_tracking_id() -> None:
     assert review.call_args.args[0] == "parent789"
 
 
+@pytest.mark.usefixtures("cli_project")
 def test_chain_resume_hint_quotes_ids() -> None:
     from wade.models.session import ImplementResult
 

@@ -3410,6 +3410,7 @@ class TestBatchChainFlag:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("cli_project")
 class TestChainContinuation:
     """Tests for the --chain continuation loop in implement_cmd."""
 

@@ -9,6 +9,8 @@ dependency persistence, review-cycle state and completion are never mocked.
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -54,7 +56,6 @@ class ClickUp:
         self.env = {
             "WADE_MOCK_CLICKUP_STATE": str(self.state_path),
             "WADE_MOCK_CLICKUP_LOG": str(self.log_path),
-            "CLICKUP_API_TOKEN": "nonsecret-test-token",
         }
 
     def state(self) -> dict[str, Any]:
@@ -89,6 +90,21 @@ def clickup(e2e_repo: Path, mock_gh_cli: MockGhCli, tmp_path: Path) -> ClickUp:
     _install_fake_codex(mock_gh_cli["mock_bin"])
     write_launcher(mock_gh_cli["mock_bin"])
     return workspace
+
+
+def test_launcher_runs_with_spaces_in_the_python_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "developer's tools"
+    folder.mkdir()
+    interpreter = folder / "python"
+    interpreter.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+    interpreter.chmod(0o755)
+    monkeypatch.setattr(sys, "executable", str(interpreter))
+    write_launcher(folder)
+    args = [str(folder / "wade"), "task", "one argument"]
+    result = subprocess.run(args, check=True, capture_output=True, text=True)
+    assert result.stdout.splitlines()[-2:] == args[1:]
 
 
 def _wade(args: list[str], cwd: Path, clickup: ClickUp, **env: str) -> Any:

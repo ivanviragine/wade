@@ -13,6 +13,7 @@ from typing import Any
 
 from wade.git import candidate, delivery_work
 from wade.git.delivery import committed_file
+from wade.git.knowledge import publication_ref
 from wade.models.run import CheckResult, Reply, Run
 from wade.services.delivery import gates, records
 from wade.services.delivery.records import DeliveryError
@@ -248,6 +249,17 @@ def ensure_current(run: Run) -> None:
         )
 
 
+def _tail(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
+    # Python can return partial bytes on timeout even for text commands.
+    def last(stream: str | bytes | None, size: int) -> str:
+        if not stream:
+            return ""
+        text = stream.decode(errors="replace") if isinstance(stream, bytes) else stream
+        return text.strip()[-size:]
+
+    return (last(stdout, 1700) + "\n" + last(stderr, 700)).strip()
+
+
 def execute(run: Run, command: str) -> CheckResult:
     target = run.trusted or run.preview.target
     # Keep just the digest. Environment values can contain credentials.
@@ -268,17 +280,22 @@ def execute(run: Run, command: str) -> CheckResult:
     if last and last.passed:
         return last
     ensure_current(run)
+    timeout = target.config.checks.timeout_seconds
     try:
-        result = process.run(["/bin/sh", "-c", command], cwd=run.checkout, timeout=900, check=False)
+        result = process.run_project_command(command, cwd=run.checkout, timeout=timeout)
         passed = result.returncode == 0
         detail = (
             "passed"
             if passed
-            else (result.stdout.strip()[-1700:] + "\n" + result.stderr.strip()[-700:]).strip()
-            or f"exit {result.returncode}"
+            else _tail(result.stdout, result.stderr) or f"exit {result.returncode}"
         )
-    except (process.CommandError, subprocess.TimeoutExpired):
-        passed, detail = False, "Check could not finish. Check its environment and timeout."
+    except subprocess.TimeoutExpired as exc:
+        unit = "second" if timeout == 1 else "seconds"
+        passed, detail = False, f"Check timed out after {timeout} {unit}."
+        if output := _tail(exc.stdout, exc.stderr):
+            detail += "\n" + output
+    except process.CommandError:
+        passed, detail = False, "Check could not start. Check its environment."
     ensure_current(run)
     receipt = CheckResult(command=command, inputs=key, passed=passed, detail=detail)
     run.checks.append(receipt)
@@ -299,7 +316,7 @@ def verify(run: Run, paths: tuple[str, ...]) -> Reply | None:
         report = reconcile_knowledge(
             run.checkout,
             target.config.knowledge,
-            main_ref=target.revision,
+            main_ref=publication_ref(run.checkout, target.default_branch),
             effective_base=target.revision,
         )
         if not report.valid or report.local_dirty_paths or report.checked_commit != run.head:

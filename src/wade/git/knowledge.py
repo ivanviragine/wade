@@ -31,6 +31,14 @@ def resolve_commit(root: Path, ref: str) -> str:
     return commit
 
 
+def publication_ref(root: Path, branch: str) -> str:
+    """Prefer the local copy of the remote default, even on an integration checkout."""
+    remote = f"refs/remotes/origin/{branch}"
+    if _run_git("show-ref", "--verify", "--quiet", remote, cwd=root, check=False).returncode == 0:
+        return remote
+    return f"refs/heads/{branch}"
+
+
 def resolve_completion_base(root: Path, logical_base: str) -> str:
     """Snapshot the same remote-first local refs used by completion's sync probe."""
     for ref in (f"origin/{logical_base}", logical_base):

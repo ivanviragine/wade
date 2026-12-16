@@ -6,6 +6,7 @@ import json
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -883,3 +884,93 @@ def test_explicit_cancellation_keeps_the_same_pending_round(
     ]
     assert saved.repairs == int(focused)
     host.prompt.assert_called_once()
+
+
+def test_project_check_deadline_is_enforced_and_can_be_retried(host: Host) -> None:
+    short = CONFIG.replace("checks:\n", "checks:\n  timeout_seconds: 1\n")
+    change_base(host, ".wade.yml", short)
+    run = submitted(host)
+    commit(run, "fix.py", "passing = True")
+    command = (
+        "if test -e ../retried; then exit 0; fi; touch ../retried; echo running-check; "
+        "(sleep 2; touch ../leaked) & wait"
+    )
+    result = verification.execute(run, command)
+    assert not result.passed and "timed out after 1 second" in result.detail
+    assert verification.execute(run, command).passed
+    assert len(run.checks) == 2
+    time.sleep(1.4)
+    assert not (run.checkout.parent / "leaked").exists()
+    assert "running-check" in result.detail
+
+
+def test_knowledge_cli_uses_approved_delivery_and_keeps_feedback_pending(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = CONFIG + "knowledge: {enabled: true, path: NOTES.md}\n"
+    change_base(host, ".wade.yml", settings)
+    notes = "# Knowledge\n\n---\n\n## a1b2c3d4 | 2026-03-24 | plan\n\nSome content.\n\n---\n"
+    change_base(host, "NOTES.md", notes)
+    assert "clean" in invoke("knowledge", "status")
+    assert "Some content." in invoke("knowledge", "get")
+    run = submitted(host)
+    monkeypatch.chdir(run.checkout / ".agents")
+    # A writer's local settings cannot redirect a proposal or elevate its authority.
+    (run.checkout / ".wade.yml").write_text(CONFIG)
+    assert "Some content." in invoke("knowledge", "get")
+    invoke("knowledge", "feedback", "a1b2c3d4", "useful")
+    result = json.loads(invoke("knowledge", "proposals", "list"))
+    (proposal,) = result["proposals"]
+    owner = proposal["owner"]
+    assert owner["task_id"] == "42" and owner["operation_id"] == run.id
+    assert owner["provider"] == "markdown" and owner["base_commit"] == run.start
+    assert "owner-bound" in invoke("knowledge", "status")
+    assert not (run.checkout / "NOTES.ratings.jsonl").exists()
+    assert (run.checkout / "NOTES.md").read_text() == notes
+    assert not host.mutations
+
+
+@pytest.mark.parametrize("move", [("--detach",), ("-c", "other")])
+def test_switched_delivery_checkout_cannot_redirect_knowledge(
+    host: Host, move: tuple[str, ...]
+) -> None:
+    from wade.config.loader import ConfigError
+    from wade.services.knowledge_settings import knowledge_settings
+
+    change_base(host, ".wade.yml", CONFIG + "knowledge: {enabled: true}\n")
+    run = submitted(host)
+    git(run.checkout, "switch", *move)
+    (run.checkout / ".wade.yml").write_text(
+        "version: 2\nknowledge: {enabled: true, path: other.md}\n"
+    )
+    with pytest.raises(ConfigError, match="branch"):
+        knowledge_settings(run.checkout)
+
+
+def test_knowledge_publication_in_a_fresh_integration_clone(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    change_base(host, ".wade.yml", CONFIG + "knowledge: {enabled: true}\n")
+    notes = "# Knowledge\n\n---\n\n## a1b2c3d4 | 2026-03-24 | plan\n\nOriginal.\n\n---\n"
+    change_base(host, "KNOWLEDGE.md", notes)
+    git(host.root, "push", "origin", "HEAD:refs/heads/trunk")
+    published = git(host.root, "rev-parse", "HEAD")
+    extra = "\n## a1b2c3d5 | 2026-03-25 | plan\n\nPending.\n\n---\n"
+    change_base(host, "KNOWLEDGE.md", notes + extra)
+    clone = host.root.parent / "integration clone"
+    git(host.root, "clone", "-b", "integration", str(host.root.parent / "origin.git"), str(clone))
+    assert not git(clone, "branch", "--list", "trunk")
+    monkeypatch.chdir(clone)
+    report = json.loads(invoke("knowledge", "reconcile", "--json"))
+    assert report["main_commit"] == published
+    assert [item["publication"] for item in report["entries"]] == ["integrated", "branch-local"]
+
+    # The original project's local trunk also contains the second entry.
+    # Neither it nor a same-named tag is evidence of publication.
+    git(host.root, "tag", "trunk")
+    run = submitted(host)
+    monkeypatch.chdir(run.checkout)
+    report = json.loads(invoke("knowledge", "reconcile", "--json"))
+    assert report["main_commit"] == published
+    assert report["effective_base_commit"] == run.start
+    assert [item["publication"] for item in report["entries"]] == ["integrated", "branch-local"]

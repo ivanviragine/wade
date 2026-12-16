@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 import shutil
+import signal
 import subprocess
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import structlog
@@ -132,6 +135,34 @@ def run(
             raise CommandError(command, result.returncode, stderr)
 
         return result
+
+
+def run_project_command(
+    command: str, *, cwd: Path, timeout: int
+) -> subprocess.CompletedProcess[str]:
+    """Stop the shell and its pipelines together if a setup or check is interrupted."""
+    args = ["/bin/sh", "-c", command]
+    try:
+        child = subprocess.Popen(
+            args,
+            cwd=cwd,
+            start_new_session=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+        )
+    except OSError as exc:
+        raise CommandError(args, 127, str(exc)) from exc
+    with child:
+        try:
+            stdout, stderr = child.communicate(timeout=timeout)
+        except BaseException:
+            # The shell may have exited while a descendant still holds a pipe.
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+            raise
+    return subprocess.CompletedProcess(args, child.returncode, stdout, stderr)
 
 
 def run_with_transcript(

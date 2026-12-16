@@ -15,6 +15,7 @@ from wade.git import repo as git_repo
 from wade.models.config import ProjectConfig
 from wade.models.knowledge import KnowledgeActor, KnowledgeAuthorBinding, KnowledgeOperationState
 from wade.models.session_manifest import SessionManifest
+from wade.services.knowledge_settings import knowledge_settings
 from wade.utils.filelock import file_lock
 from wade.utils.safe_state import atomic_write_state_file, read_state_file, state_file_present
 
@@ -127,6 +128,20 @@ def actor(
 ) -> KnowledgeActor:
     root = root.resolve()
     head = git_knowledge.resolve_commit(root, "HEAD")
+    config = knowledge_settings(root)
+    if config.delivery:
+        # A run identifies the observation. Neither a run nor a leftover session
+        # manifest grants permission to append to tracked knowledge.
+        operation = operation_id or config.operation_id
+        return KnowledgeActor(
+            root=str(root),
+            repository_id=git_knowledge.repository_identity(root),
+            operation_id=operation or (uuid.uuid4().hex if create_operation else "unresolved"),
+            session_id=config.operation_id,
+            provider=config.provider,
+            task_id=config.task_id,
+            base_commit=head,
+        )
     manifest = _manifest(root)
     session_id: str | None = None
     native = read_state_file(root, ("plans",), "interactive-session.json")
@@ -171,9 +186,6 @@ def actor(
             identity = saved.operation_id
     # A read alone never manufactures an operation or grants write authority.
     identity = identity or "unresolved"
-    from wade.config.loader import load_config
-
-    config = load_config(root)
     if manifest is not None:
         from wade.services.session_composition_service import validate_frozen_session_bundle
 
@@ -181,7 +193,7 @@ def actor(
             validate_frozen_session_bundle(root, manifest)
         except RuntimeError as exc:
             raise ValueError(str(exc)) from exc
-    main_branch = config.project.main_branch
+    main_branch = config.main_ref
     if main_branch is None:
         try:
             main_branch = git_repo.detect_main_branch(root)
@@ -209,7 +221,7 @@ def actor(
         repository_id=git_knowledge.repository_identity(root),
         operation_id=identity,
         session_id=delegated or session_id or (saved.session_id if saved else None),
-        provider=config.provider.name,
+        provider=config.provider,
         task_id=(
             manifest.task_id
             if manifest is not None and (manifest.session.value == "plan" or owns_task)

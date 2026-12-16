@@ -390,6 +390,7 @@ class TestAutonomyDowngrade:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("cli_project")
 class TestCliParsing:
     def test_plan_permission_mode_flag_forwarded(self) -> None:
         from typer.testing import CliRunner

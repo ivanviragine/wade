@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import atexit
+import os
 import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from typer.testing import CliRunner
 
 import wade
@@ -121,6 +123,24 @@ class TestHelp:
 class TestCommandBehaviorWithoutContext:
     """Verify subcommand exit codes and output when run without git/gh context."""
 
+    @pytest.fixture(autouse=True)
+    def outside_checkout(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.chdir(tmp_path)
+
+    def test_nonlive_commands_do_not_inherit_tracker_credentials(
+        self, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
+        assert Path(os.environ["GH_CONFIG_DIR"]).is_relative_to(tmp_path_factory.getbasetemp())
+        assert not set(os.environ).intersection(
+            {
+                "GH_TOKEN",
+                "GITHUB_TOKEN",
+                "GH_ENTERPRISE_TOKEN",
+                "GITHUB_ENTERPRISE_TOKEN",
+                "CLICKUP_API_TOKEN",
+            }
+        )
+
     def test_plan_exits_without_ai(self) -> None:
         # plan exits 1 when no AI tool is available.
         # Patch both config loading and auto-detection so the test is not
@@ -137,8 +157,10 @@ class TestCommandBehaviorWithoutContext:
         assert "No AI tool specified and none detected" in result.output
 
     def test_task_create_requires_title(self) -> None:
-        result = runner.invoke(app, ["task", "create"])
+        with patch("wade.ui.prompts.input_prompt", return_value=""):
+            result = runner.invoke(app, ["task", "create"])
         assert result.exit_code == 1
+        assert "Title is required" in result.output
 
 
 class TestStartupNoiseRegistration:
@@ -160,7 +182,10 @@ class TestStartupNoiseRegistration:
             getattr(func, "__name__", "") == "maybe_print_update_hint" for func, _ in registered
         )
 
-    def test_knowledge_get_does_not_register_update_hint(self, tmp_path: Path) -> None:
+    def test_knowledge_get_does_not_register_update_hint(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
         registered: list[tuple[object, tuple[object, ...]]] = []
         content = "# Project Knowledge\n\nKeep output clean.\n"
         (tmp_path / "KNOWLEDGE.md").write_text(content, encoding="utf-8")
@@ -250,6 +275,7 @@ class TestStartupNoiseRegistration:
         assert result.exit_code == 0
         mock_list.assert_called_once_with(state="open", show_deps=False, json_mode=False)
 
+    @pytest.mark.usefixtures("cli_project")
     def test_implementation_session_done_exits_with_error(self) -> None:
         # implementation-session done exits 1 when the branch has no issue number.
         # Mock the branch name so the test is not environment-dependent
@@ -263,6 +289,7 @@ class TestStartupNoiseRegistration:
         assert result.exit_code == 1
         assert "Cannot extract issue number" in result.output
 
+    @pytest.mark.usefixtures("cli_project")
     def test_implementation_session_sync_exits_with_error(self) -> None:
         # implementation-session sync on main exits 4 (preflight failure).
         # Mock branch name so this assertion is deterministic regardless of the
@@ -275,8 +302,9 @@ class TestStartupNoiseRegistration:
         assert result.exit_code == 4
 
     @patch("wade.git.worktree.list_worktrees", return_value=[])
+    @pytest.mark.usefixtures("cli_project")
     def test_worktree_list_exits(self, mock_wt: patch) -> None:
-        # worktree list gracefully handles missing git context — returns empty list
+        # The project exists, but it has no active WADE worktrees.
         result = runner.invoke(app, ["worktree", "list"])
         assert result.exit_code == 0
         assert "No active wade worktrees" in result.output

@@ -221,3 +221,25 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Confirm the merge separately.** Prefer a merge commit, then squash or rebase where the host permits it. Show the actual method and commits. Recheck the task, closure links, PR, target tip, mandatory review stages, host rules and checks after approval. A partial history cannot satisfy a required group. For optional reviews disclose that gap in the prompt. Use [GitHub's expected head](https://docs.github.com/en/graphql/reference/pulls#mergepullrequestinput). GitHub offers no corresponding expected base in that mutation. Recheck the target immediately before merging and verify the actual merge commit on that branch afterward. An uncertain result triggers a read, never another automatic attempt.
 
 **Offer local cleanup separately.** Use the exact merged PR head and fresh base ancestry even for a squash. Confirm the checkout and local branch, then recheck the branch, worktree, checkpoints and recovery state. Unforced Git removal deletes ignored files too. Include ignored files and directories in the same confirmation and compare that list again. Respect branch deletion refusals. Preserve the PR, run history and remote branch.
+
+
+## Using v2 on the integration branch
+
+**Choose the base once.** The repository’s v3 settings target `wade-v2`. A fresh clone on that branch can plan, implement and respond to feedback while GitHub keeps `main` as its default. Keep the existing Codex model choices by complexity, GitHub tracker and committed knowledge. Require Codex on the published PR for this project. The normal planning and implementation review depths still follow complexity. Keep automatic CodeRabbit feedback visible when available. Its skip messages on this branch provide no review result, so requiring it would block merges. The project can switch its internal review runner when E3 lands.
+
+**Use the locked project environment.** Prepare each checkout with `uv sync --locked --all-extras`. The branch carries its own configuration. There is no need to copy credentials or overwrite checkout files. The former hook installer only reports that version hooks are retired.
+
+**Allow a complete check.** WADE’s own `./scripts/check-all.sh` took over 26 minutes before the switch. Set `checks.timeout_seconds` to `3600` here and keep the 15-minute default for other projects. The project can run its full suite as a single required command while a stalled check elsewhere still returns promptly. This does not affect model or setup timeouts.
+
+**Keep tests independent of the developer’s project.** The switch exposed commands that inherited the checkout’s version and a planning unit test that launched dependency analysis on example task IDs. Give the affected CLI tests an isolated project and mock that call directly. Non-live tests also use a temporary GitHub CLI configuration with token variables removed. A missing mock must never change real tracker state.
+
+
+**Stop a timed-out check as a group.** A shell may launch a test suite and several helpers. Killing just the shell let a child write into the checkout after WADE accepted a retry. Start each setup or check in a separate process group. Stop the group on timeout or interruption and include the same bounded output tails on check timeouts as on other failures.
+
+**Keep observations with their work.** Resolve the settings of the owning delivery or detached plan before consulting any local project file. Find that owner by checkout first. A branch switch or changed origin must pause the lookup because falling back to the edited file could redirect feedback. The approved snapshot supplies the provider and knowledge path even on the first run after init. Bind a worker’s feedback to the actual run, task and observed commit. Keep it pending in the shared queue. A project file, a writer session or a leftover v1 manifest cannot authorize a tracked write. Use the repository default for publication and the selected base for the comparison.
+
+
+**Exercise checkout paths with spaces.** A full run in a temporary clone exposed a ClickUp test launcher that put an interpreter path in a shebang. On a path with spaces, the OS skipped it and found the installed CLI. Use a quoted shell invocation and set the dummy token only after installing the fixture transport. Keep tracker tokens out of ordinary test environments.
+
+
+**Read the cached remote default first.** Cloning with `-b wade-v2` can leave only `origin/main` locally. Prefer the exact remote-tracking ref over a divergent local branch, then use the exact local branch if necessary. A tag or a merge into the integration branch is insufficient evidence of publication. Keep this read offline.

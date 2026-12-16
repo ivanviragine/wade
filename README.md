@@ -12,9 +12,11 @@ task and project context into your coding tool, and checks completion before
 the pull request is marked ready. Its fixed workflow controls the phases.
 Skills supply the project’s methodology within them.
 
-**Working on the v2 branch?** Use an isolated install and the
-[v2 setup and preview](#set-up-and-preview-a-v2-task) below. The installation
-and session instructions for the released CLI still describe v1.
+**Working on WADE v2 itself?** In a separate clone on `wade-v2`, run
+`uv sync --locked --all-extras` and `.venv/bin/wade check-config`. The
+checked-in config targets `wade-v2`. Preview an open issue with
+`.venv/bin/wade implement <id> --preview`. See [v2 setup](#set-up-and-preview-a-v2-task)
+for other projects. The released CLI instructions below still describe v1.
 
 ## Installation
 
@@ -367,7 +369,17 @@ if you need it. WADE v2 requires `version: 3` and does no automatic migration.
 
 The preview reads the task and verifies the remote branch. It shows which
 recipe WADE selected, what will run and when it will ask for another decision.
-It starts no writer and runs no checks or reviews.
+It starts no writer and runs no checks or reviews. During delivery each
+configured check has 15 minutes by default. For a longer suite set
+`checks.timeout_seconds` in `.wade.yml`. WADE uses `3600` for its own full
+checklist. On timeout WADE stops the command's process group and keeps the
+last lines of output with the failed check. You can retry it.
+
+With `knowledge.enabled: true`, use `wade knowledge get` to read project
+notes and `wade knowledge status` to see pending feedback. In a delivery
+worktree, `wade knowledge feedback ID useful` records an observation against
+the current task and run. Inspect it with `wade knowledge proposals list`.
+The tracked notes and ratings stay unchanged.
 
 ### Plan a change with v2
 

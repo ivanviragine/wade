@@ -748,6 +748,7 @@ class TestFinalizeIssues:
                 "wade.services.plan_service.add_planned_by_labels",
                 side_effect=RuntimeError("API error"),
             ),
+            patch("wade.services.deps_service.analyze_deps", return_value=None) as analyze,
             patch("wade.services.plan_service.apply_plan_token_usage"),
             patch("wade.services.plan_service.console") as mock_console,
         ):
@@ -761,8 +762,9 @@ class TestFinalizeIssues:
                 usage=None,
             )
 
-        # Warnings emitted for both issues
+        # Warnings emitted for both issues, then normal dependency analysis.
         assert mock_console.warn.call_count == 2
+        analyze.assert_called_once()
 
     def test_auto_deps_explicit_flags_are_false(self) -> None:
         """Auto-deps call must use ai_explicit=False and model_explicit=False."""

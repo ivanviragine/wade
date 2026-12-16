@@ -197,9 +197,7 @@ def prepare(run: Run) -> None:
         run.setup_in_progress = True
         records.save(run)
         try:
-            result = process.run(
-                ["/bin/sh", "-c", command], cwd=run.checkout, timeout=900, check=False
-            )
+            result = process.run_project_command(command, cwd=run.checkout, timeout=900)
         except (process.CommandError, subprocess.TimeoutExpired) as exc:
             raise DeliveryError(f"Setup could not finish {command!r} in {run.checkout}.") from exc
         if result.returncode:
