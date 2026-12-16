@@ -1,0 +1,492 @@
+"""Exercise GitHub review and merge contracts with a real bare origin and isolated HOME."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from typing import Any
+from unittest.mock import Mock
+
+import pytest
+
+from tests.integration import test_delivery, test_delivery_status, test_feedback
+from tests.integration.delivery_project import PR, fake_writer, git
+from tests.integration.test_delivery import CONFIG, SUBMIT, Host, change_base, invoke
+from wade.git import candidate
+from wade.models.run import Run
+from wade.providers import delivery as github
+from wade.services import approval
+from wade.services.delivery import records
+from wade.ui import prompts
+
+host = test_delivery.host
+REAL_CONFIRM = approval.confirm_action
+REAL_CAN_CONFIRM = approval.can_confirm
+
+REVIEW = ("review", "pr", "--pr", "107")
+MERGE = ("merge", "--pr", "107")
+NOW = "2026-12-10T09:00:00Z"
+
+
+class GitHub:
+    def __init__(self, host: Host) -> None:
+        self.host = host
+        self.requests: list[dict[str, Any]] = []
+        self.reviews: list[dict[str, Any]] = []
+        self.comments: list[dict[str, Any]] = []
+        self.pending: list[dict[str, Any]] = []
+        self.threads: list[dict[str, Any]] = []
+        self.decision: str | None = None
+        self.ci = "SUCCESS"
+        self.state = "CLEAN"
+        self.truncated = False
+        self.drop = ""
+        self.real_merge = True
+
+    def codex(self, head: str, *, clean: bool = True, bot: bool = True) -> None:
+        payload = json.dumps(
+            {
+                "code_review": {
+                    "commit_sha": head,
+                    "status": "completed",
+                    "has_any_findings": not clean,
+                    "has_unresolved_findings": not clean,
+                }
+            }
+        )
+        self.comments.append(
+            {
+                "author": {
+                    "__typename": "Bot" if bot else "User",
+                    "login": "chatgpt-codex-connector",
+                },
+                "createdAt": NOW,
+                "body": "<!-- codex-review-state:v1 " + payload + " -->",
+            }
+        )
+
+    def review(self, login: str, head: str, state: str = "APPROVED", *, team: str = "") -> None:
+        self.reviews.append(
+            {
+                "state": state,
+                "submittedAt": NOW,
+                "commit": {"oid": head},
+                "author": {"__typename": "User", "login": login},
+                "onBehalfOf": {"nodes": [{"combinedSlug": team}] if team else []},
+            }
+        )
+
+    def __call__(self, args: list[str], *, input_text: str, timeout: int) -> Mock:
+        payload = json.loads(input_text)
+        query = payload["query"]
+        data = payload["variables"].get("input", {})
+        host = self.host
+        result: dict[str, Any]
+        if "collaborators(" in query:
+            login = payload["variables"]["login"]
+            nodes = [{"login": login}] if login != "absent" else []
+            result = {"viewer": {"login": "me"}, "repository": {"collaborators": {"nodes": nodes}}}
+            return Mock(stdout=json.dumps({"data": result}))
+        if "organization(login:" in query:
+            assert payload["variables"]["owner"] == "example"
+            result = {
+                "organization": {
+                    "team": {
+                        "combinedSlug": "example/dev",
+                        "repositories": {"nodes": [{"nameWithOwner": "example/test"}]},
+                    }
+                }
+            }
+            return Mock(stdout=json.dumps({"data": result}))
+        if "addComment(" in query:
+            assert data["subjectId"] == "pr"
+            self.requests.append(data)
+            self.comments.append(
+                {"body": data["body"], "createdAt": NOW, "author": {"login": "me"}}
+            )
+            op = "addComment"
+            result = {op: {"commentEdge": {"node": {"id": "note"}}}}
+        elif "requestReviewsByLogin(" in query:
+            assert data["union"] is True and data["pullRequestId"] == "pr"
+            self.requests.append(data)
+            self.pending.extend({"requestedReviewer": {"login": u}} for u in data["userLogins"])
+            self.pending.extend(
+                {"requestedReviewer": {"combinedSlug": t}} for t in data["teamSlugs"]
+            )
+            op = "requestReviewsByLogin"
+            result = {op: {"pullRequest": {"id": "pr"}}}
+        elif "mergePullRequest(" in query:
+            assert data == {
+                "pullRequestId": "pr",
+                "mergeMethod": "MERGE",
+                "expectedHeadOid": self.head,
+            }
+            self.requests.append(data)
+            if self.real_merge:
+                test_delivery_status.merge(host)
+            op = "mergePullRequest"
+            result = {op: {"pullRequest": {"id": "pr", "merged": True}}}
+        else:
+            response = host.request(args, input_text=input_text, timeout=timeout)
+            if "mergeStateStatus" not in query:
+                return response
+            doc = json.loads(response.stdout)
+            repo = doc["data"]["repository"]
+            repo.update(
+                id="repo",
+                mergeCommitAllowed=True,
+                squashMergeAllowed=True,
+                rebaseMergeAllowed=False,
+            )
+            repo["pullRequest"].update(
+                baseRefOid=candidate.branch_tip(host.root, "integration"),
+                reviewDecision=self.decision,
+                mergeStateStatus=self.state,
+                mergeable="MERGEABLE",
+                reviewRequests={"pageInfo": {"hasNextPage": False}, "nodes": self.pending},
+                reviews={"pageInfo": {"hasPreviousPage": False}, "nodes": self.reviews},
+                comments={"pageInfo": {"hasPreviousPage": self.truncated}, "nodes": self.comments},
+                reviewThreads={"pageInfo": {"hasNextPage": False}, "nodes": self.threads},
+                commits={
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": self.head,
+                                "committedDate": NOW,
+                                "statusCheckRollup": {"state": self.ci},
+                            }
+                        }
+                    ]
+                },
+            )
+            return Mock(stdout=json.dumps(doc))
+        if self.drop == op:
+            raise subprocess.TimeoutExpired(args, timeout)
+        return Mock(stdout=json.dumps({"data": result}))
+
+    @property
+    def head(self) -> str:
+        return str(self.host.pull["headRefOid"])
+
+
+@pytest.fixture
+def site(host: Host, monkeypatch: pytest.MonkeyPatch) -> GitHub:
+    site = GitHub(host)
+    monkeypatch.setattr(github, "run", site)
+    return site
+
+
+def deliver(
+    site: GitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    reviewers: str = "bots: [codex]",
+    required: bool = True,
+    automatic: bool = False,
+    edit: bool = False,
+    quick: bool = False,
+) -> Run:
+    host = site.host
+    project = "project:\n"
+    if required:
+        project += "  required_reviews: [pr_review]\n"
+    if automatic:
+        project += "  automatic_bots: [coderabbit]\n"
+    settings = CONFIG.replace("project:\n", project)
+    settings += "\nrecipes:\n  defaults:\n    pr_review: {runner: github, " + reviewers + "}\n"
+    change_base(host, ".wade.yml", settings)
+    fake_writer(host.root, monkeypatch, f"echo fix > fix.py\n{SUBMIT} > ../first\n")
+    if edit:
+        monkeypatch.setattr(prompts, "is_tty", lambda: True)
+        monkeypatch.setattr(prompts, "select", lambda *a: 0)
+        monkeypatch.setattr(prompts, "multi_select", lambda _, names: list(range(len(names))))
+    args = ["--edit"] if edit else []
+    if not quick:
+        args += ["--recipe", "feature", "--use-brief"]
+    out = invoke("implement", "42", *args)
+    assert "Ready for review" in out, out
+    run = host.saved()
+    assert run.phase == "published" and run.head == site.head
+    return run
+
+
+def test_group_once_and_automatic_bot_observed_without_a_trigger(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = site.host
+    site.pending.append({"requestedReviewer": {"login": "pat"}})
+    run = deliver(
+        site,
+        monkeypatch,
+        reviewers="bots: [codex, coderabbit], reviewers: [pat, bob, example/dev]",
+        automatic=True,
+    )
+    assert host.prompt.call_count == 2
+    assert [op.get("userLogins") for op in site.requests] == [["bob"], None]
+    assert site.requests[0]["teamSlugs"] == ["example/dev"]
+    assert site.requests[1]["body"].startswith("@codex review")
+    assert site.head in site.requests[1]["body"]
+    report = json.loads(invoke(*REVIEW, "--json"))
+    assert report["rounds"] == 1 and report["limit"] == 1 and not report["actions"]
+    assert "coderabbit" in report["missing"] and "body" not in report
+    assert "No additional" in invoke(*REVIEW, "--request")
+    assert len(site.requests) == 2 and host.prompt.call_count == 2
+    assert records.pr_budget(PR, None).heads == (run.head,)
+    assert host.mutations == ["createPullRequest"]
+
+
+def test_lost_response_does_not_republish_or_ping_again(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site.drop = "requestReviewsByLogin"
+    deliver(site, monkeypatch, reviewers="bots: [codex], reviewers: [pat]")
+    assert len(site.requests) == 1
+    site.drop = "addComment"
+    assert "unconfirmed" in invoke(*REVIEW, "--request")
+    site.comments.clear()
+    assert "unconfirmed" in invoke(*REVIEW, "--request")
+    assert len(site.requests) == 2
+    assert site.host.mutations == ["createPullRequest"]
+    assert len(records.pr_budget(PR, None).heads) == 1
+
+
+def test_request_approval_and_existing_triggers(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = site.host
+    deliver(site, monkeypatch, required=False, quick=True)
+    host.prompt.assert_called_once()
+    assert not site.requests
+    assert json.loads(invoke(*REVIEW, "--request", "--json"))["rounds"] == 0
+    with monkeypatch.context() as context:
+        context.setattr(approval, "confirm_action", lambda *a: False)
+        assert "declined" in invoke(*REVIEW, "--request")
+    site.comments.append({"author": {"login": "pat"}, "body": "@codex review", "createdAt": NOW})
+    assert "No additional" in invoke(*REVIEW, "--request")
+    assert not site.requests and not records.pr_budget(PR, None).heads
+    site.comments.clear()
+    host.pull["isDraft"] = True
+    assert "Draft" in invoke(*REVIEW, "--request")
+    assert not site.requests and not records.pr_budget(PR, None).heads
+
+
+def test_merge_requires_live_named_evidence_and_host_rules(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = site.host
+    run = deliver(site, monkeypatch, reviewers="bots: [codex], reviewers: [pat, example/dev]")
+    host.prompt.reset_mock()
+    site.codex("0" * 40)
+    site.codex(site.head, bot=False)
+    site.review("pat", site.head, "COMMENTED")
+    site.review("dev", site.head, team="other/dev")
+    assert "codex" in invoke(*MERGE, code=1)
+    site.codex(site.head)
+    site.review("Pat", site.head)
+    site.review("dev", site.head, team="example/dev")
+    assert json.loads(invoke(*MERGE, "--json"))["blockers"] == []
+    site.threads = [{"isResolved": False}]
+    assert "conversations" in invoke(*MERGE, code=1)
+    site.threads = []
+    site.ci = "PENDING"
+    assert "PENDING" in invoke(*MERGE, code=1)
+    site.ci = "SUCCESS"
+    site.state = "BLOCKED"
+    assert "BLOCKED" in invoke(*MERGE, code=1)
+    site.state = "CLEAN"
+    site.decision = "REVIEW_REQUIRED"
+    assert "REVIEW_REQUIRED" in invoke(*MERGE, code=1)
+    site.decision = "APPROVED"
+    site.truncated = True
+    assert "Partial" in invoke(*MERGE, code=1)
+    site.truncated = False
+    host.prompt.assert_not_called()
+    host.prompt.return_value = False
+    assert "declined" in invoke(*MERGE)
+    assert run.head in host.prompt.call_args.args[0]
+    assert host.pull["state"] == "OPEN"
+
+
+def test_preapproved_request_merge_and_task_close_only_after_verified_delivery(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = site.host
+    run = deliver(site, monkeypatch, edit=True)
+    assert len(site.requests) == 1 and "Request @codex review" in host.prompt.call_args.args[0]
+    host.prompt.assert_called_once()
+    site.codex(site.head)
+    site.drop = "mergePullRequest"
+    assert "integration" in invoke(*MERGE, "--preview")
+    assert host.pull["state"] == "OPEN" and len(site.requests) == 1
+    assert "Merged" in invoke(*MERGE)
+    assert host.prompt.call_count == 2 and len(site.requests) == 2
+    assert "state: closed" in (host.root / "ISSUES.md").read_text()
+    assert "Already merged" in invoke(*MERGE)
+    assert len(site.requests) == 2
+    assert "Removed" in invoke(*MERGE, "--cleanup")
+    assert not run.checkout.exists() and records.load(run.common, run.id).head == run.head
+    assert git(host.root, "branch", "--show-current") == "trunk"
+    assert candidate.branch_tip(run.root, "integration") == run.head
+    assert candidate.branch_tip(run.root, "trunk") != run.head
+
+
+def test_external_merge_keeps_checkpoint_and_dirty_files(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    host = site.host
+    test_delivery_status.merge(host)
+    host.prompt.reset_mock()
+    (run.checkout / "untracked").touch()
+    assert "preserved" in invoke(*MERGE, "--cleanup")
+    assert (run.checkout / "untracked").exists()
+    (run.checkout / "untracked").unlink()
+    with monkeypatch.context() as context:
+        context.chdir(run.checkout)
+        invoke("park", "--next", "Inspect an idea")
+    assert "checkpoint" in invoke(*MERGE, "--cleanup")
+    assert run.checkout.exists() and "state: closed" not in (run.root / "ISSUES.md").read_text()
+    host.prompt.assert_not_called()
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+def test_feedback_rerequests_only_with_fresh_authority_and_room(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch, limit: int
+) -> None:
+    host = site.host
+    first = deliver(site, monkeypatch, reviewers=f"bots: [codex], max_rounds: {limit}")
+    site.codex(site.head, clean=False)
+    old = site.head
+    discussions = test_feedback.Conversations(host)
+
+    def dispatch(args: list[str], *, input_text: str, timeout: int) -> Mock:
+        query = json.loads(input_text)["query"]
+        endpoint = (
+            discussions.request
+            if (
+                ("reviewThreads(" in query and "mergeStateStatus" not in query)
+                or "PullRequestReviewThread" in query
+                or "resolveReviewThread(" in query
+            )
+            else site
+        )
+        return endpoint(args, input_text=input_text, timeout=timeout)
+
+    monkeypatch.setattr(github, "run", dispatch)
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"echo correction > fix.py\n{SUBMIT} --fixed '1=tested' > ../answer\n",
+    )
+    host.prompt.reset_mock()
+    out = invoke("feedback", "--pr", "107")
+    assert "Ready for review" in out and discussions.writes == ["T1"]
+    assert first.head == old and site.head != old
+    assert len(site.requests) == limit and host.prompt.call_count == limit
+    assert len(records.pr_budget(PR, None).heads) == limit
+    if limit == 1:
+        assert "No rounds left" in out
+        host.prompt.return_value = False
+        assert "declined" in invoke(*REVIEW, "--request")
+        assert "Add one review round" in host.prompt.call_args.args[0]
+        assert len(site.requests) == 1 and records.pr_budget(PR, None).limit == 1
+        host.prompt.return_value = True
+        assert "Requested codex" in invoke(*REVIEW, "--request")
+    assert records.pr_budget(PR, None).heads == (old, site.head)
+    assert len(site.requests) == 2
+    assert "current head" in invoke(*MERGE, code=1)
+    site.codex(site.head)
+    assert not json.loads(invoke(*MERGE, "--json"))["blockers"]
+    assert len(json.loads(invoke(*REVIEW, "--json"))["reviews"]) == 2
+
+
+def test_delivery_status_and_today_show_missing_review_offline(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = site.host
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(host, monkeypatch)
+    deliver(site, monkeypatch)
+    assert "Waiting for review from codex" in invoke("status")
+    before = invoke("today", "--offline")
+    assert "Waiting for review from codex" in before
+    site.codex(site.head)
+    host.pull["comments"] = {"nodes": site.comments}
+    assert "Waiting for review from codex" not in invoke("status")
+    assert "Waiting for review from codex" not in invoke("today", "--offline")
+    assert len(site.requests) == 1
+
+
+@pytest.mark.parametrize("who", ["absent", "me", "wrong/team"])
+def test_required_reviewer_must_be_available_before_a_writer(site: GitHub, who: str) -> None:
+    host = site.host
+    settings = CONFIG + "\nrecipes:\n  defaults:\n    pr_review: {reviewers: [" + who + "]}\n"
+    change_base(host, ".wade.yml", settings)
+    assert "quick-fix" in invoke("implement", "42", "--recipe", "pr-only", "--preview", code=1)
+    assert not records.history(host.root / ".git") and not site.requests
+    host.prompt.assert_not_called()
+
+
+def test_approval_rechecks_merge_and_request_and_rejects_unconfirmed_result(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = site.host
+    run = deliver(site, monkeypatch, required=False, quick=True)
+
+    def changed(*args: str) -> bool:
+        host.pull["isDraft"] = True
+        return True
+
+    host.prompt.side_effect = changed
+    assert "No additional" in invoke(*REVIEW, "--request")
+    assert not site.requests
+    host.pull["isDraft"] = False
+
+    def late_failure(*args: str) -> bool:
+        site.ci = "FAILURE"
+        return True
+
+    host.prompt.side_effect = late_failure
+    assert "changed" in invoke(*MERGE, code=1)
+    assert not site.requests
+    site.ci = "SUCCESS"
+    host.prompt.side_effect = None
+    site.real_merge = False
+    assert "Cannot verify" in invoke(*MERGE, "--cleanup", code=1)
+    assert run.checkout.exists() and "state: closed" not in (host.root / "ISSUES.md").read_text()
+    assert len(site.requests) == 1
+
+
+def test_changed_target_unapproved_issue_link_and_current_changes_request_block_merge(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = site.host
+    deliver(site, monkeypatch)
+    site.codex(site.head)
+    host.prompt.reset_mock()
+    host.pull["baseRefName"] = "trunk"
+    assert "confirmed delivery" in invoke(*MERGE, code=1)
+    host.pull["baseRefName"] = "integration"
+    before = str(host.pull["body"])
+    host.pull["body"] = before + "\nFixes #49"
+    assert "unapproved task" in invoke(*MERGE, code=1)
+    host.pull["body"] = before
+    site.review("pat", site.head, "CHANGES_REQUESTED")
+    assert "feedback" in invoke(*MERGE, code=1)
+    host.prompt.assert_not_called()
+    assert len(site.requests) == 1
+
+
+def test_no_approval_from_piped_stdin(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from wade.cli.main import app
+
+    deliver(site, monkeypatch, required=False, quick=True)
+    monkeypatch.setattr(approval, "confirm_action", REAL_CONFIRM)
+    monkeypatch.setattr(approval, "can_confirm", REAL_CAN_CONFIRM)
+    monkeypatch.setattr(approval, "under_agent", lambda: False)
+    for args in ((*REVIEW, "--request"), MERGE):
+        result = CliRunner().invoke(app, list(args), input="y\ny\n")
+        assert result.exit_code == 1 and "separate terminal" in result.output
+    assert not site.requests

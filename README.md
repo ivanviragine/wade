@@ -506,10 +506,41 @@ After verifying the push, WADE may resolve only the approved, unchanged
 threads with a fix. Disputes stay open with local evidence. If a reply
 arrives during resolution, run `wade feedback` again to see it.
 
-This development build includes WADE's internal reviews. Tracker publication
-from planning, external review runners and GitHub review requests are
-separate steps on the [delivery map](docs/dev/wade-v2-delivery.md).
-A pending PR review is shown separately from the internal review.
+### Review and merge a published PR
+
+```bash
+wade review pr --pr 107                     # reviews and the commits they cover
+wade review pr --pr 107 --request           # confirm outstanding requests
+wade merge --repo payments --pr 107 --preview
+wade merge --pr 107                         # approve the actual head and target
+wade merge --pr 107 --cleanup               # offer separate local cleanup
+```
+
+Omit `--pr` for the current branch. Use `--json` to inspect without acting.
+Run `merge` from the primary checkout if you want to remove the task worktree.
+
+On a ready PR, WADE asks once for the configured reviewers. You can include
+the request at launch with `implement --edit` or `feedback --edit`. A quick
+fix leaves it optional. The whole group uses one round for that commit.
+Set `pr_review.max_rounds` in the recipe to allow another round after
+feedback. Only a separate decision can extend the remaining allowance.
+An interrupted request never republishes the PR. Check GitHub for an
+unconfirmed request before contacting that recipient yourself.
+
+`status` and `today` show who is still outstanding. `review pr` refreshes
+the PR directly, including older reviews. A required GitHub review needs
+each named reviewer or team to approve the current commit and each named
+bot to return a clean result. For bots that already review every push,
+include their names in `project.automatic_bots` as well as the recipe's
+`bots` list. WADE observes them without posting a trigger.
+
+Before merging, WADE checks the verified delivery, reviews, CI, GitHub
+rules and task links again. After verifying the merge on the agreed base,
+it can apply the status change included at launch. Cleanup keeps the
+shared branch, default branch, remote branch and run history. A dirty or
+parked checkout stays in place.
+
+### Choose a v2 recipe
 
 | Task | Default recipe | New plan review | Implementation review |
 | --- | --- | --- | --- |

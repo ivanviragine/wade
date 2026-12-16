@@ -317,6 +317,13 @@ The writer supplies evidence for each numbered item. Verify the pushed PR
 and check the conversation before and after any authorized resolution.
 Keep the PR review allowance in `records.pr_budget` across runs.
 
+Use `services/delivery/coordination.py` for GitHub review requests and
+`providers/published.py` for the host's answers. Check exact reviewer and
+commit identities. A request, a reaction or a daily observation cannot
+authorize a merge. `services/delivery/merging.py` rechecks approval inputs
+and verifies the merge on the agreed branch before status or cleanup.
+Keep the operation separate from publication. Never force cleanup.
+
 Local handoffs use `services/continuity.py` and `git/checkout.py`. Keep `park`
 and standalone `resume` offline. Checkpoints are private context, never a
 publication approval or evidence of a passing check.

@@ -146,6 +146,11 @@ def _with_links(saved: Checkpoint) -> Checkpoint:
     return saved.model_copy(update={"links": links})
 
 
+def checkpoint_present(checkout: Checkout) -> bool:
+    """Cleanup protects even a damaged or excluded checkpoint at this location."""
+    return _filename(checkout) in _names(_directory(checkout.common_dir))
+
+
 def has_checkpoint(checkout: Checkout) -> bool:
     """Session start already knows the visible checkout. Read its record only."""
     try:

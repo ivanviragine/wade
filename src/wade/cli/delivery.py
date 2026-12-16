@@ -82,7 +82,10 @@ def _review(choice: ReviewChoice | None) -> str:
         if not choice.bots and not choice.reviewers:
             return "optional" if choice.optional else "Open for human review"
         parts.append(", ".join((*choice.reviewers, *choice.bots)))
-        parts.append("confirm before requesting")
+        if choice.automatic:
+            parts.append("observe only " + ", ".join(choice.automatic))
+        if choice.reviewers or set(choice.bots) - set(choice.automatic):
+            parts.append("confirm before requesting")
     if choice.optional:
         parts.append("optional")
     elif choice.required and not choice.reviewer:
@@ -154,7 +157,7 @@ def run_task(
     edit: bool = False,
 ) -> None:
     from wade.services import approval, delivery_preview, task_status
-    from wade.services.delivery import flow
+    from wade.services.delivery import coordination, flow
     from wade.ui import prompts
 
     try:
@@ -166,6 +169,7 @@ def run_task(
             return
         display_preview(result)
         selected: tuple[StatusAction, ...] = ()
+        request_review = False
         if edit:
             if not approval.can_confirm() or not prompts.is_tty():
                 raise ValueError("Edit the preview in a separate interactive terminal.")
@@ -182,22 +186,23 @@ def run_task(
             actions, warnings = task_status.options(result)
             for warning in warnings:
                 typer.echo(literal(warning))
-            selected = (
-                tuple(
-                    actions[i]
-                    for i in prompts.multi_select(
-                        "Include optional actions in launch approval",
-                        [literal(task_status.describe(result, a)) for a in actions],
-                    )
-                )
-                if actions
-                else ()
-            )
+            options = [literal(task_status.describe(result, a)) for a in actions]
+            reviewers = coordination.recipients(result.recipe.pr_review)
+            if reviewers:
+                options.append(literal(f"Request {reviewers} when ready"))
+            if options:
+                picks = prompts.multi_select("Include optional actions in launch approval", options)
+                selected = tuple(actions[i] for i in picks if i < len(actions))
+                request_review = len(actions) in picks
             display_preview(result)
+            if request_review:
+                typer.echo("Included   Request " + literal(reviewers) + " when ready")
             for action in selected:
                 typer.echo("Included   " + literal(task_status.describe(result, action)))
         else:
-            typer.echo("Use --edit to change this recipe or include a tracker update.")
+            typer.echo(
+                "Use --edit to change this recipe or include review requests and tracker updates."
+            )
         if preview_only:
             typer.echo("Preview only. No writer, check or review started.")
             return
@@ -212,7 +217,13 @@ def run_task(
             args.append("--")
         args.append(task_id)
         display_reply(
-            flow.start(Path.cwd(), result, continuation=shlex.join(args), status_actions=selected)
+            flow.start(
+                Path.cwd(),
+                result,
+                continuation=shlex.join(args),
+                status_actions=selected,
+                request_review=request_review,
+            )
         )
     except SETUP_ERRORS as exc:
         typer.echo(literal(str(exc)), err=True)

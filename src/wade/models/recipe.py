@@ -32,6 +32,7 @@ class Settings(BaseModel):
 class Project(Settings):
     base_branch: str | None = None
     required_reviews: tuple[Stage, ...] = ()
+    automatic_bots: tuple[Name, ...] = ()
     setup: tuple[Command, ...] = ()
     docs: tuple[Annotated[str, Field(min_length=1)], ...] = ()
 
@@ -127,6 +128,7 @@ class ReviewChoice(Settings):
     profile: Name | None = None
     reviewers: tuple[GitHubReviewer, ...] = ()
     bots: tuple[Name, ...] = ()
+    automatic: tuple[Name, ...] = ()
     required: bool = True
     optional: bool = False
 

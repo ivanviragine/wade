@@ -153,7 +153,10 @@ def _match(run: Run, pull: Pull, head: str, result: Verdict) -> None:
 
 
 def _closure(run: Run, result: Verdict, body: str, links: tuple[str, ...]) -> None:
-    intended = reference(run.preview, partial=result.partial)
+    verify_closure(run, reference(run.preview, partial=result.partial), body, links)
+
+
+def verify_closure(run: Run, intended: str, body: str, links: tuple[str, ...]) -> None:
     allowed = set()
     if intended.startswith("Closes ") and run.repository:
         allowed.add(run.repository.split("/", 1)[1] + "#" + run.preview.key.task_id)

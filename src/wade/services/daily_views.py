@@ -152,6 +152,8 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
                 reasons.append((0, f"Checks failed on PR #{p.key.number}"))
             if p.author and (p.open_threads or p.decision == "CHANGES_REQUESTED"):
                 reasons.append((1, f"Review feedback on PR #{p.key.number}"))
+        if work.waiting_for:
+            reasons.append((6, "Waiting for review from " + ", ".join(work.waiting_for)))
         if work.uncertain and not reasons:
             reasons.append((1, "Check the task or PR link before continuing"))
         if blocked:
@@ -169,11 +171,16 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
                 reasons.append((4, "Resume · " + (row.checkpoint.next_action or "parked checkout")))
         if _changed(work):
             reasons.append((5, "Continue changed files" if task else "Inspect unlinked changes"))
-        if task and not task.closed and task.assigned is not False:
+        if task and not task.closed and task.assigned is not False and not work.waiting_for:
             reasons.append((6, "Urgent task" if task.priority == 1 else "Open task"))
         if not reasons:
             continue
         rank, reason = min(reasons)
+        if work.waiting_for:
+            if rank == 6:
+                blocked = True
+            else:
+                reason += " · Waiting for review from " + ", ".join(work.waiting_for)
         if work.suggestion and task and not reason.startswith("Consider moving"):
             reason += f" · {task.status} → {work.suggestion}"
         if len(work.pulls) == 1:

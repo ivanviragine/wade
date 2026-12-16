@@ -115,16 +115,31 @@ def authorize(run: Run, continuation: str) -> bool:
     if request.scaffold:
         action = "Include the accepted plan in" if request.plan else "Remove the old plan from"
         extra = f"{action} the draft and mark it ready after checks. {extra}".strip()
+    if run.request_review:
+        from wade.services.delivery.coordination import recipients
+
+        reviewers = recipients(request.recipe.pr_review)
+        if not reviewers:
+            raise DeliveryError("No configured GitHub request. Review the selected recipe.")
+        extra = (
+            extra + f" Request {reviewers} on the ready head within the remaining rounds."
+        ).strip()
     if run.feedback:
         extra = (extra + " " + feedback.authorization(run.feedback)).strip()
     question = Authorization(
         action="launch",
         status_actions=run.status_actions,
+        request_review=run.request_review,
         evidence=hashlib.sha256(run.model_dump_json().encode()).hexdigest(),
         description=(
             f"Start {request.recipe.name} on {run.branch} in {run.checkout}, run the listed "
             f"checks and internal reviews, push verified work to origin and {destination} "
-            f"into {request.target.base}? Reviewer requests and posting findings are separate."
+            f"into {request.target.base}?"
+            + (
+                " Posting findings requires separate approval."
+                if run.request_review
+                else " Reviewer requests and posting findings are separate."
+            )
             + (" " + extra if extra else "")
         ),
     )

@@ -11,6 +11,7 @@ from wade.models.config import ProviderID
 from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.daily import Feed, PullFact, ReviewFact, TaskFact
 from wade.models.task import Task, TaskState, parse_dependency_refs
+from wade.providers.published import signals
 from wade.utils.process import run
 
 # One request per repository. Surface truncation rather than presenting a
@@ -29,10 +30,12 @@ _GITHUB = """query($owner:String!, $name:String!) {
         }
         reviewDecision
         reviewRequests(first:10) {nodes {requestedReviewer {... on User {login}}}}
+        comments(last:15) { nodes { body createdAt updatedAt author { __typename login } } }
         reviews(last:15) {
           pageInfo{hasPreviousPage}
           nodes {
             state url body viewerDidAuthor submittedAt author{__typename login}
+            commit {oid} onBehalfOf(first:10){nodes{combinedSlug}}
             comments(first:10){ pageInfo{hasNextPage} nodes{replyTo{id}} }
           }
         }
@@ -178,6 +181,9 @@ def _pull(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> 
         decision=row.get("reviewDecision"),
         tasks=refs,
         reviews=tuple(reviews),
+        signals=signals(
+            _nodes(row, "reviews", gaps), (row.get("comments") or {}).get("nodes") or []
+        ),
         commits=tuple(c["commit"]["oid"] for c in _nodes(row, "changes", gaps)),
         open_threads=sum(not t["isResolved"] and not t["isOutdated"] for t in threads)
         if (row.get("reviewThreads") or {}).get("nodes") is not None

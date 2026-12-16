@@ -14,7 +14,7 @@ from wade.git.checkout import checkout_locations, origin_repository
 from wade.models.recipe import Preview
 from wade.models.run import Attempt, Authorization, Reply, Run
 from wade.services import approval
-from wade.services.delivery import handoff, preparation, records, runtime, writer
+from wade.services.delivery import coordination, handoff, preparation, records, runtime, writer
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import SETUP_ERRORS
 
@@ -236,7 +236,7 @@ def launch(run: Run, advance: Advance, *, continuation: str) -> Reply:
         candidate.ensure_available(run)
     if not preparation.authorize(run, continuation):
         return Reply(kind="parked", message="Launch declined. No worktree created.")
-    return _drive(run, advance, resume=False)
+    return coordination.after_launch(run, _drive(run, advance, resume=False))
 
 
 def resume(run: Run, advance: Advance) -> Reply:
@@ -253,4 +253,4 @@ def resume(run: Run, advance: Advance) -> Reply:
         )
     candidate.verify_source(latest)
     preparation.current_task(latest, latest.trusted or latest.preview.target)
-    return _drive(latest, advance, resume=True)
+    return coordination.after_launch(latest, _drive(latest, advance, resume=True))

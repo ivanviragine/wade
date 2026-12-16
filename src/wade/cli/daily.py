@@ -101,6 +101,10 @@ def status_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = Fals
                             f"  {delivery.recipe} · {delivery.phase} → {delivery.base} · {checked}"
                         )
                     )
+                    if delivery.review_limit:
+                        typer.echo(
+                            f"  PR review rounds · {delivery.rounds}/{delivery.review_limit}"
+                        )
                 if row.checkpoint:
                     check = row.checkpoint.last_check or "no check recorded"
                     note = row.checkpoint.next_action or "wade resume"
@@ -113,6 +117,8 @@ def status_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = Fals
                         f" · {threads} open threads · {p.decision or 'no decision'}"
                     )
                 )
+            if item.waiting_for:
+                typer.echo(literal("  Waiting for review from " + ", ".join(item.waiting_for)))
             if item.suggestion:
                 typer.echo(literal(f"  Suggested status · {item.suggestion} · {item.command}"))
         _show_coverage(data.coverage)
