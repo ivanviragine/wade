@@ -90,6 +90,7 @@ def _should_register_update_hint(invoked_subcommand: str | None, argv: list[str]
         "activity",
         "import",
         "status",
+        "stats",
         "today",
         "next",
         "standup",
@@ -969,6 +970,7 @@ from wade.cli.review_pr_comments_session import review_pr_comments_session_app  
 from wade.cli.scope_check import scope_check_cmd  # noqa: E402
 from wade.cli.session import session_app  # noqa: E402
 from wade.cli.skills import skills_app  # noqa: E402
+from wade.cli.stats import stats_cmd  # noqa: E402
 from wade.cli.task import task_app  # noqa: E402
 from wade.cli.worktree import worktree_app  # noqa: E402
 
@@ -995,6 +997,7 @@ app.command("link", rich_help_panel="Daily work")(link_cmd)
 app.command("unlink", rich_help_panel="Daily work")(unlink_cmd)
 app.command("status", rich_help_panel="Daily work")(status_cmd)
 app.command("today", rich_help_panel="Daily work")(today_cmd)
+app.command("stats", rich_help_panel="Daily work")(stats_cmd)
 app.command("next", rich_help_panel="Daily work")(next_cmd)
 app.command("day-plan", rich_help_panel="Daily work")(day_plan_cmd)
 app.command("week-plan", rich_help_panel="Daily work")(week_plan_cmd)

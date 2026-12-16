@@ -90,6 +90,7 @@ def prepare(
         if name in ("planner", "plan_review") and preparation.needs_method(plan.recipe, name)
     }
     if supplied:
+        plan.supplied = True
         plan_input.assign(plan, supplied)
     return plan
 

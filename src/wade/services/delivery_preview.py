@@ -127,8 +127,8 @@ def choices(request: Preview) -> tuple[str, ...]:
     return (request.recipe.name, *(name for name in names if name != request.recipe.name))
 
 
-def check_visibility(plan: PlanRun) -> None:
-    """Withhold even recovery instructions until all saved task links are visible."""
+def plan_links(plan: PlanRun) -> dict[TaskKey, str | None]:
+    """Collect task identities from the whole bundle, including partial publications."""
     tasks = {record.task: record.custom_id for record in plan.accepted.values()}
     if plan.task:
         tasks[plan.task] = plan.custom_id
@@ -136,6 +136,12 @@ def check_visibility(plan: PlanRun) -> None:
         # Creation can succeed just before the read-back was interrupted.
         for key in plan.publication.created.values():
             tasks.setdefault(key, None)
+    return tasks
+
+
+def check_visibility(plan: PlanRun) -> None:
+    """Withhold even recovery instructions until all saved task links are visible."""
+    tasks = plan_links(plan)
     if not tasks:
         return
     current = resolve_target(plan.root, explicit=plan.target.base)

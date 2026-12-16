@@ -101,6 +101,17 @@ def test_inline_repair_continues_original_task_without_spending_code_round(
         ("implementation_review", 1, False),
     ]
     host.prompt.assert_called_once()
+    report = json.loads(invoke("stats", "--offline", "--json"))
+    assert report["totals"]["samples"] == 1 and report["totals"]["attempts"] == 6
+    sample = report["samples"][0]
+    assert sample["planning"] == "new" and sample["had_plan"] is False
+    plan_review = sample["reviews"][0]
+    assert plan_review["rounds"] == plan_review["focused"] == 1
+    assert plan_review["revised"] and plan_review["result"] == "clean"
+    assert {c["stage"] for c in report["comparisons"] if c["dimension"] == "reviewer"} == {
+        "plan_review",
+        "implementation_review",
+    }
 
 
 def test_explicit_handoff_reuses_the_accepted_plan_without_a_planner(
@@ -124,6 +135,11 @@ def test_explicit_handoff_reuses_the_accepted_plan_without_a_planner(
     assert not (host.root.parent / "planning.log").exists()
     assert "Add a cap" in (host.root.parent / "writing.log").read_text()
     assert host.review.call_count == 2
+    samples = json.loads(invoke("stats", "--offline", "--json"))["samples"]
+    assert [(s["kind"], s["had_plan"]) for s in samples] == [
+        ("implementation", True),
+        ("plan", True),
+    ]
 
 
 def test_terminal_close_preserves_checkout_and_never_scans_for_an_answer(

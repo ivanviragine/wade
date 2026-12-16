@@ -224,6 +224,7 @@ class PlanRun(BaseModel):
     task: TaskKey | None = None
     custom_id: str | None = None
     inline: bool = False
+    supplied: bool = False
     branch: str | None = None
     controller: int | None = None
     phase: Literal["planning", "submitted", "blocked", "ready"] = "planning"

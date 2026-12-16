@@ -45,6 +45,7 @@ def test_excluded_member_hides_publication_progress(
     assert plan.publication
     key = next(iter(plan.publication.created.values()))
     exclude(host, key.task_id)
+    assert plan.id not in invoke("stats", "--offline", "--json")
     for flag in ("--preview", "--json"):
         out = invoke("plan", "--resume", plan.id, flag, code=1)
         assert "excluded" in out

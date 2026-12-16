@@ -80,6 +80,14 @@ def test_branch_and_pr_use_distinct_targets_and_budgets(site: GitHub, panel: Pat
     budget = records.pr_budget(PR, None)
     assert budget.heads == (saved.head,) and budget.magoo_profile == "deep"
     assert len(budget.attempts) == 1 and budget.attempts[0].stage == "pr_review"
+    report = json.loads(invoke("stats", "--json"))
+    panels = [a for a in report["attempts"] if a["source"] == "panel"]
+    assert [(a["stage"], a["sessions"]["count"]) for a in panels] == [
+        ("implementation_review", 5),
+        ("pr_review", 5),
+    ]
+    assert report["totals"]["attempts"] == 4
+    assert report["samples"][0]["reviews"][-1]["result"] == "clean"
     assert not site.requests and dev.mutations == ["createPullRequest"]
     status = json.loads(invoke(*REVIEW, "--json"))
     assert not status["missing"] and not status["reviews"] and not status["decision"]

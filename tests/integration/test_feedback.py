@@ -176,6 +176,17 @@ if {SUBMIT} --fixed '1=incomplete' > ../invalid 2>&1; then exit 11; fi
         "T2": "disputed",
         "report/local/1": "addressed",
     }
+    stats = json.loads(invoke("stats", "--offline", "--json"))
+    correction, original = stats["samples"]
+    assert correction["kind"] == "feedback" and original["kind"] == "implementation"
+    review = original["reviews"][-1]
+    assert (
+        review["revised"]
+        and review["resolved_threads"] == review["addressed"] == 1
+        and review["disputed"] == 1
+    )
+    assert correction["reviews"][-1]["rounds"] == 0
+    assert "guard already present" not in json.dumps(stats)
     assert records.pr_budget(PR, None) == budget
     assert host.pull["isDraft"] is False and "Keep my release note" in str(host.pull["body"])
     assert host.mutations.count("createPullRequest") == 1

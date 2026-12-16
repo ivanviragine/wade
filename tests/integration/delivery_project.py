@@ -61,6 +61,8 @@ def make_project(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_git_repo.resolve()
     monkeypatch.chdir(root)
     monkeypatch.setenv("HOME", str(root.parent))
+    monkeypatch.setenv("XDG_STATE_HOME", str(root.parent / "state"))
+    monkeypatch.setenv("LOCALAPPDATA", str(root.parent / "state"))
     (root / ".wade.yml").write_text(RULES)
     (root / "ISSUES.md").write_text(TASKS)
     method = root / ".agents/skills/implement-test/SKILL.md"
