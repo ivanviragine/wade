@@ -10,7 +10,7 @@ from wade.models.continuity import Checkout
 from wade.models.daily import Association, DeliveryFact, LocalWork, ProjectFacts, TaskFact, Work
 from wade.models.run import Run
 from wade.services import associations, personal
-from wade.services.delivery import coordination, records
+from wade.services.delivery import coordination, records, terminal
 
 
 def outstanding(work: Work) -> tuple[str, ...]:
@@ -55,6 +55,7 @@ def progress(run: Run) -> DeliveryFact:
     )
     return DeliveryFact(
         run_id=run.id,
+        terminal=terminal.identity(run),
         recipe=run.preview.recipe.name,
         reviewers=choice.reviewers if choice and watching else (),
         bots=choice.bots if choice and watching else (),

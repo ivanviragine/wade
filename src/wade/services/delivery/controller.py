@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import subprocess
-import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -23,6 +21,7 @@ from wade.services.delivery import (
     records,
     runtime,
     scope,
+    terminal,
     writer,
 )
 from wade.services.delivery.records import DeliveryError
@@ -110,7 +109,7 @@ def _step(run: Run, advance: Advance) -> None:
 
 
 def _serve(run: Run, advance: Advance) -> None:
-    """Run the interactive child with its normal terminal, while WADE handles requests."""
+    """Run one interactive child while WADE handles completion requests."""
     run.phase = "writing"
     run.fingerprint = candidate.fingerprint(run)
     attempt = Attempt(
@@ -120,21 +119,21 @@ def _serve(run: Run, advance: Advance) -> None:
     )
     run.attempts.append(attempt)
     records.save(run)
-    process = subprocess.Popen(
-        [sys.executable, "-I", "-m", "wade.services.delivery.writer", run.id],
-        cwd=run.checkout,
-    )
-    run.writer = process.pid
-    records.save(run)
+    process: terminal.Writer | None = None
     try:
-        while True:
-            done = process.poll() is not None
-            _step(run, advance)
-            if done:
-                break
-            time.sleep(0.2)
+        with terminal.launch(run) as process:
+            run.writer = process.pid
+            records.save(run)
+            while True:
+                done = process.poll() is not None
+                _step(run, advance)
+                if done:
+                    break
+                time.sleep(0.2)
     finally:
-        code = process.poll()
+        # On interruption a PTY owner stops its child during context exit.
+        # An inherited process may still be live and must retain its claim.
+        code = process.poll() if process else 1
         if code is not None:
             run.writer = None
             attempt.outcome = "succeeded" if code == 0 else "failed"
@@ -187,12 +186,15 @@ def _include_edits(run: Run) -> bool:
 
 
 def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
+    previous_writer = run.writer
     owner = records.claim(run, resume=resume)
     if owner is not run:
         return handoff.progress(owner)
     try:
         planning_needed = run.preview.recipe.planning == "new" and not run.preview.plan
         if resume and run.prepared:
+            if previous_writer:
+                terminal.retire(run, previous_writer)
             candidate.inspect(run)
             # The previous writer was verified stopped before taking ownership.
             # An abrupt shutdown cannot supply a successful tool exit.

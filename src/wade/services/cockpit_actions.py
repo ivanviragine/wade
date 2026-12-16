@@ -11,6 +11,7 @@ from wade.models.cockpit import Click, Control, Operation, Outcome, Overview
 from wade.models.continuity import WorkLinks
 from wade.models.daily import LocalWork, Work
 from wade.models.recipe import Preview
+from wade.models.run import Run
 from wade.services import (
     associations,
     continuity,
@@ -20,7 +21,7 @@ from wade.services import (
     personal,
     task_status,
 )
-from wade.services.delivery import controller, flow
+from wade.services.delivery import controller, flow, records, terminal
 
 _CHANGED = "Work changed. Refresh the cockpit before continuing."
 
@@ -36,8 +37,23 @@ def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
     choices = []
     for index, row in enumerate(work.local):
         project = row.project
-        if row.delivery and offline:
-            continue
+        if row.delivery:
+            if row.delivery.terminal:
+                choices.append(
+                    Control(
+                        project=project,
+                        row=index,
+                        kind="terminal",
+                        label="Open terminal",
+                        # A read-only attachment stays valid across tab refreshes
+                        # only for this launch. Mutations still get fresh IDs.
+                        id=row.delivery.terminal,
+                    )
+                )
+                if row.delivery.phase != "decision":
+                    continue
+            if offline:
+                continue
         if row.delivery or row.checkpoint:
             links = _links(work, row)
             task, pr = links.task, links.pr
@@ -134,8 +150,39 @@ def _selectors(op: Operation) -> tuple[str | None, int | None]:
     return None, None
 
 
+def _managed(op: Operation, root: Path) -> Run:
+    row = _local(op)
+    assert row.delivery
+    run: Run | None
+    if op.control.kind == "terminal":
+        run = records.load(row.location.common_dir, row.delivery.run_id)
+    else:
+        key, pr = _selectors(op)
+        run = controller.select(root, task_id=key, pr=pr, branch=row.location.branch)
+    if (
+        not run
+        or run.id != row.delivery.run_id
+        or run.root != root
+        or run.checkout != row.location.path
+        or run.branch != row.location.branch
+        or (op.work.task and run.preview.key != op.work.task.key)
+        or not associations.permitted(
+            run.preview, personal.exclusions(personal.by_alias(row.project))
+        )
+    ):
+        raise ValueError(_CHANGED)
+    return run
+
+
 def local_action(op: Operation) -> Outcome | None:
-    """Answer a manual resume or verify a new local link. Neither needs a writer."""
+    """Link, recover or attach without launching another writer."""
+    if op.control.kind == "terminal":
+        run = _managed(op, _root(op))
+        address = terminal.resolve(run, op.control.id)
+        return Outcome(
+            message="Terminal connected." if address else "This terminal is no longer available.",
+            terminal_url=address,
+        )
     if op.control.row is None or _local(op).delivery:
         return None
     root = _root(op)
@@ -219,19 +266,5 @@ def foreground(op: Operation, show: Callable[[Preview], None]) -> Outcome:
         show(preview)
         result = flow.start(root, preview, continuation=continuation(op))
     else:
-        row = _local(op)
-        assert row.delivery
-        key, pr = _selectors(op)
-        run = controller.select(root, task_id=key, pr=pr, branch=row.location.branch)
-        if (
-            not run
-            or run.id != row.delivery.run_id
-            or run.checkout != row.location.path
-            or (task and run.preview.key != task.key)
-            or not associations.permitted(
-                run.preview, personal.exclusions(personal.by_alias(row.project))
-            )
-        ):
-            raise ValueError(_CHANGED)
-        result = flow.resume(run)
+        result = flow.resume(_managed(op, root))
     return Outcome(message=result.message)

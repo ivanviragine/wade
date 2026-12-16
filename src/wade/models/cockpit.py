@@ -20,7 +20,7 @@ class Control(Settings):
     """The server chooses a target. This ID selects it, without conveying approval."""
 
     id: str = Field(default_factory=lambda: uuid4().hex)
-    kind: Literal["start", "link", "task", "pr", "resume", "status"]
+    kind: Literal["start", "link", "task", "pr", "resume", "status", "terminal"]
     label: str
     project: Alias
     row: int | None = None
@@ -42,6 +42,7 @@ class Outcome(Settings):
     command: str | None = None
     recovery: Recovery | None = None
     running: bool = False
+    terminal_url: str | None = Field(None, repr=False)
 
 
 class Card(Settings):
