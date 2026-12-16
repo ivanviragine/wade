@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -11,7 +12,10 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    FieldSerializationInfo,
     StrictInt,
+    ValidationInfo,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -166,11 +170,39 @@ class Scaffold(Settings):
     body_digest: str
 
 
+class Requirement(Settings):
+    """One explicitly linked document, or the reason its contents are missing."""
+
+    source: str
+    version: str | None = None
+    content: str = Field(default="", repr=False, validate_default=True)
+    gap: str | None = None
+
+    @field_validator("content")
+    @classmethod
+    def _saved_text(cls, value: str, info: ValidationInfo) -> str:
+        if isinstance(info.context, dict) and (version := info.data.get("version")):
+            text = info.context.get(version)
+            if not isinstance(text, str) or hashlib.sha256(text.encode()).hexdigest() != version:
+                raise ValueError("Missing or changed saved document")
+            return text
+        return value
+
+    @field_serializer("content")
+    def _contents(self, value: str, info: FieldSerializationInfo) -> str:
+        # Keep the comparison text in local records, including nested accepted plans.
+        return "" if info.context == "preview" else value
+
+
+Requirements = tuple[Requirement, ...]
+
+
 class AcceptedPlan(Settings):
     """Only a previously accepted plan for the current scope can supply a target."""
 
     task: TaskKey
     scope_digest: str
+    requirements: Requirements = ()
     content: str = Field(min_length=1)
     base_branch: str | None = None
     reviewed: bool = False
@@ -217,6 +249,7 @@ class Preview(Settings):
     list_id: str | None = None
     task: Task
     scope_digest: str
+    requirements: Requirements = ()
     plan: AcceptedPlan | None
     scaffold: Scaffold | None = None
     target: DeliveryTarget

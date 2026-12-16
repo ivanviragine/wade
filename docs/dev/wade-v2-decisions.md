@@ -243,3 +243,20 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 
 **Read the cached remote default first.** Cloning with `-b wade-v2` can leave only `origin/main` locally. Prefer the exact remote-tracking ref over a divergent local branch, then use the exact local branch if necessary. A tag or a merge into the integration branch is insufficient evidence of publication. Keep this read offline.
+
+
+## E1 · Linked requirements
+
+**Follow explicit references once.** A task or a planning brief can name a spec. A new task proposed in a bundle can name its own file on its selected base. The existing tracker brief remains authoritative for an existing task. Keep incidental links, examples and links inside referenced documents out of discovery. Read regular text blobs from the agreed Git revision and respect project and personal exclusions. This works offline without sending arbitrary URLs to an external service. Four files and 96 KiB bound prompt growth while fitting WADE’s own spec and delivery map together. An explicit Markdown heading selects just that section and its descendants, so unrelated edits elsewhere do not trigger a new review. Limit the source to 1 MiB and surface an ambiguous or missing heading. List gaps so the developer can supply a relevant excerpt.
+
+**Keep a content version and enough text to compare.** The original document may have moved when a session resumes. Save its digest and content alongside the local brief. An unrelated commit keeps the same document version. A changed requirement needs a fresh decision and a revised plan if the work used one. Show the change before restarting a writer. Recheck the decision against the current inputs. Keep existing edits and charge prior reviews to the original allowance. A changed plan also invalidates checks and review of the earlier agreement.
+
+
+**Respect the same exclusions on direct use.** Check both native IDs and aliases, plus the actual ClickUp list, before exposing a brief or sending it to a model. A missing list is inconclusive when the developer has list exclusions. Save comparison text locally. JSON previews report the reference and version or gap, including for nested tasks in a resumed plan.
+
+
+**A reviewed change may update its own requirements.** After an integration merge compare the document on the reviewed head with the merge result and latest target. This allows a squash of a deliberate spec update and catches separate edits. An accepted scope change clears a cached repair on the old brief but preserves the rounds and attempts. Check the current exclusions of every participating base before showing saved tasks, including those created just before a publication was interrupted.
+
+**Resolve changed checks at the terminal that resumes the run.** The operator can accept revised verification commands immediately or leave the checkout parked without paying for a writer. Check for newly mandatory review stages at the same point. Preserve the original launch settings and record the active base separately, as during closing.
+
+**Bind the text the developer linked.** A branch link follows the selected base. A same-repository permalink fixes a commit in its history and continues to resolve after merge. Use CommonMark heading boundaries even inside managed sections. Store shared text once per version in the saved plan, verify it on read, and give the reviewer one copy with each referring task identified. Count unique document bytes across the bundle. This keeps a large shared spec from being repeated in every child.

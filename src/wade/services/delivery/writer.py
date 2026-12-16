@@ -13,6 +13,7 @@ from crossby.ai_tools import AbstractAITool
 from wade.git import candidate
 from wade.git.checkout import checkout_locations
 from wade.models.run import Run
+from wade.services import requirements
 from wade.services.delivery import records, runtime
 from wade.services.delivery.records import DeliveryError
 from wade.utils.templates import load_prompt_template
@@ -24,7 +25,9 @@ def instructions(run: Run) -> str:
     return load_prompt_template("delivery-writer.md").format(
         submit=shlex.join([sys.executable, "-I", "-m", "wade", "submit"]),
         method=run.methods["writer"],
-        task=f"{task.id} · {task.title}\n\n{task.body}",
+        task=requirements.material(
+            f"{task.id} · {task.title}\n\n{task.body}", run.preview.requirements
+        ),
         plan=f"## Accepted plan\n\n{plan.content}" if plan else "",
         context="\n\n".join(
             item

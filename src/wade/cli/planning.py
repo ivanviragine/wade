@@ -10,7 +10,7 @@ import typer
 
 from wade.cli.delivery import _person, _review
 from wade.models.run import PlanInput, PlanOffer, PlanRun
-from wade.services import approval
+from wade.services import approval, delivery_preview, requirements
 from wade.services.delivery import plan_input, plan_publication, planning
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui import prompts
@@ -32,6 +32,8 @@ def show(plan: PlanRun) -> None:
             f"at {plan.target.revision[:10]}"
         )
     )
+    for document in plan.requirements:
+        typer.echo("Requirements    " + literal(requirements.summary(document)))
     if plan.permission and plan.phase != "ready":
         limit = plan.permission
         action = "with draft PRs" if limit.drafts else "without drafts"
@@ -45,6 +47,8 @@ def show(plan: PlanRun) -> None:
         typer.echo("Planner    " + literal(_person(plan.recipe.planner)))
     typer.echo("Plan review    " + literal(_review(plan.recipe.plan_review)))
     for item in plan.tasks:
+        for document in item.requirements:
+            typer.echo(literal(f"{item.filename} · {requirements.summary(document)}"))
         deps = " after " + ", ".join(item.depends_on) if item.depends_on else ""
         typer.echo(
             literal(f"{item.filename} · {item.title} · {item.complexity} → {item.base}{deps}")
@@ -123,7 +127,9 @@ def plan_v2(
         if resume:
             if brief or issue or base or recipe:
                 raise ValueError("Resume the saved target and recipe. Use --from to revise it.")
-            plan = planning.existing(Path.cwd(), resume)
+            saved = planning.existing(Path.cwd(), resume)
+            delivery_preview.check_visibility(saved)
+            plan = saved
             args.extend(["--resume", resume])
             if estimates and not supplied:
                 if not plan.bundle:
@@ -170,10 +176,12 @@ def plan_v2(
             import json
 
             data = display.model_dump(
-                mode="json", exclude={"methods", "controller", "origin", "ticket"}
+                mode="json",
+                context="preview",
+                exclude={"methods", "controller", "origin", "ticket"},
             )
             if request:
-                data["offer"] = request.model_dump(mode="json")
+                data["offer"] = request.model_dump(mode="json", context="preview")
             typer.echo(json.dumps(data, ensure_ascii=False))
             return
         show(display)

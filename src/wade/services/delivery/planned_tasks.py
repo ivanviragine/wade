@@ -14,7 +14,7 @@ from wade.providers import delivery as github
 from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider
-from wade.services import delivery_preview
+from wade.services import associations, delivery_preview, personal
 from wade.services.continuity import task_key, task_scope
 from wade.services.delivery import gates, plan_input
 from wade.services.delivery.records import DeliveryError
@@ -24,6 +24,9 @@ def destination(plan: PlanRun) -> str:
     provider = plan.target.config.provider
     scope = task_scope(snapshot(plan.root).checkout, provider)
     if provider.name == ProviderID.CLICKUP:
+        rules = personal.delivery_rules(plan.common, plan.target.config.exclude)
+        if provider.settings["list_id"] in rules.lists:
+            raise DeliveryError("The configured ClickUp list is excluded.")
         return f"ClickUp workspace {scope}, list {provider.settings['list_id']}"
     return f"{provider.name} {scope}"
 
@@ -60,6 +63,10 @@ def clickup_task(plan: PlanRun, key: TaskKey) -> tuple[Task, str | None]:
     config = plan.target.config.provider
     with closing(ClickUpProvider(config)) as client:
         task, fact = client.resolve_task(key.task_id, time.monotonic() + 30)
+    if not associations.permitted(
+        fact, personal.delivery_rules(plan.common, plan.target.config.exclude)
+    ):
+        raise DeliveryError("The task or list is excluded or cannot be verified.")
     if fact.key != key or fact.list_id != config.settings["list_id"]:
         raise DeliveryError("The task belongs to a different ClickUp list. Check the destination.")
     return task, fact.custom_id
@@ -118,7 +125,10 @@ def verify(plan: PlanRun, item: PlanItem, key: TaskKey) -> tuple[Task, str | Non
     if task.state == TaskState.CLOSED:
         raise DeliveryError(f"Task {key.task_id} is already closed. Check the tracker.")
     if item.existing:
-        if plan.task != key or delivery_preview.scope_digest(task) != plan.scope_digest:
+        if (
+            plan.task != key
+            or delivery_preview.scope_digest(task, plan.requirements) != plan.scope_digest
+        ):
             raise DeliveryError("The original issue changed. Revisit the plan.")
         return task, alias
     parent = task.parent_id

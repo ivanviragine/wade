@@ -13,9 +13,9 @@ from wade.git import candidate, delivery_work
 from wade.git.checkout import checkout_locations, primary_checkout, snapshot
 from wade.git.delivery import origin_fingerprint
 from wade.git.worktree import create_detached_worktree
-from wade.models.recipe import AcceptedPlan, Preview
+from wade.models.recipe import AcceptedPlan, DeliveryTarget, Preview
 from wade.models.run import Attempt, Authorization, PlanInput, PlanRun, Reply, Run
-from wade.services import approval, delivery_preview
+from wade.services import approval, delivery_preview, personal, requirements
 from wade.services.delivery import gates, plan_input, plan_runtime, preparation, records, runtime
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import SETUP_ERRORS, resolve_target
@@ -49,6 +49,7 @@ def prepare(
             brief = "\n".join(plan_input.parse(p).title for p in supplied.bundle.plans)
         if not brief:
             raise DeliveryError("Give wade plan a brief, --issue or --from PLAN.md.")
+        documents = requirements.read(root, target, brief)
         identity = uuid4().hex
         plan = PlanRun(
             id=identity,
@@ -60,7 +61,8 @@ def prepare(
             recipe=chosen,
             methods={},
             brief=brief,
-            scope_digest=gates.digest(brief),
+            scope_digest=requirements.version(gates.digest(brief), documents),
+            requirements=documents,
         )
     plan.methods = {
         name: preparation.method_text(root, plan.target.revision, method)
@@ -92,6 +94,7 @@ def _existing(root: Path, common: Path, request: Preview, run: Run | None = None
         task=request.key,
         custom_id=request.custom_id,
         scope_digest=request.scope_digest,
+        requirements=request.requirements,
         brief=f"{request.task.title}\n\n{request.task.body}",
     )
 
@@ -104,15 +107,37 @@ def existing(path: Path, identity: str) -> PlanRun:
     return result
 
 
+def check_documents(plan: PlanRun, target: DeliveryTarget) -> None:
+    groups = [item.requirements for item in plan.tasks if item.base == target.base]
+    if target.base == plan.target.base:
+        groups.append(plan.requirements)
+    for documents in groups:
+        current = requirements.refresh(plan.root, target, documents)
+        if current != documents:
+            change = requirements.changes(documents, current)
+            raise DeliveryError(f"Linked requirements changed. Revisit the plan.\n{change}")
+
+
 def _verify(plan: PlanRun, *, sync: bool = False) -> None:
     if origin_fingerprint(plan.root) != plan.origin:
         raise DeliveryError("The planning origin changed. Recheck the project.")
     target = resolve_target(plan.root, explicit=plan.target.base)
     if target.config_digest != plan.target.config_digest:
         raise DeliveryError("The planning rules changed. Revisit the plan on the updated base.")
+    check_documents(plan, target)
+    for base in {item.base for item in plan.tasks if item.requirements} - {target.base}:
+        check_documents(plan, resolve_target(plan.root, explicit=base))
     if plan.task:
-        task = delivery_preview.read_task(plan.root, target.config.provider, plan.task)
-        if task.state == "closed" or delivery_preview.scope_digest(task) != plan.scope_digest:
+        task = delivery_preview.read_task(
+            plan.root,
+            target.config.provider,
+            plan.task,
+            rules=personal.delivery_rules(plan.common, target.config.exclude),
+        )
+        if (
+            task.state == "closed"
+            or delivery_preview.scope_digest(task, plan.requirements) != plan.scope_digest
+        ):
             raise DeliveryError("The issue changed during planning. Revisit its requirements.")
     if target.revision != plan.target.revision:
         if not sync:
@@ -141,7 +166,7 @@ def _can_focus(previous: Attempt, plan: PlanRun, members: dict[str, str]) -> boo
         or not previous.assessment
         or previous.outcome != "succeeded"
         or previous.base != plan.target.revision
-        or previous.scope != plan.scope_digest
+        or previous.scope != requirements.plan_scope(plan)
         or members.keys() != plan.reviewed_members.keys()
     ):
         return False
@@ -159,6 +184,7 @@ def _review(plan: PlanRun) -> str | None:
     assert choice.reviewer and plan.bundle
     content = plan.bundle.model_dump_json()
     digest = hashlib.sha256(content.encode()).hexdigest()
+    brief = requirements.plan_material(plan)
     attempts = [a for a in plan.attempts if a.stage == "plan_review" and a.outcome != "cancelled"]
     previous = attempts[-1] if attempts else None
     members = {p.filename: gates.digest(p.model_dump_json()) for p in plan.bundle.plans}
@@ -169,7 +195,7 @@ def _review(plan: PlanRun) -> str | None:
         and previous.outcome == "succeeded"
         and previous.explanation == plan.explanation
         and previous.base == plan.target.revision
-        and previous.scope == plan.scope_digest
+        and previous.scope == requirements.plan_scope(plan)
     ):
         result = previous.assessment
     else:
@@ -187,7 +213,7 @@ def _review(plan: PlanRun) -> str | None:
             )
             records.save(plan)
         prompt = load_prompt_template("delivery-plan-review.md").format(
-            brief=plan.brief,
+            brief=brief,
             method=plan.methods["plan_review"],
             bundle=content,
             base=plan.target.base,
@@ -261,6 +287,7 @@ def _advance(plan: PlanRun, supplied: PlanInput | None = None) -> None:
         plan.accepted[member.filename] = AcceptedPlan(
             task=plan.task,
             scope_digest=plan.scope_digest,
+            requirements=plan.requirements,
             plan_id=plan.id,
             content=member.markdown,
             base_branch=plan.target.base,

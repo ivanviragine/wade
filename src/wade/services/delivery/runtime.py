@@ -13,6 +13,7 @@ from crossby.ai_tools import AbstractAITool
 
 from wade.models.recipe import Participant, Preview
 from wade.models.run import Assessment, Attempt, PlanRun, Run, Stage
+from wade.services import requirements
 from wade.services.delivery import records
 from wade.services.delivery.records import DeliveryError
 from wade.utils.templates import load_prompt_template
@@ -149,11 +150,11 @@ def review(
         assert run.bundle
         head = hashlib.sha256(run.bundle.model_dump_json().encode()).hexdigest()
         base = run.target.revision
-        scope, explanation = run.scope_digest, run.explanation
+        scope, explanation = requirements.plan_scope(run), run.explanation
     else:
         head = run.head
         base = (run.trusted or run.preview.target).revision
-        scope = run.preview.scope_digest
+        scope = requirements.agreement(run.preview)
         explanation = run.submission.review_evidence if run.submission else ""
     attempt = Attempt(
         stage=stage,

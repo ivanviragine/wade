@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import difflib
 from collections.abc import Callable
 from pathlib import Path
 
 from wade.git import candidate, delivery_work
 from wade.models.continuity import Checkpoint, WorkLinks
-from wade.models.recipe import DeliveryTarget, Preview
+from wade.models.recipe import Preview
 from wade.models.run import Feedback, Reply, Run, StatusAction
 from wade.providers import delivery as github
-from wade.services import approval, continuity, delivery_preview, task_status
+from wade.services import approval, continuity, delivery_preview, requirements, task_status
 from wade.services.delivery import (
     assessment,
     controller,
@@ -22,73 +21,10 @@ from wade.services.delivery import (
     preparation,
     publication,
     records,
+    scope,
     verification,
 )
 from wade.services.delivery.records import DeliveryError
-from wade.services.project_setup import resolve_target
-
-
-def _scope(run: Run, target: DeliveryTarget) -> Reply | None:
-    current = preparation.current_task(run, target)
-    digest = delivery_preview.scope_digest(current)
-    previous = run.preview.task
-    if digest == run.preview.scope_digest:
-        if current.keep_open and not previous.keep_open:
-            run.preview = run.preview.model_copy(update={"task": current})
-            records.save(run)
-        return None
-    if run.preview.plan:
-        raise DeliveryError("The accepted plan needs review for the new scope before continuing.")
-    changes = " ".join(
-        difflib.unified_diff(
-            [previous.title, *previous.body.splitlines()],
-            [current.title, *current.body.splitlines()],
-            lineterm="",
-            n=1,
-        )
-    )
-    if pending := gates.decide(
-        run,
-        "scope",
-        gates.digest(run.preview.scope_digest, digest),
-        f"Task requirements changed. {changes[:2500]} Accept scope and repeat verification?",
-    ):
-        return pending
-    run.preview = run.preview.model_copy(update={"task": current, "scope_digest": digest})
-    run.publication.covers_task = False
-    run.publication.delivered = None
-    run.publication.reviewed_base = None
-    records.save(run)
-    return None
-
-
-def _refresh(run: Run) -> Reply | None:
-    original = run.preview.target
-    target = resolve_target(run.root, explicit=original.base)
-    if target.default_branch != original.default_branch:
-        raise DeliveryError("The default branch changed. Recheck the closure intent.")
-    if pending := _scope(run, target):
-        return pending
-    old = (run.trusted or original).config
-    new = target.config
-    preparation.check_required_reviews(run, target)
-    changed = (old.checks, old.knowledge, old.project.docs) != (
-        new.checks,
-        new.knowledge,
-        new.project.docs,
-    )
-    if changed and (
-        pending := gates.decide(
-            run,
-            "checks",
-            target.config_digest,
-            f"Verification changed on {target.base}. Use {new.checks.code} and {new.checks.docs} "
-            f"with the updated rules at {target.revision[:10]}?",
-        )
-    ):
-        return pending
-    run.trusted = target
-    return None
 
 
 def _accept_commit(run: Run, head: str) -> None:
@@ -110,7 +46,7 @@ def close(run: Run) -> Reply:
 
     delivery_work.destination(run)
     for _ in range(3):
-        if pending := _refresh(run):
+        if pending := scope.refresh(run):
             return pending
         target = run.trusted or run.preview.target
         head = delivery_work.commit(run, publication.title(run), on_staged=save_index)
@@ -156,10 +92,10 @@ def close(run: Run) -> Reply:
         result = assessment.assess(run, paths)
         if isinstance(result, Reply):
             return result
-        scope = run.preview.scope_digest
-        if pending := _scope(run, target):
+        reviewed = requirements.agreement(run.preview)
+        if pending := scope.reconcile(run, target):
             return pending
-        if scope != run.preview.scope_digest:
+        if reviewed != requirements.agreement(run.preview):
             continue
         try:
             reply = publication.publish(run, result, paths)
@@ -239,7 +175,7 @@ def continue_pr(
         base=pr.base,
         recipe=recipe or saved.preview.recipe.name,
         use_brief=saved.preview.plan is None,
-        accepted=saved.preview.plan,
+        accepted=preparation.current_plan(saved, saved.trusted or saved.preview.target),
     )
     if request.key != saved.preview.key:
         raise DeliveryError("The PR's tracker changed. Review the task link.")
@@ -273,7 +209,9 @@ def continue_pr(
     run.instructions = instructions
     run.request_review = request_review
     if selection:
-        if saved.head == pr.head and saved.preview.scope_digest == request.scope_digest:
+        if saved.head == pr.head and requirements.agreement(
+            saved.preview
+        ) == requirements.agreement(request):
             run.publication.delivered = saved.publication.delivered
             run.publication.covers_task = saved.publication.covers_task
             run.publication.reviewed_base = saved.publication.reviewed_base

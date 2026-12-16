@@ -579,9 +579,13 @@ def test_changing_approved_verifier_on_the_base_is_separate_from_source_changes(
     fake_writer(host.root, monkeypatch, "echo fix > fix.py")
     assert "parked" in invoke("implement", "42")
     change_base(host, ".wade.yml", CONFIG.replace("echo check", "echo current"))
-    fake_writer(host.root, monkeypatch, f"{SUBMIT} > ../first\n")
-    assert "Verification changed" in invoke("resume", "42")
+    fake_writer(host.root, monkeypatch, f"touch ../launched\n{SUBMIT} > ../first\n")
+    host.prompt.return_value = False
+    assert "Writer not started" in invoke("resume", "42")
+    assert "Verification changed" in host.prompt.call_args.args[0]
     assert not host.saved().checks and not host.mutations
+    assert not (host.root.parent / "launched").exists()
+    host.prompt.return_value = True
     assert "Ready for review" in invoke("resume", "42")
     assert (host.root.parent / "checks.log").read_text().strip() == "current"
 
@@ -721,6 +725,7 @@ def test_new_required_pr_review_cannot_be_met_by_an_optional_choice(
     change_base(host, ".wade.yml", settings)
     fake_writer(host.root, monkeypatch, f"{SUBMIT} > ../first\n")
     assert "requires pr_review" in invoke("resume", "42")
+    assert host.saved().phase == "parked" and not (host.root.parent / "first").exists()
     assert not host.mutations and not host.saved().checks
     assert not candidate.branch_tip(host.root, host.saved().branch)
 

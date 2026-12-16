@@ -11,11 +11,13 @@ from pydantic import ValidationError
 from wade.git.checkout import checkout_locations
 from wade.git.delivery import remote_target
 from wade.models.plan_bundle import PlanBundle, PlanMember
+from wade.models.recipe import Requirements
 from wade.models.run import PlanInput, PlanRun, ProposedTask
 from wade.models.task import Complexity, PlanFile
-from wade.services import interactive_plan_service, native_plan_service
+from wade.services import interactive_plan_service, native_plan_service, requirements
 from wade.services.delivery import records
 from wade.services.delivery.records import DeliveryError
+from wade.services.project_setup import resolve_target
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
 from wade.utils.gitref import is_valid_git_ref
@@ -106,6 +108,7 @@ def tasks(plan: PlanRun, bundle: PlanBundle) -> tuple[ProposedTask, ...]:
         )
     result = []
     verified = {plan.target.base}
+    targets = {plan.target.base: plan.target}
     for member in bundle.plans:
         parsed = parse(member)
         assert parsed.complexity
@@ -114,9 +117,16 @@ def tasks(plan: PlanRun, bundle: PlanBundle) -> tuple[ProposedTask, ...]:
             raise DeliveryError(
                 "The plan changes the selected base. Review the target with --base."
             )
-        if base not in verified:
+        # An existing task owns its brief. For a new task the proposal becomes that brief.
+        creating = not plan.task or len(bundle.plans) > 1
+        documents: Requirements = ()
+        if creating and requirements.sources(parsed.body):
+            if base not in targets:
+                targets[base] = resolve_target(plan.root, explicit=base)
+            documents = requirements.read(plan.root, targets[base], parsed.body)
+        elif base not in verified:
             remote_target(plan.root, base)
-            verified.add(base)
+        verified.add(base)
         result.append(
             ProposedTask(
                 filename=member.filename,
@@ -124,9 +134,12 @@ def tasks(plan: PlanRun, bundle: PlanBundle) -> tuple[ProposedTask, ...]:
                 complexity=parsed.complexity,
                 base=base,
                 depends_on=member.depends_on,
+                requirements=documents,
             )
         )
-    return tuple(result)
+    proposed = tuple(result)
+    requirements.texts(plan.requirements, proposed)
+    return proposed
 
 
 def submit(path: Path, value: PlanInput) -> str:

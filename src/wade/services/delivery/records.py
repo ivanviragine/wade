@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from datetime import UTC, datetime
@@ -13,6 +14,7 @@ from pydantic import ValidationError
 from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.recipe import ReviewChoice, Scaffold
 from wade.models.run import PlanRun, PublishedReview, ReviewReport, ReviewRequest, Run
+from wade.services import requirements
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
 
@@ -55,8 +57,14 @@ def plan(common: Path, plan_id: str) -> PlanRun | None:
         raw = safe_state.read_state_file_strict(
             common, _PLANS, plan_id + ".json", max_bytes=_MAX_RUN
         )
-        result = PlanRun.model_validate_json(raw)
-    except (safe_state.StateFileError, ValidationError) as exc:
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("Expected a saved plan")
+        texts = data.pop("document_texts", {})
+        if not isinstance(texts, dict):
+            raise ValueError("Invalid document index")
+        result = PlanRun.model_validate(data, context=texts)
+    except (safe_state.StateFileError, ValueError) as exc:
         if isinstance(exc.__cause__, FileNotFoundError):
             return None
         raise DeliveryError("Cannot read the saved plan. Inspect its checkout.") from None
@@ -91,13 +99,22 @@ def scaffold(
     return None
 
 
+def _encode(run: Run | PlanRun) -> bytes:
+    if isinstance(run, PlanRun) and (texts := requirements.texts(run.requirements, run.tasks)):
+        # Proposals, accepted tasks and publication progress can refer to the same blob.
+        data = run.model_dump(mode="json", context="preview")
+        data["document_texts"] = texts
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+    return run.model_dump_json().encode()
+
+
 def save(run: Run | PlanRun) -> None:
     run.updated = datetime.now(UTC)
     if not safe_state.atomic_write_state_file(
         run.common,
         _PLANS if isinstance(run, PlanRun) else _RUNS,
         run.id + ".json",
-        run.model_dump_json().encode(),
+        _encode(run),
         max_bytes=_MAX_RUN,
     ):
         raise DeliveryError(

@@ -14,7 +14,7 @@ from wade.models.recipe import Scaffold
 from wade.models.run import PlanItem, PlanRun, Pull, Run
 from wade.models.task import TaskReference
 from wade.providers import delivery as github
-from wade.services import approval
+from wade.services import approval, delivery_preview
 from wade.services.delivery import planned_tasks, publication, records
 from wade.services.delivery.records import DeliveryError
 from wade.utils.task_identity import encode_task_id
@@ -41,6 +41,7 @@ def lookup(
                 and draft.pr.number == pr
                 and (not branch or branch == draft.branch)
             ):
+                delivery_preview.check_visibility(plan)
                 return draft, progress.created[name], plan.root
     return None
 

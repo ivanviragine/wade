@@ -12,12 +12,12 @@ from crossby.config.skills import SKILLS_DIR
 from wade.git import candidate
 from wade.git.checkout import checkout_locations, origin_repository, primary_checkout, snapshot
 from wade.git.delivery import committed_file, origin_fingerprint
-from wade.models.recipe import DeliveryTarget, Preview
+from wade.models.recipe import AcceptedPlan, DeliveryTarget, Preview
 from wade.models.run import Authorization, Run
 from wade.models.skill import SkillRef, SkillSource
 from wade.models.task import Task, TaskState, parse_dependency_refs
 from wade.providers import delivery as github
-from wade.services import approval, delivery_preview, task_status
+from wade.services import approval, delivery_preview, personal, requirements, task_status
 from wade.services.continuity import task_key
 from wade.services.delivery import feedback, records, runtime
 from wade.services.delivery.records import DeliveryError
@@ -86,12 +86,13 @@ def current_task(run: Run, target: DeliveryTarget) -> Task:
     place = snapshot(run.root).checkout
     if task_key(place, provider, request.key.task_id) != request.key:
         raise DeliveryError("The task destination changed. Check the tracker before continuing.")
-    task = delivery_preview.read_task(run.root, provider, request.key)
+    rules = personal.delivery_rules(run.common, target.config.exclude)
+    task = delivery_preview.read_task(run.root, provider, request.key, rules=rules)
     if task.state == TaskState.CLOSED:
         raise DeliveryError("The task is closed. Confirm its status before continuing.")
     for dependency in parse_dependency_refs(task.body, provider.name)["depends_on"]:
         key = task_key(place, provider, dependency)
-        prerequisite = delivery_preview.read_task(run.root, provider, key)
+        prerequisite = delivery_preview.read_task(run.root, provider, key, rules=rules)
         if prerequisite.state != TaskState.CLOSED:
             raise DeliveryError(f"Waiting for prerequisite {dependency}. No work was published.")
     return task
@@ -109,12 +110,33 @@ def check_required_reviews(run: Run, target: DeliveryTarget) -> None:
             )
 
 
+def current_plan(run: Run, target: DeliveryTarget) -> AcceptedPlan | None:
+    """Respect a deliberate brief-only launch, even if a plan appears later."""
+    previous = run.preview.plan
+    if not previous:
+        return None
+    latest = delivery_preview.saved_plan(
+        snapshot(run.root).checkout, run.preview.key.task_id, target, reuse=True
+    )
+    if latest and latest.task == run.preview.key and latest.plan:
+        return latest.plan
+    return previous
+
+
 def check_scope(run: Run, target: DeliveryTarget) -> None:
     current = current_task(run, target)
     if current.keep_open and not run.preview.task.keep_open:
         raise DeliveryError("Task closure eligibility changed. Recheck the task before continuing.")
-    if delivery_preview.scope_digest(current) != run.preview.scope_digest:
-        raise DeliveryError("The requirements changed. Compare the task to the approved brief.")
+    documents = requirements.read(run.root, target, current.body)
+    plan = current_plan(run, target)
+    if plan and run.preview.plan and plan.content != run.preview.plan.content:
+        raise DeliveryError("The accepted plan changed. Confirm the new scope before publishing.")
+    if delivery_preview.scope_digest(current, documents) != run.preview.scope_digest:
+        change = requirements.changes(run.preview.requirements, documents)
+        raise DeliveryError(
+            "The requirements changed. Compare the task to the approved brief."
+            + (f"\n{change}" if change else "")
+        )
 
 
 def authorize(run: Run, continuation: str) -> bool:

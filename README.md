@@ -389,6 +389,25 @@ reviews the proposal before launching the writer on that same task. A
 blocked review leaves the work in place. Use `wade resume 42` to continue
 with the findings. Plan corrections spend only plan review rounds.
 
+Link a requirements file in a task or brief with `PRD: docs/retries.md`,
+`[Spec](docs/retries.md)` or a list of links under `## Requirements`.
+WADE reads the version on the selected base. The preview lists each
+document fingerprint or explains what’s missing. It includes up to four
+UTF-8 text files (`.md`, `.mdx`, `.rst`, `.txt`) per brief and 96 KiB
+total per plan. Tasks sharing the same document version share one copy
+in the review. For a long Markdown file, link a heading such as
+`[Spec](docs/design.md#retry-policy)`. Only that section and its subsections
+count toward the total. WADE can read sections from files up to 1 MiB.
+Use a repository path or a GitHub file link on that base. A permalink to
+a commit in the branch’s history keeps that version across merges.
+External links stay visible without a download. Include relevant excerpts
+in the brief.
+
+A changed document shows a diff before work continues. For a reviewed
+plan, run `wade plan --issue 42` again, then `wade resume 42`. You keep
+your checkout, edits and review history. Checks and reviews of the
+previous scope cannot certify the new one.
+
 For a design session without implementation, start with a brief, a task
 or your own files.
 

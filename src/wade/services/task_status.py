@@ -14,7 +14,6 @@ from pydantic import BaseModel, ConfigDict
 from wade.config.loader import ConfigError
 from wade.git import candidate, delivery_work
 from wade.git.checkout import checkout_locations, snapshot
-from wade.git.delivery import remote_target
 from wade.git.repo import GitError
 from wade.models.activity import Exclusions, Registration
 from wade.models.config import ProviderID, Tracker
@@ -34,10 +33,12 @@ from wade.services import (
     daily_views,
     delivery_preview,
     personal,
+    requirements,
     status_hints,
 )
 from wade.services.daily_sources import DEFAULT_SECONDS, PROVIDER_ERRORS
 from wade.services.delivery import records
+from wade.services.project_setup import resolve_target
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
 
@@ -155,22 +156,42 @@ def _delivered(run: Run, *, merged: bool) -> None:
     if not pub.covers_task or pr.state != "MERGED" or not pr.merged_at or not pr.merge_commit:
         raise ValueError("A complete, verified merge is required before closing this task.")
     try:
-        _, _, tip = remote_target(run.root, pr.base)
+        target = resolve_target(run.root, explicit=pr.base)
+        tip = target.revision
         present = bool(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", pr.merge_commit)) and (
             delivery_work.ancestor(run.root, pr.merge_commit, tip)
         )
-    except GitError:
+    except (GitError, ConfigError):
         present = False
     if not present:
         raise ValueError("Cannot confirm the merge on the agreed branch.")
     try:
         task = delivery_preview.read_task(
-            run.root, run.preview.target.config.provider, run.preview.key
+            run.root,
+            run.preview.target.config.provider,
+            run.preview.key,
+            rules=personal.delivery_rules(run.common, target.config.exclude),
         )
     except ConfigError:
         raise ValueError("Cannot verify the delivered requirements.") from None
-    if task.keep_open or delivery_preview.scope_digest(task) != run.preview.scope_digest:
+    agreed = run.preview.requirements
+    if task.keep_open or delivery_preview.scope_digest(task, agreed) != run.preview.scope_digest:
         raise ValueError("Check child tasks or changed requirements before closing this task.")
+    if agreed:
+        # The reviewed PR can itself update a living spec. Verify the delivered text,
+        # including a squash, and stop if the base changed it subsequently.
+        reviewed = requirements.refresh(
+            run.root, target.model_copy(update={"revision": pr.head}), agreed
+        )
+        landed = requirements.refresh(
+            run.root, target.model_copy(update={"revision": pr.merge_commit}), agreed
+        )
+        if (
+            reviewed != landed
+            or landed != requirements.refresh(run.root, target, agreed)
+            or any(now.gap and now != old for old, now in zip(agreed, reviewed, strict=True))
+        ):
+            raise ValueError("Check changed requirements before closing this task.")
 
 
 def _proof(work: Work) -> str:

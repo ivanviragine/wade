@@ -25,7 +25,7 @@ from wade.models.run import (
 from wade.models.task import Task, parse_dependency_refs
 from wade.providers import delivery as github
 from wade.providers.markdown import MarkdownProviderError
-from wade.services import approval, delivery_preview
+from wade.services import approval, delivery_preview, personal
 from wade.services.continuity import task_scope
 from wade.services.delivery import (
     gates,
@@ -94,10 +94,18 @@ def _original(plan: PlanRun) -> Task | None:
         if provider.name == ProviderID.CLICKUP:
             task, _ = planned_tasks.clickup_task(plan, plan.task)
         else:
-            task = delivery_preview.read_task(plan.root, provider, plan.task)
+            task = delivery_preview.read_task(
+                plan.root,
+                provider,
+                plan.task,
+                rules=personal.delivery_rules(plan.common, plan.target.config.exclude),
+            )
     except _TRACKER_ERRORS:
         raise DeliveryError("Cannot verify the original task. Check tracker access.") from None
-    if task.state == "closed" or delivery_preview.scope_digest(task) != plan.scope_digest:
+    if (
+        task.state == "closed"
+        or delivery_preview.scope_digest(task, plan.requirements) != plan.scope_digest
+    ):
         raise DeliveryError("The original task changed. Revisit the plan before publishing.")
     return task
 
@@ -132,6 +140,7 @@ def offer(plan: PlanRun, drafts: bool) -> PlanOffer:
     task = _original(plan)
     by_name = {item.filename: item for item in plan.tasks}
     source = resolve_target(plan.root, explicit=plan.target.base)
+    planning.check_documents(plan, source)
     if source.config_digest != plan.target.config_digest or not delivery_work.ancestor(
         plan.root, plan.target.revision, source.revision
     ):
@@ -144,6 +153,7 @@ def offer(plan: PlanRun, drafts: bool) -> PlanOffer:
         proposal = by_name[name]
         if proposal.base not in targets:
             targets[proposal.base] = resolve_target(plan.root, explicit=proposal.base)
+            planning.check_documents(plan, targets[proposal.base])
         target = targets[proposal.base]
         config = target.config
         if (
@@ -245,6 +255,7 @@ def _current(plan: PlanRun, request: PlanOffer) -> None:
     targets.setdefault(plan.target.base, (plan.target.config_digest, plan.target.revision))
     for branch, (digest, before) in targets.items():
         target = resolve_target(plan.root, explicit=branch)
+        planning.check_documents(plan, target)
         if target.config_digest != digest or not delivery_work.ancestor(
             plan.root, before, target.revision
         ):
@@ -275,7 +286,8 @@ def _publish_member(plan: PlanRun, item: PlanItem, command: str) -> None:
         progress.pending = None
         records.save(plan)
     task, alias = planned_tasks.verify(plan, item, key)
-    scope = delivery_preview.scope_digest(task)
+    documents = plan.requirements if item.existing else item.requirements
+    scope = delivery_preview.scope_digest(task, documents)
     if (previous := plan.accepted.get(name)) and (
         previous.task != key or previous.scope_digest != scope
     ):
@@ -284,6 +296,7 @@ def _publish_member(plan: PlanRun, item: PlanItem, command: str) -> None:
         task=key,
         custom_id=alias,
         scope_digest=scope,
+        requirements=documents,
         plan_id=plan.id,
         base_branch=item.base,
         content=planned_tasks.member_text(plan, item),
