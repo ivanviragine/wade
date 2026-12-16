@@ -158,7 +158,12 @@ def clean(run: Run) -> str:
     return state.checkout.head
 
 
-def commit(run: Run, subject: str, *, on_staged: Callable[[str], None] | None = None) -> str:
+def commit(
+    run: Run,
+    subject: str,
+    *,
+    on_candidate: Callable[[str, str | None], None] | None = None,
+) -> str:
     """Keep recovery refs for the old commit, partial staging and complete proposed tree."""
     root = run.checkout
     state = candidate.inspect(run)
@@ -166,6 +171,8 @@ def commit(run: Run, subject: str, *, on_staged: Callable[[str], None] | None = 
     if not head or not ancestor(root, run.start, head):
         raise GitError("The task head no longer includes its approved starting commit.")
     if not state.changes:
+        if on_candidate:
+            on_candidate(head, None)
         return head
     before = candidate.contents(root, state)
     if candidate.fingerprint(run) != run.fingerprint:
@@ -195,8 +202,8 @@ def commit(run: Run, subject: str, *, on_staged: Callable[[str], None] | None = 
         root, "ls-files", "--others", "--exclude-standard"
     ):
         raise GitError("Files changed during staging. Inspect the checkout and submit again.")
-    if on_staged:
-        on_staged(staged)
+    if on_candidate:
+        on_candidate(tree, staged)
     try:
         _git(root, "commit", "-m", subject)
     except GitError as exc:

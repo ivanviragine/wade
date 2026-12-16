@@ -35,7 +35,6 @@ from wade.utils.knowledge_events import (
     canonical_json,
     decode_history,
     digest_text,
-    legacy_yaml_history,
 )
 from wade.utils.knowledge_file import parse_entries, resolve_knowledge_path, resolve_ratings_path
 from wade.utils.safe_state import atomic_write_state_file, read_state_file
@@ -439,7 +438,7 @@ def disposition(
     note: str,
     event_id: str | None = None,
 ) -> ProposalDisposition:
-    find_proposal(root, proposal_id)
+    proposal = find_proposal(root, proposal_id)
     identity = str(
         uuid.uuid5(uuid.NAMESPACE_URL, canonical_json([proposal_id, action, event_id, note]))
     )
@@ -447,6 +446,12 @@ def disposition(
     existing = next((d for d in dispositions(root) if d.disposition_id == identity), None)
     if existing is not None:
         return existing
+    if action == "discarded" and not approval.confirm_action(
+        f"Discard observation {literal(proposal_id)} on {literal(proposal.entry_id)}? "
+        f"It can no longer be accepted. Record this reason? {literal(note)}",
+        shlex.join(["wade", "knowledge", "proposals", "discard", proposal_id, "--note", note]),
+    ):
+        raise ValueError("The observation remains pending.")
     item = ProposalDisposition(
         proposal_id=proposal_id,
         disposition_id=identity,
@@ -495,28 +500,29 @@ def _verify_delivery(run: Run, proposal: KnowledgeProposal, path: Path) -> None:
         raise ValueError("Observation does not match its original committed snapshot.")
 
 
-def check_new_receipts(run: Run) -> None:
-    """Keep existing history and admit only the exact receipts issued by the operator."""
+def check_new_receipts(run: Run, tree: str) -> None:
+    """Check only changes to recorded history, in the exact candidate Git tree."""
     target = run.trusted or run.preview.target
     if not target.config.knowledge.enabled:
         return
     path = resolve_knowledge_path(run.checkout, target.config.knowledge)
-    ratings = resolve_ratings_path(path)
-    if ratings.is_symlink() or (ratings.exists() and not ratings.is_file()):
-        raise ValueError("Restore the regular knowledge ratings file before submitting.")
-    relative = ratings.relative_to(run.checkout).as_posix()
-    original = decode_history(history_text(run.checkout, run.start, relative))
-    legacy = ratings.with_suffix(".yml")
-    text = ratings.read_text() if ratings.exists() else ""
-    if not ratings.exists() and legacy.is_file() and not legacy.is_symlink():
-        text = legacy_yaml_history(legacy.read_text())
+    relative = resolve_ratings_path(path).relative_to(run.checkout).as_posix()
+    # Adoption merges the approved branch before copying any uncommitted edits.
+    # Only its committed history can predate this delivery.
+    source = run.start
+    if run.adoption and run.adoption.applied and run.adoption.source.head:
+        source = run.adoption.source.head
+    previous = history_text(run.checkout, source, relative)
+    text = history_text(run.checkout, tree, relative)
+    if text == previous:
+        return
+    original = decode_history(previous)
     current = decode_history(text)
     if current.problems:
         raise ValueError("Repair the knowledge history before submitting. " + current.problems[0])
-    # Existing PRs and incoming base events can come from another machine.
     base = (
         original
-        if run.start == target.revision
+        if source == target.revision
         else decode_history(history_text(run.checkout, target.revision, relative))
     )
     prior = Counter(map(canonical_json, original.legacy_records))
@@ -526,26 +532,20 @@ def check_new_receipts(run: Run) -> None:
         current.events
     ):
         raise ValueError("Restore the original knowledge history before submitting.")
+    # Ownership and claim content were checked when the developer accepted the
+    # observation. A later plan revision cannot change that decision.
     for event in set(current.events).difference(original.events, base.events):
-        if not isinstance(event, ProposalAcceptanceEvent):
-            if (
-                digest_text(canonical_json(event.model_dump(mode="json")))
-                not in run.knowledge_receipts
-            ):
-                raise ValueError(
-                    "Remove the unapproved knowledge history edit. Use wade knowledge feedback "
-                    "to leave an observation for the developer."
-                )
-            continue
-        raw = read_state_file(
-            run.common, ("knowledge", "acceptances"), _key(event.proposal_id) + ".json"
-        )
-        if raw is None or ProposalAcceptanceEvent.model_validate_json(raw) != event:
+        if digest_text(canonical_json(event.model_dump(mode="json"))) not in run.knowledge_receipts:
+            kind = "acceptance" if isinstance(event, ProposalAcceptanceEvent) else "history edit"
             raise ValueError(
-                "Remove the unapproved acceptance from the ratings file. "
-                "Leave the observation pending for the developer."
+                f"Remove the unapproved knowledge {kind}. Use wade knowledge feedback "
+                "to leave an observation for the developer."
             )
-        _verify_delivery(run, find_proposal(run.checkout, event.proposal_id), path)
+        if isinstance(event, ProposalAcceptanceEvent) and any(
+            d.action == "discarded" and d.proposal_id == event.proposal_id
+            for d in dispositions(run.checkout)
+        ):
+            raise ValueError("Remove the discarded observation's acceptance before submitting.")
 
 
 def verify_acceptance(
@@ -601,15 +601,14 @@ def accept_proposal(
     ):
         raise ValueError("Left the observation pending.")
     # Resume takes the same short lock to claim a writer. Never hold it while prompting.
-    common = git_knowledge.common_directory(root)
-    with file_lock(common / ".wade/delivery", create_parent=False):
+    with knowledge_ownership.edit(knowledge_ownership.actor(root)) as run:
         if knowledge_settings(root) != settings:
             raise ValueError("The delivery changed. Check the proposal again.")
-        return _record_acceptance(root, config, proposal)
+        return _record_acceptance(root, config, proposal, run=run)
 
 
 def _record_acceptance(
-    root: Path, config: KnowledgeConfig, proposal: KnowledgeProposal
+    root: Path, config: KnowledgeConfig, proposal: KnowledgeProposal, *, run: Run | None = None
 ) -> ProposalAcceptanceEvent:
     proposal_id = proposal.proposal_id
     path = resolve_knowledge_path(root, config)
@@ -661,7 +660,7 @@ def _record_acceptance(
             ):
                 raise ValueError("Could not persist immutable shared acceptance before append")
             if existing is None:
-                append_event(ratings, event.model_dump(mode="json"))
+                append_event(ratings, event.model_dump(mode="json"), run=run)
             disposition(
                 root,
                 proposal_id,

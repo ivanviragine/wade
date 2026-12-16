@@ -49,11 +49,13 @@ def close(run: Run) -> Reply:
     if not any(a.action == "launch" for a in run.approvals):
         raise DeliveryError("Cannot establish approval for this delivery.")
 
-    def save_index(fingerprint: str) -> None:
+    def check_candidate(tree: str, fingerprint: str | None) -> None:
         # A refused commit can leave the submission staged. A hook that also
         # changes the files or index still needs an explicit decision.
-        run.fingerprint = fingerprint
-        records.save(run)
+        if fingerprint is not None:
+            run.fingerprint = fingerprint
+            records.save(run)
+        knowledge_proposals.check_new_receipts(run, tree)
 
     delivery_work.destination(run)
     movements = 0
@@ -62,10 +64,11 @@ def close(run: Run) -> Reply:
             return pending
         target = run.trusted or run.preview.target
         try:
-            knowledge_proposals.check_new_receipts(run)
+            head = delivery_work.commit(run, publication.title(run), on_candidate=check_candidate)
+        except DeliveryError:
+            raise
         except ValueError as exc:
             return gates.repair(run, [str(exc)])
-        head = delivery_work.commit(run, publication.title(run), on_staged=save_index)
         _accept_commit(run, head)
         if not run.feedback or head != run.start:
             head = delivery_work.sync(run, target.revision)

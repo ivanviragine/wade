@@ -12,7 +12,7 @@ import pytest
 from typer.testing import CliRunner
 
 from tests.integration import test_delivery
-from tests.integration.delivery_project import git
+from tests.integration.delivery_project import fake_writer, git
 from tests.integration.test_delivery import CONFIG, Host, change_base, invoke, response, submitted
 from tests.integration.test_planning import CLEAN, PLAN
 from wade.cli.main import app
@@ -21,6 +21,7 @@ from wade.models.knowledge import ProposalAcceptanceEvent, UtilityEvent
 from wade.models.plan_bundle import BUNDLE_MARKER
 from wade.models.run import Run
 from wade.services import approval, knowledge_proposals
+from wade.services.approval import confirm_action
 from wade.services.delivery import flow, records, writer
 from wade.utils.filelock import file_lock
 from wade.utils.knowledge_events import body_digest
@@ -40,6 +41,12 @@ def project(host: Host) -> Host:
     return host
 
 
+def check_index(run: Run) -> None:
+    git(run.checkout, "add", "--", RATINGS)
+    tree = git(run.checkout, "write-tree")
+    knowledge_proposals.check_new_receipts(records.load(run.common, run.id), tree)
+
+
 def park(run: Run) -> None:
     run.phase = "parked"
     run.controller = None
@@ -49,6 +56,30 @@ def park(run: Run) -> None:
 def observe(run: Run, monkeypatch: pytest.MonkeyPatch) -> str:
     monkeypatch.chdir(run.checkout)
     return invoke("knowledge", "feedback", ENTRY, "useful", "--note", "Caps retries").strip()
+
+
+def test_worker_cannot_discard_a_pending_proposal(
+    project: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = submitted(project)
+    key = observe(run, monkeypatch)
+    args = ("knowledge", "proposals", "discard", key, "--note", "Old advice")
+    with monkeypatch.context() as patch:
+        patch.setattr(approval, "confirm_action", confirm_action)
+        patch.setattr(approval, "can_confirm", lambda: False)
+        assert "separate terminal" in invoke(*args, code=1)
+    assert not knowledge_proposals.dispositions(project.root)
+
+    project.prompt.reset_mock()
+    project.prompt.return_value = False
+    assert "pending" in invoke(*args, code=1)
+    assert not knowledge_proposals.dispositions(project.root)
+    project.prompt.return_value = True
+    assert json.loads(invoke(*args))["action"] == "discarded"
+    assert ENTRY in project.prompt.call_args.args[0]
+    assert not (run.checkout / RATINGS).exists()
+    park(run)
+    assert "discarded" in invoke("knowledge", "proposals", "accept", key, code=1)
 
 
 def test_operator_acceptance_leaves_neutral_receipt_for_normal_delivery(
@@ -272,7 +303,7 @@ def test_operator_can_write_a_note_without_piping_terminal_input(
     invoke(*args, "--supersedes", ENTRY)
     assert "Do one retry." in invoke("knowledge", "get")
     resumed = records.load(run.common, run.id)
-    knowledge_proposals.check_new_receipts(resumed)
+    check_index(resumed)
     assert json.loads((run.checkout / RATINGS).read_text())["entry_id"] == ENTRY
     assert (project.root / "NOTES.md").read_text() == TEXT
 
@@ -309,6 +340,15 @@ def test_only_the_accepted_plan_supplies_a_task_owner(
         else:
             assert "owner" in invoke(*args, code=1).lower()
     assert len((run.checkout / RATINGS).read_text().splitlines()) == 1
+    # A new submission changes the planning record. The prior acceptance
+    # was verified and recorded on this delivery before the resubmission.
+    assert run.preview.plan.plan_id
+    parent = records.plan(run.common, run.preview.plan.plan_id)
+    assert parent
+    parent.phase = "submitted"
+    parent.accepted.clear()
+    records.save(parent)
+    check_index(run)
 
 
 def test_split_plan_needs_the_matching_member_even_when_the_claim_is_identical(
@@ -354,8 +394,8 @@ def test_split_plan_needs_the_matching_member_even_when_the_claim_is_identical(
             else:
                 assert "member" in invoke(*call, code=1)
         assert len((run.checkout / RATINGS).read_text().splitlines()) == 1
-        knowledge_proposals.check_new_receipts(run)
         assert git(run.checkout, "status", "--porcelain") == "?? " + RATINGS
+        check_index(run)
 
 
 def test_history_from_another_machine_must_survive_the_change(project: Host) -> None:
@@ -364,7 +404,77 @@ def test_history_from_another_machine_must_survive_the_change(project: Host) -> 
     )
     change_base(project, RATINGS, previous.model_dump_json() + "\n")
     run = submitted(project)
-    knowledge_proposals.check_new_receipts(run)
+    check_index(run)
     (run.checkout / RATINGS).unlink()
     with pytest.raises(ValueError, match="original knowledge history"):
-        knowledge_proposals.check_new_receipts(run)
+        check_index(run)
+
+
+def test_adopt_honors_committed_history_from_another_checkout(
+    project: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = project.root
+    fake_writer(root, monkeypatch, "echo unexpected > ../writer\nexit 1\n")
+    git(root, "restore", "--", ".agents/skills/implement-test/SKILL.md")
+    git(root, "switch", "-c", "manual")
+    previous = UtilityEvent(
+        event_id="previous", entry_id=ENTRY, feedback="useful", recorded_at=datetime.now(UTC)
+    )
+    (root / RATINGS).write_text(previous.model_dump_json() + "\n")
+    git(root, "add", RATINGS)
+    git(root, "commit", "-m", "docs: record a helpful note")
+    (root / "fix.py").write_text("outside")
+    assert "Ready for review" in invoke("adopt", "42")
+    saved = project.saved()
+    assert saved.publication.delivered
+    assert git(saved.checkout, "show", "HEAD:" + RATINGS) == previous.model_dump_json()
+    assert not (root.parent / "writer").exists()
+
+
+def test_unchanged_invalid_history_still_fails_closing_checks(project: Host) -> None:
+    change_base(project, RATINGS, "unknown legacy record\n")
+    run = submitted(project)
+    (run.checkout / "fix.py").write_text("fix")
+    run.fingerprint = candidate.fingerprint(run)
+    run.publication.repository_id = "repo"
+    result = flow.close(run)
+    assert result.kind == "repair" and "Check knowledge history" in result.message
+    assert not project.mutations
+    assert git(run.checkout, "show", "HEAD:" + RATINGS) == "unknown legacy record"
+
+
+def test_discarded_receipt_cannot_be_submitted_again(
+    project: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = submitted(project)
+    key = observe(run, monkeypatch)
+    park(run)
+    invoke("knowledge", "proposals", "accept", key)
+    invoke("knowledge", "proposals", "discard", key, "--note", "Withdrawn")
+    resumed = records.claim(records.load(run.common, run.id), resume=True)
+    resumed.phase = "closing"
+    resumed.publication.repository_id = "repo"
+    resumed.fingerprint = candidate.fingerprint(resumed)
+    result = flow.close(resumed)
+    assert result.kind == "repair" and "discarded" in result.message.lower()
+    assert git(run.checkout, "rev-parse", "HEAD") == run.start
+    assert not project.mutations
+
+
+def test_staging_filter_cannot_change_an_authorized_event(
+    project: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = submitted(project)
+    park(run)
+    monkeypatch.chdir(run.checkout)
+    invoke("knowledge", "check", ENTRY, "current", "--file", "ISSUES.md", "--note", "Checked")
+    (run.common / "info/attributes").write_text(f"{RATINGS} filter=modify\n")
+    git(run.checkout, "config", "filter.modify.clean", "sed 's/Checked/Changed/'")
+    resumed = records.claim(records.load(run.common, run.id), resume=True)
+    resumed.phase = "closing"
+    resumed.publication.repository_id = "repo"
+    resumed.fingerprint = candidate.fingerprint(resumed)
+    result = flow.close(resumed)
+    assert result.kind == "repair" and "unapproved" in result.message
+    assert git(run.checkout, "rev-parse", "HEAD") == run.start
+    assert not project.mutations

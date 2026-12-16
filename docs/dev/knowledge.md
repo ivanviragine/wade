@@ -90,6 +90,9 @@ Run `wade knowledge proposals accept ID` and confirm the displayed observation
 and path. WADE verifies the original committed claim and its current content.
 The original task, repository and selected plan must still match. A resumed
 writer, changed claim or declined confirmation leaves the proposal pending.
+To dismiss it, run `wade knowledge proposals discard ID --note REASON` in
+a developer terminal. Confirming removes it from the pending count and
+prevents acceptance. The original observation stays in the local history.
 
 The receipt is a local edit in the ratings file. No separate commit or push
 occurs. To assess a claim, use `wade knowledge check ENTRY current --file PATH
@@ -100,8 +103,10 @@ checks and recipe reviews still apply.
 
 Make tracked edits with the knowledge commands in a separate terminal while
 the checkout is parked. Resume waits while the command writes. Closing
-preserves earlier receipts, checks each new acceptance against its proposal
-and checks other new history entries against the exact operator edits.
+preserves committed history, including from adopted work. WADE compares
+new events in the proposed Git tree with the developer’s recorded edits.
+Replanning after acceptance preserves the original decision. If you discard
+an accepted observation before submitting it, remove its pending receipt.
 If a writer edited the history file directly, restore those lines and use
 `knowledge feedback` for the observation.
 
