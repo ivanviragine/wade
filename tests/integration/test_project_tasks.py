@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -85,6 +86,11 @@ def test_read_in_linked_checkout_uses_the_primary_tracker(
     assert "separate terminal" in invoke("task", "create", "--title", "fix: wrong project", code=1)
     assert not (other / "ISSUES.md").read_text()
     assert not git(tracker, "status", "--porcelain")
+    config = tracker / ".wade.yml"
+    config.write_text("version: 3\ngithub_projects: null\n")
+    git(tracker, "commit", "-am", "Broken board settings")
+    config.unlink()
+    assert "github_projects" in invoke("task", "read", "42", code=1)
 
 
 def test_list_limit_counts_visible_tasks(tracker: Path) -> None:
@@ -134,6 +140,41 @@ def test_confirm_new_task_and_replace_or_comment_on_the_intended_body(
     assert git(tracker, "status", "--porcelain") == "M ISSUES.md"
 
 
+def test_markdown_parent_can_be_edited_and_creation_preserves_indentation(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tracker / "ISSUES.md"
+    file.write_text(
+        TASKS.replace("labels: complexity:medium", "parent: 42\nlabels: complexity:medium")
+    )
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    invoke("task", "update", "42", "--plan-file", "README.md")
+    assert "parent: 42" in file.read_text()
+    assert "Test Repo" in invoke("task", "read", "42")
+    task_id = invoke("task", "create", "--title", "Code", "--body", "\n    retry()").split()[1]
+    assert json.loads(invoke("task", "read", task_id, "--json"))["body"] == "    retry()"
+    previous = file.read_text()
+    invoke("task", "create", "--title", "Test", "--label", "docs, urgent", code=1)
+    assert file.read_text() == previous
+
+
+def test_waiting_update_checks_the_current_exclusions(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def waiting(*args: object, **kwargs: object) -> nullcontext[None]:
+        config = tracker / ".wade.yml"
+        config.write_text(config.read_text().replace("'44'", "'42'"))
+        git(tracker, "commit", "-am", "Exclude this task")
+        return nullcontext()
+
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    monkeypatch.setattr("wade.services.project_tasks.file_lock", waiting)
+    assert "changed" in invoke("task", "update", "42", "--comment", "Wait", code=1)
+    assert (tracker / "ISSUES.md").read_text() == TASKS
+
+
 def test_recheck_task_before_overwriting(tracker: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def changed(*args: object, **kwargs: object) -> bool:
         (tracker / "ISSUES.md").write_text(TASKS.replace("one retry", "two retries"))
@@ -146,20 +187,29 @@ def test_recheck_task_before_overwriting(tracker: Path, monkeypatch: pytest.Monk
     assert (tracker / "ISSUES.md").read_text() == TASKS.replace("one retry", "two retries")
 
 
+@pytest.mark.parametrize("args", [("--plan-file", "README.md"), ("--comment", "A note")])
 def test_markdown_rechecks_the_approved_body_under_the_write_lock(
-    tracker: Path, monkeypatch: pytest.MonkeyPatch
+    tracker: Path, monkeypatch: pytest.MonkeyPatch, args: tuple[str, str]
 ) -> None:
     original = MarkdownIssueProvider.update_task
     monkeypatch.setattr(approval, "can_confirm", lambda: True)
     monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
 
-    def update(client: MarkdownIssueProvider, number: str, *, body: str, expected: Task) -> Task:
+    def update(
+        client: MarkdownIssueProvider,
+        number: str,
+        *,
+        body: str | None,
+        expected: Task,
+        comment: str | None = None,
+    ) -> Task:
         original(client, number, body="A teammate just edited this.")
-        return original(client, number, body=body, expected=expected)
+        return original(client, number, body=body, expected=expected, comment=comment)
 
     monkeypatch.setattr(MarkdownIssueProvider, "update_task", update)
-    assert "changed" in invoke("task", "update", "42", "--plan-file", "README.md", code=1)
-    assert "A teammate just edited this." in (tracker / "ISSUES.md").read_text()
+    assert "changed" in invoke("task", "update", "42", *args, code=1)
+    text = (tracker / "ISSUES.md").read_text()
+    assert "A teammate just edited this." in text and "A note" not in text
 
 
 def test_terminal_instructions_do_not_echo_raw_control_characters(tracker: Path) -> None:
@@ -334,7 +384,18 @@ def test_pasted_heading_cannot_replace_an_existing_markdown_task(
     assert (tracker / "ISSUES.md").read_text() == TASKS
 
 
-def test_failed_comment_after_body_update_reports_which_write_succeeded(
+def test_an_open_fence_in_an_existing_task_does_not_stop_unrelated_edits(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tracker / "ISSUES.md"
+    file.write_text(TASKS + "\n~~~\n")
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    invoke("task", "update", "42", "--comment", "Ready")
+    assert "Ready" in file.read_text() and file.read_text().endswith("~~~\n")
+
+
+def test_invalid_markdown_comment_leaves_the_approved_body_replacement_unwritten(
     tracker: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(approval, "can_confirm", lambda: True)
@@ -344,9 +405,8 @@ def test_failed_comment_after_body_update_reports_which_write_succeeded(
     output = invoke(
         "task", "update", "42", "--plan-file", str(path), "--comment", "## #50 Oops", code=1
     )
-    assert "body was updated" in output
-    assert "New plan." in (tracker / "ISSUES.md").read_text()
-    assert "Oops" not in (tracker / "ISSUES.md").read_text()
+    assert "unchanged" in output
+    assert (tracker / "ISSUES.md").read_text() == TASKS
 
 
 def test_task_dependency_check_reports_a_cycle_without_writing(tracker: Path) -> None:

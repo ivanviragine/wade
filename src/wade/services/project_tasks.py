@@ -12,8 +12,9 @@ from pathlib import Path
 import httpx
 from pydantic import BaseModel
 
-from wade.config.loader import ConfigError, find_config_file, is_delivery_file
+from wade.config.loader import find_config_file, is_delivery_file
 from wade.git.checkout import checkout_locations, primary_checkout, snapshot
+from wade.git.delivery import primary_tip, project_file
 from wade.git.repo import GitError
 from wade.models.activity import Exclusions
 from wade.models.config import ProviderID
@@ -51,10 +52,9 @@ def uses_delivery(path: Path) -> bool:
         return False
     if is_delivery_file(root / ".wade.yml"):
         return True
-    try:
-        return project_setup.committed_settings(root) is not None
-    except ConfigError:
-        return False
+    head = primary_tip(root)
+    data = project_file(root, head) if head else None
+    return bool(data and is_delivery_file(data))
 
 
 def settings(path: Path) -> DeliveryConfig:
@@ -150,6 +150,9 @@ def _confirm(source: Project, action: str, args: list[str]) -> None:
         )
     if not approval.confirm_action(question, command):
         raise ValueError("Cancelled. No tracker changes.")
+
+
+def _recheck(source: Project) -> None:
     current = project(Path.cwd())
     if (current.root, current.scope, current.config.provider, current.rules) != (
         source.root,
@@ -168,6 +171,11 @@ def create(
     title = title.strip()
     if any(not name.strip() or not name.isprintable() for name in labels):
         raise ValueError("Use one nonempty line per label.")
+    labels = [name.strip() for name in labels]
+    if source.config.provider.name == ProviderID.MARKDOWN:
+        if any("," in name for name in labels):
+            raise ValueError("Use a separate --label for each Markdown label.")
+        body = body.lstrip("\r\n")
     details = f"Create {literal(title)}"
     args = ["create", "--title", title]
     if source.config.provider.name == ProviderID.CLICKUP:
@@ -180,6 +188,7 @@ def create(
         details += "\n" + literal(body)
         args.extend(("--body-file", body_file) if body_file else ("--body", body))
     _confirm(source, details, args)
+    _recheck(source)
     with provider(source) as client:
         created = client.create_task(title, body, labels)
     retry = f"Check the new task {literal(created.id)} before retrying."
@@ -222,16 +231,17 @@ def update(source: Project, number: str, file: Path | None, comment: str | None)
         raise ValueError("Supply --plan-file, --comment or a suggested --status.")
     _confirm(source, action, args)
     with file_lock(task_status.lock_path(key), create_parent=False), provider(source) as client:
+        _recheck(source)
         current, identity, _, current_home = delivery_preview.resolve_task(
             source.checkout, source.config, number
         )
         if (current, identity, current_home) != (before, key, home):
             raise ValueError("The task changed. Review it again before updating.")
+        if isinstance(client, MarkdownIssueProvider):
+            client.update_task(key.task_id, body=body, comment=comment, expected=before)
+            return
         if body is not None:
-            if isinstance(client, MarkdownIssueProvider):
-                changed = client.update_task(key.task_id, body=body, expected=before)
-            else:
-                changed = client.update_task(key.task_id, body=body)
+            changed = client.update_task(key.task_id, body=body)
             if changed.id != key.task_id or changed.body.rstrip() != body.rstrip():
                 raise ValueError(
                     "The body update could not be verified. Read the task before retrying."
@@ -239,7 +249,7 @@ def update(source: Project, number: str, file: Path | None, comment: str | None)
         if comment:
             try:
                 client.comment_on_task(key.task_id, comment)
-            except (MarkdownProviderError, OSError, *_REQUEST_ERRORS) as exc:
+            except (OSError, *_REQUEST_ERRORS) as exc:
                 if body is None:
                     raise
                 raise ValueError(
