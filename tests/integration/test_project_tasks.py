@@ -76,6 +76,15 @@ def test_read_in_linked_checkout_uses_the_primary_tracker(
     assert not git(tracker, "status", "--porcelain")
 
 
+def test_list_limit_counts_visible_tasks(tracker: Path) -> None:
+    (tracker / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: markdown}\nexclude: {tasks: ['42']}\n"
+    )
+    git(tracker, "commit", "-am", "Hide the first task")
+    rows = json.loads(invoke("task", "list", "--limit", "1", "--json"))
+    assert [row["number"] for row in rows] == ["43"]
+
+
 def test_confirm_new_task_and_replace_or_comment_on_the_intended_body(
     tracker: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -200,6 +209,13 @@ def test_clickup_filters_aliases_and_writes_only_the_verified_native_id(
                     {**task, "id": "201", "name": "Private", "list": {"id": "hidden"}},
                 ]
             }
+        if path == "/api/v2/task/002":
+            return {
+                **task,
+                "id": "002",
+                "custom_id": "PAY-143",
+                "markdown_description": "**Depends on:** clickup:PAY-142",
+            }
         return task
 
     post = Mock(return_value=task)
@@ -209,6 +225,7 @@ def test_clickup_filters_aliases_and_writes_only_the_verified_native_id(
     monkeypatch.setattr(approval, "can_confirm", lambda: True)
     monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
     assert [t["number"] for t in json.loads(invoke("task", "list", "--json"))] == ["01A/z"]
+    assert "002 depends on 01A/z" in invoke("task", "deps", "01A/z", "002")
     assert "01A/z" in invoke("task", "create", "--title", "Fix retries")
     assert post.call_args.args == ("/api/v2/list/tray/task",)
     invoke("task", "update", "PAY-142", "--comment", "Proceed")
@@ -227,6 +244,30 @@ def test_a_comment_cannot_add_or_hide_other_markdown_tasks(
     monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
     invoke("task", "update", "42", "--comment", text, code=1)
     assert (tracker / "ISSUES.md").read_text() == TASKS
+
+
+def test_pasted_heading_cannot_replace_an_existing_markdown_task(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    invoke("task", "update", "43", "--comment", "## #44 Another task\n\n~~~", code=1)
+    assert (tracker / "ISSUES.md").read_text() == TASKS
+
+
+def test_failed_comment_after_body_update_reports_which_write_succeeded(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    path = tracker.parent / "plan.md"
+    path.write_text("New plan.")
+    output = invoke(
+        "task", "update", "42", "--plan-file", str(path), "--comment", "## #50 Oops", code=1
+    )
+    assert "body was updated" in output
+    assert "New plan." in (tracker / "ISSUES.md").read_text()
+    assert "Oops" not in (tracker / "ISSUES.md").read_text()
 
 
 def test_task_dependency_check_reports_a_cycle_without_writing(tracker: Path) -> None:

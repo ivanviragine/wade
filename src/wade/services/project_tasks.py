@@ -73,6 +73,16 @@ def provider(source: Project) -> Iterator[AbstractTaskProvider]:
         yield MarkdownIssueProvider(config, project_root=source.root)
 
 
+_REQUEST_ERRORS = (
+    APIError,
+    httpx.HTTPError,
+    CommandError,
+    TimeoutError,
+    subprocess.TimeoutExpired,
+    KeyError,
+)
+
+
 @contextmanager
 def access(path: Path) -> Iterator[Project]:
     """Keep raw provider payloads out of diagnostics, including after uncertain writes."""
@@ -80,14 +90,7 @@ def access(path: Path) -> Iterator[Project]:
         yield project(path)
     except MarkdownProviderError as exc:
         raise ValueError(literal(str(exc))) from None
-    except (
-        APIError,
-        httpx.HTTPError,
-        CommandError,
-        TimeoutError,
-        subprocess.TimeoutExpired,
-        KeyError,
-    ) as exc:
+    except _REQUEST_ERRORS as exc:
         raise ValueError(
             "Tracker request failed. Check the destination and any recent changes before retrying."
         ) from exc
@@ -104,15 +107,17 @@ def _list(source: Project) -> str:
     return name
 
 
-def tasks(source: Project, state: str) -> list[Task]:
+def tasks(source: Project, state: str, limit: int) -> list[Task]:
     if state not in {"all", "open", "closed"}:
         raise ValueError("Use --state open, closed or all.")
     selected = None if state == "all" else TaskState(state)
     with provider(source) as client:
         if isinstance(client, ClickUpProvider):
             _list(source)
-            return client.list_tasks(state=selected, exclusions=source.rules)
-        return [t for t in client.list_tasks(state=selected) if t.id not in source.rules.tasks]
+            return client.list_tasks(state=selected, limit=limit, exclusions=source.rules)
+        hidden = source.rules.tasks
+        rows = client.list_tasks(state=selected, limit=limit + len(hidden))
+        return [t for t in rows if t.id not in hidden][:limit]
 
 
 def _confirm(source: Project, action: str, args: list[str]) -> None:
@@ -198,19 +203,35 @@ def update(source: Project, number: str, file: Path | None, comment: str | None)
                     "The body update could not be verified. Read the task before retrying."
                 )
         if comment:
-            client.comment_on_task(key.task_id, comment)
+            try:
+                client.comment_on_task(key.task_id, comment)
+            except (MarkdownProviderError, OSError, *_REQUEST_ERRORS) as exc:
+                if body is None:
+                    raise
+                raise ValueError(
+                    "The body was updated. Check whether the comment was posted before retrying."
+                ) from exc
 
 
 def dependencies(source: Project, numbers: list[str]) -> list[str]:
     """Read only declared links. No implicit agent, edits or tracker writes."""
     if not numbers:
         raise ValueError("Supply the task IDs to check.")
-    selected = {t.id: t for t in (read(source, number) for number in numbers)}
+    selected: dict[str, Task] = {}
+    aliases: dict[str, str] = {}
+    for number in numbers:
+        task, _, custom_id, _ = delivery_preview.resolve_task(
+            source.checkout, source.config, number
+        )
+        selected[task.id] = task
+        for name in (task.id, custom_id):
+            if name and aliases.setdefault(name, task.id) != task.id:
+                raise ValueError(f"Ambiguous task reference {literal(name)}.")
     edges: set[tuple[str, str]] = set()
     for task in selected.values():
         refs = parse_dependency_refs(task.body, source.config.provider.name)
-        edges.update((task.id, dependency) for dependency in refs["depends_on"])
-        edges.update((blocked, task.id) for blocked in refs["blocks"])
+        edges.update((task.id, aliases.get(ref, ref)) for ref in refs["depends_on"])
+        edges.update((aliases.get(ref, ref), task.id) for ref in refs["blocks"])
     graph: TopologicalSorter[str] = TopologicalSorter()
     for task_id, dependency in sorted(edges):
         for name in (task_id, dependency):

@@ -246,13 +246,16 @@ def create(
 @task_app.command("list")
 def list_tasks(
     state: str = typer.Option("open", "--state", "-s", help="Filter by state: open, closed, all."),
+    limit: int = typer.Option(50, "--limit", min=1, help="Maximum visible tasks."),
     deps: bool = typer.Option(False, "--deps", help="Show dependency refs."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON."),
 ) -> None:
     """List tasks on the project tracker."""
     if _delivery():
         with _tracker() as source:
-            _display(source, project_tasks.tasks(source, state), as_json=json_output, deps=deps)
+            _display(
+                source, project_tasks.tasks(source, state, limit), as_json=json_output, deps=deps
+            )
         return
     from wade.services.task_service import list_tasks as do_list
     from wade.ui import prompts

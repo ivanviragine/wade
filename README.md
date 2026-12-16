@@ -465,7 +465,9 @@ These commands use the primary checkout’s committed tracker settings or its
 confirmed initial setup. They work from linked checkouts too. GitHub commands
 use the repository on `origin`. ClickUp accepts a verified custom ID such as
 `PAY-142`. With Markdown, check the displayed file path. A shared task file
-can live outside the checkout.
+can live outside the checkout. `task list` shows up to 50 visible tasks by
+default. Use `--limit` to change that number. Dependency checks match ClickUp
+custom IDs and native IDs from the same lookup.
 
 Creating a task, posting a comment and replacing a whole task body with
 `task update 42 --plan-file PATH` require your confirmation. Read the task

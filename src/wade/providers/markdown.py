@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import io
 import os
 import re
 import secrets
@@ -498,20 +499,19 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
             self._write_text(DEFAULT_FILE_HEADER)
             return
 
-        body_parts: list[str] = []
-        if prelude.strip():
-            body_parts.append(prelude.rstrip() + "\n")
-        elif sections:
-            # Ensure file always has at least the default header.
-            body_parts.append(DEFAULT_FILE_HEADER.rstrip() + "\n")
-
+        buffer = io.StringIO(newline=None)
+        header = prelude if prelude.strip() else DEFAULT_FILE_HEADER
+        buffer.write(header.rstrip() + "\n")
+        starts = []
         for section in sections:
-            body_parts.append("\n" + _format_section(section))
+            buffer.write("\n")
+            starts.append(buffer.tell())
+            buffer.write(_format_section(section))
 
-        text = "".join(body_parts)
-        # A pasted task heading can add a task. An unclosed code fence can hide the next one.
-        parsed = _parse_sections(text.replace("\r\n", "\n").replace("\r", "\n"))
-        if [s.id for s in parsed] != [s.id for s in sections]:
+        # Compare boundaries. A pasted heading with the same ID can hide the real
+        # task inside a code fence while leaving the list of IDs unchanged.
+        text = buffer.getvalue()
+        if [heading.start() for heading in _task_headings(text)] != starts:
             raise MarkdownProviderError(
                 "Check issue headings and code fences. The task file is unchanged."
             )
