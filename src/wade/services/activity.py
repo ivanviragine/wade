@@ -46,6 +46,8 @@ def visible_event(event: Evidence, rules: Exclusions) -> Evidence | None:
 
 
 def _visible_paths(event: Evidence, rules: Exclusions) -> Evidence | None:
+    if event.dale and not event.location.branch and (rules.branches or rules.tasks or rules.lists):
+        return None
     paths = tuple(p for p in event.paths if included(p, rules))
     if event.paths and not paths:
         return None

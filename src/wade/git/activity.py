@@ -61,7 +61,9 @@ def worktree_paths(root: Path, common_dir: Path) -> list[Path]:
     return [root, *paths[1:]]
 
 
-def local_history(location: Location, since: datetime) -> list[Evidence]:
+def local_history(
+    location: Location, since: datetime, *, local_branches: bool = False
+) -> list[Evidence]:
     """Use Git's original commit times and require the local author's or committer's email."""
     root = location.path
     email = _read(root, "config", "--get", "user.email", optional=True).strip().casefold()
@@ -82,6 +84,7 @@ def local_history(location: Location, since: datetime) -> list[Evidence]:
         "-z",
         "--format=%x00%H%x00%ct%x00%ae%x00%ce",
         f"--since=@{int(since.timestamp())}",
+        *(("--branches",) if local_branches else ()),
         revision,
         "--",
     )

@@ -186,6 +186,18 @@ def checkpoints(common_dir: Path, *, notices: list[str] | None = None) -> list[C
     return sorted(records, key=lambda item: item.saved_at, reverse=True)
 
 
+def has_work_link(checkout: Checkout) -> bool:
+    """Unlink leaves an empty record. A delivery owns its checkout independently."""
+    from wade.services.delivery import records
+
+    if associations.links(checkout, WorkLinks()) != WorkLinks():
+        return True
+    return any(
+        run.checkout == checkout.path and run.branch == checkout.branch
+        for run in records.history(checkout.common_dir)
+    )
+
+
 def import_checkpoint(saved: Checkpoint) -> None:
     """Add an observation without replacing a local handoff or creating links."""
     checkout = saved.snapshot.checkout
@@ -193,7 +205,7 @@ def import_checkpoint(saved: Checkpoint) -> None:
         saved.imported_from != "dale"
         or saved.links != WorkLinks()
         or saved.last_check
-        or associations.current(checkout)
+        or has_work_link(checkout)
     ):
         raise ContinuityError("An imported checkpoint cannot set task, PR or check evidence.")
     text = saved.model_dump_json()
@@ -256,6 +268,25 @@ def park(
     if not safe_state.atomic_write_state_file(Path.home(), directory, name, data):
         raise ContinuityError("Could not save the private checkpoint. Your edits are intact.")
     return resolved
+
+
+def changes_differ(saved: Checkpoint, current: Snapshot) -> bool:
+    previous = saved.snapshot
+    if len(current.changes) != len(previous.changes) + previous.omitted_paths:
+        return True
+    if not saved.imported_from:
+        return current.changes[: len(previous.changes)] != previous.changes
+
+    # Compare only the staging information that DALE observed.
+    def bucket(status: str) -> str:
+        if status == "??":
+            return "untracked"
+        if status.startswith("."):
+            return "unstaged"
+        return "staged" if status.endswith(".") else "staged + unstaged"
+
+    now = {item.path: bucket(item.status) for item in current.changes}
+    return any(now.get(item.path) != item.status for item in previous.changes)
 
 
 def resume(
@@ -352,12 +383,8 @@ def resume(
         notices.append(f"Now on {live.branch or 'detached HEAD'}. No branch was switched.")
     if live.head != old.head:
         notices.append(f"HEAD moved to {live.head or 'an unborn branch'}.")
-    paths = checkpoint.snapshot.changes
     if checkpoint.snapshot.omitted_paths:
         notices.append(f"{checkpoint.snapshot.omitted_paths} paths omitted when parking.")
-    if (
-        len(current.changes) != len(paths) + checkpoint.snapshot.omitted_paths
-        or current.changes[: len(paths)] != paths
-    ):
+    if changes_differ(checkpoint, current):
         notices.append("The changed paths or staging state differ from the checkpoint.")
     return Recovery(checkpoint=checkpoint, current=current, notices=tuple(notices))

@@ -24,6 +24,8 @@ def subject(work: Work) -> str:
     if work.pulls:
         return f"PR #{work.pulls[0].key.number}"
     if work.local:
+        if not work.local[0].location.branch and any(e.dale for e in work.commits):
+            return "Historical commits"
         return work.local[0].location.branch or "detached checkout"
     return "Unlinked commits"
 
@@ -274,7 +276,8 @@ def standup(view: Daily, plans: tuple[str, ...]) -> Standup:
             for event in work.commits:
                 sha = event.location.head or ""
                 pull = next((p for p in work.pulls if sha in p.commits), None)
-                refs.append(f"https://{pull.key.repository}/commit/{sha}" if pull else sha[:10])
+                ref = f"https://{pull.key.repository}/commit/{sha}" if pull else sha[:10]
+                refs.append(f"DALE · {ref}" if event.dale else ref)
         for row in work.local:
             delivery = row.delivery
             if (

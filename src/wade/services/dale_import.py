@@ -17,7 +17,7 @@ from wade.git.repo import GitError
 from wade.models.activity import DaleOrigin, Evidence, Exclusions, Location, ReportFormat
 from wade.models.continuity import ChangedPath, Checkout, Checkpoint, Snapshot
 from wade.models.dale import Entry, Event, Handoff, Preview, Settings
-from wade.services import activity, approval, associations, continuity, personal
+from wade.services import activity, approval, continuity, personal
 from wade.utils.filelock import file_lock
 from wade.utils.gitref import is_valid_git_ref
 from wade.utils.safe_state import MAX_STATE_FILE_BYTES
@@ -40,12 +40,19 @@ class _Place(BaseModel):
     def path(self, file: Path) -> str | None:
         base = self.checkout.path
         absolute = base / file
+        if ".." in absolute.parts:
+            return None
         physical = absolute.resolve()
-        if not physical.is_relative_to(base) or any(
-            physical.is_relative_to(f) for f in self.folders
+        if (
+            physical == base
+            or not physical.is_relative_to(base)
+            or any(absolute.is_relative_to(f) or physical.is_relative_to(f) for f in self.folders)
         ):
             return None
-        relative = absolute.relative_to(base).as_posix()
+        # Editors may open the checkout through a symlink. Keep the in-tree spelling
+        # for exclusions when possible, otherwise use the verified physical path.
+        path = absolute if absolute.is_relative_to(base) else physical
+        relative = path.relative_to(base).as_posix()
         if personal.included(relative, self.rules) and personal.included(
             physical.relative_to(base).as_posix(), self.rules
         ):
@@ -103,6 +110,8 @@ def _places(preview: Preview, global_settings: Settings, folder: Path) -> dict[P
                     continue
                 layers = [(folder, global_settings), (project.root, primary)]
                 if root != project.root:
+                    # Project-relative filters follow registered work into linked checkouts.
+                    layers.append((root, primary))
                     layers.append((root, Settings.model_validate(_object(root / ".dale.json"))))
                 folders = tuple(
                     (base / Path(p).expanduser()).resolve()
@@ -110,12 +119,13 @@ def _places(preview: Preview, global_settings: Settings, folder: Path) -> dict[P
                     for p in cfg.exclusions.folders
                 )
                 repos = frozenset(
-                    r.lower() for _, cfg in layers for r in cfg.exclusions.repositories
+                    r.strip().lower() for _, cfg in layers for r in cfg.exclusions.repositories
                 )
                 slug = (current.repository or "").partition("/")[2]
                 if (
                     any(not cfg.enabled for _, cfg in layers)
                     or slug in repos
+                    or any((cfg.repository or "").strip().lower() in repos for _, cfg in layers)
                     or any(
                         root.is_relative_to(p) or project.root.is_relative_to(p) for p in folders
                     )
@@ -183,7 +193,12 @@ def _read(folder: Path, preview: Preview) -> Iterator[Event | Handoff]:
 
 def _checkpoint(item: Handoff, place: _Place, at: datetime, preview: Preview) -> None:
     live = place.checkout
-    if live.branch != item.branch or not live.head or not ancestor(live.path, item.head, live.head):
+    if (
+        not item.branch
+        or live.branch != item.branch
+        or not live.head
+        or not ancestor(live.path, item.head, live.head)
+    ):
         preview.note(_UNKNOWN)
         return
     if continuity.checkpoint_present(live) or any(
@@ -191,7 +206,7 @@ def _checkpoint(item: Handoff, place: _Place, at: datetime, preview: Preview) ->
     ):
         preview.note("Existing checkpoint preserved")
         return
-    if associations.current(live):
+    if continuity.has_work_link(live):
         # Resume overlays links, which could misattribute an unrelated handoff.
         preview.note("Skipped handoff on an already linked checkout")
         return
@@ -201,15 +216,8 @@ def _checkpoint(item: Handoff, place: _Place, at: datetime, preview: Preview) ->
         omitted += max(0, group.count - len(group.paths))
         for name in group.paths:
             if path := place.path(Path(name)):
-                changes[path] = (
-                    "??"
-                    if bucket == "untracked"
-                    else "MM"
-                    if path in changes
-                    else "M."
-                    if bucket == "staged"
-                    else ".M"
-                )
+                # DALE records staging buckets, not Git's added/modified/deleted flags.
+                changes[path] = "staged + unstaged" if path in changes else bucket
             else:
                 preview.note(_EXCLUDED)
     saved = Checkpoint(
@@ -226,6 +234,8 @@ def _checkpoint(item: Handoff, place: _Place, at: datetime, preview: Preview) ->
         preview.note("Handoff too large")
         return
     preview.checkpoints.append(saved)
+    if item.task:
+        preview.note(_UNLINKED)
 
 
 def _observation(
@@ -260,19 +270,27 @@ def _observation(
             raise ValueError
         if location.path not in history:
             start = datetime.combine(since, time.min).astimezone(UTC)
-            history[location.path] = {e.location.head: e for e in local_history(location, start)}
+            # The developer may have switched branches since DALE observed the commit.
+            # Cache failed probes as well, so a missing Git identity costs a single read.
+            history[location.path] = {}
+            history[location.path] = {
+                e.location.head: e for e in local_history(location, start, local_branches=True)
+            }
         # Only credit a commit Git independently attributes to the developer.
         found = history[location.path].get(item.entity.sha)
         if not found or found.at != at:
-            raise ValueError
+            raise GitError("Unverified commit")
         if any(not place.path(Path(p)) for p in found.paths):
             return None
-        return found.model_copy(
-            update={
-                "source": "dale",
-                "dale": origin,
-                "location": location.model_copy(update={"head": item.entity.sha}),
-            }
+        return activity.visible_event(
+            found.model_copy(
+                update={
+                    "source": "dale",
+                    "dale": origin,
+                    "location": location.model_copy(update={"head": item.entity.sha}),
+                }
+            ),
+            place.rules,
         )
     elif item.kind.startswith(("pr-", "review-", "ci-")):
         if (
@@ -327,16 +345,16 @@ def inspect(folder: Path, aliases: tuple[str, ...], since: date, until: date) ->
             if (
                 not place
                 or item.repo not in (root, place.root)
-                or not is_valid_git_ref(item.branch)
+                or (item.branch is not None and not is_valid_git_ref(item.branch))
+                or (item.branch is None and not (isinstance(item, Event) and item.kind == "commit"))
             ):
                 preview.note(_UNKNOWN)
                 continue
             location = Location(path=root, common_dir=place.checkout.common_dir, branch=item.branch)
+            # DALE sync leaves historical branches unknown. Never infer one from HEAD.
             if not place.accepts(item) or not personal.observes(location, place.rules):
                 preview.note(_EXCLUDED)
                 continue
-            if item.task:
-                preview.note(_UNLINKED)
             if isinstance(item, Handoff):
                 _checkpoint(item, place, at, preview)
                 continue
@@ -353,7 +371,11 @@ def inspect(folder: Path, aliases: tuple[str, ...], since: date, until: date) ->
                 continue
             seen.add(key)
             preview.events.append(event)
-        except (OSError, ValueError, GitError, RuntimeError, OverflowError):
+            if item.task:
+                preview.note(_UNLINKED)
+        except GitError:
+            preview.note("Cannot verify Git history. Check the local branches and Git identity.")
+        except (OSError, ValueError, RuntimeError, OverflowError):
             preview.note(_INVALID)
     return preview
 

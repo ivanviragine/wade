@@ -737,7 +737,7 @@ The first command previews. Repeat `--repo` to select more projects. The
 default covers all registered checkouts and the last 30 local dates. Use
 `--source DIR` to select a copy of `~/.dale` or `--json` for the complete
 read-only preview. Review the next steps and skipped records before approving.
-WADE applies both projects' exclusion settings, checks the original times
+WADE applies DALE and WADE exclusions, keeps original event times
 and verifies commits against Git. A second import skips existing records.
 
 DALE observations appear in the daily views with their source. Imported

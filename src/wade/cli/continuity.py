@@ -192,7 +192,7 @@ def resume_cmd(
         _changes(result.checkpoint.snapshot)
         return
     saved = result.checkpoint.snapshot
-    if saved.omitted_paths or saved.changes != result.current.changes:
+    if saved.omitted_paths or continuity.changes_differ(result.checkpoint, result.current):
         typer.echo("When parked")
         _changes(saved)
         typer.echo("Now")

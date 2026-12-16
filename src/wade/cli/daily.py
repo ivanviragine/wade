@@ -82,6 +82,8 @@ def status_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = Fals
                 title += " · verify link"
             if item.commits:
                 title += f" · {len(item.commits)} local commits"
+                if imported := sum(e.dale is not None for e in item.commits):
+                    title += f" ({imported} via DALE)"
             typer.echo(literal(title))
             for row in item.local:
                 branch = row.location.branch or (row.location.head or "")[:9]

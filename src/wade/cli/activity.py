@@ -273,11 +273,11 @@ def import_dale(
         typer.echo(f"{len(view.events)} observations · {len(view.checkpoints)} handoffs")
         for row in view.events[:12]:
             assert row.dale
+            ref = row.location.branch or (row.location.head or "")[:10]
             detail = ", ".join(row.paths[:2]) if row.paths else f"PR #{row.pr}" if row.pr else ""
             typer.echo(
                 literal(
-                    f"  {row.at.astimezone():%Y-%m-%d %H:%M} · {row.location.branch} "
-                    f"· {row.dale.kind} {detail}"
+                    f"  {row.at.astimezone():%Y-%m-%d %H:%M} · {ref} · {row.dale.kind} {detail}"
                 )
             )
         if len(view.events) > 12:

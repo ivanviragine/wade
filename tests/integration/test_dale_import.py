@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.integration import test_activity
+from tests.integration import test_activity, test_daily
 from tests.integration.test_activity import cli, git
 from wade.services import activity, approval, associations, continuity, personal
 
@@ -115,7 +115,8 @@ def test_import_preserves_provenance_and_cannot_create_authority(archive: Path, 
             evidence={"outcome": "failed", "name": "private-test"},
         ),
     )
-    parked = park(archive, other)
+    both = {"count": 1, "paths": ["new.py"]}
+    parked = park(archive, other, dirty={"staged": both, "unstaged": both})
     (archive / "config.json").write_text(
         json.dumps(
             {
@@ -149,11 +150,14 @@ def test_import_preserves_provenance_and_cannot_create_authority(archive: Path, 
     )
     assert not associations.current(saved.snapshot.checkout)
     assert saved.snapshot.changes[0].path == "new.py"
-    assert "Try two workers" in cli("resume", "--repo", "example", "--branch", "retry")
+    resumed = cli("resume", "--repo", "example", "--branch", "retry")
+    assert "Try two workers" in resumed and "staging state differ" not in resumed
+    assert saved.snapshot.changes[0].status == "staged + unstaged"
     assert "No matching" in cli("resume", "42", "--repo", "example", success=False)
     assert not any(b"private-" in data for data in records(home / ".wade").values())
     again = json.loads(cli(*COMMAND, "--json"))
     assert not again["events"] and not again["checkpoints"]
+    assert "wade link" not in str(again["notices"])
     cli(*COMMAND, "--apply")
     assert len(activity.history(project, datetime.now(UTC) - timedelta(days=1))) == 2
     assert (
@@ -217,6 +221,34 @@ def test_a_handoff_never_replaces_an_existing_park_or_changes_a_link(archive: Pa
     assert "Keep my WADE checkpoint" in cli("resume", "42")
 
 
+def test_primary_exclusions_also_cover_paths_in_linked_checkouts(archive: Path) -> None:
+    root = Path.cwd()
+    other = root.parent / "linked"
+    git(root, "worktree", "add", "-b", "outside", str(other))
+    (root / ".dale.json").write_text(json.dumps({"exclusions": {"localFolders": ["private"]}}))
+    alias = root.parent / "shortcut"
+    alias.symlink_to(other, target_is_directory=True)
+    (other / "private").mkdir()
+    (other / "visible").mkdir()
+    (other / "visible" / "alias").symlink_to(other / "private", target_is_directory=True)
+    (other / "private" / "alias").symlink_to(other / "visible", target_is_directory=True)
+    append(
+        archive,
+        event(other, 1, evidence={"path": str(other / "private/note.txt")}),
+        event(other, 2, evidence={"path": str(other / "visible/alias/note.txt")}),
+        event(other, 3, evidence={"path": str(alias / "visible/retry.py")}),
+        event(other, 4, evidence={"path": str(other / "private/alias/note.txt")}),
+        event(other, 5, evidence={"path": str(other / "private/../visible/note.txt")}),
+    )
+    park(
+        archive, other, dirty={"unstaged": {"count": 2, "paths": ["private/note.txt", "retry.py"]}}
+    )
+    result = json.loads(cli(*COMMAND, "--json"))
+    assert [item["paths"] for item in result["events"]] == [["visible/retry.py"]]
+    assert "note.txt" not in str(result)
+    assert result["checkpoints"][0]["snapshot"]["changes"][0]["path"] == "retry.py"
+
+
 def test_stale_or_unavailable_checkout_is_reported(archive: Path) -> None:
     root = Path.cwd()
     park(archive, root, branch="a-different-branch")
@@ -250,6 +282,8 @@ def test_link_without_a_checkpoint_cannot_inherit_an_unverified_handoff(archive:
     park(archive, root, taskRef={"provider": "markdown", "key": "TODO.md#other"})
     result = json.loads(cli(*COMMAND, "--json"))
     assert not result["checkpoints"] and result["notices"]
+    cli("unlink")
+    assert len(json.loads(cli(*COMMAND, "--json"))["checkpoints"]) == 1
 
 
 def test_commit_and_pr_history_verify_the_repository_and_keep_git_idempotent(archive: Path) -> None:
@@ -263,6 +297,7 @@ def test_commit_and_pr_history_verify_the_repository_and_keep_git_idempotent(arc
         at=at,
         kind="commit",
         source="git-reconcile",
+        branch=None,
         entity={"type": "commit", "sha": sha},
         evidence={},
     )
@@ -289,6 +324,7 @@ def test_commit_and_pr_history_verify_the_repository_and_keep_git_idempotent(arc
     preview = json.loads(cli(*COMMAND, "--json"))
     assert {e["dale"]["kind"] for e in preview["events"]} == {"commit", "review-approved"}
     assert sum(preview["notices"].values()) == 2
+    assert next(e for e in preview["events"] if e["kind"] == "commit")["location"]["branch"] is None
     cli(*COMMAND, "--apply")
     assert not json.loads(cli("activity", "sync", "--repo", "example", "--json"))["events"]
     assert not json.loads(cli(*COMMAND, "--json"))["events"]
@@ -318,6 +354,77 @@ def test_restrict_to_selected_projects_and_respect_task_and_repository_filters(
     assert len(view["events"]) == 1 and view["events"][0]["location"]["path"] == str(root)
     settings.write_text(json.dumps({"exclusions": {"githubRepositories": ["Example/Project"]}}))
     assert not json.loads(cli(*COMMAND, "--json"))["events"]
+    git(root, "remote", "remove", "origin")
+    (root / ".dale.json").write_text(
+        json.dumps({"tracker": {"github": {"repo": "example/project"}}})
+    )
+    assert not json.loads(cli(*COMMAND, "--json"))["events"]
     settings.write_text(json.dumps({"exclusions": {"unknown": ["private-data"]}}))
     assert "exclusions" in cli(*COMMAND, "--apply", success=False)
     assert not test_activity.events("example")
+
+
+def test_withheld_task_also_hides_historical_dale_data(
+    archive: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path.cwd()
+    append(archive, event(root, 1, evidence={"path": str(root / "sensitive.py")}))
+    cli(*COMMAND, "--apply")
+    test_daily.clickup(monkeypatch)
+    test_daily.connect("--exclude-list", "hidden", "--no-hooks")
+    cli("link", "86Ab")
+    assert "sensitive.py" in cli("status", "--json")
+    test_daily.clickup(monkeypatch, home="hidden")
+    for args in (("status",), ("status", "--offline"), ("standup", "--offline")):
+        result = cli(*args, "--json")
+        assert "withheld" in result and "sensitive.py" not in result and "DALE" not in result
+
+
+def test_delivery_owned_checkouts_do_not_receive_imported_notes(
+    archive: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path.cwd()
+    item = park(archive, root)
+    live = Mock(checkout=root, branch=item["branch"])
+    monkeypatch.setattr("wade.services.delivery.records.history", lambda _: [live])
+    assert not json.loads(cli(*COMMAND, "--json"))["checkpoints"]
+
+
+def test_git_recovery_includes_other_local_branches_without_implying_current_work(
+    archive: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = Path.cwd()
+    branch = git(root, "branch", "--show-current")
+    git(root, "switch", "-qc", "later")
+    for index in range(18):
+        (root / f"snapshot-{index}-{'x' * 160}").touch()
+    git(root, "add", ".")
+    monkeypatch.setattr(activity.safe_state, "MAX_STATE_FILE_BYTES", 2048)
+    git(root, "commit", "-qm", "test: other branch")
+    sha = git(root, "rev-parse", "HEAD")
+    at = datetime.fromtimestamp(int(git(root, "show", "-s", "--format=%ct", "HEAD")), UTC)
+    append(
+        archive,
+        event(
+            root,
+            1,
+            at=at,
+            kind="commit",
+            source="git-reconcile",
+            branch=None,
+            entity={"type": "commit", "sha": sha},
+            evidence={},
+        ),
+    )
+    git(root, "switch", "-q", branch)
+    email = git(root, "config", "user.email")
+    git(root, "config", "user.email", "")
+    assert "Git identity" in cli(*COMMAND, "--json")
+    git(root, "config", "user.email", email)
+    preview = json.loads(cli(*COMMAND, "--json"))
+    assert preview["events"][0]["partial"]
+    cli(*COMMAND, "--apply")
+    assert sha[:10] in cli("standup", "--offline")
+    assert "DALE" in cli("status", "--offline")
+    assert git(root, "branch", "--show-current") == branch

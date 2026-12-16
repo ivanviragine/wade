@@ -94,7 +94,9 @@ def _local(project: Registration, day: date) -> ProjectFacts:
     imported: dict[str, list[Evidence]] = defaultdict(list)
     for event in activity.history(project, since, until, notices=facts.gaps):
         if event.source == "dale":
-            imported[associations.filename(event.location)].append(event)
+            # Recovered commits share a checkout but may have no historical branch.
+            key = associations.filename(event.location.model_copy(update={"head": None}))
+            imported[key].append(event)
         elif event.kind in ("edit", "commit", "pr_action"):
             events[associations.filename(event.location)].append(event)
     for key, entries in events.items():
@@ -286,6 +288,8 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
     alias = facts.project.alias
     used: set[PullRequestKey] = set()
     for name, local in facts.local.items():
+        if name.startswith("dale:") and local.location.branch in facts.hidden:
+            continue  # A tracker refresh can withhold the source branch after the local read.
         link = facts.links.get(name)
         if name in facts.historical and (not link or link.pr not in facts.pulls):
             continue

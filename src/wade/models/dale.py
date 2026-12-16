@@ -6,7 +6,7 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field, StrictInt
 
 from wade.models.activity import Evidence, ReportFormat
 from wade.models.continuity import Checkpoint
@@ -23,6 +23,12 @@ class Filters(BaseModel):
 
 class Settings(BaseModel):
     enabled: bool = True
+    repository: str | None = Field(
+        None,
+        validation_alias=AliasChoices(
+            AliasPath("tracker", "github", "repository"), AliasPath("tracker", "github", "repo")
+        ),
+    )
     exclusions: Filters = Filters()
 
 
@@ -35,7 +41,7 @@ class Entry(BaseModel):
     version: Literal[1] = Field(alias="schemaVersion")
     repo: Path
     worktree: Path | None = None
-    branch: str = Field(min_length=1, max_length=1024)
+    branch: str | None = Field(min_length=1, max_length=1024)
     task: Reference | None = Field(None, alias="taskRef")
 
 
