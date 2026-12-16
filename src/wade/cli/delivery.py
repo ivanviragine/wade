@@ -139,7 +139,7 @@ def display_preview(result: Preview, *, reuse: bool = False, draft: bool = False
     if recipe.test_writer:
         typer.echo(
             f"Test first    {literal(_person(recipe.test_writer))}"
-            " · verify failure before implementation"
+            " · run proposed tests before implementation and verify failure"
         )
     typer.echo(f"Writer   {literal(_person(recipe.writer))} · {recipe.max_repairs} repairs max")
     if recipe.docs_writer:

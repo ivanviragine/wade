@@ -258,8 +258,8 @@ def push(run: Run, head: str, expected: str | None) -> None:
     )
 
 
-def advance_planning_base(root: Path, previous: str, revision: str) -> None:
-    """Only fast-forward. Keep local and ignored content intact across a planning pause."""
+def advance_start(root: Path, previous: str, revision: str) -> None:
+    """Only fast-forward. Keep local and ignored content intact before the implementation starts."""
     if not ancestor(root, previous, revision):
-        raise GitError("The planning branch was rewritten. Inspect it before replanning.")
+        raise GitError("The base was rewritten. Inspect the starting branch before continuing.")
     _git(root, "merge", "--ff-only", "--no-overwrite-ignore", revision)

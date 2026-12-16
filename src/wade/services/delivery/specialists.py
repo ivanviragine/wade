@@ -60,12 +60,24 @@ def _start_test(run: Run) -> TestFirst:
     target = run.trusted or run.preview.target
     if delivery_work.clean(run) != run.start:
         raise DeliveryError("Test first requires the unchanged starting code.")
+    if target.revision != run.start and not run.pr:
+        # Before a test proposal the clean task branch can pick up a repaired base.
+        delivery_work.advance_start(run.checkout, run.start, target.revision)
+        run.start = target.revision
+        run.fingerprint = candidate.fingerprint(run)
     run.head = run.start
     if run.fingerprint is None:
         run.fingerprint = candidate.fingerprint(run)
     if target.revision != run.start:
+        # Continuing a PR can require a verifier decision before the first check.
         paths = delivery_work.paths(run.checkout, target.revision, run.start)
-        verification.protect_checks(run, target.revision, run.start, paths)
+        if pending := verification.rules_changed(run, paths):
+            if not pending.question or not approval.confirm_action(
+                pending.question.description, preparation.resume_command(run)
+            ):
+                raise DeliveryError("Starting checks left unapproved.")
+            run.approvals.append(pending.question)
+            records.save(run)
     commands = target.config.checks.code
     if not commands:
         raise DeliveryError("Test first needs a trusted test command in checks.code.")
@@ -82,7 +94,11 @@ def _start_test(run: Run) -> TestFirst:
         checks="\n".join(f"{i}. {command}" for i, command in enumerate(commands, 1)),
     )
     draft = runtime.ask(run, "test_writer", person, prompt, Regression)
-    if draft.check > len(commands) or len(draft.expected_failure.strip()) < 6:
+    if (
+        draft.check > len(commands)
+        or len(draft.expected_failure.strip()) < 6
+        or len(draft.expected_failure.strip().splitlines()) != 1
+    ):
         raise DeliveryError(
             "The test writer must identify an approved check and a specific failure."
         )
@@ -92,7 +108,7 @@ def _start_test(run: Run) -> TestFirst:
         command=commands[draft.check - 1],
         paths=paths,
         expected_failure=draft.expected_failure.strip(),
-        blobs=delivery_work.blobs(run.checkout, tree, paths),
+        tree=tree,
     )
 
 
@@ -100,11 +116,15 @@ def _prove(run: Run, test: TestFirst) -> None:
     target = run.trusted or run.preview.target
     if test.command not in target.config.checks.code:
         raise DeliveryError("The approved test command changed. Check the project setup.")
-    state = candidate.inspect(run)
-    if state.checkout.head != run.start or not specialist_edits.staged_test(run, test):
-        raise DeliveryError(
-            "The starting test or code changed. Inspect the staged test before resuming."
-        )
+    tree = specialist_edits.test_tree(run, test.paths)
+    if tree != test.tree:
+        # The controller asks about edits before resuming. Recheck their scope here.
+        if not any(a.action == "include" and a.evidence == run.fingerprint for a in run.approvals):
+            raise DeliveryError("Inspect the changed test before resuming.")
+        verification.protect_checks(run, run.start, tree, test.paths)
+        test = test.model_copy(update={"tree": tree})
+    if candidate.fingerprint(run) != run.fingerprint:
+        raise DeliveryError("The proposed tests changed. Inspect them before resuming.")
     try:
         result = process.run_project_command(
             test.command, cwd=run.checkout, timeout=target.config.checks.timeout_seconds
@@ -115,11 +135,22 @@ def _prove(run: Run, test: TestFirst) -> None:
         raise DeliveryError("The test changed the checkout. Inspect it before continuing.")
     if result.returncode == 0:
         raise DeliveryError("The regression test already passes. It did not expose the issue.")
-    if result.returncode != 1 or test.expected_failure not in result.stdout + "\n" + result.stderr:
+    # A traceback can quote the assertion's source when an error occurred before it ran.
+    source = {
+        line.strip()
+        for path in test.paths
+        for line in (run.checkout / path).read_text(encoding="utf-8").splitlines()
+    }
+    reported = any(
+        test.expected_failure in line and line.lstrip("> |").strip() not in source
+        for line in (result.stdout + "\n" + result.stderr).splitlines()
+    )
+    if result.returncode != 1 or not reported:
         detail = verification.diagnostics(result.stdout, result.stderr)
         raise DeliveryError(
             f"Check the test setup. Expected {test.expected_failure!r}. Got {detail}"
         )
+    specialist_edits.preserve_test(run, tree)
     run.test_first = test.model_copy(update={"observed": True})
     records.save(run)
 

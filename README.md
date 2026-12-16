@@ -703,21 +703,27 @@ recipes:
 Run `wade implement 42 --recipe regression --preview` to see the participants
 and checks. Remove `--preview` to start. WADE asks each specialist for exact
 edits in a fresh read-only session and applies them in the task checkout.
-The implementation writer keeps the normal interactive session.
+The implementation writer keeps the normal interactive session. Approving
+a test-first run includes executing the proposed tests in your project
+environment before implementation starts.
 
 **Test first.** WADE checks the starting code, then runs the test writer's
 choice of a listed code check with just the proposed test changes. Use a
 test command that exits 1 on a failing assertion and includes its message
 in the output. WADE shows the expected failure it actually observed before
-launching the implementation writer. The same test files must remain intact
-and the check must pass on the combined change. Use `project.tests` to add
+launching the implementation writer. Keep the demonstrated test intact.
+You can change other tests in the same file. WADE checks the combined
+change and asks before replacing the check if base rules change.
+Use `project.tests` to add
 test locations outside conventional test directories and test filenames.
 
 If the setup fails, correct it and resume. WADE can retry the check without
 buying another test-writer call. If the test already passes or fails for
-another reason, inspect it in the task checkout. To request a replacement,
-restore the starting files there and resume. WADE preserves your edits
-until you make that choice. Choose a recipe without `test_writer` when
+another reason, inspect it in the task checkout. Correct the proposed test
+files and confirm your edits on resume to try the same expected failure
+again. Keep unrelated edits separate until the failure is reproduced.
+To request a replacement, restore the starting files there and resume.
+Choose a recipe without `test_writer` when
 adopting existing work. PR feedback corrections skip the test-first step.
 
 **Documentation repairs.** A missing documentation verdict with no

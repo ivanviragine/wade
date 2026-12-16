@@ -9,7 +9,7 @@ import pytest
 from crossby import api
 from crossby.models.ai import AIToolID
 
-from tests.integration import test_delivery
+from tests.integration import test_delivery, test_planning
 from tests.integration.delivery_project import PASS, PR, RULES, fake_writer, git
 from tests.integration.test_delivery import SUBMIT, Host, invoke, response
 
@@ -168,8 +168,9 @@ def test_wrong_failure_or_unexpected_pass_cannot_start_implementation(
     assert host.review.call_count == 1
 
 
-def test_deleting_the_regression_test_does_not_make_it_pass(
-    host: Host, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("substitute", ["", "echo 'exit 0' > tests/retry.sh"])
+def test_weakening_the_regression_test_does_not_make_it_pass(
+    host: Host, monkeypatch: pytest.MonkeyPatch, substitute: str
 ) -> None:
     setup(host, monkeypatch)
     host.review.side_effect = [regression(), response(PASS)]
@@ -179,6 +180,7 @@ def test_deleting_the_regression_test_does_not_make_it_pass(
         f"""
 echo 1 > limit
 mv tests/retry.sh ../saved-test
+{substitute}
 {SUBMIT} > ../rejected
 """,
     )
@@ -243,18 +245,28 @@ def test_fresh_work_on_a_pr_demonstrates_the_failure_on_that_pr(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup(host, monkeypatch)
-    fake_writer(host.root, monkeypatch, f"echo add > change.txt\n{SUBMIT}")
-    assert "Ready for review" in invoke("implement", "42")
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"echo '# prior change' >> check.sh\necho add > change.txt\n{SUBMIT}",
+    )
+    assert "settings" in invoke("implement", "42")
+    assert "Ready for review" in invoke("resume", "42")
     before = host.saved()
     from wade.services.delivery import flow
 
     host.review.side_effect = [regression(), response(PASS)]
     fake_writer(host.root, monkeypatch, f"echo 1 > limit\n{SUBMIT}")
+    host.prompt.reset_mock()
     reply = flow.continue_pr(
         before, "Change limit", "continue", show=lambda _: None, recipe="focused"
     )
     assert reply.kind == "published", reply.message
     run = host.saved()
+    assert any(
+        "check.sh" in call.args[0] and "settings" in call.args[0]
+        for call in host.prompt.call_args_list
+    )
     assert run.start == before.head and run.pr == before.pr and run.checkout == before.checkout
     assert run.test_first and run.test_first.observed
 
@@ -329,3 +341,134 @@ def test_documentation_proposal_cannot_overwrite_a_late_edit(
     saved = host.saved()
     assert (saved.checkout / "README.md").read_text() == "Another editor\n"
     assert saved.repairs == 1 and not saved.pr
+
+
+def test_inline_plan_refresh_runs_test_on_the_updated_starting_code(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch, SETTINGS.replace("planning: direct", "planning: if_missing"))
+    test = regression("test -s fix.py || { echo 'Expected one retry'; exit 1; }\n")
+    host.review.side_effect = [
+        response(test_planning.BLOCK),
+        response(test_planning.CLEAN),
+        test,
+        response(PASS),
+    ]
+    source = test_planning.file(host)
+    test_planning.planner(host, monkeypatch, f'{SUBMIT} --plan "{source}"')
+    assert "Specify rollback" in invoke("implement", "42", "--recipe", "focused")
+    test_delivery.change_base(host, "new.txt", "During planning")
+    test_planning.file(host, test_planning.PLAN + "\n## Rollback\nRevert the cap.\n")
+    out = invoke("resume", "42")
+    assert "Ready for review" in out, out
+    saved = host.saved()
+    author = next(a for a in saved.attempts if a.stage == "test_writer")
+    assert saved.trusted and author.head == saved.trusted.revision
+    assert "Revert the cap" in host.review.call_args_list[2].args[0].prompt
+
+
+def test_replaced_check_requires_approval_then_verifies_preserved_test(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch)
+    host.review.side_effect = [regression(), response(PASS)]
+    fake_writer(host.root, monkeypatch, "echo 1 > limit")
+    assert "parked" in invoke("implement", "42", "--recipe", "focused")
+    updated = "sh check.sh && echo verified > ../replacement"
+    test_delivery.change_base(host, ".wade.yml", RULES + SETTINGS.replace(CHECK, updated))
+    fake_writer(host.root, monkeypatch, SUBMIT)
+    host.prompt.return_value = False
+    assert "Writer not started" in invoke("resume", "42")
+    assert not (host.root.parent / "replacement").exists()
+    host.prompt.return_value = True
+    result = invoke("resume", "42")
+    assert "Ready for review" in result, result
+    assert (host.root.parent / "replacement").read_text().strip() == "verified"
+    assert any("regression" in item.args[0].lower() for item in host.prompt.call_args_list)
+
+
+def test_sibling_test_can_be_updated_without_weakening_regression(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch)
+    (host.root / "tests").mkdir(exist_ok=True)
+    test_delivery.change_base(
+        host, "tests/retry.sh", 'test "$(cat limit)" = 2\n\n# Regression cases\n'
+    )
+    host.review.side_effect = [
+        proposal(
+            "tests/retry.sh",
+            "# Regression cases\n",
+            "# Regression cases\n" + TEST,
+            check=1,
+            expected_failure="Expected one retry",
+        ),
+        response(PASS),
+    ]
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"""echo 1 > limit
+sed '1s/= 2/= 1/' tests/retry.sh > ../edited
+mv ../edited tests/retry.sh
+{SUBMIT}""",
+    )
+    result = invoke("implement", "42", "--recipe", "focused")
+    assert "Ready for review" in result, result
+    assert (host.saved().checkout / "tests/retry.sh").read_text().endswith(TEST)
+
+
+def test_green_base_after_fix_allows_recovery_before_test_proposal(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch)
+    test_delivery.change_base(host, "check.sh", "exit 1\n")
+    host.review.side_effect = [regression(), response(PASS)]
+    fake_writer(host.root, monkeypatch, f"echo 1 > limit\n{SUBMIT}")
+    assert "setup" in invoke("implement", "42", "--recipe", "focused").lower()
+    assert not host.review.called
+    test_delivery.change_base(host, "check.sh", SCRIPT)
+    result = invoke("resume", "42")
+    assert "Ready for review" in result, result
+    assert host.saved().start == git(host.root, "rev-parse", "HEAD")
+
+
+def test_edited_unproved_test_can_be_proved_but_not_unrelated_work(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch)
+    host.review.side_effect = [regression("exit 0\n"), response(PASS)]
+    fake_writer(host.root, monkeypatch, f"echo 1 > limit\n{SUBMIT}")
+    assert "already passes" in invoke("implement", "42", "--recipe", "focused")
+    checkout = host.saved().checkout
+    (checkout / "tests/retry.sh").write_text(TEST)
+    (checkout / "local").write_text("Keep local edits")
+    assert "parked" in invoke("resume", "42")
+    assert host.review.call_count == 1 and (checkout / "local").read_text() == "Keep local edits"
+    (checkout / "local").rename(host.root.parent / "local")
+    host.prompt.return_value = False
+    assert "parked" in invoke("resume", "42")
+    host.prompt.return_value = True
+    result = invoke("resume", "42")
+    assert "Ready for review" in result, result
+    assert host.review.call_count == 2
+
+
+def test_source_line_in_traceback_does_not_establish_an_assertion_failure(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch)
+    test_delivery.change_base(
+        host,
+        "check.sh",
+        """if test -f tests/retry.sh; then
+echo '>       assert limit() == 1, "Expected one retry"'
+echo 'E       NameError: name limit is not defined'
+exit 1
+fi
+""",
+    )
+    host.review.return_value = regression('assert limit() == 1, "Expected one retry"\n')
+    fake_writer(host.root, monkeypatch, "touch ../launched")
+    result = invoke("implement", "42", "--recipe", "focused")
+    assert "test setup" in result and not (host.root.parent / "launched").exists()

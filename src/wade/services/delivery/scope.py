@@ -92,13 +92,23 @@ def refresh(run: Run) -> Reply | None:
         new.project.docs,
         new.project.tests,
     )
+    replacement = ""
+    if run.preview.recipe.test_writer and not new.checks.code:
+        raise DeliveryError(
+            "Test first needs a code check on the base. Restore it before resuming."
+        )
+    if changed and run.test_first and run.test_first.command not in new.checks.code:
+        replacement = (
+            f" The original regression check ({run.test_first.command}) was removed. "
+            f"Confirm that the new checks cover {', '.join(run.test_first.paths)}."
+        )
     if changed and (
         pending := gates.decide(
             run,
             "checks",
             target.config_digest,
             f"Verification changed on {target.base}. Use {new.checks.code} and {new.checks.docs} "
-            f"with the updated rules at {target.revision[:10]}?",
+            f"with the updated rules at {target.revision[:10]}?{replacement}",
         )
     ):
         return pending

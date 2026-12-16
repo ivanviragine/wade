@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from wade.git import candidate, delivery_work
+from wade.git import candidate, delivery_work, specialist_edits
 from wade.git.delivery import committed_file
 from wade.git.knowledge import publication_ref
 from wade.models.run import CheckResult, Reply, Run
@@ -315,11 +315,11 @@ def verify(run: Run, paths: tuple[str, ...]) -> Reply | None:
     target = run.trusted or run.preview.target
     test = run.test_first
     if run.preview.recipe.test_writer:
-        if not test or not test.observed or test.command not in target.config.checks.code:
+        if not test or not test.observed or not target.config.checks.code:
             raise DeliveryError(
                 "Missing original failing test or approved command. Inspect the test setup."
             )
-        if not run.head or delivery_work.blobs(run.checkout, run.head, test.paths) != test.blobs:
+        if not specialist_edits.includes_test(run, test):
             return gates.repair(
                 run, ["Restore the original regression test. " + ", ".join(test.paths)]
             )

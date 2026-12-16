@@ -163,7 +163,7 @@ def _verify(plan: PlanRun, *, sync: bool = False) -> None:
         if not sync:
             raise DeliveryError("The base moved. Resume to review against the updated base.")
         _unchanged(plan)
-        delivery_work.advance_planning_base(plan.checkout, plan.target.revision, target.revision)
+        delivery_work.advance_start(plan.checkout, plan.target.revision, target.revision)
         plan.target = target
         records.save(plan)
 
@@ -415,7 +415,9 @@ def for_delivery(run: Run) -> Reply | None:
         preparation.check_scope(run, plan.target)
         _unchanged(plan)
         if plan.target.revision != run.preview.target.revision:
+            # The inline planner fast-forwarded this checkout before approval.
             run.trusted = plan.target
+            run.start = plan.target.revision
         run.preview = run.preview.model_copy(update={"plan": accepted})
         run.phase = "preparing"
         return None

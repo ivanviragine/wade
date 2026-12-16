@@ -128,7 +128,7 @@ class Regression(Changes):
 class TestFirst(Settings):
     command: str
     paths: tuple[str, ...]
-    blobs: str
+    tree: str
     expected_failure: str
     observed: bool = False
 
