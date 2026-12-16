@@ -176,6 +176,17 @@ if {SUBMIT} --fixed '1=incomplete' > ../invalid 2>&1; then exit 11; fi
         "T2": "disputed",
         "report/local/1": "addressed",
     }
+    stats = json.loads(invoke("stats", "--offline", "--json"))
+    correction, original = stats["samples"]
+    assert correction["kind"] == "feedback" and original["kind"] == "implementation"
+    review = original["reviews"][-1]
+    assert (
+        review["revised"]
+        and review["resolved_threads"] == review["addressed"] == 1
+        and review["disputed"] == 1
+    )
+    assert correction["reviews"][-1]["rounds"] == 0
+    assert "guard already present" not in json.dumps(stats)
     assert records.pr_budget(PR, None) == budget
     assert host.pull["isDraft"] is False and "Keep my release note" in str(host.pull["body"])
     assert host.mutations.count("createPullRequest") == 1
@@ -273,6 +284,13 @@ def test_dispute_only_does_not_change_pr(
     assert current.phase == "published" and current.publication.covers_task is not changed
     assert current.feedback and bool(current.publication.reviewed_base) is not changed
     assert current.head == prior.head and host.mutations == mutations
+    report = json.loads(invoke("stats", "--offline", "--json"))
+    assert report["totals"]["delivered"] == 1 and report["totals"]["samples"] == 2
+    response, original = report["samples"]
+    assert response["delivered"] is None and response["feedback"] == {"disputed": 1}
+    assert response["reviews"][-1]["result"] == "skipped"
+    assert original["reviews"][-1]["disputed"] == 1
+    assert not original["reviews"][-1]["revised"]
     assert not reviews.writes and not host.review.called
 
 

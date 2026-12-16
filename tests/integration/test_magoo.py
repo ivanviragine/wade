@@ -80,6 +80,17 @@ def test_branch_and_pr_use_distinct_targets_and_budgets(site: GitHub, panel: Pat
     budget = records.pr_budget(PR, None)
     assert budget.heads == (saved.head,) and budget.magoo_profile == "deep"
     assert len(budget.attempts) == 1 and budget.attempts[0].stage == "pr_review"
+    report = json.loads(invoke("stats", "--json"))
+    panels = [a for a in report["attempts"] if a["source"] == "panel"]
+    assert [(a["stage"], a["sessions"]["count"]) for a in panels] == [
+        ("implementation_review", 5),
+        ("pr_review", 5),
+    ]
+    assert report["totals"]["attempts"] == 4
+    assert report["totals"]["reported_usd"] == 0.06
+    assert report["totals"]["partial_panels"] == 2
+    assert "partial panel" in invoke("stats", "--offline")
+    assert report["samples"][0]["reviews"][-1]["result"] == "clean"
     assert not site.requests and dev.mutations == ["createPullRequest"]
     status = json.loads(invoke(*REVIEW, "--json"))
     assert not status["missing"] and not status["reviews"] and not status["decision"]
@@ -210,6 +221,10 @@ def test_advice_is_visible_and_blockers_still_count(
     assert "local findings" in invoke("status")
     assert "local findings" in invoke("today", "--offline")
     assert bool(json.loads(invoke(*MERGE, "--json"))["blockers"]) == (mode == "held")
+    review = json.loads(invoke("stats", "--offline", "--json"))["samples"][0]["reviews"][-1]
+    assert review["result"] == "findings"
+    assert review["blockers"] == int(mode == "held")
+    assert review["advisory"] == int(mode != "held")
 
 
 def test_optional_review_never_holds_up_delivery(

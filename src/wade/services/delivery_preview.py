@@ -127,8 +127,8 @@ def choices(request: Preview) -> tuple[str, ...]:
     return (request.recipe.name, *(name for name in names if name != request.recipe.name))
 
 
-def check_visibility(plan: PlanRun) -> None:
-    """Withhold even recovery instructions until all saved task links are visible."""
+def plan_links(plan: PlanRun) -> dict[TaskKey, str | None]:
+    """Collect task identities from the whole bundle, including partial publications."""
     tasks = {record.task: record.custom_id for record in plan.accepted.values()}
     if plan.task:
         tasks[plan.task] = plan.custom_id
@@ -136,12 +136,23 @@ def check_visibility(plan: PlanRun) -> None:
         # Creation can succeed just before the read-back was interrupted.
         for key in plan.publication.created.values():
             tasks.setdefault(key, None)
+    return tasks
+
+
+def plan_bases(plan: PlanRun) -> set[str]:
+    """A split bundle inherits exclusions from every participating base."""
+    return {plan.target.base, *(item.base for item in plan.tasks)}
+
+
+def check_visibility(plan: PlanRun) -> None:
+    """Withhold even recovery instructions until all saved task links are visible."""
+    tasks = plan_links(plan)
     if not tasks:
         return
     current = resolve_target(plan.root, explicit=plan.target.base)
     rules = personal.delivery_rules(plan.common, current.config.exclude)
     # A split bundle is displayed as a whole. Respect every participating base.
-    for base in {item.base for item in plan.tasks} - {current.base}:
+    for base in plan_bases(plan) - {current.base}:
         if extra := resolve_target(plan.root, explicit=base).config.exclude:
             rules = personal.combine(rules, extra)
     for key, alias in tasks.items():

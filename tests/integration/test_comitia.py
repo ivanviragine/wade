@@ -54,6 +54,10 @@ def test_exact_bundle_and_read_only_preview(host: Host, panel: Path) -> None:
     assert attempt.comitia and attempt.comitia.recipe == "migration"
     assert attempt.comitia.run_id == 82 and attempt.comitia.prior is None
     assert attempt.comitia.sessions and attempt.comitia.sessions.reported_cost_usd is None
+    report = json.loads(invoke("stats", "--offline", "--json"))
+    assert report["totals"]["reported_usd"] is None and report["totals"]["missing_cost"] == 1
+    assert report["attempts"][0]["actor"].startswith("comitia/migration")
+    assert report["attempts"][0]["sessions"]["count"] == 2
     content = (panel / "82.input").read_text()
     for expected in ("Limit retries", "PLAN-retry.md", "PLAN-deploy.md", "One retry per call"):
         assert expected in content

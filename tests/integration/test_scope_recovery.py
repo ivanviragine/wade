@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import Mock
 
 import pytest
 
 from tests.integration import test_delivery, test_plan_publication, test_planning
-from tests.integration.delivery_project import PASS, fake_writer
+from tests.integration.delivery_project import PASS, fake_writer, git
 from tests.integration.test_delivery import BLOCK, CLI, SUBMIT, Host, change_base, invoke, response
 from wade.models.activity import Exclusions, Registration, Registry
 from wade.services import personal
@@ -45,6 +46,7 @@ def test_excluded_member_hides_publication_progress(
     assert plan.publication
     key = next(iter(plan.publication.created.values()))
     exclude(host, key.task_id)
+    assert plan.id not in invoke("stats", "--offline", "--json")
     for flag in ("--preview", "--json"):
         out = invoke("plan", "--resume", plan.id, flag, code=1)
         assert "excluded" in out
@@ -91,8 +93,18 @@ def test_new_exclusion_on_a_child_base_hides_its_saved_publication(host: Host) -
     plan = test_planning.saved(host)
     assert plan.publication and plan.target.base == "trunk"
     child = next(iter(plan.publication.created.values()))
+    git(host.root, "fetch", "origin", "refs/heads/trunk:refs/remotes/origin/trunk")
+    assert plan.id in invoke("stats", "--json")
+    assert plan.id in invoke("stats", "--offline", "--json")
+    original = (host.root / ".wade.yml").read_text()
     change_base(
         host, ".wade.yml", test_delivery.CONFIG + f"exclude: {{tasks: ['{child.task_id}']}}\n"
     )
+    # The primary checkout still has the old permissions. Only origin/integration changed.
+    (host.root / ".wade.yml").write_text(original)
+    for args in ((), ("--offline",)):
+        result = json.loads(invoke("stats", "--json", *args))
+        assert not result["attempts"] and not result["samples"] and not result["comparisons"]
+        assert result["totals"]["reported_usd"] is None
     out = invoke("plan", "--resume", plan.id, "--json", code=1)
     assert "excluded" in out and child.task_id not in out

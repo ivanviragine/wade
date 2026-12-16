@@ -256,6 +256,10 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
         public = summary
     problems = [f.description for f in result.findings if f.blocking]
     missing = doc_problem(result, docs)
+    # Store the original gate outcome. A later checkout may have different docs.
+    for item in run.attempts:
+        if item.assessment is result or item.assessment is public:
+            item.docs_valid = missing is None
     if missing:
         problems.append(missing)
     if problems:

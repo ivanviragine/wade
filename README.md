@@ -922,6 +922,48 @@ separates missing estimates, unavailable time, blocked tasks and excess
 demand. Use `--json` for structured results and `--repo` for one project.
 Only explicit `standup --plan` entries become commitments.
 
+### Compare delivery outcomes
+
+```bash
+wade stats
+wade stats --repo payments --offline
+wade stats --json
+```
+
+Use the current repository or a registered alias. WADE groups runs from
+its linked checkouts by kind of work, starting complexity and whether a
+plan was already available. Compare recipe revisions, reviewers and
+author–reviewer pairings within each stage. A planner and a writer can
+use the same tool but answer different review questions.
+
+Each row covers whole runs, so the same work can appear in multiple rows.
+**Sent** counts confirmed publications, including drafts. A later push or change
+of target appears under **changed**, even on an open PR.
+**Reviews** counts runs with a completed assessment or a decisive PR response
+from that reviewer. A completed review can still report incomplete coverage
+or require documentation. `--json` includes those outcomes for each attempt.
+Pending requests, abandoned attempts and work without
+a PR remain visible. **Approvals** counts recorded decisions beyond launch.
+**Reworked** counts runs with a new revision after assessment or a later
+feedback push. A changed head alone doesn't tell you why someone changed it.
+
+Read costs as reported subtotals in USD. A missing price stays unknown.
+WADE flags partial panel totals when some tools reported no price. Even
+when every tool reported a price, a panel may lack per-turn coverage.
+The median covers completed runs with timing evidence, including time
+spent parked. Compare sample sizes and gaps before drawing conclusions.
+Use `--json` for individual attempts, rounds, focused checks, outcomes,
+review targets and feedback counts. A cancelled follow-up leaves the last
+completed review on its original target. A later local commit doesn't erase
+a draft already shared on GitHub. No stats command starts a tool, requests a
+review or changes a PR.
+
+Before reading PRs or counting usage, WADE checks the exclusions on each
+target branch, including every base in a split plan. `--offline` uses the
+last fetched origin branches and skips the PR refresh. Missing branches or
+a mismatch with previously observed restrictions hide the affected work.
+Fetch the branches and run `wade stats` online to refresh.
+
 ### Deliver work you already started
 
 ```bash

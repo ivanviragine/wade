@@ -26,6 +26,7 @@ class ReviewSignal(Settings):
 class PullHealth(Settings):
     pr: Pull = Field(exclude=True)
     repository_id: str
+    author: str | None = None
     base_head: str
     mergeable: str
     merge_state: str

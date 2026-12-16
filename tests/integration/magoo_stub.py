@@ -208,6 +208,17 @@ result = dict(
     ],
     receipts=receipts,
 )
-history = dict(**result, usage=dict(count=5, reported_cost_usd=None, tokens_by_tool={}))
+history = dict(
+    **result,
+    usage=dict(
+        count=5,
+        reported_cost_usd=0.03,
+        cost_reported_by=["claude"],
+        tokens_by_tool={
+            "claude": dict(turns=3, reported_turns={}),
+            "codex": dict(turns=2, reported_turns={}),
+        },
+    ),
+)
 (home / str(number)).write_text(json.dumps(history))
 emit(result, code)

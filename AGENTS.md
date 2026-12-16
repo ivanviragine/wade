@@ -400,6 +400,11 @@ blocks. Keep user-granted Google Calendar settings private in
 in output. Unknown capacity is distinct from zero. Calendar suggestions
 and Crossby quota previews never authorize actions or add standup plans.
 
+Use `services/outcomes.py` to join run, plan and PR receipts with public
+Crossby usage by attempt ID. Keep panel totals separate from unlinked
+history. `services/statistics.py` compares runs in the same starting
+conditions. Usage and observed PR state never certify a review or a merge.
+
 Project only run metadata into daily work through `services/daily_delivery.py`.
 `services/status_hints.py` owns local mismatch reminders. Keep task writes in
 `services/task_status.py`. A standalone action refreshes evidence after
