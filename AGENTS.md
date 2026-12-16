@@ -304,6 +304,12 @@ selected base. Keep file contents out of tracker updates and PR summaries.
 Use `delivery/scope.py` to compare changes. Verify against the current
 task, document versions and accepted plan before publication.
 
+Standalone scope checks use `services/scope_inputs.py` and `git/scope.py`
+for bounded evidence. Keep the read-only Crossby comparison in an empty
+directory. `services/scope_check.py` owns local suggestions and rechecks
+before publication through the same tracker adapters as planned tasks.
+Scope suggestions cannot certify a review or authorize a tracker write.
+
 For plan publication use `delivery/plan_publication.py`. Require the
 approved bundle or a matching bounded launch decision. Create prerequisites
 first, read back identities with `planned_tasks.py` and use `plan_drafts.py`

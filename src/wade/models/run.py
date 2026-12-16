@@ -25,7 +25,9 @@ from wade.models.recipe import (
 from wade.models.task import Complexity
 
 Phase = Literal["preparing", "planning", "writing", "closing", "decision", "parked", "published"]
-Stage = Literal["writer", "planner", "plan_review", "implementation_review", "docs", "pr_review"]
+Stage = Literal[
+    "writer", "planner", "plan_review", "implementation_review", "docs", "pr_review", "scope_check"
+]
 
 
 class StatusAction(Settings):

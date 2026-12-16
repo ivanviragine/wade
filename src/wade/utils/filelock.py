@@ -34,10 +34,11 @@ def file_lock(
     *,
     create_parent: bool = True,
     resolve_path: bool = True,
+    blocking: bool = True,
 ) -> Iterator[None]:
     """Hold an exclusive cross-process lock for a read-modify-write cycle on *path*.
 
-    Blocks on a sibling ``.<name>.lock`` file so the whole load+mutate+persist is
+    By default, waits on a temporary lock file so the whole load+mutate+persist is
     observed as one atomic unit — an atomic file write protects against *torn*
     writes, not against two processes each loading a snapshot and the second
     clobbering the first (lost update).
@@ -54,6 +55,7 @@ def file_lock(
             the lock is held) and never as a sibling of it (so it can't dirty a
             tracked file's directory). All processes locking the same absolute path
             still rendezvous on the same lock file.
+        blocking: When false, raise BlockingIOError immediately on contention.
         create_parent: Create the guarded path's parent first. Callers whose own
             state layer enforces no-follow directory creation set this false so
             taking a lock cannot create directories through a symlink.
@@ -70,7 +72,7 @@ def file_lock(
     fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o644)
     try:
         if fcntl is not None:
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            fcntl.flock(fd, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
         else:  # pragma: no cover -- Windows path
             # msvcrt locks a byte range; ensure the file has at least 1 byte.
             if os.fstat(fd).st_size == 0:
@@ -82,9 +84,11 @@ def file_lock(
             while True:
                 os.lseek(fd, 0, os.SEEK_SET)
                 try:
-                    msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                    msvcrt.locking(fd, msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
                     break
                 except OSError as exc:
+                    if not blocking and exc.errno in (errno.EACCES, errno.EDEADLOCK):
+                        raise BlockingIOError("File is locked.") from exc
                     if exc.errno != errno.EDEADLOCK:
                         raise
         yield

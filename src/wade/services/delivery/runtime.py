@@ -7,9 +7,11 @@ import json
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypeVar
 
 from crossby import api
 from crossby.ai_tools import AbstractAITool
+from pydantic import BaseModel
 
 from wade.models.recipe import Participant, Preview
 from wade.models.run import Assessment, Attempt, PlanRun, Run, Stage
@@ -27,7 +29,12 @@ def effort(person: Participant) -> api.EffortLevel | None:
 
 
 def request(
-    person: Participant, root: Path, prompt: str, *, readable_dirs: tuple[Path, ...] = ()
+    person: Participant,
+    root: Path,
+    prompt: str,
+    *,
+    readable_dirs: tuple[Path, ...] = (),
+    schema: type[BaseModel] = Assessment,
 ) -> api.AskRequest:
     return api.AskRequest(
         backend=api.CliBackend(tool=person.tool, model=person.model, effort=effort(person)),
@@ -38,7 +45,7 @@ def request(
         require_blocked=frozenset(
             {api.RestrictionChannel.FILE_EDITS, api.RestrictionChannel.SHELL_WRITES}
         ),
-        response_schema=Assessment.model_json_schema(),
+        response_schema=schema.model_json_schema(),
     )
 
 
@@ -92,17 +99,24 @@ def preflight(preview: Preview, root: Path) -> None:
         check_review(request(person, root, load_prompt_template("delivery-review.md")))
 
 
-def _assessment(result: api.AskResult, person: Participant) -> Assessment:
+_Response = TypeVar("_Response", bound=BaseModel)
+
+
+def structured(result: api.AskResult, person: Participant, schema: type[_Response]) -> _Response:
     if not result.succeeded or result.denials or result.provenance.tool != person.tool:
         raise DeliveryError(f"{person.tool} could not complete the review ({result.status}).")
     if not isinstance(result.output, api.JsonOutput):
         raise DeliveryError("Reviewer returned no structured assessment.")
     try:
-        value = Assessment.model_validate_json(
+        return schema.model_validate_json(
             json.dumps(result.output.value, allow_nan=False), strict=True
         )
     except (TypeError, ValueError):
         raise DeliveryError("Review output did not satisfy the requested schema.") from None
+
+
+def _assessment(result: api.AskResult, person: Participant) -> Assessment:
+    value = structured(result, person, Assessment)
     if not value.summary.strip() or any(not f.description.strip() for f in value.findings):
         raise DeliveryError("Reviewer returned an empty assessment or finding.")
     return value
@@ -111,6 +125,10 @@ def _assessment(result: api.AskResult, person: Participant) -> Assessment:
 def finish(run: Run | PlanRun, attempt: Attempt) -> None:
     attempt.finished = datetime.now(UTC)
     records.save(run)
+    record_usage(run.root, run.checkout, attempt)
+
+
+def record_usage(root: Path, checkout: Path, attempt: Attempt) -> None:
     if attempt.outcome == "running":
         return
     with suppress(api.UsageHistoryError, OSError, ValueError):
@@ -119,8 +137,8 @@ def finish(run: Run | PlanRun, attempt: Attempt) -> None:
                 attempt_id=attempt.id,
                 app="wade",
                 workflow="wade." + attempt.stage,
-                project=run.root,
-                working_dir=run.checkout,
+                project=root,
+                working_dir=checkout,
                 tool=attempt.participant.tool,
                 model=attempt.participant.model,
                 effort=effort(attempt.participant),

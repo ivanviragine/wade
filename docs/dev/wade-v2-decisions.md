@@ -260,3 +260,14 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Resolve changed checks at the terminal that resumes the run.** The operator can accept revised verification commands immediately or leave the checkout parked without paying for a writer. Check for newly mandatory review stages at the same point. Preserve the original launch settings and record the active base separately, as during closing.
 
 **Bind the text the developer linked.** A branch link follows the selected base. A same-repository permalink fixes a commit in its history and continues to resolve after merge. Use CommonMark heading boundaries even inside managed sections. Store shared text once per version in the saved plan, verify it on read, and give the reviewer one copy with each referring task identified. Count unique document bytes across the bundle. This keeps a large shared spec from being repeated in every child.
+
+
+## E4 · Scope checks and reminders
+
+**One independent comparison.** Use the current branch's linked task or delivery and allow an exact task ID for ordinary work. Keep the agreed base and plan of a managed run. A branch can have new commits, staged changes and untracked files. Compare from the fork point through the index to the visible worktree. Bound the excerpt, make omissions explicit and check content beyond the excerpt for drift. Leave the Markdown tracker out of the diff so appending a task cannot invalidate an otherwise identical comparison.
+
+**Separate review from creation.** Preflight one read-only Crossby request in an empty directory. Supply the filtered evidence directly. Retain a summary and proposals with input digests outside the checkout. Reuse a matching result to avoid another model call. No change to writer state or review budgets. A follow-up is independent because new work should not silently change the source task's closure rules. Use ClickUp's verified home list even when the project's default list differs. Never substitute a list after a failed lookup.
+
+**Keep reminders local.** One day lets a developer defer a suggestion without configuring schedules. A change of status target or a new comparison can supply fresh evidence. Keep the full preview and terminal decision for creation, recheck the original destination and look for the exact marker after a lost response.
+
+**Remember completed work across comparisons.** A verified follow-up belongs to the source task, destination, title and body. An edit to the code or the evidence can change a reminder without justifying a second copy of the same task. Record a pending attempt before writing. Allow readback after a changed or closed brief. If there is no match, require fresh confirmation against unchanged scope and look again before retrying. A dismissal applies to the evidence shown. Read the last saved report during another terminal's prompt and let competing actions return immediately.

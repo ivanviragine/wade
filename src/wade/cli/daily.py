@@ -119,6 +119,9 @@ def status_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = Fals
                 )
             if item.waiting_for:
                 typer.echo(literal("  Waiting for review from " + ", ".join(item.waiting_for)))
+            for follow_up in item.follow_ups:
+                typer.echo(literal(f"  Follow-up · {follow_up.title} · {follow_up.evidence}"))
+                typer.echo(literal(f"    {follow_up.command}"))
             if item.suggestion:
                 typer.echo(literal(f"  Suggested status · {item.suggestion} · {item.command}"))
         _show_coverage(data.coverage)
@@ -128,6 +131,9 @@ def _attention(action: Action) -> str:
     label = literal(f"{', '.join(action.projects)} · {action.subject} · {action.reason}")
     if action.command:
         label += "\n      " + literal(action.command)
+    for follow_up in action.follow_ups:
+        label += "\n      " + literal(f"Follow-up · {follow_up.title} · {follow_up.evidence}")
+        label += "\n      " + literal(follow_up.command)
     return label
 
 

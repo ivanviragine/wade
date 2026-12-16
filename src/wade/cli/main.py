@@ -945,6 +945,7 @@ from wade.cli.project import project_app  # noqa: E402
 from wade.cli.published import merge_cmd, review_pr_cmd  # noqa: E402
 from wade.cli.review import review_app  # noqa: E402
 from wade.cli.review_pr_comments_session import review_pr_comments_session_app  # noqa: E402
+from wade.cli.scope_check import scope_check_cmd  # noqa: E402
 from wade.cli.session import session_app  # noqa: E402
 from wade.cli.skills import skills_app  # noqa: E402
 from wade.cli.task import task_app  # noqa: E402
@@ -966,6 +967,7 @@ app.command("merge", rich_help_panel="Workflow")(merge_cmd)
 review_app.command("pr")(review_pr_cmd)
 app.command("park", rich_help_panel="Daily work")(park_cmd)
 app.command("resume", rich_help_panel="Daily work")(resume_cmd)
+app.command("scope-check", rich_help_panel="Daily work")(scope_check_cmd)
 app.command("link", rich_help_panel="Daily work")(link_cmd)
 app.command("unlink", rich_help_panel="Daily work")(unlink_cmd)
 app.command("status", rich_help_panel="Daily work")(status_cmd)

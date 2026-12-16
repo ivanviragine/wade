@@ -140,6 +140,13 @@ class ProjectFacts(BaseModel):
     sources: list[Coverage] = Field(default_factory=list)
 
 
+class ScopeReminder(_Fact):
+    id: str
+    title: str
+    evidence: str
+    command: str
+
+
 class Work(BaseModel):
     """One verified task, distinct PR or independent checkout."""
 
@@ -148,6 +155,7 @@ class Work(BaseModel):
     local: list[LocalWork] = Field(default_factory=list)
     pulls: list[PullFact] = Field(default_factory=list)
     commits: list[Evidence] = Field(default_factory=list)
+    follow_ups: tuple[ScopeReminder, ...] = ()
     suggestion: str | None = None
     command: str | None = None
     uncertain: bool = False
@@ -159,6 +167,7 @@ class Work(BaseModel):
 
 
 class Action(_Fact):
+    follow_ups: tuple[ScopeReminder, ...] = ()
     project: str
     projects: tuple[str, ...]
     subject: str

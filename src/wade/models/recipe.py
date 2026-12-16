@@ -218,14 +218,19 @@ class PlanMatch(Settings):
     scaffold: Scaffold | None = None
 
 
-class DeliveryTarget(Settings):
+class ReferenceBase(Settings):
+    """A source for reading requirements, including a personal tracker connection."""
+
     base: str
-    default_branch: str
     revision: str
+    config: DeliveryConfig
+
+
+class DeliveryTarget(ReferenceBase):
+    default_branch: str
     reason: str
     source: Literal["base", "init"]
     config_digest: str
-    config: DeliveryConfig
 
 
 class SetupApproval(Settings):

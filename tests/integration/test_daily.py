@@ -1031,6 +1031,8 @@ def test_standalone_clickup_approval_readback_and_retry(
     assert edit(20) is None
     approve = Mock(return_value=False)
     monkeypatch.setattr(approval, "confirm_action", approve)
+    assert "Snoozed" in cli(*shlex.split(work["command"])[1:], "--snooze")
+    assert not approve.called and linked()["suggestion"] is None
     assert "dismissed" in cli(*shlex.split(work["command"])[1:])
     assert linked()["suggestion"] is None
     assert edit(21) is None

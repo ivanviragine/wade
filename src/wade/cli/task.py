@@ -212,9 +212,12 @@ def update(
     ),
     comment: str | None = typer.Option(None, "--comment", help="Comment text to add."),
     status: str | None = typer.Option(None, "--status", help="Apply a verified status suggestion."),
+    snooze: bool = typer.Option(False, "--snooze", help="Hide this status suggestion for one day."),
     repo: str | None = typer.Option(None, "--repo", help="Registered alias for a status change."),
 ) -> None:
     """Update a task or apply the suggested move from wade today."""
+    if snooze and status is None:
+        raise typer.BadParameter("Use --snooze with the suggested --status.")
     if status is not None:
         from wade.cli.activity import personal_errors
         from wade.services import task_status
@@ -223,7 +226,7 @@ def update(
         if plan_file is not None or comment is not None:
             raise typer.BadParameter("Apply --status separately from body edits and comments.")
         with personal_errors():
-            typer.echo(literal(task_status.update(repo or ".", number, status)))
+            typer.echo(literal(task_status.update(repo or ".", number, status, snooze=snooze)))
         return
     if repo is not None:
         raise typer.BadParameter("Use --repo with --status.")

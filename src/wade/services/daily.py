@@ -30,6 +30,7 @@ from wade.services import (
     daily_delivery,
     daily_sources,
     personal,
+    scope_check,
     status_hints,
 )
 from wade.services.daily_views import actions, after_link, command, suggestion
@@ -524,6 +525,24 @@ def collect(
         task = item.task
         if not task or day != date.today() or item.uncertain or not item.local:
             continue
+        try:
+            item.follow_ups = tuple(
+                reminder
+                for row in item.local
+                if row.snapshot
+                for reminder in scope_check.reminders(
+                    row.snapshot, task, by_alias[row.project].rules
+                )
+            )
+        except (ValueError, OSError):
+            coverage.append(
+                Coverage(
+                    project=item.project,
+                    source="scope",
+                    state="unavailable",
+                    gaps=("check saved scope suggestions",),
+                )
+            )
         sources = [by_alias[a] for a in item.projects]
         tracker = sources[0].tracker
         if not tracker or not all(
