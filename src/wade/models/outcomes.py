@@ -89,6 +89,7 @@ class Counts(Settings):
     attempts: int
     failed_attempts: int
     missing_cost: int
+    partial_panels: int
     reported_usd: float | None
     median_elapsed_seconds: float | None
     missing_elapsed: int

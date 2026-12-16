@@ -14,10 +14,12 @@ from tests.integration import test_delivery, test_delivery_status, test_pr_coord
 from tests.integration.delivery_project import PR, git
 from tests.integration.test_delivery import Host, invoke, submitted
 from tests.integration.test_pr_coordination import GitHub, deliver
+from wade.models.config import ProviderID
+from wade.models.continuity import TaskKey
 from wade.models.outcomes import Statistics
 from wade.models.run import Attempt
 from wade.providers import published
-from wade.services.delivery import records, runtime
+from wade.services.delivery import planning, records, runtime
 
 host = test_delivery.host
 site = test_pr_coordination.site
@@ -179,3 +181,63 @@ def test_external_review_request_and_reply_cost_no_round(
     assert after_comment.reviewers["github/alex"] == "commented"
     assert after_comment.result == "approved"
     assert not site.requests and not records.pr_budget(PR, None).heads
+
+
+def test_shared_attempt_prefers_completed_then_latest_receipt_for_all_rows(host: Host) -> None:
+    work = submitted(host)
+    work.controller = None
+    attempt = Attempt(
+        stage="implementation_review",
+        participant=work.preview.recipe.writer,
+        head="a" * 40,
+        material="same",
+        round=1,
+    )
+    attempt.finished = datetime.now(UTC)
+    attempt.outcome = "failed"
+    work.attempts = [attempt]
+    records.save(work)
+    later = work.model_copy(deep=True)
+    later.id = uuid4().hex
+    later.attempts[0].finished = datetime.now(UTC)
+    later.attempts[0].outcome = "succeeded"
+    later.attempts[0].assessment = test_delivery.PASS
+    later.attempts[0].usage = api.RunUsage(
+        scope="invocation", source="native", reported_cost_usd=0.25
+    )
+    records.save(later)
+    newest = later.model_copy(deep=True)
+    newest.id = uuid4().hex
+    newest.attempts[0].finished = None
+    newest.attempts[0].outcome = "running"
+    newest.attempts[0].usage = None
+    newest.attempts[0].assessment = None
+    records.save(newest)
+    report = stats("--offline")
+    assert report.totals.attempts == 1 and report.totals.reported_usd == 0.25
+    assert report.totals.failed_attempts == 0 and len(report.samples) == 3
+    assert {s.reviews[1].result for s in report.samples} == {"clean"}
+
+
+def test_inline_plan_uses_its_owning_clickup_delivery_visibility(host: Host) -> None:
+    run = submitted(host)
+    run.preview = run.preview.model_copy(
+        update={
+            "key": TaskKey(provider=ProviderID.CLICKUP, scope="team", task_id="42"),
+            "list_id": "permitted",
+            "custom_id": "PAY-142",
+        }
+    )
+    run.phase = "planning"
+    records.save(run)
+    plan = planning._existing(run.root, run.common, run.preview, run)
+    plan.attempts = [Attempt(stage="planner", participant=run.preview.recipe.writer, material="")]
+    records.save(plan)
+    config = run.root / ".wade.yml"
+    original = config.read_text()
+    config.write_text(original + "\nexclude: {lists: [another]}\n")
+    report = stats("--offline")
+    assert report.totals.samples == 1 and report.totals.attempts == 1
+    assert not any("withheld" in gap for gap in report.gaps)
+    config.write_text(original + "\nexclude: {lists: [permitted]}\n")
+    assert not stats("--offline").samples

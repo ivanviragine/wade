@@ -946,11 +946,14 @@ a PR remain visible. **Approvals** counts recorded decisions beyond launch.
 feedback push. A changed head alone doesn't tell you why someone changed it.
 
 Read costs as reported subtotals in USD. A missing price stays unknown.
+WADE flags partial panel totals when some tools reported no price. Even
+when every tool reported a price, a panel may lack per-turn coverage.
 The median covers completed runs with timing evidence, including time
 spent parked. Compare sample sizes and gaps before drawing conclusions.
 Use `--json` for individual attempts, rounds, focused checks, outcomes,
-review targets and feedback counts. `--offline` skips the live GitHub
-refresh. No stats command starts a tool, requests a review or changes a PR.
+review targets and feedback counts. A cancelled follow-up leaves the last
+completed review on its original target. A later local commit doesn't erase
+a draft already shared on GitHub. `--offline` skips the live GitHub refresh. No stats command starts a tool, requests a review or changes a PR.
 
 ### Deliver work you already started
 

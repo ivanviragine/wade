@@ -16,7 +16,7 @@ from wade.models.continuity import Checkout, PullRequestKey
 from wade.models.outcomes import Downstream, Execution, Review, Sample, Statistics
 from wade.models.published import BOT_LOGINS, PullHealth
 from wade.models.recipe import Stage
-from wade.models.run import Attempt, Finding, PlanRun, PublishedReview, Run
+from wade.models.run import Attempt, Finding, PlanRun, PublishedReview, Pull, Run
 from wade.providers import published
 from wade.services import associations, continuity, delivery_preview, personal, statistics
 from wade.services.delivery import gates, records
@@ -90,15 +90,15 @@ def _execution(
 
 
 def _internal(stage: Stage, calls: list[Execution], enabled: bool, target: str | None) -> Review:
-    actors = {}
-    result = "not started" if enabled else "skipped"
-    for call in calls:
-        result = call.outcome
-        if result == "succeeded":
-            result = "findings" if call.blockers or call.advisory else "clean"
-        actors[call.actor] = result
+    # An interrupted follow-up has its own execution record. Keep the last
+    # completed assessment on its original target until a new one completes.
+    actors = {call.actor: call.outcome for call in calls}
+    completed = [a for a in calls if a.outcome == "succeeded"]
+    for call in completed:
+        actors[call.actor] = "findings" if call.blockers or call.advisory else "clean"
     charged = [a for a in calls if a.outcome != "cancelled"]
-    last = calls[-1] if calls else None
+    last = (completed or calls)[-1] if calls else None
+    result = actors[last.actor] if last else "not started" if enabled else "skipped"
     return Review(
         stage=stage,
         target=last.target if last else target,
@@ -108,9 +108,7 @@ def _internal(stage: Stage, calls: list[Execution], enabled: bool, target: str |
         reviewers=actors,
         blockers=sum(a.blockers for a in calls),
         advisory=sum(a.advisory for a in calls),
-        revised=any(a.outcome == "succeeded" and a.target != last.target for a in calls)
-        if last
-        else False,
+        revised=any(a.target != last.target for a in completed) if last else False,
     )
 
 
@@ -118,7 +116,7 @@ def _published(
     run: Run, budget: PublishedReview | None, health: PullHealth | None, calls: list[Execution]
 ) -> Review:
     choice = run.preview.recipe.pr_review
-    head = run.head
+    head = run.publication.confirmed.head if run.publication.confirmed else None
     if not choice or not head or not run.pr:
         return _internal("pr_review", [], bool(choice), head)
     if choice.runner == "magoo" and calls:
@@ -192,17 +190,19 @@ def _visible_plan(plan: PlanRun, rules: Exclusions, gaps: list[str]) -> bool:
     return True
 
 
-def _delivered(run: Run) -> bool:
-    # A feedback run can inherit the previous delivery while it is still pending,
-    # or finish with disputes only. Neither constitutes a second delivery.
+def _delivery(run: Run) -> Pull | None:
+    # A feedback run can inherit a previous delivery while it is pending,
+    # or finish with disputes only. Count only its own confirmed publication.
+    # The checkout can advance beyond a shared draft before the next push.
     pub = run.publication
-    return bool(
+    if (
         pub.delivered
         and pub.delivered >= run.created
         and pub.confirmed
         and pub.confirmed.key == run.pr
-        and pub.confirmed.head == run.head
-    )
+    ):
+        return pub.confirmed
+    return None
 
 
 def _observations(
@@ -210,7 +210,7 @@ def _observations(
 ) -> tuple[dict[PullRequestKey, PublishedReview], dict[PullRequestKey, PullHealth]]:
     budgets, observations = {}, {}
     deadline = time.monotonic() + 20
-    for key in dict.fromkeys(r.pr for r in runs if r.pr and _delivered(r)):
+    for key in dict.fromkeys(r.pr for r in runs if r.pr and _delivery(r)):
         try:
             budgets[key] = records.pr_budget(key, None)
         except (OSError, ValueError):
@@ -279,9 +279,9 @@ def _sample(
         if work.feedback:
             feedback.update(work.feedback.outcomes.values())
         pub = work.publication
-        if _delivered(work) and pub.confirmed:
+        if shared := _delivery(work):
             delivered = pub.delivered
-            draft = pub.confirmed.draft
+            draft = shared.draft
             if health:
                 current = health.pr
                 downstream = Downstream(
@@ -291,8 +291,8 @@ def _sample(
                     state="draft"
                     if current.draft and current.state == "OPEN"
                     else current.state.lower(),
-                    changed_head=current.head != pub.confirmed.head,
-                    changed_base=current.base != pub.confirmed.base,
+                    changed_head=current.head != shared.head,
+                    changed_base=current.base != shared.base,
                 )
             pr_review = _published(
                 work, budget, health, [a for a in calls if a.stage == "pr_review"]
@@ -363,7 +363,7 @@ def collect(repo: str | None = None, *, offline: bool = False) -> Statistics:
     plans = {
         p.id: p
         for p in records.plans(common)
-        if p.root == root and p.origin == origin and _visible_plan(p, rules, gaps)
+        if p.root == root and p.origin == origin and (p.inline or _visible_plan(p, rules, gaps))
     }
     standalone = [p for p in plans.values() if not p.inline]
     budgets, observations = _observations(
@@ -375,44 +375,58 @@ def collect(repo: str | None = None, *, offline: bool = False) -> Statistics:
         if followup.feedback and followup.pr:
             corrections[followup.pr, followup.start].append(followup)
     attempts: dict[str, Execution] = {}
-    samples = []
+    ids: dict[str, tuple[str, ...]] = {}
     work_items: list[Run | PlanRun] = [*runs, *standalone]
-    for work in sorted(work_items, key=lambda w: w.updated, reverse=True):
+    work_items.sort(key=lambda w: w.updated, reverse=True)
+    for work in work_items:
         inline = plans.get(work.id) if isinstance(work, Run) else None
         items = {a.id: a for a in work.attempts}
-        if inline:
+        if inline and inline.inline:
+            # Inline work shares its parent's task and visibility, including the ClickUp list.
             items.update({a.id: a for a in inline.attempts})
+        reports: dict[str, tuple[Finding, ...]] = {}
+        if (
+            isinstance(work, Run)
+            and (shared := _delivery(work))
+            and (budget := budgets.get(shared.key))
+        ):
+            items.update({a.id: a for a in budget.attempts if a.head == shared.head})
+            reports = {r.id: r.findings for r in budget.reports}
+        ids[work.id] = tuple(items)
+        active = records.busy(work) if isinstance(work, Run) else records.alive(work.controller)
+        for item in items.values():
+            previous = attempts.get(item.id)
+            if previous and (
+                not item.finished or (previous.finished and previous.finished >= item.finished)
+            ):
+                continue
+            attempts[item.id] = _execution(
+                item,
+                history.get(item.id),
+                records.alive(item.magoo.owner) if item.magoo else active,
+                reports,
+            )
+
+    # Use the same completed receipt for a stage's outcome and its cost, even if
+    # a more recently saved run still has a stale copy of a shared attempt.
+    samples = []
+    for work in work_items:
+        inline = plans.get(work.id) if isinstance(work, Run) else None
+        calls = [attempts[key] for key in ids[work.id]]
         health = budget = None
         later: list[Run] = []
-        reports: dict[str, tuple[Finding, ...]] = {}
-        if isinstance(work, Run) and work.pr and work.head and _delivered(work):
-            key = work.pr
+        if isinstance(work, Run) and (shared := _delivery(work)):
+            key = shared.key
             pub = work.publication
             health = observations.get(key)
             if health and (
-                not pub.confirmed
-                or pub.confirmed.node_id != health.pr.node_id
+                shared.node_id != health.pr.node_id
                 or pub.repository_id != health.repository_id
                 or health.pr.key != key
             ):
                 health = None
                 gaps.append(f"PR #{key.number} · identity not verified.")
             budget = budgets.get(key)
-            if budget:
-                items.update({a.id: a for a in budget.attempts if a.head == work.head})
-                reports = {r.id: r.findings for r in budget.reports}
-            later = corrections.get((key, work.head), [])
-        active = records.busy(work) if isinstance(work, Run) else records.alive(work.controller)
-        calls = []
-        for item in items.values():
-            call = _execution(
-                item,
-                history.get(item.id),
-                records.alive(item.magoo.owner) if item.magoo else active,
-                reports,
-            )
-            if item.id not in attempts or call.finished:
-                attempts[item.id] = call
-            calls.append(call)
+            later = corrections.get((key, shared.head), [])
         samples.append(_sample(work, calls, inline, health, budget, later))
     return statistics.compare(samples, attempts, gaps)

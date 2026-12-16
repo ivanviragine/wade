@@ -87,6 +87,9 @@ def test_branch_and_pr_use_distinct_targets_and_budgets(site: GitHub, panel: Pat
         ("pr_review", 5),
     ]
     assert report["totals"]["attempts"] == 4
+    assert report["totals"]["reported_usd"] == 0.06
+    assert report["totals"]["partial_panels"] == 2
+    assert "partial panel" in invoke("stats", "--offline")
     assert report["samples"][0]["reviews"][-1]["result"] == "clean"
     assert not site.requests and dev.mutations == ["createPullRequest"]
     status = json.loads(invoke(*REVIEW, "--json"))

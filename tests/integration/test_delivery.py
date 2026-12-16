@@ -542,6 +542,11 @@ echo first > fix.py
     fake_writer(host.root, monkeypatch, f"echo corrected > fix.py\n{SUBMIT} > ../fixed\n")
     assert "Allow one more" in invoke("resume", "--pr", "107")
     assert host.pull["isDraft"] and host.mutations == ["createPullRequest"]
+    stats = json.loads(invoke("stats", "--offline", "--json"))
+    assert stats["totals"]["delivered"] == 1
+    sample = stats["samples"][0]
+    assert sample["draft"] and sample["reviews"][-1]["target"] == host.pull["headRefOid"]
+    assert sample["reviews"][-1]["target"] != host.saved().head
     host.drop = "markPullRequestReadyForReview"
     assert "Cannot confirm" in invoke("resume", "42", code=1)
     assert not host.pull["isDraft"] and host.saved().publication.promoting
@@ -884,6 +889,15 @@ def test_explicit_cancellation_keeps_the_same_pending_round(
     assert "parked" in invoke("implement", "42")
     paused = host.saved()
     assert paused.attempts[-1].outcome == "cancelled" and not host.mutations
+    stats = json.loads(invoke("stats", "--offline", "--json"))
+    review = stats["samples"][0]["reviews"][1]
+    assert review["rounds"] == int(focused) and review["focused"] == 0
+    assert review["result"] == ("findings" if focused else "cancelled")
+    reviewer = next(row for row in stats["comparisons"] if row["dimension"] == "reviewer")
+    assert reviewer["completed_reviews"] == int(focused)
+    if focused:
+        assert review["target"] == paused.attempts[-2].head != paused.attempts[-1].head
+        assert review["revised"] is False
     assert "Ready for review" in invoke("resume", "42")
     saved = host.saved()
     assert [(a.round, a.focused, a.outcome) for a in saved.attempts[-2:]] == [

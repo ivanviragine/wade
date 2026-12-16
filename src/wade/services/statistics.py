@@ -21,11 +21,16 @@ def _counts(samples: list[Sample], attempts: dict[str, Execution]) -> Counts:
     elapsed = [s.elapsed_seconds for s in samples if s.elapsed_seconds is not None]
     observed = [s.downstream for s in samples if s.downstream]
     costs = []
+    partial_panels = 0
     for key in ids:
         item = attempts[key]
         usage = item.usage or item.sessions
         if usage and usage.reported_cost_usd is not None:
             costs.append(usage.reported_cost_usd)
+            if item.sessions and set(item.sessions.tokens_by_tool) - set(
+                item.sessions.cost_reported_by
+            ):
+                partial_panels += 1
     return Counts(
         samples=len(samples),
         delivered=sum(s.delivered is not None for s in samples),
@@ -38,6 +43,7 @@ def _counts(samples: list[Sample], attempts: dict[str, Execution]) -> Counts:
         failed_attempts=sum(attempts[k].outcome not in {"running", "succeeded"} for k in ids),
         reported_usd=fsum(costs) if costs else None,
         missing_cost=len(ids) - len(costs),
+        partial_panels=partial_panels,
         median_elapsed_seconds=median(elapsed) if elapsed else None,
         missing_elapsed=len(samples) - len(elapsed),
         interventions=sum(s.interventions for s in samples),

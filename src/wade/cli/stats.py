@@ -14,6 +14,8 @@ from wade.ui.console import literal
 def _metrics(row: Counts) -> str:
     cost = "unknown cost" if row.reported_usd is None else f"${row.reported_usd:.4f} reported"
     prices = f" ({row.missing_cost}/{row.attempts} missing)" if row.attempts else ""
+    if row.partial_panels:
+        prices += f" · {row.partial_panels} partial panel totals"
     elapsed = "unknown elapsed"
     if row.median_elapsed_seconds is not None:
         elapsed = f"median {row.median_elapsed_seconds / 60:.1f} min"
@@ -66,6 +68,8 @@ def stats_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = False
             missing = []
             if row.missing_cost:
                 missing.append(f"cost for {row.missing_cost}/{row.attempts} attempts")
+            if row.partial_panels:
+                missing.append(f"some prices in {row.partial_panels} panel totals")
             if row.missing_elapsed:
                 missing.append(f"elapsed time for {row.missing_elapsed}/{row.samples} runs")
             if missing:
