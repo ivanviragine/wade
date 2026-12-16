@@ -421,6 +421,8 @@ async function runControl(control, input, output, button) {
     if (!input.reportValidity()) return;
     payload.task_id = input.value;
   }
+  const group = button.parentElement;
+  group.disabled = true;
   button.disabled = true;
   output.className = "muted";
   output.textContent = "Checking the current work…";
@@ -445,11 +447,13 @@ async function runControl(control, input, output, button) {
     output.className = "gap";
     output.textContent = input ? "Check the task ID and branch. Refresh if the link changed."
       : "Could not confirm this action. Check the WADE terminal and refresh before retrying.";
+  } finally {
+    group.disabled = false;
   }
 }
 
 function controls(options) {
-  const buttons = div("actions");
+  const buttons = el("fieldset", "actions");
   const feedback = div("");
   feedback.setAttribute("role","status");
   for (const control of options) {

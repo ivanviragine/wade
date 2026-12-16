@@ -102,7 +102,7 @@ h3 {font-size:15px; margin-bottom:10px}
 .digest {padding:0 0 0 16px; margin:16px 0 0}
 .digest li {margin-bottom:12px; padding-left:3px}
 .digest li::marker {color:#348276}
-.actions {display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:16px 0}
+.actions {border:0; padding:0; min-width:0; display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:16px 0}
 .primary {border-radius:9px; background:var(--teal); color:white; min-height:39px; padding:0 14px; font-size:14px}
 .primary:hover {background:var(--ink)}
 .commands .secondary {height:auto; min-height:39px; overflow-wrap:anywhere}

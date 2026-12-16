@@ -12,6 +12,7 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
+import typer
 
 from tests.integration import test_daily, test_delivery_status
 from tests.integration.delivery_project import fake_writer
@@ -19,7 +20,7 @@ from tests.integration.test_daily import cli, git, result
 from tests.integration.test_delivery import SUBMIT, Host
 from wade.cli.cockpit import _execute
 from wade.models.cockpit import Click, Overview
-from wade.services import approval, cockpit, cockpit_actions
+from wade.services import approval, cockpit, cockpit_actions, personal
 from wade.services.cockpit_server import CockpitServer
 from wade.utils.http import HTTPClient
 
@@ -106,7 +107,7 @@ def test_browser_links_only_the_offered_branch_and_recovers_the_same_checkpoint(
         ):
             response = tab.post("/api/action", json={"id": current[kind]}).json()
             assert response["command"] == command and not response["running"]
-        assert not ui.outcome
+        assert not ui.results
 
     with CockpitServer("client", offline=True, quota=None) as ui, browser(ui) as tab:
         assert set(refresh(tab)) == {"task", "pr"}
@@ -134,12 +135,16 @@ def test_status_uses_one_foreground_decision_and_fresh_evidence(
         write.assert_not_called()
         # A refresh can replace the cards while the terminal already owns this action.
         refresh(tab)
-        ui.outcome = _execute(ui.operator.get_nowait())
+        ui.results[request["id"]] = _execute(ui.operator.get_nowait())
         observed = tab.post("/api/progress", json=request).json()
         assert not observed["running"] and "Verified PAY-142" in observed["message"]
         approve.assert_called_once()
         write.assert_called_once_with("/api/v2/task/86Ab", json={"status": "In Review"})
-        assert "status" not in refresh(tab)
+        fresh = refresh(tab)
+        assert "status" not in fresh
+        # A second tab can start work before the first gets its next progress response.
+        assert tab.post("/api/action", json={"id": fresh["start"]}).json()["running"]
+        assert tab.post("/api/progress", json=request).raise_for_status().json() == observed
 
 
 def test_start_and_resume_by_task_and_pr_reuse_one_controller(
@@ -223,3 +228,79 @@ def test_stale_run_card_never_selects_a_replacement_writer(
     assert "refresh" in _execute(op).message
     assert not (saved.checkout.parent / "unexpected").exists()
     assert host.saved() == saved
+
+
+def test_cancel_launch_prompt_leaves_cockpit_available(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(host, monkeypatch)
+    fake_writer(host.root, monkeypatch, "exit 1\n")
+    view = cockpit.overview("client", offline=False, quota=None)
+    op = cockpit_actions.select(view, select(view, "start"))
+    host.prompt.side_effect = typer.Exit(1)
+    assert "cancel" in _execute(op).message.lower()
+    host.prompt.side_effect = RuntimeError("PRIVATE")
+    interrupted = _execute(op).message
+    assert "interrupted" in interrupted and "PRIVATE" not in interrupted
+    host.prompt.side_effect = None
+    host.prompt.return_value = False
+    assert "declined" in _execute(op).message
+    assert not host.mutations
+
+
+def test_new_daily_exclusion_hides_the_old_start_control_before_preview(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(host, monkeypatch)
+    fake_writer(host.root, monkeypatch, "exit 1\n")
+    view = cockpit.overview("client", offline=False, quota=None)
+    op = cockpit_actions.select(view, select(view, "start"))
+    config = host.root / ".wade.yml"
+    config.write_text(config.read_text() + "\nexclude: {tasks: ['42']}\n")
+    show = Mock()
+    host.prompt.return_value = False
+    with pytest.raises(ValueError, match="Refresh"):
+        cockpit_actions.foreground(op, show)
+    show.assert_not_called()
+    host.prompt.assert_not_called()
+
+
+def test_changed_tracker_preserves_manual_recovery_without_exposing_the_old_task(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_daily.clickup(monkeypatch)
+    test_daily.connect()
+    cli("link", "PAY-142")
+    cli("park", "--next", "Inspect the latest edit")
+    (project / "team.md").write_text("## #86Ab A different task\n")
+    cli("repo", "add", "--provider", "markdown", "--tasks-file", "team.md")
+    view = cockpit.overview("client", offline=False, quota=None)
+    [card] = [c for c in view.cards if c.work.local]
+    assert card.work.task is None and card.work.uncertain
+    [resume] = [c for c in card.controls if c.kind == "resume"]
+    outcome = cockpit_actions.local_action(cockpit_actions.select(view, Click(id=resume.id)))
+    assert outcome and outcome.recovery and outcome.message == "Inspect the latest edit"
+    assert (
+        outcome.recovery.checkpoint.links.task is None
+        and "PAY-142" not in outcome.model_dump_json()
+    )
+    assert not any(c.kind == "link" for c in card.controls)
+
+
+def test_alias_moved_to_another_repo_on_the_same_tracker_invalidates_start(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client(project, monkeypatch)
+    view = cockpit.overview("client", offline=False, quota=None)
+    op = cockpit_actions.select(view, select(view, "start", "86Ab"))
+    assert not op.work.local
+    other = project.parent / "another"
+    git("clone", "-q", "--local", str(project), str(other))
+    registry = personal.registry()
+    [previous] = registry.projects
+    replacement = previous.model_copy(update={"root": other, "common_dir": other / ".git"})
+    personal.save_registry(registry.model_copy(update={"projects": (replacement,)}))
+    with pytest.raises(ValueError, match="Refresh"):
+        cockpit_actions.continuation(op)

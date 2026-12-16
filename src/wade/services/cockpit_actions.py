@@ -61,6 +61,7 @@ def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
         if (
             not offline
             and not work.task
+            and not work.uncertain
             and not row.delivery
             and row.snapshot
             and row.location.branch
@@ -104,13 +105,17 @@ def _local(op: Operation) -> LocalWork:
 
 def _root(op: Operation) -> Path:
     project = personal.by_alias(op.control.project)
-    if checkout_locations(project.root) != (project.root, project.common_dir):
+    if project != op.work.registrations.get(project.alias) or checkout_locations(project.root) != (
+        project.root,
+        project.common_dir,
+    ):
+        raise ValueError(_CHANGED)
+    rules = personal.exclusions(project)
+    if op.work.task and not associations.permitted(op.work.task, rules):
         raise ValueError(_CHANGED)
     if op.control.row is not None:
         location = _local(op).location
-        if location.common_dir != project.common_dir or not personal.observes(
-            location, personal.exclusions(project)
-        ):
+        if location.common_dir != project.common_dir or not personal.observes(location, rules):
             raise ValueError(_CHANGED)
     return project.root
 
@@ -154,11 +159,15 @@ def local_action(op: Operation) -> Outcome | None:
         task_id=task,
         pr=pr,
     )
-    if recovery.checkpoint != saved:
+    actual = recovery.checkpoint
+    if op.work.uncertain and not saved.links.task:
+        # Daily can hide a task from a previous tracker. Keep that link out of the response.
+        actual = actual.model_copy(update={"links": WorkLinks(pr=actual.links.pr)})
+    if actual != saved:
         raise ValueError(_CHANGED)
     return Outcome(
         message=saved.next_action or "Saved checkout",
-        recovery=recovery,
+        recovery=recovery.model_copy(update={"checkpoint": saved}),
         command=shlex.join(["cd", "--", str(old.path)]) if recovery.current else None,
     )
 

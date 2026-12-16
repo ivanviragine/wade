@@ -537,6 +537,7 @@ def collect(
     _assign_activity(groups, valid)
     by_alias = {f.project.alias: f for f in valid}
     for item in groups.values():
+        item.registrations = {alias: by_alias[alias].project for alias in item.projects}
         item.waiting_for = daily_delivery.outstanding(item)
         task = item.task
         if not task or day != date.today() or item.uncertain or not item.local:

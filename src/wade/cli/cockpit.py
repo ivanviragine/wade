@@ -28,9 +28,16 @@ def _execute(op: Operation) -> Outcome:
     typer.echo(literal(f"{op.control.project} · {op.control.label}"))
     try:
         outcome = cockpit_actions.foreground(op, display_preview)
+    except (typer.Exit, typer.Abort, EOFError):
+        outcome = Outcome(message="Prompt cancelled. Refresh to see the current work.")
     except SETUP_ERRORS as exc:
         typer.echo(literal(str(exc)), err=True)
         return Outcome(message="Check the WADE terminal, then refresh before trying again.")
+    except Exception as exc:
+        # Keep a single failed action from tearing down other tabs. A provider
+        # may have applied a change before its response failed.
+        typer.echo(f"Action interrupted ({type(exc).__name__}).", err=True)
+        return Outcome(message="Action interrupted. Refresh to verify the current state.")
     typer.echo(literal(outcome.message))
     return outcome
 

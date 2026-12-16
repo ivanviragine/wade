@@ -32,8 +32,8 @@ class CockpitServer(ThreadingHTTPServer):
         self.view: Overview | None = None
         self.lock = threading.Lock()
         self.operator: Queue[Operation] | None = None
-        self.last: str | None = None
-        self.outcome: Outcome | None = None
+        self.results: dict[str, Outcome] = {}
+        self.result_lock = threading.Lock()
         folder = get_templates_dir() / "cockpit"
         self.assets = {
             route: ((folder / name).read_bytes(), mime) for route, (name, mime) in _ASSETS.items()
@@ -55,8 +55,8 @@ class CockpitServer(ThreadingHTTPServer):
             while True:
                 request = self.operator.get()
                 result = execute(request)
-                with self.lock:
-                    self.outcome = result
+                with self.result_lock:
+                    self.results[request.control.id] = result
         finally:
             self.shutdown()
             thread.join()
@@ -67,20 +67,23 @@ class CockpitServer(ThreadingHTTPServer):
         op = cockpit_actions.select(self.view, click)
         if local := cockpit_actions.local_action(op):
             return local
-        if self.last == click.id and self.outcome:
-            return self.outcome
-        if self.operator is None or (self.outcome and self.outcome.running):
-            return Outcome(
-                message="Continue in a separate interactive terminal.",
-                command=cockpit_actions.continuation(op),
-            )
-        self.last = click.id
-        self.outcome = Outcome(
-            message="Continue in the wade ui terminal. You can close this tab.",
-            running=True,
+        with self.result_lock:
+            if click.id in self.results:
+                return self.results[click.id]
+            if self.operator is not None and not any(r.running for r in self.results.values()):
+                # A second action may finish before another tab has read its result.
+                if len(self.results) >= 16:
+                    del self.results[next(iter(self.results))]
+                self.results[click.id] = Outcome(
+                    message="Continue in the wade ui terminal. You can close this tab.",
+                    running=True,
+                )
+                self.operator.put_nowait(op)
+                return self.results[click.id]
+        return Outcome(
+            message="Continue in a separate interactive terminal.",
+            command=cockpit_actions.continuation(op),
         )
-        self.operator.put_nowait(op)
-        return self.outcome
 
 
 class _Request(BaseHTTPRequestHandler):
@@ -139,16 +142,18 @@ class _Request(BaseHTTPRequestHandler):
         body = self.rfile.read(length)
         # A browser can pre-open idle connections. Serve these independently,
         # but run the synchronous local services once per explicit action.
-        with ui.lock:
+        # Reading the terminal result needn't wait for a tracker or report.
+        with ui.result_lock if self.path == "/api/progress" else ui.lock:
             try:
                 if self.path == "/api/today":
                     ui.view = None
                     ui.view = cockpit.overview(ui.repo, offline=ui.offline, quota=ui.quota)
                     payload = ui.view.model_dump_json()
                 elif self.path == "/api/progress":
-                    if not ui.outcome or ui.last != Click.model_validate_json(body).id:
+                    outcome = ui.results.get(Click.model_validate_json(body).id)
+                    if not outcome:
                         return self._reply(409)
-                    payload = ui.outcome.model_dump_json()
+                    payload = outcome.model_dump_json()
                 elif ui.view is None:
                     return self._reply(409)
                 elif self.path == "/api/action":

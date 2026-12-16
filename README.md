@@ -899,8 +899,9 @@ you can still recover a local checkpoint. Refresh to pick up new work.
 
 Keep the private terminal link to yourself. Use `--no-open` to print it
 without launching the browser. You can close the tab during a run and
-reopen the link later. Keep the terminal open while working. Press Ctrl+C
-there to stop the server and expire the link.
+reopen the link later. Keep the terminal open while working. Ctrl+C at an
+approval prompt cancels that prompt. Press Ctrl+C in the idle terminal
+to stop the server and expire the link.
 
 ### Fit work into your day
 

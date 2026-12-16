@@ -165,6 +165,8 @@ class Work(BaseModel):
     follow_ups: tuple[ScopeReminder, ...] = ()
     suggestion: str | None = None
     suggestion_project: str | None = Field(None, exclude=True)
+    # Bind actions to the registrations used for this observation. Never serialize them.
+    registrations: dict[str, Registration] = Field(default_factory=dict, exclude=True)
     command: str | None = None
     uncertain: bool = False
     waiting_for: tuple[str, ...] = ()
