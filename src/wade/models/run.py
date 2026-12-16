@@ -129,6 +129,7 @@ class Alternative(BaseModel):
     label: Literal["A", "B"]
     branch: str
     checkout: Path
+    prepared: bool = False
     attempt_id: str | None = None
     head: str | None = None
     summary: str = ""
@@ -137,6 +138,7 @@ class Alternative(BaseModel):
 
 class Comparison(BaseModel):
     start: str
+    fingerprint: str
     scope: str
     options: tuple[Alternative, Alternative]
     selected: Literal["A", "B", "writer"] | None = None

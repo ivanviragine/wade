@@ -55,7 +55,7 @@ def apply(run: Run, edits: tuple[Edit, ...], validate: Callable[[str], None]) ->
     files = _updated(root, head, edits)
     with TemporaryDirectory(prefix="wade-edits-") as directory:
         temp = Path(directory)
-        index, proposed, patch = temp / "index", temp / "replacement", temp / "changes.diff"
+        index, proposed = temp / "index", temp / "replacement"
         _git(root, "read-tree", head, index=index)
         for name, contents in files.items():
             proposed.write_bytes(contents.encode())
@@ -66,6 +66,14 @@ def apply(run: Run, edits: tuple[Edit, ...], validate: Callable[[str], None]) ->
         if set(delivery_work.paths(root, head, tree)) != set(files):
             raise GitError("The specialist change did not match the proposed files.")
         validate(tree)
+    _apply_tree(run, head, tree)
+    return tree
+
+
+def _apply_tree(run: Run, head: str, tree: str) -> None:
+    root = run.checkout
+    with TemporaryDirectory(prefix="wade-patch-") as directory:
+        patch = Path(directory) / "changes.diff"
         _git(
             root,
             "diff",
@@ -88,7 +96,42 @@ def apply(run: Run, edits: tuple[Edit, ...], validate: Callable[[str], None]) ->
         or _git(root, "ls-files", "--others", "--exclude-standard")
     ):
         raise GitError("Work changed during the specialist edit. Inspect the preserved work.")
-    return tree
+
+
+def comparison_start(run: Run) -> str:
+    """Give both branches the demonstrated test without committing failing code for delivery."""
+    if not run.test_first:
+        return delivery_work.clean(run)
+    test = run.test_first
+    if test_tree(run, test.paths) != test.tree or candidate.fingerprint(run) != run.fingerprint:
+        raise GitError("The demonstrated test changed. Inspect it before comparison.")
+    root = run.checkout
+    # After a developer correction the approved test may still be unstaged.
+    if _git(root, "write-tree") != test.tree:
+        _git(root, "--literal-pathspecs", "add", "--", *test.paths)
+        if _git(root, "write-tree") != test.tree:
+            raise GitError("Check the staged regression test before comparing.")
+    return _git(root, "commit-tree", test.tree, "-p", run.start, "-m", "Local test case")
+
+
+def save_alternative(run: Run, tree: str) -> str:
+    """Keep a local snapshot only. The selected edits must go through a real commit."""
+    root = run.checkout
+    if not run.branch.startswith("wade-alt/") or _git(root, "write-tree") != tree:
+        raise GitError("The proposed edits changed. Inspect the retained files.")
+    head = _git(root, "commit-tree", tree, "-p", run.start, "-m", "Local comparison")
+    _git(root, "update-ref", "--no-deref", f"refs/heads/{run.branch}", head, run.start)
+    if delivery_work.clean(run) != head:
+        raise GitError("The comparison changed. Inspect the checkout.")
+    return head
+
+
+def stage_alternative(run: Run, start: str, selected: str) -> None:
+    """Copy only the selected change into the prepared checkout, preserving local files."""
+    root = run.checkout
+    if _git(root, "write-tree") != _git(root, "rev-parse", f"{start}^{{tree}}"):
+        raise GitError("The starting files changed. Inspect the task checkout.")
+    _apply_tree(run, start, _git(root, "rev-parse", f"{selected}^{{tree}}"))
 
 
 def test_tree(run: Run, paths: tuple[str, ...]) -> str:

@@ -761,9 +761,14 @@ inspect the full changes.
 
 Choose one in your terminal or park the decision. `wade resume 42` shows the
 saved options again without spending another pair of calls. You can also
-continue with the regular writer, including when a proposal fails. Choosing
-one runs the usual sync, checks, docs assessment and reviews on the task
-branch. The regular writer handles repairs.
+continue with the regular writer, including when a proposal fails. If
+you change the task or edit the delivery checkout while parked, the
+writer can continue on your current files. If a tool fails its setup checks
+before either call, fix the problem and resume to try again.
+
+The comparison branches hold local snapshots. Choosing one stages its
+changes in the prepared task checkout. Normal commit hooks, sync, checks,
+docs assessment and reviews run there. The regular writer handles repairs.
 
 The comparison branches stay local. After merge, `wade merge --pr 107 --cleanup`
 asks separately before removing clean comparison checkouts and their local

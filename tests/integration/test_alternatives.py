@@ -105,7 +105,11 @@ def test_parallel_proposals_share_one_start_and_only_b_is_published(
     assert run.comparison and run.comparison.selected == "B"
     first, second = run.comparison.options
     assert starts == {first.checkout: run.start, second.checkout: run.start}
-    assert first.head and second.head == run.head == candidate.branch_tip(host.root, run.branch)
+    assert first.head and second.head and run.head == candidate.branch_tip(host.root, run.branch)
+    assert run.head not in (first.head, second.head)
+    assert git(run.checkout, "rev-parse", "HEAD^{tree}") == git(
+        second.checkout, "rev-parse", "HEAD^{tree}"
+    )
     assert run.pr == PR and host.mutations == ["createPullRequest"]
     assert (first.checkout / "limit").read_text() == "1\n"
     assert (run.checkout / "limit").read_text() == "3\n"
@@ -126,6 +130,44 @@ def test_parallel_proposals_share_one_start_and_only_b_is_published(
     assert pick.call_count == 1 and host.prompt.call_count == 1
 
 
+@pytest.mark.parametrize("test_first", [False, True])
+def test_only_the_selected_changes_run_commit_hooks_in_the_prepared_checkout(
+    site: test_pr_coordination.GitHub, monkeypatch: pytest.MonkeyPatch, test_first: bool
+) -> None:
+    host = site.host
+    settings = SETTINGS
+    if test_first:
+        settings = settings.replace("      planning:", "      test_writer: codex\n      planning:")
+    setup(host, monkeypatch, settings)
+
+    def ask(req: api.AskRequest, *, cancel: threading.Event | None = None) -> api.AskResult:
+        if cancel:
+            return build(req)
+        if req.backend.tool == AIToolID.CODEX:
+            return test_specialists.regression()
+        return response(PASS)
+
+    host.review.side_effect = ask
+    (host.root / ".git/info/exclude").write_text(".cache/\n")
+    hook = host.root / ".git/hooks/pre-commit"
+    hook.write_text(
+        "#!/bin/sh\n"
+        "pwd >> ../hook-log\n"
+        "mkdir -p .cache && echo lint > .cache/last\n"
+        "case $(git branch --show-current) in wade-alt/*) exit 1 ;; esac\n"
+        "if test -f tests/retry.sh; then sh tests/retry.sh; fi\n"
+    )
+    hook.chmod(0o755)
+    fake_writer(host.root, monkeypatch, "exit 1\n")
+    out = invoke(*START)
+    assert "Ready for review" in out, out
+    run = host.saved()
+    assert run.comparison and run.comparison.selected == "A"
+    assert (host.root.parent / "hook-log").read_text().splitlines() == [str(run.checkout)]
+    assert all(not (c.checkout / ".cache").exists() for c in run.comparison.options)
+    assert "Removed the approved comparison" in invoke(*test_pr_coordination.MERGE, "--cleanup")
+
+
 def test_park_and_choose_without_relaunch(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
     pick = setup(host, monkeypatch)
     pick.return_value = 0
@@ -139,7 +181,8 @@ def test_park_and_choose_without_relaunch(host: Host, monkeypatch: pytest.Monkey
     assert "Ready for review" in invoke("resume", "42")
     current = host.saved()
     assert current.comparison and current.comparison.selected == "A"
-    assert current.head == saved["comparison"]["options"][0]["head"]
+    chosen = saved["comparison"]["options"][0]["head"]
+    assert git(current.checkout, "diff", chosen, "HEAD") == ""
     assert host.review.call_count == 3 and pick.call_count == 2
     report = test_stats.stats("--offline")
     assert report.samples[0].selected_alternative == current.comparison.options[0].attempt_id
@@ -237,9 +280,8 @@ echo 1 > limit
         "writer",
         "implementation_review",
     ]
-    assert run.comparison and run.comparison.options[1].head == git(
-        run.checkout, "rev-parse", "HEAD^"
-    )
+    assert run.comparison and run.comparison.options[1].head
+    assert git(run.checkout, "diff", run.comparison.options[1].head, "HEAD^") == ""
     assert (run.checkout / "limit").read_text() == "1\n"
     assert host.mutations == ["createPullRequest"] and pick.call_count == 1
 
@@ -360,3 +402,56 @@ def test_feedback_uses_chosen_work_without_launching_a_second_pair(
     assert (current.checkout / "limit").read_text() == "1\n"
     assert all(a.stage != "alternative" for a in current.attempts)
     assert pick.call_count == 1
+
+
+@pytest.mark.parametrize("change", ["scope", "edits"])
+def test_resume_with_changed_inputs_offers_the_current_work(
+    host: Host, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    pick = setup(host, monkeypatch)
+    pick.return_value = 0
+    assert "Alternatives saved" in invoke(*START)
+    saved = host.saved()
+    if change == "scope":
+        tasks = host.root / "ISSUES.md"
+        tasks.write_text(tasks.read_text().replace("one retry", "four retries"))
+    else:
+        (saved.checkout / "notes").write_text("keep this")
+    fake_writer(host.root, monkeypatch, f"echo 4 > limit\n{SUBMIT} > ../answer\n")
+    pick.return_value = 1
+    output = invoke("resume", "42")
+    assert pick.call_args.args[1][1].startswith("Continue with")
+    assert "Ready for review" in output, output
+    run = host.saved()
+    assert run.comparison and run.comparison.selected == "writer"
+    assert (run.checkout / "limit").read_text() == "4\n"
+    assert sum(a.stage == "alternative" for a in run.attempts) == 2
+    if change == "edits":
+        assert (run.checkout / "notes").read_text() == "keep this"
+
+
+def test_preflight_in_second_checkout_can_be_retried_before_spending(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch)
+    preflight = api.preflight
+
+    def unavailable(req: api.AskRequest) -> api.PreflightReport:
+        if req.workspace.path.name.endswith("-b"):
+            raise ValueError("second checkout temporarily unavailable")
+        return preflight(req)
+
+    with monkeypatch.context() as context:
+        context.setattr(api, "preflight", unavailable)
+        assert "second checkout temporarily unavailable" in invoke(*START)
+    paused = host.saved()
+    assert paused.comparison and not paused.attempts and not host.review.called
+    assert all(not c.attempt_id for c in paused.comparison.options)
+    assert "Ready for review" in invoke("resume", "42")
+    run = host.saved()
+    assert run.comparison and run.comparison.selected == "A"
+    assert run.id == paused.id and [a.stage for a in run.attempts] == [
+        "alternative",
+        "alternative",
+        "implementation_review",
+    ]

@@ -24,7 +24,6 @@ from wade.models.run import (
 from wade.services import approval, requirements
 from wade.services.delivery import (
     handoff,
-    publication,
     records,
     runtime,
     specialists,
@@ -63,24 +62,14 @@ def _local(run: Run, choice: Alternative, start: str) -> Run:
 def _start(run: Run) -> Comparison:
     if run.fingerprint is not None and candidate.fingerprint(run) != run.fingerprint:
         raise DeliveryError("Inspect the changes to the delivery checkout before comparing.")
-    # A demonstrated test belongs to both approaches, including its exact contents.
-    if run.test_first and candidate.inspect(run).changes:
-        if specialist_edits.test_tree(run, run.test_first.paths) != run.test_first.tree:
-            raise DeliveryError("The demonstrated test changed. Inspect it before comparison.")
-        delivery_work.commit(
-            run,
-            "test: demonstrate the regression before comparing fixes",
-            expected_tree=run.test_first.tree,
-        )
-        run.fingerprint = candidate.fingerprint(run)
-    head = delivery_work.clean(run)
+    start = specialist_edits.comparison_start(run)
+    run.fingerprint = candidate.fingerprint(run)
     result = Comparison(
-        start=head,
+        start=start,
+        fingerprint=run.fingerprint,
         scope=requirements.agreement(run.preview),
         options=(_option(run, "A"), _option(run, "B")),
     )
-    run.head = head
-    run.fingerprint = candidate.fingerprint(run)
     run.comparison = result
     run.phase = "preparing"
     run.next_action = "Preparing two alternatives."
@@ -95,8 +84,7 @@ def _materialize(local: Run, choice: Alternative, proposal: Proposal) -> None:
         proposal.edits,
         lambda tree: verification.protect_checks(local, local.start, tree, paths),
     )
-    local.fingerprint = candidate.fingerprint(local)
-    choice.head = delivery_work.commit(local, publication.title(local), expected_tree=tree)
+    choice.head = specialist_edits.save_alternative(local, tree)
     choice.summary = proposal.summary
 
 
@@ -106,7 +94,12 @@ def _generate(run: Run, comparison: Comparison) -> None:
     inputs = []
     for option, person in zip(comparison.options, pair, strict=True):
         local = _local(run, option, comparison.start)
-        candidate.prepare(local)
+        if not option.prepared:
+            candidate.prepare(local)
+            option.prepared = True
+            records.save(run)
+        elif delivery_work.clean(local) != comparison.start:
+            raise DeliveryError(f"Inspect the changed comparison checkout at {local.checkout}.")
         local.fingerprint = candidate.fingerprint(local)
         prompt = load_prompt_template("alternative.md").format(
             task=specialists.task_material(run),
@@ -124,9 +117,11 @@ def _generate(run: Run, comparison: Comparison) -> None:
             head=comparison.start,
             scope=comparison.scope,
         )
-        option.attempt_id = attempt.id
         inputs.append((req, local, attempt, option))
-    run.attempts.extend(attempt for _, _, attempt, _ in inputs)
+    # The pair is one launch. A failed checkout or preflight spends neither call.
+    for _, _, attempt, option in inputs:
+        option.attempt_id = attempt.id
+        run.attempts.append(attempt)
     run.next_action = "Comparing two approaches."
     records.save(run)
 
@@ -183,12 +178,17 @@ def _show(run: Run, comparison: Comparison) -> list[Alternative]:
 
 
 def _choose(run: Run, comparison: Comparison) -> None:
-    choices = _show(run, comparison)
-    if comparison.scope != requirements.agreement(run.preview) or run.head != comparison.start:
-        print("The task or starting commit changed. Continue with the writer on the current work.")
-        choices.clear()
     if not approval.can_confirm():
         raise DeliveryError("Choose an approach in a separate terminal.")
+    current = comparison.scope == requirements.agreement(
+        run.preview
+    ) and comparison.fingerprint == candidate.fingerprint(run)
+    if current and not any(option.attempt_id for option in comparison.options):
+        _generate(run, comparison)
+    choices = _show(run, comparison)
+    if not current:
+        print("The task or working files changed. Continue with the writer on the current work.")
+        choices.clear()
     names = [f"Use {c.label} · {c.branch}" for c in choices]
     selected = prompts.select(
         "Which approach should WADE check and review?",
@@ -209,12 +209,12 @@ def _choose(run: Run, comparison: Comparison) -> None:
     chosen = choices[selected - 1]
     assert chosen.head
     local = _local(run, chosen, comparison.start)
-    verification.ensure_current(run)
-    if delivery_work.clean(run) != comparison.start or delivery_work.clean(local) != chosen.head:
-        raise DeliveryError("Work changed during comparison. Inspect the preserved checkouts.")
-    delivery_work.advance_start(run.checkout, comparison.start, chosen.head)
-    if delivery_work.clean(run) != chosen.head:
-        raise DeliveryError("Delivery changed during selection. Inspect the checkout.")
+    if (
+        delivery_work.clean(local) != chosen.head
+        or candidate.fingerprint(run) != comparison.fingerprint
+    ):
+        raise DeliveryError("Work changed during comparison. Review the edits before continuing.")
+    specialist_edits.stage_alternative(run, comparison.start, chosen.head)
     comparison.selected = chosen.label
     run.approvals.append(
         Authorization(
@@ -223,7 +223,6 @@ def _choose(run: Run, comparison: Comparison) -> None:
             description=f"Use {chosen.label} on {run.branch}.",
         )
     )
-    run.head = chosen.head
     run.fingerprint = candidate.fingerprint(run)
     run.submission = Submission(ticket=run.ticket, fingerprint=run.fingerprint)
     run.ticket = uuid4().hex
@@ -238,11 +237,7 @@ def compare(run: Run) -> Reply | None:
     if not run.preview.recipe.alternatives or (run.comparison and run.comparison.selected):
         return None
     try:
-        comparison = run.comparison
-        if comparison is None:
-            comparison = _start(run)
-            _generate(run, comparison)
-        _choose(run, comparison)
+        _choose(run, run.comparison or _start(run))
     except SETUP_ERRORS as exc:
         run.phase = "parked"
         run.next_action = str(exc)
@@ -259,7 +254,7 @@ def retained(run: Run) -> list[Run]:
         if saved.pr != run.pr or saved.phase != "published" or not saved.comparison:
             continue
         for choice in saved.comparison.options:
-            if not choice.attempt_id or not choice.checkout.exists():
+            if not choice.prepared or not choice.checkout.exists():
                 continue
             expected = _option(saved, choice.label)
             if (expected.branch, expected.checkout) != (choice.branch, choice.checkout):
