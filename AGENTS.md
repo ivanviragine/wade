@@ -393,6 +393,13 @@ and grouping and attribution out of CLI commands. Connections and branch
 links in `~/.wade/personal/` grant no delivery or tracker authority. Apply
 the same exclusions before saving facts and when reading offline.
 
+Use `services/time_planning.py` to fit existing daily priorities into free
+blocks. Keep user-granted Google Calendar settings private in
+`services/availability.py` and free/busy transport in
+`providers/google_calendar.py`. Never cache event details or include credentials
+in output. Unknown capacity is distinct from zero. Calendar suggestions
+and Crossby quota previews never authorize actions or add standup plans.
+
 Project only run metadata into daily work through `services/daily_delivery.py`.
 `services/status_hints.py` owns local mismatch reminders. Keep task writes in
 `services/task_status.py`. A standalone action refreshes evidence after

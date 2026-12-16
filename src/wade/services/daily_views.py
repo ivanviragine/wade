@@ -228,6 +228,20 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
             task=task.key if task else None,
             pr=work.pulls[0].key if len(work.pulls) == 1 else None,
             actionable=not blocked,
+            unverified_prerequisites=bool(task and not task.closed and task.blocked is None),
+            # A task estimate covers implementation. Keep review, follow-up and
+            # tracker work visible without budgeting the original delivery again.
+            estimate_minutes=task.estimate_minutes
+            if (
+                task
+                and not task.closed
+                and task.assigned is not False
+                and task.blocked is False
+                and not work.uncertain
+                and not work.waiting_for
+                and not any(p.requested or p.state in ("ready", "merged") for p in work.pulls)
+            )
+            else None,
         )
         ranked.append(
             (

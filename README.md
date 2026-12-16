@@ -870,6 +870,58 @@ different link requires confirmation. `wade unlink` removes the local task
 association and keeps the checkpoint and verified PR. Neither command
 edits Git or the tracker.
 
+### Fit work into your day
+
+```bash
+wade next --minutes 30
+wade next --quota claude/claude-opus-5.5
+wade day-plan
+wade week-plan --hours 08:30-16:30
+```
+
+Add a label such as `estimate:30m` or `estimate:2h` to a GitHub issue,
+Markdown task or ClickUp task. A native [ClickUp time estimate](https://developer.clickup.com/docs/tasks)
+takes precedence. Missing or conflicting estimates stay unknown. A review
+or tracker update after delivery doesn't reuse the implementation estimate.
+You can
+use `--minutes` without a calendar. It keeps the priority order from
+`today` and skips blocked work and tasks without a known fit.
+
+`--quota TOOL/MODEL` asks Crossby for current quota information. An
+unavailable or unverified balance stays unknown. Provider-only readings
+show usage without promising capacity for a specific model. No model is launched or
+switched. `--offline` skips calendar and quota requests.
+
+To connect your primary Google calendar, enable the Calendar API in a
+Google Cloud project you control. [Create a Desktop app client](https://developers.google.com/identity/protocols/oauth2/native-app)
+and download its JSON file outside the repository. If the authorization
+app is in testing, add your account as a test user.
+
+```bash
+wade calendar connect --credentials ~/Downloads/client_secret.json
+wade calendar status
+wade next --free
+wade day-plan --date 2027-01-11
+wade calendar disconnect
+```
+
+Open the link from `connect` on the same machine and approve [free/busy access](https://developers.google.com/workspace/calendar/api/v3/reference/freebusy/query).
+WADE saves the connection in a private `~/.wade/personal/calendar.json`.
+It doesn't request event titles, store meetings or book time. Disconnect
+removes the local connection. Revoke access separately in your Google Account.
+
+`--free` uses the current or next free block today. Add `--hours 10:00-18:00`
+for a different window. With `--minutes` too, WADE takes the shorter limit or
+uses the explicit budget with a warning when Calendar is unavailable.
+Day and week plans
+show remaining local hours, defaulting to 09:00-17:00. Use `--hours` to
+change the window. The week covers weekdays in the seven days beginning
+today or on `--date`. Each estimate needs one continuous block. If a
+two-hour task won't fit, a smaller one can still use the gap. The report
+separates missing estimates, unavailable time, blocked tasks and excess
+demand. Use `--json` for structured results and `--repo` for one project.
+Only explicit `standup --plan` entries become commitments.
+
 ### Deliver work you already started
 
 ```bash

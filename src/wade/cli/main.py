@@ -945,12 +945,15 @@ from wade.cli.activity import activity_app, import_app, repo_app  # noqa: E402
 from wade.cli.admin import admin_app  # noqa: E402
 from wade.cli.continuity import park_cmd, resume_cmd  # noqa: E402
 from wade.cli.daily import (  # noqa: E402
+    calendar_app,
+    day_plan_cmd,
     link_cmd,
     next_cmd,
     standup_cmd,
     status_cmd,
     today_cmd,
     unlink_cmd,
+    week_plan_cmd,
 )
 from wade.cli.delivery import adopt_cmd, submit_cmd  # noqa: E402
 from wade.cli.deps_session import deps_session_app  # noqa: E402
@@ -993,6 +996,9 @@ app.command("unlink", rich_help_panel="Daily work")(unlink_cmd)
 app.command("status", rich_help_panel="Daily work")(status_cmd)
 app.command("today", rich_help_panel="Daily work")(today_cmd)
 app.command("next", rich_help_panel="Daily work")(next_cmd)
+app.command("day-plan", rich_help_panel="Daily work")(day_plan_cmd)
+app.command("week-plan", rich_help_panel="Daily work")(week_plan_cmd)
+app.add_typer(calendar_app, name="calendar", rich_help_panel="Daily work")
 app.command("standup", rich_help_panel="Daily work")(standup_cmd)
 app.add_typer(
     worktree_app,

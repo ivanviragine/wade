@@ -10,8 +10,9 @@ from typing import Annotated, Literal
 import typer
 
 from wade.cli.activity import personal_errors
-from wade.models.daily import Action, Coverage, NextAction, Standup
-from wade.services import daily, daily_sources, daily_views, personal
+from wade.models.availability import Interval, Quota
+from wade.models.daily import Action, Coverage, Standup
+from wade.services import availability, daily, daily_sources, daily_views, personal, time_planning
 from wade.ui.console import literal
 
 Repo = Annotated[
@@ -135,6 +136,8 @@ def status_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = Fals
 
 def _attention(action: Action) -> str:
     label = literal(f"{', '.join(action.projects)} · {action.subject} · {action.reason}")
+    if action.estimate_minutes:
+        label += f" · {action.estimate_minutes} min"
     if action.command:
         label += "\n      " + literal(action.command)
     for follow_up in action.follow_ups:
@@ -158,21 +161,192 @@ def today_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = False
         _show_coverage(data.coverage)
 
 
-def next_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = False) -> None:
+def _span(slot: Interval) -> str:
+    return f"{slot.start:%a %Y-%m-%d %H:%M}-{slot.end:%H:%M}"
+
+
+def _show_quota(value: Quota) -> None:
+    typer.echo(literal(f"Crossby quota · {value.target} · {value.state}"))
+    for reading in value.readings:
+        reset = f" · resets {reading.resets_at.astimezone():%a %H:%M}" if reading.resets_at else ""
+        typer.echo(
+            literal(f"  Provider only · {reading.name} · {reading.used_percent:g}% used{reset}")
+        )
+    for window in value.windows:
+        if window.unlimited:
+            typer.echo(literal(f"  {window.name} · unlimited"))
+            continue
+        remaining = (
+            f"{window.remaining_requests} requests"
+            if window.remaining_requests is not None
+            else f"{window.remaining_percent:g}%"
+        )
+        reset = f" · resets {window.resets_at.astimezone():%a %H:%M}" if window.resets_at else ""
+        typer.echo(literal(f"  {window.name} · {remaining} remaining{reset}"))
+
+
+def next_cmd(
+    repo: Repo = None,
+    offline: Offline = False,
+    as_json: Json = False,
+    minutes: int | None = typer.Option(
+        None, "--minutes", min=1, help="Only tasks estimated to fit."
+    ),
+    hours: str | None = typer.Option(
+        None, "--hours", help="Use free calendar time within HH:MM-HH:MM."
+    ),
+    free: bool = typer.Option(
+        False, "--free", help="Fit today's current or next Google Calendar focus block."
+    ),
+    quota: str | None = typer.Option(
+        None, "--quota", help="Check TOOL/MODEL via Crossby without launching a model."
+    ),
+) -> None:
     """Explain the first actionable choice from today without starting work."""
     with personal_errors():
         data = daily.collect(repo, offline=offline)
-        first = next((x for x in data.attention if x.actionable), None)
+        free = free or hours is not None
+        choice = time_planning.next_action(
+            data,
+            repo=repo,
+            hours=hours if hours is not None else availability.DEFAULT_HOURS,
+            minutes=minutes,
+            free=free,
+            target=quota,
+            offline=offline,
+        )
         if as_json:
-            typer.echo(NextAction(action=first, coverage=data.coverage).model_dump_json())
+            typer.echo(choice.model_dump_json())
             return
-        if first:
-            typer.echo(f"Next  {_attention(first)}")
-        elif data.attention:
+        if choice.availability:
+            if choice.availability.gap:
+                typer.echo(choice.availability.gap)
+                if minutes:
+                    typer.echo(f"Using your {minutes} min budget.")
+            elif choice.availability.blocks:
+                typer.echo("Focus  " + _span(choice.availability.blocks[0]))
+            else:
+                typer.echo("No free block left today.")
+        if choice.action:
+            typer.echo(f"Next  {_attention(choice.action)}")
+        elif data.attention and choice.blocked == len(data.attention):
             typer.echo("All known work is blocked. Run wade today for details.")
-        else:
+        elif choice.minutes:
+            typer.echo(f"No estimated task fits {choice.minutes} min.")
+        elif not free:
             typer.echo("No actionable work found.")
+        if free or minutes is not None:
+            if choice.unverified_prerequisites:
+                typer.echo(f"Unverified prerequisites · {choice.unverified_prerequisites}")
+            typer.echo(f"{choice.unknown_estimates} unknown estimates · {choice.blocked} blocked")
+        if choice.quota:
+            _show_quota(choice.quota)
         _show_coverage(data.coverage)
+
+
+Day = Annotated[
+    str | None, typer.Option("--date", help="First local date, YYYY-MM-DD. Defaults to today.")
+]
+Hours = Annotated[str, typer.Option("--hours", help="Local working hours, HH:MM-HH:MM.")]
+
+
+def day_plan_cmd(
+    repo: Repo = None,
+    day: Day = None,
+    hours: Hours = availability.DEFAULT_HOURS,
+    offline: Offline = False,
+    as_json: Json = False,
+) -> None:
+    """Suggest work for one day using free/busy availability."""
+    _plan(False, repo, day, hours, offline, as_json)
+
+
+def week_plan_cmd(
+    repo: Repo = None,
+    day: Day = None,
+    hours: Hours = availability.DEFAULT_HOURS,
+    offline: Offline = False,
+    as_json: Json = False,
+) -> None:
+    """Fit work into the weekdays of a seven-day window."""
+    _plan(True, repo, day, hours, offline, as_json)
+
+
+def _plan(
+    week: bool, repo: str | None, day: str | None, hours: str, offline: bool, as_json: bool
+) -> None:
+    with personal_errors():
+        start = date.fromisoformat(day) if day else date.today()
+        report = time_planning.plan(
+            daily.collect(repo, offline=offline),
+            week=week,
+            start=start,
+            hours=hours,
+            offline=offline,
+        )
+        if as_json:
+            typer.echo(report.model_dump_json())
+            return
+        period = f"{start} - {report.end}" if week else str(start)
+        typer.echo(f"Suggestions · {period} · local time")
+        if report.availability.gap:
+            typer.echo(report.availability.gap)
+        else:
+            typer.echo(f"Google Calendar · {report.available_minutes} min free")
+            for block in report.availability.blocks:
+                typer.echo("  " + _span(block))
+        typer.echo(f"Estimated work · {report.requested_minutes} min")
+        if report.overcommitted_minutes:
+            typer.echo(f"Overcommitted by {report.overcommitted_minutes} min")
+        for entry in report.scheduled:
+            typer.echo(f"{_span(entry.slot)}  {_attention(entry.action)}")
+        if report.remaining:
+            typer.echo("Unscheduled")
+            for item in report.remaining:
+                typer.echo(f"  {item.reason} · {_attention(item.action)}")
+        _show_coverage(report.coverage)
+
+
+calendar_app = typer.Typer(
+    no_args_is_help=True, help="Use read-only Google Calendar availability for time suggestions."
+)
+
+
+@calendar_app.command("connect")
+def calendar_connect(
+    credentials: Annotated[
+        Path, typer.Option("--credentials", help="Downloaded Google Desktop app JSON.")
+    ],
+) -> None:
+    """Connect the primary calendar on this machine. Request free/busy only."""
+    with personal_errors():
+
+        def present(url: str) -> None:
+            typer.echo(
+                "Open this link on this machine to allow free/busy reads for your primary calendar."
+            )
+            typer.echo(url)
+
+        availability.connect(credentials, present)
+        typer.echo("Google Calendar connected. Test availability with wade day-plan.")
+
+
+@calendar_app.command("status")
+def calendar_status() -> None:
+    """Show whether a local connection is saved without contacting Google."""
+    with personal_errors():
+        typer.echo(
+            "Google Calendar · "
+            + ("connection saved" if availability.connected() else "disconnected")
+        )
+
+
+@calendar_app.command("disconnect")
+def calendar_disconnect() -> None:
+    """Remove the saved connection on this machine."""
+    with personal_errors():
+        if availability.disconnect():
+            typer.echo("Disconnected locally. Revoke the grant separately in your Google Account.")
 
 
 def _report(report: Standup, style: str) -> None:
