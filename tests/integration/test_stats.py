@@ -176,8 +176,10 @@ def test_external_review_request_and_reply_cost_no_round(
     result = stats().samples[0].reviews[-1]
     assert result.result == "approved" and result.rounds == 0
     assert result.reviewers == {"bot/codex": "clean", "github/jules": "approved"}
+    site.review("me", run.head, state="COMMENTED")  # Author answering a thread.
     site.review("Alex", run.head, state="COMMENTED")
     after_comment = stats().samples[0].reviews[-1]
+    assert "github/me" not in after_comment.reviewers
     assert after_comment.reviewers["github/alex"] == "commented"
     assert after_comment.result == "approved"
     assert not site.requests and not records.pr_budget(PR, None).heads

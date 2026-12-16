@@ -13,7 +13,7 @@ from wade.models.run import Pull, ReviewRequest
 from wade.providers import delivery as github
 
 _HEALTH = """
-reviewDecision mergeable mergeStateStatus
+reviewDecision mergeable mergeStateStatus author { login }
 reviewRequests(first:100) {
   pageInfo { hasNextPage }
   nodes { requestedReviewer { ... on User { login } ... on Team { combinedSlug } } }
@@ -141,6 +141,7 @@ def inspect(key: PullRequestKey) -> PullHealth:
         return PullHealth(
             pr=pr,
             repository_id=repo["id"],
+            author=_login(row.get("author") or {}) or None,
             base_head=row["baseRefOid"],
             mergeable=row["mergeable"],
             merge_state=row["mergeStateStatus"],

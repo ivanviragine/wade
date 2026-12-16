@@ -160,7 +160,8 @@ def _published(
                     reviewers["bot/" + name] = "pending"
             aliases = {login: name for name, login in BOT_LOGINS.items()}
             for signal in health.reviews:
-                if signal.head != head:
+                # GitHub creates COMMENTED reviews for an author's own thread replies.
+                if signal.head != head or signal.name == health.author:
                     continue
                 name = aliases.get(signal.name, signal.name) if signal.bot else signal.name
                 actor = ("bot/" if signal.bot else "github/") + name

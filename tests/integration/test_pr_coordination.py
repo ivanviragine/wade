@@ -142,6 +142,7 @@ class GitHub:
                 rebaseMergeAllowed=False,
             )
             repo["pullRequest"].update(
+                author={"login": "Me"},
                 baseRefOid=candidate.branch_tip(host.root, "integration"),
                 reviewDecision=self.decision,
                 mergeStateStatus=self.state,
