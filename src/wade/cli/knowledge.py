@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from wade.models.config import KnowledgeConfig
+    from wade.services.knowledge_settings import KnowledgeSettings
 
 knowledge_app = typer.Typer(
     help="Project knowledge management.",
@@ -525,7 +526,7 @@ def check_entry(
     console.raw(event.model_dump_json(indent=2))
 
 
-def _knowledge_context() -> tuple[Path, KnowledgeConfig]:
+def _enabled_settings() -> KnowledgeSettings:
     from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
@@ -533,6 +534,11 @@ def _knowledge_context() -> tuple[Path, KnowledgeConfig]:
     if not config.knowledge.enabled:
         console.error("Knowledge capture is not enabled")
         raise typer.Exit(1)
+    return config
+
+
+def _knowledge_context() -> tuple[Path, KnowledgeConfig]:
+    config = _enabled_settings()
     return config.project_root, config.knowledge
 
 
@@ -590,20 +596,19 @@ def reconcile(
 ) -> None:
     """Derive assessment, publication and duplicate state from committed trees."""
     from wade.services.knowledge_reconcile import reconcile_knowledge, render_report
-    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
-    root, config = _knowledge_context()
+    settings = _enabled_settings()
     if check and apply:
         console.error("Choose either --check or --apply")
         raise typer.Exit(1)
     try:
         report = reconcile_knowledge(
-            root,
-            config,
+            settings.project_root,
+            settings.knowledge,
             against=against,
-            main_ref=knowledge_settings(root).main_ref,
-            effective_base=base,
+            main_ref=settings.main_ref,
+            effective_base=base or settings.effective_base,
             apply=apply,
         )
     except (ValueError, OSError, RuntimeError) as exc:

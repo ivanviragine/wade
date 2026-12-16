@@ -39,6 +39,13 @@ from committed state. If displayed prose differs from the committed claim body,
 `knowledge get` withholds its publication and reports prior assessments only as
 historical evidence for different content. Check leaves HEAD, index and all working bytes unchanged.
 
+For version 3 projects, use the cached remote default branch for publication.
+A clone checked out on an integration branch may have only `origin/main`.
+Prefer that ref over a local branch, with the exact local branch as a fallback
+when the default is known. A same-named tag supplies no evidence. In a delivery
+or plan worktree compare changes against the approved base revision. A local
+`knowledge reconcile --base` override changes only that comparison.
+
 Typed event IDs deduplicate identical records and reject different payloads.
 Folds are independent of line order; timestamps do not establish precedence.
 Incompatible concurrent live assessments need an explicit replacement event.
@@ -63,6 +70,14 @@ newly different prose. Plain entries remain readable/unverified; `identify`
 explicitly assigns an ID in the owning implementation before assessment.
 
 ## Ownership, proposals and recovery
+
+In a delivery worktree the approved snapshot identifies the knowledge path and
+tracker. `knowledge feedback` records an observation for the specific run or
+detached plan, task when known, commit and claim. Restoring the original branch
+and origin restores access if the checkout changes. A worker may submit feedback
+without permission to append to tracked knowledge.
+
+### Session bundles
 
 Tracked mutation requires an attached linked implementation or PR-comment
 worktree with its current valid frozen task/session bundle and an immutable

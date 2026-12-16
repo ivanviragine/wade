@@ -240,3 +240,6 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 
 **Exercise checkout paths with spaces.** A full run in a temporary clone exposed a ClickUp test launcher that put an interpreter path in a shebang. On a path with spaces, the OS skipped it and found the installed CLI. Use a quoted shell invocation and set the dummy token only after installing the fixture transport. Keep tracker tokens out of ordinary test environments.
+
+
+**Read the cached remote default first.** Cloning with `-b wade-v2` can leave only `origin/main` locally. Prefer the exact remote-tracking ref over a divergent local branch, then use the exact local branch if necessary. A tag or a merge into the integration branch is insufficient evidence of publication. Keep this read offline.

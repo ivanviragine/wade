@@ -13,6 +13,7 @@ from typing import Any
 
 from wade.git import candidate, delivery_work
 from wade.git.delivery import committed_file
+from wade.git.knowledge import publication_ref
 from wade.models.run import CheckResult, Reply, Run
 from wade.services.delivery import gates, records
 from wade.services.delivery.records import DeliveryError
@@ -315,7 +316,7 @@ def verify(run: Run, paths: tuple[str, ...]) -> Reply | None:
         report = reconcile_knowledge(
             run.checkout,
             target.config.knowledge,
-            main_ref=target.default_branch,
+            main_ref=publication_ref(run.checkout, target.default_branch),
             effective_base=target.revision,
         )
         if not report.valid or report.local_dirty_paths or report.checked_commit != run.head:

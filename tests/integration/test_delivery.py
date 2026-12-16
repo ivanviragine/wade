@@ -945,3 +945,32 @@ def test_switched_delivery_checkout_cannot_redirect_knowledge(
     )
     with pytest.raises(ConfigError, match="branch"):
         knowledge_settings(run.checkout)
+
+
+def test_knowledge_publication_in_a_fresh_integration_clone(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    change_base(host, ".wade.yml", CONFIG + "knowledge: {enabled: true}\n")
+    notes = "# Knowledge\n\n---\n\n## a1b2c3d4 | 2026-03-24 | plan\n\nOriginal.\n\n---\n"
+    change_base(host, "KNOWLEDGE.md", notes)
+    git(host.root, "push", "origin", "HEAD:refs/heads/trunk")
+    published = git(host.root, "rev-parse", "HEAD")
+    extra = "\n## a1b2c3d5 | 2026-03-25 | plan\n\nPending.\n\n---\n"
+    change_base(host, "KNOWLEDGE.md", notes + extra)
+    clone = host.root.parent / "integration clone"
+    git(host.root, "clone", "-b", "integration", str(host.root.parent / "origin.git"), str(clone))
+    assert not git(clone, "branch", "--list", "trunk")
+    monkeypatch.chdir(clone)
+    report = json.loads(invoke("knowledge", "reconcile", "--json"))
+    assert report["main_commit"] == published
+    assert [item["publication"] for item in report["entries"]] == ["integrated", "branch-local"]
+
+    # The original project's local trunk also contains the second entry.
+    # Neither it nor a same-named tag is evidence of publication.
+    git(host.root, "tag", "trunk")
+    run = submitted(host)
+    monkeypatch.chdir(run.checkout)
+    report = json.loads(invoke("knowledge", "reconcile", "--json"))
+    assert report["main_commit"] == published
+    assert report["effective_base_commit"] == run.start
+    assert [item["publication"] for item in report["entries"]] == ["integrated", "branch-local"]
