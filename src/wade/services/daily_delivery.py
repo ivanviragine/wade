@@ -69,7 +69,7 @@ def progress(run: Run) -> DeliveryFact:
         destination_branch=run.destination_branch,
         head=run.head,
         pr=run.pr,
-        started=any(a.stage == "writer" for a in run.attempts),
+        started=any(a.stage in ("writer", "alternative") for a in run.attempts),
         checked_at=last.at if last else None,
         passed=last.passed if last else None,
         delivered=publication.delivered,

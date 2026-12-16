@@ -199,7 +199,7 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
             # The previous writer was verified stopped before taking ownership.
             # An abrupt shutdown cannot supply a successful tool exit.
             for attempt in run.attempts:
-                if attempt.stage == "writer" and attempt.outcome == "running":
+                if attempt.stage in ("writer", "alternative") and attempt.outcome == "running":
                     attempt.outcome = "cancelled"
                     runtime.finish(run, attempt)
             if run.phase == "writing":
@@ -245,11 +245,17 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
                 run.phase = "parked"
                 run.next_action = str(exc).partition("\n")[0]
                 return Reply(kind="parked", message=str(exc))
-            runtime.preflight(run.preview, run.root)
-        from wade.services.delivery import specialists
+            runtime.preflight(run.preview, run.root, compared=run.comparison is not None)
+        from wade.services.delivery import alternatives, specialists
 
         if pending := specialists.before_writer(run):
             return pending
+        if pending := alternatives.compare(run):
+            return pending
+        if run.phase == "closing":
+            result = _advance(run, advance)
+            if result.kind != "repair":
+                return result
         _serve(run, advance)
         return handoff.progress(run)
     except SETUP_ERRORS as exc:

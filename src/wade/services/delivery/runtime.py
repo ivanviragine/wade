@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,7 +15,7 @@ from crossby.ai_tools import AbstractAITool
 from pydantic import BaseModel
 
 from wade.models.recipe import Participant, Preview
-from wade.models.run import Assessment, Attempt, Changes, PlanRun, Regression, Run, Stage
+from wade.models.run import Assessment, Attempt, Changes, PlanRun, Proposal, Regression, Run, Stage
 from wade.services import requirements
 from wade.services.delivery import records
 from wade.services.delivery.records import DeliveryError
@@ -71,7 +72,7 @@ def check_choice(author: Participant, adapter: AbstractAITool) -> None:
         raise DeliveryError(f"{author.tool} cannot use {level} effort. Adjust the model settings.")
 
 
-def preflight(preview: Preview, root: Path) -> None:
+def preflight(preview: Preview, root: Path, *, compared: bool = False) -> None:
     recipe = preview.recipe
     if preview.plan:
         # Resuming an approved plan needs only the remaining participants.
@@ -88,6 +89,11 @@ def preflight(preview: Preview, root: Path) -> None:
                     f"{author.tool} cannot receive this task. Choose an interactive CLI."
                 )
             check_choice(author, adapter)
+    if recipe.alternatives and not compared:
+        for person in recipe.alternatives:
+            check_review(
+                request(person, root, load_prompt_template("alternative.md"), schema=Proposal)
+            )
     if recipe.test_writer:
         check_review(
             request(
@@ -127,10 +133,10 @@ def structured(result: api.AskResult, person: Participant, schema: type[_Respons
         raise DeliveryError("Review output did not satisfy the requested schema.") from None
 
 
-def finish(run: Run | PlanRun, attempt: Attempt) -> None:
+def finish(run: Run | PlanRun, attempt: Attempt, *, checkout: Path | None = None) -> None:
     attempt.finished = datetime.now(UTC)
     records.save(run)
-    record_usage(run.root, run.checkout, attempt)
+    record_usage(run.root, checkout or run.checkout, attempt)
 
 
 def record_usage(root: Path, checkout: Path, attempt: Attempt) -> None:
@@ -216,9 +222,21 @@ def ask(
     )
     run.attempts.append(attempt)
     records.save(run)
+    try:
+        return collect(attempt, schema, lambda: api.ask(req))
+    finally:
+        finish(run, attempt)
+
+
+def collect(
+    attempt: Attempt, schema: type[_Response], receive: Callable[[], api.AskResult]
+) -> _Response:
+    """The owner records the result even when the provider ran in another process."""
+    person = attempt.participant
+    assert person
     attempt.outcome = "failed"
     try:
-        result = api.ask(req)
+        result = receive()
         if result.usage:
             attempt.usage = api.RunUsage.model_validate(
                 result.usage.model_dump(exclude={"complete"})
@@ -239,6 +257,6 @@ def ask(
         attempt.outcome = "succeeded"
         return value
     except api.AskError as exc:
-        raise DeliveryError(f"{person.tool} could not start or complete {stage}. {exc}") from exc
-    finally:
-        finish(run, attempt)
+        raise DeliveryError(
+            f"{person.tool} could not start or complete {attempt.stage}. {exc}"
+        ) from exc

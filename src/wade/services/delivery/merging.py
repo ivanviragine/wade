@@ -13,7 +13,7 @@ from wade.models.run import Run
 from wade.providers import delivery as github
 from wade.providers import published
 from wade.services import approval, continuity, review_recovery, task_status
-from wade.services.delivery import coordination, preparation, publication
+from wade.services.delivery import alternatives, coordination, preparation, publication
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import SETUP_ERRORS, resolve_target
 
@@ -109,6 +109,12 @@ def _cleanable(run: Run) -> tuple[str, ...]:
         raise DeliveryError(
             "Keep the primary and current checkout. Run cleanup from the primary checkout."
         )
+    ignored = _checkout_files(run)
+    coordination.verify(run, published.inspect(run.pr))
+    return ignored
+
+
+def _checkout_files(run: Run) -> tuple[str, ...]:
     state = candidate.inspect(run)
     if (
         state.changes
@@ -120,7 +126,6 @@ def _cleanable(run: Run) -> tuple[str, ...]:
         raise DeliveryError("A checkpoint is still saved for this checkout.")
     if review_recovery.inspect_incomplete_recovery(run.root, run.checkout, run.branch):
         raise DeliveryError("This checkout has an incomplete recovery.")
-    coordination.verify(run, published.inspect(run.pr))
     return candidate.ignored_paths(run.checkout)
 
 
@@ -147,6 +152,33 @@ def _cleanup(run: Run) -> str:
     except GitError:
         return f"Removed the clean checkout. Git kept local branch {run.branch}."
     return "Removed the clean task checkout and its local branch."
+
+
+def _cleanup_options(run: Run) -> str:
+    options = alternatives.retained(run)
+    if not options:
+        return ""
+
+    def check(option: Run) -> None:
+        if Path.cwd().is_relative_to(option.checkout) or _checkout_files(option):
+            raise DeliveryError(
+                f"Keep the current checkout and ignored files at {option.checkout}."
+            )
+
+    for option in options:
+        check(option)
+    names = "\n".join(f"{o.checkout} · {o.branch} at {o.head}" for o in options)
+    if not approval.confirm_action(
+        "Remove these clean comparison checkouts and local branches? "
+        "This includes work you chose not to publish.\n" + names,
+        _command(run, True),
+    ):
+        return " Kept the comparison branches."
+    _merged(run)
+    for option in options:
+        check(option)
+        delivery_work.remove_alternative(option)
+    return " Removed the approved comparison checkouts and branches."
 
 
 def merge(run: Run, health: PullHealth, offer: MergePreview, *, cleanup: bool) -> str:
@@ -198,4 +230,8 @@ def merge(run: Run, health: PullHealth, offer: MergePreview, *, cleanup: bool) -
             note += " " + _cleanup(run)
         except SETUP_ERRORS as exc:
             note += f" Checkout preserved. {exc}"
+        try:
+            note += _cleanup_options(run)
+        except SETUP_ERRORS as exc:
+            note += f" Comparison cleanup stopped. {exc}"
     return note

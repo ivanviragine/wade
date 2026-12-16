@@ -202,6 +202,7 @@ def resolve_recipe(
             tool = getattr(defaults, name)
         return participant(tool) if tool else None
 
+    pair = named.alternatives if named.alternatives is not None else defaults.alternatives
     test_writer = specialist("test_writer")
     if test_writer and not config.checks.code:
         raise ConfigError("A test_writer needs a trusted test command in checks.code.")
@@ -271,6 +272,7 @@ def resolve_recipe(
         else "direct",
         planner=planner,
         writer=writer,
+        alternatives=(participant(pair[0]), participant(pair[1])) if pair else None,
         test_writer=test_writer,
         docs_writer=specialist("docs_writer"),
         plan_review=stage_choice("plan_review", _review(config, name, "plan_review"))

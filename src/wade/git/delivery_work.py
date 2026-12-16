@@ -263,3 +263,17 @@ def advance_start(root: Path, previous: str, revision: str) -> None:
     if not ancestor(root, previous, revision):
         raise GitError("The base was rewritten. Inspect the starting branch before continuing.")
     _git(root, "merge", "--ff-only", "--no-overwrite-ignore", revision)
+
+
+def remove_alternative(run: Run) -> None:
+    """Remove the approved local branch only if its unreleased commit still matches."""
+    from wade.git import worktree
+
+    if not run.branch.startswith("wade-alt/") or clean(run) != run.head or not run.head:
+        raise GitError("The alternative changed. Inspect the checkout.")
+    worktree.remove_worktree(run.root, run.checkout, force=False)
+    if any(item.branch == run.branch for item in worktree.list_worktrees(run.root)):
+        raise GitError(f"Another checkout uses {run.branch}. Kept the branch.")
+    # The unselected option is deliberately unmerged. Its exact head, not a
+    # merge assumption or a force-delete by name, was approved for removal.
+    _git(run.root, "update-ref", "--no-deref", "-d", f"refs/heads/{run.branch}", run.head)

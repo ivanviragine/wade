@@ -75,6 +75,7 @@ class Sample(Settings):
     interventions: int
     repairs: int
     attempts: tuple[str, ...]
+    selected_alternative: str | None = None
     reviews: tuple[Review, ...]
     pr: PullRequestKey | None = None
     delivered: AwareDatetime | None = None

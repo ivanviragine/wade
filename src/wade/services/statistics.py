@@ -67,7 +67,12 @@ def compare(samples: list[Sample], attempts: dict[str, Execution], gaps: list[st
         groups[*cohort, "recipe", f"{sample.recipe}@{sample.revision}", None].append(sample)
         for review in sample.reviews:
             role = "planner" if review.stage == "plan_review" else "writer"
-            authors = {attempts[k].actor for k in sample.attempts if attempts[k].stage == role}
+            authors = {
+                attempts[k].actor
+                for k in sample.attempts
+                if attempts[k].stage == role
+                or (role == "writer" and k == sample.selected_alternative)
+            }
             for reviewer, result in review.reviewers.items():
                 key: _Key = (*cohort, "reviewer", reviewer, review.stage)
                 groups[key].append(sample)

@@ -112,6 +112,7 @@ def resume_cmd(
                         "next_action": True,
                         "reply": True,
                         "repairs": True,
+                        "comparison": True,
                         "test_first": {"command", "paths", "expected_failure", "observed"},
                         "publication": {"delivered", "covers_task"},
                         "preview": {"key": True, "recipe": True, "target": {"base"}},

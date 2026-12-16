@@ -272,7 +272,17 @@ def _sample(
     finished = delivered = draft = downstream = None
     feedback: Counter[str] = Counter()
     kind = "plan"
+    selected = None
     if isinstance(work, Run):
+        if work.comparison:
+            selected = next(
+                (
+                    item.attempt_id
+                    for item in work.comparison.options
+                    if item.label == work.comparison.selected
+                ),
+                None,
+            )
         started = work.created
         kind = (
             "feedback"
@@ -354,6 +364,7 @@ def _sample(
         interventions=sum(a.action not in {"launch", "plan"} for a in approvals),
         repairs=work.repairs if isinstance(work, Run) else 0,
         attempts=tuple(a.id for a in calls),
+        selected_alternative=selected,
         reviews=tuple(reviews),
         pr=work.pr if isinstance(work, Run) else None,
         delivered=delivered,
@@ -450,6 +461,14 @@ def collect(repo: str | None = None, *, offline: bool = False) -> Statistics:
                 records.alive(item.magoo.owner) if item.magoo else active,
                 reports,
             )
+
+        if isinstance(work, Run) and work.comparison:
+            # Preserve the provider's successful response and its cost. The WADE
+            # attempt still failed if it produced no usable local change.
+            for option in work.comparison.options:
+                call = attempts.get(option.attempt_id or "")
+                if call and call.outcome == "succeeded" and option.problem is not None:
+                    attempts[call.id] = call.model_copy(update={"outcome": "proposal_failed"})
 
     # Use the same completed receipt for a stage's outcome and its cost, even if
     # a more recently saved run still has a stale copy of a shared attempt.

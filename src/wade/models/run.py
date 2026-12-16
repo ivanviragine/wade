@@ -29,6 +29,7 @@ from wade.models.task import Complexity
 Phase = Literal["preparing", "planning", "writing", "closing", "decision", "parked", "published"]
 Stage = Literal[
     "writer",
+    "alternative",
     "test_writer",
     "docs_writer",
     "planner",
@@ -118,6 +119,29 @@ class Edit(Settings):
 
 class Changes(Settings):
     edits: tuple[Edit, ...] = Field(min_length=1)
+
+
+class Proposal(Changes):
+    summary: str = Field(min_length=1, max_length=1000, pattern=r"\S")
+
+
+class Alternative(BaseModel):
+    label: Literal["A", "B"]
+    branch: str
+    checkout: Path
+    prepared: bool = False
+    attempt_id: str | None = None
+    head: str | None = None
+    summary: str = ""
+    problem: str | None = None
+
+
+class Comparison(BaseModel):
+    start: str
+    fingerprint: str
+    scope: str
+    options: tuple[Alternative, Alternative]
+    selected: Literal["A", "B", "writer"] | None = None
 
 
 class Regression(Changes):
@@ -394,6 +418,7 @@ class Run(BaseModel):
     request_review: bool = False
     attempts: list[Attempt] = []
     test_first: TestFirst | None = None
+    comparison: Comparison | None = None
     repairs: int = 0
     ticket: str = Field(default_factory=lambda: uuid4().hex)
     submission: Submission | None = None

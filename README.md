@@ -734,6 +734,50 @@ returns the original findings to the implementation writer. Both jobs
 inherit the recipe's complexity-based tool settings. Set a writer to
 `false` in a recipe to override a specialist configured in the defaults.
 
+### Compare two implementations
+
+Use this when there are two plausible ways to solve the task. Add a named
+recipe to `.wade.yml` on the target branch.
+
+```yaml
+recipes:
+  definitions:
+    compare:
+      alternatives: [codex, claude]
+      writer: claude
+```
+
+Run `wade implement 42 --recipe compare --preview`, then remove `--preview`
+to start. Both tools need structured read-only support. The preview lists
+two model calls in addition to the recipe's normal reviews. The actual price
+depends on the tools and their plans.
+
+WADE starts the two calls together, each in its own local branch and
+checkout. Both start from the same commit, including any demonstrated
+failing test. A looks for a direct fix. B looks for a way to simplify
+the logic within the same scope. WADE shows both summaries, their changed
+files and the difference between them. Use the printed Git commands to
+inspect the full changes.
+
+Choose one in your terminal or park the decision. `wade resume 42` shows the
+saved options again without spending another pair of calls. You can also
+continue with the regular writer, including when a proposal fails. If
+you change the task or edit the delivery checkout while parked, the
+writer can continue on your current files. If a tool fails its setup checks
+before either call, fix the problem and resume to try again.
+
+The comparison branches hold local snapshots. Choosing one stages its
+changes in the prepared task checkout. Normal commit hooks, sync, checks,
+docs assessment and reviews run there. The regular writer handles repairs.
+If a tool returns a valid response but WADE cannot apply the edits,
+`wade stats --json` reports `proposal_failed` and keeps any reported cost.
+
+The comparison branches stay local. After merge, `wade merge --pr 107 --cleanup`
+asks separately before removing clean comparison checkouts and their local
+branches, including the unpublished option. Adopting existing work and
+responding to PR feedback use the existing implementation. Set
+`alternatives: false` to turn off an inherited comparison in a recipe.
+
 ### Track everyday work across tools
 
 In a terminal, register a checkout once. This works without `wade init` or an

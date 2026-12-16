@@ -81,6 +81,7 @@ class Recipe(Settings):
     planning: Planning | None = None
     planner: AIToolID | None = None
     writer: AIToolID | None = None
+    alternatives: tuple[AIToolID, AIToolID] | Literal[False] | None = None
     test_writer: AIToolID | Literal[False] | None = None
     docs_writer: AIToolID | Literal[False] | None = None
     plan_review: Review | Literal[False] | None = None
@@ -157,6 +158,7 @@ class ResolvedRecipe(Settings):
     planning: Literal["direct", "reuse", "new", "brief"]
     planner: Participant | None
     writer: Participant
+    alternatives: tuple[Participant, Participant] | None = None
     test_writer: Participant | None = None
     docs_writer: Participant | None = None
     plan_review: ReviewChoice | None
