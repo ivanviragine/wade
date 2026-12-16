@@ -50,6 +50,19 @@ def committed_file(
     return _read_bytes(root, "--no-replace-objects", "cat-file", "blob", blob)
 
 
+def tracked_tip(root: Path, base: str) -> str:
+    """Read a cached origin branch without fetching or trusting the working branch."""
+    if not is_valid_git_ref(base):
+        raise GitError("Invalid base branch.")
+    return _read(
+        root,
+        "--no-replace-objects",
+        "rev-parse",
+        "--verify",
+        f"refs/remotes/origin/{base}^{{commit}}",
+    ).strip()
+
+
 def remote_target(root: Path, requested: str | None) -> tuple[str, str, str]:
     """Return default branch, selected branch and the exact advertised commit."""
     if requested is not None and not is_valid_git_ref(requested):

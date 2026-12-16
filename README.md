@@ -953,7 +953,14 @@ spent parked. Compare sample sizes and gaps before drawing conclusions.
 Use `--json` for individual attempts, rounds, focused checks, outcomes,
 review targets and feedback counts. A cancelled follow-up leaves the last
 completed review on its original target. A later local commit doesn't erase
-a draft already shared on GitHub. `--offline` skips the live GitHub refresh. No stats command starts a tool, requests a review or changes a PR.
+a draft already shared on GitHub. No stats command starts a tool, requests a
+review or changes a PR.
+
+Before reading PRs or counting usage, WADE checks the exclusions on each
+target branch, including every base in a split plan. `--offline` uses the
+last fetched origin branches and skips the PR refresh. Missing branches or
+a mismatch with previously observed restrictions hide the affected work.
+Fetch the branches and run `wade stats` online to refresh.
 
 ### Deliver work you already started
 

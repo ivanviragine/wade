@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter, defaultdict
+from functools import cache
 from pathlib import Path
 
 from crossby import api
@@ -18,7 +19,14 @@ from wade.models.published import BOT_LOGINS, PullHealth
 from wade.models.recipe import Stage
 from wade.models.run import Attempt, Finding, PlanRun, PublishedReview, Pull, Run
 from wade.providers import published
-from wade.services import associations, continuity, delivery_preview, personal, statistics
+from wade.services import (
+    associations,
+    continuity,
+    delivery_preview,
+    personal,
+    project_setup,
+    statistics,
+)
 from wade.services.delivery import gates, records
 
 
@@ -353,19 +361,46 @@ def collect(repo: str | None = None, *, offline: bool = False) -> Statistics:
     registration = personal.registration(common)
     rules = personal.project_exclusions(root, registration.exclude if registration else None)
     repository = origin_repository(root)
-    runs = [
-        r
-        for r in records.history(common)
-        if r.root == root and r.repository == repository and _visible(r, rules)
-    ]
-    gaps = ["Offline · no live PR outcomes."] if offline else []
     origin = origin_fingerprint(root)
-    plans = {
-        p.id: p
-        for p in records.plans(common)
-        if p.root == root and p.origin == origin and (p.inline or _visible_plan(p, rules, gaps))
-    }
-    standalone = [p for p in plans.values() if not p.inline]
+    gaps = ["Offline · base rules from local origin refs, no live PR outcomes."] if offline else []
+
+    @cache
+    def base_rules(branch: str) -> Exclusions | None:
+        try:
+            return project_setup.target_exclusions(root, common, branch, offline=offline)
+        except project_setup.SETUP_ERRORS:
+            gaps.append(
+                "Work hidden because base settings are unavailable. Refresh origin and retry."
+            )
+            return None
+
+    runs = []
+    for run in records.history(common):
+        if run.root != root or run.repository != repository or not _visible(run, rules):
+            continue
+        current = base_rules(run.preview.target.base)
+        if current is not None and _visible(run, personal.combine(rules, current)):
+            runs.append(run)
+
+    plans: dict[str, PlanRun] = {}
+    standalone = []
+    for plan in records.plans(common):
+        if plan.root != root or plan.origin != origin:
+            continue
+        if plan.inline:
+            plans[plan.id] = plan  # Joined only to a visible delivery.
+            continue
+        if not _visible_plan(plan, rules, gaps):
+            continue
+        combined = rules
+        for base in delivery_preview.plan_bases(plan):
+            current = base_rules(base)
+            if current is None:
+                break
+            combined = personal.combine(combined, current)
+        else:
+            if _visible_plan(plan, combined, gaps):
+                standalone.append(plan)
     budgets, observations = _observations(
         [r for r in runs if r.pr and r.pr.repository == repository], offline, gaps
     )

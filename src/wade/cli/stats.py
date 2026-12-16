@@ -37,7 +37,9 @@ def stats_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = False
             typer.echo(report.model_dump_json())
             return
         if not report.samples:
-            typer.echo("No recorded runs in this repository.")
+            typer.echo("No visible recorded runs in this repository.")
+            for gap in report.gaps:
+                typer.echo(literal(gap))
             return
         typer.echo("All runs · " + _metrics(report.totals))
         for gap in report.gaps:

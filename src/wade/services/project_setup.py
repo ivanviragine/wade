@@ -19,8 +19,10 @@ from wade.git.delivery import (
     primary_tip,
     project_file,
     remote_target,
+    tracked_tip,
 )
 from wade.git.repo import GitError
+from wade.models.activity import Exclusions
 from wade.models.config import ProviderID, Tracker
 from wade.models.recipe import (
     Checks,
@@ -228,6 +230,41 @@ def preferred_settings(root: Path, common: Path) -> DeliveryConfig | None:
     receipt = _receipt(root, safe_state.read_state_file(common, _APPROVAL, _RECORD))
     local = _approved_file(root, receipt) if receipt else None
     return parse_settings(local) if local else None
+
+
+def target_exclusions(root: Path, common: Path, base: str, *, offline: bool) -> Exclusions:
+    """Read current reporting rules without consuming an initial setup approval."""
+    if offline:
+        revision = tracked_tip(root, base)
+        default = local_default(root)
+    else:
+        default, _, revision = remote_target(root, base)
+    content = project_file(root, revision)
+    if content is None:
+        receipt = _receipt(root, safe_state.read_state_file(common, _APPROVAL, _RECORD))
+        if receipt and base == (receipt.base_branch or default):
+            content = _approved_file(root, receipt)
+    if content is None:
+        raise ConfigError("Cannot verify base settings.")
+    rules = parse_settings(content).exclude or Exclusions()
+    # remote_target deliberately leaves tracking refs alone. An older fetch
+    # must not undo exclusions seen on a live read. Keep only their digest.
+    folder = ("delivery", "base-exclusions")
+    name = hashlib.sha256(base.encode()).hexdigest()
+    digest = hashlib.sha256(rules.model_dump_json().encode()).digest()
+    try:
+        observed = safe_state.read_state_file_strict(common, folder, name, max_bytes=32)
+    except safe_state.StateFileError as exc:
+        if not isinstance(exc.__cause__, FileNotFoundError):
+            raise
+        observed = None
+    if observed == digest or (observed is None and (offline or rules == Exclusions())):
+        return rules
+    if offline:
+        raise ConfigError("The local base has different exclusions. Refresh origin.")
+    if not safe_state.atomic_write_state_file(common, folder, name, digest):
+        raise ConfigError("Cannot remember the current base exclusions.")
+    return rules
 
 
 def resolve_target(

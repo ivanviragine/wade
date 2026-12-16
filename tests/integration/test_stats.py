@@ -241,3 +241,35 @@ def test_inline_plan_uses_its_owning_clickup_delivery_visibility(host: Host) -> 
     assert not any("withheld" in gap for gap in report.gaps)
     config.write_text(original + "\nexclude: {lists: [permitted]}\n")
     assert not stats("--offline").samples
+
+
+def test_new_base_exclusion_hides_delivery_even_before_pr_reads(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    inspect = Mock(side_effect=AssertionError("excluded PR must stay private"))
+    monkeypatch.setattr(published, "inspect", inspect)
+    original = (run.root / ".wade.yml").read_text()
+    ref = "refs/remotes/origin/integration"
+    before = git(run.root, "rev-parse", ref).strip()
+    test_delivery.change_base(site.host, ".wade.yml", original + "\nexclude: {tasks: ['42']}\n")
+    (run.root / ".wade.yml").write_text(original)
+    # Simulate a push from a second clone. The last fetch predates the live restriction.
+    git(run.root, "update-ref", ref, before)
+    assert not stats().samples
+    assert not stats("--offline").samples
+    assert git(run.root, "rev-parse", ref).strip() == before
+    inspect.assert_not_called()
+    git(run.root, "fetch", "origin", "refs/heads/integration:" + ref)
+    assert not stats("--offline").samples
+
+
+def test_offline_cannot_fetch_or_guess_a_missing_target(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = submitted(host)
+    git(run.root, "update-ref", "-d", "refs/remotes/origin/integration")
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "")
+    report = stats("--offline")
+    assert not report.samples and any("base" in g for g in report.gaps)
+    assert "base" in invoke("stats", "--offline")
