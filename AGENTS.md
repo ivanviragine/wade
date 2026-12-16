@@ -299,6 +299,11 @@ delivery. `plan_runtime.py` owns Crossby startup. `plan_input.py` accepts
 only submitted material. Keep the bundle and review history outside the
 checkout. A plan correction never spends an implementation review round.
 Use the approved task, base and scope for reuse across worktrees.
+Optional Comitia discussions and plan reviews share `delivery/comitia.py`.
+Keep its native CLI attached to the operator for approval. Check the
+exact material and profile, then verify the structured report for that
+run. A discussion supplies a developer-selected approach only. Comitia
+owns its participants' usage. Keep the aggregate local to the attempt.
 Resolve explicit document references in `services/requirements.py` on the
 selected base. Keep file contents out of tracker updates and PR summaries.
 Use `delivery/scope.py` to compare changes. Verify against the current

@@ -16,7 +16,15 @@ from wade.git.worktree import create_detached_worktree
 from wade.models.recipe import AcceptedPlan, DeliveryTarget, Preview
 from wade.models.run import Attempt, Authorization, PlanInput, PlanRun, Reply, Run
 from wade.services import approval, delivery_preview, personal, requirements
-from wade.services.delivery import gates, plan_input, plan_runtime, preparation, records, runtime
+from wade.services.delivery import (
+    comitia,
+    gates,
+    plan_input,
+    plan_runtime,
+    preparation,
+    records,
+    runtime,
+)
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import SETUP_ERRORS, resolve_target
 from wade.utils.filelock import file_lock
@@ -31,7 +39,18 @@ def prepare(
     base: str | None,
     recipe: str | None,
     supplied: PlanInput | None,
+    options: tuple[str, ...] = (),
 ) -> PlanRun:
+    options = tuple(s.strip() for s in options)
+    if options and (
+        supplied
+        or len(set(options)) < 2
+        or len(set(options)) != len(options)
+        or any(not s or not s.isprintable() for s in options)
+    ):
+        raise DeliveryError(
+            "Use --discuss for at least two distinct single-line options, without --from."
+        )
     root = primary_checkout(path)
     _, common = checkout_locations(root)
     if issue is not None and brief:
@@ -64,10 +83,11 @@ def prepare(
             scope_digest=requirements.version(gates.digest(brief), documents),
             requirements=documents,
         )
+    plan.options = options
     plan.methods = {
         name: preparation.method_text(root, plan.target.revision, method)
         for name, method in plan.target.config.methods
-        if name in ("planner", "plan_review") and getattr(plan.recipe, name)
+        if name in ("planner", "plan_review") and preparation.needs_method(plan.recipe, name)
     }
     if supplied:
         plan_input.assign(plan, supplied)
@@ -181,7 +201,7 @@ def _review(plan: PlanRun) -> str | None:
     choice = plan.recipe.plan_review
     if not choice:
         return ""
-    assert choice.reviewer and plan.bundle
+    assert plan.bundle
     content = plan.bundle.model_dump_json()
     digest = hashlib.sha256(content.encode()).hexdigest()
     brief = requirements.plan_material(plan)
@@ -199,7 +219,7 @@ def _review(plan: PlanRun) -> str | None:
     ):
         result = previous.assessment
     else:
-        focused = bool(previous and _can_focus(previous, plan, members))
+        focused = bool(choice.runner == "wade" and previous and _can_focus(previous, plan, members))
         spent = sum(not a.focused for a in attempts)
         allowed = choice.max_rounds + sum(a.action == "extend:plan" for a in plan.approvals)
         if not focused and spent >= allowed:
@@ -212,27 +232,31 @@ def _review(plan: PlanRun) -> str | None:
                 )
             )
             records.save(plan)
-        prompt = load_prompt_template("delivery-plan-review.md").format(
-            brief=brief,
-            method=plan.methods["plan_review"],
-            bundle=content,
-            base=plan.target.base,
-            revision=plan.target.revision,
-            previous=previous.assessment.model_dump_json()
-            if focused and previous and previous.assessment
-            else "None. Full review.",
-            response=plan.explanation or "None",
-        )
         before = len(plan.attempts)
         try:
-            result = runtime.review(
-                plan,
-                "plan_review",
-                choice.reviewer,
-                prompt,
-                number=spent if focused else spent + 1,
-                focused=focused,
-            )
+            if choice.runner == "comitia":
+                result = comitia.review(plan, digest, spent + 1)
+            else:
+                assert choice.reviewer
+                prompt = load_prompt_template("delivery-plan-review.md").format(
+                    brief=brief,
+                    method=plan.methods["plan_review"],
+                    bundle=content,
+                    base=plan.target.base,
+                    revision=plan.target.revision,
+                    previous=previous.assessment.model_dump_json()
+                    if focused and previous and previous.assessment
+                    else "None. Full review.",
+                    response=plan.explanation or "None",
+                )
+                result = runtime.review(
+                    plan,
+                    "plan_review",
+                    choice.reviewer,
+                    prompt,
+                    number=spent if focused else spent + 1,
+                    focused=focused,
+                )
         finally:
             if len(plan.attempts) > before and plan.attempts[-1].outcome != "cancelled":
                 plan.reviewed_members = members
@@ -240,6 +264,8 @@ def _review(plan: PlanRun) -> str | None:
     problems = [f.description for f in result.findings if f.blocking]
     if not result.covers_task:
         problems.append("Incomplete coverage. " + result.summary)
+    if problems and choice.runner == "comitia":
+        problems.extend("Disagreement · " + note for note in result.risks)
     if problems and plan.explanation:
         problems.append("Planner response — " + plan.explanation)
     return "\n".join(problems)
@@ -255,6 +281,11 @@ def continuation(plan: PlanRun) -> str:
 def _advance(plan: PlanRun, supplied: PlanInput | None = None) -> None:
     _verify(plan, sync=True)
     _unchanged(plan)
+    comitia.recover(plan)
+    if plan.options and not plan.approach:
+        comitia.discuss(plan)
+        _verify(plan)
+        _unchanged(plan)
     if supplied:
         plan_input.take(plan, supplied)
     elif plan.phase != "submitted" and not plan_input.take(plan):
@@ -309,6 +340,8 @@ def run_local(
     if plan.phase == "ready" and not supplied:
         return plan
     if not resume:
+        if plan.options:
+            comitia.executable()
         plan_runtime.preflight(plan.recipe, plan.root, generate=not plan.bundle)
         _verify(plan)
         question = (
@@ -323,6 +356,8 @@ def run_local(
                 f"on this base{drafts}? Reuse a single existing task or link children to it. "
                 "No comments, PR review requests or merges."
             )
+        if plan.options:
+            question = "Discuss these options with Comitia first. " + question
         if not approval.confirm_action(question, command):
             raise DeliveryError("Planning declined. No checkout created.")
         plan.approvals.append(

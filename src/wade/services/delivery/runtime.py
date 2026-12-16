@@ -129,7 +129,8 @@ def finish(run: Run | PlanRun, attempt: Attempt) -> None:
 
 
 def record_usage(root: Path, checkout: Path, attempt: Attempt) -> None:
-    if attempt.outcome == "running":
+    # External tools record their own participants and costs.
+    if attempt.outcome == "running" or not attempt.participant:
         return
     with suppress(api.UsageHistoryError, OSError, ValueError):
         api.record_usage_attempt(

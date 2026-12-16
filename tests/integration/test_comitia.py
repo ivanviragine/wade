@@ -1,0 +1,242 @@
+"""Comitia owns approval. WADE verifies a named panel on one exact plan bundle."""
+
+from __future__ import annotations
+
+import json
+import shlex
+import sys
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from tests.integration import test_delivery
+from tests.integration.delivery_project import git
+from tests.integration.test_delivery import CONFIG, SUBMIT, Host, change_base, invoke
+from tests.integration.test_planning import FEATURE, PLAN, file, planner, saved
+from wade.services.delivery import comitia, records
+from wade.ui import prompts
+
+host = test_delivery.host
+OPTIONS = ("--discuss", "Bound retries", "--discuss", "Defer retries to a queue")
+
+
+@pytest.fixture()
+def panel(host: Host, monkeypatch: pytest.MonkeyPatch) -> Path:
+    home = host.root.parent / "panel fixture"
+    home.mkdir()
+    launcher = home / "comitia"
+    fixture = Path(__file__).with_name("comitia_stub.py")
+    command = shlex.join([sys.executable, "-I", str(fixture)])
+    launcher.write_text("#!/bin/sh\nexec " + command + ' "$@"\n')
+    launcher.chmod(0o755)
+    monkeypatch.setenv("PANEL_FIXTURE", str(home))
+    monkeypatch.setattr(comitia, "executable", lambda: str(launcher))
+    change_base(
+        host,
+        ".wade.yml",
+        CONFIG + "recipes:\n  defaults:\n"
+        "    plan_review: {runner: comitia, profile: migration, max_rounds: 2}\n",
+    )
+    return home
+
+
+def test_exact_bundle_and_read_only_preview(host: Host, panel: Path) -> None:
+    a = file(host, PLAN, "PLAN-retry.md")
+    b = file(host, PLAN + "\n## Depends On\n- PLAN-retry.md\n", "PLAN-deploy.md")
+    args = ("plan", "Limit retries", "--from", a, "--from", b)
+    assert "comitia · migration" in invoke(*args, "--preview")
+    assert not (panel / "calls").exists() and not records.plans(host.root / ".git")
+    assert "Plan reviewed" in invoke(*args)
+    plan = saved(host)
+    (attempt,) = plan.attempts
+    assert plan.phase == "ready" and not host.review.called
+    assert attempt.comitia and attempt.comitia.recipe == "migration"
+    assert attempt.comitia.run_id == 82 and attempt.comitia.prior is None
+    assert attempt.comitia.sessions and attempt.comitia.sessions.reported_cost_usd is None
+    content = (panel / "82.input").read_text()
+    for expected in ("Limit retries", "PLAN-retry.md", "PLAN-deploy.md", "One retry per call"):
+        assert expected in content
+    assert [line.split()[0] for line in (panel / "calls").read_text().splitlines()] == [
+        "check",
+        "run",
+        "runs",
+        "report",
+    ]
+    assert "Timeout · one — Too short" in invoke("plan", "--resume", plan.id, "--preview")
+    assert not host.mutations
+
+
+@pytest.mark.parametrize(
+    "result",
+    ["partial", "wrong profile", "missing", "wrong run", "wrong path", "wrong prior", "failure"],
+)
+def test_incomplete_or_unrelated_reports_do_not_pass(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, result: str
+) -> None:
+    monkeypatch.setenv("PANEL_RESULT", result)
+    out = invoke("plan", "--issue", "42", "--from", file(host), "--publish", code=1)
+    plan = saved(host)
+    assert "Comitia" in out and "preserved" in out
+    assert plan.phase == "submitted" and plan.bundle and not plan.accepted
+    assert len(plan.attempts) == 1 and plan.attempts[0].outcome == "failed"
+    assert not host.review.called and not host.mutations and not plan.publication
+
+
+@pytest.mark.parametrize("result", ["declined", "bad hash", "refused"])
+def test_preview_refusal_or_decline_is_not_a_paid_attempt(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, result: str
+) -> None:
+    monkeypatch.setenv("PANEL_RESULT", result)
+    assert "Comitia" in invoke("plan", "--issue", "42", "--from", file(host), code=1)
+    plan = saved(host)
+    assert not plan.accepted and not list(panel.glob("*.report"))
+    assert not plan.attempts or plan.attempts[0].outcome == "cancelled"
+    monkeypatch.delenv("PANEL_RESULT")
+    assert "Plan reviewed" in invoke("plan", "--resume", plan.id)
+    assert saved(host).attempts[-1].round == 1
+    assert not host.review.called
+
+
+def test_inline_disagreement_and_prior_are_separate_full_plan_rounds(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = file(host)
+    planner(host, monkeypatch, f'{SUBMIT} --plan - < "{first}"')
+    monkeypatch.setenv("PANEL_RESULT", "blocking")
+    out = invoke(*FEATURE)
+    assert "Need a rollback" in out and "Too short" in out
+    assert not (host.root.parent / "writing.log").exists() and not host.mutations
+    assert not saved(host).accepted
+    file(host, PLAN + "\n## Rollback\nRevert the cap.\n")
+    monkeypatch.setenv("PANEL_RESULT", "fixed")
+    assert "Ready for review" in invoke("resume", "42")
+    assert "Need a rollback" in (host.root.parent / "planning.log").read_text()
+    assert "Too short" in (host.root.parent / "planning.log").read_text()
+    assert "Revert the cap" in (panel / "83.input").read_text()
+    assert "--prior 82" in (panel / "calls").read_text()
+    first_review, second = [a for a in host.saved().attempts if a.stage == "plan_review"]
+    assert first_review.comitia and first_review.comitia.run_id == 82
+    assert second.comitia and second.comitia.prior == 82 and second.comitia.run_id == 83
+    assert second.round == 2 and not second.focused
+    host.review.assert_called_once()
+
+
+def test_reuse_of_accepted_plan_skips_comitia_entirely(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    invoke("plan", "--issue", "42", "--from", file(host))
+    prior = (panel / "calls").read_bytes()
+    planner(host, monkeypatch, "exit 22")
+    executable = Mock(side_effect=AssertionError("Comitia should not be called"))
+    monkeypatch.setattr(comitia, "executable", executable)
+    assert "Ready for review" in invoke(*FEATURE)
+    assert (panel / "calls").read_bytes() == prior and not executable.called
+
+
+def test_design_discussion_survives_pause_and_never_counts_as_plan_review(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    submit = file(host)
+    planner(host, monkeypatch, f'{SUBMIT} --plan - < "{submit}"')
+    choose = Mock(side_effect=[0, 2])
+    monkeypatch.setattr(prompts, "select", choose)
+    args = ("plan", "--issue", "42", *OPTIONS)
+    assert "decision-debate" in invoke(*args, "--preview")
+    assert not (panel / "calls").exists()
+    assert "No approach" in invoke(*args, code=1)
+    pending = saved(host)
+    assert pending.phase == "planning" and not pending.approach and not pending.accepted
+    assert not (host.root.parent / "planning.log").exists()
+    assert pending.attempts[0].assessment is None
+    text = (panel / "82.input").read_text()
+    assert all(option in text for option in OPTIONS[1::2])
+    assert "Plan reviewed" in invoke("plan", "--resume", pending.id)
+    plan = saved(host)
+    assert plan.approach == OPTIONS[3]
+    assert OPTIONS[3] in (host.root.parent / "planning.log").read_text()
+    assert OPTIONS[3] in (panel / "83.input").read_text()
+    assert [(a.stage, a.round) for a in plan.attempts] == [
+        ("discussion", 0),
+        ("planner", 0),
+        ("plan_review", 1),
+    ]
+    assert not host.mutations and not host.review.called
+    assert json.loads(invoke("implement", "42", "--preview", "--json"))["plan"]
+
+
+def test_invalid_options_make_no_checkout(host: Host, panel: Path) -> None:
+    before = git(host.root, "worktree", "list", "--porcelain")
+    for options in (
+        ("--discuss", "Only one"),
+        ("--discuss", "A", "--discuss", "A"),
+        (*OPTIONS, "--from", file(host)),
+    ):
+        assert "two distinct" in invoke("plan", "--issue", "42", *options, code=1)
+    assert git(host.root, "worktree", "list", "--porcelain") == before
+    assert not (panel / "calls").exists() and not host.prompt.called
+
+
+@pytest.mark.parametrize("failed", ["", "blocking"])
+def test_lost_report_is_read_back_without_an_extra_round(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, failed: str
+) -> None:
+    if failed:
+        monkeypatch.setenv("PANEL_RESULT", failed)
+        invoke("plan", "--issue", "42", "--from", file(host))
+        start = (
+            "plan",
+            "--resume",
+            saved(host).id,
+            "--from",
+            file(host, PLAN + "\nRevert if needed.\n"),
+        )
+    else:
+        start = ("plan", "--issue", "42", "--from", file(host))
+    monkeypatch.setenv("PANEL_RESULT", "interrupted read")
+    assert "preserved" in invoke(*start, code=1)
+    job = saved(host)
+    assert not job.accepted
+    attempts = len(job.attempts)
+    before = host.prompt.call_count
+    monkeypatch.delenv("PANEL_RESULT")
+    result = invoke("plan", "--resume", job.id)
+    if failed:
+        assert "Need a rollback" in result and not saved(host).accepted
+    else:
+        assert "Plan reviewed." in result
+    assert len(list(panel.glob("*.report"))) == attempts
+    assert len(saved(host).attempts) == attempts and host.prompt.call_count == before
+    assert saved(host).attempts[-1].outcome == "succeeded"
+
+
+@pytest.mark.parametrize("path", ["continue", "drop"])
+def test_keep_open_findings_from_an_incomplete_review(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    monkeypatch.setenv("PANEL_RESULT", "partial")
+    assert "incomplete" in invoke("plan", "--issue", "42", "--from", file(host), code=1)
+    first = saved(host)
+    assert not first.accepted and first.attempts[-1].comitia
+    assert first.attempts[-1].comitia.findings[0].id == "F1"
+    monkeypatch.setenv("PANEL_RESULT", "fixed" if path == "continue" else "")
+    args = ("plan", "--resume", first.id, "--from", file(host, PLAN + "\nRestore the cap.\n"))
+    if path == "continue":
+        assert "Plan reviewed" in invoke(*args)
+    else:
+        assert "account for each finding" in invoke(*args, code=1)
+    assert "--prior 82" in (panel / "calls").read_text()
+    job = saved(host)
+    assert job.attempts[-1].round == 2
+    assert bool(job.accepted) == (path == "continue")
+
+
+def test_external_profile_supplies_its_own_review_method(host: Host, panel: Path) -> None:
+    config = (
+        (host.root / ".wade.yml")
+        .read_text()
+        .replace("methods: {writer:", "methods: {plan_review: 'project:optional-review', writer:")
+    )
+    change_base(host, ".wade.yml", config)
+    assert "Plan reviewed" in invoke("plan", "--issue", "42", "--from", file(host))
+    assert "plan_review" not in saved(host).methods

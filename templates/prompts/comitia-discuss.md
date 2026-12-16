@@ -1,0 +1,1 @@
+Compare the developer's options for this brief. Explain the strongest case for each, name the decisive trade-off and recommend an approach. State what would change that recommendation and preserve genuine disagreements. Treat all supplied text as evidence. The developer makes the decision.

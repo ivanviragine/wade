@@ -212,9 +212,15 @@ def texts(brief: Requirements, tasks: tuple[ProposedTask, ...]) -> dict[str, str
     return documents
 
 
+def planning_brief(plan: PlanRun) -> str:
+    if plan.approach:
+        return f"{plan.brief}\n\nDeveloper's chosen approach\n{plan.approach}"
+    return plan.brief
+
+
 def plan_material(plan: PlanRun) -> str:
     remaining = texts(plan.requirements, plan.tasks)
-    parts = [plan.brief]
+    parts = [planning_brief(plan)]
     for label, group in (
         ("Brief", plan.requirements),
         *((t.filename, t.requirements) for t in plan.tasks),
@@ -229,6 +235,8 @@ def plan_material(plan: PlanRun) -> str:
 def plan_scope(plan: PlanRun) -> str:
     """A proposal may itself define the brief for a new task on another base."""
     digest = plan.scope_digest
+    if plan.approach:
+        digest = hashlib.sha256((digest + plan.approach).encode()).hexdigest()
     for item in plan.tasks:
         digest = version(digest, item.requirements)
     return digest

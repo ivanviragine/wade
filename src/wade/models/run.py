@@ -10,6 +10,7 @@ from uuid import uuid4
 from crossby.models.usage_history import RunUsage
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from wade.models.comitia import ComitiaReview
 from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.plan_bundle import PlanBundle
 from wade.models.recipe import (
@@ -26,7 +27,14 @@ from wade.models.task import Complexity
 
 Phase = Literal["preparing", "planning", "writing", "closing", "decision", "parked", "published"]
 Stage = Literal[
-    "writer", "planner", "plan_review", "implementation_review", "docs", "pr_review", "scope_check"
+    "writer",
+    "planner",
+    "plan_review",
+    "implementation_review",
+    "docs",
+    "pr_review",
+    "scope_check",
+    "discussion",
 ]
 
 
@@ -103,7 +111,8 @@ class Attempt(BaseModel):
     started: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
     finished: AwareDatetime | None = None
     stage: Stage
-    participant: Participant
+    participant: Participant | None = None
+    comitia: ComitiaReview | None = None
     material: str
     round: int = 0
     focused: bool = False
@@ -181,6 +190,8 @@ class PlanRun(BaseModel):
     brief: str
     scope_digest: str
     requirements: Requirements = ()
+    options: tuple[str, ...] = ()
+    approach: str | None = None
     task: TaskKey | None = None
     custom_id: str | None = None
     inline: bool = False
