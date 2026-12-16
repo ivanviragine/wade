@@ -384,6 +384,9 @@ def test_permalink_stays_on_its_original_commit_after_tip_moves(host: Host) -> N
     local = git(host.root, "rev-parse", "HEAD")
     unmerged = f"PRD: https://github.com/example/test/blob/{local}/policy.md"
     assert requirements.read(host.root, current.target, unmerged)[0].gap
+    unavailable = unmerged.replace(local, "1" * 40)
+    (missing,) = requirements.read(host.root, current.target, unavailable)
+    assert missing.gap and not missing.content
 
 
 def test_linked_section_ends_at_a_managed_heading(host: Host) -> None:

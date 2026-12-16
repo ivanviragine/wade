@@ -135,7 +135,11 @@ def _read(root: Path, target: DeliveryTarget, refs: tuple[str, ...]) -> Requirem
     documents = []
     remaining = _MAX_BYTES
     for source in refs[:_MAX_FILES]:
-        location = _location(root, source, target)
+        try:
+            location = _location(root, source, target)
+        except GitError:
+            documents.append(Requirement(source=source, gap="Cannot verify the linked revision"))
+            continue
         if location is None:
             documents.append(Requirement(source=source, gap="Needs a repository path or a reader"))
             continue
