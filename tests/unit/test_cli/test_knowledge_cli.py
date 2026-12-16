@@ -20,10 +20,11 @@ runner = CliRunner()
 
 
 @pytest.fixture(autouse=True)
-def isolate_owned_cli_formatting(monkeypatch: pytest.MonkeyPatch) -> None:
+def isolate_owned_cli_formatting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Dispatch/format units isolate ownership, covered by real-Git integration."""
     from unittest.mock import MagicMock
 
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("wade.services.knowledge_ownership.assert_author", MagicMock())
     monkeypatch.setattr("wade.services.knowledge_ownership.assert_author_path", MagicMock())
     monkeypatch.setattr(

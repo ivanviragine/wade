@@ -372,7 +372,14 @@ recipe WADE selected, what will run and when it will ask for another decision.
 It starts no writer and runs no checks or reviews. During delivery each
 configured check has 15 minutes by default. For a longer suite set
 `checks.timeout_seconds` in `.wade.yml`. WADE uses `3600` for its own full
-checklist. A timeout counts as a failed check and can be retried.
+checklist. On timeout WADE stops the command's process group and keeps the
+last lines of output with the failed check. You can retry it.
+
+With `knowledge.enabled: true`, use `wade knowledge get` to read project
+notes and `wade knowledge status` to see pending feedback. In a delivery
+worktree, `wade knowledge feedback ID useful` records an observation against
+the current task and run. Inspect it with `wade knowledge proposals list`.
+The tracked notes and ratings stay unchanged.
 
 ### Plan a change with v2
 

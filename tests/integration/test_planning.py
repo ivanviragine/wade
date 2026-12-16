@@ -607,3 +607,23 @@ def test_terminal_planning_rejects_unknown_effort_before_prompting(
     assert "Unknown effort" in invoke("plan", "Improve retries", code=1)
     host.prompt.assert_not_called()
     assert not records.plans(host.root / ".git")
+
+
+def test_detached_plan_retains_knowledge_feedback_with_original_identity(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery.change_base(
+        host, ".wade.yml", test_delivery.CONFIG + "knowledge: {enabled: true}\n"
+    )
+    notes = "# Knowledge\n\n---\n\n## a1b2c3d4 | 2026-03-24 | plan\n\nSome content.\n\n---\n"
+    test_delivery.change_base(host, "KNOWLEDGE.md", notes)
+    planner(host, monkeypatch, "exit 0")
+    assert "No plan submitted" in invoke("plan", "--issue", "42")
+    job = saved(host)
+    monkeypatch.chdir(job.checkout)
+    invoke("knowledge", "feedback", "a1b2c3d4", "useful")
+    owner = json.loads(invoke("knowledge", "proposals", "list"))["proposals"][0]["owner"]
+    assert owner["operation_id"] == job.id
+    assert owner["task_id"] == "42" and owner["base_commit"] == job.target.revision
+    assert not (job.checkout / "KNOWLEDGE.ratings.jsonl").exists()
+    assert not host.mutations

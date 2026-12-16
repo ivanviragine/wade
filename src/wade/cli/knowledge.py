@@ -61,9 +61,6 @@ def add(
     ] = None,
 ) -> None:
     """Add a knowledge entry (reads content from stdin)."""
-    from pathlib import Path
-
-    from wade.config.loader import load_config
     from wade.services.knowledge_service import (
         append_knowledge,
         find_entry_id,
@@ -71,6 +68,7 @@ def add(
         resolve_canonical_knowledge_path,
         resolve_ratings_path,
     )
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
     if session not in VALID_SESSION_TYPES:
@@ -89,12 +87,12 @@ def add(
         console.error("Empty content — nothing to add.")
         raise typer.Exit(1)
 
-    config = load_config()
+    config = knowledge_settings()
     if not config.knowledge.enabled:
         console.warn("Knowledge capture is not enabled. Run `wade init` to enable it.")
         raise typer.Exit(1)
 
-    project_root = Path(config.project_root) if config.project_root else Path.cwd()
+    project_root = config.project_root
     # `add` writes an entry that must ride to origin in a PR. A throwaway
     # detached-HEAD plan/deps worktree has none, so refuse (see helper).
     _refuse_write_in_throwaway_session(project_root, "wade knowledge add")
@@ -162,18 +160,16 @@ def get(
     ),
 ) -> None:
     """Print the project knowledge file to stdout."""
-    from pathlib import Path
-
-    from wade.config.loader import load_config
     from wade.services.knowledge_service import get_annotated_knowledge
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
-    config = load_config()
+    config = knowledge_settings()
     if not config.knowledge.enabled:
         console.error("Knowledge capture is not enabled. Run `wade init` to enable it.")
         raise typer.Exit(1)
 
-    project_root = Path(config.project_root) if config.project_root else Path.cwd()
+    project_root = config.project_root
     try:
         result = get_annotated_knowledge(
             project_root,
@@ -206,26 +202,24 @@ def rate(
     direction: str = typer.Argument(help="Rating direction: up, down, or stale."),
 ) -> None:
     """Rate a knowledge entry (up, down, or stale)."""
-    from pathlib import Path
-
-    from wade.config.loader import load_config
     from wade.services.knowledge_service import (
         find_entry_id,
         record_rating_for_session,
         resolve_knowledge_path,
     )
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
     if direction not in ("up", "down", "stale"):
         console.error(f"Invalid direction '{direction}'. Must be 'up', 'down', or 'stale'.")
         raise typer.Exit(1)
 
-    config = load_config()
+    config = knowledge_settings()
     if not config.knowledge.enabled:
         console.error("Knowledge capture is not enabled. Run `wade init` to enable it.")
         raise typer.Exit(1)
 
-    project_root = Path(config.project_root) if config.project_root else Path.cwd()
+    project_root = config.project_root
     try:
         # A detached plan/deps worktree has the committed knowledge snapshot in
         # its own tree. Validate there so an otherwise-contained vote never
@@ -268,18 +262,16 @@ def rate(
 @knowledge_app.command()
 def status() -> None:
     """Report local knowledge/ratings state, including detached staged votes."""
-    from pathlib import Path
-
-    from wade.config.loader import load_config
     from wade.services.knowledge_service import knowledge_status
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
-    config = load_config()
+    config = knowledge_settings()
     if not config.knowledge.enabled:
         console.error("Knowledge capture is not enabled. Run `wade init` to enable it.")
         raise typer.Exit(1)
 
-    project_root = Path(config.project_root) if config.project_root else Path.cwd()
+    project_root = config.project_root
     try:
         result = knowledge_status(project_root, config.knowledge)
     except (ValueError, OSError, RuntimeError) as exc:
@@ -397,18 +389,16 @@ def tag_add(
     tag: str = typer.Argument(help="Tag to add."),
 ) -> None:
     """Add a tag to an existing knowledge entry."""
-    from pathlib import Path
-
-    from wade.config.loader import load_config
     from wade.services.knowledge_service import add_tag_to_entry, resolve_canonical_knowledge_path
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
-    config = load_config()
+    config = knowledge_settings()
     if not config.knowledge.enabled:
         console.error("Knowledge capture is not enabled. Run `wade init` to enable it.")
         raise typer.Exit(1)
 
-    project_root = Path(config.project_root) if config.project_root else Path.cwd()
+    project_root = config.project_root
     _refuse_write_in_throwaway_session(project_root, "wade knowledge tag add")
     try:
         knowledge_path = resolve_canonical_knowledge_path(project_root, config.knowledge)
@@ -430,21 +420,19 @@ def tag_remove(
     tag: str = typer.Argument(help="Tag to remove."),
 ) -> None:
     """Remove a tag from an existing knowledge entry."""
-    from pathlib import Path
-
-    from wade.config.loader import load_config
     from wade.services.knowledge_service import (
         remove_tag_from_entry,
         resolve_canonical_knowledge_path,
     )
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
-    config = load_config()
+    config = knowledge_settings()
     if not config.knowledge.enabled:
         console.error("Knowledge capture is not enabled. Run `wade init` to enable it.")
         raise typer.Exit(1)
 
-    project_root = Path(config.project_root) if config.project_root else Path.cwd()
+    project_root = config.project_root
     _refuse_write_in_throwaway_session(project_root, "wade knowledge tag remove")
     try:
         knowledge_path = resolve_canonical_knowledge_path(project_root, config.knowledge)
@@ -465,18 +453,16 @@ def tag_list(
     entry_id: str | None = typer.Argument(None, help="Entry ID (omit to list all tags)."),
 ) -> None:
     """List tags — all unique tags or tags for a specific entry."""
-    from pathlib import Path
-
-    from wade.config.loader import load_config
     from wade.services.knowledge_service import list_tags, resolve_knowledge_path
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
-    config = load_config()
+    config = knowledge_settings()
     if not config.knowledge.enabled:
         console.error("Knowledge capture is not enabled. Run `wade init` to enable it.")
         raise typer.Exit(1)
 
-    project_root = Path(config.project_root) if config.project_root else Path.cwd()
+    project_root = config.project_root
     try:
         knowledge_path = resolve_knowledge_path(project_root, config.knowledge)
         result = list_tags(knowledge_path, entry_id=entry_id)
@@ -540,16 +526,14 @@ def check_entry(
 
 
 def _knowledge_context() -> tuple[Path, KnowledgeConfig]:
-    from pathlib import Path
-
-    from wade.config.loader import load_config
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
-    config = load_config()
+    config = knowledge_settings()
     if not config.knowledge.enabled:
         console.error("Knowledge capture is not enabled")
         raise typer.Exit(1)
-    return Path(config.project_root) if config.project_root else Path.cwd(), config.knowledge
+    return config.project_root, config.knowledge
 
 
 @knowledge_app.command("feedback")
@@ -605,8 +589,8 @@ def reconcile(
     ),
 ) -> None:
     """Derive assessment, publication and duplicate state from committed trees."""
-    from wade.config.loader import load_config
     from wade.services.knowledge_reconcile import reconcile_knowledge, render_report
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
     root, config = _knowledge_context()
@@ -618,7 +602,7 @@ def reconcile(
             root,
             config,
             against=against,
-            main_ref=load_config(root).project.main_branch,
+            main_ref=knowledge_settings(root).main_ref,
             effective_base=base,
             apply=apply,
         )

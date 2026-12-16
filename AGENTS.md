@@ -86,7 +86,11 @@ Acceptance requires original parent/task/content proof and grants no correctness
 Keep assessment, publication, usefulness and historical relationships separate.
 Pure knowledge parsers/folds in `utils/knowledge_file.py` and
 `utils/knowledge_events.py` may import leaf models, never services; Git proof
-queries stay in `git/knowledge.py`. See `docs/dev/knowledge.md`.
+queries stay in `git/knowledge.py`. In delivery worktrees,
+`services/knowledge_settings.py` resolves the approved snapshot for the
+current run or plan. It supplies proposal identity only. The default branch
+determines publication, even when delivery targets a shared integration branch.
+See `docs/dev/knowledge.md`.
 
 **Summary, dependency, and explicit plan-body replacement** share the
 offset-preserving scanner in `utils/markdown.py`. It protects standalone managed

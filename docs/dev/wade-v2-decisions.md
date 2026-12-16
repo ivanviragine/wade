@@ -232,3 +232,11 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Allow a complete check.** WADE’s own `./scripts/check-all.sh` took over 26 minutes before the switch. Set `checks.timeout_seconds` to `3600` here and keep the 15-minute default for other projects. The project can run its full suite as a single required command while a stalled check elsewhere still returns promptly. This does not affect model or setup timeouts.
 
 **Keep tests independent of the developer’s project.** The switch exposed commands that inherited the checkout’s version and a planning unit test that launched dependency analysis on example task IDs. Give the affected CLI tests an isolated project and mock that call directly. Non-live tests also use a temporary GitHub CLI configuration with token variables removed. A missing mock must never change real tracker state.
+
+
+**Stop a timed-out check as a group.** A shell may launch a test suite and several helpers. Killing just the shell let a child write into the checkout after WADE accepted a retry. Start each setup or check in a separate process group. Stop the group on timeout or interruption and include the same bounded output tails on check timeouts as on other failures.
+
+**Keep observations with their work.** Resolve the settings of the owning delivery or detached plan before consulting any local project file. The approved snapshot supplies the provider and knowledge path even on the first run after init. Bind a worker’s feedback to the actual run, task and observed commit. Keep it pending in the shared queue. A project file, a writer session or a leftover v1 manifest cannot authorize a tracked write. Use the repository default for publication and the selected base for the comparison.
+
+
+**Exercise checkout paths with spaces.** A full run in a temporary clone exposed a ClickUp test launcher that put an interpreter path in a shebang. On a path with spaces, the OS skipped it and found the installed CLI. Use a quoted shell invocation and set the dummy token only after installing the fixture transport. Keep tracker tokens out of ordinary test environments.

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -29,10 +30,15 @@ def write_launcher(mock_bin: Path) -> None:
     """Install a ``wade`` launcher that applies the test-only shims first."""
     source = Path(__file__).resolve().parents[2]
     launcher = mock_bin / "wade"
+    # A space in a Python shebang makes exec skip this launcher and keep
+    # looking for another wade on PATH. Quote paths as shell arguments.
+    script = mock_bin / "clickup_fixture.py"
     launcher.write_text(
+        f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(script))} "$@"\n'
+    )
+    script.write_text(
         "\n".join(
             [
-                f"#!{sys.executable}",
                 "import sys",
                 f"sys.path.insert(0, {str(source)!r})",
                 "from tests.e2e._clickup_support import main",
@@ -219,6 +225,7 @@ def _install_codex_collector() -> None:
 
 def main() -> None:
     _install_transport()
+    os.environ["CLICKUP_API_TOKEN"] = "nonsecret-test-token"
     _install_terminal()
     _install_codex_collector()
     from wade.cli.main import cli_main

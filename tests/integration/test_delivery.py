@@ -6,6 +6,7 @@ import json
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -890,9 +891,40 @@ def test_project_check_deadline_is_enforced_and_can_be_retried(host: Host) -> No
     change_base(host, ".wade.yml", short)
     run = submitted(host)
     commit(run, "fix.py", "passing = True")
-    # Exec keeps this test's timeout on the sleeping process itself.
-    command = "if test -e ../retried; then exit 0; fi; touch ../retried; exec sleep 5"
+    command = (
+        "if test -e ../retried; then exit 0; fi; touch ../retried; echo running-check; "
+        "(sleep 2; touch ../leaked) & wait"
+    )
     result = verification.execute(run, command)
     assert not result.passed and "timed out after 1 second" in result.detail
     assert verification.execute(run, command).passed
     assert len(run.checks) == 2
+    time.sleep(1.4)
+    assert not (run.checkout.parent / "leaked").exists()
+    assert "running-check" in result.detail
+
+
+def test_knowledge_cli_uses_approved_delivery_and_keeps_feedback_pending(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = CONFIG + "knowledge: {enabled: true, path: NOTES.md}\n"
+    change_base(host, ".wade.yml", settings)
+    notes = "# Knowledge\n\n---\n\n## a1b2c3d4 | 2026-03-24 | plan\n\nSome content.\n\n---\n"
+    change_base(host, "NOTES.md", notes)
+    assert "clean" in invoke("knowledge", "status")
+    assert "Some content." in invoke("knowledge", "get")
+    run = submitted(host)
+    monkeypatch.chdir(run.checkout / ".agents")
+    # A writer's local settings cannot redirect a proposal or elevate its authority.
+    (run.checkout / ".wade.yml").write_text(CONFIG)
+    assert "Some content." in invoke("knowledge", "get")
+    invoke("knowledge", "feedback", "a1b2c3d4", "useful")
+    result = json.loads(invoke("knowledge", "proposals", "list"))
+    (proposal,) = result["proposals"]
+    owner = proposal["owner"]
+    assert owner["task_id"] == "42" and owner["operation_id"] == run.id
+    assert owner["provider"] == "markdown" and owner["base_commit"] == run.start
+    assert "owner-bound" in invoke("knowledge", "status")
+    assert not (run.checkout / "NOTES.ratings.jsonl").exists()
+    assert (run.checkout / "NOTES.md").read_text() == notes
+    assert not host.mutations

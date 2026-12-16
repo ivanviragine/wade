@@ -127,12 +127,18 @@ class TestCommandBehaviorWithoutContext:
     def outside_checkout(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.chdir(tmp_path)
 
-    def test_nonlive_commands_do_not_inherit_github_credentials(
+    def test_nonlive_commands_do_not_inherit_tracker_credentials(
         self, tmp_path_factory: pytest.TempPathFactory
     ) -> None:
         assert Path(os.environ["GH_CONFIG_DIR"]).is_relative_to(tmp_path_factory.getbasetemp())
         assert not set(os.environ).intersection(
-            {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
+            {
+                "GH_TOKEN",
+                "GITHUB_TOKEN",
+                "GH_ENTERPRISE_TOKEN",
+                "GITHUB_ENTERPRISE_TOKEN",
+                "CLICKUP_API_TOKEN",
+            }
         )
 
     def test_plan_exits_without_ai(self) -> None:
@@ -151,8 +157,10 @@ class TestCommandBehaviorWithoutContext:
         assert "No AI tool specified and none detected" in result.output
 
     def test_task_create_requires_title(self) -> None:
-        result = runner.invoke(app, ["task", "create"])
+        with patch("wade.ui.prompts.input_prompt", return_value=""):
+            result = runner.invoke(app, ["task", "create"])
         assert result.exit_code == 1
+        assert "Title is required" in result.output
 
 
 class TestStartupNoiseRegistration:
@@ -174,7 +182,10 @@ class TestStartupNoiseRegistration:
             getattr(func, "__name__", "") == "maybe_print_update_hint" for func, _ in registered
         )
 
-    def test_knowledge_get_does_not_register_update_hint(self, tmp_path: Path) -> None:
+    def test_knowledge_get_does_not_register_update_hint(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
         registered: list[tuple[object, tuple[object, ...]]] = []
         content = "# Project Knowledge\n\nKeep output clean.\n"
         (tmp_path / "KNOWLEDGE.md").write_text(content, encoding="utf-8")

@@ -79,7 +79,7 @@ or emitted shell commands instead of visible help text.
 
 ## Running Tests
 
-Outside `tests/live/`, the test fixtures remove GitHub CLI tokens from the test
+Outside `tests/live/`, the test fixtures remove GitHub CLI and ClickUp tokens from the test
 environment and point `gh` at temporary settings. Use a disposable checkout
 when a command discovers project configuration from the working directory.
 Replace external calls at the service or provider boundary, including
@@ -424,8 +424,10 @@ the stateful mock `gh`. `tests/e2e/_clickup_support.py` installs a test-only
 (a stateful JSON fixture with home-List statuses, tag/closed filtering,
 pagination and `fail` injection, logged to `WADE_MOCK_CLICKUP_LOG`), the merge
 menu's terminal interaction (`WADE_MOCK_TTY_SELECT`), and Codex's collector
-capability for planning. No production endpoint, config or credential exists for
-it. Branch resolution, bootstrap, dependency persistence, review-cycle state and
+capability for planning. The launcher quotes paths with spaces and supplies a
+dummy token only after installing the mock transport. If the launcher is
+missing, an ordinary CLI found on PATH gets no token. Branch resolution,
+bootstrap, dependency persistence, review-cycle state and
 completion run unmocked, and assertions check Git state and external operations
 (never only exit codes) — including zero `gh issue` calls for ClickUp tasks and
 closure on the original ClickUp ID with both ordinary and renamed Closed

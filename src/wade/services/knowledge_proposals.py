@@ -760,12 +760,12 @@ def register_observer_operation(
     delegation_digest: str | None = None,
 ) -> None:
     """Bind an existing owning task before launch; do not accept any feedback."""
-    from wade.config.loader import load_config
     from wade.models.knowledge import ObserverOperationBinding
     from wade.models.workflow import SessionKind
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.services.session_composition_service import load_session_manifest
 
-    if not load_config(root).knowledge.enabled:
+    if not knowledge_settings(root).knowledge.enabled:
         return
 
     manifest = load_session_manifest(root)

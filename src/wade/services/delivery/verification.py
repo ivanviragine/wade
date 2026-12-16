@@ -270,9 +270,7 @@ def execute(run: Run, command: str) -> CheckResult:
     ensure_current(run)
     timeout = target.config.checks.timeout_seconds
     try:
-        result = process.run(
-            ["/bin/sh", "-c", command], cwd=run.checkout, timeout=timeout, check=False
-        )
+        result = process.run_project_command(command, cwd=run.checkout, timeout=timeout)
         passed = result.returncode == 0
         detail = (
             "passed"
@@ -280,9 +278,12 @@ def execute(run: Run, command: str) -> CheckResult:
             else (result.stdout.strip()[-1700:] + "\n" + result.stderr.strip()[-700:]).strip()
             or f"exit {result.returncode}"
         )
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         unit = "second" if timeout == 1 else "seconds"
         passed, detail = False, f"Check timed out after {timeout} {unit}."
+        for stream, size in ((exc.stdout, 1700), (exc.stderr, 700)):
+            if stream:
+                detail += "\n" + stream[-size:].decode(errors="replace").strip()
     except process.CommandError:
         passed, detail = False, "Check could not start. Check its environment."
     ensure_current(run)
@@ -305,7 +306,7 @@ def verify(run: Run, paths: tuple[str, ...]) -> Reply | None:
         report = reconcile_knowledge(
             run.checkout,
             target.config.knowledge,
-            main_ref=target.revision,
+            main_ref=target.default_branch,
             effective_base=target.revision,
         )
         if not report.valid or report.local_dirty_paths or report.checked_commit != run.head:
