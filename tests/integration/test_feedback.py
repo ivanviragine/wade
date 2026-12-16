@@ -284,6 +284,12 @@ def test_dispute_only_does_not_change_pr(
     assert current.phase == "published" and current.publication.covers_task is not changed
     assert current.feedback and bool(current.publication.reviewed_base) is not changed
     assert current.head == prior.head and host.mutations == mutations
+    report = json.loads(invoke("stats", "--offline", "--json"))
+    assert report["totals"]["delivered"] == 1 and report["totals"]["samples"] == 2
+    response, original = report["samples"]
+    assert response["delivered"] is None and response["feedback"] == {"disputed": 1}
+    assert original["reviews"][-1]["disputed"] == 1
+    assert not original["reviews"][-1]["revised"]
     assert not reviews.writes and not host.review.called
 
 

@@ -14,12 +14,12 @@ from wade.models.activity import Exclusions
 from wade.models.config import ProviderID
 from wade.models.continuity import Checkout, PullRequestKey
 from wade.models.outcomes import Downstream, Execution, Review, Sample, Statistics
-from wade.models.published import PullHealth
+from wade.models.published import BOT_LOGINS, PullHealth
 from wade.models.recipe import Stage
 from wade.models.run import Attempt, Finding, PlanRun, PublishedReview, Run
 from wade.providers import published
 from wade.services import associations, continuity, delivery_preview, personal, statistics
-from wade.services.delivery import coordination, gates, records
+from wade.services.delivery import gates, records
 
 
 def _usage(root: Path, gaps: list[str]) -> dict[str, api.UsageAttempt]:
@@ -124,21 +124,34 @@ def _published(
     if choice.runner == "magoo" and calls:
         return _internal("pr_review", calls, True, head)
     rounds = budget.heads.count(head) if budget else 0
-    reviewers = {}
+    reviewers: dict[str, str] = {}
+    named: set[str] = set()
     if choice.runner == "github":
         for bot, names in ((False, choice.reviewers), (True, choice.bots)):
             for name in names:
-                result = coordination.latest(health.reviews, head, name, bot) if health else None
-                sent = budget and any(
+                actor = ("bot/" if bot else "github/") + name
+                named.add(actor)
+                if budget and any(
                     r.head == head and r.bot == bot and name in r.recipients
                     for r in budget.requests
-                )
-                if (
-                    result
-                    or sent
-                    or (health and health.pr.head == head and name in health.requested)
                 ):
-                    reviewers[("bot/" if bot else "github/") + name] = result or "pending"
+                    reviewers[actor] = "pending"
+        # A teammate may have requested or completed a review independently.
+        # These observations never add rounds to the shared allowance.
+        if health:
+            if health.pr.head == head:
+                for recipient in health.requested:
+                    reviewers["github/" + recipient] = "pending"
+                for name in health.triggered:
+                    reviewers["bot/" + name] = "pending"
+            aliases = {login: name for name, login in BOT_LOGINS.items()}
+            for signal in health.reviews:
+                if signal.head != head:
+                    continue
+                name = aliases.get(signal.name, signal.name) if signal.bot else signal.name
+                actor = ("bot/" if signal.bot else "github/") + name
+                if signal.result != "commented" or reviewers.get(actor) in (None, "pending"):
+                    reviewers[actor] = signal.result
     status = "skipped" if choice.optional and not rounds else "not started"
     if rounds or reviewers:
         status = "pending"
@@ -147,7 +160,7 @@ def _published(
     elif (
         reviewers
         and all(r in ("approved", "clean") for r in reviewers.values())
-        and len(reviewers) == len(choice.reviewers) + len(choice.bots)
+        and named.issubset(reviewers)
     ):
         status = "approved"
     return Review(stage="pr_review", target=head, result=status, rounds=rounds, reviewers=reviewers)

@@ -150,3 +150,28 @@ def test_missing_sources_and_excluded_work(
         file.write("\nexclude:\n  tasks: ['42']\n")
     assert not stats("--repo", str(run.root)).samples
     read.assert_called_once()
+
+
+def test_external_review_request_and_reply_cost_no_round(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch, required=False, quick=True)
+    assert run.head and not site.requests
+    site.comments.append(
+        {
+            "createdAt": test_pr_coordination.NOW,
+            "author": {"login": "pat"},
+            "body": f"@codex review\n<!-- wade:review {run.head} -->",
+        }
+    )
+    report = stats()
+    review = report.samples[0].reviews[-1]
+    assert review.result == "pending" and review.reviewers["bot/codex"] == "pending"
+    assert review.rounds == 0
+    site.review("Jules", run.head)
+    assert stats().samples[0].reviews[-1].result == "pending"
+    site.codex(run.head)
+    result = stats().samples[0].reviews[-1]
+    assert result.result == "approved" and result.rounds == 0
+    assert result.reviewers == {"bot/codex": "clean", "github/jules": "approved"}
+    assert not site.requests and not records.pr_budget(PR, None).heads

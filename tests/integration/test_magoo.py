@@ -218,6 +218,10 @@ def test_advice_is_visible_and_blockers_still_count(
     assert "local findings" in invoke("status")
     assert "local findings" in invoke("today", "--offline")
     assert bool(json.loads(invoke(*MERGE, "--json"))["blockers"]) == (mode == "held")
+    review = json.loads(invoke("stats", "--offline", "--json"))["samples"][0]["reviews"][-1]
+    assert review["result"] == "findings"
+    assert review["blockers"] == int(mode == "held")
+    assert review["advisory"] == int(mode != "held")
 
 
 def test_optional_review_never_holds_up_delivery(

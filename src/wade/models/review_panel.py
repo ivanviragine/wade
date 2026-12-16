@@ -39,4 +39,5 @@ class Totals(BaseModel):
 class Sessions(BaseModel):
     count: int
     reported_cost_usd: float | None
+    cost_reported_by: tuple[str, ...] = ()
     tokens_by_tool: dict[str, Totals]

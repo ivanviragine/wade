@@ -13,16 +13,17 @@ from wade.ui.console import literal
 
 def _metrics(row: Counts) -> str:
     cost = "unknown cost" if row.reported_usd is None else f"${row.reported_usd:.4f} reported"
+    prices = f" ({row.missing_cost}/{row.attempts} missing)" if row.attempts else ""
     elapsed = "unknown elapsed"
     if row.median_elapsed_seconds is not None:
         elapsed = f"median {row.median_elapsed_seconds / 60:.1f} min"
     return (
         f"n={row.samples} · {row.delivered} delivered · {row.merged_unchanged} merged unchanged"
         f" · {row.changed} changed · {row.missing_outcome} unknown PR outcomes\n"
-        f"    {cost} ({row.missing_cost}/{row.attempts} missing) · {elapsed}"
+        f"    {cost}{prices} · {elapsed}"
         f" ({row.missing_elapsed} missing) · {row.failed_attempts} unsuccessful attempts\n"
-        f"    {row.interventions} extra approvals · {row.repairs} repairs"
-        f" · {row.reworked} revised after review"
+        f"    Extra approvals {row.interventions} · Repairs {row.repairs}"
+        f" · Revised after review {row.reworked}"
     )
 
 
