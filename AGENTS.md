@@ -405,6 +405,11 @@ Crossby usage by attempt ID. Keep panel totals separate from unlinked
 history. `services/statistics.py` compares runs in the same starting
 conditions. Usage and observed PR state never certify a review or a merge.
 
+The local `wade ui` server lives in `services/cockpit_server.py`. Keep
+daily data and registered-project report selection in `services/cockpit.py`.
+Ship the browser assets under `templates/cockpit/`. Use plain text for provider
+data and never put a private link or a run payload in an HTTP log.
+
 Project only run metadata into daily work through `services/daily_delivery.py`.
 `services/status_hints.py` owns local mismatch reminders. Keep task writes in
 `services/task_status.py`. A standalone action refreshes evidence after

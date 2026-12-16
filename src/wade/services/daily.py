@@ -10,7 +10,7 @@ from pathlib import Path
 from wade.git.activity import worktree_paths
 from wade.git.checkout import checkout_locations, snapshot
 from wade.git.repo import GitError
-from wade.models.activity import Evidence, Location, Registration
+from wade.models.activity import Evidence, Location, Registration, Registry
 from wade.models.config import ProviderID
 from wade.models.continuity import Checkout, PullRequestKey, Snapshot, TaskKey
 from wade.models.daily import (
@@ -476,6 +476,16 @@ def _assign_activity(
                 destination.commits.append(event)
 
 
+def selection(alias: str, state: Registry | None = None) -> Registration:
+    if alias != ".":
+        return personal.by_alias(alias, state)
+    _, common = checkout_locations(Path.cwd())
+    here = personal.registration(common, state)
+    if not here:
+        raise personal.PersonalError("Register this checkout first with wade repo add .")
+    return here
+
+
 def collect(
     alias: str | None = None,
     *,
@@ -486,13 +496,7 @@ def collect(
 ) -> Daily:
     day = day or date.today()
     state = personal.registry()
-    if alias == ".":
-        _, common = checkout_locations(Path.cwd())
-        here = personal.registration(common, state)
-        if not here:
-            raise personal.PersonalError("Register this checkout first with wade repo add .")
-        alias = here.alias
-    projects = (personal.by_alias(alias, state),) if alias is not None else state.projects
+    projects = (selection(alias, state),) if alias is not None else state.projects
     coverage = []
     valid = []
     deadline = time.monotonic() + seconds
