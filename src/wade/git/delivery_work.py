@@ -8,8 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from wade.git import candidate
-from wade.git.checkout import _LOCAL_ENV, _read, _read_bytes
-from wade.git.pr import parse_origin_repository
+from wade.git.checkout import _LOCAL_ENV, _read, _read_bytes, parse_origin_repository
 from wade.git.repo import GitError
 from wade.models.run import Run
 
@@ -69,8 +68,7 @@ def verify_destination(path: Path, repository: str) -> None:
         ).splitlines()
         if len(urls) != 1:
             raise GitError("Choose one origin destination before delivery.")
-        repo = parse_origin_repository(urls[0])
-        if f"{repo.host}/{repo.owner}/{repo.name}".lower() != repository:
+        if parse_origin_repository(urls[0]) != repository:
             raise GitError(
                 "Origin points to a different destination. Check the fetch and push URLs."
             )

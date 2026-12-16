@@ -1,29 +1,30 @@
 # AGENTS.md
 
-This file provides guidance to AI agents working on the WADE codebase.
-For detailed reference on specific topics, see `docs/dev/`.
+## Project overview
 
-## Project Overview
+WADE is a Python CLI for daily work across coding tools, planning and reviewed
+GitHub delivery. This file governs development of WADE itself. The project
+uses the checked-in `.wade.yml` on the `wade-v2` integration branch. Follow
+the instructions supplied with an active WADE run when present.
 
-**WADE** (Workflow for AI-Driven Engineering) is a Python CLI toolkit for AI-agent-driven git workflow management. It wraps `gh` CLI and native git to manage GitHub Issues as tasks, git worktrees for isolated development, branch safety checks, and installable Agent Skill files. CLI entry point: **`wade`**.
+WADE v2 task branches and PRs target `wade-v2`. Use a separate clone with
+`wade-v2` checked out in its primary checkout. Run `uv sync --locked --all-extras`,
+then `.venv/bin/wade check-config` and `.venv/bin/wade implement <id> --preview`.
+In a linked checkout whose primary checkout still uses v1, pass `--base wade-v2`
+to the v2 preview. Keep the released installation separate. See the
+[delivery map](docs/dev/wade-v2-delivery.md) and record design choices in
+the [decision log](docs/dev/wade-v2-decisions.md).
 
 ## Terminology
 
-Two distinct worlds interact in this codebase. Always be clear which one you are working in:
+- **WADE repository** means this source tree, including `src/wade`, `templates`, `scripts` and `tests`.
+- **Target project** means a repository adopting WADE. Its primary checkout owns project setup and tracker preferences.
+- **Registered checkout** means a project connected for personal activity. It can exist without delivery settings or a managed run.
+- **Run** means one managed attempt and its durable evidence. A run may own a linked Git worktree. A local checkpoint can exist with no run.
 
-| Term | Meaning |
-|------|---------|
-| **the WADE repo** / **this project** | This source repository — `src/wade/`, `templates/`, `tests/`, `scripts/` |
-| **inited project** / **target project** | Any third-party repo that has run `wade init` to adopt the workflow |
-| **workflow templates** | Fixed WADE lifecycle files in `templates/workflows/`; rendered to `.wade/session/WORKFLOW.md` and never replaceable by skill configuration |
-| **methodology skill templates** | WADE-agnostic replaceable methods in `templates/skills/` (planning, implementation, feedback handling, lifecycle-specific closing review, and dependency analysis) |
-| **session skill snapshots** | Immutable copies of active and available skills under `.wade/session/skills/`, including project skills discovered from the worktree and main checkout |
-| **support skills** | Fixed WADE command-support skills projected into `.claude/skills/` per worktree bootstrap; they are not replaceable methodology |
-| **AGENTS.md pointer** | A short `## Git Workflow` block that **worktree bootstrap** injects into an inited project's `AGENTS.md` per session, not by `wade init` |
-
-**This `AGENTS.md` governs development of WADE itself.** Skills, the pointer, and the progressive disclosure architecture are all *outputs* of WADE — artifacts installed into inited projects, not rules for developing WADE.
-
-**WADE uses its own workflow.** The integration branch uses the v2 development build and the checked-in `.wade.yml`. Use the instructions supplied with an active WADE session when present.
+Edit shipped templates in this repository. Never edit an installed personal
+skill, a host's settings or another checkout's session output as a source change.
+Project setup, personal registration and delivery are separate operations.
 
 ## Commands
 
@@ -41,22 +42,21 @@ Two distinct worlds interact in this codebase. Always be clear which one you are
 | `./scripts/fmt.sh` | Auto-format source in-place |
 | `./scripts/check-all.sh` | Full checklist (test + check) |
 | `./scripts/check-package.sh` | Build, inspect source/template assets, and clean-install both distributions |
+| `./scripts/test-concurrency.sh` | Real Git and state contention tests |
 
-```bash
-uv pip install -e ".[dev]"           # Install for development
-```
+Use `uv sync --locked --all-extras` for development. Run only the repository
+scripts for tests, lint, formatting and types. Keep live tracker credentials
+and the developer's real host settings out of deterministic tests.
 
-Normal merges maintain one pending Release Please PR. Its reviewed merge is
+Merges to the default branch maintain one pending Release Please PR. Its reviewed merge is
 approval to ship: the App tags that commit, `publish.yml` tests and publishes
 the exact artifacts, verifies public PyPI hashes and a clean install, then
 publishes the GitHub notes. Release Please synchronizes `pyproject.toml`,
-`__version__`, `uv.lock`, its manifest and the changelog; never edit versions as
+`__version__`, `uv.lock`, its manifest and the changelog. Never edit versions as
 an ordinary manual bump. Legacy local release/version hooks are retired.
 Follow [`docs/dev/releases.md`](docs/dev/releases.md). Standalone release
 preflight helpers use the standard library before dependency synchronization;
 WADE runtime/service code keeps the architecture and model rules below.
-
-> Full commands reference: see `docs/dev/architecture.md`
 
 ## Architecture
 
@@ -70,22 +70,37 @@ Models Layer   ->  can import: nothing (leaf dependency)
 
 No circular dependencies. Models are pure data. Services orchestrate. **Never import a higher layer from a lower layer.**
 
-> **The `db/` package is unused scaffolding** — intentionally left out of the
-> layering rules above. No code path under `services/` or `cli/` writes
-> session/worktree/PR rows, so its sole reader
-> (`implementation_service/cleanup._preserve_session_data`, a single
-> `SessionRepository.get_by_worktree_path` call) always gets an empty result and
-> falls back to directory-presence detection. Real persisted state lives in
-> GitHub (PR/issue body markers, labels) and worktree files, **not** SQLite. The
-> code still exists but is inert; removal is tracked as #357 C5.
+Keep Typer dispatch thin. Model inputs and persisted state with Pydantic.
+Use synchronous services for Git, network and filesystem operations. Use
+deterministic code for state transitions, matching, approval, retries,
+worktree lifecycle and publication. Agents interpret evidence and propose
+changes. Store AI prompts in `templates/prompts/`. CLI, cockpit and skill
+entry points must reuse service checks and the same operator decisions.
+
+AI tool adapters, provider flags, native output and usage belong in Crossby.
+Use public contracts and typed results. Adopt a dependency change with a
+matching `uv.lock` and `tests/unit/test_skills/test_crossby_contract.py`.
+WADE owns its task, method, review and delivery receipts. Usage cannot
+certify review. Keep packages usable from an installed wheel and sdist.
+
+### Identity and evidence
+
+- **Task IDs are exact strings**: never `int()`, case-fold, or substring-match a provider task ID. Branch/path identity goes through `utils/task_identity.py` (`idv1_` codec), which also rejects anchored path IDs (absolute, `./`, `../`, `~/`) reserved for plan-file targets. Task-body references go through `models/task.py` (`format_task_ref`/`parse_task_refs`), and PR references through `TaskReference` built from the configured provider — only GitHub tasks get `#N`/closing keywords. See `docs/dev/architecture.md` ("Task identity and references").
+
+Use `utils/markdown.py` to preserve unrelated Markdown and fenced examples
+when updating owned sections. Validate proposed output before writing.
+Keep Git operations in `git/` and safe state helpers in `utils/`. Never
+clean up on diff similarity, branch disappearance or an issue status alone.
+Revalidate the exact checkout, head, origin, target and merge evidence. Keep
+user files, checkpoints and incomplete recovery evidence on any uncertainty.
 
 **Knowledge authority** lives in typed append-only receipts and committed Git
 snapshots. Main/detached/bounded workers observe via ignored Git-common-dir
-owner-bound proposals; never drain generic main feedback into a worktree.
+owner-bound proposals. Never drain generic main feedback into a worktree.
 Acceptance requires original parent/task/content proof and grants no correctness.
 Keep assessment, publication, usefulness and historical relationships separate.
 Pure knowledge parsers/folds in `utils/knowledge_file.py` and
-`utils/knowledge_events.py` may import leaf models, never services; Git proof
+`utils/knowledge_events.py` may import leaf models, never services. Git proof
 queries stay in `git/knowledge.py`. In delivery worktrees,
 `services/knowledge_settings.py` resolves the approved snapshot for the
 current run or plan. It supplies proposal identity only. Only the operator
@@ -96,70 +111,9 @@ also requires its receipt in the checkout. The default branch
 determines publication, even when delivery targets a shared integration branch.
 See `docs/dev/knowledge.md`.
 
-**Summary, dependency, and explicit plan-body replacement** share the
-offset-preserving scanner in `utils/markdown.py`. It protects standalone managed
-ranges and fenced code,
-limits legacy migration to unique column-zero H2 sections, and rejects malformed
-input or rendered output before writing. CommonMark container facts come from
-`markdown-it-py`; WADE keeps original byte slices and rejects incomplete parses.
-Plan refresh selects a stable task PR identity once for retarget, replacement,
-and pin reconciliation; the plan extractor uses the same verified owned span.
-Generic resume retains its existing plan.
-Other Markdown consumers retain their existing contracts; do not assume the
-older extraction/removal helpers are
-structural scanners. See `docs/dev/architecture.md` for ownership and boundaries.
-
-> **Closing-review state** lives in worktree files, not the immutable session
-> bundle: binding-aware receipts are under `.wade/reviews/`, and an active
-> PR-comment feedback cycle is under `.wade/review-cycles/`. The cycle preserves
-> its pre-edit baseline and feedback history across refreshes and is cleared
-> only after a successful PR-comment completion; unsafe state must fall back to
-> a full review. Launched reviewer failures, including a zero-exit reviewer
-> with an empty assessment, consume one commit-and-binding pass
-> without certifying completion; never-launched, prompt/preflight, skipped, and
-> explicitly cancelled results are exempt. Failed receipts cannot become review
-> baselines; only the existing implementation cap policy permits completion without
-> a satisfying receipt.
-
-> **Deterministic git-hook install/reconcile/build logic lives in `git/hooks.py`**
-> (git layer), not `skills/installer.py`. Packaged template-asset loaders
-> (prompt/skill/hook templates) live in `utils/templates.py`, a leaf module.
-> Leaf `utils/` modules import nothing from wade, so any layer — including the
-> git layer — may import them without breaking the rules above.
-> `skills` itself is a lower utility/template layer — services may import it for
-> **skill-file management** (`install_skills`, the `*_SKILLS` registries,
-> `ensure_knowledge_merge_attributes`, gitignore/cross-tool constants), never the
-> reverse. Those residual `service -> skills` imports are sanctioned, not
-> layering violations.
-
-AI tool adapters are not part of this repo — they live in the external [`crossby`](https://github.com/ivanviragine/crossby) package (`pyproject.toml`). See `docs/dev/architecture.md` for what moved there.
-
-Headless delegation uses Crossby's public structured runtime, not raw CLI stdout.
-Provider flags, protocol decoding and native usage stay upstream. WADE aggregates
-only final per-attempt usage envelopes and stores operation accounting under the
-Git-common-dir `.wade/usage/delegations/`; this is never review-gate evidence.
-Provider attempts are also recorded in Crossby's metadata-only shared usage
-history. Standalone code review can preview capacity before creating its
-operation bundle. Approval hashes the concrete backend, review input, and
-methodology digest. The preview and history do not certify a closing review.
-
-Native planning prefers Crossby's ordinary interactive launch with native Plan
-mode and supported approval flags. For deferred startup (currently Codex), WADE
-handles Crossby's typed ready/submitted events and sends the task exactly once;
-Crossby owns `/plan` and terminal mechanics. The public collected-session API
-remains the fallback for adapters without terminal Plan support. WADE owns explicit file/stdin
-handoff, review receipts bound to current content and frozen skills, validation,
-knowledge handoff, and task persistence; native flags/protocols stay upstream.
-Update the tracked `uv.lock` and Crossby contract tripwire with dependency
-adoptions. Native plans are not transcripts; never scrape tool storage to find them.
-
-CLI modules are thin dispatch — they parse flags via Typer, then call service methods. Business logic lives in `services/`, not in `cli/`.
-
-> Full package structure, command dispatch, config system, and subsystem details: see `docs/dev/architecture.md`
-
 ### GitHub Projects v2
 
-`project_service.py` directly composes the separate `GitHubProjectsProvider`;
+`project_service.py` directly composes the separate `GitHubProjectsProvider`.
 Projects operations are not AbstractTaskProvider methods. Pure `models/project.py`
 models define the optional top-level `github_projects` settings and typed results.
 Keep project identity, project-item ID, content ID and qualified repository/task
@@ -170,126 +124,12 @@ Standalone task commands use `services/project_tasks.py` and the primary
 checkout's committed or init-approved tracker. Keep declared dependency
 checks read-only. Use `task_status` separately for verified status changes.
 
-### Key Design Patterns
-
-- **AI Tool Adapters via crossby**: `AbstractAITool` and every tool-specific adapter (Claude, Cursor, Copilot, Codex, OpenCode, Antigravity, Antigravity CLI, VS Code) live in the external `crossby` dependency, not this repo. Wade's services import `crossby.ai_tools` and `crossby.models.ai` directly. Adding a new AI tool means contributing to crossby, not wade.
-- **Provider Abstraction**: `AbstractTaskProvider` ABC with pluggable backends (GitHub via `gh` CLI, ClickUp via REST API, Markdown via a single central file). Non-GitHub providers compose `GitHubPRDelegateMixin` so PR-review APIs still flow through `gh`.
-- **Prompts as .md Templates**: All AI prompts live in `templates/prompts/`, not inline strings.
-- **Synchronous Only**: No asyncio. Process-level parallelism via multiple terminals.
-- **Pydantic Everywhere**: All data structures are Pydantic `BaseModel` subclasses, not dicts.
-- **Task IDs are exact strings**: never `int()`, case-fold, or substring-match a provider task ID. Branch/path identity goes through `utils/task_identity.py` (`idv1_` codec), which also rejects anchored path IDs (absolute, `./`, `../`, `~/`) reserved for plan-file targets. Task-body references go through `models/task.py` (`format_task_ref`/`parse_task_refs`), and PR references through `TaskReference` built from the configured provider — only GitHub tasks get `#N`/closing keywords. See `docs/dev/architecture.md` ("Task identity and references").
-
-Uncollectable planning metadata uses `planning_handoff_errors.UncollectableHandoffError`.
-Parent collection retains the intact original registered owner before editable-plan
-salvage, including read-only launch/progress checks before editable content;
-diagnostics expose bounded public fields/codes and declared versions,
-never payload-bearing exceptions. Retention grants no recovery or review authority.
-A fresh compatible process must still pass original-owner, launch/progress,
-frozen-contract, content and review gates; absent progress may initialize only
-from valid original launch metadata. Finish or safely stop active planning parents
-before changing their shared editable source/environment: refreshing a workflow
-cannot replace already-imported models.
-
-Worktree cleanup and staleness share operation-scoped typed Git merge evidence
-in `git/merge_evidence.py`. Non-ancestral cleanup requires origin-bound exact
-recorded merged-PR head and fresh base ancestry, never patch-ID/tree equivalence
-or remote disappearance. Revalidate worktree HEAD/branch, base, origin and dirty
-state before non-forced removal; retain safe `git branch -d` refusals. See
-`docs/dev/architecture.md`.
-
-Scaffold retargets use a guarded git-layer hard reset: tracked edits and
-untracked/ignored paths obstructing the pinned destination tree must refuse
-before mutation. Noncolliding session output remains allowed. The guard also
-applies to rollback; an obstructed rollback preserves data and reports manual
-recovery, rather than claiming branch/PR consistency was restored.
-
-Review worktree recovery stores destination-bound incomplete records under the
-shared Git directory's `.wade/review-recovery/`, outside frozen session files.
-Startup must refuse a retained or unsafe marker before PR lookup, quiet success
-or agent bootstrap. Guarded recovery reserves Git branch ownership before its
-atomic old-tip backup and expected-old alignment; partial worktrees and recovery
-refs are never automatically removed. See `docs/dev/architecture.md`.
-
-Both session done commands require successful draft-to-ready promotion by
-default. Failed readiness revokes only the active root's done markers and retains
-pushed work, PR-body updates and feedback/review evidence for retry. Fallback PR
-creation must verify the returned PR's actual identity, open state and Boolean
-draft status. `--draft` preserves drafts without demoting ready PRs; completion-time
-bot offers/posts are deferred for actual drafts, including with `--trigger-bots`.
-
-## Design Principles
-
-### Determinism via Services
-
-All deterministic operations — git commands, state transitions, file manipulation, API calls — **must live in service/utility code**, never in AI agent reasoning.
-
-- **Code decides and executes** — fetch, merge, branch creation, worktree lifecycle, issue state changes. Codified in `services/`, `git/`, `providers/`.
-- **Agents interpret and decide** — reading conflict diffs, choosing resolution strategies, composing commit messages. Guided by skills.
-
-**Test**: "Can an AI agent get this wrong by reasoning about it?" If yes, put it in code.
-
-### Two Worlds
-
-Everything in this repo exists in one of two worlds:
-
-| WADE repo (source) | Inited project (output) |
-|---------------------|------------------------|
-| `src/wade/` | installed `wade` binary |
-| `templates/workflows/<session>.md` | `.wade/session/WORKFLOW.md` |
-| `templates/skills/<method>/SKILL.md` | `.wade/session/skills/{builtin,project}/.../SKILL.md` |
-| support skills in `templates/skills/` | `.claude/skills/<name>/SKILL.md` |
-| `templates/agents-pointer.md` | `## Git Workflow` block in target `AGENTS.md` |
-| `AGENTS.md` (this file) | target project's own `AGENTS.md` |
-
-When developing WADE, **only touch the left column**. Put lifecycle steps and WADE commands in `templates/workflows/`; put replaceable methodology in WADE-agnostic `templates/skills/<method>/SKILL.md`. Never edit `.claude/skills/` or `.wade/session/` outputs directly.
-
-The right-column artifacts (workflow, frozen skill bundle, support skills, the `## Git Workflow` pointer, and tool configuration) are produced **per session by worktree bootstrap** (`bootstrap_worktree` in `implementation_service/bootstrap.py`, invoked by `wade implement`/`wade plan`/`wade review`; standalone delegations use operation bundles), *not* by `wade init`. `wade init` writes only `.wade.yml`, optional provider/knowledge files, and the `.wade/` manifest.
-
-> Skills system deep dive (symlinks, pointer markers, installation lifecycle): see `docs/dev/skills-system.md`
-
-## Conventions
-
-### Naming
-
-- **Modules**: `snake_case.py` — one module per concern
-- **Classes**: `PascalCase` — Pydantic models, ABCs, adapters
-- **Functions**: `snake_case` — `_` prefix for private helpers
-- **Constants**: `UPPER_SNAKE_CASE`
-- **Enums**: `StrEnum` for string-valued enums
-- **CLI commands**: top-level commands (`wade plan`, `wade implement`)
-
-### Commits
-
-Use [Conventional Commits](https://www.conventionalcommits.org/):
-`feat:` (minor), `fix:` (patch). Documentation, refactors, tests and maintenance
-accumulate until a release-worthy change. Breaking changes (`feat!:`) -> major,
-including below 1.0. See the release guide for an explicit version override.
-
-## Change Checklist
-
-Before considering any work complete:
-
-- [ ] **Code** — `./scripts/test.sh` passes
-- [ ] **Types + Lint** — `./scripts/check.sh` passes (or run both at once: `./scripts/check-all.sh`)
-- [ ] **`AGENTS.md`** — updated if architecture, conventions, or workflow changed
-- [ ] **`README.md`** — updated if user-facing behavior changed
-- [ ] **`templates/skills/`** — updated if agent-facing methodology changed (planning, implementation, feedback handling, or lifecycle-specific closing review)
-- [ ] **Commit** — uses conventional-commit prefix
-
-Note: for inited projects, the doc update pass is an explicit mandatory step in
-the fixed implementation and PR-comment workflows. WADE records an `--updated`
-or reasoned `--not-needed` receipt for the current commit; methodology skills do
-not own or satisfy that step. This repo's own checklist above is unaffected.
-
-> Full 10-item checklist, documentation rules, feedback loop, and correction-driven docs: see `docs/dev/documentation-policies.md`
-
-## Detailed Reference
+### Delivery and personal workflows
 
 The WADE v2 development build uses `version: 3` for fresh project setup.
 Use `services/project_setup.py` to verify the target branch and load the
 approved settings, then `services/delivery_preview.py` to select work.
-Keep `config/recipes.py` free of network and filesystem access. The v1
-config builder, migrations and blanket allowlist must never handle v3 runs.
+Keep `config/recipes.py` free of network and filesystem access.
 
 Keep optional specialist jobs in `services/delivery/specialists.py`.
 Test and docs writers propose structured edits through Crossby's read-only
@@ -436,27 +276,53 @@ Ship the browser assets under `templates/cockpit/`. Use plain text for provider
 data and never put a private link or a run payload in an HTTP log.
 
 Project only run metadata into daily work through `services/daily_delivery.py`.
-`services/status_hints.py` owns local mismatch reminders. Keep task writes in
+`services/status_hints.py` owns local mismatch reminders. Keep status writes in
 `services/task_status.py`. A standalone action refreshes evidence after
 confirmation. A managed action must match the named launch choice. Recheck
 full coverage and the merge destination before closing a task. Confirm the
 outcome by reading the provider even if its write response was lost.
 
-WADE v2 task branches and PRs target `wade-v2`. Use a separate clone with
-`wade-v2` checked out in its primary checkout. Run `uv sync --locked --all-extras`,
-then `.venv/bin/wade check-config` and `.venv/bin/wade implement <id> --preview`.
-In a linked checkout whose primary checkout still uses v1, pass `--base wade-v2`
-to the v2 preview. Keep the released installation separate. See the
-[delivery map](docs/dev/wade-v2-delivery.md) and record design choices in
-the [decision log](docs/dev/wade-v2-decisions.md).
 
-Read these on-demand when working in a specific area:
+## Conventions
 
-| When you are... | Read |
-|-----------------|------|
-| Modifying architecture, config, or commands | `docs/dev/architecture.md` |
-| Adding an AI tool, provider, or subcommand | `docs/dev/extending.md` |
-| Writing or running tests | `docs/dev/testing.md` |
-| Working on discovery, snapshots, support skills, pointer system, or `wade init` | `docs/dev/skills-system.md` |
-| Working on fixed workflows, dynamic bindings, manifests, or delegation skill contracts | `docs/dev/workflows-and-skills.md` |
-| Updating documentation policies | `docs/dev/documentation-policies.md` |
+### Naming
+
+- **Modules**: `snake_case.py` — one module per concern
+- **Classes**: `PascalCase` — Pydantic models, ABCs, adapters
+- **Functions**: `snake_case` — `_` prefix for private helpers
+- **Constants**: `UPPER_SNAKE_CASE`
+- **Enums**: `StrEnum` for string-valued enums
+- **CLI commands**: top-level commands (`wade plan`, `wade implement`)
+
+### Commits
+
+Use [Conventional Commits](https://www.conventionalcommits.org/):
+`feat:` (minor), `fix:` (patch). Documentation, refactors, tests and maintenance
+accumulate until a release-worthy change. Breaking changes (`feat!:`) -> major,
+including below 1.0. See the release guide for an explicit version override.
+
+## Change Checklist
+
+Before considering any work complete:
+
+- [ ] **Code** — `./scripts/test.sh` passes
+- [ ] **Types + Lint** — `./scripts/check.sh` passes (or run both at once: `./scripts/check-all.sh`)
+- [ ] **`AGENTS.md`** — updated if architecture, conventions, or workflow changed
+- [ ] **`README.md`** — updated if user-facing behavior changed
+- [ ] **`templates/skills/`** — updated if the default methodology changed. Update `templates/personal/` if in-tool commands changed
+- [ ] **Commit** — uses conventional-commit prefix
+
+Record implementation choices and their rationale in the decision log.
+See the [documentation policy](docs/dev/documentation-policies.md).
+
+## Detailed reference
+
+| Topic | File |
+| --- | --- |
+| Architecture, settings and commands | `docs/dev/architecture.md` |
+| Adding a provider, tool or command | `docs/dev/extending.md` |
+| Tests and installed-package checks | `docs/dev/testing.md` |
+| Skills and project setup | `docs/dev/skills-system.md` |
+| Run lifecycle and methodology | `docs/dev/workflows-and-skills.md` |
+| Knowledge evidence and proposals | `docs/dev/knowledge.md` |
+| Product and acceptance criteria | `docs/dev/wade-v2-spec.md`, `docs/dev/wade-v2-delivery.md` |

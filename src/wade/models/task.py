@@ -157,22 +157,14 @@ def parse_base_branch_from_body(body: str) -> str | None:
     Scans for a ``## Base Branch`` heading (case-insensitive) and returns the
     first non-empty line beneath it, with surrounding backticks/quotes/whitespace
     stripped. Returns ``None`` when the section is absent or holds no non-empty
-    value — both mean "use the configured main branch".
-
-    The value is intentionally **not** split on internal whitespace: a malformed
-    entry like ``feature x`` is returned verbatim so
-    :func:`wade.utils.plan_validation.validate_plan_dir` can flag it as an error,
-    rather than being silently truncated to a valid-looking ``feature``.
+    value. Leave internal whitespace intact so an invalid branch name such
+    as ``feature x`` cannot select ``feature`` by accident.
     """
     in_section = False
     for line in body.split("\n"):
         stripped = line.strip()
         if stripped.startswith("## "):
-            # Match the heading EXACTLY, mirroring PlanFile.sections' parser. A
-            # prefix match ("## base branch"...) would misread an unrelated
-            # "## Base Branch Notes" heading as a declaration — and since
-            # validate_plan_dir keys its empty-section check on the exact
-            # "base branch" section name, that misparse would slip through (#376).
+            # Leave unrelated headings such as "Base Branch Notes" alone.
             if stripped[3:].strip().lower() == "base branch":
                 in_section = True
                 continue

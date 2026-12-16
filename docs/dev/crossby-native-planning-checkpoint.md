@@ -1,5 +1,7 @@
 # Crossby native planning dependency checkpoint — #511
 
+> Historical v1 checkpoint. For current planning use the [v2 workflow](workflows-and-skills.md).
+
 ## Adoption checkpoint — 2026-09-15
 
 Crossby [#179](https://github.com/ivanviragine/crossby/issues/179) is closed by

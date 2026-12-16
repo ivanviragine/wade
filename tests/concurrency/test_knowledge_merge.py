@@ -20,7 +20,9 @@ from pathlib import Path
 
 import pytest
 
-from wade.services.knowledge_service import read_ratings, record_rating
+from tests.knowledge_fixtures import seed_feedback
+from wade.services import knowledge_ownership
+from wade.services.knowledge_service import read_ratings
 
 pytestmark = pytest.mark.concurrency
 
@@ -50,21 +52,23 @@ def _init_repo(tmp_path: Path) -> Path:
     # The wade-managed union block is a committed, tracked file (the server-side
     # backstop). Committing it in the base is what makes the two-branch merge clean.
     (repo / ".gitattributes").write_text(_GITATTRIBUTES, encoding="utf-8")
+    (repo / ".git/.wade").mkdir()
     (repo / ".gitignore").write_text(".wade/\n")
     (repo / ".wade.yml").write_text(
-        "version: 2\nproject:\n  main_branch: main\nknowledge:\n  enabled: true\n"
+        "version: 3\nproject:\n  base_branch: main\nknowledge:\n  enabled: true\n"
     )
     return repo
 
 
-def _owned_branch(repo: Path, branch: str) -> Path:
-    from wade.config.loader import load_config
-    from wade.models.workflow import SessionKind
-    from wade.services.session_composition_service import compose_session
+@pytest.fixture(autouse=True)
+def isolate_merge_behavior(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each branch represents a separate approved edit. Delivery tests cover authorization."""
+    monkeypatch.setattr(knowledge_ownership, "parked_delivery", lambda *_: None)
 
+
+def _branch(repo: Path, branch: str) -> Path:
     root = repo.parent / branch
     _git_ok(repo, "worktree", "add", "-b", branch, str(root), "main")
-    compose_session(root, repo, load_config(root), kind=SessionKind.IMPLEMENTATION, task_id="1")
     return root
 
 
@@ -107,11 +111,11 @@ def test_two_branch_rating_votes_both_survive_merge(tmp_path: Path) -> None:
     _git_ok(repo, "add", "-A")
     _git_ok(repo, "commit", "-m", "test: init ratings + gitattributes")
 
-    branch_a = _owned_branch(repo, "vote-a")
-    branch_b = _owned_branch(repo, "vote-b")
-    record_rating(branch_a / ratings.name, "entry1", "up")
+    branch_a = _branch(repo, "vote-a")
+    branch_b = _branch(repo, "vote-b")
+    seed_feedback(branch_a / ratings.name, "entry1", "up")
     _git_ok(branch_a, "commit", "-am", "test: vote up")
-    record_rating(branch_b / ratings.name, "entry1", "down")
+    seed_feedback(branch_b / ratings.name, "entry1", "down")
     _git_ok(branch_b, "commit", "-am", "test: vote down")
 
     _git_ok(repo, "checkout", "main")
@@ -177,12 +181,12 @@ def test_two_branches_migrate_same_legacy_yaml_no_double_count(tmp_path: Path) -
 
     ratings = repo / "KNOWLEDGE.ratings.jsonl"
 
-    branch_a = _owned_branch(repo, "migrate-a")
-    branch_b = _owned_branch(repo, "migrate-b")
-    record_rating(branch_a / ratings.name, "entry1", "up")
+    branch_a = _branch(repo, "migrate-a")
+    branch_b = _branch(repo, "migrate-b")
+    seed_feedback(branch_a / ratings.name, "entry1", "up")
     _git_ok(branch_a, "add", "-A")
     _git_ok(branch_a, "commit", "-m", "test: migrate + vote up")
-    record_rating(branch_b / ratings.name, "entry1", "down")
+    seed_feedback(branch_b / ratings.name, "entry1", "down")
     _git_ok(branch_b, "add", "-A")
     _git_ok(branch_b, "commit", "-m", "test: migrate + vote down")
 
@@ -215,8 +219,8 @@ def test_concurrent_assessment_union_is_independent_of_merge_order(tmp_path: Pat
     (repo / "KNOWLEDGE.ratings.jsonl").write_text("")
     _git_ok(repo, "add", "-A")
     _git_ok(repo, "commit", "-m", "test: shared evidence baseline")
-    left = _owned_branch(repo, "assessment-left")
-    right = _owned_branch(repo, "assessment-right")
+    left = _branch(repo, "assessment-left")
+    right = _branch(repo, "assessment-right")
     config = KnowledgeConfig(enabled=True)
     check_entry(left, config, "claim-a", "current", files=("source.py",), note="left observation")
     check_entry(
@@ -257,8 +261,8 @@ def test_concurrent_duplicate_normalization_converges_without_double_authority(
     (repo / "KNOWLEDGE.ratings.jsonl").write_text("")
     _git_ok(repo, "add", "-A")
     _git_ok(repo, "commit", "-m", "test: duplicate baseline")
-    left = _owned_branch(repo, "alias-left")
-    right = _owned_branch(repo, "alias-right")
+    left = _branch(repo, "alias-left")
+    right = _branch(repo, "alias-right")
     config = KnowledgeConfig(enabled=True)
     with ThreadPoolExecutor(max_workers=2) as pool:
         reports = list(

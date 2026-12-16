@@ -1,11 +1,4 @@
-"""Pure knowledge-file helpers — path resolution, parsing, and structural validation.
-
-Extracted from ``knowledge_service`` (#358 review) so lower-level callers — e.g. the
-``done`` gate in ``implementation_service`` and worktree ``bootstrap`` — can resolve
-and validate a knowledge file without importing a sibling *service* module. This is a
-**leaf**: it imports only stdlib, ``pydantic``, and ``models.config``. ``knowledge_service``
-re-exports these names, so its public surface is unchanged.
-"""
+"""Resolve and validate knowledge files for both delivery and standalone commands."""
 
 from __future__ import annotations
 

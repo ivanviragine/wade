@@ -8,7 +8,7 @@ A developer should be able to start a fix, get interrupted and return to a revie
 
 **WADE also works when the developer opens their coding tool directly.** Ask “what was I working on?”, save a checkpoint or prepare a standup in the conversation. Hooks are on by default in registered checkouts. The cockpit combines their evidence with Git, tracker and PR activity, including days when nobody runs `wade implement`.
 
-The [README](../../README.md) documents released behavior. The [delivery map](wade-v2-delivery.md) orders the work for **one v2 release**. All milestones and experiments are in scope. Developers can use the daily workflow, recipes and optional integrations independently.
+The [README](../../README.md) documents the commands on this branch. The [delivery map](wade-v2-delivery.md) orders the work for **one v2 release**. All milestones and experiments are in scope. Developers can use the daily workflow, recipes and optional integrations independently.
 
 | If you care about… | Start here |
 | --- | --- |
@@ -326,7 +326,7 @@ Respect machine and project exclusions for paths, repositories, lists and tasks 
 
 ### Choose once at preview
 
-Use an explicit choice such as `wade implement 42 --recipe rigorous` first, then the project's complexity mapping, then the built-in defaults. Reuse WADE's [task complexity](architecture.md#config-system) from a label or tag, falling back to the task body's `## Complexity`. A task with neither uses `feature`. No model call, classification interview or recipe file is required.
+Use an explicit choice such as `wade implement 42 --recipe rigorous` first, then the project's complexity mapping, then the built-in defaults. Reuse WADE's [task complexity](architecture.md#configuration-and-selection) from a label or tag, falling back to the task body's `## Complexity`. A task with neither uses `feature`. No model call, classification interview or recipe file is required.
 
 | Default complexity | Recipe | Planning | Internal plan review | Internal implementation review | Published PR review |
 | --- | --- | --- | --- | --- | --- |

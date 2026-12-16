@@ -1,4 +1,4 @@
-"""Admin commands — init, update, deinit, check-config, shell-init."""
+"""Admin commands — init, check-config, shell-init."""
 
 from __future__ import annotations
 
@@ -76,49 +76,20 @@ def init(
     typer.echo("Track work across coding tools with wade repo add . (optional, local only).")
 
 
-@admin_app.command()
-def update(
-    skip_self_upgrade: bool = typer.Option(
-        False,
-        "--skip-self-upgrade",
-        help="Skip source-version self-upgrade check.",
-    ),
-) -> None:
-    """Re-sync managed files from newer wade version."""
-    from wade.services.init_service import update as do_update
-
-    success = do_update(
-        project_root=Path.cwd(),
-        skip_self_upgrade=skip_self_upgrade,
-    )
-    raise typer.Exit(0 if success else 1)
-
-
-@admin_app.command()
-def deinit(
-    force: bool = typer.Option(False, "--force", "-f", help="Skip confirmation prompt."),
-) -> None:
-    """Remove wade from the current project."""
-    from wade.services.init_service import deinit as do_deinit
-
-    success = do_deinit(project_root=Path.cwd(), force=force)
-    raise typer.Exit(0 if success else 1)
-
-
 @admin_app.command("check-config")
 def check_config() -> None:
-    """Validate .wade.yml with field-level errors.
+    """Check the local file without changing or approving it."""
+    from wade.services import project_setup
 
-    Exit codes:
-      0  valid config
-      1  config not found
-      3  invalid config
-    """
-    from wade.services.check_service import validate_config
-
-    result = validate_config(Path.cwd())
-    typer.echo(result.format_output())
-    raise typer.Exit(result.exit_code)
+    try:
+        path = project_setup.check_local(Path.cwd())
+    except project_setup.SETUP_ERRORS as exc:
+        typer.echo(f"INVALID_CONFIG {exc}", err=True)
+        raise typer.Exit(3) from None
+    if not path:
+        typer.echo("CONFIG_NOT_FOUND", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"VALID_CONFIG path={path}")
 
 
 @admin_app.command("shell-init")

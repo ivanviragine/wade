@@ -133,7 +133,7 @@ def feedback(
     value: Literal["useful", "not-useful"],
     *,
     note: str = "",
-) -> UtilityEvent | str:
+) -> str:
     event = UtilityEvent(
         event_id=uuid.uuid4().hex,
         entry_id=entry_id,
@@ -143,12 +143,9 @@ def feedback(
     )
     path = resolve_knowledge_path(root, config)
     _entry(path, entry_id)
-    if not knowledge_ownership.actor(root).author:
-        return knowledge_proposals.stage_proposal(
-            root, config, entry_id, event.model_dump(mode="json")
-        ).proposal_id
-    append_event(resolve_ratings_path(path), event.model_dump(mode="json"))
-    return event
+    return knowledge_proposals.stage_proposal(
+        root, config, entry_id, event.model_dump(mode="json")
+    ).proposal_id
 
 
 def assign_identity(root: Path, config: KnowledgeConfig, position: int) -> str:

@@ -15,7 +15,7 @@ from crossby.models.ai import AIToolID
 from typer.testing import CliRunner
 
 from wade.cli.main import app
-from wade.config.loader import ConfigError, parse_config_file
+from wade.config.loader import ConfigError
 from wade.git.repo import GitError
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import TaskKey
@@ -132,8 +132,7 @@ def test_fresh_setup_and_both_cli_views(project: Path, monkeypatch: pytest.Monke
     assert not git(root, "diff", "--cached", "--name-only")
     assert git(root, "worktree", "list", "--porcelain").count("worktree ") == 1
     assert runner.invoke(app, [*cmd, "--yolo"]).exit_code != 0
-    with pytest.raises(ConfigError, match="old workflow"):
-        parse_config_file(root / ".wade.yml")
+    assert runner.invoke(app, ["check-config"]).exit_code == 0
 
 
 def test_interactive_setup_requires_a_developer(monkeypatch: pytest.MonkeyPatch) -> None:

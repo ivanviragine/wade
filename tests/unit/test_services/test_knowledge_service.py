@@ -2,45 +2,35 @@
 
 from __future__ import annotations
 
-import json
 import re
+from contextlib import nullcontext
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 import yaml
 
+from tests.knowledge_fixtures import seed_feedback
 from wade.models.config import KnowledgeConfig
 from wade.services.knowledge_service import (
     KNOWLEDGE_TEMPLATE,
     EntryRating,
     KnowledgeEntry,
     ParsedEntry,
-    _canonical_project_root,
     add_tag_to_entry,
     append_knowledge,
     compute_auto_filter_threshold,
-    create_rating_event,
-    disable_knowledge,
-    enable_knowledge,
     ensure_knowledge_file,
     find_entry_id,
-    flush_staged_ratings,
     get_annotated_knowledge,
     knowledge_status,
     list_tags,
     parse_entries,
     read_knowledge,
     read_ratings,
-    record_rating,
     record_supersede,
-    refusal_for_throwaway_write,
     remove_tag_from_entry,
-    resolve_canonical_knowledge_path,
     resolve_knowledge_path,
     resolve_ratings_path,
-    stage_rating_event,
-    staged_ratings_path,
     validate_tag,
 )
 from wade.utils.knowledge_file import validate_knowledge_file
@@ -51,6 +41,8 @@ def isolate_owned_file_operations(monkeypatch: pytest.MonkeyPatch) -> None:
     """These file-format units isolate authority; real-Git ownership is integration-tested."""
     from unittest.mock import MagicMock
 
+    monkeypatch.setattr("wade.services.knowledge_ownership.edit", lambda _: nullcontext(None))
+
     monkeypatch.setattr("wade.services.knowledge_ownership.assert_author", MagicMock())
     monkeypatch.setattr("wade.services.knowledge_ownership.assert_author_path", MagicMock())
     monkeypatch.setattr(
@@ -60,6 +52,7 @@ def isolate_owned_file_operations(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def project_root(tmp_path: Path) -> Path:
+    (tmp_path / ".wade.yml").write_text("version: 3\nknowledge: {enabled: true}\n")
     return tmp_path
 
 
@@ -420,33 +413,33 @@ class TestReadRatings:
         assert legacy_path.exists()  # legacy left untouched
 
 
-class TestRecordRating:
+class TestFeedbackHistory:
     def test_creates_file_and_records_up(self, tmp_path: Path) -> None:
         ratings_path = tmp_path / "KNOWLEDGE.ratings.jsonl"
-        record_rating(ratings_path, "a1b2c3d4", "up")
+        seed_feedback(ratings_path, "a1b2c3d4", "up")
         data = read_ratings(ratings_path)
         assert data["a1b2c3d4"].up == 1
         assert data["a1b2c3d4"].down == 0
 
     def test_records_down(self, tmp_path: Path) -> None:
         ratings_path = tmp_path / "KNOWLEDGE.ratings.jsonl"
-        record_rating(ratings_path, "a1b2c3d4", "down")
+        seed_feedback(ratings_path, "a1b2c3d4", "down")
         data = read_ratings(ratings_path)
         assert data["a1b2c3d4"].up == 0
         assert data["a1b2c3d4"].down == 1
 
     def test_increments_existing_count(self, tmp_path: Path) -> None:
         ratings_path = tmp_path / "KNOWLEDGE.ratings.jsonl"
-        record_rating(ratings_path, "a1b2c3d4", "up")
-        record_rating(ratings_path, "a1b2c3d4", "up")
-        record_rating(ratings_path, "a1b2c3d4", "down")
+        seed_feedback(ratings_path, "a1b2c3d4", "up")
+        seed_feedback(ratings_path, "a1b2c3d4", "up")
+        seed_feedback(ratings_path, "a1b2c3d4", "down")
         data = read_ratings(ratings_path)
         assert data["a1b2c3d4"].up == 2
         assert data["a1b2c3d4"].down == 1
 
     def test_records_stale(self, tmp_path: Path) -> None:
         ratings_path = tmp_path / "KNOWLEDGE.ratings.jsonl"
-        record_rating(ratings_path, "a1b2c3d4", "stale")
+        seed_feedback(ratings_path, "a1b2c3d4", "stale")
         data = read_ratings(ratings_path)
         assert data["a1b2c3d4"].stale == 1
         assert data["a1b2c3d4"].up == 0
@@ -454,9 +447,9 @@ class TestRecordRating:
 
     def test_stale_does_not_affect_net_score(self, tmp_path: Path) -> None:
         ratings_path = tmp_path / "KNOWLEDGE.ratings.jsonl"
-        record_rating(ratings_path, "a1b2c3d4", "up")
-        record_rating(ratings_path, "a1b2c3d4", "stale")
-        record_rating(ratings_path, "a1b2c3d4", "stale")
+        seed_feedback(ratings_path, "a1b2c3d4", "up")
+        seed_feedback(ratings_path, "a1b2c3d4", "stale")
+        seed_feedback(ratings_path, "a1b2c3d4", "stale")
         data = read_ratings(ratings_path)
         assert data["a1b2c3d4"].up == 1
         assert data["a1b2c3d4"].down == 0
@@ -465,20 +458,15 @@ class TestRecordRating:
 
     def test_stale_increments_independently(self, tmp_path: Path) -> None:
         ratings_path = tmp_path / "KNOWLEDGE.ratings.jsonl"
-        record_rating(ratings_path, "a1b2c3d4", "stale")
-        record_rating(ratings_path, "a1b2c3d4", "stale")
+        seed_feedback(ratings_path, "a1b2c3d4", "stale")
+        seed_feedback(ratings_path, "a1b2c3d4", "stale")
         data = read_ratings(ratings_path)
         assert data["a1b2c3d4"].stale == 2
 
-    def test_rejects_invalid_direction(self, tmp_path: Path) -> None:
-        ratings_path = tmp_path / "KNOWLEDGE.ratings.jsonl"
-        with pytest.raises(ValueError, match="must be 'up', 'down', or 'stale'"):
-            record_rating(ratings_path, "a1b2c3d4", "sideways")
-
     def test_multiple_entries(self, tmp_path: Path) -> None:
         ratings_path = tmp_path / "KNOWLEDGE.ratings.jsonl"
-        record_rating(ratings_path, "a1b2c3d4", "up")
-        record_rating(ratings_path, "f5e6d7c8", "down")
+        seed_feedback(ratings_path, "a1b2c3d4", "up")
+        seed_feedback(ratings_path, "f5e6d7c8", "down")
         data = read_ratings(ratings_path)
         assert data["a1b2c3d4"].up == 1
         assert data["f5e6d7c8"].down == 1
@@ -493,8 +481,8 @@ class TestRecordSupersede:
 
     def test_preserves_existing_ratings(self, tmp_path: Path) -> None:
         ratings_path = tmp_path / "KNOWLEDGE.ratings.jsonl"
-        record_rating(ratings_path, "old12345", "down")
-        record_rating(ratings_path, "old12345", "down")
+        seed_feedback(ratings_path, "old12345", "down")
+        seed_feedback(ratings_path, "old12345", "down")
         record_supersede(ratings_path, "old12345", "new67890")
         data = read_ratings(ratings_path)
         assert data["old12345"].down == 2
@@ -532,10 +520,10 @@ class TestGetAnnotatedKnowledge:
     ) -> None:
         self._make_knowledge_file(project_root)
         ratings_path = resolve_ratings_path(project_root / "KNOWLEDGE.md")
-        record_rating(ratings_path, "a1b2c3d4", "up")
-        record_rating(ratings_path, "a1b2c3d4", "up")
-        record_rating(ratings_path, "a1b2c3d4", "up")
-        record_rating(ratings_path, "f5e6d7c8", "down")
+        seed_feedback(ratings_path, "a1b2c3d4", "up")
+        seed_feedback(ratings_path, "a1b2c3d4", "up")
+        seed_feedback(ratings_path, "a1b2c3d4", "up")
+        seed_feedback(ratings_path, "f5e6d7c8", "down")
 
         result = get_annotated_knowledge(project_root, config)
         assert result.content is not None
@@ -545,9 +533,9 @@ class TestGetAnnotatedKnowledge:
     def test_min_score_filters_entries(self, project_root: Path, config: KnowledgeConfig) -> None:
         self._make_knowledge_file(project_root)
         ratings_path = resolve_ratings_path(project_root / "KNOWLEDGE.md")
-        record_rating(ratings_path, "a1b2c3d4", "up")
-        record_rating(ratings_path, "f5e6d7c8", "down")
-        record_rating(ratings_path, "f5e6d7c8", "down")
+        seed_feedback(ratings_path, "a1b2c3d4", "up")
+        seed_feedback(ratings_path, "f5e6d7c8", "down")
+        seed_feedback(ratings_path, "f5e6d7c8", "down")
 
         result = get_annotated_knowledge(project_root, config, min_score=0)
         assert result.content is not None
@@ -594,7 +582,7 @@ class TestGetAnnotatedKnowledge:
     ) -> None:
         self._make_knowledge_file(project_root)
         ratings_path = resolve_ratings_path(project_root / "KNOWLEDGE.md")
-        record_rating(ratings_path, "a1b2c3d4", "stale")
+        seed_feedback(ratings_path, "a1b2c3d4", "stale")
 
         result = get_annotated_knowledge(project_root, config, no_filter=True)
         assert result.content is not None
@@ -614,8 +602,8 @@ class TestGetAnnotatedKnowledge:
     ) -> None:
         self._make_knowledge_file(project_root)
         ratings_path = resolve_ratings_path(project_root / "KNOWLEDGE.md")
-        record_rating(ratings_path, "a1b2c3d4", "stale")
-        record_rating(ratings_path, "a1b2c3d4", "stale")  # stale=2 → hidden
+        seed_feedback(ratings_path, "a1b2c3d4", "stale")
+        seed_feedback(ratings_path, "a1b2c3d4", "stale")  # stale=2 → hidden
 
         result = get_annotated_knowledge(project_root, config)
         assert result.content is not None
@@ -627,7 +615,7 @@ class TestGetAnnotatedKnowledge:
     ) -> None:
         self._make_knowledge_file(project_root)
         ratings_path = resolve_ratings_path(project_root / "KNOWLEDGE.md")
-        record_rating(ratings_path, "a1b2c3d4", "stale")  # stale=1 → not hidden
+        seed_feedback(ratings_path, "a1b2c3d4", "stale")  # stale=1 → not hidden
 
         result = get_annotated_knowledge(project_root, config)
         assert result.content is not None
@@ -639,7 +627,7 @@ class TestGetAnnotatedKnowledge:
         self._make_knowledge_file(project_root)
         ratings_path = resolve_ratings_path(project_root / "KNOWLEDGE.md")
         for _ in range(5):
-            record_rating(ratings_path, "a1b2c3d4", "stale")
+            seed_feedback(ratings_path, "a1b2c3d4", "stale")
 
         result = get_annotated_knowledge(project_root, config, no_filter=True)
         assert result.content is not None
@@ -650,9 +638,9 @@ class TestGetAnnotatedKnowledge:
     ) -> None:
         self._make_knowledge_file(project_root)
         ratings_path = resolve_ratings_path(project_root / "KNOWLEDGE.md")
-        record_rating(ratings_path, "a1b2c3d4", "up")
-        record_rating(ratings_path, "a1b2c3d4", "stale")
-        record_rating(ratings_path, "a1b2c3d4", "stale")  # stale=2 → hidden even with min_score
+        seed_feedback(ratings_path, "a1b2c3d4", "up")
+        seed_feedback(ratings_path, "a1b2c3d4", "stale")
+        seed_feedback(ratings_path, "a1b2c3d4", "stale")  # stale=2 → hidden even with min_score
 
         result = get_annotated_knowledge(project_root, config, min_score=0)
         assert result.content is not None
@@ -694,150 +682,6 @@ class TestBackwardCompatibility:
         entries = parse_entries((project_root / "KNOWLEDGE.md").read_text(encoding="utf-8"))
         assert len(entries) == 2
         assert entries[0].entry_id is None
-
-
-class TestEnableKnowledge:
-    def test_enables_knowledge_and_creates_file(self, project_root: Path) -> None:
-
-        # Create a .wade.yml file first
-        config_path = project_root / ".wade.yml"
-        config_path.write_text("version: 2\n", encoding="utf-8")
-
-        enable_knowledge(project_root)
-
-        # Check that config was updated
-        config_content = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-        assert config_content["knowledge"]["enabled"] is True
-        assert config_content["knowledge"]["path"] == "KNOWLEDGE.md"
-
-        # Check that knowledge file was created
-        knowledge_path = project_root / "KNOWLEDGE.md"
-        assert knowledge_path.exists()
-        assert knowledge_path.read_text(encoding="utf-8") == KNOWLEDGE_TEMPLATE
-
-    def test_enables_knowledge_with_custom_path(self, project_root: Path) -> None:
-
-        config_path = project_root / ".wade.yml"
-        config_path.write_text("version: 2\n", encoding="utf-8")
-
-        enable_knowledge(project_root, path="docs/LEARNINGS.md")
-
-        config_content = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-        assert config_content["knowledge"]["enabled"] is True
-        assert config_content["knowledge"]["path"] == "docs/LEARNINGS.md"
-
-        knowledge_path = project_root / "docs" / "LEARNINGS.md"
-        assert knowledge_path.exists()
-
-    def test_rejects_absolute_path(self, project_root: Path) -> None:
-
-        config_path = project_root / ".wade.yml"
-        config_path.write_text("version: 2\n", encoding="utf-8")
-
-        with pytest.raises(ValueError, match="must be inside project root"):
-            enable_knowledge(project_root, path="/etc/passwd")
-
-    def test_rejects_path_traversal(self, project_root: Path) -> None:
-
-        config_path = project_root / ".wade.yml"
-        config_path.write_text("version: 2\n", encoding="utf-8")
-
-        with pytest.raises(ValueError, match="must be inside project root"):
-            enable_knowledge(project_root, path="../../etc/passwd")
-
-    def test_fails_when_no_config_exists(self, project_root: Path) -> None:
-
-        with pytest.raises(FileNotFoundError, match=r"\.wade\.yml not found"):
-            enable_knowledge(project_root)
-
-    def test_preserves_existing_config(self, project_root: Path) -> None:
-
-        config_path = project_root / ".wade.yml"
-        original_config = """version: 2
-project:
-  main_branch: main
-ai:
-  default_tool: claude
-"""
-        config_path.write_text(original_config, encoding="utf-8")
-
-        enable_knowledge(project_root)
-
-        config_content = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-        assert config_content["version"] == 2
-        assert config_content["project"]["main_branch"] == "main"
-        assert config_content["knowledge"]["enabled"] is True
-
-    def test_overwrites_disabled_knowledge(self, project_root: Path) -> None:
-
-        config_path = project_root / ".wade.yml"
-        config_path.write_text("version: 2\nknowledge:\n  enabled: false\n", encoding="utf-8")
-
-        enable_knowledge(project_root)
-
-        config_content = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-        assert config_content["knowledge"]["enabled"] is True
-
-
-class TestDisableKnowledge:
-    def test_disables_knowledge(self, project_root: Path) -> None:
-
-        config_path = project_root / ".wade.yml"
-        config_path.write_text(
-            "version: 2\nknowledge:\n  enabled: true\n  path: KNOWLEDGE.md\n",
-            encoding="utf-8",
-        )
-        knowledge_path = project_root / "KNOWLEDGE.md"
-        knowledge_path.write_text(KNOWLEDGE_TEMPLATE, encoding="utf-8")
-
-        disable_knowledge(project_root)
-
-        # Check that config was updated
-        config_content = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-        assert config_content["knowledge"]["enabled"] is False
-
-        # Check that knowledge file still exists (not deleted)
-        assert knowledge_path.exists()
-
-    def test_fails_when_no_config_exists(self, project_root: Path) -> None:
-
-        with pytest.raises(FileNotFoundError, match=r"\.wade\.yml not found"):
-            disable_knowledge(project_root)
-
-    def test_preserves_existing_config(self, project_root: Path) -> None:
-
-        config_path = project_root / ".wade.yml"
-        original_config = """version: 2
-project:
-  main_branch: main
-ai:
-  default_tool: claude
-knowledge:
-  enabled: true
-  path: KNOWLEDGE.md
-"""
-        config_path.write_text(original_config, encoding="utf-8")
-
-        disable_knowledge(project_root)
-
-        config_content = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-        assert config_content["version"] == 2
-        assert config_content["project"]["main_branch"] == "main"
-        assert config_content["knowledge"]["enabled"] is False
-        assert config_content["knowledge"]["path"] == "KNOWLEDGE.md"
-
-    def test_idempotent_when_already_disabled(self, project_root: Path) -> None:
-
-        config_path = project_root / ".wade.yml"
-        config_path.write_text("version: 2\nknowledge:\n  enabled: false\n", encoding="utf-8")
-
-        disable_knowledge(project_root)
-
-        config_content = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-        assert config_content["knowledge"]["enabled"] is False
-
-
-# --- Tag validation ---
 
 
 class TestValidateTag:
@@ -1201,7 +1045,7 @@ class TestGetAnnotatedKnowledgeSearch:
         ratings_path = resolve_ratings_path(kpath)
         # Give it lots of downvotes
         for _ in range(10):
-            record_rating(ratings_path, r.entry_id, "down")
+            seed_feedback(ratings_path, r.entry_id, "down")
         result = get_annotated_knowledge(project_root, config, no_filter=True)
         assert result.content is not None
         assert "content" in result.content
@@ -1226,9 +1070,9 @@ class TestGetAnnotatedKnowledgeAutoFilter:
 
         for eid in good_ids:
             for _ in range(5):
-                record_rating(ratings_path, eid, "up")
+                seed_feedback(ratings_path, eid, "up")
         for _ in range(5):
-            record_rating(ratings_path, bad.entry_id, "down")
+            seed_feedback(ratings_path, bad.entry_id, "down")
 
         # With 11 qualifying entries, p10 = sorted[1] = 5
         # Bad entry (net=-5) < 5 → filtered out
@@ -1250,11 +1094,11 @@ class TestGetAnnotatedKnowledgeAutoFilter:
         append_knowledge(project_root, config, "New unrated entry", "plan")
 
         for _ in range(10):
-            record_rating(ratings_path, r1.entry_id, "up")
+            seed_feedback(ratings_path, r1.entry_id, "up")
         for _ in range(8):
-            record_rating(ratings_path, r2.entry_id, "up")
+            seed_feedback(ratings_path, r2.entry_id, "up")
         for _ in range(6):
-            record_rating(ratings_path, r3.entry_id, "up")
+            seed_feedback(ratings_path, r3.entry_id, "up")
         # r4 has no votes — should always pass through
 
         result = get_annotated_knowledge(project_root, config)
@@ -1272,8 +1116,8 @@ class TestGetAnnotatedKnowledgeAutoFilter:
         r2 = append_knowledge(project_root, config, "Low entry", "plan")
 
         for _ in range(10):
-            record_rating(ratings_path, r1.entry_id, "up")
-        record_rating(ratings_path, r2.entry_id, "up")
+            seed_feedback(ratings_path, r1.entry_id, "up")
+        seed_feedback(ratings_path, r2.entry_id, "up")
 
         # min_score=5 is a hard cutoff
         result = get_annotated_knowledge(project_root, config, min_score=5)
@@ -1296,115 +1140,6 @@ def _make_parsed_entry(entry_id: str | None, tags: list[str] | None = None) -> P
         content="content",
         raw=raw,
     )
-
-
-class TestCanonicalProjectRoot:
-    def test_returns_same_path_when_not_a_worktree(self, tmp_path: Path) -> None:
-        with patch(
-            "wade.git.repo.get_main_worktree_path",
-            return_value=None,
-        ):
-            result = _canonical_project_root(tmp_path)
-            assert result == tmp_path
-
-    def test_redirects_to_main_worktree_path(self, tmp_path: Path) -> None:
-        main_path = tmp_path / "main"
-        main_path.mkdir()
-        with patch(
-            "wade.git.repo.get_main_worktree_path",
-            return_value=main_path,
-        ):
-            result = _canonical_project_root(tmp_path)
-            assert result == main_path
-
-    def test_swallows_git_error_and_returns_original(self, tmp_path: Path) -> None:
-        from wade.git.repo import GitError
-
-        with patch(
-            "wade.git.repo.get_main_worktree_path",
-            side_effect=GitError("git failure"),
-        ):
-            result = _canonical_project_root(tmp_path)
-            assert result == tmp_path
-
-    def test_swallows_os_error_and_returns_original(self, tmp_path: Path) -> None:
-        with patch(
-            "wade.git.repo.get_main_worktree_path",
-            side_effect=OSError("path not found"),
-        ):
-            result = _canonical_project_root(tmp_path)
-            assert result == tmp_path
-
-    def test_unexpected_exception_propagates(self, tmp_path: Path) -> None:
-        with (
-            patch(
-                "wade.git.repo.get_main_worktree_path",
-                side_effect=RuntimeError("unexpected"),
-            ),
-            pytest.raises(RuntimeError, match="unexpected"),
-        ):
-            _canonical_project_root(tmp_path)
-
-    def test_returns_original_when_main_equals_project_root(self, tmp_path: Path) -> None:
-        with patch(
-            "wade.git.repo.get_main_worktree_path",
-            return_value=tmp_path,
-        ):
-            result = _canonical_project_root(tmp_path)
-            assert result == tmp_path
-
-
-class TestResolveCanonicalKnowledgePath:
-    def test_resolves_only_from_local_worktree(self, tmp_path: Path) -> None:
-        main_path = tmp_path / "main"
-        main_path.mkdir()
-        worktree_path = tmp_path / "worktree"
-        worktree_path.mkdir()
-        config = KnowledgeConfig(enabled=True, path="KNOWLEDGE.md")
-        with patch(
-            "wade.git.repo.get_main_worktree_path",
-            return_value=main_path,
-        ):
-            result = resolve_canonical_knowledge_path(worktree_path, config)
-            assert result == (worktree_path / "KNOWLEDGE.md").resolve()
-
-    def test_resolves_from_project_root_when_not_in_worktree(self, tmp_path: Path) -> None:
-        config = KnowledgeConfig(enabled=True, path="KNOWLEDGE.md")
-        with patch(
-            "wade.git.repo.get_main_worktree_path",
-            return_value=None,
-        ):
-            result = resolve_canonical_knowledge_path(tmp_path, config)
-            assert result == (tmp_path / "KNOWLEDGE.md").resolve()
-
-
-class TestAppendKnowledgeWorktreeRedirect:
-    def test_writes_only_to_own_worktree(self, tmp_path: Path) -> None:
-        main_root = tmp_path / "main"
-        main_root.mkdir()
-        worktree_root = tmp_path / "worktree"
-        worktree_root.mkdir()
-        config = KnowledgeConfig(enabled=True, path="KNOWLEDGE.md")
-
-        with patch(
-            "wade.git.repo.get_main_worktree_path",
-            return_value=main_root,
-        ):
-            result = append_knowledge(
-                project_root=worktree_root,
-                config=config,
-                content="Learned from worktree.",
-                session_type="implementation",
-            )
-
-        # Entry must be in the main repo, not the worktree
-        assert result.path == (worktree_root / "KNOWLEDGE.md").resolve()
-        assert not (main_root / "KNOWLEDGE.md").exists()
-        text = (worktree_root / "KNOWLEDGE.md").read_text(encoding="utf-8")
-        assert "Learned from worktree." in text
-
-
-# --- Plain ## Title entry support ---
 
 
 class TestPlainEntryParsing:
@@ -1538,7 +1273,7 @@ class TestWritePathMigration:
         legacy = tmp_path / "KNOWLEDGE.ratings.yml"
         legacy.write_text(yaml.safe_dump({"entry1": {"up": 5, "down": 1}}), encoding="utf-8")
 
-        record_rating(jsonl, "entry1", "up")
+        seed_feedback(jsonl, "entry1", "up")
 
         assert jsonl.exists()
         assert not legacy.exists()  # legacy removed as part of the write
@@ -1562,7 +1297,7 @@ class TestWritePathMigration:
                 yaml.safe_dump({"e": {"up": 2, "down": 3, "stale": 1}}), encoding="utf-8"
             )
             jsonl = dir_ / "KNOWLEDGE.ratings.jsonl"
-            record_rating(jsonl, "e", "up")
+            seed_feedback(jsonl, "e", "up")
             return jsonl.read_text(encoding="utf-8").splitlines()[0]
 
         assert _seed_line(tmp_path / "a") == _seed_line(tmp_path / "b")
@@ -1574,303 +1309,12 @@ class TestWritePathMigration:
         legacy = tmp_path / "KNOWLEDGE.ratings.yml"
         legacy.write_text("stale-legacy: {}\n", encoding="utf-8")
 
-        record_rating(jsonl, "e", "down")
+        seed_feedback(jsonl, "e", "down")
 
         assert legacy.exists()  # not touched — jsonl already exists
         folded = read_ratings(jsonl)
         assert folded["e"].up == 1
         assert folded["e"].down == 1
-
-
-class TestLegacyPendingFeedback:
-    """Old transport is retained, never implicitly delivered to main."""
-
-    @pytest.mark.parametrize(
-        "contents", ["", "not JSON\n", '{"id":"entry","dir":"up","event_id":"old"}\n']
-    )
-    def test_flush_preserves_exact_original_bytes(
-        self, tmp_path: Path, config: KnowledgeConfig, contents: str
-    ) -> None:
-        main = tmp_path / "main"
-        worktree = tmp_path / "retained"
-        main.mkdir()
-        worktree.mkdir()
-        staged = staged_ratings_path(worktree)
-        staged.parent.mkdir()
-        staged.write_text(contents)
-        result = flush_staged_ratings(worktree, main, config)
-        assert result.success == (not contents.strip())
-        assert staged.read_text() == contents
-        assert not (main / "KNOWLEDGE.ratings.jsonl").exists()
-
-    def test_identical_ids_deduplicate_but_legacy_votes_remain_historical(
-        self, tmp_path: Path
-    ) -> None:
-        ratings = tmp_path / "KNOWLEDGE.ratings.jsonl"
-        event = create_rating_event("entry", "up").to_record()
-        ratings.write_text(
-            json.dumps(event)
-            + "\n"
-            + json.dumps(event)
-            + '\n{"id":"legacy","dir":"up"}\n{"id":"legacy","dir":"up"}\n'
-        )
-        folded = read_ratings(ratings)
-        assert folded["entry"].up == 1
-        assert folded["legacy"].up == 2
-
-
-class TestStagingContainment:
-    """A vote must never be redirected out of the throwaway session worktree."""
-
-    def test_symlinked_staging_dir_is_refused_by_the_writer(self, tmp_path: Path) -> None:
-        worktree = tmp_path / "plan-worktree"
-        outside = tmp_path / "elsewhere"
-        worktree.mkdir()
-        outside.mkdir()
-        (worktree / ".wade").symlink_to(outside, target_is_directory=True)
-
-        with pytest.raises(ValueError, match="outside the session worktree"):
-            stage_rating_event(worktree, create_rating_event("entry", "up"))
-
-        assert list(outside.iterdir()) == []
-
-    def test_contained_staging_dir_is_accepted(self, tmp_path: Path) -> None:
-        worktree = tmp_path / "plan-worktree"
-        worktree.mkdir()
-
-        path = stage_rating_event(worktree, create_rating_event("entry", "up"))
-
-        assert path == staged_ratings_path(worktree)
-        assert path.is_file()
-
-    def test_staging_creates_a_missing_wade_dir(self, tmp_path: Path) -> None:
-        # `stage_rating_event` never mkdirs explicitly — `file_lock` creates the
-        # guarded path's parent. Pinned because it is easy to misread as a
-        # FileNotFoundError waiting to happen (the readiness probe removes any
-        # `.wade/` it had to create, so "absent at write time" is a real state).
-        worktree = tmp_path / "plan-worktree"
-        worktree.mkdir()
-        assert not (worktree / ".wade").exists()
-
-        path = stage_rating_event(worktree, create_rating_event("entry", "up"))
-
-        assert path.is_file()
-        assert '"id": "entry"' in path.read_text(encoding="utf-8")
-
-    def test_readiness_probe_rejects_a_symlinked_staging_dir(self, tmp_path: Path) -> None:
-        from wade.services.check_service import _probe_staging_path
-
-        worktree = tmp_path / "plan-worktree"
-        outside = tmp_path / "elsewhere"
-        worktree.mkdir()
-        outside.mkdir()
-        (worktree / ".wade").symlink_to(outside, target_is_directory=True)
-
-        assert _probe_staging_path(worktree) is False
-
-    def test_symlinked_marker_dir_is_refused_by_the_marker_writer(self, tmp_path: Path) -> None:
-        """`.wade/` is repo-controlled, so marking must not become a write outside."""
-        from wade.services.knowledge_service import mark_throwaway_knowledge_session
-
-        worktree = tmp_path / "plan-worktree"
-        outside = tmp_path / "elsewhere"
-        worktree.mkdir()
-        outside.mkdir()
-        (worktree / ".wade").symlink_to(outside, target_is_directory=True)
-
-        with pytest.raises(ValueError, match="outside the worktree"):
-            mark_throwaway_knowledge_session(worktree)
-
-        assert list(outside.iterdir()) == []
-
-    def test_flush_neither_reads_nor_deletes_through_a_symlinked_staging_dir(
-        self, tmp_path: Path, config: KnowledgeConfig
-    ) -> None:
-        """The post-transfer unlink must not be redirected onto an outside file."""
-        main = tmp_path / "main"
-        worktree = tmp_path / "plan-worktree"
-        outside = tmp_path / "elsewhere"
-        for directory in (main, worktree, outside):
-            directory.mkdir()
-        planted = outside / "knowledge-ratings-staged.jsonl"
-        planted.write_text("", encoding="utf-8")
-        (worktree / ".wade").symlink_to(outside, target_is_directory=True)
-
-        result = flush_staged_ratings(worktree, main, config)
-
-        # Fail closed without following or deleting the unsafe transport.
-        assert not result.success
-        assert "Unsafe legacy" in (result.message or "")
-        assert planted.exists()
-        assert not (main / "KNOWLEDGE.ratings.jsonl").exists()
-
-
-class TestRetainedStagedRatingsSweep:
-    """A retained worktree's votes are recovered by the next plan/deps run."""
-
-    @staticmethod
-    def _throwaway_worktree(root: Path, name: str) -> Path:
-        worktree = root / name
-        worktree.mkdir()
-        (worktree / ".wade").mkdir()
-        (worktree / ".wade" / "throwaway-session").write_text("marker\n", encoding="utf-8")
-        return worktree
-
-    @staticmethod
-    def _patch_worktree_list(monkeypatch: pytest.MonkeyPatch, paths: list[Path]) -> None:
-        from wade.models import Worktree
-
-        entries = [Worktree(path=str(p), branch="(detached)") for p in paths]
-        monkeypatch.setattr(
-            "wade.git.worktree.list_worktrees",
-            lambda _: entries,
-        )
-        monkeypatch.setattr("wade.git.repo.is_worktree", lambda _: True)
-        monkeypatch.setattr("wade.git.repo.is_head_attached", lambda _: False)
-
-    def test_reports_legacy_votes_pending_without_delivery(
-        self, tmp_path: Path, config: KnowledgeConfig, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from wade.services.knowledge_service import flush_retained_staged_ratings
-
-        main = tmp_path / "main"
-        main.mkdir()
-        retained = self._throwaway_worktree(tmp_path, "plan-retained")
-        stage_rating_event(retained, create_rating_event("entry", "up"))
-        self._patch_worktree_list(monkeypatch, [retained])
-
-        outcomes = flush_retained_staged_ratings(main, config)
-
-        assert [(o.success, o.appended_count, o.worktree) for o in outcomes] == [
-            (False, 0, retained)
-        ]
-        assert staged_ratings_path(retained).exists()
-        assert not (main / "KNOWLEDGE.ratings.jsonl").exists()
-
-    def test_reports_nothing_when_no_worktree_has_staged_votes(
-        self, tmp_path: Path, config: KnowledgeConfig, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from wade.services.knowledge_service import flush_retained_staged_ratings
-
-        main = tmp_path / "main"
-        main.mkdir()
-        clean = self._throwaway_worktree(tmp_path, "plan-clean")
-        self._patch_worktree_list(monkeypatch, [clean])
-
-        assert flush_retained_staged_ratings(main, config) == []
-
-    def test_skips_a_symlinked_repo_root(
-        self, tmp_path: Path, config: KnowledgeConfig, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The self-worktree guard compares canonical paths from git worktree list."""
-        from wade.services.knowledge_service import flush_retained_staged_ratings
-
-        main = self._throwaway_worktree(tmp_path, "main")
-        repo_root = tmp_path / "main-link"
-        repo_root.symlink_to(main, target_is_directory=True)
-        stage_rating_event(main, create_rating_event("entry", "up"))
-        self._patch_worktree_list(monkeypatch, [main])
-
-        assert flush_retained_staged_ratings(repo_root, config) == []
-        assert staged_ratings_path(main).exists()
-
-    def test_skips_a_worktree_without_the_throwaway_marker(
-        self, tmp_path: Path, config: KnowledgeConfig, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """No marker means no wade parent — its `.wade/` is not ours to drain."""
-        from wade.services.knowledge_service import flush_retained_staged_ratings
-
-        main = tmp_path / "main"
-        main.mkdir()
-        foreign = tmp_path / "hand-made"
-        foreign.mkdir()
-        staged = staged_ratings_path(foreign)
-        staged.parent.mkdir()
-        staged.write_text("", encoding="utf-8")
-        self._patch_worktree_list(monkeypatch, [foreign])
-
-        assert flush_retained_staged_ratings(main, config) == []
-        assert staged.exists()
-
-    def test_a_failed_retry_keeps_the_staging_log_for_the_next_run(
-        self, tmp_path: Path, config: KnowledgeConfig, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from wade.services.knowledge_service import flush_retained_staged_ratings
-
-        main = tmp_path / "main"
-        main.mkdir()
-        retained = self._throwaway_worktree(tmp_path, "plan-retained")
-        stage_rating_event(retained, create_rating_event("entry", "up"))
-        self._patch_worktree_list(monkeypatch, [retained])
-
-        def fail_migration(_: Path) -> None:
-            raise OSError("main checkout is not writable")
-
-        monkeypatch.setattr(
-            "wade.services.knowledge_service._materialize_migration_locked", fail_migration
-        )
-
-        outcomes = flush_retained_staged_ratings(main, config)
-
-        assert [(o.success, o.worktree) for o in outcomes] == [(False, retained)]
-        assert staged_ratings_path(retained).is_file()
-
-    def test_git_failure_is_not_a_vote_error(
-        self, tmp_path: Path, config: KnowledgeConfig, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from wade.git.repo import GitError
-        from wade.services.knowledge_service import flush_retained_staged_ratings
-
-        def boom(_: Path) -> list[object]:
-            raise GitError("git unavailable")
-
-        monkeypatch.setattr("wade.git.worktree.list_worktrees", boom)
-
-        assert flush_retained_staged_ratings(tmp_path, config) == []
-
-
-class TestDetachedKnowledgeReads:
-    """Read-only plan/deps commands must not cross into the main checkout."""
-
-    def test_annotated_get_uses_local_snapshot_without_canonical_resolution(
-        self, tmp_path: Path, config: KnowledgeConfig, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        (tmp_path / "KNOWLEDGE.md").write_text(
-            KNOWLEDGE_TEMPLATE
-            + "\n## a1b2c3d4 | 2026-03-24 | plan\n\nLocal detached knowledge.\n\n---\n",
-            encoding="utf-8",
-        )
-
-        def main_checkout_must_not_be_read(_: Path) -> Path:
-            raise AssertionError("read-only detached knowledge command escaped its worktree")
-
-        monkeypatch.setattr(
-            "wade.services.knowledge_service._resolve_knowledge_root",
-            main_checkout_must_not_be_read,
-        )
-
-        result = get_annotated_knowledge(tmp_path, config, no_filter=True)
-
-        assert result.content is not None
-        assert "Local detached knowledge." in result.content
-
-    def test_status_uses_local_snapshot_without_canonical_resolution(
-        self, tmp_path: Path, config: KnowledgeConfig, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        (tmp_path / "KNOWLEDGE.ratings.yml").write_text("entry: {up: 1}\n", encoding="utf-8")
-
-        def main_checkout_must_not_be_read(_: Path) -> Path:
-            raise AssertionError("status escaped its detached worktree")
-
-        monkeypatch.setattr(
-            "wade.services.knowledge_service._resolve_knowledge_root",
-            main_checkout_must_not_be_read,
-        )
-
-        result = knowledge_status(tmp_path, config)
-
-        assert result.root == tmp_path
-        assert result.legacy_migration_pending is True
 
 
 class TestValidateKnowledgeFile:
@@ -1933,45 +1377,6 @@ class TestValidateKnowledgeFile:
         assert validate_knowledge_file(path) == []
 
 
-class TestRefusalForThrowawayWrite:
-    """`refusal_for_throwaway_write` — the detached-session write policy (service layer)."""
-
-    def test_none_outside_git_repo(self, tmp_path: Path) -> None:
-        # A non-repo / git-unavailable path is not a throwaway session — allow the write.
-        with patch("wade.git.repo.get_git_dir", return_value=None):
-            assert refusal_for_throwaway_write(tmp_path, "wade knowledge add") is None
-
-    def test_none_when_head_attached(self, tmp_path: Path) -> None:
-        # A branch-backed worktree (or the main checkout) carries the edit — allow it.
-        with (
-            patch("wade.git.repo.get_git_dir", return_value=".git"),
-            patch("wade.git.repo.is_head_attached", return_value=True),
-        ):
-            assert refusal_for_throwaway_write(tmp_path, "wade knowledge add") is None
-
-    def test_refuses_detached_without_plan_hint(self, tmp_path: Path) -> None:
-        # A detached HEAD with no plan dir (task deps) refuses, and gives no plan hint.
-        with (
-            patch("wade.git.repo.get_git_dir", return_value=".git"),
-            patch("wade.git.repo.is_head_attached", return_value=False),
-        ):
-            refusal = refusal_for_throwaway_write(tmp_path, "wade knowledge add")
-        assert refusal is not None
-        assert refusal.command == "wade knowledge add"
-        assert refusal.plan_hint is False
-
-    def test_refuses_detached_with_plan_hint(self, tmp_path: Path) -> None:
-        # A detached HEAD with a plan dir (plan session) refuses AND flags the plan hint.
-        (tmp_path / ".wade" / "plans").mkdir(parents=True)
-        with (
-            patch("wade.git.repo.get_git_dir", return_value=".git"),
-            patch("wade.git.repo.is_head_attached", return_value=False),
-        ):
-            refusal = refusal_for_throwaway_write(tmp_path, "wade knowledge tag add")
-        assert refusal is not None
-        assert refusal.plan_hint is True
-
-
 class TestKnowledgeStatus:
     def test_clean_when_no_changes(self, tmp_path: Path, config: KnowledgeConfig) -> None:
         # Not a git repo → scoped porcelain returns nothing, and no legacy pending.
@@ -1985,34 +1390,4 @@ class TestKnowledgeStatus:
         # A legacy .yml with no .jsonl yet is reported as pending on-disk migration.
         (tmp_path / "KNOWLEDGE.ratings.yml").write_text("e: {up: 1}\n", encoding="utf-8")
         result = knowledge_status(tmp_path, config)
-        assert result.legacy_migration_pending is True
-
-    def test_reports_staged_detached_votes(
-        self, tmp_path: Path, config: KnowledgeConfig, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(
-            "wade.services.knowledge_service.is_throwaway_knowledge_session", lambda _: True
-        )
-        stage_rating_event(tmp_path, create_rating_event("entry", "up"))
-
-        result = knowledge_status(tmp_path, config)
-
-        assert result.staged_vote_count == 1
-        assert result.staging_path == staged_ratings_path(tmp_path)
-
-    def test_corrupt_staging_log_still_reports_the_rest_of_the_status(
-        self, tmp_path: Path, config: KnowledgeConfig, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """`status` is the diagnostic for a failed handoff — it must not fail with it."""
-        monkeypatch.setattr(
-            "wade.services.knowledge_service.is_throwaway_knowledge_session", lambda _: True
-        )
-        (tmp_path / "KNOWLEDGE.ratings.yml").write_text("e: {up: 1}\n", encoding="utf-8")
-        staged_ratings_path(tmp_path).parent.mkdir(parents=True, exist_ok=True)
-        staged_ratings_path(tmp_path).write_text("not json at all\n", encoding="utf-8")
-
-        result = knowledge_status(tmp_path, config)
-
-        assert result.staged_vote_count == 0
-        assert result.staging_path == staged_ratings_path(tmp_path)
         assert result.legacy_migration_pending is True

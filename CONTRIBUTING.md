@@ -2,19 +2,15 @@
 
 ## Development Setup
 
-**Prerequisites:** [gh CLI](https://cli.github.com/) must be installed and authenticated — WADE shells out to it for all GitHub operations.
+For v2 work, use a dedicated checkout. Tests use disposable provider
+fixtures. Only operations against a real GitHub repository need an
+authenticated [GitHub CLI](https://cli.github.com/).
 
 ```bash
-gh auth login     # first-time setup
-gh auth status    # verify it worked
-```
-
-Then clone and install:
-
-```bash
-git clone https://github.com/ivanviragine/wade.git
-cd wade
-uv pip install -e ".[dev]"
+git clone --branch wade-v2 https://github.com/ivanviragine/wade.git wade-v2
+cd wade-v2
+uv sync --locked --all-extras
+.venv/bin/wade check-config
 ```
 
 `uv.lock` is tracked for reproducible dependency validation. When adopting a
@@ -45,13 +41,9 @@ Git Layer      →  models, config, logging  (no service imports)
 Models Layer   →  nothing (leaf)
 ```
 
-Never import a higher layer from a lower one, and keep business logic out of `cli/`. One sanctioned exception runs the other way: services may import the lower `skills/` utility layer for skill-file management (`install_skills`, the `*_SKILLS` registries, gitignore/cross-tool constants), never the reverse.
-
-AI tool adapters live in the external [`crossby`](https://github.com/ivanviragine/crossby) package, not this repo — wade's services import `crossby.ai_tools` and `crossby.models.ai` directly. See `docs/dev/architecture.md`.
-
-CLI modules are thin dispatch — parse flags with Typer, call service methods. Business logic lives in `services/`, not `cli/`.
-
-See `docs/dev/architecture.md` for the full reference.
+Keep the CLI thin and put workflow logic in services. AI tool adapters live
+in [Crossby](https://github.com/ivanviragine/crossby). See the
+[architecture guide](docs/dev/architecture.md) for boundaries.
 
 ## Commits
 
@@ -79,7 +71,7 @@ hooks. Keep the existing `pypi` environment and registered `publish.yml` filenam
 
 ## Detailed Reference
 
-For the [WADE v2 work](docs/dev/wade-v2-delivery.md), branch from and open PRs against `wade-v2`. If using v1, run `wade implement <id> --base wade-v2` for each task. Include the delivery IDs in the PR and explain design choices in the [decision log](docs/dev/wade-v2-decisions.md).
+For the [WADE v2 work](docs/dev/wade-v2-delivery.md), branch from and open PRs against `wade-v2`. Include the delivery IDs in the PR and explain design choices in the [decision log](docs/dev/wade-v2-decisions.md).
 
 | Topic | File |
 |-------|------|

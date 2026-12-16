@@ -7,10 +7,11 @@ from pathlib import Path
 
 import yaml
 from crossby.ai_tools import AbstractAITool
+from crossby.config.defaults import get_defaults
 from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
-from wade.config.loader import CONFIG_FILENAME, ConfigError
+from wade.config.loader import CONFIG_FILENAME, ConfigError, find_config_file
 from wade.config.recipes import DEFAULTS, parse_settings
 from wade.git.checkout import checkout_locations, primary_checkout
 from wade.git.delivery import (
@@ -37,7 +38,6 @@ from wade.models.recipe import (
 )
 from wade.models.task import Complexity
 from wade.services.approval import confirm_action
-from wade.services.init_service.config_io import _resolve_models
 from wade.utils import safe_state
 
 _APPROVAL = ("setup",)
@@ -52,6 +52,18 @@ def _local_file(root: Path) -> bytes | None:
             f"Expected a regular file at {file}. Leave it aside before running wade init."
         )
     return file.read_bytes() if file.exists() else None
+
+
+def check_local(path: Path) -> Path | None:
+    """Inspect local edits. Managed delivery still selects settings from its target."""
+    file = find_config_file(path)
+    if file is None:
+        return None
+    data = _local_file(file.parent)
+    if data is None:
+        raise ConfigError("Cannot read the project file.")
+    parse_settings(data)
+    return file
 
 
 def _documented_checks(root: Path) -> tuple[str, ...]:
@@ -106,9 +118,9 @@ def propose(
         hints.append(
             f"Tool from {'--ai' if ai else 'Crossby detection'} and model defaults from Crossby."
         )
-        models = _resolve_models(tool)
+        models = get_defaults(tool)
         mapping = {
-            tier: ModelChoice(model=getattr(models, tier), effort=getattr(models, f"{tier}_effort"))
+            tier: ModelChoice(model=getattr(models, tier))
             for tier in Complexity
             if getattr(models, tier)
         }

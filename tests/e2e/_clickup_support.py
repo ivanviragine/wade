@@ -1,11 +1,4 @@
-"""Test-only launcher pieces for real ClickUp CLI lifecycle contracts.
-
-The launcher replaces only process boundaries a deterministic test cannot reach:
-ClickUp's HTTP transport (a stateful JSON fixture), terminal interactivity for the
-existing merge menu, and Codex's plan-capability selection. The real CLI, the
-real ``ClickUpProvider``, real Git repositories and the stateful mock ``gh`` run
-unchanged.
-"""
+"""Launch the installed ClickUp commands with an in-memory HTTP transport."""
 
 from __future__ import annotations
 
@@ -75,6 +68,7 @@ def make_task(
     """One ClickUp task payload with realistic status and home-List metadata."""
     return {
         "id": task_id,
+        "team_id": "team-1",
         "name": name,
         "markdown_description": body,
         "status": {"status": status, "type": status_type},
@@ -190,46 +184,14 @@ def _install_transport() -> None:
     httpx.Client = factory  # type: ignore[misc]
 
 
-def _install_terminal() -> None:
-    """Drive the existing interactive menus: pick the labeled option, confirm."""
-    label = os.environ.get("WADE_MOCK_TTY_SELECT")
-    if not label:
-        return
-    from wade.ui import prompts
-
-    def select(_message: str, options: list[str], *args: Any, **kwargs: Any) -> int:
-        return options.index(label)
-
-    prompts.is_tty = lambda: True  # type: ignore[assignment]
-    prompts.select = select  # type: ignore[assignment]
-    prompts.confirm = lambda *args, **kwargs: True  # type: ignore[assignment]
-
-
-def _install_codex_collector() -> None:
-    """Keep the native plan collector lane, as the GitHub plan contract does."""
-    from crossby.ai_tools.codex import CodexAdapter
-    from crossby.models.ai import PlanModeActivation
-
-    original = CodexAdapter.capabilities
-
-    def collected(self: CodexAdapter) -> Any:
-        caps = original(self)
-        return caps.model_copy(
-            update={
-                "plan_mode": caps.plan_mode.model_copy(
-                    update={"activation": PlanModeActivation.UNSUPPORTED}
-                )
-            }
-        )
-
-    CodexAdapter.capabilities = collected  # type: ignore[method-assign]
-
-
 def main() -> None:
     _install_transport()
     os.environ["CLICKUP_API_TOKEN"] = "nonsecret-test-token"
-    _install_terminal()
-    _install_codex_collector()
+    if os.environ.get("WADE_MOCK_CLICKUP_CONFIRM") == "yes":
+        from wade.services import approval
+
+        approval.can_confirm = lambda: True
+        approval.prompts.confirm = lambda *args, **kwargs: True
     from wade.cli.main import cli_main
 
     cli_main()

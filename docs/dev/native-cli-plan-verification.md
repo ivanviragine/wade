@@ -1,5 +1,7 @@
 # Native CLI planning verification
 
+> Historical v1 verification notes. For current tests see [testing WADE v2](testing.md).
+
 Verified on 2026-09-16 with the published Crossby 0.32.1 wheel. Upstream approval
 support shipped in [Crossby PR #181](https://github.com/ivanviragine/crossby/pull/181).
 Codex terminal support subsequently shipped in Crossby 0.33.0 via

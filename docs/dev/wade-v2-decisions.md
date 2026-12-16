@@ -416,3 +416,15 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Use ClickUp's write format.** [Create Task](https://developer.clickup.com/reference/createtask) and [Update Task](https://developer.clickup.com/reference/updatetask) accept `markdown_content`. Use `markdown_description` on reads and request it for the list as well. Otherwise dependency markers can disappear from the text the developer sees.
 
 **Read dependencies without editing them.** Use the same declared dependency lines as delivery. Report missing entries and cycles. Selecting tasks for a check gives no authority to infer links with a paid tool, edit descriptions or create a tracking issue. The task editor and the reviewed plan already provide explicit ways to publish dependency information.
+
+## P5 · One command path
+
+**Start with the command the developer chose.** Numeric shorthand goes through `implement` with the exact task ID. Help, shell navigation and personal commands work without a configured tracker, an update lookup or a managed session. A project command reads v3 settings. Unsupported files stay intact for the developer to replace. Keeping the old dispatcher, launch hooks or a second set of recipes would leave two ways to authorize the same work.
+
+**Distinguish editing from running.** `check-config` checks a local draft without approving it. `skills list` shows the project's selected methods. `skills check` resolves their contents on the requested target, which is where delivery reads them. A developer can diagnose an edit before committing it without enabling a worktree to choose the next command's rules.
+
+**Navigate any checkout, remove only verified work.** Git supplies paths and branches. Delivery history supplies task IDs and PR numbers when available. An ambiguous task needs an exact path or branch. Removal uses the same merged-head, ancestry, local edits, checkpoint and recovery checks as `merge --cleanup`. Ask about ignored files before removal and keep Git's refusal to delete an unmerged local branch. If a separate terminal is necessary, offer only the cleanup the developer requested.
+
+**Use the repository for PRs, the tracker for tasks.** Review state and merge evidence belong to the exact repository, PR and revision. The v1 task adapters also exposed a separate review policy and automatic board writes. Neither path appears in the new workflow. Remove both so a ClickUp or Markdown project gets the same PR decisions as a GitHub project. Keep the shared origin parser for checkout reads and delivery destination checks.
+
+**Exercise the installed workflow.** Keep the deterministic test profile separate from developer credentials. Use ordinary CLI subprocesses for reads and refusal cases, and an operator fixture restricted to disposable providers for approved writes. Run the terminal test with the companion Crossby build separately while the locked dependency lacks that interface. Keep release metadata under Release Please so an integration build cannot masquerade as the published v2 release.

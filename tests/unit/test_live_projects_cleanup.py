@@ -74,7 +74,7 @@ def invoke(provider, results, monkeypatch):
     with (
         patch.object(live, "execute", side_effect=results),
         patch.object(live, "GitHubProjectsProvider", return_value=provider),
-        patch.object(live, "load_config"),
+        patch.object(live, "project_settings"),
     ):
         live.test_live_wade_numeric_apply_and_idempotent_rerun()
 

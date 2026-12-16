@@ -9,10 +9,14 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from wade.config.loader import ConfigError, parse_config_file
-from wade.models.config import CONFIG_SCHEMA_VERSION, ComplexityModelMapping
-from wade.services.check_service import _validate_config_file
-from wade.services.init_service.config_io import _patch_config
+from wade.config.loader import ConfigError
+from wade.config.recipes import parse_settings
+from wade.models.recipe import DeliveryConfig
+from wade.services.project_setup import check_local
+
+
+def parse_config_file(path: Path) -> DeliveryConfig:
+    return parse_settings(path.read_bytes())
 
 
 def project_settings() -> dict:
@@ -57,7 +61,7 @@ def project_settings() -> dict:
 
 def config_file(tmp_path: Path, settings: object) -> Path:
     path = tmp_path / ".wade.yml"
-    path.write_text(yaml.safe_dump({"version": CONFIG_SCHEMA_VERSION, "github_projects": settings}))
+    path.write_text(yaml.safe_dump({"version": 3, "github_projects": settings}))
     return path
 
 
@@ -72,17 +76,17 @@ def test_optional_section_is_loaded_and_preserved_without_network(tmp_path: Path
         assert config.github_projects.target.number == 7
         assert config.github_projects.wip.limit == 0
         assert config.github_projects.ranking.factors[0].weight == 2
-        assert _validate_config_file(path) == []
-        _patch_config(path, None, ComplexityModelMapping())
+        assert check_local(path.parent) == path
+
     assert yaml.safe_load(path.read_text())["github_projects"] == settings
     assert parse_config_file(path).github_projects == config.github_projects
 
 
 def test_absent_section_keeps_existing_defaults(tmp_path: Path) -> None:
     path = tmp_path / ".wade.yml"
-    path.write_text("version: " + str(CONFIG_SCHEMA_VERSION) + "\n")
+    path.write_text("version: 3\n")
     assert parse_config_file(path).github_projects is None
-    _patch_config(path, None, ComplexityModelMapping())
+
     assert "github_projects" not in yaml.safe_load(path.read_text())
 
 
@@ -93,7 +97,8 @@ def test_invalid_section_fails_loader_and_check_consistently(
     path = config_file(tmp_path, settings)
     with pytest.raises(ConfigError, match=r"github_projects|ranking|unknown"):
         parse_config_file(path)
-    assert _validate_config_file(path)
+    with pytest.raises(ConfigError):
+        check_local(path.parent)
 
 
 @pytest.mark.parametrize("value", [True, 0, -1, "7", 7.5])

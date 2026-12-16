@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from typing import Any
@@ -333,6 +334,53 @@ def test_preapproved_request_merge_and_task_close_only_after_verified_delivery(
     assert git(host.root, "branch", "--show-current") == "trunk"
     assert candidate.branch_tip(run.root, "integration") == run.head
     assert candidate.branch_tip(run.root, "trunk") != run.head
+
+
+def test_worktree_commands_follow_a_managed_checkout_until_verified_cleanup(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    host = site.host
+    before = list(site.requests)
+    rows = json.loads(invoke("worktree", "list", "--json"))
+    row = next(item for item in rows if item["task"] == "42")
+    assert (row["pr"], row["run_id"], row["phase"]) == (107, run.id, "published")
+    for selector in (run.branch, "42", str(run.checkout)):
+        assert invoke("cd", selector).strip() == str(run.checkout)
+
+    command = ("worktree", "remove", "42")
+    host.prompt.reset_mock()
+    assert "Cannot verify" in invoke(*command, code=1)
+    host.prompt.assert_not_called()
+    assert run.checkout.exists()
+    test_delivery_status.merge(host)
+    with monkeypatch.context() as patch:
+        patch.setattr(approval, "confirm_action", REAL_CONFIRM)
+        patch.setattr(approval, "can_confirm", lambda: False)
+        guidance = invoke(*command, code=1)
+        assert "wade worktree remove" in guidance and str(run.checkout) in guidance
+        assert "wade merge" not in guidance
+    assert run.checkout.exists()
+    assert "Removed" in invoke(*command)
+    host.prompt.assert_called_once()
+    assert not run.checkout.exists()
+    assert "Select one checkout" in invoke("cd", "42", code=1)
+    assert site.requests == before
+
+
+def test_cleanup_preserves_unreadable_recovery_evidence(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    test_delivery_status.merge(site.host)
+    site.host.prompt.reset_mock()
+    key = hashlib.sha256(str(run.checkout).encode()).hexdigest()
+    marker = run.common / ".wade/review-recovery" / f"{key}.json"
+    marker.parent.mkdir(exist_ok=True)
+    marker.write_text("interrupted write")
+    assert "incomplete recovery" in invoke(*MERGE, "--cleanup")
+    assert run.checkout.exists() and marker.read_text() == "interrupted write"
+    site.host.prompt.assert_not_called()
 
 
 def test_external_merge_keeps_checkpoint_and_dirty_files(

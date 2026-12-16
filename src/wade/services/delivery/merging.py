@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import hashlib
 import shlex
 from pathlib import Path
 
-from wade.git import branch, candidate, delivery_work, merge_evidence, worktree
+from wade.git import branch, candidate, delivery_work, worktree
+from wade.git.checkout import commit_oid
 from wade.git.delivery import remote_target
 from wade.git.repo import GitError
 from wade.models.published import MergePreview, PullHealth
 from wade.models.run import Run
 from wade.providers import delivery as github
 from wade.providers import published
-from wade.services import approval, continuity, review_recovery, task_status
+from wade.services import approval, continuity, task_status
 from wade.services.delivery import alternatives, coordination, preparation, publication
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import SETUP_ERRORS, resolve_target
+from wade.utils.safe_state import state_file_present
 
 
 def preview(run: Run, health: PullHealth) -> MergePreview:
@@ -119,17 +122,21 @@ def _checkout_files(run: Run) -> tuple[str, ...]:
     if (
         state.changes
         or state.checkout.head != run.head
-        or merge_evidence.commit_oid(run.root, f"refs/heads/{run.branch}") != run.head
+        or commit_oid(run.root, f"refs/heads/{run.branch}") != run.head
     ):
         raise DeliveryError("The local branch or working files changed. Inspect them first.")
     if continuity.checkpoint_present(state.checkout):
         raise DeliveryError("A checkpoint is still saved for this checkout.")
-    if review_recovery.inspect_incomplete_recovery(run.root, run.checkout, run.branch):
+    # Even an unreadable recovery marker represents work we must not remove.
+    key = hashlib.sha256(
+        str(run.checkout.parent.resolve() / run.checkout.name).encode()
+    ).hexdigest()
+    if state_file_present(run.common, ("review-recovery",), f"{key}.json"):
         raise DeliveryError("This checkout has an incomplete recovery.")
     return candidate.ignored_paths(run.checkout)
 
 
-def _cleanup(run: Run) -> str:
+def remove_checkout(run: Run, *, continuation: str) -> str:
     if not run.checkout.exists():
         return "No local task checkout to remove."
     ignored = _cleanable(run)
@@ -139,14 +146,14 @@ def _cleanup(run: Run) -> str:
     if not approval.confirm_action(
         f"Remove clean task checkout {run.checkout} and its local branch {run.branch} "
         f"at {run.head}?{warning} Keep the remote branch and run history.",
-        _command(run, True),
+        continuation,
     ):
         return "Kept the local checkout."
     if _cleanable(run) != ignored:
         raise DeliveryError("Ignored paths changed during approval. Inspect them first.")
     worktree.remove_worktree(run.root, run.checkout, force=False)
     try:
-        if merge_evidence.commit_oid(run.root, f"refs/heads/{run.branch}") != run.head:
+        if commit_oid(run.root, f"refs/heads/{run.branch}") != run.head:
             raise GitError("Local branch changed.")
         branch.delete_branch(run.root, run.branch, force=False)
     except GitError:
@@ -227,7 +234,7 @@ def merge(run: Run, health: PullHealth, offer: MergePreview, *, cleanup: bool) -
         note = f"Merged {pr.url} into {pr.base}." + task_status.preapproved(run, "merged")
     if cleanup:
         try:
-            note += " " + _cleanup(run)
+            note += " " + remove_checkout(run, continuation=_command(run, True))
         except SETUP_ERRORS as exc:
             note += f" Checkout preserved. {exc}"
         try:

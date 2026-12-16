@@ -2,10 +2,7 @@
 
 The provider treats one markdown file as the source of truth for issues.
 Each issue is a ``## #<id> <title>`` heading followed by an optional metadata
-HTML comment and a body. PRs continue to be managed by the regular GitHub
-flow (``git/pr.py``); PR-review thread / comment APIs are delegated to an
-internal :class:`GitHubProvider` so review automation works the same as it
-does for the GitHub Issues provider.
+HTML comment and a body. Delivery handles GitHub pull requests separately.
 
 File format::
 
@@ -41,12 +38,11 @@ import tempfile
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import structlog
 from pydantic import BaseModel, ConfigDict
 
-from wade.models.config import ProviderConfig, ProviderID
+from wade.models.config import ProviderConfig
 from wade.models.task import (
     CloseReason,
     Label,
@@ -54,9 +50,7 @@ from wade.models.task import (
     TaskState,
     parse_complexity_from_body,
     parse_complexity_from_labels,
-    parse_tracking_child_ids,
 )
-from wade.providers._pr_delegate import GitHubPRDelegateMixin
 from wade.providers.base import AbstractTaskProvider
 from wade.utils.filelock import file_lock
 from wade.utils.git_close_commit import (
@@ -65,9 +59,6 @@ from wade.utils.git_close_commit import (
     inspect_close_commit,
 )
 from wade.utils.process import run
-
-if TYPE_CHECKING:
-    from wade.providers.github import GitHubProvider
 
 logger = structlog.get_logger()
 
@@ -410,7 +401,7 @@ def _atomic_write(path: Path, content: str, *, newline: str | None = None) -> No
         raise
 
 
-class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
+class MarkdownIssueProvider(AbstractTaskProvider):
     """Task provider backed by a single central markdown file.
 
     Configuration (``provider.settings`` in ``.wade.yml``):
@@ -433,14 +424,12 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         self,
         config: ProviderConfig | None = None,
         project_root: Path | None = None,
-        github_provider: GitHubProvider | None = None,
     ) -> None:
-        """Build a provider rooted at ``project_root`` with PR delegation wired."""
+        """Build a provider rooted at ``project_root``."""
         super().__init__(config)
         self._project_root = project_root or Path.cwd()
         self._path = self._resolve_path()
         self._auto_commit = _coerce_bool(self._config.settings.get("auto_commit", False))
-        self._init_pr_delegate(github_provider)
 
     # --- Path resolution ---
 
@@ -804,46 +793,3 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
                     self._persist(prelude, sections)
         except TaskNotFoundError:
             logger.warning("markdown.label_remove_failed", task_id=task_id, label=label_name)
-
-    # --- Parent / tracking-issue detection ---
-
-    def find_parent_issue(self, task_id: str, label: str | None = None) -> str | None:
-        """Locate the tracking issue that lists ``task_id`` as a child.
-
-        Scans every section's body for checklist refs of the form
-        ``- [ ] #<id>`` (checked or unchecked) and returns the first
-        matching section's id. Optionally filter to sections carrying
-        ``label`` (e.g., ``feature-plan``) to avoid spurious matches
-        from unrelated issues that happen to reference ``task_id``.
-        """
-        _, sections = self._load_sections()
-        for section in sections:
-            if label:
-                labels = _split_labels(section.meta.get("labels", ""))
-                if label not in labels:
-                    continue
-            if section.id == task_id:
-                continue
-            children = parse_tracking_child_ids(
-                section.body, include_checked=True, provider=ProviderID.MARKDOWN
-            )
-            if task_id in children:
-                return section.id
-        return None
-
-    # --- Project board operations ---
-
-    def move_to_in_progress(self, task_id: str) -> bool:
-        """Flip the task's state to ``in_progress``. Returns ``False`` if missing."""
-        try:
-            with self._lock():
-                prelude, sections = self._load_sections()
-                section = self._find_section(sections, task_id)
-                section.meta["state"] = TaskState.IN_PROGRESS.value
-                self._persist(prelude, sections)
-            logger.info("markdown.moved_to_in_progress", task_id=task_id)
-            return True
-        except TaskNotFoundError:
-            return False
-
-    # PR-review operations are inherited from GitHubPRDelegateMixin.

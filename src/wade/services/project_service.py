@@ -11,9 +11,7 @@ from functools import cmp_to_key
 from pathlib import Path
 from urllib.parse import urlparse
 
-from wade.config.loader import load_config
 from wade.git import repo
-from wade.models.config import ProjectConfig
 from wade.models.project import (
     PROJECT_COLUMNS,
     GitHubProjectsConfig,
@@ -540,6 +538,28 @@ def _canonical(snapshot: ProjectSnapshot) -> str:
     return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
 
+def _github_hostname(cwd: Path) -> str | None:
+    """Read the explicit gh host or infer it from origin."""
+    if host := os.environ.get("GH_HOST"):
+        return host
+
+    remote_url = repo.get_remote_url(cwd)
+    if not remote_url:
+        return None
+
+    if parsed := urlparse(remote_url).hostname:
+        return parsed
+
+    # Git commonly stores SSH remotes in scp-like form, e.g.
+    # ``git@ghe.example.com:org/repo.git``.  ``urlparse`` deliberately does
+    # not recognize that as a URL, so extract its hostname separately.
+    scp_target = remote_url.rsplit("@", maxsplit=1)[-1]
+    host, separator, _path = scp_target.partition(":")
+    if separator and host and "/" not in host:
+        return host
+    return None
+
+
 def _repository(cwd: Path, hostname: str) -> str:
     remote = repo.get_remote_url(cwd) or ""
     parsed = urlparse(remote)
@@ -561,15 +581,13 @@ def execute(
     request: ProjectRequest,
     *,
     cwd: Path | None = None,
-    project_config: ProjectConfig | DeliveryConfig | None = None,
+    project_config: DeliveryConfig | None = None,
     provider: GitHubProjectsProvider | None = None,
 ) -> ProjectResult:
     """Orchestrate read-only evaluation or explicit, verified sequential numeric writes."""
     cwd = cwd or Path.cwd()
     try:
-        settings = project_config or (
-            project_tasks.settings(cwd) if project_tasks.uses_delivery(cwd) else load_config(cwd)
-        )
+        settings = project_config or project_tasks.settings(cwd)
     except SETUP_ERRORS as exc:
         raise ProjectError(str(exc)) from None
     if settings.provider.name != "github":
@@ -580,8 +598,6 @@ def execute(
         raise ProjectError(
             "Configure github_projects.target or supply complete --owner/--owner-kind/--number."
         )
-    from wade.services.check_service import _github_hostname
-
     inferred_host = _github_hostname(cwd) or "github.com"
     hostname = target.hostname or inferred_host
     if os.environ.get("GH_HOST") and hostname != os.environ["GH_HOST"]:
@@ -637,7 +653,7 @@ def execute(
             "Apply requires project write permission; dry-run needs only read access."
         )
     edits = [op for op in result.operations if op.status == "planned"]
-    if edits and isinstance(settings, DeliveryConfig):
+    if edits:
         details = "\n".join(
             f"{literal(op.identity)} · {literal(op.field)} {op.old} → {op.new}" for op in edits
         )

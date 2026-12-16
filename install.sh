@@ -39,7 +39,7 @@ if command -v wade &>/dev/null; then
     echo "  $(wade --version)"
     echo ""
     echo "  To get started:  wade init"
-    echo "  To upgrade:      wade update"
+    echo "  To upgrade:      uv tool upgrade wade-cli"
     echo ""
 else
     warn "wade binary not found in PATH — you may need to add uv's bin directory:"

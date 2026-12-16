@@ -1,0 +1,104 @@
+"""Installed entry points must resolve the same project and never start an old runner."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests.integration.delivery_project import git, make_project
+
+pytestmark = [pytest.mark.e2e_docker, pytest.mark.contract]
+
+
+@pytest.fixture
+def project(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("COLUMNS", "150")
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    return make_project(tmp_git_repo, monkeypatch)
+
+
+def run(root: Path, *args: str, code: int = 0) -> str:
+    result = subprocess.run(
+        ["wade", *args], cwd=root, text=True, capture_output=True, timeout=30, input=""
+    )
+    assert result.returncode == code, (args, result.stdout, result.stderr)
+    return result.stdout if not code else result.stdout + result.stderr
+
+
+def test_draft_init_keeps_existing_work_untouched(tmp_git_repo: Path) -> None:
+    root = tmp_git_repo
+    before = git(root, "rev-parse", "HEAD")
+    (root / "AGENTS.md").write_text("Local instructions.\n")
+    assert (
+        "draft"
+        in run(
+            root,
+            "init",
+            "--yes",
+            "--ai",
+            "claude",
+            "--provider",
+            "markdown",
+            "--base",
+            "team/changes",
+        ).lower()
+    )
+    settings = (root / ".wade.yml").read_text()
+    assert "version: 3" in settings and "base_branch: team/changes" in settings
+    assert "VALID_CONFIG" in run(root, "check-config")
+    assert (root / "AGENTS.md").read_text() == "Local instructions.\n"
+    assert git(root, "rev-parse", "HEAD") == before
+    assert not (root / ".wade/session").exists()
+    (root / ".wade.yml").write_text("version: 2\n")
+    run(root, "init", "--yes", code=1)
+    assert "INVALID_CONFIG" in run(root, "check-config", code=3)
+    assert (root / ".wade.yml").read_text() == "version: 2\n"
+
+
+def test_shortcut_previews_the_same_task_without_creating_a_checkout(project: Path) -> None:
+    before = git(project, "worktree", "list", "--porcelain")
+    result = json.loads(run(project, "42", "--preview", "--json"))
+    explicit = json.loads(run(project, "implement", "42", "--json"))
+    assert result["key"] == explicit["key"]
+    assert result["key"]["task_id"] == "42" and result["target"]["base"] == "integration"
+    assert result["recipe"] == explicit["recipe"]
+    assert git(project, "worktree", "list", "--porcelain") == before
+    assert not (project / ".wade/session").exists()
+
+
+def test_only_the_current_workflow_is_available(project: Path) -> None:
+    commands = run(project, "--help")
+    for command in ("today", "park", "resume", "plan", "implement", "feedback", "stats", "ui"):
+        assert command in commands
+    for command in ("implementation-session", "plan-session", "implement-batch", "deps-session"):
+        assert command not in commands
+        run(project, command, "--help", code=2)
+    assert "--permission-mode" not in run(project, "implement", "--help")
+
+
+def test_config_and_method_checks_use_their_distinct_sources(project: Path) -> None:
+    assert "VALID_CONFIG" in run(project, "check-config")
+    assert "project:implement-test" in run(project, "skills", "list")
+    assert "writer" in run(project, "skills", "check")
+    path = project / ".wade.yml"
+    path.write_text("version: 2\n")
+    assert "version: 3" in run(project, "check-config", code=3)
+    assert path.read_text() == "version: 2\n"
+    path.unlink()
+    assert "CONFIG_NOT_FOUND" in run(project, "check-config", code=1)
+
+
+def test_checkout_navigation_uses_exact_paths_and_branches(project: Path) -> None:
+    linked = project.parent / "linked task"
+    git(project, "worktree", "add", "-b", "develop/topic", str(linked))
+    listed = json.loads(run(project, "worktree", "list", "--json"))
+    assert {row["path"] for row in listed} == {str(project), str(linked)}
+    assert run(project, "cd", "develop/topic").strip() == str(linked)
+    assert run(linked, "worktree", "cd", "trunk").strip() == str(project)
+    run(project, "cd", "topic", code=1)
+    run(project, "worktree", "remove", "develop/topic", code=1)
+    assert linked.is_dir()

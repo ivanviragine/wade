@@ -1,137 +1,47 @@
-"""Worktree subcommands — list, remove, cd."""
+"""Navigate checkouts using exact selectors and the delivery cleanup checks."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import typer
 
-worktree_app = typer.Typer(
-    help="Manage worktrees (list, remove, cd).",
-    invoke_without_command=True,
-)
+from wade.cli.activity import personal_errors
+from wade.services import project_views
+from wade.ui.console import literal
 
-
-@worktree_app.callback()
-def worktree_callback(ctx: typer.Context) -> None:
-    """Show interactive menu when no subcommand is given."""
-    if ctx.invoked_subcommand is not None:
-        return
-
-    from wade.ui import prompts
-
-    menu_items = [
-        "List active worktrees",
-        "Remove a worktree",
-        "Navigate to a worktree",
-    ]
-    hints = [
-        "worktree list",
-        "worktree remove",
-        "worktree cd",
-    ]
-
-    idx = prompts.menu("wade worktree", menu_items, hints=hints)
-
-    subcommands = ["list", "remove", "cd"]
-    selected = subcommands[idx]
-
-    if selected == "list":
-        from wade.services.implementation_service import list_sessions as do_list
-
-        do_list()
-        raise typer.Exit(0)
-    elif selected == "remove":
-        target = prompts.input_prompt("Issue number or worktree name")
-        if target:
-            from wade.services.implementation_service import remove as do_remove
-
-            success = do_remove(target=target)
-            raise typer.Exit(0 if success else 1)
-    elif selected == "cd":
-        target = prompts.input_prompt("Issue number or worktree name")
-        if not target:
-            raise typer.Exit(0)  # User cancelled
-        from wade.services.implementation_service import find_worktree_path
-
-        path = find_worktree_path(target)
-        if path:
-            typer.echo(str(path))
-            raise typer.Exit(0)
-        raise typer.Exit(1)
-
-    raise typer.Exit(0)
+worktree_app = typer.Typer(help="Find and clean up local checkouts.", no_args_is_help=True)
 
 
 @worktree_app.command("list")
-def list_worktrees(
-    json_output: bool = typer.Option(False, "--json", help="Output as JSON."),
-    show_all: bool = typer.Option(False, "--all", help="Show all worktrees including main."),
-) -> None:
-    """List active worktrees."""
-    from wade.services.implementation_service import list_sessions as do_list
+def list_worktrees(as_json: bool = typer.Option(False, "--json")) -> None:
+    """List Git worktrees, including ones created outside WADE."""
+    with personal_errors():
+        rows = project_views.entries(Path.cwd())
+    if as_json:
+        typer.echo(json.dumps([row.model_dump(mode="json") for row in rows]))
+        return
+    for row in rows:
+        parts = [row.branch or "(bare)", (row.head or "")[:10], row.path]
+        if row.task:
+            parts.extend([row.task, row.phase or ""])
+        if row.pr:
+            parts.append(f"PR #{row.pr}")
+        typer.echo(literal(" · ".join(parts)))
 
-    do_list(show_all=show_all, json_output=json_output)
-    raise typer.Exit(0)
+
+@worktree_app.command()
+def cd(target: str = typer.Argument(..., help="Exact branch, checkout path or task ID.")) -> None:
+    """Print the path, or change directory with the shell-init wrapper installed."""
+    with personal_errors():
+        typer.echo(project_views.select(Path.cwd(), target).path)
 
 
 @worktree_app.command()
 def remove(
-    target: str | None = typer.Argument(None, help="Issue number or worktree name."),
-    stale: bool = typer.Option(False, "--stale", help="Remove all stale worktrees."),
-    show_all: bool = typer.Option(False, "--all", hidden=True, help="Alias for --stale."),
-    force: bool = typer.Option(False, "--force", help="Skip confirmation (never discards work)."),
-    discard_dirty: bool = typer.Option(
-        False,
-        "--discard-dirty",
-        help="Permit removing a worktree with uncommitted changes or unmerged commits.",
-    ),
+    target: str = typer.Argument(..., help="Exact branch, checkout path or task ID."),
 ) -> None:
-    """Remove a worktree."""
-    from wade.services.implementation_service import list_sessions
-    from wade.services.implementation_service import remove as do_remove
-    from wade.ui import prompts
-    from wade.ui.console import console
-
-    effective_stale = stale or show_all
-
-    # Interactive picker if no target and not --stale
-    if not target and not effective_stale and prompts.is_tty():
-        sessions = list_sessions(silent=True)
-        if not sessions:
-            console.info("No worktrees to remove.")
-            raise typer.Exit(0)
-
-        items = []
-        for s in sessions:
-            issue_str = f"#{s['issue']}" if s["issue"] else "(no issue)"
-            staleness = s["staleness"].upper().replace("_", " ")
-            items.append(f"[{staleness}] {issue_str} — {s['branch']}")
-        items.append("(cancel)")
-
-        idx = prompts.select("Select worktree to remove", items)
-        if idx < len(sessions):
-            target = sessions[idx]["issue"] or sessions[idx]["branch"]
-        else:
-            raise typer.Exit(0)
-
-    success = do_remove(
-        target=target, stale=effective_stale, force=force, discard_dirty=discard_dirty
-    )
-    raise typer.Exit(0 if success else 1)
-
-
-@worktree_app.command()
-def cd(
-    target: str = typer.Argument(..., help="Issue number or worktree name."),
-) -> None:
-    """Print the path to a worktree (for shell cd). Creates worktree if needed."""
-    from wade.services.implementation_service import find_worktree_path
-    from wade.services.implementation_service import start as do_start
-
-    path = find_worktree_path(target)
-    if path:
-        typer.echo(str(path))
-        raise typer.Exit(0)
-
-    # Worktree doesn't exist — create it (cd_only mode, no AI launch)
-    result = do_start(target=target, cd_only=True)
-    raise typer.Exit(0 if result.success else 1)
+    """Confirm removal of a clean, verified merged delivery and its local branch."""
+    with personal_errors():
+        typer.echo(literal(project_views.remove(Path.cwd(), target)))

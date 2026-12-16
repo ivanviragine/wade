@@ -11,27 +11,25 @@ from pathlib import Path
 
 import pytest
 
-from wade.git import (
-    GitError,
+from wade.git.branch import (
     branch_exists,
     commits_ahead,
     create_branch,
-    create_worktree,
     delete_branch,
+    make_branch_name,
+)
+from wade.git.repo import (
+    GitError,
     detect_main_branch,
-    get_conflicted_files,
     get_current_branch,
     get_remote_url,
     get_repo_root,
     is_clean,
     is_git_repo,
     is_worktree,
-    list_worktrees,
-    make_branch_name,
-    prune_worktrees,
-    remove_worktree,
 )
-from wade.git.sync import abort_merge, merge_branch
+from wade.git.sync import abort_merge, get_conflicted_files, merge_branch
+from wade.git.worktree import create_worktree, list_worktrees, prune_worktrees, remove_worktree
 
 # ---------------------------------------------------------------------------
 # Helpers
