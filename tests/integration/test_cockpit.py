@@ -1,0 +1,157 @@
+"""Exercise the same daily and delivery evidence over the loopback boundary."""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+from unittest.mock import Mock
+
+import httpx
+import pytest
+
+from tests.integration import test_daily, test_delivery_status, test_pr_coordination
+from tests.integration.test_daily import cli, git, result
+from tests.integration.test_pr_coordination import GitHub, deliver
+from wade.services import cockpit
+from wade.services.cockpit_server import CockpitServer
+
+project = test_daily.project
+host = test_delivery_status.host
+site = test_pr_coordination.site
+
+
+def test_mixed_daily_work_matches_cli_without_launch_or_write(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    git("switch", "-qc", "feature/checkout")
+    test_daily.clickup(monkeypatch, status="In Progress")
+    test_daily.connect()
+    test_daily.github(monkeypatch, [test_daily.pull()])
+    (project / "code.py").write_text("PRIVATE WORK")
+    result("link", "PAY-142")
+    result("park", "--next", "Try a second worker")
+
+    manual = project.parent / "my notes"
+    git("clone", "-q", "--local", str(project), str(manual))
+    monkeypatch.chdir(manual)
+    cli("repo", "add", "--as", "notes", "--no-hooks")
+    (manual / "draft.md").write_text("PRIVATE NOTES")
+    before = git("status", "--porcelain")
+    today = result("today")
+    standup = result("standup")
+    view = cockpit.overview(None, offline=False, quota=None)
+    assert [c.action.model_dump(mode="json") for c in view.cards if c.action] == today["attention"]
+    assert [line.model_dump(mode="json") for line in view.standup.observed] == standup["observed"]
+    assert [c.subject for c in view.cards if c.action] == [a["subject"] for a in today["attention"]]
+    [client] = [c.work for c in view.cards if c.work.project == "client"]
+    assert client.suggestion == "In Review" and client.pulls[0].key.number == 107
+    assert (
+        client.local[0].checkpoint
+        and client.local[0].checkpoint.next_action == "Try a second worker"
+    )
+    assert any(c.work.project == "notes" and not c.work.task for c in view.cards)
+    assert "draft.md" in view.model_dump_json() and "PRIVATE" not in view.model_dump_json()
+    assert any("no hook coverage" in s.gaps for s in view.standup.coverage)
+    assert before == git("status", "--porcelain")
+    scoped = cockpit.overview(".", offline=True, quota="claude/claude-opus-5.5")
+    assert scoped.quota and scoped.quota.state == scoped.availability.state == "offline"
+    assert {card.work.project for card in scoped.cards} == {"notes"}
+    with pytest.raises(ValueError, match="Refresh"):
+        cockpit.report(scoped, "client")
+
+
+def test_task_details_join_only_the_matching_review_reports(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(site.host, monkeypatch)
+    run = deliver(site, monkeypatch)
+    assert run.head
+    site.codex(run.head)
+    before = site.host.saved()
+    requests = site.requests.copy()
+    view = cockpit.overview("client", offline=False, quota=None)
+    details = cockpit.report(view, "client")
+    assert details.totals.delivered == 1 and details.totals.attempts
+    assert list(details.reviews) == [run.id]
+    assert [r.stage for r in details.reviews[run.id]] == [
+        "plan_review",
+        "implementation_review",
+        "pr_review",
+    ]
+    assert details.reviews[run.id][1].result == "clean"
+    assert "prompt" not in details.model_dump_json()
+    assert site.host.saved() == before and site.requests == requests
+    assert site.host.mutations == ["createPullRequest"]
+
+
+def test_use_a_private_origin_and_explicit_refresh(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli("repo", "add", "--as", "only")
+    marker = project / "code.py"
+    marker.write_text("PRIVATE FILE")
+    with CockpitServer("only", offline=True, quota=None) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            assert server.server_address[0] == "127.0.0.1"
+            assert server.url == f"{server.origin}/#{server.token}"
+            with httpx.Client(base_url=server.origin, trust_env=False) as client:
+                for file in ["/", "/app.css", "/app.js", "/mark.svg"]:
+                    res = client.get(file)
+                    assert res.status_code == 200 and "no-store" in res.headers["cache-control"]
+                    assert "frame-ancestors 'none'" in res.headers["content-security-policy"]
+                    assert server.token not in res.text and "code.py" not in res.text
+                endpoint = "/api/today"
+                assert client.get(endpoint).status_code == 404
+                assert client.get("/.git/config").status_code == 404
+                assert client.post(endpoint).status_code == 403
+                client.headers["Authorization"] = f"Bearer {server.token}"
+                assert client.post(endpoint).status_code == 403
+                client.headers["Origin"] = server.origin
+                for name, value in (
+                    ("Host", "elsewhere"),
+                    ("Origin", "https://elsewhere"),
+                    ("Authorization", "Bearer wrong"),
+                ):
+                    assert client.post(endpoint, headers={name: value}).status_code == 403
+                assert server.view is None
+                assert client.post("/api/unknown").status_code == 404
+                assert client.post("/api/report", json={"project": "only"}).status_code == 409
+                response = client.post(endpoint)
+                assert response.status_code == 200 and response.json()["offline"]
+                assert "code.py" in response.text and "PRIVATE FILE" not in response.text
+                assert client.post("/api/report", json={"project": str(project)}).status_code == 400
+                assert (
+                    client.post("/api/report", json={"project": "only"}).json()["totals"]["samples"]
+                    == 0
+                )
+                marker.unlink()
+                assert server.view and "code.py" in server.view.model_dump_json()
+                assert "code.py" not in client.post(endpoint).text
+                monkeypatch.setattr(cockpit, "overview", Mock(side_effect=ValueError("PRIVATE")))
+                failure = client.post(endpoint)
+                assert failure.status_code == 400 and "PRIVATE" not in failure.text
+                assert server.view is None
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+    assert not thread.is_alive()
+
+
+def test_ui_command_opens_once_and_can_print_only(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened = Mock()
+    monkeypatch.setattr("webbrowser.open", opened)
+    serve = Mock(side_effect=KeyboardInterrupt)
+    monkeypatch.setattr(CockpitServer, "serve_forever", serve)
+    assert "TOOL/MODEL" in cli("ui", "--quota", "invalid", ok=False)
+    assert "repo add" in cli("ui", "--repo", ".", ok=False)
+    first = cli("ui", "--offline", "--no-open").splitlines()[-1]
+    opened.assert_not_called()
+    second = cli("ui", "--offline").splitlines()[-1]
+    opened.assert_called_once_with(second)
+    assert first.startswith("http://127.0.0.1:") and first != second and serve.call_count == 2

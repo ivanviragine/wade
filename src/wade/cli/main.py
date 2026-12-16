@@ -91,6 +91,7 @@ def _should_register_update_hint(invoked_subcommand: str | None, argv: list[str]
         "import",
         "status",
         "stats",
+        "ui",
         "today",
         "next",
         "standup",
@@ -944,6 +945,7 @@ def reviews_alias(
 
 from wade.cli.activity import activity_app, import_app, repo_app  # noqa: E402
 from wade.cli.admin import admin_app  # noqa: E402
+from wade.cli.cockpit import ui_cmd  # noqa: E402
 from wade.cli.continuity import park_cmd, resume_cmd  # noqa: E402
 from wade.cli.daily import (  # noqa: E402
     calendar_app,
@@ -998,6 +1000,7 @@ app.command("unlink", rich_help_panel="Daily work")(unlink_cmd)
 app.command("status", rich_help_panel="Daily work")(status_cmd)
 app.command("today", rich_help_panel="Daily work")(today_cmd)
 app.command("stats", rich_help_panel="Daily work")(stats_cmd)
+app.command("ui", rich_help_panel="Daily work")(ui_cmd)
 app.command("next", rich_help_panel="Daily work")(next_cmd)
 app.command("day-plan", rich_help_panel="Daily work")(day_plan_cmd)
 app.command("week-plan", rich_help_panel="Daily work")(week_plan_cmd)

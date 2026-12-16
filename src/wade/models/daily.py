@@ -174,6 +174,9 @@ class Work(BaseModel):
 
 
 class Action(_Fact):
+    # Join a recommendation to its exact row within this snapshot, even for
+    # two detached checkouts with identical names. Never use as a task ID.
+    work_index: int | None = Field(None, exclude=True)
     follow_ups: tuple[ScopeReminder, ...] = ()
     project: str
     projects: tuple[str, ...]

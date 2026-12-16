@@ -1,0 +1,442 @@
+// Keep the private link out of history, page links, requests and local storage.
+const $ = selector => document.querySelector(selector);
+const fromLink = location.hash.slice(1);
+history.replaceState(null, "", "/");
+let secret = fromLink;
+try {
+  if (secret) sessionStorage.setItem("wade", secret);
+  else secret = sessionStorage.getItem("wade");
+} catch { /* Private browsing may disable storage. The current tab still works. */ }
+
+const paths = {
+  today: "M4 5h16v15H4z M8 3v4m8-4v4M4 10h16M8 14h3v2H8z",
+  standup: "M5 3h14v18H5z M9 8h6m-6 4h6m-6 4h3",
+  usage: "M4 20h16M6 16v-5m6 5V4m6 12V8",
+  sources: "M3 12h4l3-8 4 16 3-8h4",
+  refresh: "M20 10a8 8 0 1 0-2 8 M20 4v6h-6",
+  search: "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0M15 15l5 5",
+  arrow: "M4 12h15m-6-6 6 6-6 6",
+  right: "m9 6 6 6-6 6",
+  open: "M14 4h6v6m0-6L10 14m0-9H5v14h14v-5",
+  branch: "M6 3v12m0 0a3 3 0 1 1-.1 0M6 14q12 0 12-5m0 0a3 3 0 1 1 .1 0",
+  pr: "M6 9a3 3 0 1 1 .1 0M6 9v6m0 0a3 3 0 1 1-.1 0M14 6h1q3 0 3 3v6m0 0a3 3 0 1 1-.1 0M16 3l-3 3 3 3",
+  pause: "M9 6v12m6-12v12",
+  fail: "M12 3 2 21h20z M12 10v4m0 3v.1",
+  check: "m4 13 5 5L20 6",
+  copy: "M8 8h12v12H8z M4 15V4h11",
+  close: "M6 6l12 12M18 6 6 18",
+  time: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l3 2",
+  link: "M9 15l6-6M9 9l4-4a4.24 4.24 0 0 1 6 6l-4 4M15 15l-4 4a4.24 4.24 0 0 1-6-6l4-4",
+  task: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M9 12h6M12 9v6",
+};
+
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "icon");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", paths[name]);
+  svg.append(path);
+  return svg;
+}
+
+// Provider titles, file names, checkpoints and report lines are always plain text.
+function el(tag, cls, ...children) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  node.append(...children.filter(v => v !== null && v !== undefined && v !== false));
+  return node;
+}
+const div = (cls, ...content) => el("div", cls, ...content);
+const span = (cls, ...content) => el("span", cls, ...content);
+const tag = (text, tone = "") => span("tag " + tone, text);
+const muted = text => el("p", "muted", text);
+const label = name => name.replaceAll("_", " ").replace(/^pr /, "PR ");
+const countOf = (n, noun) => n + " " + noun + (n === 1 ? "" : "s");
+const clock = value => new Date(value).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+const when = value => value ? new Date(value).toLocaleString([], {dateStyle:"medium", timeStyle:"short"}) : "No observation";
+const short = value => (value || "").slice(0, 9);
+const subhead = (name, title) => el("h2", "", icon(name), title);
+const group = (name, ...content) => el("section", "section", el("h3", "", name), ...content);
+
+function action(cls, handler, ...content) {
+  const node = el("button", cls, ...content);
+  node.type = "button";
+  node.onclick = handler;
+  return node;
+}
+
+function link(text, url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "https:" && !parsed.username && !parsed.password) {
+      const a = el("a", "external", text, icon("open"));
+      a.href = parsed.href;
+      a.rel = "noreferrer noopener";
+      a.target = "_blank";
+      return a;
+    }
+  } catch { /* Local evidence can be a path or commit ID. */ }
+  return span("reference", text);
+}
+
+function copyButton(value, text) {
+  const button = action("secondary", async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      button.replaceChildren(icon("check"), "Copied");
+    } catch {
+      button.textContent = "Select text to copy";
+    }
+    setTimeout(() => button.replaceChildren(icon("copy"), text), 2400);
+  }, icon("copy"), text);
+  return button;
+}
+
+const view = $("#view");
+const notice = $("#notice");
+const detail = $("#detail");
+let page = "today";
+let filter = "All work";
+let data;
+let reports = new Map();
+
+async function request(route, params) {
+  const res = await fetch("/api/" + route, {
+    method: "POST", headers: {"Authorization": "Bearer " + secret, "Content-Type": "application/json"},
+    body: JSON.stringify(params || {}), credentials: "omit", redirect: "error",
+  });
+  if (res.status === 403) throw new Error("link");
+  if (!res.ok) throw new Error("unavailable");
+  return res.json();
+}
+
+const sources = () => data.standup.coverage;
+const issues = () => sources().filter(s => s.state !== "current" || s.gaps.length);
+const projects = () => sources().filter(s => s.source === "local");
+const repos = work => [...new Set([work.project, ...work.local.map(row => row.project)])];
+const parked = work => work.local.some(row => row.checkpoint || row.delivery?.phase === "parked");
+const changed = work => work.local.some(row => row.snapshot?.changes.length);
+const failing = p => ["FAILURE","ERROR"].includes(p.checks);
+
+function navigate(target) {
+  page = target;
+  render();
+  window.scrollTo(0, 0);
+}
+
+for (const item of document.querySelectorAll("[data-page]")) {
+  item.prepend(icon(item.dataset.page));
+  item.onclick = () => navigate(item.dataset.page);
+}
+$(".search").prepend(icon("search"));
+$("#refresh").prepend(icon("refresh"));
+$("#refresh").onclick = refresh;
+$("#close").replaceChildren(icon("close"));
+$("#close").onclick = () => detail.close();
+$("#repo").onchange = $("#search").oninput = () => render();
+document.addEventListener("keydown", e => {
+  if (e.key === "/" && page === "today" && !detail.open && e.target.tagName !== "INPUT" && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    $("#search").focus();
+  }
+});
+
+async function refresh() {
+  if (!secret) {
+    view.replaceChildren(muted("Open the private link printed by wade ui in your terminal."));
+    $("#refresh").disabled = true;
+    return;
+  }
+  const refreshButton = $("#refresh");
+  refreshButton.disabled = true;
+  refreshButton.classList.add("busy");
+  notice.textContent = "Refreshing local work and sources…";
+  try {
+    const next = await request("today");
+    data = next;
+    reports = new Map();
+    const selector = $("#repo");
+    const selected = selector.value;
+    selector.replaceChildren(new Option("All repositories", ""), ...projects().map(s => new Option(s.project, s.project)));
+    if (projects().some(s => s.project === selected)) selector.value = selected;
+    $("#fresh").textContent = (data.offline ? "Offline · " : "Updated ") + clock(data.refreshed);
+    $("#date").textContent = new Date(data.day + "T12:00:00").toLocaleDateString([], {weekday:"long", month:"long", day:"numeric"});
+    notice.textContent = "";
+    if (detail.open) detail.close();
+    render();
+  } catch (error) {
+    if (!data) view.replaceChildren();
+    notice.textContent = error.message === "link" ? "Open the current private link from your terminal."
+      : (data ? "Showing the previous snapshot. " : "") + "Refresh failed. Check wade ui and wade status in the terminal.";
+  } finally {
+    refreshButton.disabled = false;
+    refreshButton.classList.remove("busy");
+  }
+}
+
+function render() {
+  if (!data) return;
+  for (const item of document.querySelectorAll("[data-page]")) {
+    if (item.dataset.page === page) {
+      item.setAttribute("aria-current", "page");
+      $("#title").textContent = item.textContent;
+      document.title = item.textContent + " · WADE";
+    } else item.removeAttribute("aria-current");
+  }
+  $("#filters").hidden = page !== "today";
+  view.replaceChildren({today, standup, usage, sources: coverage}[page]());
+}
+
+function workTags(work) {
+  const meta = [span("repo", repos(work).join(", "))];
+  if (work.task) meta.push(tag(work.task.status));
+  if (work.uncertain) meta.push(tag("Verify link", "amber"));
+  if (parked(work)) meta.push(tag("Parked", "amber"));
+  if (work.suggestion) meta.push(tag("Suggested → " + work.suggestion, "teal"));
+  for (const p of work.pulls) {
+    meta.push(tag("#" + p.key.number + " · " + p.state, p.state === "merged" ? "violet" : "blue"));
+    if (failing(p)) meta.push(tag("CI failed", "red"));
+    if (p.open_threads) meta.push(tag(countOf(p.open_threads, "open thread"), "amber"));
+  }
+  return span("meta", ...meta);
+}
+
+function workButton(card, next) {
+  const {work, subject, action: choice} = card;
+  const mode = work.pulls.some(failing) ? "fail" : parked(work) ? "pause" : work.pulls.length ? "pr" : work.task ? "task" : "branch";
+  let reason = choice?.reason;
+  if (!reason) {
+    const facts = [];
+    if (work.commits.length) facts.push(countOf(work.commits.length, "commit"));
+    if (work.local.length) facts.push(work.local.length === 1 ? work.local[0].location.path : work.local.length + " checkouts");
+    reason = facts.join(" · ") || "View evidence";
+  }
+  return action(next ? "work next" : "work", () => openWork(card),
+    next ? $("#landscape").content.cloneNode(true) : span("badge " + mode, icon(mode)),
+    span("summary",
+      next && span("eyebrow", icon("arrow"), "Up next"),
+      span("work-title", subject),
+      span("reason", choice && !choice.actionable && "Blocked · ", reason),
+      workTags(work)
+    ), !next && icon("right")
+  );
+}
+
+function queue() {
+  const search = $("#search").value.trim().toLowerCase();
+  const repo = $("#repo").value;
+  const matches = data.cards.filter(({work, subject}) =>
+    (!repo || repos(work).includes(repo)) &&
+    (!search || [subject, ...repos(work), work.task?.key.task_id,
+      ...work.local.flatMap(r => [r.location.branch, r.location.path]),
+      ...work.pulls.flatMap(p => [p.branch, "#" + p.key.number])]
+      .some(v => v && v.toLowerCase().includes(search))));
+  const filters = {
+    "All work": () => true, "Changes": changed, "Parked": parked, "PRs": w => w.pulls.length,
+  };
+  const filtered = matches.filter(c => filters[filter](c.work));
+  const tabs = div("tabs", ...Object.entries(filters).map(([name, include]) => {
+    const count = matches.filter(c => include(c.work)).length;
+    const tab = action("chip", () => {filter = name; render(); $(".chip[aria-pressed=true]").focus();}, name, span("", count));
+    tab.setAttribute("aria-pressed", filter === name);
+    return tab;
+  }));
+  const section = el("section", "queue", tabs);
+  const next = filtered[0]?.action?.actionable && filtered.shift();
+  if (next) section.append(workButton(next, true));
+  if (filtered.length) section.append(div("panel list", ...filtered.map(c => workButton(c, false))));
+  if (!next && !filtered.length) section.append(div("panel panel-body", el("h2", "", "No matching work"),
+    muted("Try a different filter or check your sources.")));
+  return section;
+}
+
+function today() {
+  if (!projects().length) return div("panel panel-body", subhead("branch","Connect your first repository"),
+    muted("Run this in a checkout, then refresh to see work from your tools, Git and tracker."),
+    el("code", "", "wade repo add ."));
+  const rail = el("aside", "rail", digest(), capacity());
+  const gaps = issues().length;
+  rail.append(action("panel health", () => navigate("sources"), icon("sources"),
+    gaps ? gaps + (gaps === 1 ? " source needs attention" : " sources need attention") : "All sources current",
+    icon("right")));
+  return div("layout", queue(), rail);
+}
+
+function digest() {
+  const lines = data.standup.observed;
+  return el("section", "panel panel-body", subhead("standup","Standup"),
+    lines.length ? el("ul", "digest", ...lines.slice(0, 3).map(line => el("li", "", line.text)))
+      : muted("No changes to report yet."),
+    action("text-button", () => navigate("standup"), "View standup", icon("arrow")));
+}
+
+function capacity() {
+  const {availability: calendar, quota} = data;
+  const panel = el("section", "panel panel-body", subhead("time","Availability"));
+  if (calendar.state === "current") {
+    panel.append(muted("Free today · " + calendar.source + " · " + clock(calendar.observed_at)));
+    for (const slot of calendar.blocks) panel.append(div("slot", clock(slot.start), " – ", clock(slot.end),
+      span("", Math.floor((Date.parse(slot.end)-Date.parse(slot.start))/60000) + " min")));
+    if (!calendar.blocks.length) panel.append(muted("No free time left in working hours."));
+  } else if (calendar.state === "disconnected") {
+    panel.append(muted("Calendar disconnected. Connect to see free time between meetings."),
+      el("code", "", "wade calendar connect --credentials FILE"));
+  } else panel.append(muted(calendar.gap || "Calendar unavailable."));
+  if (!quota) return panel;
+  const rows = group(quota.target, muted("Quota · " + quota.state + " · " + when(quota.observed_at)));
+  for (const window of quota.windows) {
+    const remaining = window.unlimited ? "Unlimited" : window.remaining_percent != null
+      ? window.remaining_percent.toFixed(1) + "% left" : window.remaining_requests + " requests left";
+    rows.append(div("slot", window.name, span("", remaining)));
+    if (window.resets_at) rows.append(muted("Resets " + when(window.resets_at)));
+  }
+  for (const reading of quota.readings) rows.append(muted(
+    reading.name + " · " + reading.used_percent.toFixed(1) + "% used on the account. Model capacity unknown."));
+  panel.append(rows);
+  return panel;
+}
+
+function coverage() {
+  const rows = el("section","panel panel-body", subhead("sources","Evidence by repository"),
+    muted("Refresh checks the sources again. Cached observations keep their original timestamps."));
+  if (!sources().length) rows.append(muted("Register a checkout with wade repo add ."));
+  for (const s of sources()) {
+    rows.append(div("source", div("", el("strong","",s.project + " · " + s.source), muted(when(s.at)),
+      ...s.gaps.map(gap => el("p", "gap", gap))),
+      tag(s.state, s.state === "current" ? "teal" : "amber")));
+  }
+  return rows;
+}
+
+function standup() {
+  const lines = data.standup.observed;
+  const panel = el("section","panel panel-body",div("between", subhead("standup","Observed work"),
+    lines.length > 0 && copyButton(lines.map(l => "• " + l.text).join("\n"), "Copy update")));
+  if (!lines.length) panel.append(muted("No observed work for this day."));
+  for (const line of lines) panel.append(div("entry", el("p","",line.text),
+    div("refs", ...line.evidence.map(ref => link(ref,ref)))));
+  return div("layout", panel, coverage());
+}
+
+async function showReport(project, target, id) {
+  try {
+    if (!reports.has(project)) reports.set(project, request("report", {project}));
+    const report = await reports.get(project);
+    if (id) {
+      const reviews = report.reviews[id];
+      if (!reviews) {
+        target.replaceChildren(muted("No visible report for this run."));
+      } else {
+        target.replaceChildren(...reviews.map(r => {
+          const notes = [countOf(r.rounds, "round"), r.focused + " focused", r.blockers + " blocking", r.advisory + " advisory"];
+          if (r.revised) notes.push("revised");
+          return div("entry", div("between", el("strong","",label(r.stage)), tag(r.result)),
+            muted(notes.join(" · ")), ...Object.entries(r.reviewers).map(([actor,state]) => muted(actor + " · " + state)));
+        }));
+      }
+    } else {
+      const t = report.totals;
+      const measure = (name, value) => div("metric", el("strong","",value), span("",name));
+      target.replaceChildren(muted("Run history · " + when(report.at)),
+        div("metrics", measure("Runs",t.samples), measure("Delivered",t.delivered), measure("Reworked",t.reworked),
+          measure("Reported cost", t.reported_usd == null ? "Unknown" : "$" + t.reported_usd.toFixed(4))),
+        muted(countOf(t.attempts, "attempt") + " · " + t.failed_attempts + " unsuccessful · " +
+          countOf(t.missing_cost, "missing cost") + " · " + countOf(t.partial_panels, "partial panel total")),
+        muted(t.merged_unchanged + " merged unchanged · " + t.changed + " changed · " + countOf(t.missing_outcome, "unknown outcome")));
+    }
+    for (const gap of report.gaps) target.append(el("p","gap",gap));
+  } catch {
+    target.replaceChildren(muted("History unavailable. Refresh to try again."));
+  }
+}
+
+function usage() {
+  const list = div("stack");
+  for (const source of projects()) {
+    const body = div("", muted("Reading delivery history…"));
+    list.append(el("section","panel panel-body",subhead("branch",source.project),body));
+    if (source.state === "current") showReport(source.project,body);
+    else body.replaceChildren(muted("Repository unavailable."));
+  }
+  if (!list.childElementCount) list.append(muted("No registered repositories."));
+  const aside = el("aside", "rail", capacity());
+  if (!data.quota) aside.append(div("panel panel-body",subhead("usage","Model quota"),
+    muted("Choose a tool and model when opening the cockpit."),el("code","","wade ui --quota TOOL/MODEL")));
+  return div("layout", list, aside);
+}
+
+function localDetails(row) {
+  const location = row.location;
+  const block = group(row.project + " · " + (location.branch || "detached"), muted(location.path));
+  if (row.checkpoint) {
+    const c = row.checkpoint;
+    block.append(div("callout", el("strong","", "Parked · " + when(c.saved_at)),
+      el("p","", c.next_action || "Resume this checkout"), c.last_check && muted("Last check · " + c.last_check)));
+  }
+  if (row.delivery) {
+    const d = row.delivery;
+    const history = div("",muted("Reading review reports…"));
+    block.append(div("between",el("strong","",d.recipe),tag(label(d.phase),"teal")),
+      muted(d.destination_branch + " → " + d.base + " · " + short(d.head)),
+      muted(d.passed == null ? "No local checks yet" : "Local checks " + (d.passed ? "passed" : "failed") + " · " + when(d.checked_at)),
+      d.review_limit ? muted("PR review rounds · " + d.rounds + " of " + d.review_limit) : "",
+      history);
+    showReport(row.project,history,d.run_id);
+  }
+  if (row.snapshot?.changes.length) {
+    const changes = row.snapshot;
+    block.append(el("details","",el("summary","", countOf(changes.changes.length, "changed path")),
+      ...changes.changes.map(change => el("code","", change.status + "  " + change.path)),
+      changes.omitted_paths > 0 && muted(changes.omitted_paths + " more paths omitted")));
+  }
+  if (row.events.length) {
+    block.append(el("details","",el("summary","",countOf(row.events.length, "activity record")),
+      ...row.events.map(e => div("entry",
+        el("strong","",clock(e.at) + " · " + e.source + " · " + label(e.kind)),
+        muted([...e.paths, e.pr && "PR #" + e.pr, e.partial && "partial"].filter(Boolean).join(" · "))))));
+  }
+  return block;
+}
+
+function pullDetails(p) {
+  const block = group("Pull request",div("between",link(p.key.repository + " #" + p.key.number,p.url),tag(p.state)),
+    muted(p.branch + " → " + p.base + " · " + short(p.head)),
+    div("meta",tag("CI " + (p.checks || "unknown"),failing(p) ? "red" : ""),
+      tag(p.open_threads == null ? "Unknown threads" : countOf(p.open_threads, "open thread")),p.decision && tag(label(p.decision))));
+  for (const signal of p.signals) {
+    if (signal.head === p.head) block.append(muted(signal.name + " · " + signal.result + " · " + when(signal.at)));
+  }
+  return block;
+}
+
+function openWork(card) {
+  const {work, subject, action: choice} = card;
+  const heading = el("h2","",subject);
+  heading.id = "subject";
+  const body = $("#content");
+  body.replaceChildren(heading,workTags(work));
+  if (choice) body.append(el("p","lead",choice.reason));
+  if (work.task) {
+    const t = work.task;
+    body.append(div("refs",link(t.key.provider + " · " + t.key.task_id,t.url),span("",when(t.observed_at))));
+    if (t.due) body.append(muted("Due " + t.due));
+    if (t.blocked !== false) body.append(muted(t.blocked ? "Blocked" : "Prerequisites unknown"));
+  }
+  if (work.suggestion) body.append(div("callout",el("strong","","Suggested status · " + work.suggestion),
+    work.command && el("code","",work.command)));
+  for (const note of card.feedback) body.append(el("p","gap",note));
+  if (work.waiting_for.length) body.append(muted("Waiting for " + work.waiting_for.join(", ")));
+  for (const pull of work.pulls) body.append(pullDetails(pull));
+  for (const row of work.local) body.append(localDetails(row));
+  if (work.commits.length) body.append(group("Local commits",...work.commits.map(e =>
+    muted(when(e.at) + " · " + e.source + " · " + short(e.location.head)))));
+  for (const note of work.follow_ups) body.append(group("Follow-up · " + note.title,
+    muted(note.evidence), el("code","",note.command)));
+  detail.showModal();
+  detail.scrollTop = 0;
+}
+
+refresh();

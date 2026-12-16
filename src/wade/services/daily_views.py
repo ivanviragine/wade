@@ -166,7 +166,7 @@ def local_feedback(work: Work) -> tuple[str, ...]:
 def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
     """One primary reason per group. Blocked items stay visible below the choices."""
     ranked = []
-    for work in groups:
+    for index, work in enumerate(groups):
         task = work.task
         blocked = bool(task and task.blocked and not task.closed)
         reasons = [(1, note) for note in local_feedback(work)]
@@ -219,6 +219,7 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
             elif work.suggestion and f"PR #{p.key.number}" not in reason:
                 reason += f" · PR #{p.key.number} {p.state}"
         action = Action(
+            work_index=index,
             command=work.command,
             follow_ups=work.follow_ups,
             project=work.project,

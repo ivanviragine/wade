@@ -870,6 +870,31 @@ different link requires confirmation. `wade unlink` removes the local task
 association and keeps the checkpoint and verified PR. Neither command
 edits Git or the tracker.
 
+### Open the local cockpit
+
+```bash
+wade ui
+wade ui --repo payments --offline
+wade ui --quota claude/claude-opus-5.5
+```
+
+Open **Today** for the same queue as `wade today`, including changes made
+outside a WADE run. Filter by repository, search with `/`, or select a row to
+inspect the checkout, parked notes, PR checks, status suggestion and review
+results. **Standup** shows the evidence for each observation. Copying an
+update only puts text on your clipboard.
+
+**Sources** lists timestamps, gaps and cached observations. Use **Refresh**
+to read the sources again. A connected calendar shows today's free blocks.
+Add `--quota TOOL/MODEL` for a Crossby capacity reading. Opening **Usage**
+or a managed run loads the matching repository's delivery history and PR
+outcomes. Use `--offline` to stay with local and cached observations.
+
+This read-only view runs on your computer. Keep the private terminal link
+to yourself. Use `--no-open` to print it without launching the browser.
+Closing a tab leaves the server running. Press Ctrl+C in the terminal to
+stop it and expire the link.
+
 ### Fit work into your day
 
 ```bash
