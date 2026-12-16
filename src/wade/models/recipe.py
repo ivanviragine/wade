@@ -251,6 +251,7 @@ class SetupApproval(Settings):
     origin: str
     digest: str
     base_branch: str | None
+    base_configured: bool = False
 
 
 class Setup(Settings):

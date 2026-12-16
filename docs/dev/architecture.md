@@ -52,7 +52,9 @@ requirements, recipe and tool capabilities before launch.
 The primary checkout's committed preference and the approved initial setup
 can select a branch. `git/delivery.py` verifies the advertised branch and
 reads the config blob at its pinned commit. Only an absent file can use
-the digest approved at setup. Keep the verifier, method references and
+the digest approved at setup, and only until that branch first contains a
+config. Keep its branch selection separate from permission to run the draft.
+Keep the verifier, method references and
 target revision together when preparing the worktree. Never resolve methods
 from an untrusted candidate.
 
@@ -128,7 +130,9 @@ planning, writing, checks and the three review stages.
 - `publication.py`, `feedback.py`, `coordination.py` and `merging.py`
   separate publishing a head, correcting it, requesting PR reviews and
   verifying merge or cleanup. Review spend and recipients follow the PR.
-- `services/project_views.py` lists actual Git worktrees. Navigation never
+- `services/project_views.py` lists actual Git worktrees. Git subprocesses
+  use `git/repo.py`’s `git_environment()` to drop inherited checkout variables
+  that can point to a different repository. Navigation never
   guesses from a substring. Removal reuses the same checks and separate
   confirmation as merge cleanup.
 

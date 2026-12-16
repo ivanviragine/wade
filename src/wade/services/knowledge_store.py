@@ -38,6 +38,10 @@ def checked_history(path: Path) -> str:
     """Reject an unreadable relationship log before appending a replacement note."""
     _check_path(path)
     if not path.exists():
+        legacy = path.with_suffix(".yml")
+        _check_path(legacy)
+        if legacy.is_file():
+            legacy_yaml_history(legacy.read_text(encoding="utf-8"))
         return ""
     if not path.is_file():
         raise ValueError("Expected a regular knowledge history file")

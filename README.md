@@ -100,7 +100,8 @@ Until the target branch has its own config, WADE uses the exact settings you
 approved for that branch, even if a local commit contains an older draft.
 If the draft changes, WADE uses the primary checkout’s committed preference.
 A different `--base` needs its own committed settings. Once the file lands on
-the approved branch, its rules take precedence. An invalid or older file there
+the approved branch, WADE remembers the branch but uses its committed rules.
+Removing that file cannot reactivate the draft. An invalid or older file there
 stops delivery. Keep the old file separately if you need it. WADE v2 requires
 `version: 3` and does no automatic migration.
 

@@ -89,7 +89,8 @@ certify review. Keep packages usable from an installed wheel and sdist.
 
 Use `utils/markdown.py` to preserve unrelated Markdown and fenced examples
 when updating owned sections. Validate proposed output before writing.
-Keep Git operations in `git/` and safe state helpers in `utils/`. Never
+Keep Git operations in `git/` and safe state helpers in `utils/`. Use
+`git.repo.git_environment()` to leave an invoking hook’s checkout behind. Never
 clean up on diff similarity, branch disappearance or an issue status alone.
 Revalidate the exact checkout, head, origin, target and merge evidence. Check
 the checkout ID stored in the worktree’s private Git directory before reusing

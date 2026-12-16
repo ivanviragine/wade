@@ -474,19 +474,20 @@ class TestFeedbackHistory:
 
 
 class TestRecordSupersede:
+    @pytest.mark.parametrize("suffix", [".jsonl", ".yml"])
     def test_supersede_checks_history_before_appending(
-        self, project_root: Path, config: KnowledgeConfig
+        self, project_root: Path, config: KnowledgeConfig, suffix: str
     ) -> None:
         first = append_knowledge(project_root, config, "Old", "implementation")
         before = first.path.read_bytes()
-        ratings = resolve_ratings_path(first.path)
-        ratings.write_text("{invalid history}")
+        ratings = resolve_ratings_path(first.path).with_suffix(suffix)
+        ratings.write_text("{invalid history")
         with pytest.raises(ValueError):
             append_knowledge(
                 project_root, config, "New", "implementation", supersedes=first.entry_id
             )
         assert first.path.read_bytes() == before
-        assert ratings.read_text() == "{invalid history}"
+        assert ratings.read_text() == "{invalid history"
 
     def test_read_only_history_does_not_leave_an_unlinked_replacement(
         self, project_root: Path, config: KnowledgeConfig, monkeypatch: pytest.MonkeyPatch

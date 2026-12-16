@@ -113,6 +113,16 @@ def test_checkout_navigation_uses_exact_paths_and_branches(project: Path) -> Non
     assert linked.is_dir()
 
 
+def test_navigation_ignores_inherited_git_dir(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = project.parent / "different"
+    git(project, "clone", str(project), str(other))
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    assert run(project, "cd", "trunk").strip() == str(project)
+
+
 def test_unicode_checkout(project: Path) -> None:
     linked = project.parent / "café\u2028side notes"
     git(project, "worktree", "add", "-b", "side", str(linked))

@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import subprocess
 from pathlib import Path
 
-from wade.git.repo import GitError, get_git_common_dir
+from wade.git.repo import GitError, get_git_common_dir, git_environment
 from wade.models.knowledge import GitBlobSnapshot, GitFileEvidence
 
 
 def _run_git(*args: str, cwd: Path, check: bool = True) -> subprocess.CompletedProcess[str]:
     """Read locally available objects only, without index refresh or lazy fetch."""
-    env = os.environ.copy()
+    env = git_environment()
     env.update(GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0", GIT_NO_REPLACE_OBJECTS="1")
     result = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True)
     if check and result.returncode:

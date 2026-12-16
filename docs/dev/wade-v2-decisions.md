@@ -10,7 +10,7 @@ Use a separate checkout with its own locked environment. This lets us test an un
 
 Keep the delivery IDs in PR descriptions. Group related changes when one observable workflow exercises them together. Each PR should be independently testable against the integration branch.
 
-Bring relevant `main` changes into `wade-v2` through reviewed sync PRs as needed and once more before P5. Preserve the release metadata from `main`. In the final PR, remove the temporary `project.base_branch`, branch filters and contributor instructions. Verify that a fresh task targets the repository default. Use a breaking `feat!:` squash commit for the combined change so [Release Please](releases.md) proposes the major version. Shipping requires separate approval of the release PR.
+Bring relevant `main` changes into `wade-v2` through reviewed sync PRs as needed and once more before P5. Preserve the release metadata from `main`. In the combined PR back to `main`, remove the temporary `project.base_branch`, branch filters and contributor instructions. Verify that a fresh task targets the repository default. Use a breaking `feat!:` squash commit for the combined change so [Release Please](releases.md) proposes the major version. Shipping requires separate approval of the release PR.
 
 ## Crossby capability check for F5, F6, R1–R3 and U3
 
@@ -423,7 +423,9 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Distinguish editing from running.** `check-config` checks a local draft without approving it. `skills list` shows the project's selected methods. `skills check` resolves their contents on the requested target, which is where delivery reads them. A developer can diagnose an edit before committing it without enabling a worktree to choose the next command's rules.
 
-**Keep setup local to the selected project.** Stop looking for a local draft at the Git root so a nested repository cannot inherit the outer project’s settings. While the local file still matches the setup approval, use its branch even if an older draft was committed locally. When it changes, prefer the primary checkout’s committed branch. With no committed preference, look up the previously approved destination without trusting the new draft. Check that branch for committed settings before using the exact approved file. This lets the first PR target the intended branch while preserving the base’s authority.
+**Keep setup local to the selected project.** Stop looking for a local draft at the Git root so a nested repository cannot inherit the outer project’s settings. While the local file still matches the setup approval, use its branch even if an older draft was committed locally. When it changes, prefer the primary checkout’s committed branch. With no committed preference, look up the previously approved destination without trusting the new draft. Check that branch for committed settings before using the exact approved file. Once the base supplies settings, keep only the branch choice for the matching draft. Deleting the whole setup record caused two consecutive previews to choose different branches. Retire the draft’s authority under a short local lock and only if the record still matches. A slow lookup must leave a newer setup intact.
+
+**Resolve paths from the intended project.** Use the same Git environment for checkout discovery, navigation, proof and worktree operations. A hook can inherit another repository’s Git directory and index. Keep the configured knowledge path stable too. A symlink inside the checkout could cause the reviewer to read another file’s history and miss an unapproved edit.
 
 **Check the history before adding a replacement.** A malformed or read-only history file can prevent WADE from recording which note the new one supersedes. Validate that history before adding the note so a failed operation leaves the knowledge file as it was.
 

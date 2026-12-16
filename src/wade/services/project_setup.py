@@ -39,6 +39,7 @@ from wade.models.recipe import (
 from wade.models.task import Complexity
 from wade.services.approval import confirm_action
 from wade.utils import safe_state
+from wade.utils.filelock import file_lock
 
 _APPROVAL = ("setup",)
 _RECORD = "approved.json"
@@ -179,6 +180,18 @@ def _approval(content: bytes, origin: str) -> bytes:
     return approval.model_dump_json().encode()
 
 
+def _save_approval(common: Path, content: bytes, *, previous: bytes | None = None) -> None:
+    with file_lock(common / ".wade/setup", create_parent=False):
+        # A preview may have waited on the remote while a newer init completed.
+        if (
+            previous is not None
+            and safe_state.read_state_file(common, _APPROVAL, _RECORD) != previous
+        ):
+            return
+        if not safe_state.atomic_write_state_file(common, _APPROVAL, _RECORD, content):
+            raise ConfigError("Cannot save setup. Check the shared Git directory and retry.")
+
+
 def save_setup(setup: Setup, *, draft_only: bool, continuation: str = "wade init") -> bool:
     """A flag may create a draft. Only an interactive confirmation conveys trust."""
     if not draft_only and not confirm_action(
@@ -203,12 +216,8 @@ def save_setup(setup: Setup, *, draft_only: bool, continuation: str = "wade init
                 )
     if _local_file(root) != setup.content:
         raise ConfigError("The file changed. Review it again with wade init.")
-    if not draft_only and not safe_state.atomic_write_state_file(
-        common, _APPROVAL, _RECORD, _approval(setup.content, setup.origin)
-    ):
-        raise ConfigError(
-            "Cannot save initial approval. Check the Git directory and repeat wade init."
-        )
+    if not draft_only:
+        _save_approval(common, _approval(setup.content, setup.origin))
     return True
 
 
@@ -229,21 +238,21 @@ def _receipt(root: Path, data: bytes | None) -> SetupApproval | None:
     return receipt if receipt.origin == origin_fingerprint(root) else None
 
 
-def _approved_file(root: Path, receipt: SetupApproval) -> bytes | None:
+def _matching_file(root: Path, receipt: SetupApproval) -> bytes | None:
     local = _local_file(root)
     return local if local and hashlib.sha256(local).hexdigest() == receipt.digest else None
 
 
-def _preferences(root: Path, receipt: SetupApproval | None) -> DeliveryConfig | None:
-    # The approved draft can supersede an older local commit only while it matches.
-    local = _approved_file(root, receipt) if receipt else None
-    return parse_settings(local) if local else committed_settings(root)
+def _approved_file(root: Path, receipt: SetupApproval) -> bytes | None:
+    # Once the base supplies rules the draft can identify the branch only.
+    return None if receipt.base_configured else _matching_file(root, receipt)
 
 
 def preferred_settings(root: Path, common: Path) -> DeliveryConfig | None:
     """Use only committed or init-approved preferences to identify the tracker."""
     receipt = _receipt(root, safe_state.read_state_file(common, _APPROVAL, _RECORD))
-    return _preferences(root, receipt)
+    local = _approved_file(root, receipt) if receipt else None
+    return parse_settings(local) if local else committed_settings(root)
 
 
 def target_exclusions(root: Path, common: Path, base: str, *, offline: bool) -> Exclusions:
@@ -296,7 +305,9 @@ def resolve_target(
     if requested is None:
         requested, reason = plan_base, "accepted plan"
     if requested is None:
-        if settings := _preferences(root, receipt):
+        if receipt and _matching_file(root, receipt):
+            requested = receipt.base_branch
+        elif settings := committed_settings(root):
             requested = settings.project.base_branch
         elif receipt:
             # A changed draft cannot redirect us. Check the approved base itself.
@@ -315,14 +326,9 @@ def resolve_target(
     content = project_file(root, revision)
     from_base = content is not None
     if from_base:
-        if (
-            receipt
-            and not safe_state.delete_state_file(common, _APPROVAL, _RECORD)
-            and safe_state.state_file_present(common, _APPROVAL, _RECORD)
-        ):
-            raise ConfigError(
-                "Could not retire the temporary setup. Check the shared Git directory."
-            )
+        if receipt and not receipt.base_configured:
+            retired = receipt.model_copy(update={"base_configured": True})
+            _save_approval(common, retired.model_dump_json().encode(), previous=data)
     elif receipt:
         content = _approved_file(root, receipt)
     if content is None:

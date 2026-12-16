@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -70,6 +71,8 @@ def resolve_knowledge_path(project_root: Path, config: KnowledgeConfig) -> Path:
         raise ValueError(
             f"Invalid knowledge path {config.path!r}: must be inside project root {root}"
         )
+    if resolved != Path(os.path.normpath(root / config.path)):
+        raise ValueError("A symlink cannot redirect the configured knowledge history.")
     return resolved
 
 

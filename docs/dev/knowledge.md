@@ -19,6 +19,9 @@ Local object reads disable Git replacement objects as well as lazy fetching.
 Explicit JSON evidence additionally supports recorded tests, fetched URL snapshots and
 PR/issue/ADR decisions. No command automatically runs tests or fetches URL bytes.
 
+Use a regular file at the configured knowledge path. A symlink can redirect
+its history lookup to a different file, even inside the same checkout.
+
 Reconciliation resolves target, configured main and effective PR base once and
 reads committed Git trees. It disables lazy object fetching and optional index
 refresh. Code applicability compares target path/blob with stored blob, not

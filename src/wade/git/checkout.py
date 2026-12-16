@@ -2,37 +2,13 @@
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from wade.git.repo import GitError
+from wade.git.repo import GitError, git_environment
 from wade.models.continuity import ChangedPath, Checkout, Snapshot
-
-# Repository-specific state from `git rev-parse --local-env-vars`. Keep
-# user/system configuration, transport helpers and other process settings.
-_LOCAL_ENV = frozenset(
-    "GIT_" + name
-    for name in (
-        "ALTERNATE_OBJECT_DIRECTORIES",
-        "CONFIG",
-        "CONFIG_PARAMETERS",
-        "CONFIG_COUNT",
-        "OBJECT_DIRECTORY",
-        "DIR",
-        "WORK_TREE",
-        "IMPLICIT_WORK_TREE",
-        "GRAFT_FILE",
-        "INDEX_FILE",
-        "NO_REPLACE_OBJECTS",
-        "REPLACE_REF_BASE",
-        "PREFIX",
-        "SHALLOW_FILE",
-        "COMMON_DIR",
-    )
-)
 
 
 def _read(path: Path, *args: str, optional: bool = False) -> str:
@@ -45,7 +21,7 @@ def _read(path: Path, *args: str, optional: bool = False) -> str:
 def _read_bytes(path: Path, *args: str, optional: bool = False) -> bytes:
     # Hooks can inherit GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE from an unrelated
     # checkout. Always discover the repository from the requested directory.
-    env = {k: v for k, v in os.environ.items() if k not in _LOCAL_ENV}
+    env = git_environment()
     env["GIT_NO_LAZY_FETCH"] = "1"
     try:
         result = subprocess.run(
