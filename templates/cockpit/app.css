@@ -102,6 +102,13 @@ h3 {font-size:15px; margin-bottom:10px}
 .digest {padding:0 0 0 16px; margin:16px 0 0}
 .digest li {margin-bottom:12px; padding-left:3px}
 .digest li::marker {color:#348276}
+.actions {border:0; padding:0; min-width:0; display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:16px 0}
+.primary {border-radius:9px; background:var(--teal); color:white; min-height:39px; padding:0 14px; font-size:14px}
+.primary:hover {background:var(--ink)}
+.commands .secondary {height:auto; min-height:39px; overflow-wrap:anywhere}
+.task-id {padding:0 10px; border:1px solid #bacdc6; border-radius:8px; height:39px; flex:1; min-width:100px}
+.callout .secondary {margin-top:10px}
+.commands .callout p {white-space:pre-wrap}
 .text-button {color:var(--teal); font-size:14px; margin-top:16px}
 .text-button:hover {text-decoration:underline}
 .health {font-size:14px; color:var(--sub); justify-content:flex-start; padding:16px 22px}

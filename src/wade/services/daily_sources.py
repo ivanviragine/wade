@@ -117,7 +117,7 @@ def _with_prerequisites(
     return item.model_copy(update={"blocked": False})
 
 
-def link(path: Path, task_id: str | None) -> Association:
+def link(path: Path, task_id: str | None, *, unlinked: Checkout | None = None) -> Association:
     """Verify before binding. Unlink is entirely local, even during an outage."""
     place = snapshot(path).checkout
     if not place.branch:
@@ -126,6 +126,8 @@ def link(path: Path, task_id: str | None) -> Association:
     if not project:
         raise personal.PersonalError("Register this checkout with wade repo add first.")
     before = associations.read(place)
+    if unlinked and (place != unlinked or (before and before.task)):
+        raise personal.PersonalError("Checkout or link changed. Refresh before linking.")
     same = before and before.checkout.repository == place.repository
     tracker = None
     if task_id is None:

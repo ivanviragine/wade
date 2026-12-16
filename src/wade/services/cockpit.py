@@ -6,7 +6,15 @@ from datetime import UTC, datetime
 
 from wade.git.checkout import checkout_locations
 from wade.models.cockpit import Card, Overview, Report
-from wade.services import availability, daily, daily_views, outcomes, personal, time_planning
+from wade.services import (
+    availability,
+    cockpit_actions,
+    daily,
+    daily_views,
+    outcomes,
+    personal,
+    time_planning,
+)
 
 
 def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
@@ -23,6 +31,7 @@ def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
                 subject=daily_views.subject(work),
                 feedback=daily_views.local_feedback(work),
                 action=ranked.get(index),
+                controls=cockpit_actions.controls(work, offline=offline),
             )
         )
     capacity = (

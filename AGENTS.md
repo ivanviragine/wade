@@ -407,6 +407,10 @@ conditions. Usage and observed PR state never certify a review or a merge.
 
 The local `wade ui` server lives in `services/cockpit_server.py`. Keep
 daily data and registered-project report selection in `services/cockpit.py`.
+Resolve browser selections against the current view in
+`services/cockpit_actions.py`. Reuse the CLI services and foreground terminal
+for launches, managed resumes and status decisions. A request thread must
+never grant approval or own a writer.
 Ship the browser assets under `templates/cockpit/`. Use plain text for provider
 data and never put a private link or a run payload in an HTTP log.
 

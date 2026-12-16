@@ -397,7 +397,84 @@ function usage() {
   return div("layout", list, aside);
 }
 
-function localDetails(row) {
+function showOutcome(node, result) {
+  node.className = "callout";
+  node.replaceChildren(el("p", "", result.message));
+  if (result.recovery) {
+    const {checkpoint, current, notices} = result.recovery;
+    const saved = checkpoint.snapshot;
+    const compare = s => countOf(s.changes.length, "changed path") + " · " + short(s.checkout.head);
+    node.append(muted("When parked · " + compare(saved)));
+    if (current) node.append(muted("Now · " + compare(current)));
+    for (const text of notices) node.append(el("p", "gap", text));
+  }
+  if (result.command) {
+    node.append(el("code", "", result.command), copyButton(result.command, "Copy command"));
+  } else if (!result.running) {
+    node.append(action("text-button", () => {detail.close(); refresh();}, "Refresh view", icon("refresh")));
+  }
+}
+
+async function runControl(control, input, output, button) {
+  const payload = {id: control.id};
+  if (input) {
+    if (!input.reportValidity()) return;
+    payload.task_id = input.value;
+  }
+  const group = button.parentElement;
+  group.disabled = true;
+  button.disabled = true;
+  output.className = "muted";
+  output.textContent = "Checking the current work…";
+  try {
+    const result = await request("action", payload);
+    showOutcome(output, result);
+    // Poll only the local handoff. Never trigger a provider refresh or submit again.
+    if (result.running) {
+      while (detail.open && output.isConnected) {
+        await new Promise(resolve => setTimeout(resolve, 1200));
+        if (!detail.open || !output.isConnected) break;
+        const latest = await request("progress", {id: control.id});
+        if (!latest.running) {
+          showOutcome(output, latest);
+          break;
+        }
+      }
+    }
+    if (result.command || result.recovery) button.disabled = false;
+  } catch {
+    button.disabled = false;
+    output.className = "gap";
+    output.textContent = input ? "Check the task ID and branch. Refresh if the link changed."
+      : "Could not confirm this action. Check the WADE terminal and refresh before retrying.";
+  } finally {
+    group.disabled = false;
+  }
+}
+
+function controls(options) {
+  const buttons = el("fieldset", "actions");
+  const feedback = div("");
+  feedback.setAttribute("role","status");
+  for (const control of options) {
+    const input = control.kind === "link" ? el("input","task-id") : null;
+    const launch = control.kind === "start";
+    const button = action(launch ? "primary" : "secondary",
+      () => runControl(control, input, feedback, button),
+      icon(input ? "link" : control.kind === "status" ? "check" : "arrow"), control.label);
+    if (input) {
+      input.placeholder = "Task ID";
+      input.required = true;
+      input.setAttribute("aria-label", "Task ID");
+      input.onkeydown = e => {if (e.key === "Enter") button.click();};
+      buttons.append(input);
+    }
+    buttons.append(button);
+  }
+  return div("commands", buttons, feedback);
+}
+
+function localDetails(row, options) {
   const location = row.location;
   const block = group(row.project + " · " + (location.branch || "detached"), muted(location.path));
   if (row.checkpoint) {
@@ -405,6 +482,7 @@ function localDetails(row) {
     block.append(div("callout", el("strong","", "Parked · " + when(c.saved_at)),
       el("p","", c.next_action || "Resume this checkout"), c.last_check && muted("Last check · " + c.last_check)));
   }
+  if (options.length) block.append(controls(options));
   if (row.delivery) {
     const d = row.delivery;
     const history = div("",muted("Reading review reports…"));
@@ -454,12 +532,14 @@ function openWork(card) {
     if (t.due) body.append(muted("Due " + t.due));
     if (t.blocked !== false) body.append(muted(t.blocked ? "Blocked" : "Prerequisites unknown"));
   }
-  if (work.suggestion) body.append(div("callout",el("strong","","Suggested status · " + work.suggestion),
-    work.command && el("code","",work.command)));
+  const commands = card.controls.filter(c => c.row == null);
+  if (commands.length) {
+    body.append(controls(commands), muted("Review and confirm in your WADE terminal."));
+  }
   for (const note of card.feedback) body.append(el("p","gap",note));
   if (work.waiting_for.length) body.append(muted("Waiting for " + work.waiting_for.join(", ")));
   for (const pull of work.pulls) body.append(pullDetails(pull));
-  for (const row of work.local) body.append(localDetails(row));
+  work.local.forEach((row, i) => body.append(localDetails(row, card.controls.filter(c => c.row === i))));
   if (work.commits.length) body.append(group("Local commits",...work.commits.map(e =>
     muted(when(e.at) + " · " + e.source + " · " + short(e.location.head)))));
   for (const note of work.follow_ups) body.append(group("Follow-up · " + note.title,
