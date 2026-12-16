@@ -11,7 +11,7 @@ from functools import cmp_to_key
 from pathlib import Path
 from urllib.parse import urlparse
 
-from wade.config.loader import find_config_file, is_delivery_file, load_config
+from wade.config.loader import load_config
 from wade.git import repo
 from wade.models.config import ProjectConfig
 from wade.models.project import (
@@ -567,9 +567,8 @@ def execute(
     """Orchestrate read-only evaluation or explicit, verified sequential numeric writes."""
     cwd = cwd or Path.cwd()
     try:
-        path = find_config_file(cwd)
         settings = project_config or (
-            project_tasks.settings(cwd) if path and is_delivery_file(path) else load_config(cwd)
+            project_tasks.settings(cwd) if project_tasks.uses_delivery(cwd) else load_config(cwd)
         )
     except SETUP_ERRORS as exc:
         raise ProjectError(str(exc)) from None

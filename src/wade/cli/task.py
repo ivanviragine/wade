@@ -29,10 +29,7 @@ task_app = typer.Typer(
 
 
 def _delivery() -> bool:
-    from wade.config.loader import find_config_file, is_delivery_file
-
-    path = find_config_file()
-    return bool(path and is_delivery_file(path))
+    return project_tasks.uses_delivery(Path.cwd())
 
 
 @contextmanager
@@ -339,10 +336,7 @@ def close(
     repo: str | None = typer.Option(None, "--repo", help="Registered alias for a delivered task."),
 ) -> None:
     """Close a task."""
-    from wade.config.loader import find_config_file, is_delivery_file
-
-    project = find_config_file()
-    if repo is not None or (project and is_delivery_file(project)):
+    if repo is not None or _delivery():
         from wade.cli.activity import personal_errors
         from wade.services import task_status
 

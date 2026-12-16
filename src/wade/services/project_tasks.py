@@ -12,7 +12,9 @@ from pathlib import Path
 import httpx
 from pydantic import BaseModel
 
+from wade.config.loader import ConfigError, find_config_file, is_delivery_file
 from wade.git.checkout import checkout_locations, primary_checkout, snapshot
+from wade.git.repo import GitError
 from wade.models.activity import Exclusions
 from wade.models.config import ProviderID
 from wade.models.continuity import Checkout
@@ -35,6 +37,23 @@ class Project(BaseModel, frozen=True):
     config: DeliveryConfig
     rules: Exclusions
     scope: str
+
+
+def uses_delivery(path: Path) -> bool:
+    """Never let a linked checkout opt a v2 project back into the legacy writers."""
+    local = find_config_file(path)
+    if local and is_delivery_file(local):
+        return True
+    try:
+        root = primary_checkout(path)
+    except GitError:
+        return False
+    if is_delivery_file(root / ".wade.yml"):
+        return True
+    try:
+        return project_setup.committed_settings(root) is not None
+    except ConfigError:
+        return False
 
 
 def settings(path: Path) -> DeliveryConfig:
@@ -124,8 +143,9 @@ def _confirm(source: Project, action: str, args: list[str]) -> None:
     question = f"{action} on {source.config.provider.name} {literal(source.scope)}?"
     command = shlex.join(["wade", "task", *args])
     if not approval.can_confirm():
+        retry = f" with {command}" if command.replace("\n", "").isprintable() else ""
         raise approval.NeedsTerminalError(
-            f"{question}\nReview and confirm in a separate terminal with {command}."
+            f"{question}\nReview and confirm in a separate terminal{retry}."
         )
     if not approval.confirm_action(question, command):
         raise ValueError("Cancelled. No tracker changes.")
@@ -161,15 +181,21 @@ def create(
     _confirm(source, details, args)
     with provider(source) as client:
         created = client.create_task(title, body, labels)
-    result, _, _, home = delivery_preview.resolve_task(source.checkout, source.config, created.id)
+    retry = f"Check the new task {literal(created.id)} before retrying."
+    try:
+        result, _, _, home = delivery_preview.resolve_task(
+            source.checkout, source.config, created.id
+        )
+    except (MarkdownProviderError, *project_setup.SETUP_ERRORS, *_REQUEST_ERRORS) as exc:
+        raise ValueError(f"{retry} Its details could not be verified.") from exc
     if (
         result.title != title
-        or (result.state != TaskState.OPEN)
+        or result.body.rstrip() != body.rstrip()
+        or not set(labels).issubset(label.name for label in result.labels)
+        or result.state != TaskState.OPEN
         or (source.config.provider.name == ProviderID.CLICKUP and home != _list(source))
     ):
-        raise ValueError(
-            f"Check the new task {literal(created.id)} before retrying. Its details differ."
-        )
+        raise ValueError(f"{retry} Its details differ.")
     return result
 
 
@@ -197,8 +223,11 @@ def update(source: Project, number: str, file: Path | None, comment: str | None)
         raise ValueError("The task changed. Review it again before updating.")
     with provider(source) as client:
         if body is not None:
-            changed = client.update_task(key.task_id, body=body)
-            if changed.id != key.task_id or changed.body.strip() != body.strip():
+            if isinstance(client, MarkdownIssueProvider):
+                changed = client.update_task(key.task_id, body=body, expected=before)
+            else:
+                changed = client.update_task(key.task_id, body=body)
+            if changed.id != key.task_id or changed.body.rstrip() != body.rstrip():
                 raise ValueError(
                     "The body update could not be verified. Read the task before retrying."
                 )

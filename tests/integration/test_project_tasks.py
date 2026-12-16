@@ -14,6 +14,8 @@ from tests.integration.test_delivery import invoke
 from wade.config.loader import ConfigError
 from wade.config.recipes import parse_settings
 from wade.models.recipe import DeliveryConfig
+from wade.models.task import Task
+from wade.providers.markdown import MarkdownIssueProvider
 from wade.services import approval
 from wade.utils.http import HTTPClient
 
@@ -73,6 +75,12 @@ def test_read_in_linked_checkout_uses_the_primary_tracker(
     assert "Show a warning" in invoke("task", "list")
     assert "42" in invoke("task", "deps", "--check", "42", "43")
     assert "42" in invoke("task", "deps", "43", code=1)
+    (other / ".wade.yml").write_text("version: 2\nprovider: {name: github}\n")
+    assert "provider.name: github" in invoke("project", "items", code=1)
+    (other / ".wade.yml").write_text("version: 2\nprovider: {name: markdown}\n")
+    assert "Allow one retry." in invoke("task", "read", "42")
+    assert "separate terminal" in invoke("task", "create", "--title", "fix: wrong project", code=1)
+    assert not (other / "ISSUES.md").read_text()
     assert not git(tracker, "status", "--porcelain")
 
 
@@ -133,6 +141,27 @@ def test_recheck_task_before_overwriting(tracker: Path, monkeypatch: pytest.Monk
     message = invoke("task", "update", "42", "--plan-file", "README.md", code=1)
     assert "changed" in message
     assert (tracker / "ISSUES.md").read_text() == TASKS.replace("one retry", "two retries")
+
+
+def test_markdown_rechecks_the_approved_body_under_the_write_lock(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = MarkdownIssueProvider.update_task
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+
+    def update(client: MarkdownIssueProvider, number: str, *, body: str, expected: Task) -> Task:
+        original(client, number, body="A teammate just edited this.")
+        return original(client, number, body=body, expected=expected)
+
+    monkeypatch.setattr(MarkdownIssueProvider, "update_task", update)
+    assert "changed" in invoke("task", "update", "42", "--plan-file", "README.md", code=1)
+    assert "A teammate just edited this." in (tracker / "ISSUES.md").read_text()
+
+
+def test_terminal_instructions_do_not_echo_raw_control_characters(tracker: Path) -> None:
+    output = invoke("task", "update", "42", "--comment", "Notes\x1b]0;test\x07", code=1)
+    assert "separate terminal" in output and "\x07" not in output and "\x1b" not in output
 
 
 def test_project_items_checks_the_configured_provider(tracker: Path) -> None:
@@ -236,6 +265,33 @@ def test_clickup_filters_aliases_and_writes_only_the_verified_native_id(
     assert post.call_count == 2
 
 
+@pytest.mark.parametrize("missing", ["body", "label", "lookup"])
+def test_creation_identifies_the_new_task_when_readback_fails(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    original = MarkdownIssueProvider.read_task
+
+    def read(client: MarkdownIssueProvider, number: str) -> Task:
+        if missing == "lookup":
+            raise TimeoutError
+        task = original(client, number)
+        return task.model_copy(update={"body": ""} if missing == "body" else {"labels": []})
+
+    monkeypatch.setattr(MarkdownIssueProvider, "read_task", read)
+    output = invoke(
+        "task", "create", "--title", "Add notes", "--body", "Help", "--label", "docs", code=1
+    )
+    title = next(
+        line
+        for line in (tracker / "ISSUES.md").read_text().splitlines()
+        if line.endswith("Add notes")
+    )
+    assert title.split()[1].removeprefix("#") in output
+    assert "before retrying" in output
+
+
 @pytest.mark.parametrize("text", ["## #50 Another task\n\nUnintended", "Unclosed example\n```\n"])
 def test_a_comment_cannot_add_or_hide_other_markdown_tasks(
     tracker: Path, monkeypatch: pytest.MonkeyPatch, text: str
@@ -244,6 +300,20 @@ def test_a_comment_cannot_add_or_hide_other_markdown_tasks(
     monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
     invoke("task", "update", "42", "--comment", text, code=1)
     assert (tracker / "ISSUES.md").read_text() == TASKS
+
+
+def test_last_task_cannot_hide_the_next_created_task(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tracker / "ISSUES.md"
+    single = TASKS.partition("## #43")[0]
+    file.write_text(single)
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    assert "fences" in invoke("task", "update", "42", "--comment", "Example\n~~~", code=1)
+    assert file.read_text() == single
+    invoke("task", "create", "--title", "Next task")
+    assert "Next task" in invoke("task", "list")
 
 
 def test_pasted_heading_cannot_replace_an_existing_markdown_task(

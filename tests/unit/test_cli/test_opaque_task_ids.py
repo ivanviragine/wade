@@ -35,6 +35,7 @@ def test_task_commands_pass_the_raw_id(args: list[str], service: str, expected: 
     assert call.call_args.args[0] == expected
 
 
+@pytest.mark.usefixtures("cli_project")
 def test_task_deps_accepts_opaque_ids() -> None:
     graph = MagicMock()
     with patch("wade.services.deps_service.analyze_deps", return_value=graph) as analyze:

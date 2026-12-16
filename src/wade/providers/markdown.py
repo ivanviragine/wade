@@ -177,7 +177,7 @@ def _join_labels(names: list[str]) -> str:
     return ", ".join(name for name in names if name)
 
 
-def _task_headings(text: str) -> list[re.Match[str]]:
+def _task_headings(text: str, *, require_closed: bool = False) -> list[re.Match[str]]:
     """Keep ordinary heading matches outside top-level fenced examples.
 
     Scan original lines and retain regex offsets; neither code examples nor
@@ -204,6 +204,8 @@ def _task_headings(text: str) -> list[re.Match[str]]:
             if delimiter is None:
                 headings.append(heading)
             heading = next(matches, None)
+    if require_closed and delimiter is not None:
+        raise MarkdownProviderError("Close all code fences. The task file is unchanged.")
     return headings
 
 
@@ -511,7 +513,7 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         # Compare boundaries. A pasted heading with the same ID can hide the real
         # task inside a code fence while leaving the list of IDs unchanged.
         text = buffer.getvalue()
-        if [heading.start() for heading in _task_headings(text)] != starts:
+        if [heading.start() for heading in _task_headings(text, require_closed=True)] != starts:
             raise MarkdownProviderError(
                 "Check issue headings and code fences. The task file is unchanged."
             )
@@ -675,11 +677,15 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         task_id: str,
         body: str | None = None,
         title: str | None = None,
+        *,
+        expected: Task | None = None,
     ) -> Task:
         """Rewrite the section's title and/or body, preserving everything else."""
         with self._lock():
             prelude, sections = self._load_sections()
             section = self._find_section(sections, task_id)
+            if expected is not None and _section_to_task(section) != expected:
+                raise MarkdownProviderError("The task changed. Review it again before updating.")
             if title is not None:
                 section.title = title.strip()
             if body is not None:
