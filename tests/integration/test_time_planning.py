@@ -114,7 +114,7 @@ def test_week_has_separate_focus_blocks_and_a_busy_day_stays_busy(
     assert day["scheduled"][0]["slot"]["start"].startswith("2035-01-01T11:00")
     assert {row["reason"] for row in day["remaining"]} == {
         "blocked",
-        "unknown estimate",
+        "no estimate for this action",
         "no continuous block",
     }
     assert "Overcommitted by 70 min" in cli("day-plan", *args)
@@ -205,3 +205,117 @@ def test_clickup_native_duration_is_rounded_up_and_wins_over_a_tag(
     assert result("next", "--minutes", "10")["action"] is None
     found = result("next", "--minutes", "11")["action"]
     assert found["estimate_minutes"] == 11 and found["task"]["task_id"] == "86Ab"
+
+
+@pytest.mark.parametrize("state", ["OPEN", "MERGED"])
+def test_delivered_pr_with_open_tracker_does_not_spend_the_task_estimate_again(
+    project: Path, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add")
+    pr = test_daily.pull(
+        state=state,
+        mergedAt=datetime.now().astimezone().isoformat() if state == "MERGED" else None,
+        closingIssuesReferences={
+            "nodes": [{"number": 42, "repository": {"nameWithOwner": "Acme/Client"}}]
+        },
+    )
+    github(monkeypatch, [pr], [issue(42, "Payment rollback", "estimate:2h")])
+    out = result("day-plan")
+    assert out["requested_minutes"] == 0, out["remaining"]
+    assert out["remaining"][0]["reason"] == "no estimate for this action"
+    assert result("next", "--minutes", "120")["action"] is None
+    if state == "MERGED":
+        assert "merged" in cli("today")
+
+
+def test_an_explicit_budget_survives_a_missing_calendar(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    priorities(monkeypatch)
+    for extra in ((), ("--offline",)):
+        choice = result("next", "--free", "--minutes", "30", *extra)
+        assert choice["availability"]["state"] in ("offline", "disconnected")
+        assert choice["action"] and choice["action"]["task"]["task_id"] == "43"
+        assert "30 min budget" in cli("next", "--free", "--minutes", "30", *extra)
+    assert result("next", "--free", "--offline")["action"] is None
+
+
+def test_in_progress_suggestion_does_not_prevent_scheduling_the_underlying_task(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_daily.connect()
+    client = test_daily.clickup(monkeypatch)
+    client("/api/v2/list/list/task", timeout=1)["tasks"][0]["time_estimate"] = 900_000
+    cli("link", "86Ab")
+    (project / "retry.py").write_text("fix")
+    assert result("status")["work"][0]["suggestion"] == "In Progress"
+    assert result("day-plan")["requested_minutes"] == 15
+    assert result("next", "--minutes", "15")["action"]["task"]["task_id"] == "86Ab"
+
+
+def test_an_unresolved_prerequisite_is_not_a_missing_estimate(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add")
+    task = issue(42, "Check dependency", "estimate:10m")
+    task["blockedBy"]["pageInfo"] = {"hasNextPage": True}
+    github(monkeypatch, [], [task])
+    report = result("day-plan")
+    assert report["remaining"][0]["reason"] == "unverified prerequisites"
+    assert not report["requested_minutes"]
+    choice = result("next", "--minutes", "30")
+    assert not choice["action"] and choice["unknown_estimates"] == 0
+    assert "prerequisite" in cli("next", "--minutes", "30")
+
+
+def test_empty_scoped_day_probes_the_named_project_and_keeps_unlimited_windows(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli("repo", "add", "--as", "demo")
+    monkeypatch.chdir(project.parent)
+
+    def preview(
+        specs: list[api.CapacityTarget], *, estimate_runs: bool
+    ) -> list[api.CapacityPreview]:
+        return [
+            api.CapacityPreview(
+                target=specs[0],
+                status="available",
+                windows=(
+                    api.CapacityWindow(
+                        reading=api.QuotaWindow(name="Included", unlimited=True),
+                        account_verified=True,
+                        stable_pool=True,
+                        pool_key="hidden",
+                        window_id="hidden",
+                        can_measure_account_delta=False,
+                    ),
+                ),
+            )
+        ]
+
+    probe = Mock(side_effect=preview)
+    monkeypatch.setattr(api, "preview_capacity", probe)
+    args = ("next", "--repo", "demo", "--quota", "codex/gpt-5")
+    data = result(*args)
+    assert not data["action"]
+    assert probe.call_args.args[0][0].working_dir == project.resolve()
+    assert data["quota"]["windows"][0]["unlimited"] and "unlimited" in cli(*args).lower()
+
+
+def test_custom_working_hours_agree_for_next_and_the_day(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    priorities(monkeypatch)
+    start = datetime.now().astimezone().replace(hour=19, minute=0, second=0, microsecond=0)
+    read = Mock(
+        return_value=Availability(
+            state="current", blocks=(Interval(start=start, end=start + timedelta(hours=1)),)
+        )
+    )
+    monkeypatch.setattr(availability, "read", read)
+    for cmd in (("next", "--free"), ("day-plan",)):
+        result(*cmd, "--hours", "19:00-20:00")
+        assert read.call_args.kwargs["hours"] == "19:00-20:00"

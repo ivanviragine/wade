@@ -35,6 +35,7 @@ def quota(target: str, *, offline: bool, project: str | None = None) -> Quota:
         windows = tuple(
             QuotaWindow(
                 name=w.reading.name,
+                unlimited=w.reading.unlimited,
                 remaining_percent=w.remaining_percent,
                 remaining_requests=w.remaining_requests,
                 resets_at=w.reading.resets_at,
@@ -42,7 +43,11 @@ def quota(target: str, *, offline: bool, project: str | None = None) -> Quota:
             for w in report.windows
             if report.status in ("available", "partial")
             and w.account_verified
-            and (w.remaining_percent is not None or w.remaining_requests is not None)
+            and (
+                w.reading.unlimited
+                or w.remaining_percent is not None
+                or w.remaining_requests is not None
+            )
         )
         readings = (
             tuple(
@@ -72,12 +77,14 @@ def quota(target: str, *, offline: bool, project: str | None = None) -> Quota:
 def next_action(
     view: Daily,
     *,
+    repo: str | None = None,
+    hours: str = availability.DEFAULT_HOURS,
     minutes: int | None = None,
     free: bool = False,
     offline: bool = False,
     target: str | None = None,
 ) -> NextAction:
-    calendar = availability.read(view.date, offline=offline) if free else None
+    calendar = availability.read(view.date, hours=hours, offline=offline) if free else None
     if calendar and calendar.state == "current":
         capacity = calendar.blocks[0].minutes if calendar.blocks else 0
         minutes = capacity if minutes is None else min(capacity, minutes)
@@ -91,18 +98,23 @@ def next_action(
         ),
         None,
     )
-    if calendar and calendar.state != "current":
+    if calendar and calendar.state != "current" and minutes is None:
         selected = None
+    project = selected.project if selected else repo
+    if project == ".":
+        project = None
     return NextAction(
         action=selected,
         coverage=view.coverage,
         minutes=minutes,
         availability=calendar,
         blocked=len(view.attention) - len(candidates),
-        unknown_estimates=sum(item.estimate_minutes is None for item in candidates),
-        quota=quota(target, offline=offline, project=selected.project if selected else None)
-        if target
-        else None,
+        unknown_estimates=sum(
+            item.estimate_minutes is None and not item.unverified_prerequisites
+            for item in candidates
+        ),
+        unverified_prerequisites=sum(item.unverified_prerequisites for item in candidates),
+        quota=quota(target, offline=offline, project=project) if target else None,
     )
 
 
@@ -118,8 +130,11 @@ def fit(view: Daily, start: date, end: date, calendar: Availability) -> TimePlan
         if not item.actionable:
             remaining.append(Remaining(action=item, reason="blocked"))
             continue
+        if item.unverified_prerequisites:
+            remaining.append(Remaining(action=item, reason="unverified prerequisites"))
+            continue
         if size is None:
-            remaining.append(Remaining(action=item, reason="unknown estimate"))
+            remaining.append(Remaining(action=item, reason="no estimate for this action"))
             continue
         demand += size
         for i, block in enumerate(free):

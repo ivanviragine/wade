@@ -182,6 +182,7 @@ class Action(_Fact):
     task: TaskKey | None = None
     pr: PullRequestKey | None = None
     actionable: bool = True
+    unverified_prerequisites: bool = False
     estimate_minutes: int | None = Field(default=None, gt=0)
     command: str | None = None
 
@@ -199,6 +200,7 @@ class NextAction(_Fact):
     minutes: int | None = None
     blocked: int = 0
     unknown_estimates: int = 0
+    unverified_prerequisites: int = 0
     availability: Availability | None = None
     quota: Quota | None = None
 
@@ -210,7 +212,13 @@ class Scheduled(_Fact):
 
 class Remaining(_Fact):
     action: Action
-    reason: Literal["blocked", "unknown estimate", "unknown availability", "no continuous block"]
+    reason: Literal[
+        "blocked",
+        "unverified prerequisites",
+        "no estimate for this action",
+        "unknown availability",
+        "no continuous block",
+    ]
 
 
 class TimePlan(_Fact):

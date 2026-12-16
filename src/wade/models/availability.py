@@ -49,6 +49,7 @@ class QuotaWindow(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     name: str
+    unlimited: bool = False
     remaining_percent: float | None = None
     remaining_requests: int | None = None
     resets_at: AwareDatetime | None = None

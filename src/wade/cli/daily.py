@@ -173,6 +173,9 @@ def _show_quota(value: Quota) -> None:
             literal(f"  Provider only · {reading.name} · {reading.used_percent:g}% used{reset}")
         )
     for window in value.windows:
+        if window.unlimited:
+            typer.echo(literal(f"  {window.name} · unlimited"))
+            continue
         remaining = (
             f"{window.remaining_requests} requests"
             if window.remaining_requests is not None
@@ -189,6 +192,9 @@ def next_cmd(
     minutes: int | None = typer.Option(
         None, "--minutes", min=1, help="Only tasks estimated to fit."
     ),
+    hours: str | None = typer.Option(
+        None, "--hours", help="Use free calendar time within HH:MM-HH:MM."
+    ),
     free: bool = typer.Option(
         False, "--free", help="Fit today's current or next Google Calendar focus block."
     ),
@@ -199,8 +205,15 @@ def next_cmd(
     """Explain the first actionable choice from today without starting work."""
     with personal_errors():
         data = daily.collect(repo, offline=offline)
+        free = free or hours is not None
         choice = time_planning.next_action(
-            data, minutes=minutes, free=free, target=quota, offline=offline
+            data,
+            repo=repo,
+            hours=hours if hours is not None else availability.DEFAULT_HOURS,
+            minutes=minutes,
+            free=free,
+            target=quota,
+            offline=offline,
         )
         if as_json:
             typer.echo(choice.model_dump_json())
@@ -208,6 +221,8 @@ def next_cmd(
         if choice.availability:
             if choice.availability.gap:
                 typer.echo(choice.availability.gap)
+                if minutes:
+                    typer.echo(f"Using your {minutes} min budget.")
             elif choice.availability.blocks:
                 typer.echo("Focus  " + _span(choice.availability.blocks[0]))
             else:
@@ -216,11 +231,13 @@ def next_cmd(
             typer.echo(f"Next  {_attention(choice.action)}")
         elif data.attention and choice.blocked == len(data.attention):
             typer.echo("All known work is blocked. Run wade today for details.")
-        elif choice.minutes and not (choice.availability and choice.availability.gap):
+        elif choice.minutes:
             typer.echo(f"No estimated task fits {choice.minutes} min.")
         elif not free:
             typer.echo("No actionable work found.")
         if free or minutes is not None:
+            if choice.unverified_prerequisites:
+                typer.echo(f"Unverified prerequisites · {choice.unverified_prerequisites}")
             typer.echo(f"{choice.unknown_estimates} unknown estimates · {choice.blocked} blocked")
         if choice.quota:
             _show_quota(choice.quota)
