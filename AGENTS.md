@@ -370,6 +370,11 @@ discovery and commit attribution. Apply exclusions both when recording and
 when displaying history. Test host configuration only with an isolated home,
 including overrides for the Claude and Codex settings directories.
 
+Use `services/dale_import.py` for one-time offline imports. Preserve the
+original time and source and check DALE and WADE exclusions before preview
+and apply. Keep imported evidence separate from current task links, live
+sessions and verification. Test against temporary DALE and WADE homes.
+
 The personal WADE skill and four read-only shortcuts are rendered from
 `templates/personal/` by `services/personal_skills.py` at registration.
 Keep them independent of session methodology and hook collection. Run

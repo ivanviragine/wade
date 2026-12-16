@@ -10,6 +10,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 from wade.models.config import Tracker
 
 Host = Literal["claude", "codex", "cursor"]
+ReportFormat = Literal["plain", "markdown", "slack", "json"]
 Alias = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")]
 
 
@@ -61,6 +62,7 @@ class PersonalSkills(_Record):
 
 class Registry(_Record):
     enabled: bool = True
+    standup_format: ReportFormat | None = None
     projects: tuple[Registration, ...] = ()
     installed: tuple[HostInstall, ...] = ()
     skills: tuple[PersonalSkills, ...] = ()
@@ -83,11 +85,37 @@ class Location(_Record):
     head: str | None = None
 
 
+class DaleOrigin(_Record):
+    """Only data safe for a later offline report, never session or task credentials."""
+
+    id: str = Field(pattern=r"^ev1_[0-9a-f]{32}$")
+    kind: Literal[
+        "file-edit",
+        "commit",
+        "test-run",
+        "work-note",
+        "blocker-recorded",
+        "pr-opened",
+        "pr-ready",
+        "pr-merged",
+        "review-requested",
+        "review-submitted",
+        "review-changes-requested",
+        "review-approved",
+        "ci-passed",
+        "ci-failed",
+    ]
+    tool: Host | None = None
+    source: Literal["hook", "manual", "git-reconcile", "github-reconcile", "legacy"]
+    outcome: Literal["passed", "failed", "cancelled", "skipped", "unknown"] | None = None
+
+
 class Evidence(_Record):
-    kind: Literal["start", "edit", "pr_action", "stop", "commit"]
+    kind: Literal["start", "edit", "pr_action", "stop", "commit", "history"]
     at: AwareDatetime
     location: Location
-    source: Literal["claude", "codex", "cursor", "git"]
+    source: Literal["claude", "codex", "cursor", "git", "dale"]
+    dale: DaleOrigin | None = None
     paths: tuple[str, ...] = ()
     partial: bool = False
     pr: int | None = Field(None, gt=0)

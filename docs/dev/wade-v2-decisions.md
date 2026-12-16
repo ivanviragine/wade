@@ -300,3 +300,10 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Keep one PR.** An existing PR keeps its verified base, number and branch on origin. The separate local branch can have a different name. Adopting from the PR's branch includes local work. Selecting it from elsewhere uses only its published head. This keeps unrelated work out of the PR and makes `resume --pr` unambiguous.
 
 **Ask separately about a new task.** A local link can select the task but carries no authority. With no task, suggest a title and a medium estimate without publishing the diff. Record the creation attempt before sending it and store the verified tracker ID. Only a lost response requires a marker search. A Markdown task is an explicit write to the primary tracker file. Keep that local change out of the code copied into the delivery.
+
+
+## E9 · Optional DALE import
+
+**Keep the move local and repeatable.** Read DALE v1 day files, handoffs and the standup format directly. No DALE installation or background synchronization is needed. Select local dates across UTC shards. Honor machine, checkout and WADE filters and recheck the preview after confirmation. Use the original observation ID for DALE events and Git's own SHA for independently verified commits so later Git recovery cannot count the same commit twice. DALE's Git sync deliberately leaves the branch unknown. Verify the commit against local branches and keep that uncertainty. If branch or task filters need the missing identity, skip it.
+
+**Preserve context without guessing identity.** DALE can use different Markdown keys and normalize tracker IDs. Keep historical observations separate from current work on a reused branch. Require an available checkout on the recorded branch with the parked commit in its history. Leave existing checkpoints and WADE links alone. Carry only the next step and visible path summary into a local handoff. Use the normal verified `link` command to associate it. Neither credentials nor live sessions are needed to read the history. Reconnect calendar access separately.

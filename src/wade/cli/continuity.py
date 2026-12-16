@@ -29,6 +29,8 @@ def _describe(saved: Checkpoint) -> None:
         typer.echo(f"Task    {task.provider}  {_literal(task.task_id)}  ({_literal(task.scope)})")
     if pr:
         typer.echo(f"PR      {_literal(pr.repository)}#{pr.number}")
+    if saved.imported_from:
+        typer.echo("Source  DALE handoff")
     if saved.last_check:
         typer.echo(f"Check   {_literal(saved.last_check)} (at park)")
     if saved.next_action:
@@ -190,7 +192,7 @@ def resume_cmd(
         _changes(result.checkpoint.snapshot)
         return
     saved = result.checkpoint.snapshot
-    if saved.omitted_paths or saved.changes != result.current.changes:
+    if saved.omitted_paths or continuity.changes_differ(result.checkpoint, result.current):
         typer.echo("When parked")
         _changes(saved)
         typer.echo("Now")

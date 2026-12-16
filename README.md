@@ -723,6 +723,34 @@ Omit `--repo` for the machine switch. Switching
 it on preserves per-repository opt-outs. Explicit commands still work.
 `wade repo remove payments` stops tracking without deleting history or work.
 
+### Bring over a DALE history
+
+This is optional. Register your checkouts first. You can use WADE without
+DALE installed and start with an empty history.
+
+```bash
+wade import dale --repo payments --from 2026-12-01 --to 2026-12-15
+wade import dale --repo payments --from 2026-12-01 --to 2026-12-15 --apply
+```
+
+The first command previews. Repeat `--repo` to select more projects. The
+default covers all registered checkouts and the last 30 local dates. Use
+`--source DIR` to select a copy of `~/.dale` or `--json` for the complete
+read-only preview. Review the next steps and skipped records before approving.
+WADE applies DALE and WADE exclusions, keeps original event times
+and verifies commits against Git. A second import skips existing records.
+
+DALE observations appear in the daily views with their source. Imported
+handoffs keep the next step and changed paths. Resume them by checkout or
+branch. Existing WADE checkpoints and links take priority. To associate
+work with a task, verify the target with `wade link` in that checkout. In
+particular, DALE checkbox keys can differ from WADE Markdown IDs.
+
+WADE can copy the standup format when you have no preference set. It leaves
+DALE's files alone. Credentials, calendar connections, sessions, permissions
+and check or review results never transfer as authority. Connect calendar
+access separately.
+
 ### Use WADE inside your coding tool
 
 Confirm the personal setup in `wade repo add`, then reload your tool. Ask
