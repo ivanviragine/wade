@@ -885,17 +885,14 @@ def test_explicit_cancellation_keeps_the_same_pending_round(
     host.prompt.assert_called_once()
 
 
-def test_project_check_can_finish_a_full_suite_and_still_has_a_deadline(
-    host: Host, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_project_check_deadline_is_enforced_and_can_be_retried(host: Host) -> None:
+    short = CONFIG.replace("checks:\n", "checks:\n  timeout_seconds: 1\n")
+    change_base(host, ".wade.yml", short)
     run = submitted(host)
     commit(run, "fix.py", "passing = True")
-    check = Mock(side_effect=subprocess.TimeoutExpired(CHECK, 3600))
-    monkeypatch.setattr(verification.process, "run", check)
-    result = verification.execute(run, CHECK)
-    assert check.call_args.kwargs["timeout"] == 3600
-    assert not result.passed and "timed out after 60 minutes" in result.detail
-    check.return_value = subprocess.CompletedProcess([], 0, "", "")
-    check.side_effect = None
-    assert verification.execute(run, CHECK).passed
+    # Exec keeps this test's timeout on the sleeping process itself.
+    command = "if test -e ../retried; then exit 0; fi; touch ../retried; exec sleep 5"
+    result = verification.execute(run, command)
+    assert not result.passed and "timed out after 1 second" in result.detail
+    assert verification.execute(run, command).passed
     assert len(run.checks) == 2

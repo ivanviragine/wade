@@ -19,9 +19,6 @@ from wade.services.delivery.records import DeliveryError
 from wade.services.knowledge_reconcile import reconcile_knowledge
 from wade.utils import process
 
-# A project's full suite can take longer than a single automated review.
-_CHECK_MINUTES = 60
-
 _TOOL_FILES = {
     "pytest": ("pytest.ini", "conftest.py"),
     "ruff": (".ruff.toml", "ruff.toml"),
@@ -271,9 +268,10 @@ def execute(run: Run, command: str) -> CheckResult:
     if last and last.passed:
         return last
     ensure_current(run)
+    timeout = target.config.checks.timeout_seconds
     try:
         result = process.run(
-            ["/bin/sh", "-c", command], cwd=run.checkout, timeout=_CHECK_MINUTES * 60, check=False
+            ["/bin/sh", "-c", command], cwd=run.checkout, timeout=timeout, check=False
         )
         passed = result.returncode == 0
         detail = (
@@ -283,7 +281,8 @@ def execute(run: Run, command: str) -> CheckResult:
             or f"exit {result.returncode}"
         )
     except subprocess.TimeoutExpired:
-        passed, detail = False, f"Check timed out after {_CHECK_MINUTES} minutes."
+        unit = "second" if timeout == 1 else "seconds"
+        passed, detail = False, f"Check timed out after {timeout} {unit}."
     except process.CommandError:
         passed, detail = False, "Check could not start. Check its environment."
     ensure_current(run)

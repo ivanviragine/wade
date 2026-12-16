@@ -248,6 +248,7 @@ def test_wade_uses_its_own_project_contract() -> None:
     root = Path(__file__).resolve().parents[3]
     project = parse_settings((root / ".wade.yml").read_bytes())
     assert project.provider.name == "github"
+    assert project.checks.timeout_seconds == 3600
     assert "./scripts/check-all.sh" in project.checks.code
     assert (root / "scripts/check-all.sh").is_file()
     for tier in Complexity:
@@ -255,3 +256,9 @@ def test_wade_uses_its_own_project_contract() -> None:
         assert recipe.implementation_review
         assert recipe.pr_review and recipe.pr_review.required
         assert "codex" in recipe.pr_review.bots
+
+
+def test_check_deadline_defaults_to_fifteen_minutes() -> None:
+    assert settings().checks.timeout_seconds == 900
+    with pytest.raises(ConfigError, match="timeout_seconds"):
+        settings("checks: {timeout_seconds: 0}")

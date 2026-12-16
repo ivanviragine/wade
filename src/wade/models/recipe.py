@@ -47,6 +47,7 @@ class Project(Settings):
 
 
 class Checks(Settings):
+    timeout_seconds: Limit = 900
     code: tuple[Command, ...] = ()
     docs: tuple[Command, ...] = ()
 

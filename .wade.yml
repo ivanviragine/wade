@@ -11,6 +11,7 @@ knowledge:
   path: KNOWLEDGE.md
 checks:
   code: [./scripts/check-all.sh]
+  timeout_seconds: 3600
 ai:
   default_tool: codex
 models:

@@ -370,8 +370,9 @@ if you need it. WADE v2 requires `version: 3` and does no automatic migration.
 The preview reads the task and verifies the remote branch. It shows which
 recipe WADE selected, what will run and when it will ask for another decision.
 It starts no writer and runs no checks or reviews. During delivery each
-configured check has up to 60 minutes to finish. A timeout counts as a
-failed check and the result is available on resume.
+configured check has 15 minutes by default. For a longer suite set
+`checks.timeout_seconds` in `.wade.yml`. WADE uses `3600` for its own full
+checklist. A timeout counts as a failed check and can be retried.
 
 ### Plan a change with v2
 

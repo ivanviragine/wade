@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import os
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -122,7 +123,18 @@ class TestHelp:
 class TestCommandBehaviorWithoutContext:
     """Verify subcommand exit codes and output when run without git/gh context."""
 
-    @pytest.mark.usefixtures("cli_project")
+    @pytest.fixture(autouse=True)
+    def outside_checkout(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.chdir(tmp_path)
+
+    def test_nonlive_commands_do_not_inherit_github_credentials(
+        self, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
+        assert Path(os.environ["GH_CONFIG_DIR"]).is_relative_to(tmp_path_factory.getbasetemp())
+        assert not set(os.environ).intersection(
+            {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
+        )
+
     def test_plan_exits_without_ai(self) -> None:
         # plan exits 1 when no AI tool is available.
         # Patch both config loading and auto-detection so the test is not
@@ -281,7 +293,7 @@ class TestStartupNoiseRegistration:
     @patch("wade.git.worktree.list_worktrees", return_value=[])
     @pytest.mark.usefixtures("cli_project")
     def test_worktree_list_exits(self, mock_wt: patch) -> None:
-        # worktree list gracefully handles missing git context — returns empty list
+        # The project exists, but it has no active WADE worktrees.
         result = runner.invoke(app, ["worktree", "list"])
         assert result.exit_code == 0
         assert "No active wade worktrees" in result.output

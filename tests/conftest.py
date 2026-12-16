@@ -21,6 +21,21 @@ def _isolate_crossby_history(
 
 
 @pytest.fixture(autouse=True)
+def _isolate_github(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """Only explicit live tests can use the developer's GitHub CLI login."""
+    if request.path.is_relative_to(Path(__file__).parent / "live"):
+        return
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GH_CONFIG_DIR", str(tmp_path_factory.getbasetemp() / "gh"))
+    monkeypatch.setenv("GH_PROMPT_DISABLED", "1")
+
+
+@pytest.fixture(autouse=True)
 def _neutral_sandbox_signals(monkeypatch: pytest.MonkeyPatch) -> None:
     """Assess the parent runtime as ``UNKNOWN`` unless a test says otherwise.
 

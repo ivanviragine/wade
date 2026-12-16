@@ -79,6 +79,12 @@ or emitted shell commands instead of visible help text.
 
 ## Running Tests
 
+Outside `tests/live/`, the test fixtures remove GitHub CLI tokens from the test
+environment and point `gh` at temporary settings. Use a disposable checkout
+when a command discovers project configuration from the working directory.
+Replace external calls at the service or provider boundary, including
+secondary work like automatic dependency analysis after plan creation.
+
 `test_headless_delegation_usage.py` exercises the public Crossby request/result
 boundary, including start/preflight classification, timeout retries, final usage
 envelopes, unknown versus zero and failed assessments. Integration coverage in
