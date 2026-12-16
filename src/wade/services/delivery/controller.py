@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import subprocess
-import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -23,6 +21,7 @@ from wade.services.delivery import (
     records,
     runtime,
     scope,
+    terminal,
     writer,
 )
 from wade.services.delivery.records import DeliveryError
@@ -110,7 +109,7 @@ def _step(run: Run, advance: Advance) -> None:
 
 
 def _serve(run: Run, advance: Advance) -> None:
-    """Run the interactive child with its normal terminal, while WADE handles requests."""
+    """Run one interactive child while WADE handles completion requests."""
     run.phase = "writing"
     run.fingerprint = candidate.fingerprint(run)
     attempt = Attempt(
@@ -120,25 +119,22 @@ def _serve(run: Run, advance: Advance) -> None:
     )
     run.attempts.append(attempt)
     records.save(run)
-    process = subprocess.Popen(
-        [sys.executable, "-I", "-m", "wade.services.delivery.writer", run.id],
-        cwd=run.checkout,
-    )
-    run.writer = process.pid
-    records.save(run)
-    try:
-        while True:
-            done = process.poll() is not None
-            _step(run, advance)
-            if done:
-                break
-            time.sleep(0.2)
-    finally:
-        code = process.poll()
-        if code is not None:
-            run.writer = None
-            attempt.outcome = "succeeded" if code == 0 else "failed"
-            runtime.finish(run, attempt)
+    with terminal.launch(run) as process:
+        run.writer = process.pid
+        records.save(run)
+        try:
+            while True:
+                done = process.poll() is not None
+                _step(run, advance)
+                if done:
+                    break
+                time.sleep(0.2)
+        finally:
+            code = process.poll()
+            if code is not None:
+                run.writer = None
+                attempt.outcome = "succeeded" if code == 0 else "failed"
+                runtime.finish(run, attempt)
     if run.phase == "writing":
         run.phase = "parked"
         run.next_action = (

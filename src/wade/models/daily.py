@@ -98,6 +98,7 @@ class DeliveryFact(_Fact):
     """Progress without prompts, review bodies or command output."""
 
     run_id: str
+    terminal: str | None = Field(None, exclude=True)
     recipe: str
     phase: str
     base: str

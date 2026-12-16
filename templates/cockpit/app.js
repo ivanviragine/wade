@@ -9,6 +9,7 @@ try {
 } catch { /* Private browsing may disable storage. The current tab still works. */ }
 
 const paths = {
+  terminal: "M3 4h18v16H3z M7 9l3 3-3 3m6 0h4",
   today: "M4 5h16v15H4z M8 3v4m8-4v4M4 10h16M8 14h3v2H8z",
   standup: "M5 3h14v18H5z M9 8h6m-6 4h6m-6 4h3",
   usage: "M4 20h16M6 16v-5m6 5V4m6 12V8",
@@ -482,7 +483,10 @@ function localDetails(row, options) {
     block.append(div("callout", el("strong","", "Parked · " + when(c.saved_at)),
       el("p","", c.next_action || "Resume this checkout"), c.last_check && muted("Last check · " + c.last_check)));
   }
-  if (options.length) block.append(controls(options));
+  const live = options.find(c => c.kind === "terminal");
+  if (live) block.append(div("actions",action("primary", () => attach(live, row),icon("terminal"),live.label)));
+  const other = options.filter(c => c !== live);
+  if (other.length) block.append(controls(other));
   if (row.delivery) {
     const d = row.delivery;
     const history = div("",muted("Reading review reports…"));
@@ -548,4 +552,84 @@ function openWork(card) {
   detail.scrollTop = 0;
 }
 
-refresh();
+const terminal = $("#terminal");
+const screenPane = $("#screen");
+$("#detach").onclick = () => terminal.close();
+terminal.onclose = () => {
+  screenPane.replaceChildren();
+  try {sessionStorage.removeItem("wade-terminal");} catch {}
+};
+
+function findRun(project, run) {
+  return data?.cards.find(card => card.work.local.some(
+    row => row.project === project && row.delivery?.run_id === run));
+}
+
+async function checkpoint(control, run) {
+  const {project} = control;
+  terminal.close();
+  // Give the controller a chance to save the exit before refreshing sources once.
+  try {await request("action", {id: control.id});} catch { /* stale tab */ }
+  await refresh();
+  const card = findRun(project, run);
+  if (card) openWork(card);
+  else if (data) notice.textContent = "The saved work is no longer in this view.";
+}
+
+async function attach(control, row) {
+  const {project, session} = control;
+  const run = row.delivery.run_id;
+  const waiting = el("p", "", "Checking the live terminal…");
+  $("#terminal-title").textContent = project + "  /  " + row.location.branch;
+  screenPane.replaceChildren(waiting);
+  if (!terminal.open) terminal.showModal();
+  const closed = () => {
+    const note = div("session-note", el("h2", "", "Terminal disconnected"),
+      el("p", "", "Check the saved work or try reconnecting to this writer."),
+      div("actions",
+        action("primary", () => checkpoint(control, run), "View checkpoint"),
+        action("secondary", () => attach(control, row), "Reconnect")));
+    screenPane.replaceChildren(note);
+  };
+  try {
+    const result = await request("action", {id: control.id});
+    if (!terminal.open || !waiting.isConnected) return;
+    if (!result.terminal_url) return closed();
+    const url = new URL(result.terminal_url);
+    if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || url.origin === location.origin)
+      return closed();
+    // Only the launch fingerprint goes into the tab's reload state.
+    try {sessionStorage.setItem("wade-terminal", JSON.stringify({project, run, session}));} catch {}
+    const frame = el("iframe");
+    frame.title = "Live writer terminal";
+    frame.referrerPolicy = "no-referrer";
+    frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+    frame.src = url.href;
+    const listener = event => {
+      if (event.source === frame.contentWindow && event.origin === url.origin &&
+          event.data === "crossby-terminal-closed") {
+        window.removeEventListener("message", listener);
+        closed();
+      }
+    };
+    window.addEventListener("message", listener);
+    terminal.addEventListener("close", () => window.removeEventListener("message", listener), {once: true});
+    screenPane.replaceChildren(frame);
+  } catch {
+    if (terminal.open && waiting.isConnected) closed();
+  }
+}
+
+async function boot() {
+  await refresh();
+  let saved;
+  try {saved = JSON.parse(sessionStorage.getItem("wade-terminal"));} catch {}
+  if (!saved?.session || !data) return;
+  const card = findRun(saved.project, saved.run);
+  const control = card?.controls.find(c => c.kind === "terminal" && c.session === saved.session);
+  if (card) openWork(card);
+  if (control) await attach(control, card.work.local[control.row]);
+  else try {sessionStorage.removeItem("wade-terminal");} catch {}
+}
+
+boot();

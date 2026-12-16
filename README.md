@@ -897,6 +897,14 @@ the terminal running `wade ui`. If that terminal is busy, noninteractive or
 inside an agent, copy the command into a separate terminal. With `--offline`,
 you can still recover a local checkpoint. Refresh to pick up new work.
 
+With a Crossby build that supports terminal attachment, choose **Open
+terminal** on a running writer. You'll see the same session as the person
+at the keyboard. You can type in either place. **Detach**, reload or close
+the tab and return later. When the writer exits, **View checkpoint** opens
+the saved work. Keep the original command running while you're away.
+The published Crossby 0.87.1 and 0.87.2 builds support the regular CLI
+and checkpoint recovery only.
+
 Keep the private terminal link to yourself. Use `--no-open` to print it
 without launching the browser. You can close the tab during a run and
 reopen the link later. Keep the terminal open while working. Ctrl+C at an
