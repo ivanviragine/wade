@@ -13,10 +13,13 @@ from tests.integration.delivery_project import git
 from tests.integration.test_delivery import invoke
 from wade.config.loader import ConfigError
 from wade.config.recipes import parse_settings
+from wade.models.config import ProviderID
+from wade.models.continuity import TaskKey
 from wade.models.recipe import DeliveryConfig
 from wade.models.task import Task
 from wade.providers.markdown import MarkdownIssueProvider
-from wade.services import approval
+from wade.services import approval, task_status
+from wade.utils.filelock import file_lock
 from wade.utils.http import HTTPClient
 
 TASKS = """## #42 Retry a timeout
@@ -195,6 +198,12 @@ def test_github_issue_commands_cannot_inherit_another_gh_repo(
             elif args[2] == "create":
                 output = url
             elif args[2] == "edit":
+                key = TaskKey(provider=ProviderID.GITHUB, scope="github.com/team/app", task_id="42")
+                with (
+                    pytest.raises(BlockingIOError),
+                    file_lock(task_status.lock_path(key), blocking=False, create_parent=False),
+                ):
+                    pytest.fail("A second local writer acquired the task during the edit.")
                 raw["body"] = Path(args[args.index("--body-file") + 1]).read_text()
             elif args[2] == "comment":
                 assert "Looks good" in args

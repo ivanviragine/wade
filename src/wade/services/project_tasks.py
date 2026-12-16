@@ -24,9 +24,10 @@ from wade.providers.base import AbstractTaskProvider
 from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
-from wade.services import approval, delivery_preview, personal, project_setup
+from wade.services import approval, delivery_preview, personal, project_setup, task_status
 from wade.services.continuity import task_scope
 from wade.ui.console import literal
+from wade.utils.filelock import file_lock
 from wade.utils.http import APIError
 from wade.utils.process import CommandError
 
@@ -220,7 +221,7 @@ def update(source: Project, number: str, file: Path | None, comment: str | None)
     if body is None and not comment:
         raise ValueError("Supply --plan-file, --comment or a suggested --status.")
     _confirm(source, action, args)
-    with provider(source) as client:
+    with file_lock(task_status.lock_path(key), create_parent=False), provider(source) as client:
         current, identity, _, current_home = delivery_preview.resolve_task(
             source.checkout, source.config, number
         )
