@@ -27,6 +27,9 @@ def entries(path: Path) -> list[Entry]:
         entry = Entry.model_validate(item.model_dump())
         for run in runs:
             if run.checkout == Path(item.path) and run.branch == item.branch:
+                # A published task describes a specific head. The branch may be reused.
+                if run.phase == "published" and run.head != item.head:
+                    break
                 entry.task = run.preview.key.task_id
                 entry.phase = run.phase
                 entry.pr = run.pr.number if run.pr else None

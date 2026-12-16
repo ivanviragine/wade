@@ -22,7 +22,9 @@ def find_config_file(start: Path | None = None) -> Path | None:
 
     while True:
         candidate = current / CONFIG_FILENAME
-        if candidate.is_file():
+        # A broken link is still an explicit local choice. Report it instead of
+        # accidentally loading settings from a parent checkout.
+        if candidate.is_symlink() or candidate.exists():
             return candidate
         parent = current.parent
         if parent == current:

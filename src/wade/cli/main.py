@@ -50,8 +50,12 @@ review_app = typer.Typer(
 
 def cli_main() -> None:
     args = sys.argv[1:]
-    if args and args[0].isdigit():
-        args = ["implement", *args]
+    for index, argument in enumerate(args):
+        if argument in ("-v", "--verbose"):
+            continue
+        if argument.isdigit():
+            args.insert(index, "implement")
+        break
     try:
         app(args=args)
     except ConfigError as exc:

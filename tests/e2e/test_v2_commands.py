@@ -63,7 +63,8 @@ def test_shortcut_previews_the_same_task_without_creating_a_checkout(project: Pa
     before = git(project, "worktree", "list", "--porcelain")
     result = json.loads(run(project, "42", "--preview", "--json"))
     explicit = json.loads(run(project, "implement", "42", "--json"))
-    assert result["key"] == explicit["key"]
+    verbose = json.loads(run(project, "--verbose", "42", "--preview", "--json"))
+    assert result["key"] == explicit["key"] == verbose["key"]
     assert result["key"]["task_id"] == "42" and result["target"]["base"] == "integration"
     assert result["recipe"] == explicit["recipe"]
     assert git(project, "worktree", "list", "--porcelain") == before
@@ -86,8 +87,16 @@ def test_config_and_method_checks_use_their_distinct_sources(project: Path) -> N
     assert "writer" in run(project, "skills", "check")
     path = project / ".wade.yml"
     path.write_text("version: 2\n")
-    assert "version: 3" in run(project, "check-config", code=3)
+    error = run(project, "check-config", code=3)
+    assert f"INVALID_CONFIG\npath={path}\n" in error and "version: 3" in error
     assert path.read_text() == "version: 2\n"
+    local = project / "local.yml"
+    path.rename(local)
+    path.symlink_to(local)
+    for args in (("check-config",), ("knowledge", "status")):
+        assert "regular file" in run(project, *args, code=3 if args[0] == "check-config" else 1)
+    local.unlink()
+    assert "regular file" in run(project, "check-config", code=3)
     path.unlink()
     assert "CONFIG_NOT_FOUND" in run(project, "check-config", code=1)
 

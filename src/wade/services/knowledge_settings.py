@@ -7,13 +7,13 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from wade.config import loader
-from wade.config.recipes import parse_settings
 from wade.git import repo
 from wade.git.checkout import checkout_locations
 from wade.git.delivery import local_default, origin_fingerprint
 from wade.git.knowledge import publication_ref
 from wade.models.config import KnowledgeConfig, ProviderID
 from wade.services.delivery import records
+from wade.services.project_setup import check_local
 
 
 class KnowledgeSettings(BaseModel, frozen=True):
@@ -80,8 +80,8 @@ def knowledge_settings(start: Path | None = None) -> KnowledgeSettings:
         except (repo.GitError, records.DeliveryError) as exc:
             raise loader.ConfigError(f"Cannot verify the worktree for knowledge. {exc}") from exc
     file = loader.find_config_file(path)
-    if file and not file.is_symlink():
-        config = parse_settings(file.read_bytes())
+    if file:
+        config = check_local(file.parent)
         default = local_default(checkout[0]) if checkout else None
         return KnowledgeSettings(
             project_root=file.parent,

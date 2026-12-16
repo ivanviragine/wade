@@ -76,7 +76,7 @@ def test_optional_section_is_loaded_and_preserved_without_network(tmp_path: Path
         assert config.github_projects.target.number == 7
         assert config.github_projects.wip.limit == 0
         assert config.github_projects.ranking.factors[0].weight == 2
-        assert check_local(path.parent) == path
+        assert check_local(path.parent) == config
 
     assert yaml.safe_load(path.read_text())["github_projects"] == settings
     assert parse_config_file(path).github_projects == config.github_projects

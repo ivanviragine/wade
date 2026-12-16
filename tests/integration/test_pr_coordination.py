@@ -368,6 +368,20 @@ def test_worktree_commands_follow_a_managed_checkout_until_verified_cleanup(
     assert site.requests == before
 
 
+def test_reusing_a_branch_for_other_work_does_not_reuse_its_task(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    git(run.root, "worktree", "remove", str(run.checkout))
+    git(run.root, "branch", "-m", run.branch, "previous-task")
+    git(run.root, "worktree", "add", "-b", run.branch, str(run.checkout), run.start)
+    assert invoke("cd", run.branch).strip() == str(run.checkout)
+    rows = json.loads(invoke("worktree", "list", "--json"))
+    row = next(item for item in rows if item["path"] == str(run.checkout))
+    assert row["task"] is row["pr"] is row["run_id"] is None
+    assert "Select one checkout" in invoke("cd", "42", code=1)
+
+
 def test_cleanup_preserves_unreadable_recovery_evidence(
     site: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:

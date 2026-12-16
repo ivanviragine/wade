@@ -46,10 +46,12 @@ function icon(name) {
   return svg;
 }
 
-// Only save the palette for this browser origin. System mode tracks OS changes in CSS.
+// Only save the palette for this browser origin.
 const theme = $("#theme");
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
 function showTheme() {
-  document.documentElement.dataset.theme = theme.value;
+  const dark = theme.value === "dark" || (theme.value === "system" && systemDark.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
   const picker = $(".theme");
   picker.title = "Color theme · " + theme.selectedOptions[0].text;
   picker.querySelector("svg")?.remove();
@@ -60,6 +62,7 @@ try {
   if (saved === "dark" || saved === "light") theme.value = saved;
 } catch { /* Storage is optional. */ }
 showTheme();
+systemDark.addEventListener("change", showTheme);
 theme.onchange = () => {
   showTheme();
   try {
@@ -194,7 +197,7 @@ async function refresh() {
     const selected = selector.value;
     selector.replaceChildren(new Option("All repositories", ""), ...projects().map(s => new Option(s.project, s.project)));
     if (projects().some(s => s.project === selected)) selector.value = selected;
-    $("#fresh").textContent = (data.offline ? "Offline · " : "Updated ") + clock(data.refreshed);
+    $("#fresh").replaceChildren(data.offline ? "Offline " : "Updated ", el("time", "", clock(data.refreshed)));
     $("#date").textContent = new Date(data.day + "T12:00:00").toLocaleDateString([], {weekday:"long", month:"long", day:"numeric"});
     notice.textContent = "";
     if (detail.open) detail.close();

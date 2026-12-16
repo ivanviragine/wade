@@ -11,7 +11,7 @@ from crossby.config.defaults import get_defaults
 from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
-from wade.config.loader import CONFIG_FILENAME, ConfigError, find_config_file
+from wade.config.loader import CONFIG_FILENAME, ConfigError
 from wade.config.recipes import DEFAULTS, parse_settings
 from wade.git.checkout import checkout_locations, primary_checkout
 from wade.git.delivery import (
@@ -54,16 +54,15 @@ def _local_file(root: Path) -> bytes | None:
     return file.read_bytes() if file.exists() else None
 
 
-def check_local(path: Path) -> Path | None:
-    """Inspect local edits. Managed delivery still selects settings from its target."""
-    file = find_config_file(path)
-    if file is None:
-        return None
-    data = _local_file(file.parent)
+def check_local(root: Path) -> DeliveryConfig:
+    """Read local edits for inspection only. Delivery uses the approved target."""
+    try:
+        data = _local_file(root)
+    except OSError as exc:
+        raise ConfigError(f"Cannot read {root / CONFIG_FILENAME}. Check file permissions.") from exc
     if data is None:
-        raise ConfigError("Cannot read the project file.")
-    parse_settings(data)
-    return file
+        raise ConfigError(f"Cannot read {root / CONFIG_FILENAME}.")
+    return parse_settings(data)
 
 
 def _documented_checks(root: Path) -> tuple[str, ...]:
@@ -120,7 +119,7 @@ def propose(
         )
         models = get_defaults(tool)
         mapping = {
-            tier: ModelChoice(model=getattr(models, tier))
+            tier: ModelChoice(model=getattr(models, tier), effort=getattr(models, f"{tier}_effort"))
             for tier in Complexity
             if getattr(models, tier)
         }
@@ -158,7 +157,7 @@ def propose(
             recipes=Recipes(by_complexity=DEFAULTS),
         )
         content = yaml.safe_dump(
-            config.model_dump(mode="json", exclude_unset=True), sort_keys=False
+            config.model_dump(mode="json", exclude_unset=True, exclude_none=True), sort_keys=False
         ).encode()
         parse_settings(content)
     return Setup(

@@ -98,11 +98,6 @@ def _ok(result: Any) -> Any:
     return result
 
 
-def _gh_task_calls(gh: MockGhCli) -> list[list[str]]:
-    """GitHub issue CRUD/closing operations — never allowed for ClickUp tasks."""
-    return [call for call in _read_gh_log(gh["log_file"]) if call and call[0] == "issue"]
-
-
 def test_list_read_and_update_do_not_coerce_or_fall_back(
     e2e_repo: Path, mock_gh_cli: MockGhCli, clickup: ClickUp
 ) -> None:
@@ -118,7 +113,7 @@ def test_list_read_and_update_do_not_coerce_or_fall_back(
     assert refused.returncode and not clickup.writes_to("0042")
     _ok(_wade(args, e2e_repo, clickup, WADE_MOCK_CLICKUP_CONFIRM="yes"))
     assert [comment["id"] for comment in clickup.state()["comments"]] == ["0042"]
-    assert not clickup.writes_to("42") and not _gh_task_calls(mock_gh_cli)
+    assert not clickup.writes_to("42") and not _read_gh_log(mock_gh_cli["log_file"])
 
 
 def test_unresolvable_task_never_creates_a_replacement(
@@ -131,4 +126,4 @@ def test_unresolvable_task_never_creates_a_replacement(
         WADE_MOCK_CLICKUP_CONFIRM="yes",
     )
     assert result.returncode and all(row["method"] == "GET" for row in clickup.log())
-    assert not clickup.state()["tasks"] and not _gh_task_calls(mock_gh_cli)
+    assert not clickup.state()["tasks"] and not _read_gh_log(mock_gh_cli["log_file"])

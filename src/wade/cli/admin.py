@@ -10,6 +10,7 @@ from typing import Annotated
 import typer
 from crossby.models.ai import AIToolID
 
+from wade.config.loader import find_config_file
 from wade.models.config import ProviderID
 
 admin_app = typer.Typer()
@@ -81,15 +82,16 @@ def check_config() -> None:
     """Check the local file without changing or approving it."""
     from wade.services import project_setup
 
-    try:
-        path = project_setup.check_local(Path.cwd())
-    except project_setup.SETUP_ERRORS as exc:
-        typer.echo(f"INVALID_CONFIG {exc}", err=True)
-        raise typer.Exit(3) from None
+    path = find_config_file(Path.cwd())
     if not path:
-        typer.echo("CONFIG_NOT_FOUND", err=True)
+        typer.echo("CONFIG_NOT_FOUND")
         raise typer.Exit(1)
-    typer.echo(f"VALID_CONFIG path={path}")
+    try:
+        project_setup.check_local(path.parent)
+    except project_setup.SETUP_ERRORS as exc:
+        typer.echo(f"INVALID_CONFIG\npath={path}\nerror: {exc}")
+        raise typer.Exit(3) from None
+    typer.echo(f"VALID_CONFIG\npath={path}")
 
 
 @admin_app.command("shell-init")

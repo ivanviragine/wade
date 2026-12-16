@@ -1036,6 +1036,8 @@ and the effect of a new commit.
 `wade worktree list --json` includes checkouts created outside WADE.
 `wade cd` and `wade worktree cd` print the path for an exact branch,
 checkout path or managed task. If two rows match, use the full path.
+When a published branch points to a different commit, find it by path or
+branch. WADE leaves the previous task and PR out of its listing.
 `wade worktree remove` is for verified merged deliveries. Local changes,
 a saved checkpoint or an unresolved recovery keep the checkout in place.
 

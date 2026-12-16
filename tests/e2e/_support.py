@@ -66,6 +66,12 @@ def _run(
         run_env.update(env)
     command = [WADE]
     if confirmed:
+        # The test-only operator imports the package from this interpreter.
+        # Refuse to mix its writes with reads from a different installation.
+        cli = shutil.which(WADE, path=run_env["PATH"])
+        assert cli and Path(cli).resolve().parent == Path(sys.executable).parent.resolve(), (
+            "Run CLI contracts from the same environment as the installed wade command."
+        )
         # Emulate one terminal decision only for a disposable mock tracker.
         state_dir = Path(run_env["WADE_MOCK_GH_STATE"]).parent
         assert shutil.which("gh", path=run_env["PATH"]) == str(state_dir / "mock_bin/gh")

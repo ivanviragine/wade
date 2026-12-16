@@ -24,6 +24,7 @@ from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.services import approval, project_setup
 from wade.services.delivery_preview import preview, read_task
+from wade.services.knowledge_settings import knowledge_settings
 from wade.services.project_setup import propose, resolve_target, save_setup
 from wade.utils.http import HTTPClient
 
@@ -82,6 +83,29 @@ def approve(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     if not (project / ".wade.yml").exists():
         (project / ".wade.yml").write_text(RULES)
     assert save_setup(propose(project), draft_only=False)
+
+
+def test_config_read_failure_is_actionable(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = project / ".wade.yml"
+    path.write_text(RULES)
+    read = Path.read_bytes
+
+    def denied(file: Path) -> bytes:
+        if file == path:
+            raise PermissionError("Access denied")
+        return read(file)
+
+    monkeypatch.setattr(Path, "read_bytes", denied)
+    with pytest.raises(ConfigError, match=r"Cannot read .*\.wade.yml"):
+        knowledge_settings(project)
+
+
+def test_init_uses_crossby_tier_effort(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mapping = project_setup.get_defaults("codex").model_copy(update={"complex_effort": "high"})
+    monkeypatch.setattr(project_setup, "get_defaults", lambda tool: mapping)
+    models = yaml.safe_load(propose(project, ai=AIToolID.CODEX).content)["models"]["codex"]
+    assert models["complex"]["effort"] == "high"
+    assert "effort" not in models["easy"]
 
 
 def test_fresh_setup_and_both_cli_views(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
