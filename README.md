@@ -937,8 +937,8 @@ author–reviewer pairings within each stage. A planner and a writer can
 use the same tool but answer different review questions.
 
 Each row covers whole runs, so the same work can appear in multiple rows.
-**Sent** counts confirmed publications, including drafts. A PR that merged
-after further pushes or a change of target appears under **changed**.
+**Sent** counts confirmed publications, including drafts. A later push or change
+of target appears under **changed**, even on an open PR.
 **Reviews** counts runs with a completed assessment or a decisive PR response
 from that reviewer. Pending requests, abandoned attempts and work without
 a PR remain visible. **Approvals** counts recorded decisions beyond launch.

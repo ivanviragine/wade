@@ -155,13 +155,10 @@ def _published(
     status = "skipped" if choice.optional and not rounds else "not started"
     if rounds or reviewers:
         status = "pending"
+    approved = {actor for actor, result in reviewers.items() if result in ("approved", "clean")}
     if "changes requested" in reviewers.values():
         status = "changes requested"
-    elif (
-        reviewers
-        and all(r in ("approved", "clean") for r in reviewers.values())
-        and named.issubset(reviewers)
-    ):
+    elif approved and named <= approved:
         status = "approved"
     return Review(stage="pr_review", target=head, result=status, rounds=rounds, reviewers=reviewers)
 
@@ -182,14 +179,15 @@ def _visible(run: Run, rules: Exclusions) -> bool:
     )
 
 
-def _visible_plan(plan: PlanRun, rules: Exclusions) -> bool:
+def _visible_plan(plan: PlanRun, rules: Exclusions, gaps: list[str]) -> bool:
     if plan.target.config.exclude:
         rules = personal.combine(rules, plan.target.config.exclude)
     for key, alias in delivery_preview.plan_links(plan).items():
         if key.task_id in rules.tasks or alias in rules.tasks:
             return False
         if key.provider == ProviderID.CLICKUP and (rules.tasks or rules.lists):
-            # A plan alone cannot confirm the current custom ID or list while offline.
+            # A plan alone cannot confirm the current custom ID or list.
+            gaps.append("ClickUp plan metadata withheld because of active task or list filters.")
             return False
     return True
 
@@ -274,8 +272,10 @@ def _sample(
                 work.head,
             )
         )
-        if any(a.action == "draft" for a in approvals):
-            reviews[-1] = reviews[-1].model_copy(update={"disputed": 1})
+        # Sharing a disputed assessment as a draft is an explicit intervention.
+        disputes = sum(a.action == "draft" for a in approvals)
+        if disputes:
+            reviews[-1] = reviews[-1].model_copy(update={"disputed": disputes})
         if work.feedback:
             feedback.update(work.feedback.outcomes.values())
         pub = work.publication
@@ -314,7 +314,8 @@ def _sample(
                 )
             )
         else:
-            reviews.append(_internal("pr_review", [], bool(recipe.pr_review), None))
+            waiting = work.phase != "published" and recipe.pr_review is not None
+            reviews.append(_internal("pr_review", [], waiting, None))
         if work.phase == "published":
             finished = delivered or work.updated
     elif work.phase == "ready":
@@ -357,14 +358,14 @@ def collect(repo: str | None = None, *, offline: bool = False) -> Statistics:
         for r in records.history(common)
         if r.root == root and r.repository == repository and _visible(r, rules)
     ]
+    gaps = ["Offline · no live PR outcomes."] if offline else []
     origin = origin_fingerprint(root)
     plans = {
         p.id: p
         for p in records.plans(common)
-        if p.root == root and p.origin == origin and _visible_plan(p, rules)
+        if p.root == root and p.origin == origin and _visible_plan(p, rules, gaps)
     }
     standalone = [p for p in plans.values() if not p.inline]
-    gaps = ["Offline · no live PR outcomes."] if offline else []
     budgets, observations = _observations(
         [r for r in runs if r.pr and r.pr.repository == repository], offline, gaps
     )

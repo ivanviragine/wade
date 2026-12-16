@@ -288,6 +288,7 @@ def test_dispute_only_does_not_change_pr(
     assert report["totals"]["delivered"] == 1 and report["totals"]["samples"] == 2
     response, original = report["samples"]
     assert response["delivered"] is None and response["feedback"] == {"disputed": 1}
+    assert response["reviews"][-1]["result"] == "skipped"
     assert original["reviews"][-1]["disputed"] == 1
     assert not original["reviews"][-1]["revised"]
     assert not reviews.writes and not host.review.called
