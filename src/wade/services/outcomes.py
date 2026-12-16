@@ -272,7 +272,17 @@ def _sample(
     finished = delivered = draft = downstream = None
     feedback: Counter[str] = Counter()
     kind = "plan"
+    selected = None
     if isinstance(work, Run):
+        if work.comparison:
+            selected = next(
+                (
+                    item.attempt_id
+                    for item in work.comparison.options
+                    if item.label == work.comparison.selected
+                ),
+                None,
+            )
         started = work.created
         kind = (
             "feedback"
@@ -354,6 +364,7 @@ def _sample(
         interventions=sum(a.action not in {"launch", "plan"} for a in approvals),
         repairs=work.repairs if isinstance(work, Run) else 0,
         attempts=tuple(a.id for a in calls),
+        selected_alternative=selected,
         reviews=tuple(reviews),
         pr=work.pr if isinstance(work, Run) else None,
         delivered=delivered,

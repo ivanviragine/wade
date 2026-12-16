@@ -143,6 +143,8 @@ def start(
     adopted: adoption.Offer | None = None,
     request_review: bool = False,
 ) -> Reply:
+    if adopted:
+        request = adoption.existing_work(request)
     run = preparation.propose(path, request)
     run.status_actions = status_actions
     if adopted:
@@ -195,10 +197,14 @@ def continue_pr(
         use_brief=saved.preview.plan is None,
         accepted=preparation.current_plan(saved, saved.trusted or saved.preview.target),
     )
-    if selection and request.recipe.test_writer:
+    if selection and (request.recipe.test_writer or request.recipe.alternatives):
         # Feedback can consist entirely of disputed comments and no code changes.
         request = request.model_copy(
-            update={"recipe": request.recipe.model_copy(update={"test_writer": None})}
+            update={
+                "recipe": request.recipe.model_copy(
+                    update={"test_writer": None, "alternatives": None}
+                )
+            }
         )
     if request.key != saved.preview.key:
         raise DeliveryError("The PR's tracker changed. Review the task link.")
@@ -276,7 +282,7 @@ def resume(run: Run) -> Reply:
     if not approval.can_confirm() and not records.busy(run):
         return Reply(
             kind="parked",
-            message=f"{run.checkout} · {run.next_action or run.phase}. "
+            message=f"{run.checkout} · {(run.next_action or run.phase).rstrip('.')}. "
             f"Continue in a terminal with {preparation.resume_command(run)}.",
         )
     return controller.resume(run, close)

@@ -11,7 +11,7 @@ import typer
 from wade.models.recipe import Participant, Preview, ReviewChoice
 from wade.models.run import Reply, StatusAction
 from wade.services import requirements
-from wade.services.delivery.adoption import Offer
+from wade.services.delivery.adoption import Offer, existing_work
 from wade.services.delivery.handoff import submit
 from wade.services.delivery_preview import preview
 from wade.services.project_setup import SETUP_ERRORS
@@ -141,7 +141,15 @@ def display_preview(result: Preview, *, reuse: bool = False, draft: bool = False
             f"Test first    {literal(_person(recipe.test_writer))}"
             " · run proposed tests before implementation and verify failure"
         )
-    typer.echo(f"Writer   {literal(_person(recipe.writer))} · {recipe.max_repairs} repairs max")
+    if recipe.alternatives:
+        first, second = recipe.alternatives
+        typer.echo(
+            f"Compare  A · {literal(_person(first))}   B · {literal(_person(second))}\n"
+            "         Two parallel calls on separate local branches. Cost unknown.\n"
+            "         Choose one before checks and review, or keep both for later."
+        )
+    role = "Repair writer" if recipe.alternatives else "Writer"
+    typer.echo(f"{role}   {literal(_person(recipe.writer))} · {recipe.max_repairs} repairs max")
     if recipe.docs_writer:
         typer.echo(
             f"Documentation writer    {literal(_person(recipe.docs_writer))}"
@@ -188,6 +196,8 @@ def run_task(
             if adopted and adopted.task
             else preview(Path.cwd(), task_id, base=base, recipe=recipe, use_brief=use_brief)
         )
+        if adopted:
+            result = existing_work(result)
         if as_json and edit:
             raise typer.BadParameter("Use --edit in an interactive preview without --json.")
         if as_json:
@@ -209,6 +219,8 @@ def run_task(
                 use_brief = prompts.confirm("Use the brief as-is and skip planning?")
                 if use_brief:
                     result = preview(Path.cwd(), task_id, base=base, recipe=recipe, use_brief=True)
+            if adopted:
+                result = existing_work(result)
             actions, warnings = task_status.options(result)
             for warning in warnings:
                 typer.echo(literal(warning))

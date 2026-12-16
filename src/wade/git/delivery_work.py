@@ -158,13 +158,21 @@ def clean(run: Run) -> str:
     return state.checkout.head
 
 
-def commit(run: Run, subject: str, *, on_staged: Callable[[str], None] | None = None) -> str:
+def commit(
+    run: Run,
+    subject: str,
+    *,
+    on_staged: Callable[[str], None] | None = None,
+    expected_tree: str | None = None,
+) -> str:
     """Keep recovery refs for the old commit, partial staging and complete proposed tree."""
     root = run.checkout
     state = candidate.inspect(run)
     head = state.checkout.head
     if not head or not ancestor(root, run.start, head):
         raise GitError("The task head no longer includes its approved starting commit.")
+    if expected_tree and (head != run.start or not state.changes):
+        raise GitError("The starting branch changed before committing the proposal.")
     if not state.changes:
         return head
     before = candidate.contents(root, state)
@@ -184,6 +192,8 @@ def commit(run: Run, subject: str, *, on_staged: Callable[[str], None] | None = 
     staged = candidate.fingerprint(run)
     tree = _git(root, "write-tree")
     _git(root, "update-ref", ref + "/tree", tree)
+    if expected_tree and tree != expected_tree:
+        raise GitError("The proposed edits changed before commit. Inspect the retained files.")
     changed = paths(root, head, tree)
     protect(root, changed)
     submitted = {p for item in state.changes for p in (item.path, item.original_path)}
@@ -263,3 +273,17 @@ def advance_start(root: Path, previous: str, revision: str) -> None:
     if not ancestor(root, previous, revision):
         raise GitError("The base was rewritten. Inspect the starting branch before continuing.")
     _git(root, "merge", "--ff-only", "--no-overwrite-ignore", revision)
+
+
+def remove_alternative(run: Run) -> None:
+    """Remove the approved local branch only if its unreleased commit still matches."""
+    from wade.git import worktree
+
+    if not run.branch.startswith("wade-alt/") or clean(run) != run.head or not run.head:
+        raise GitError("The alternative changed. Inspect the checkout.")
+    worktree.remove_worktree(run.root, run.checkout, force=False)
+    if any(item.branch == run.branch for item in worktree.list_worktrees(run.root)):
+        raise GitError(f"Another checkout uses {run.branch}. Kept the branch.")
+    # The unselected option is deliberately unmerged. Its exact head, not a
+    # merge assumption or a force-delete by name, was approved for removal.
+    _git(run.root, "update-ref", "--no-deref", "-d", f"refs/heads/{run.branch}", run.head)

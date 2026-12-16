@@ -15,7 +15,7 @@ from wade.utils import process
 from wade.utils.templates import load_prompt_template
 
 
-def _task(run: Run) -> str:
+def task_material(run: Run) -> str:
     task, plan = run.preview.task, run.preview.plan
     brief = requirements.material(
         f"{task.id} · {task.title}\n\n{task.body}", run.preview.requirements
@@ -34,12 +34,18 @@ def _test_file(name: str, declared: tuple[str, ...]) -> bool:
     )
 
 
-def _apply(run: Run, changes: Changes, *, tests: bool) -> tuple[tuple[str, ...], str]:
+def proposed_paths(run: Run, changes: Changes) -> tuple[str, ...]:
     target = run.trusted or run.preview.target
     rules = personal.delivery_rules(run.common, target.config.exclude)
     paths = tuple(dict.fromkeys(e.path for e in changes.edits))
     if any(not personal.included(name, rules) for name in paths):
         raise DeliveryError("The specialist proposed an excluded file.")
+    return paths
+
+
+def _apply(run: Run, changes: Changes, *, tests: bool) -> tuple[tuple[str, ...], str]:
+    target = run.trusted or run.preview.target
+    paths = proposed_paths(run, changes)
     if tests:
         if not all(_test_file(name, target.config.project.tests) for name in paths):
             raise DeliveryError("The test writer proposed a non-test path. Check project.tests.")
@@ -86,7 +92,7 @@ def _start_test(run: Run) -> TestFirst:
         if not baseline.passed:
             raise DeliveryError(f"Check the test setup on the starting code. {baseline.detail}")
     prompt = load_prompt_template("test-writer.md").format(
-        task=_task(run),
+        task=task_material(run),
         method=run.methods["writer"],
         locations=", ".join(
             ("test directories and test-named files", *target.config.project.tests)
@@ -201,7 +207,7 @@ def documentation(run: Run, repair: Reply) -> Reply | None:
             return repair
     locations = (run.trusted or run.preview.target).config.project.docs
     prompt = load_prompt_template("docs-writer.md").format(
-        task=_task(run),
+        task=task_material(run),
         findings=repair.message,
         locations=", ".join(("README", "docs/", *locations)),
     )

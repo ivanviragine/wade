@@ -76,6 +76,13 @@ def _proposal(
     )
 
 
+def existing_work(request: Preview) -> Preview:
+    """Adoption already has an implementation. Review that work as supplied."""
+    return request.model_copy(
+        update={"recipe": request.recipe.model_copy(update={"alternatives": None})}
+    )
+
+
 def inspect(
     path: Path,
     task_id: str | None,
@@ -167,7 +174,7 @@ def inspect(
         pull=pull,
         pr=pull.key.number if pull else None,
         target=target,
-        task=task,
+        task=existing_work(task) if task else None,
         proposed=None if task else _proposal(place, target, change, title),
     )
 

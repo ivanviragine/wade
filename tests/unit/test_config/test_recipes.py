@@ -290,3 +290,27 @@ def test_test_first_cannot_run_an_unconfigured_command() -> None:
     config = settings("recipes: {defaults: {test_writer: codex}}")
     with pytest.raises(ConfigError, match=r"checks\.code"):
         resolve_recipe(config, task())
+
+
+def test_alternatives_follow_named_recipe_defaults_and_complexity() -> None:
+    config = settings("""
+models:
+  codex:
+    easy: {model: compact, effort: high}
+recipes:
+  defaults: {alternatives: [codex, claude]}
+  definitions:
+    single: {alternatives: false}
+    compare: {}
+""")
+    pair = resolve_recipe(config, task("easy"), explicit="compare").alternatives
+    assert pair and pair[0].model == "compact" and pair[0].effort == "high"
+    assert [p.tool for p in pair] == ["codex", "claude"]
+    assert not resolve_recipe(config, task(), explicit="single").alternatives
+    assert not resolve_recipe(settings(), task()).alternatives
+
+
+@pytest.mark.parametrize("value", ["[codex]", "[codex, codex, claude]", "[codex, unknown]", "true"])
+def test_invalid_alternatives_fail_at_setup(value: str) -> None:
+    with pytest.raises(ConfigError, match="alternatives"):
+        settings(f"recipes:\n  defaults:\n    alternatives: {value}\n")

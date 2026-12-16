@@ -292,6 +292,13 @@ applying it. Only a demonstrated regression may start a test-first
 implementation. Recheck its files and the combined result at closing.
 A docs repair keeps the original assessment and shares the repair allowance.
 
+`services/delivery/alternatives.py` runs two independent read-only Crossby
+CLI processes on isolated branches. Only the controller saves attempts,
+applies exact proposals and fast-forwards the delivery checkout to a chosen
+commit. Never call delivery, publication or run persistence on a comparison
+checkout. Keep both attempts in usage and attribute the selected approach
+to its reviewer. Comparison cleanup is a separate decision after merge.
+
 For v2 delivery, `services/delivery/controller.py` owns the run in the
 shared Git directory. The Crossby writer child and `wade submit` can
 request completion. Only the controller records decisions and advances
