@@ -83,12 +83,15 @@ def latest(reviews: tuple[ReviewSignal, ...], head: str, name: str, bot: bool) -
     return reply
 
 
-def magoo_report(budget: PublishedReview, head: str, profile: str | None) -> ReviewReport | None:
+def magoo_report(
+    budget: PublishedReview, head: str, profile: str | None, *, base: str | None
+) -> ReviewReport | None:
     """Only a verified run for this PR may satisfy its Magoo requirement."""
     for item in reversed(budget.attempts):
         receipt = item.magoo
         if (
             item.head == head
+            and (base is None or item.base == base)
             and item.outcome == "succeeded"
             and receipt
             and receipt.plan.recipe == budget.magoo_profile == profile
@@ -122,7 +125,7 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
     elif not choice:
         notes.append("WADE review requests disabled.")
     elif choice.runner == "magoo":
-        report = magoo_report(budget, pr.head, choice.profile)
+        report = magoo_report(budget, pr.head, choice.profile, base=health.base_head)
         for attempt in budget.attempts:
             receipt = attempt.magoo
             if not receipt or not attempt.head:
@@ -134,6 +137,8 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
             if outcome == "succeeded":
                 noun = "blocker" if len(receipt.blockers) == 1 else "blockers"
                 label = f"run {receipt.run_id} · {len(receipt.blockers)} {noun}"
+            if attempt.base != health.base_head:
+                label += " · earlier base"
             notes.append(f"Local Magoo {receipt.plan.recipe} · {attempt.head[:10]} · {label}")
         if not report:
             if not choice.optional or pr.head in budget.heads:
@@ -203,7 +208,7 @@ def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
     budget = records.pr_budget(pr.key, None)
     if (
         _running(budget)
-        or magoo_report(budget, pr.head, choice.profile)
+        or magoo_report(budget, pr.head, choice.profile, base=health.base_head)
         or pr.draft
         or pr.state != "OPEN"
     ):
@@ -238,13 +243,13 @@ def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
     report = None
     try:
         findings = magoo.execute(attempt, prior)
-        report = ReviewReport(id=attempt.id, head=pr.head, findings=findings)
+        report = ReviewReport(id=attempt.id, head=pr.head, base=attempt.base, findings=findings)
     finally:
         attempt.finished = datetime.now(UTC)
         records.pr_budget(pr.key, choice, attempt=attempt, report=report, extend=extend)
     after = published.inspect(pr.key)
-    if after.pr.head != pr.head or after.pr.base != pr.base:
-        return f"Magoo reviewed the previous revision {pr.head[:10]}. Refresh the PR."
+    if after.pr.head != pr.head or after.pr.base != pr.base or after.base_head != health.base_head:
+        return "Magoo reviewed an earlier head or base. Refresh the PR."
     noun = "finding" if len(findings) == 1 else "findings"
     message = f"Local Magoo review {attempt.magoo.run_id} · {len(findings)} {noun}."
     if findings:

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests.integration import test_delivery, test_delivery_status, test_pr_coordination
-from tests.integration.delivery_project import PR, fake_writer
+from tests.integration.delivery_project import PR, fake_writer, git
 from tests.integration.test_delivery import CONFIG, SUBMIT, Host, change_base, invoke
 from tests.integration.test_pr_coordination import MERGE, REVIEW, GitHub
 from wade.models.run import FeedbackItem
@@ -378,3 +378,34 @@ def test_deferred_draft_feedback_does_not_require_pr_runner(
     )
     out = invoke("feedback", "--pr", "107")
     assert "Updated draft" in out and (panel / "calls").read_bytes() == calls
+
+
+def test_shared_base_advances_after_review_without_changing_the_pr(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = site.host
+    settings(dev, pr=2)
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(dev, monkeypatch)
+    monkeypatch.setenv("MAGOO_MODE", "p2")
+    assert "Local Magoo review 51" in invoke("implement", "42")
+    before = site.head
+    assert not json.loads(invoke(*MERGE, "--json"))["blockers"]
+    assert "local findings" in invoke("status")
+    change_base(dev, "other.py", "other = True\n")
+    dev.pull["baseRefOid"] = git(dev.root, "rev-parse", "HEAD")
+    current = json.loads(invoke(*REVIEW, "--json"))
+    assert current["missing"] == ["Magoo"] and current["magoo_available"]
+    assert current["rounds"] == 1 and current["limit"] == 2
+    assert json.loads(invoke(*MERGE, "--json"))["blockers"]
+    assert "Waiting for review from Magoo" in invoke("status")
+    assert "local findings" not in invoke("today", "--offline")
+    assert not json.loads(invoke("feedback", "--pr", "107", "--json"))["items"]
+    assert "Local Magoo review 52" in invoke(*REVIEW, "--request")
+    assert "--prior" in reviews(panel)[1]
+    budget = records.pr_budget(PR, None)
+    assert budget.heads == (before, before)
+    assert budget.attempts[-1].base == dev.pull["baseRefOid"]
+    assert not json.loads(invoke(*MERGE, "--json"))["blockers"]
+    assert "Waiting for review from Magoo" not in invoke("status")
+    assert "No additional" in invoke(*REVIEW, "--request")

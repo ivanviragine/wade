@@ -25,7 +25,9 @@ def outstanding(work: Work) -> tuple[str, ...]:
             run = row.delivery
             if not run or run.pr != pull.key or run.head != pull.head or run.base != pull.base:
                 continue
-            if run.magoo_pending:
+            if run.magoo_pending or (
+                run.magoo_base and pull.base_head and run.magoo_base != pull.base_head
+            ):
                 waiting.append("Magoo")
             for bot, names in ((False, run.reviewers), (True, run.bots)):
                 for name in names:
@@ -45,8 +47,9 @@ def progress(run: Run) -> DeliveryFact:
     budget = records.pr_budget(run.pr, None) if run.pr and choice else None
     watching = choice and (not choice.optional or (budget and run.head in budget.heads))
     local = bool(choice and choice.runner == "magoo" and watching)
+    # Join to the observed base after loading the live or cached provider feed.
     report = (
-        coordination.magoo_report(budget, run.head, choice.profile)
+        coordination.magoo_report(budget, run.head, choice.profile, base=None)
         if local and choice and budget and run.head
         else None
     )
@@ -58,6 +61,7 @@ def progress(run: Run) -> DeliveryFact:
         rounds=len(budget.heads) if budget else 0,
         review_limit=budget.limit if budget else 0,
         magoo_pending=local and not report,
+        magoo_base=report.base if report else None,
         local_findings=len(report.findings) if report else 0,
         phase=run.phase,
         base=run.preview.target.base,

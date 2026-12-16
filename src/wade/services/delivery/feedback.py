@@ -49,7 +49,7 @@ def targets(path: Path, number: int | None) -> tuple[Pull, ...]:
 def _reports(pr: Pull) -> tuple[FeedbackItem, ...]:
     items = []
     for report in records.pr_budget(pr.key, None).reports:
-        if report.head != pr.head:
+        if report.head != pr.head or (report.base and pr.base_head and report.base != pr.base_head):
             continue
         for i, finding in enumerate(report.findings, 1):
             items.append(

@@ -13,7 +13,7 @@ from wade.models.run import Pull, ReviewRequest
 from wade.providers import delivery as github
 
 _HEALTH = """
-baseRefOid reviewDecision mergeable mergeStateStatus
+reviewDecision mergeable mergeStateStatus
 reviewRequests(first:100) {
   pageInfo { hasNextPage }
   nodes { requestedReviewer { ... on User { login } ... on Team { combinedSlug } } }

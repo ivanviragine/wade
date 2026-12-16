@@ -48,6 +48,7 @@ class PullFact(_Fact):
     head_repository: str | None
     head: str
     base: str
+    base_head: str | None = None
     state: Literal["draft", "ready", "closed", "merged"]
     created_at: AwareDatetime
     merged_at: AwareDatetime | None = None
@@ -110,6 +111,7 @@ class DeliveryFact(_Fact):
     rounds: int = 0
     review_limit: int = 0
     magoo_pending: bool = False
+    magoo_base: str | None = None
     local_findings: int = 0
 
 

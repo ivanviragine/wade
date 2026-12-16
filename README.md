@@ -628,9 +628,10 @@ for human review without copying the conversation into the PR body.
 Use `wade review pr --pr 107` to check the published PR review,
 then `wade feedback --pr 107 --edit` to work through them alongside any
 GitHub threads. WADE treats open P0, P1 and explicit Blocker findings as
-blocking. A required review needs a complete result for the current head
-with those findings resolved. GitHub approval rules still apply. To share
-comments, inspect and approve them separately in Magoo.
+blocking. A required Magoo review needs a complete result for the current
+head and base with those findings resolved. When the shared base advances,
+use `wade review pr --pr 107 --request` for a new round. GitHub approval
+rules still apply. To share comments, inspect and approve them separately in Magoo.
 
 ### Choose a v2 recipe
 

@@ -223,6 +223,7 @@ class ReviewReport(Settings):
 
     id: str = Field(min_length=1)
     head: str
+    base: str | None = None
     findings: tuple[Finding, ...]
 
 
@@ -296,6 +297,7 @@ class Pull(Settings):
     branch: str
     head: str
     base: str
+    base_head: str | None = None
     body: str
     draft: bool
     state: Literal["OPEN", "MERGED", "CLOSED"]
