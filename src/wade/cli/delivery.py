@@ -104,6 +104,10 @@ def display_preview(result: Preview, *, reuse: bool = False, draft: bool = False
     typer.echo(
         f"Target   {literal(target.base)} at {target.revision[:10]} · {target.reason} · {readiness}"
     )
+    if result.scaffold:
+        typer.echo(
+            f"Draft    Update PR #{result.scaffold.pr.number} from {result.scaffold.head[:10]}"
+        )
     typer.echo(f"PR link  {literal(reference(result))}")
     typer.echo(f"Rules    {literal(source)}")
     typer.echo(f"Recipe   {recipe.name} · {recipe.complexity or 'unknown'} · {recipe.reason}")

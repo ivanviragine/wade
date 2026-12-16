@@ -18,6 +18,7 @@ from wade.models.recipe import (
     Participant,
     Preview,
     ResolvedRecipe,
+    Scaffold,
     Settings,
 )
 from wade.models.task import Complexity
@@ -121,6 +122,44 @@ class ProposedTask(Settings):
     depends_on: tuple[str, ...]
 
 
+class PlanPermission(Settings):
+    """The optional publication limit approved at the start of planning."""
+
+    destination: str
+    repository_id: str | None
+    base: str
+    limit: int = Field(ge=1, le=50)
+    drafts: bool
+
+
+class PlanItem(ProposedTask):
+    revision: str
+    config_digest: str
+    recipe: str
+    existing: TaskKey | None = None
+
+
+class PlanOffer(Settings):
+    destination: str
+    repository: str | None
+    repository_id: str | None
+    parent: TaskKey | None
+    tasks: tuple[PlanItem, ...]
+    drafts: bool
+    content: str
+
+
+class PlanPublication(BaseModel):
+    """One approved proposal. Save a task or PR intent before sending each request."""
+
+    offer: PlanOffer
+    pending: str | None = None
+    created: dict[str, TaskKey] = {}
+    heads: dict[str, str] = {}
+    drafts: dict[str, Scaffold] = {}
+    complete: bool = False
+
+
 class PlanRun(BaseModel):
     """One reviewed bundle, with or without a tracker task at launch."""
 
@@ -151,6 +190,8 @@ class PlanRun(BaseModel):
     approvals: list[Authorization] = []
     reviewed_members: dict[str, str] = {}
     accepted: dict[str, AcceptedPlan] = {}
+    permission: PlanPermission | None = None
+    publication: PlanPublication | None = None
 
 
 class PlanInput(Settings):

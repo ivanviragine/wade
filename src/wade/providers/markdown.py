@@ -337,6 +337,7 @@ def _section_to_task(section: _Section) -> Task:
 
     return Task(
         id=section.id,
+        parent_id=section.meta.get("parent"),
         title=section.title,
         body=section.body,
         state=state,
@@ -617,10 +618,46 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         logger.info("markdown.task_created", task_id=new_id, title=title, path=str(self._path))
         return _section_to_task(section)
 
+    def create_planned(self, title: str, body: str, estimate: str, parent: str | None) -> Task:
+        """Append one verified task, keeping existing bytes and the Git index intact."""
+        with self._lock():
+            raw = self._path.read_bytes().decode() if self._path.exists() else DEFAULT_FILE_HEADER
+            sections = _parse_sections(raw.replace("\r\n", "\n").replace("\r", "\n"))
+            meta = {"state": "open", "labels": "complexity:" + estimate}
+            if parent:
+                if _section_to_task(self._find_section(sections, parent)).state == TaskState.CLOSED:
+                    raise MarkdownProviderError("The parent is closed.")
+                meta["parent"] = parent
+            member = _Section(
+                id=self._generate_id(sections),
+                title=title,
+                meta=meta,
+                body=body.rstrip(),
+                span=(0, 0),
+            )
+            added = _format_section(member)
+            ending = "\r\n" if "\r\n" in raw else "\n"
+            text = (
+                raw + (ending if raw.endswith("\n") else ending * 2) + added.replace("\n", ending)
+            )
+            checked = _parse_sections(text.replace("\r\n", "\n").replace("\r", "\n"))
+            if len(checked) != len(sections) + 1 or _section_to_task(
+                checked[-1]
+            ) != _section_to_task(member):
+                raise MarkdownProviderError(
+                    "Check issue headings or unclosed fences in the plan or tracker."
+                )
+            _atomic_write(self._path, text, newline="")
+            return _section_to_task(member)
+
     def read_task(self, task_id: str) -> Task:
         """Return the task with the given ID. Raises ``TaskNotFoundError`` if absent."""
         _, sections = self._load_sections()
-        return _section_to_task(self._find_section(sections, task_id))
+        task = _section_to_task(self._find_section(sections, task_id))
+        children = [_section_to_task(s) for s in sections if s.meta.get("parent") == task_id]
+        task.subtask_ids = [c.id for c in children]
+        task.has_open_children = any(c.state != TaskState.CLOSED for c in children)
+        return task
 
     def _is_not_found_error(self, error: Exception) -> bool:
         """Tell ``read_task_or_none`` that ``TaskNotFoundError`` means "not found"."""

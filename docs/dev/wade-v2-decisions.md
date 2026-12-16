@@ -193,3 +193,16 @@ Read complexity, base and prerequisite filenames only from top-level Markdown se
 For an automatic lookup, compare the tracker in the primary checkout's committed settings or the exact setup approved at init. Use the requested branch for an explicit target. Check the resolved task again before reuse. A previous tracker can use the same issue number. A newly submitted revision waiting for review takes precedence over automatic reuse of an older answer. Display the saved continuation instead of launching a writer. This applies even when the terminal closed after submission and before collection.
 
 Validate the checkout and task before replacing a saved proposal. Closing a planner without a new answer preserves the previous review blockers. Verify the planner's model and effort before creating a planning checkout. After acceptance, resuming a writer requires only the tools still needed.
+
+
+## P2 · Publish a reviewed plan
+
+**Give publication its own decision.** Keep the default local. Show the actual tracker and each member's target, estimate, prerequisites and resulting recipe together. Editing an estimate changes a plan field and goes through the same review. For unattended runs, include a task limit, destination, base and optional draft permission in the original confirmation. If the proposal exceeds that scope, show it for a separate decision.
+
+**Leave existing task descriptions alone.** One plan for an existing task reuses it. Keep the tracker's current estimate, using the plan as a fallback. For a split, keep the parent on its own target. GitHub's `createIssue` accepts a parent node. [ClickUp creation](https://developer.clickup.com/reference/createtask) takes a parent task ID in the same list. For Markdown, append the child with its parent in metadata. All three preserve the parent's brief and state. The parent can be delivered separately when its children are complete.
+
+**Create prerequisites first.** The dependent's first write contains real task references. This avoids a second edit to every issue and leaves no broken filename links. Use body fields for GitHub so a new repo needs no label setup. Use tags and metadata for ClickUp and Markdown. Read the estimate again at implementation so a later relabel still takes effect.
+
+**Reuse the same plan ID after interruptions.** Save the approved bundle outside the checkout. Record each request before sending it and verify the result in the intended tracker. If the response was lost, find the unique creation marker including closed tasks and subtasks. A missing result requires another decision. A conflicting result remains visible for inspection. A published bundle has permanent task identities. Replanning uses the resulting issue.
+
+**Drafts cost no review rounds.** Share the existing empty-commit operation and push only to a missing branch. No local task branch is required yet. Record the commit before pushing. A lost PR response can be matched against its branch, head, base and plan. Start implementation only on the recorded draft and use normal checks, review and publication to promote that PR. Until then, a PR lookup shows the implementation command.

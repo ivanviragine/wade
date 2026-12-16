@@ -18,6 +18,7 @@ from wade.services.delivery import (
     feedback,
     gates,
     handoff,
+    plan_drafts,
     preparation,
     publication,
     records,
@@ -207,8 +208,7 @@ def start(
     if existing:
         return handoff.progress(existing)
     _preflight(run)
-    if github.find(delivery_work.destination(run), run.branch):
-        raise DeliveryError("An open PR already uses this branch. Use wade resume --pr NUMBER.")
+    plan_drafts.attach(run, github.find(delivery_work.destination(run), run.branch))
     return controller.launch(run, close, continuation=continuation)
 
 

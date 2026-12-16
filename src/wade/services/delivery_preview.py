@@ -17,7 +17,7 @@ from wade.git.checkout import primary_checkout, snapshot
 from wade.git.delivery import origin_fingerprint
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import Checkout, TaskKey
-from wade.models.recipe import AcceptedPlan, DeliveryTarget, Preview
+from wade.models.recipe import AcceptedPlan, DeliveryTarget, PlanMatch, Preview
 from wade.models.task import Task, TaskState, format_task_ref, parse_task_refs
 from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
@@ -112,7 +112,7 @@ def saved_plan(
     explicit: DeliveryTarget | None,
     *,
     reuse: bool,
-) -> AcceptedPlan | None:
+) -> PlanMatch | None:
     """Look up the most recent decision for this task in the selected tracker."""
     history = records.plans(checkout.common_dir)
     if not history:
@@ -132,11 +132,34 @@ def saved_plan(
     for plan in history:
         if plan.origin != origin:
             continue
-        for item in plan.accepted.values():
+        progress = plan.publication
+        if (
+            progress
+            and not progress.complete
+            and (
+                any(matches(key, None) for key in progress.created.values())
+                or any(matches(item.task, item.custom_id) for item in plan.accepted.values())
+            )
+        ):
+            raise ConfigError(f"Finish publication with wade plan --resume {plan.id} --publish.")
+        for name, item in plan.accepted.items():
             if (not explicit or item.base_branch == explicit.base) and matches(
-                item.task, plan.custom_id if item.task == plan.task else None
+                item.task, item.custom_id
             ):
-                return item
+                return PlanMatch(
+                    task=item.task,
+                    base=item.base_branch,
+                    plan=item,
+                    scaffold=progress.drafts.get(name) if progress else None,
+                )
+        if (
+            progress
+            and progress.offer.parent
+            and (not explicit or plan.target.base == explicit.base)
+            and matches(progress.offer.parent, plan.custom_id)
+        ):
+            # The split is not a plan for delivering the whole parent.
+            return PlanMatch(task=progress.offer.parent, base=plan.target.base)
         if (
             reuse
             and not plan.inline
@@ -164,18 +187,20 @@ def preview(
 ) -> Preview:
     checkout = snapshot(path).checkout
     explicit = resolve_target(path, explicit=base) if base is not None else None
-    prior = accepted or saved_plan(
-        checkout, task_id, explicit, reuse=not (use_brief or plan_requested)
+    prior = (
+        PlanMatch(task=accepted.task, base=accepted.base_branch, plan=accepted)
+        if accepted
+        else saved_plan(checkout, task_id, explicit, reuse=not (use_brief or plan_requested))
     )
-    target = explicit or resolve_target(path, plan_base=prior.base_branch if prior else None)
+    target = explicit or resolve_target(path, plan_base=prior.base if prior else None)
     if (
         not accepted
         and not use_brief
         and not plan_requested
         and prior
-        and prior.base_branch == target.base
+        and prior.base == target.base
     ):
-        accepted = prior
+        accepted = prior.plan
     config = target.config
     key = task_key(checkout, config.provider, task_id)
     custom_id = list_id = None
@@ -210,6 +235,7 @@ def preview(
         task=task,
         scope_digest=digest,
         plan=accepted,
+        scaffold=prior.scaffold if prior else None,
         target=target,
         recipe=resolve_recipe(
             config,
@@ -218,5 +244,6 @@ def preview(
             has_plan=accepted is not None,
             use_brief=use_brief,
             plan_requested=plan_requested,
+            estimate=accepted.estimate if accepted else None,
         ),
     )

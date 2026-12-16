@@ -183,15 +183,17 @@ class GitHubProvider(AbstractTaskProvider):
         marker: str,
         label: str | None = None,
         state: TaskState | None = TaskState.OPEN,
+        *,
+        repository: str | None = None,
     ) -> list[Task]:
         """Exhaustively scan matching GitHub issues for one recovery marker."""
-        nwo = self.get_repo_nwo()
+        host, nwo = repository.split("/", 1) if repository else ("", self.get_repo_nwo())
         state_value = "all" if state is None else state.value
         query = f"repos/{nwo}/issues?state={state_value}&per_page=100"
         if label:
             query += f"&labels={quote(label, safe='')}"
         result = run(
-            ["gh", "api", "--paginate", "--slurp", query],
+            ["gh", "api", *(["--hostname", host] if host else []), "--paginate", "--slurp", query],
             check=True,
             retries=3,
         )

@@ -67,6 +67,7 @@ class Host:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.pull: dict[str, object] = {}
+        self.expected_branch = "wade/42"
         self.mutations: list[str] = []
         self.drop = ""
         self.prompt = Mock(return_value=True)
@@ -113,7 +114,7 @@ class Host:
                 raise subprocess.TimeoutExpired(args, timeout)
             return Mock(stdout=json.dumps({"data": {name: {"pullRequest": {"number": 107}}}}))
         if "pullRequests(" in query:
-            assert values.pop("head") == "wade/42"
+            assert values.pop("head") == self.expected_branch
         assert values == {"owner": "example", "name": "test"}
         if self.pull:
             self.pull["headRefOid"] = candidate.branch_tip(self.root, str(self.pull["headRefName"]))

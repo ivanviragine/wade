@@ -187,6 +187,10 @@ def take(plan: PlanRun, submission: PlanInput | None = None) -> PlanInput | None
 
 
 def assign(plan: PlanRun, submission: PlanInput) -> None:
+    if plan.publication:
+        raise DeliveryError(
+            "Already published or in progress. Resume publication or start a new plan."
+        )
     bundle = _members(submission.bundle)
     proposed = tasks(plan, bundle)
     plan.bundle = bundle
@@ -194,3 +198,42 @@ def assign(plan: PlanRun, submission: PlanInput) -> None:
     plan.explanation = submission.explanation
     plan.phase = "submitted"
     plan.accepted.clear()
+
+
+def estimates(source: PlanInput, changes: list[str]) -> PlanInput:
+    """Edit the actual complexity field. Submit the result to the usual plan review."""
+    members = {m.filename: m for m in source.bundle.plans}
+    seen: set[str] = set()
+    for change in changes:
+        name, _, value = change.partition("=")
+        if name not in members or name in seen or value not in set(Complexity):
+            raise DeliveryError("Use one --estimate PLAN-name.md=easy per named plan member.")
+        seen.add(name)
+        member = members[name]
+        parse(member)
+        start = next(
+            h.end
+            for h in scan_markdown_structure(member.markdown).headings
+            if h.level == 2 and h.title.lower() == "complexity"
+        )
+        tail = re.sub(r"^(\s*)\w+", r"\g<1>" + value, member.markdown[start:], count=1)
+        members[name] = member.model_copy(update={"markdown": member.markdown[:start] + tail})
+    bundle = source.bundle.model_copy(update={"plans": tuple(members.values())})
+    return source.model_copy(update={"bundle": bundle})
+
+
+def task_body(member: PlanMember, base: str, dependencies: tuple[str, ...]) -> str:
+    """Replace filename-only fields with the resulting task's actual links."""
+    fields = parse(member)
+    body = fields.body
+    headings = [h for h in scan_markdown_structure(body).headings if h.level <= 2]
+    for i in reversed(range(len(headings))):
+        h = headings[i]
+        if h.title.lower() in ("depends on", "complexity", "base branch"):
+            end = headings[i + 1].start if i + 1 < len(headings) else len(body)
+            body = body[: h.start] + body[end:]
+    parts = ["## Complexity\n\n" + fields.sections["complexity"], f"## Base Branch\n\n{base}"]
+    if dependencies:
+        parts.append("## Dependencies\n\n**Depends on:** " + ", ".join(dependencies))
+    parts.append(body.strip())
+    return "\n\n".join(parts).strip()

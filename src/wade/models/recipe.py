@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, m
 
 from wade.models.activity import Exclusions
 from wade.models.config import KnowledgeConfig, Tracker
-from wade.models.continuity import TaskKey
+from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.skill import BUILTIN_METHODOLOGY_SKILLS, SkillRef, SkillSource
 from wade.models.task import Complexity, Task
 
@@ -144,6 +144,16 @@ class ResolvedRecipe(Settings):
     max_repairs: Limit
 
 
+class Scaffold(Settings):
+    pr: PullRequestKey
+    repository_id: str
+    node_id: str
+    branch: str
+    base: str
+    head: str
+    body_digest: str
+
+
 class AcceptedPlan(Settings):
     """Only a previously accepted plan for the current scope can supply a target."""
 
@@ -153,6 +163,15 @@ class AcceptedPlan(Settings):
     base_branch: str | None = None
     reviewed: bool = False
     plan_id: str | None = None
+    custom_id: str | None = None
+    estimate: Complexity | None = None
+
+
+class PlanMatch(Settings):
+    task: TaskKey
+    base: str | None
+    plan: AcceptedPlan | None = None
+    scaffold: Scaffold | None = None
 
 
 class DeliveryTarget(Settings):
@@ -187,5 +206,6 @@ class Preview(Settings):
     task: Task
     scope_digest: str
     plan: AcceptedPlan | None
+    scaffold: Scaffold | None = None
     target: DeliveryTarget
     recipe: ResolvedRecipe

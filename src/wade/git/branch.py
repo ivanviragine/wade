@@ -302,6 +302,12 @@ def reset_worktree_hard(worktree_path: Path, start_point: str) -> None:
     _run_git("reset", "--hard", "--no-recurse-submodules", destination, cwd=worktree_path)
 
 
+def scaffold_object(repo_root: Path, parent: str, message: str) -> str:
+    """Create the empty commit without taking ownership of a local branch."""
+    tree = _run_git("rev-parse", f"{parent}^{{tree}}", cwd=repo_root).stdout.strip()
+    return _run_git("commit-tree", tree, "-p", parent, "-m", message, cwd=repo_root).stdout.strip()
+
+
 def create_scaffold_commit(
     repo_root: Path,
     branch_name: str,
@@ -321,11 +327,8 @@ def create_scaffold_commit(
         GitError: If the branch does not exist or plumbing commands fail.
     """
     log.info("branch.scaffold_commit", branch=branch_name)
-    tree = _run_git("rev-parse", f"{branch_name}^{{tree}}", cwd=repo_root).stdout.strip()
     parent = _run_git("rev-parse", branch_name, cwd=repo_root).stdout.strip()
-    commit = _run_git(
-        "commit-tree", tree, "-p", parent, "-m", message, cwd=repo_root
-    ).stdout.strip()
+    commit = scaffold_object(repo_root, parent, message)
     _run_git("update-ref", f"refs/heads/{branch_name}", commit, cwd=repo_root)
 
 

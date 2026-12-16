@@ -254,6 +254,22 @@ def plan_cmd(
         None, "--from", help="PLAN.md or PLAN-<slug>.md. Repeat for a bundle."
     ),
     resume: str | None = typer.Option(None, "--resume", help="Continue a saved plan by ID."),
+    publish: bool = typer.Option(False, "--publish", help="Confirm the reviewed task bundle once."),
+    drafts: bool = typer.Option(
+        False, "--drafts", help="Publish with empty draft PRs. No review requests."
+    ),
+    limit: int | None = typer.Option(
+        None,
+        "--publish-up-to",
+        min=1,
+        max=50,
+        help="Include a bounded task publication in launch approval.",
+    ),
+    estimates: list[str] | None = typer.Option(  # noqa: B008
+        None,
+        "--estimate",
+        help="Reassess a corrected plan estimate, e.g. PLAN.md=easy. Repeat per member.",
+    ),
     preview: bool = typer.Option(False, "--preview", help="Inspect without starting a planner."),
     as_json: bool = typer.Option(False, "--json", help="Inspect the proposed or saved plan."),
     issue: str | None = typer.Option(None, "--issue", "-i", help="Plan an existing issue by ID."),
@@ -320,9 +336,9 @@ def plan_cmd(
     from wade.config.loader import find_config_file, is_delivery_file
 
     project = find_config_file()
-    if any((brief, base, recipe, files, resume, preview, as_json)) or (
-        project and is_delivery_file(project)
-    ):
+    if any(
+        (brief, base, recipe, files, resume, preview, as_json, publish, drafts, limit, estimates)
+    ) or (project and is_delivery_file(project)):
         from wade.cli.planning import plan_v2
 
         if any(
@@ -351,6 +367,10 @@ def plan_cmd(
             recipe=recipe,
             files=files or [],
             resume=resume,
+            publish=publish or drafts or limit is not None,
+            drafts=drafts,
+            limit=limit,
+            estimates=estimates or [],
             preview=preview,
             as_json=as_json,
         )

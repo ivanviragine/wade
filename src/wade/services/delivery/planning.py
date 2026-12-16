@@ -265,6 +265,8 @@ def _advance(plan: PlanRun, supplied: PlanInput | None = None) -> None:
             content=member.markdown,
             base_branch=plan.target.base,
             reviewed=plan.recipe.plan_review is not None,
+            custom_id=plan.custom_id,
+            estimate=plan.tasks[0].complexity,
         )
 
 
@@ -286,6 +288,14 @@ def run_local(
             f"Plan on {plan.target.base} with {plan.recipe.name} in {plan.checkout}, "
             "run the displayed plan review and keep the result locally?"
         )
+        if limit := plan.permission:
+            drafts = " and matching draft PRs" if limit.drafts else " without draft PRs"
+            question = (
+                f"Plan and review on {limit.base} in {plan.checkout} with {plan.recipe.name}, "
+                f"then publish up to {limit.limit} reviewed tasks to {limit.destination} "
+                f"on this base{drafts}? Reuse a single existing task or link children to it. "
+                "No comments, PR review requests or merges."
+            )
         if not approval.confirm_action(question, command):
             raise DeliveryError("Planning declined. No checkout created.")
         plan.approvals.append(
@@ -295,6 +305,9 @@ def run_local(
         )
     elif not approval.can_confirm():
         raise DeliveryError(f"Continue planning in a separate terminal with {command}.")
+    if supplied:
+        # An explicit replacement has its own publication decision.
+        plan.permission = None
     with file_lock(plan.common / ".wade" / plan.id, create_parent=False):
         stored = records.plan(plan.common, plan.id)
         if stored and (

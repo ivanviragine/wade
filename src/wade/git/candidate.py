@@ -90,7 +90,10 @@ def ensure_available(run: Run) -> None:
     verify_source(run)
     if run.checkout.exists() or run.checkout.is_symlink():
         raise GitError(f"Work already exists at {run.checkout}. Park or move it first.")
-    if run.branch == run.preview.target.base or branch_tip(run.root, run.branch):
+    expected = run.publication.expected if run.pr else None
+    if run.branch == run.preview.target.base or branch_tip(run.root, run.branch) != expected:
+        if expected:
+            raise GitError("The remote PR branch changed. Check the approved tip before starting.")
         raise GitError(f"Branch {run.branch} already exists on origin. Check the open PR first.")
     if _read(
         run.root, "rev-parse", "--verify", "--quiet", f"refs/heads/{run.branch}", optional=True

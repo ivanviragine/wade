@@ -296,6 +296,13 @@ only submitted material. Keep the bundle and review history outside the
 checkout. A plan correction never spends an implementation review round.
 Use the approved task, base and scope for reuse across worktrees.
 
+For plan publication use `delivery/plan_publication.py`. Require the
+approved bundle or a matching bounded launch decision. Create prerequisites
+first, read back identities with `planned_tasks.py` and use `plan_drafts.py`
+for empty, draft-only PRs. A planning draft has no writer, checkout or
+PR review allowance yet. Verify the recorded draft before implementation.
+Exercise lost replies and changed branches with disposable providers.
+
 In v2, `services/delivery/flow.py` links task eligibility, prepared Git
 work, checks, assessment and publication. Use `git/delivery_work.py` for
 candidate commits, base integration and fast-forward pushes. Keep GitHub

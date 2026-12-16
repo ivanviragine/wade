@@ -68,6 +68,14 @@ def _repo(repository: str, selection: str, *, branch: str | None = None) -> dict
     return repo
 
 
+def issue_repository(repository: str) -> str:
+    """Issue creation alone does not require branch push access."""
+    repo = _repo(repository, "id hasIssuesEnabled")
+    if repo.get("hasIssuesEnabled") is not True or not repo.get("id"):
+        raise ValueError("Check issue access for the selected GitHub repository.")
+    return str(repo["id"])
+
+
 def access(repository: str) -> str:
     repo = _repo(repository, "id viewerPermission")
     if repo.get("viewerPermission") not in ("ADMIN", "MAINTAIN", "WRITE") or not repo.get("id"):
@@ -314,3 +322,44 @@ def resolve_thread(pr: Pull, thread_id: str) -> None:
         "mutation($id:ID!) { resolveReviewThread(input:{threadId:$id}) { thread { id } } }",
         id=thread_id,
     )
+
+
+def issue_identity(repository: str, task_id: str) -> tuple[str, str | None]:
+    """Return the issue's opaque node and verified same-repository parent number."""
+    if not task_id.isascii() or not task_id.isdecimal() or task_id.startswith("0"):
+        raise ValueError("Invalid GitHub issue number.")
+    repo = _repo(repository, "issue(number:" + task_id + "){ id url parent { number url } }")
+    issue = repo.get("issue") or {}
+    prefix = "https://" + repository.lower() + "/issues/"
+    if (
+        not issue.get("id")
+        or str(issue.get("url")).lower() != prefix + task_id
+        or "parent" not in issue
+    ):
+        raise ValueError("Cannot verify the GitHub issue.")
+    parent = issue["parent"]
+    if parent is None:
+        return str(issue["id"]), None
+    if str(parent.get("url")).lower() != prefix + str(parent.get("number")):
+        raise ValueError("The parent belongs to a different GitHub repository.")
+    return str(issue["id"]), str(parent["number"])
+
+
+def create_issue(
+    repository: str, repository_id: str, title: str, body: str, parent_node: str | None
+) -> str:
+    """Use GitHub's native child link in the same write as creation."""
+    result = _request(
+        repository,
+        "mutation($input:CreateIssueInput!) { createIssue(input:$input) { issue { number } } }",
+        input={
+            "repositoryId": repository_id,
+            "title": title,
+            "body": body,
+            **({"parentIssueId": parent_node} if parent_node else {}),
+        },
+    )
+    number = ((result.get("createIssue") or {}).get("issue") or {}).get("number")
+    if type(number) is not int or number < 1:
+        raise ValueError("GitHub did not confirm creation. Check the plan before retrying.")
+    return str(number)

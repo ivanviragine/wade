@@ -131,6 +131,8 @@ def authorize(run: Run, continuation: str) -> bool:
     if target.model_copy(update={"reason": request.target.reason}) != request.target:
         raise DeliveryError("The base changed during approval. Refresh the preview.")
     check_scope(run, target)
+    if run.pr and not run.prepared and github.read(run.pr) != run.publication.confirmed:
+        raise DeliveryError("The planning draft changed during approval. Refresh first.")
     if run.pr and run.prepared:
         current = candidate.inspect(run)
         if (

@@ -96,6 +96,7 @@ def _parse_clickup_task(raw: dict[str, Any]) -> Task:
             for child in raw.get("subtasks") or []
         ),
         id=str(raw.get("id", "")),
+        parent_id=str(raw["parent"]) if raw.get("parent") else None,
         title=raw.get("name", ""),
         body=body,
         state=state,
@@ -217,6 +218,8 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         marker: str,
         label: str | None = None,
         state: TaskState | None = TaskState.OPEN,
+        *,
+        include_subtasks: bool = False,
     ) -> list[Task]:
         """Exhaustively scan the configured list for one recovery marker."""
         matches: list[Task] = []
@@ -224,7 +227,7 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         while True:
             params: dict[str, Any] = {
                 "page": str(page),
-                "subtasks": "false",
+                "subtasks": "true" if include_subtasks else "false",
                 "include_closed": "true" if state is None or state == TaskState.CLOSED else "false",
                 "list_ids[]": self._list_id,
             }
@@ -247,6 +250,21 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
                 break
             page += 1
         return matches
+
+    def create_planned(self, title: str, body: str, estimate: str, parent: str | None) -> str:
+        """Send one creation to the selected List. Read the result separately."""
+        data = self._client.post(
+            f"/api/v2/list/{_segment(self._list_id)}/task",
+            json={
+                "name": title,
+                "markdown_content": body,
+                "tags": ["complexity:" + estimate],
+                **({"parent": parent} if parent else {}),
+            },
+        )
+        if not data.get("id"):
+            raise ValueError("ClickUp did not confirm the new task.")
+        return str(data["id"])
 
     def create_task(
         self,

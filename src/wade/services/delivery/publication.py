@@ -85,6 +85,21 @@ def summary(run: Run, result: Verdict, paths: tuple[str, ...], body: str) -> str
     )
 
 
+def draft_body(reference_line: str, content: str) -> str:
+    """Keep the accepted plan outside the summary that delivery will replace."""
+    if _CLOSE.search(content):
+        raise DeliveryError("Remove issue closing keywords from the plan before sharing a draft.")
+    summary = replace_owned_section(
+        "",
+        name="summary",
+        heading=None,
+        content=reference_line + "\n\nPlanned work. Implementation pending.",
+    )
+    return replace_owned_section(
+        summary, name="plan", heading=None, content=content.strip().replace("@", "&#64;")
+    )
+
+
 def _match(run: Run, pull: Pull, head: str, result: Verdict) -> None:
     if (
         pull.key.repository != run.repository

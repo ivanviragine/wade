@@ -30,6 +30,10 @@ class ContinuityError(ValueError):
     """No safe checkpoint could be saved or selected."""
 
 
+class NoCheckpointError(ContinuityError):
+    """A verified empty lookup may be a planned draft without a writer."""
+
+
 class _ExcludedBranchError(ContinuityError):
     """Do not return a previously saved handoff on an excluded branch."""
 
@@ -66,8 +70,8 @@ def _snapshot(path: Path) -> Snapshot:
         raise ContinuityError(str(exc)) from exc
 
 
-def task_key(checkout: Checkout, provider: ProviderConfig, task_id: str) -> TaskKey:
-    """Qualify a provider's exact ID without making a network request."""
+def task_scope(checkout: Checkout, provider: ProviderConfig) -> str:
+    """Resolve the tracker before a new task has an identity."""
     if provider.name == ProviderID.GITHUB:
         scope = checkout.repository
     elif provider.name == ProviderID.CLICKUP:
@@ -80,7 +84,16 @@ def task_key(checkout: Checkout, provider: ProviderConfig, task_id: str) -> Task
         scope = str((primary_checkout(checkout.path) / file).resolve())
     if not scope or not scope.strip():
         raise ContinuityError(f"Missing repository or account for {provider.name}.")
-    return TaskKey(provider=provider.name, scope=scope, task_id=validate_task_id(task_id))
+    return scope
+
+
+def task_key(checkout: Checkout, provider: ProviderConfig, task_id: str) -> TaskKey:
+    """Qualify a provider's exact ID without making a network request."""
+    return TaskKey(
+        provider=provider.name,
+        scope=task_scope(checkout, provider),
+        task_id=validate_task_id(task_id),
+    )
 
 
 def _task_selector(
@@ -276,7 +289,7 @@ def resume(
     if not choices:
         if notices:
             raise ContinuityError("\n".join(notices))
-        raise ContinuityError("No matching checkpoint. Use wade park to save local work.")
+        raise NoCheckpointError("No matching checkpoint. Use wade park to save local work.")
     if task_id is None and pr is None and branch is None:
         local = [c for c in choices if _filename(c.snapshot.checkout) == _filename(here)]
         if not local and notices:
