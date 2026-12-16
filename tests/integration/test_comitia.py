@@ -326,3 +326,28 @@ def test_delivery_shows_the_recovered_attempt_once(
     assert plan_review.outcome == "succeeded"
     assert delivered == plan_review
     assert len(list(panel.glob("*.report"))) == 1
+
+
+def test_interrupt_while_waiting_for_native_run_reattaches(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    process = comitia.subprocess
+
+    def interrupt(
+        args: list[str], *, cwd: Path, capture_output: bool = False, timeout: int | None = None
+    ) -> object:
+        result = process.run(args, cwd=cwd, capture_output=capture_output, timeout=timeout)
+        if args[1] == "run":
+            assert result.returncode == 0
+            raise KeyboardInterrupt
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(comitia, "subprocess", Mock(run=interrupt))
+        invoke("plan", "--issue", "42", "--from", file(host), code=130)
+    job = saved(host)
+    assert not job.accepted
+    assert "Plan reviewed." in invoke("plan", "--resume", job.id)
+    assert len(list(panel.glob("*.report"))) == 1
+    (review,) = saved(host).attempts
+    assert review.outcome == "succeeded" and review.comitia and review.comitia.run_id == 82

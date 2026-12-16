@@ -194,7 +194,6 @@ def _run(
         )
         plan.attempts.append(attempt)
         records.save(plan)
-        attempt.outcome = "failed"
         try:
             # Do not pipe, answer or replace Comitia's native approval. Its CLI
             # checks this exact plan ID again and renders the full review live.
@@ -213,8 +212,15 @@ def _run(
                 attempt.assessment = result
             attempt.outcome = "succeeded"
             return result
+        except (DeliveryError, OSError):
+            if attempt.outcome == "running":
+                attempt.outcome = "failed"
+            raise
         finally:
-            runtime.finish(plan, attempt)
+            # Ctrl+C can interrupt our wait after the panel saved its report.
+            # Leave the original attempt running for the same lookup as a crash.
+            if attempt.outcome != "running":
+                runtime.finish(plan, attempt)
 
 
 def _last_review(plan: PlanRun) -> ComitiaReview | None:
@@ -239,8 +245,9 @@ def recover(plan: PlanRun, command: str) -> None:
     receipt = attempt.comitia
     if not receipt or (attempt.outcome != "running" and receipt.status != "awaiting_report"):
         return
-    previous = _last_review(plan) if receipt.prior else None
+    attempt.outcome = "running"
     receipt.status = "awaiting_report"
+    previous = _last_review(plan) if receipt.prior else None
     try:
         result = _report(plan.checkout, executable(), receipt, previous)
     except DeliveryError as exc:
