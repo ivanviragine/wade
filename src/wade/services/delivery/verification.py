@@ -248,6 +248,17 @@ def ensure_current(run: Run) -> None:
         )
 
 
+def _tail(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
+    # Python can return partial bytes on timeout even for text commands.
+    def last(stream: str | bytes | None, size: int) -> str:
+        if not stream:
+            return ""
+        text = stream.decode(errors="replace") if isinstance(stream, bytes) else stream
+        return text.strip()[-size:]
+
+    return (last(stdout, 1700) + "\n" + last(stderr, 700)).strip()
+
+
 def execute(run: Run, command: str) -> CheckResult:
     target = run.trusted or run.preview.target
     # Keep just the digest. Environment values can contain credentials.
@@ -275,15 +286,13 @@ def execute(run: Run, command: str) -> CheckResult:
         detail = (
             "passed"
             if passed
-            else (result.stdout.strip()[-1700:] + "\n" + result.stderr.strip()[-700:]).strip()
-            or f"exit {result.returncode}"
+            else _tail(result.stdout, result.stderr) or f"exit {result.returncode}"
         )
     except subprocess.TimeoutExpired as exc:
         unit = "second" if timeout == 1 else "seconds"
         passed, detail = False, f"Check timed out after {timeout} {unit}."
-        for stream, size in ((exc.stdout, 1700), (exc.stderr, 700)):
-            if stream:
-                detail += "\n" + stream[-size:].decode(errors="replace").strip()
+        if output := _tail(exc.stdout, exc.stderr):
+            detail += "\n" + output
     except process.CommandError:
         passed, detail = False, "Check could not start. Check its environment."
     ensure_current(run)

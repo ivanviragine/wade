@@ -928,3 +928,20 @@ def test_knowledge_cli_uses_approved_delivery_and_keeps_feedback_pending(
     assert not (run.checkout / "NOTES.ratings.jsonl").exists()
     assert (run.checkout / "NOTES.md").read_text() == notes
     assert not host.mutations
+
+
+@pytest.mark.parametrize("move", [("--detach",), ("-c", "other")])
+def test_switched_delivery_checkout_cannot_redirect_knowledge(
+    host: Host, move: tuple[str, ...]
+) -> None:
+    from wade.config.loader import ConfigError
+    from wade.services.knowledge_settings import knowledge_settings
+
+    change_base(host, ".wade.yml", CONFIG + "knowledge: {enabled: true}\n")
+    run = submitted(host)
+    git(run.checkout, "switch", *move)
+    (run.checkout / ".wade.yml").write_text(
+        "version: 2\nknowledge: {enabled: true, path: other.md}\n"
+    )
+    with pytest.raises(ConfigError, match="branch"):
+        knowledge_settings(run.checkout)

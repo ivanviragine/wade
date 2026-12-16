@@ -27,38 +27,41 @@ class KnowledgeSettings(BaseModel, frozen=True):
 
 def _worker(root: Path, common: Path) -> KnowledgeSettings | None:
     """Use the approved snapshot even if the checkout has no project file yet."""
-    if repo.is_head_attached(root):
-        branch = repo.get_current_branch_ref(root)
-        for run in records.history(common):
-            if run.checkout != root or branch != f"refs/heads/{run.branch}":
-                continue
-            if run.origin != origin_fingerprint(root) or run.phase == "published":
-                return None
-            target = run.trusted or run.preview.target
-            return KnowledgeSettings(
-                project_root=root,
-                knowledge=target.config.knowledge,
-                provider=run.preview.key.provider,
-                main_ref=target.default_branch,
-                delivery=True,
-                operation_id=run.id,
-                task_id=run.preview.key.task_id,
+    for run in records.history(common):
+        if run.checkout != root or run.phase == "published":
+            continue
+        if (
+            not repo.is_head_attached(root)
+            or repo.get_current_branch_ref(root) != f"refs/heads/{run.branch}"
+            or run.origin != origin_fingerprint(root)
+        ):
+            raise loader.ConfigError(
+                f"Restore the original origin and branch {run.branch} for delivery {run.id}."
             )
-    else:
-        for plan in records.plans(common):
-            if plan.checkout != root or plan.inline or plan.phase == "ready":
-                continue
-            if plan.origin != origin_fingerprint(root):
-                return None
-            return KnowledgeSettings(
-                project_root=root,
-                knowledge=plan.target.config.knowledge,
-                provider=plan.target.config.provider.name,
-                main_ref=plan.target.default_branch,
-                delivery=True,
-                operation_id=plan.id,
-                task_id=plan.task.task_id if plan.task else None,
-            )
+        target = run.trusted or run.preview.target
+        return KnowledgeSettings(
+            project_root=root,
+            knowledge=target.config.knowledge,
+            provider=run.preview.key.provider,
+            main_ref=target.default_branch,
+            delivery=True,
+            operation_id=run.id,
+            task_id=run.preview.key.task_id,
+        )
+    for plan in records.plans(common):
+        if plan.checkout != root or plan.inline or plan.phase == "ready":
+            continue
+        if repo.is_head_attached(root) or plan.origin != origin_fingerprint(root):
+            raise loader.ConfigError(f"Restore the original detached checkout for plan {plan.id}.")
+        return KnowledgeSettings(
+            project_root=root,
+            knowledge=plan.target.config.knowledge,
+            provider=plan.target.config.provider.name,
+            main_ref=plan.target.default_branch,
+            delivery=True,
+            operation_id=plan.id,
+            task_id=plan.task.task_id if plan.task else None,
+        )
     return None
 
 
@@ -69,8 +72,12 @@ def knowledge_settings(start: Path | None = None) -> KnowledgeSettings:
         checkout = checkout_locations(path)
     except repo.GitError:
         checkout = None
-    if checkout and (checkout[0] / ".git").is_file() and (worker := _worker(*checkout)):
-        return worker
+    if checkout and (checkout[0] / ".git").is_file():
+        try:
+            if worker := _worker(*checkout):
+                return worker
+        except (repo.GitError, records.DeliveryError) as exc:
+            raise loader.ConfigError(f"Cannot verify the worktree for knowledge. {exc}") from exc
     file = loader.find_config_file(path)
     if file and loader.is_delivery_file(file):
         config = parse_settings(file.read_bytes())
