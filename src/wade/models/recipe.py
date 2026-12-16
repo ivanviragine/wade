@@ -6,7 +6,15 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from crossby.models.ai import AIToolID
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 
 from wade.models.activity import Exclusions
 from wade.models.config import KnowledgeConfig, Tracker
@@ -15,6 +23,7 @@ from wade.models.skill import BUILTIN_METHODOLOGY_SKILLS, SkillRef, SkillSource
 from wade.models.task import Complexity, Task
 
 Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
+BotName = Annotated[Name, AfterValidator(str.lower)]
 GitHubReviewer = Annotated[
     str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)?$")
 ]
@@ -32,6 +41,7 @@ class Settings(BaseModel):
 class Project(Settings):
     base_branch: str | None = None
     required_reviews: tuple[Stage, ...] = ()
+    automatic_bots: tuple[BotName, ...] = ()
     setup: tuple[Command, ...] = ()
     docs: tuple[Annotated[str, Field(min_length=1)], ...] = ()
 
@@ -56,7 +66,7 @@ class Review(Settings):
     profile: Name | None = None
     max_rounds: Limit | None = None
     reviewers: tuple[GitHubReviewer, ...] | None = None
-    bots: tuple[Name, ...] | None = None
+    bots: tuple[BotName, ...] | None = None
 
 
 class Recipe(Settings):
@@ -127,6 +137,7 @@ class ReviewChoice(Settings):
     profile: Name | None = None
     reviewers: tuple[GitHubReviewer, ...] = ()
     bots: tuple[Name, ...] = ()
+    automatic: tuple[Name, ...] = ()
     required: bool = True
     optional: bool = False
 

@@ -7,18 +7,48 @@ from datetime import date
 from wade.models.activity import Location
 from wade.models.config import ProviderID
 from wade.models.continuity import Checkout
-from wade.models.daily import Association, DeliveryFact, LocalWork, ProjectFacts, TaskFact
+from wade.models.daily import Association, DeliveryFact, LocalWork, ProjectFacts, TaskFact, Work
 from wade.models.run import Run
 from wade.services import associations, personal
-from wade.services.delivery import records
+from wade.services.delivery import coordination, records
+
+
+def outstanding(work: Work) -> tuple[str, ...]:
+    """The daily cache can describe missing reviews. It cannot authorize a merge."""
+    if work.uncertain:
+        return ()
+    waiting = []
+    for pull in work.pulls:
+        if pull.state != "ready":
+            continue
+        for row in work.local:
+            run = row.delivery
+            if not run or run.pr != pull.key or run.head != pull.head or run.base != pull.base:
+                continue
+            for bot, names in ((False, run.reviewers), (True, run.bots)):
+                for name in names:
+                    if coordination.latest(pull.signals, pull.head, name, bot) not in (
+                        "approved",
+                        "clean",
+                        "changes requested",
+                    ):
+                        waiting.append(name)
+    return tuple(dict.fromkeys(waiting))
 
 
 def progress(run: Run) -> DeliveryFact:
     last = run.checks[-1] if run.checks else None
     publication = run.publication
+    choice = run.preview.recipe.pr_review
+    budget = records.pr_budget(run.pr, None) if run.pr and choice else None
+    watching = choice and (not choice.optional or (budget and run.head in budget.heads))
     return DeliveryFact(
         run_id=run.id,
         recipe=run.preview.recipe.name,
+        reviewers=choice.reviewers if choice and watching else (),
+        bots=choice.bots if choice and watching else (),
+        rounds=len(budget.heads) if budget else 0,
+        review_limit=budget.limit if budget else 0,
         phase=run.phase,
         base=run.preview.target.base,
         head=run.head,
@@ -108,9 +138,14 @@ def attach(facts: ProjectFacts, day: date) -> None:
             blocked=None,
         )
         facts.links[name] = Association(checkout=place, task=task, linked_at=run.created, pr=run.pr)
+        try:
+            delivery = progress(run)
+        except (records.DeliveryError, OSError):
+            facts.gaps.append("PR review records unavailable")
+            continue
         facts.local[name] = row.model_copy(
             update={
-                "delivery": progress(run),
+                "delivery": delivery,
                 "linked_at": run.created,
                 "linked_head": run.start,
             }

@@ -9,6 +9,7 @@ from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
+from wade.models.published import TRIGGERS
 from wade.models.recipe import (
     DeliveryConfig,
     ModelChoice,
@@ -127,6 +128,13 @@ def _review(config: DeliveryConfig, name: str, stage: Stage) -> Review | None:
         raise ConfigError(f"{name}.{stage} requires {' or '.join(allowed)}.")
     if review.runner != "github" and (review.bots or review.reviewers):
         raise ConfigError(f"{name}.{stage} needs the github runner to request reviewers or bots.")
+    if review.bots:
+        manual = set(review.bots) - set(config.project.automatic_bots)
+        if unknown := manual.difference(TRIGGERS):
+            raise ConfigError(
+                f"Unknown review bot {sorted(unknown)[0]!r}. For an installed bot that "
+                "reviews every push, also name it in project.automatic_bots."
+            )
     if review.tool and review.runner != "wade":
         raise ConfigError(f"{name}.{stage} can select a tool only with runner: wade.")
     if review.profile and review.runner not in ("comitia", "magoo"):
@@ -229,8 +237,13 @@ def resolve_recipe(
             runner=runner,
             reviewer=reviewer,
             profile=settings.profile,
-            bots=settings.bots or (),
-            reviewers=settings.reviewers or (),
+            bots=tuple(dict.fromkeys(settings.bots or ())),
+            automatic=tuple(
+                name
+                for name in dict.fromkeys(settings.bots or ())
+                if name in config.project.automatic_bots
+            ),
+            reviewers=tuple(dict.fromkeys(name.lower() for name in settings.reviewers or ())),
             max_rounds=settings.max_rounds or 1,
             required=not published or mandatory,
             optional=published and name == "quick-fix" and not mandatory,

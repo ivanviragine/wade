@@ -71,14 +71,7 @@ def _refresh(run: Run) -> Reply | None:
         return pending
     old = (run.trusted or original).config
     new = target.config
-    for stage in new.project.required_reviews:
-        choice = getattr(run.preview.recipe, stage)
-        if stage == "plan_review" and run.preview.plan and run.preview.plan.reviewed:
-            continue
-        if not choice or not choice.required:
-            raise DeliveryError(
-                f"The updated base requires {stage}. Revisit the recipe before delivery."
-            )
+    preparation.check_required_reviews(run, target)
     changed = (old.checks, old.knowledge, old.project.docs) != (
         new.checks,
         new.knowledge,
@@ -201,9 +194,11 @@ def start(
     *,
     continuation: str,
     status_actions: tuple[StatusAction, ...] = (),
+    request_review: bool = False,
 ) -> Reply:
     run = preparation.propose(path, request)
     run.status_actions = status_actions
+    run.request_review = request_review
     existing = records.conflict(run)
     if existing:
         return handoff.progress(existing)
@@ -220,6 +215,7 @@ def continue_pr(
     show: Callable[[Preview], None],
     selection: Feedback | None = None,
     reviewed: str | None = None,
+    request_review: bool = False,
     recipe: str | None = None,
 ) -> Reply:
     """Start a fresh run against the same verified PR without renewing its review allowance."""
@@ -275,6 +271,7 @@ def continue_pr(
     run.publication.expected = pr.head
     run.publication.confirmed = pr
     run.instructions = instructions
+    run.request_review = request_review
     if selection:
         if saved.head == pr.head and saved.preview.scope_digest == request.scope_digest:
             run.publication.delivered = saved.publication.delivered

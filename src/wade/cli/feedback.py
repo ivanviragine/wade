@@ -10,7 +10,7 @@ import typer
 from wade.cli.delivery import display_preview, display_reply
 from wade.models.run import FeedbackItem
 from wade.services import approval, continuity
-from wade.services.delivery import feedback, flow
+from wade.services.delivery import coordination, feedback, flow
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui import prompts
 from wade.ui.console import literal
@@ -118,7 +118,13 @@ def feedback_cmd(
         typer.echo("Selected corrections for this run")
         for i, item in enumerate(selected.items, 1):
             typer.echo(f"{i}. {_choice(item)}")
-        typer.echo("Use --edit to change the selection. No new PR review request in this action.")
+        request_review = False
+        names = coordination.recipients(inbox.saved.preview.recipe.pr_review)
+        if names and not inbox.draft and inbox.remaining:
+            typer.echo(literal(f"After a push · {names} · {inbox.remaining} rounds left."))
+            if edit:
+                request_review = prompts.confirm("Include this review request in launch approval?")
+        typer.echo("Use --edit to change the selection.")
         display_reply(
             flow.continue_pr(
                 inbox.saved,
@@ -127,6 +133,7 @@ def feedback_cmd(
                 show=lambda request: display_preview(request, reuse=True, draft=inbox.draft),
                 selection=selected,
                 reviewed=inbox.head,
+                request_review=request_review,
                 recipe=recipe,
             )
         )

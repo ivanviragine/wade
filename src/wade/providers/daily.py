@@ -11,6 +11,7 @@ from wade.models.config import ProviderID
 from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.daily import Feed, PullFact, ReviewFact, TaskFact
 from wade.models.task import Task, TaskState, parse_dependency_refs
+from wade.providers.published import signals
 from wade.utils.process import run
 
 # One request per repository. Surface truncation rather than presenting a
@@ -28,11 +29,17 @@ _GITHUB = """query($owner:String!, $name:String!) {
           pageInfo{hasNextPage} nodes {number repository{nameWithOwner}}
         }
         reviewDecision
-        reviewRequests(first:10) {nodes {requestedReviewer {... on User {login}}}}
+        reviewRequests(first:10) {
+          pageInfo{hasNextPage} nodes{requestedReviewer {... on User {login}}}
+        }
+        comments(last:15) {
+          pageInfo{hasPreviousPage} nodes{body createdAt updatedAt author { __typename login }}
+        }
         reviews(last:15) {
           pageInfo{hasPreviousPage}
           nodes {
             state url body viewerDidAuthor submittedAt author{__typename login}
+            commit {oid} onBehalfOf(first:10){nodes{combinedSlug}}
             comments(first:10){ pageInfo{hasNextPage} nodes{replyTo{id}} }
           }
         }
@@ -113,7 +120,8 @@ def _github_issue(repository: str, row: dict[str, Any], viewer: str, gaps: set[s
 def _pull(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> PullFact:
     host = repository.split("/")[0]
     reviews = []
-    for item in _nodes(row, "reviews", gaps):
+    submitted = _nodes(row, "reviews", gaps)
+    for item in submitted:
         if not item.get("submittedAt") or item.get("state") == "PENDING":
             continue
         if item["state"] == "COMMENTED" and not (item.get("body") or "").strip():
@@ -178,6 +186,7 @@ def _pull(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> 
         decision=row.get("reviewDecision"),
         tasks=refs,
         reviews=tuple(reviews),
+        signals=signals(submitted, _nodes(row, "comments", gaps)),
         commits=tuple(c["commit"]["oid"] for c in _nodes(row, "changes", gaps)),
         open_threads=sum(not t["isResolved"] and not t["isOutdated"] for t in threads)
         if (row.get("reviewThreads") or {}).get("nodes") is not None

@@ -10,6 +10,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from wade.models.activity import Evidence, Exclusions, Location, Registration
 from wade.models.config import Tracker
 from wade.models.continuity import Checkout, Checkpoint, PullRequestKey, Snapshot, TaskKey
+from wade.models.published import ReviewSignal
 
 
 class _Fact(BaseModel):
@@ -57,6 +58,7 @@ class PullFact(_Fact):
     open_threads: int | None
     tasks: tuple[TaskKey, ...] = ()
     reviews: tuple[ReviewFact, ...] = ()
+    signals: tuple[ReviewSignal, ...] = ()
     commits: tuple[str, ...] = ()
 
 
@@ -103,6 +105,10 @@ class DeliveryFact(_Fact):
     passed: bool | None
     delivered: AwareDatetime | None
     covers_task: bool
+    reviewers: tuple[str, ...] = ()
+    bots: tuple[str, ...] = ()
+    rounds: int = 0
+    review_limit: int = 0
 
 
 class LocalWork(_Fact):
@@ -145,6 +151,7 @@ class Work(BaseModel):
     suggestion: str | None = None
     command: str | None = None
     uncertain: bool = False
+    waiting_for: tuple[str, ...] = ()
 
     @property
     def projects(self) -> tuple[str, ...]:

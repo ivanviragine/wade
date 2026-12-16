@@ -19,6 +19,7 @@ from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import Checkout, TaskKey
 from wade.models.recipe import AcceptedPlan, DeliveryTarget, PlanMatch, Preview
 from wade.models.task import Task, TaskState, format_task_ref, parse_task_refs
+from wade.providers import published
 from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
@@ -233,6 +234,28 @@ def preview(
         )
     if accepted and "plan_review" in config.project.required_reviews and not accepted.reviewed:
         raise ConfigError("This project requires plan review. Revisit the plan with wade plan.")
+    resolved = resolve_recipe(
+        config,
+        task,
+        explicit=recipe,
+        has_plan=accepted is not None,
+        use_brief=use_brief,
+        plan_requested=plan_requested,
+        estimate=accepted.estimate if accepted else None,
+    )
+    review = resolved.pr_review
+    if not plan_requested and review and review.required and review.reviewers:
+        if not checkout.repository:
+            raise ConfigError("Required PR review needs a GitHub repository.")
+        try:
+            published.check_reviewers(checkout.repository, review.reviewers)
+        except ValueError as exc:
+            hint = (
+                " Try --recipe quick-fix."
+                if "pr_review" not in config.project.required_reviews
+                else ""
+            )
+            raise ConfigError(f"{exc} Check the configured reviewer.{hint}") from exc
     return Preview(
         key=key,
         custom_id=custom_id,
@@ -242,13 +265,5 @@ def preview(
         plan=accepted,
         scaffold=prior.scaffold if prior else None,
         target=target,
-        recipe=resolve_recipe(
-            config,
-            task,
-            explicit=recipe,
-            has_plan=accepted is not None,
-            use_brief=use_brief,
-            plan_requested=plan_requested,
-            estimate=accepted.estimate if accepted else None,
-        ),
+        recipe=resolved,
     )

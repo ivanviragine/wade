@@ -942,6 +942,7 @@ from wade.cli.implementation_session import implementation_session_app  # noqa: 
 from wade.cli.knowledge import knowledge_app  # noqa: E402
 from wade.cli.plan_session import plan_session_app  # noqa: E402
 from wade.cli.project import project_app  # noqa: E402
+from wade.cli.published import merge_cmd, review_pr_cmd  # noqa: E402
 from wade.cli.review import review_app  # noqa: E402
 from wade.cli.review_pr_comments_session import review_pr_comments_session_app  # noqa: E402
 from wade.cli.session import session_app  # noqa: E402
@@ -961,6 +962,8 @@ app.add_typer(repo_app, name="repo", rich_help_panel="Daily work")
 app.add_typer(activity_app, name="activity", rich_help_panel="Daily work")
 app.command("submit", hidden=True)(submit_cmd)
 app.command("feedback", rich_help_panel="Daily work")(feedback_cmd)
+app.command("merge", rich_help_panel="Workflow")(merge_cmd)
+review_app.command("pr")(review_pr_cmd)
 app.command("park", rich_help_panel="Daily work")(park_cmd)
 app.command("resume", rich_help_panel="Daily work")(resume_cmd)
 app.command("link", rich_help_panel="Daily work")(link_cmd)

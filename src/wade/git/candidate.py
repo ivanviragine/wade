@@ -113,3 +113,18 @@ def prepare(run: Run) -> None:
         raise GitError(
             "New worktree differs from the approved start. Work preserved for inspection."
         )
+
+
+def ignored_paths(checkout: Path) -> tuple[str, ...]:
+    """Unforced worktree removal also removes ignored files. Name the affected paths."""
+    output = _read(
+        checkout,
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--directory",
+        "--no-empty-directory",
+    )
+    return tuple(filter(None, output.split("\0")))

@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.recipe import ReviewChoice, Scaffold
-from wade.models.run import PlanRun, PublishedReview, ReviewReport, Run
+from wade.models.run import PlanRun, PublishedReview, ReviewReport, ReviewRequest, Run
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
 
@@ -156,6 +156,8 @@ def pr_budget(
     *,
     spend_on: str | None = None,
     report: ReviewReport | None = None,
+    request: ReviewRequest | None = None,
+    extend: bool = False,
 ) -> PublishedReview:
     """Remember the first PR limit and recipients, even across separate clones."""
     home = Path.home()
@@ -172,18 +174,43 @@ def pr_budget(
                 limit=choice.max_rounds if choice else 0,
                 reviewers=choice.reviewers if choice else (),
                 bots=choice.bots if choice else (),
+                automatic=choice.automatic if choice else (),
             )
         except ValidationError:
             raise DeliveryError("Cannot verify the PR's existing review allowance.") from None
         if budget.pr != pr:
             raise DeliveryError("The review record belongs to another PR.")
-        if choice is None and spend_on is None and report is None:
+        if choice is None and spend_on is None and report is None and not request:
             return budget  # A lookup cannot establish the initial allowance.
+        if (spend_on is not None or request) and (
+            not choice
+            or choice.reviewers != budget.reviewers
+            or choice.bots != budget.bots
+            or choice.automatic != budget.automatic
+        ):
+            raise DeliveryError("Review recipients changed. Confirm the new request first.")
+        if request:
+            # Reserve each external operation before sending. Multiple people and
+            # bot requests for this head together spend just one round.
+            allowed = (
+                set(budget.bots) - set(budget.automatic) if request.bot else set(budget.reviewers)
+            )
+            if not request.recipients or not allowed.issuperset(request.recipients):
+                raise DeliveryError("Unexpected recipient for this review.")
+            same = [r for r in budget.requests if r.head == request.head]
+            if any(
+                r.bot == request.bot and set(r.recipients).intersection(request.recipients)
+                for r in same
+            ):
+                raise DeliveryError("Already requested. Refresh the PR to see the result.")
+            if not same:
+                spend_on = request.head
+            budget = budget.model_copy(update={"requests": (*budget.requests, request)})
         if spend_on is not None:
-            if not choice or (choice.reviewers, choice.bots) != (budget.reviewers, budget.bots):
-                raise DeliveryError("Review recipients changed. Confirm the new request first.")
             if spend_on in budget.heads:
                 raise DeliveryError("A review is already recorded for this head.")
+            if extend and len(budget.heads) == budget.limit:
+                budget = budget.model_copy(update={"limit": budget.limit + 1})
             if len(budget.heads) >= budget.limit:
                 raise DeliveryError(
                     "No PR review rounds remain. Review the limit before extending it."

@@ -226,3 +226,17 @@ recipes: {definitions: {planned: {implementation_review: false}}}
     with pytest.raises(ConfigError, match="reviewer") as exc:
         resolve_recipe(custom, task(), explicit="planned")
     assert "choose quick-fix" not in str(exc.value)
+
+
+def test_bot_logins_use_github_casing_and_preserve_automatic_trigger_exemption() -> None:
+    rules = settings("""
+project:
+  automatic_bots: [MyReviewBot, CoDeX]
+recipes:
+  defaults:
+    pr_review: {bots: [myreviewbot, MyReviewBot, codex, CodeRabbit]}
+""")
+    choice = resolve_recipe(rules, task("medium")).pr_review
+    assert choice
+    assert choice.bots == ("myreviewbot", "codex", "coderabbit")
+    assert choice.automatic == ("myreviewbot", "codex")

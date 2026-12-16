@@ -39,6 +39,7 @@ class Authorization(Settings):
     evidence: str
     description: str
     status_actions: tuple[StatusAction, ...] = ()
+    request_review: bool = False
     at: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
@@ -232,6 +233,15 @@ class Feedback(BaseModel):
     ] = {}
 
 
+class ReviewRequest(Settings):
+    """One GitHub operation in the group requested for this PR head."""
+
+    head: str
+    recipients: tuple[str, ...]
+    bot: bool = False
+    at: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
 class PublishedReview(Settings):
     """One published PR has one shared budget across follow-ups and local clones."""
 
@@ -239,6 +249,8 @@ class PublishedReview(Settings):
     limit: int = Field(ge=0)
     reviewers: tuple[str, ...] = ()
     bots: tuple[str, ...] = ()
+    automatic: tuple[str, ...] = ()
+    requests: tuple[ReviewRequest, ...] = ()
     heads: tuple[str, ...] = ()
     reports: tuple[ReviewReport, ...] = ()
 
@@ -315,6 +327,7 @@ class Run(BaseModel):
     next_action: str | None = None
     approvals: list[Authorization] = []
     status_actions: tuple[StatusAction, ...] = ()
+    request_review: bool = False
     attempts: list[Attempt] = []
     repairs: int = 0
     ticket: str = Field(default_factory=lambda: uuid4().hex)
