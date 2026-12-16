@@ -7,11 +7,31 @@ import os
 from pathlib import Path
 from typing import Any
 
+from wade.git import knowledge as git_knowledge
+from wade.models.run import Run
+from wade.services.delivery import records
 from wade.utils.filelock import file_lock
-from wade.utils.knowledge_events import canonical_json, decode_history
+from wade.utils.knowledge_events import (
+    canonical_json,
+    decode_history,
+    digest_text,
+    legacy_yaml_history,
+)
 
 
-def append_event(path: Path, record: dict[str, Any], *, tracked: bool = True) -> bool:
+def history_text(root: Path, commit: str, path: str) -> str:
+    text = git_knowledge.read_tree_text(root, commit, path)
+    if text is not None:
+        return text
+    legacy = git_knowledge.read_tree_text(root, commit, str(Path(path).with_suffix(".yml")))
+    if legacy is None:
+        return ""
+    return legacy_yaml_history(legacy)
+
+
+def append_event(
+    path: Path, record: dict[str, Any], *, tracked: bool = True, run: Run | None = None
+) -> bool:
     if tracked:
         from wade.services.knowledge_ownership import assert_author_path
 
@@ -39,6 +59,11 @@ def append_event(path: Path, record: dict[str, Any], *, tracked: bool = True) ->
                 if canonical_json(prior) != canonical_json(record):
                     raise ValueError(f"Conflicting payload for durable event {event_id}")
                 return False
+        if run is not None:
+            # The caller holds the resume lock. Retain only the exact operator edit,
+            # never the worker's other changes in the same file.
+            run.knowledge_receipts.add(digest_text(canonical_json(record)))
+            records.save(run)
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as fd:
             if text and not text.endswith("\n"):

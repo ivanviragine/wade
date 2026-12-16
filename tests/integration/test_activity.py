@@ -961,3 +961,41 @@ def test_installed_hooks_spend_a_status_hint_only_on_a_supported_event(
     assert "wade today" in note
     assert "wade today" not in edit(2)
     assert len([e for e in events() if e.kind == "edit"]) == 2
+
+
+def test_cursor_parked_checkout_keeps_one_ready_pr_hint(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.integration.test_daily import ORIGIN, clickup, connect, github, pull
+
+    root = Path.cwd()
+    git(root, "remote", "add", "origin", ORIGIN)
+    git(root, "switch", "-qc", "feature/checkout")
+    clickup(monkeypatch, status="In Progress")
+    connect()
+    cli("link", "PAY-142")
+    (root / "fix.py").write_text("pass\n")
+    cli("park", "--next", "Check the API")
+    github(monkeypatch, [pull()])
+    [work] = json.loads(cli("status", "--json"))["work"]
+    assert work["suggestion"] == "In Review"
+    monkeypatch.delenv("CLIENT_CLICKUP")
+    for first in (True, False):
+        raw = invoke("cursor", "sessionStart", root, workspace_roots=[str(root)])
+        note = json.loads(raw)["additional_context"]
+        assert "wade resume" in note
+        assert ("wade today" in note) == first
+
+
+def test_park_note_alone_is_not_an_edit_for_cursor(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.integration.test_daily import clickup, connect
+
+    root = Path.cwd()
+    clickup(monkeypatch)
+    connect()
+    cli("link", "PAY-142")
+    cli("park", "--next", "Investigate logs")
+    raw = invoke("cursor", "sessionStart", root, workspace_roots=[str(root)])
+    assert "wade resume" in raw and "wade today" not in raw

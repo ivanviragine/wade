@@ -283,11 +283,14 @@ def observe(host: Host, event: HookEvent) -> str | None:
             ):
                 return "WADE has an active delivery here. Run wade status --repo . to inspect it."
         if has_checkpoint(live.checkout):
-            return "WADE has a parked checkpoint here. Use wade resume to inspect it."
-        if live.changes:
+            note = "WADE has a parked checkpoint here. Use wade resume to inspect it."
+        elif live.changes:
             note = f"WADE found {len(live.changes)} changed paths. Use wade park to save a handoff."
+        else:
+            return None
+        if live.changes and host == "cursor":
             with suppress(OSError, ValueError):
-                if host == "cursor" and (hint := status_hints.edit(project, location)):
+                if hint := status_hints.edit(project, location):
                     note += " " + hint
-            return note
+        return note
     return None

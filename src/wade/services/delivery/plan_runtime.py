@@ -85,6 +85,7 @@ def instructions(plan: PlanRun) -> str:
     )
     previous = plan.bundle.model_dump_json() if plan.bundle else ""
     return load_prompt_template("delivery-plan.md").format(
+        knowledge=runtime.knowledge_note(plan.target.config.knowledge.enabled),
         brief=requirements.material(requirements.planning_brief(plan), plan.requirements),
         method=plan.methods["planner"],
         base=plan.target.base,

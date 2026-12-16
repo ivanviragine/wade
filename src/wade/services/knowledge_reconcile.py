@@ -27,7 +27,7 @@ from wade.models.knowledge import (
     TestRunEvidence,
 )
 from wade.services.knowledge_ownership import knowledge_operation
-from wade.services.knowledge_store import append_event
+from wade.services.knowledge_store import append_event, history_text
 from wade.utils.filelock import file_lock
 from wade.utils.knowledge_events import (
     body_digest,
@@ -36,7 +36,6 @@ from wade.utils.knowledge_events import (
     duplicate_digest,
     entry_kind_key,
     exact_duplicate_groups,
-    legacy_yaml_history,
     live_assessments,
     utility_counts,
 )
@@ -46,16 +45,6 @@ from wade.utils.knowledge_file import (
     resolve_ratings_path,
     validate_knowledge_text,
 )
-
-
-def _history_text(root: Path, commit: str, path: str) -> str:
-    text = git_knowledge.read_tree_text(root, commit, path)
-    if text is not None:
-        return text
-    legacy = git_knowledge.read_tree_text(root, commit, str(Path(path).with_suffix(".yml")))
-    if legacy is None:
-        return ""
-    return legacy_yaml_history(legacy)
 
 
 def _closing_tree_state(root: Path, config: KnowledgeConfig, commit: str) -> KnowledgeTreeState:
@@ -72,7 +61,7 @@ def _closing_tree_state(root: Path, config: KnowledgeConfig, commit: str) -> Kno
         key = entry.entry_id or canonical_json(["plain", raw])
         grouped.setdefault(key, []).append(raw)
     history = decode_history(
-        _history_text(root, commit, resolve_ratings_path(Path(path)).as_posix())
+        history_text(root, commit, resolve_ratings_path(Path(path)).as_posix())
     )
     if history.problems:
         raise ValueError("Invalid knowledge history in closing comparison")
@@ -205,7 +194,7 @@ def reconcile_knowledge(
     ratings_path = resolve_ratings_path(Path(path)).as_posix()
     text = git_knowledge.read_tree_text(root, target, path) or ""
     entries = parse_entries(text)
-    history = decode_history(_history_text(root, target, ratings_path))
+    history = decode_history(history_text(root, target, ratings_path))
     problems = list(validate_knowledge_text(text)) + list(history.problems)
     from wade.services.knowledge_proposals import validate_queue_ownership
 
@@ -222,7 +211,7 @@ def reconcile_knowledge(
             raise ValueError("No configured main branch")
         main = git_knowledge.resolve_commit(root, main_ref)
         main_text = git_knowledge.read_tree_text(root, main, path) or ""
-        main_history = decode_history(_history_text(root, main, ratings_path))
+        main_history = decode_history(history_text(root, main, ratings_path))
         if validate_knowledge_text(main_text) or main_history.problems:
             diagnostics.append("Configured main knowledge is corrupt; publication unavailable.")
             main = None
@@ -251,7 +240,7 @@ def reconcile_knowledge(
             if e.entry_id is not None
         }
         base_events = {
-            e.event_id for e in decode_history(_history_text(root, base, ratings_path)).events
+            e.event_id for e in decode_history(history_text(root, base, ratings_path)).events
         }
     groups = exact_duplicate_groups(entries)
     representatives = {
@@ -404,9 +393,9 @@ def reconcile_knowledge(
     )
     if not apply:
         return report
-    from wade.services.knowledge_ownership import assert_author
+    from wade.services.knowledge_ownership import assert_author, edit
 
-    assert_author(root)
+    author = assert_author(root)
     if target != git_knowledge.resolve_commit(root, "HEAD") or not report.valid:
         raise ValueError("Reconcile apply requires owned current HEAD and a valid committed report")
     expected = {}
@@ -436,7 +425,7 @@ def reconcile_knowledge(
     appended = 0
     local_knowledge = resolve_knowledge_path(root, config)
     local_ratings = resolve_ratings_path(local_knowledge)
-    with file_lock(local_knowledge):
+    with edit(author) as run, file_lock(local_knowledge):
         if target != git_knowledge.resolve_commit(root, "HEAD"):
             raise ValueError("HEAD changed during normalization; recheck")
         if not local_knowledge.exists() or local_knowledge.read_text() != text:
@@ -446,7 +435,7 @@ def reconcile_knowledge(
         working_text = (
             local_ratings.read_text()
             if local_ratings.exists()
-            else _history_text(root, target, ratings_path)
+            else history_text(root, target, ratings_path)
         )
         working = decode_history(working_text)
         committed_events = {e.event_id: e for e in history.events}
@@ -486,7 +475,7 @@ def reconcile_knowledge(
         if legacy_path.exists() and legacy_path.read_text() != committed_legacy:
             raise ValueError("Uncommitted legacy counters; commit before normalization")
         for event in expected.values():
-            appended += append_event(local_ratings, event.model_dump(mode="json"))
+            appended += append_event(local_ratings, event.model_dump(mode="json"), run=run)
     return report.model_copy(update={"normalization_events_appended": appended})
 
 

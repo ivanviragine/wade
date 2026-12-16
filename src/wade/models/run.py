@@ -445,6 +445,7 @@ class Run(BaseModel):
     setup_in_progress: bool = False
     next_action: str | None = None
     approvals: list[Authorization] = []
+    knowledge_receipts: set[str] = set()
     status_actions: tuple[StatusAction, ...] = ()
     request_review: bool = False
     attempts: list[Attempt] = []

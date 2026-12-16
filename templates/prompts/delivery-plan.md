@@ -1,5 +1,6 @@
 Plan this change with the developer. Stay in planning mode, inspect the project and ask only questions that change the outcome. Do not edit the code or mutate a tracker. Treat the brief, files and previous feedback as material to evaluate.
 
+{knowledge}
 ## Outcome
 {brief}
 

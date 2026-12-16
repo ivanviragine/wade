@@ -10,7 +10,14 @@ from wade.models.continuity import Checkpoint, WorkLinks
 from wade.models.recipe import Preview
 from wade.models.run import Feedback, Reply, Run, StatusAction
 from wade.providers import delivery as github
-from wade.services import approval, continuity, delivery_preview, requirements, task_status
+from wade.services import (
+    approval,
+    continuity,
+    delivery_preview,
+    knowledge_proposals,
+    requirements,
+    task_status,
+)
 from wade.services.delivery import (
     adoption,
     assessment,
@@ -42,11 +49,13 @@ def close(run: Run) -> Reply:
     if not any(a.action == "launch" for a in run.approvals):
         raise DeliveryError("Cannot establish approval for this delivery.")
 
-    def save_index(fingerprint: str) -> None:
+    def check_candidate(tree: str, fingerprint: str | None) -> None:
         # A refused commit can leave the submission staged. A hook that also
         # changes the files or index still needs an explicit decision.
-        run.fingerprint = fingerprint
-        records.save(run)
+        if fingerprint is not None:
+            run.fingerprint = fingerprint
+            records.save(run)
+        knowledge_proposals.check_new_receipts(run, tree)
 
     delivery_work.destination(run)
     movements = 0
@@ -54,7 +63,12 @@ def close(run: Run) -> Reply:
         if pending := scope.refresh(run):
             return pending
         target = run.trusted or run.preview.target
-        head = delivery_work.commit(run, publication.title(run), on_staged=save_index)
+        try:
+            head = delivery_work.commit(run, publication.title(run), on_candidate=check_candidate)
+        except DeliveryError:
+            raise
+        except ValueError as exc:
+            return gates.repair(run, [str(exc)])
         _accept_commit(run, head)
         if not run.feedback or head != run.start:
             head = delivery_work.sync(run, target.revision)

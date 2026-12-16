@@ -49,6 +49,7 @@ def _refuse_write_in_throwaway_session(project_root: Path, command: str) -> None
 @knowledge_app.command()
 def add(
     session: str = typer.Option(..., "--session", "-s", help="Session type (plan/implementation)."),
+    text: str | None = typer.Option(None, "--text", help="Entry text for an interactive terminal."),
     issue: str | None = typer.Option(None, "--issue", "-i", help="Issue number."),
     kind: str = typer.Option(
         "note", "--kind", help="Semantic claim kind; session labels are not kinds."
@@ -61,14 +62,8 @@ def add(
         list[str] | None, typer.Option("--tag", help="Tag for the entry (repeatable).")
     ] = None,
 ) -> None:
-    """Add a knowledge entry (reads content from stdin)."""
-    from wade.services.knowledge_service import (
-        append_knowledge,
-        find_entry_id,
-        record_supersede,
-        resolve_canonical_knowledge_path,
-        resolve_ratings_path,
-    )
+    """Add a knowledge entry to the parked worktree."""
+    from wade.services.knowledge_service import append_knowledge
     from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
@@ -78,12 +73,11 @@ def add(
         )
         raise typer.Exit(1)
 
-    if sys.stdin.isatty():
-        console.error("No content provided. Pipe content via stdin.")
-        console.hint('echo "Some learning" | wade knowledge add --session plan --issue 1')
+    if text is None and sys.stdin.isatty():
+        console.error("Supply the entry with --text.")
         raise typer.Exit(1)
 
-    content = sys.stdin.read().strip()
+    content = (text if text is not None else sys.stdin.read()).strip()
     if not content:
         console.error("Empty content — nothing to add.")
         raise typer.Exit(1)
@@ -98,11 +92,6 @@ def add(
     # detached-HEAD plan/deps worktree has none, so refuse (see helper).
     _refuse_write_in_throwaway_session(project_root, "wade knowledge add")
     try:
-        knowledge_path = resolve_canonical_knowledge_path(project_root, config.knowledge)
-        if supersedes and not find_entry_id(knowledge_path, supersedes):
-            console.error(f"Entry ID '{supersedes}' not found in knowledge file.")
-            raise typer.Exit(1)
-
         result = append_knowledge(
             project_root=project_root,
             config=config.knowledge,
@@ -112,11 +101,10 @@ def add(
             tags=tag,
             kind=kind,
             claim_key=claim_key,
+            supersedes=supersedes,
         )
 
         if supersedes:
-            ratings_path = resolve_ratings_path(knowledge_path)
-            record_supersede(ratings_path, supersedes, result.entry_id)
             console.success(
                 f"Knowledge entry {result.entry_id} added to {result.path} "
                 f"(supersedes {supersedes})"
@@ -125,13 +113,7 @@ def add(
             console.success(f"Knowledge entry {result.entry_id} added to {result.path}")
     except typer.Exit:
         raise
-    except ValueError as exc:
-        console.error_with_fix(
-            str(exc),
-            "Update .wade.yml so knowledge.path points to a file inside the current project",
-        )
-        raise typer.Exit(1) from exc
-    except OSError as exc:
+    except (ValueError, OSError) as exc:
         console.error(str(exc))
         raise typer.Exit(1) from exc
 

@@ -88,7 +88,11 @@ Pure knowledge parsers/folds in `utils/knowledge_file.py` and
 `utils/knowledge_events.py` may import leaf models, never services; Git proof
 queries stay in `git/knowledge.py`. In delivery worktrees,
 `services/knowledge_settings.py` resolves the approved snapshot for the
-current run or plan. It supplies proposal identity only. The default branch
+current run or plan. It supplies proposal identity only. Only the operator
+in a parked task checkout can accept a matching observation. Recheck the
+owner after confirmation under the delivery claim lock. Acceptance leaves a
+local edit for normal closing. A fresh assessment naming that proposal
+also requires its receipt in the checkout. The default branch
 determines publication, even when delivery targets a shared integration branch.
 See `docs/dev/knowledge.md`.
 

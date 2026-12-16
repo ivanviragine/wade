@@ -32,6 +32,9 @@ def instructions(run: Run) -> str:
         else None
     )
     return load_prompt_template("delivery-writer.md").format(
+        knowledge=runtime.knowledge_note(
+            (run.trusted or run.preview.target).config.knowledge.enabled
+        ),
         park=shlex.join([sys.executable, "-I", "-m", "wade", "park", "--question"]),
         submit=shlex.join([sys.executable, "-I", "-m", "wade", "submit"]),
         method=run.methods["writer"],

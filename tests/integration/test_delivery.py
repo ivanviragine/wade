@@ -278,10 +278,12 @@ def test_lost_create_and_update_responses_reuse_verified_results(
     assert host.mutations == ["createPullRequest", "updatePullRequest"]
 
 
+@pytest.mark.parametrize("operator_edit", [False, True])
 def test_real_park_preserves_repair_without_adding_a_commit(
-    host: Host, monkeypatch: pytest.MonkeyPatch
+    host: Host, monkeypatch: pytest.MonkeyPatch, operator_edit: bool
 ) -> None:
     host.review.side_effect = [response(BLOCK), response(PASS)]
+    note = "--next 'Check the original call.'" if operator_edit else ""
     fake_writer(
         host.root,
         monkeypatch,
@@ -289,7 +291,7 @@ def test_real_park_preserves_repair_without_adding_a_commit(
 printf first > fix.py
 {SUBMIT} > ../first
 printf working >> fix.py
-{CLI} park --json > ../parked
+{CLI} park {note} --json > ../parked
 """,
     )
     assert "parked" in invoke("implement", "42")
@@ -298,8 +300,11 @@ printf working >> fix.py
     assert not candidate.branch_tip(paused.root, paused.branch)
     assert git(paused.checkout, "status", "--short") == "M fix.py"
     saved = json.loads((host.root.parent / "parked").read_text())
-    assert "Check retries." in saved["next_action"] and saved["links"]["task"]["task_id"] == "42"
+    expected = "Check the original call." if operator_edit else "Check retries."
+    assert expected in saved["next_action"] and saved["links"]["task"]["task_id"] == "42"
     assert "passed" in saved["last_check"]
+    if operator_edit:
+        (paused.checkout / "fix.py").write_text("operator edit")
     fake_writer(
         host.root,
         monkeypatch,
@@ -310,9 +315,10 @@ printf repaired > fix.py
 """,
     )
     assert "Ready for review" in invoke("resume", "42")
-    assert "Check retries." in (host.root.parent / "resumed").read_text()
+    prompt = (host.root.parent / "resumed").read_text()
+    assert "Check retries." in prompt and expected in prompt
     assert host.saved().id == paused.id and host.saved().attempts[-1].focused
-    host.prompt.assert_called_once()
+    assert host.prompt.call_count == 1 + int(operator_edit)
 
 
 def change_base(host: Host, name: str, text: str) -> None:
@@ -375,9 +381,9 @@ recipes:
     assert host.mutations == ["createPullRequest"]
 
 
-def submitted(host: Host) -> Run:
-    run = preparation.propose(host.root, preview(host.root, "42"))
-    assert preparation.authorize(run, "wade implement 42")
+def submitted(host: Host, task_id: str = "42") -> Run:
+    run = preparation.propose(host.root, preview(host.root, task_id))
+    assert preparation.authorize(run, "wade implement " + task_id)
     assert records.claim(run) is run
     preparation.prepare(run)
     run.phase = "closing"

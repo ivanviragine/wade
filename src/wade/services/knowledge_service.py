@@ -17,6 +17,7 @@ import yaml
 from pydantic import BaseModel
 
 from wade.models.config import KnowledgeConfig
+from wade.models.run import Run
 from wade.utils.filelock import file_lock
 
 # Pure knowledge-file helpers live in a leaf module (#358 review) so lower-level
@@ -833,7 +834,9 @@ def flush_retained_staged_ratings(
     return results
 
 
-def record_supersede(ratings_path: Path, old_id: str, new_id: str) -> None:
+def record_supersede(
+    ratings_path: Path, old_id: str, new_id: str, *, run: Run | None = None
+) -> None:
     """Record a historical relationship, never replace correctness by utility."""
     from wade.models.knowledge import RelationshipEvent
     from wade.services.knowledge_store import append_event
@@ -841,7 +844,7 @@ def record_supersede(ratings_path: Path, old_id: str, new_id: str) -> None:
     event = RelationshipEvent(
         event_id=uuid.uuid4().hex, entry_id=old_id, relation="superseded_by", related_id=new_id
     )
-    append_event(ratings_path, event.model_dump(mode="json"))
+    append_event(ratings_path, event.model_dump(mode="json"), run=run)
 
 
 def compute_auto_filter_threshold(
@@ -1113,14 +1116,15 @@ def append_knowledge(
     tags: list[str] | None = None,
     kind: str = "note",
     claim_key: str | None = None,
+    supersedes: str | None = None,
 ) -> KnowledgeEntry:
     """Format and append a knowledge entry to the knowledge file.
 
     Returns a KnowledgeEntry with the path and generated entry ID.
     """
-    from wade.services.knowledge_ownership import assert_author
+    from wade.services.knowledge_ownership import assert_author, edit
 
-    assert_author(project_root)
+    author = assert_author(project_root)
     project_root = _resolve_knowledge_root(project_root)
     if tags:
         for tag in tags:
@@ -1132,19 +1136,22 @@ def append_knowledge(
         raise ValueError("Knowledge kind must be a lowercase semantic identifier")
     if claim_key is not None and (not claim_key.strip() or any(c in claim_key for c in "|\r\n")):
         raise ValueError("Claim key must be a nonempty single heading field")
-    path = ensure_knowledge_file(project_root, config)
+    path = resolve_knowledge_path(project_root, config)
 
     # Lock the uniqueness read + append as one unit. With worktree-local files the
     # lock only guards writers within this worktree; cross-worktree uniqueness
     # rests on the widened 48-bit id (see ``_generate_entry_id``). Without the lock,
     # two concurrent adds could each read the same existing-id set and generate
     # colliding ids before either append lands.
-    with file_lock(path):
+    with edit(author) as run, file_lock(path):
+        ensure_knowledge_file(project_root, config)
         existing_ids = {
             parsed.entry_id
             for parsed in parse_entries(path.read_text(encoding="utf-8"))
             if parsed.entry_id is not None
         }
+        if supersedes and supersedes not in existing_ids:
+            raise ValueError(f"Entry ID '{supersedes}' not found in knowledge file.")
         entry_id = _generate_entry_id()
         while entry_id in existing_ids:
             entry_id = _generate_entry_id()
@@ -1160,6 +1167,8 @@ def append_knowledge(
         entry = f"\n{header}\n\n{content.strip()}\n\n---\n"
         with path.open("a", encoding="utf-8") as f:
             f.write(entry)
+        if supersedes:
+            record_supersede(resolve_ratings_path(path), supersedes, entry_id, run=run)
 
     return KnowledgeEntry(path=path, entry_id=entry_id)
 
@@ -1207,11 +1216,9 @@ def add_tag_to_entry(
     if err:
         raise ValueError(err)
 
-    from wade.services.knowledge_ownership import assert_author_path
+    from wade.services.knowledge_ownership import assert_author_path, edit
 
-    assert_author_path(knowledge_path)
-
-    with file_lock(knowledge_path):
+    with edit(assert_author_path(knowledge_path)), file_lock(knowledge_path):
         content = knowledge_path.read_text(encoding="utf-8")
         entries = parse_entries(content)
         target = next((e for e in entries if e.entry_id == entry_id), None)
@@ -1244,11 +1251,9 @@ def remove_tag_from_entry(
     tag: str,
 ) -> None:
     """Remove a tag from an existing entry's heading (in-place file edit with locking)."""
-    from wade.services.knowledge_ownership import assert_author_path
+    from wade.services.knowledge_ownership import assert_author_path, edit
 
-    assert_author_path(knowledge_path)
-
-    with file_lock(knowledge_path):
+    with edit(assert_author_path(knowledge_path)), file_lock(knowledge_path):
         content = knowledge_path.read_text(encoding="utf-8")
         entries = parse_entries(content)
         target = next((e for e in entries if e.entry_id == entry_id), None)

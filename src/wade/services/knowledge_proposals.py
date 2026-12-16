@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import shlex
 import uuid
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -20,11 +22,20 @@ from wade.models.knowledge import (
     TaskOperationBinding,
 )
 from wade.models.plan_bundle import PlanBundle
+from wade.models.run import PlanRun, Run
 from wade.models.session_manifest import SessionManifest
-from wade.services import knowledge_ownership
-from wade.services.knowledge_store import append_event
+from wade.services import approval, knowledge_ownership
+from wade.services.delivery import records
+from wade.services.knowledge_settings import knowledge_settings
+from wade.services.knowledge_store import append_event, history_text
+from wade.ui.console import literal
 from wade.utils.filelock import file_lock
-from wade.utils.knowledge_events import body_digest, canonical_json, decode_history, digest_text
+from wade.utils.knowledge_events import (
+    body_digest,
+    canonical_json,
+    decode_history,
+    digest_text,
+)
 from wade.utils.knowledge_file import parse_entries, resolve_knowledge_path, resolve_ratings_path
 from wade.utils.safe_state import atomic_write_state_file, read_state_file
 
@@ -144,6 +155,44 @@ def stage_proposal(
         original_entry is None or body_digest(original_entry) != digest
     ):
         raise ValueError("Claim differs from the observer's original frozen snapshot; retry fresh")
+    return _enqueue(root, owner, entry_id, digest, payload, plan_filename)
+
+
+def stage_plan(plan: PlanRun) -> None:
+    """Record explicit plan observations without guessing a future tracker destination."""
+    if (
+        not plan.bundle
+        or not plan.bundle.knowledge_proposals
+        or not plan.target.config.knowledge.enabled
+    ):
+        return
+    owner = ProposalOwner(
+        repository_id=git_knowledge.repository_identity(plan.root),
+        operation_id=plan.id,
+        session_id=plan.id,
+        provider=plan.target.config.provider.name,
+        task_id=plan.task.task_id if plan.task else None,
+        base_commit=plan.target.revision,
+    )
+    for item in plan.bundle.knowledge_proposals:
+        _enqueue(
+            plan.root,
+            owner,
+            item.entry_id,
+            item.body_digest,
+            item.model_dump(mode="json"),
+            item.plan_filename,
+        )
+
+
+def _enqueue(
+    root: Path,
+    owner: ProposalOwner,
+    entry_id: str,
+    digest: str,
+    payload: dict[str, Any],
+    plan_filename: str | None,
+) -> KnowledgeProposal:
     stable_payload = dict(payload)
     if stable_payload.get("event_id"):
         stable_payload.pop("ts", None)
@@ -389,7 +438,7 @@ def disposition(
     note: str,
     event_id: str | None = None,
 ) -> ProposalDisposition:
-    find_proposal(root, proposal_id)
+    proposal = find_proposal(root, proposal_id)
     identity = str(
         uuid.uuid5(uuid.NAMESPACE_URL, canonical_json([proposal_id, action, event_id, note]))
     )
@@ -397,6 +446,12 @@ def disposition(
     existing = next((d for d in dispositions(root) if d.disposition_id == identity), None)
     if existing is not None:
         return existing
+    if action == "discarded" and not approval.confirm_action(
+        f"Discard observation {literal(proposal_id)} on {literal(proposal.entry_id)}? "
+        f"It can no longer be accepted. Record this reason? {literal(note)}",
+        shlex.join(["wade", "knowledge", "proposals", "discard", proposal_id, "--note", note]),
+    ):
+        raise ValueError("The observation remains pending.")
     item = ProposalDisposition(
         proposal_id=proposal_id,
         disposition_id=identity,
@@ -409,10 +464,99 @@ def disposition(
     return item
 
 
+def _verify_delivery(run: Run, proposal: KnowledgeProposal, path: Path) -> None:
+    """An observation can follow its own run or the selected member of its original plan."""
+    owner = proposal.owner
+    accepted = run.preview.plan
+    key = run.preview.key
+    if owner.session_id != owner.operation_id:
+        raise ValueError("Observation has no verified owner.")
+    if owner.operation_id == run.id and not proposal.plan_filename:
+        if owner.task_id != key.task_id:
+            raise ValueError("Observation belongs to a different task owner.")
+    elif accepted and accepted.plan_id == owner.operation_id:
+        plan = records.plan(run.common, owner.operation_id)
+        if (
+            not plan
+            or plan.phase != "ready"
+            or plan.origin != run.origin
+            or not plan.bundle
+            or owner.task_id != (plan.task.task_id if plan.task else None)
+            or accepted.task != key
+        ):
+            raise ValueError("Cannot verify the original plan owner.")
+        name = proposal.plan_filename
+        if name is None and len(plan.bundle.plans) == 1:
+            name = plan.bundle.plans[0].filename
+        if name is None or plan.accepted.get(name) != accepted:
+            raise ValueError("Observation has no matching accepted plan member. Leave it pending.")
+    else:
+        raise ValueError("Observation has a different owner. Leave it pending.")
+    text = git_knowledge.read_tree_text(
+        run.checkout, owner.base_commit, path.relative_to(run.checkout).as_posix()
+    )
+    original = [e for e in parse_entries(text or "") if e.entry_id == proposal.entry_id]
+    if len(original) != 1 or body_digest(original[0]) != proposal.body_digest:
+        raise ValueError("Observation does not match its original committed snapshot.")
+
+
+def check_new_receipts(run: Run, tree: str) -> None:
+    """Check only changes to recorded history, in the exact candidate Git tree."""
+    target = run.trusted or run.preview.target
+    if not target.config.knowledge.enabled:
+        return
+    path = resolve_knowledge_path(run.checkout, target.config.knowledge)
+    relative = resolve_ratings_path(path).relative_to(run.checkout).as_posix()
+    # Adoption merges the approved branch before copying any uncommitted edits.
+    # Only its committed history can predate this delivery.
+    source = run.start
+    if run.adoption and run.adoption.applied and run.adoption.source.head:
+        source = run.adoption.source.head
+    previous = history_text(run.checkout, source, relative)
+    text = history_text(run.checkout, tree, relative)
+    if text == previous:
+        return
+    original = decode_history(previous)
+    current = decode_history(text)
+    if current.problems:
+        raise ValueError("Repair the knowledge history before submitting. " + current.problems[0])
+    base = (
+        original
+        if source == target.revision
+        else decode_history(history_text(run.checkout, target.revision, relative))
+    )
+    prior = Counter(map(canonical_json, original.legacy_records))
+    incoming = Counter(map(canonical_json, base.legacy_records))
+    working = Counter(map(canonical_json, current.legacy_records))
+    if not prior <= working <= (prior | incoming) or not set(original.events) <= set(
+        current.events
+    ):
+        raise ValueError("Restore the original knowledge history before submitting.")
+    # Ownership and claim content were checked when the developer accepted the
+    # observation. A later plan revision cannot change that decision.
+    for event in set(current.events).difference(original.events, base.events):
+        if digest_text(canonical_json(event.model_dump(mode="json"))) not in run.knowledge_receipts:
+            kind = "acceptance" if isinstance(event, ProposalAcceptanceEvent) else "history edit"
+            raise ValueError(
+                f"Remove the unapproved knowledge {kind}. Use wade knowledge feedback "
+                "to leave an observation for the developer."
+            )
+        if isinstance(event, ProposalAcceptanceEvent) and any(
+            d.action == "discarded" and d.proposal_id == event.proposal_id
+            for d in dispositions(run.checkout)
+        ):
+            raise ValueError("Remove the discarded observation's acceptance before submitting.")
+
+
 def verify_acceptance(
     root: Path, config: KnowledgeConfig, proposal_id: str, entry_id: str | None = None
 ) -> KnowledgeProposal:
-    actor = knowledge_ownership.assert_author(root, implementation_only=True)
+    actor = knowledge_ownership.actor(root)
+    if actor.session_kind == "delivery":
+        run = knowledge_ownership.parked_delivery(root, actor)
+    else:
+        knowledge_ownership.assert_author(root, implementation_only=True)
+        run = None
     proposal = find_proposal(root, proposal_id)
     if (
         actor.repository_id != proposal.owner.repository_id
@@ -421,20 +565,17 @@ def verify_acceptance(
         or actor.task_id is None
     ):
         raise ValueError("Proposal belongs to another repository/provider or unresolved owner")
-    _binding(root, proposal, actor.provider, actor.task_id)
+    path = resolve_knowledge_path(root, config)
+    if run:
+        _verify_delivery(run, proposal, path)
+    else:
+        _binding(root, proposal, actor.provider, actor.task_id)
     if entry_id is not None and proposal.entry_id != entry_id:
         raise ValueError("Proposal assessment names another knowledge entry")
     if any(d.proposal_id == proposal_id and d.action == "discarded" for d in dispositions(root)):
         raise ValueError("Proposal was explicitly discarded")
-    entry = next(
-        (
-            e
-            for e in parse_entries(resolve_knowledge_path(root, config).read_text())
-            if e.entry_id == proposal.entry_id
-        ),
-        None,
-    )
-    if entry is None or body_digest(entry) != proposal.body_digest:
+    entries = [e for e in parse_entries(path.read_text()) if e.entry_id == proposal.entry_id]
+    if len(entries) != 1 or body_digest(entries[0]) != proposal.body_digest:
         raise ValueError(
             "Proposal claim content changed; retain pending and recheck current content"
         )
@@ -445,10 +586,36 @@ def accept_proposal(
     root: Path, config: KnowledgeConfig, proposal_id: str
 ) -> ProposalAcceptanceEvent:
     proposal = verify_acceptance(root, config, proposal_id)
+    settings = knowledge_settings(root)
+    if not settings.delivery:
+        return _record_acceptance(root, config, proposal)
+    ratings = resolve_ratings_path(resolve_knowledge_path(root, config))
+    payload = proposal.original_payload
+    summary = literal(str(payload.get("feedback") or payload.get("dir") or "observation"))
+    note = literal(str(payload.get("note") or ""))
+    if not approval.confirm_action(
+        f"Accept {summary} on {proposal.entry_id} for task {literal(str(settings.task_id))}? "
+        f"{note} Record the observation in {literal(str(ratings.relative_to(root)))} for "
+        "the next delivery. This grants no correctness assessment.",
+        shlex.join(["wade", "knowledge", "proposals", "accept", proposal_id]),
+    ):
+        raise ValueError("Left the observation pending.")
+    # Resume takes the same short lock to claim a writer. Never hold it while prompting.
+    with knowledge_ownership.edit(knowledge_ownership.actor(root)) as run:
+        if knowledge_settings(root) != settings:
+            raise ValueError("The delivery changed. Check the proposal again.")
+        return _record_acceptance(root, config, proposal, run=run)
+
+
+def _record_acceptance(
+    root: Path, config: KnowledgeConfig, proposal: KnowledgeProposal, *, run: Run | None = None
+) -> ProposalAcceptanceEvent:
+    proposal_id = proposal.proposal_id
     path = resolve_knowledge_path(root, config)
     ratings = resolve_ratings_path(path)
     with file_lock(path):
-        proposal = verify_acceptance(root, config, proposal_id)
+        if verify_acceptance(root, config, proposal_id) != proposal:
+            raise ValueError("The observation changed. Check the proposal again.")
         history = decode_history(ratings.read_text() if ratings.exists() else "")
         if history.problems:
             raise ValueError("; ".join(history.problems))
@@ -493,7 +660,7 @@ def accept_proposal(
             ):
                 raise ValueError("Could not persist immutable shared acceptance before append")
             if existing is None:
-                append_event(ratings, event.model_dump(mode="json"))
+                append_event(ratings, event.model_dump(mode="json"), run=run)
             disposition(
                 root,
                 proposal_id,

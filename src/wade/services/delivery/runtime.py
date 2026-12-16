@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shlex
+import sys
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
@@ -20,6 +22,13 @@ from wade.services import requirements
 from wade.services.delivery import records
 from wade.services.delivery.records import DeliveryError
 from wade.utils.templates import load_prompt_template
+
+
+def knowledge_note(enabled: bool) -> str:
+    if not enabled:
+        return ""
+    command = shlex.join([sys.executable, "-I", "-m", "wade", "knowledge"])
+    return load_prompt_template("knowledge-feedback.md").format(command=command)
 
 
 def effort(person: Participant) -> api.EffortLevel | None:
