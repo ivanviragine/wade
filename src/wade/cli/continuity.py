@@ -54,13 +54,16 @@ def _changes(state: Snapshot) -> None:
 
 def park_cmd(
     next_action: str | None = typer.Option(None, "--next", help="What to do when you return."),
+    question: str | None = typer.Option(
+        None, "--question", help="Save a scope question for this writer locally."
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print the saved checkpoint as JSON."),
 ) -> None:
     """Save a local checkpoint without touching staged or unstaged work."""
     from wade.services.delivery import flow
 
     try:
-        saved = flow.park(Path.cwd(), next_action=next_action)
+        saved = flow.park(Path.cwd(), next_action=next_action, question=question)
     except SETUP_ERRORS as exc:
         _error(exc)
         raise typer.Exit(1) from None
@@ -69,6 +72,12 @@ def park_cmd(
         return
     _describe(saved)
     _changes(saved.snapshot)
+    if question:
+        typer.echo(
+            "Question saved locally. Answer with wade resume or use "
+            "wade resume --ask LOGIN for a linked GitHub issue."
+        )
+        return
     typer.echo("Return with wade resume.")
 
 
@@ -77,6 +86,9 @@ def resume_cmd(
     pr: int | None = typer.Option(None, "--pr", min=1, help="Linked pull request number."),
     repo: str | None = typer.Option(None, "--repo", help="Registered alias or checkout path."),
     branch: str | None = typer.Option(None, "--branch", help="Saved branch or detached commit."),
+    ask: str | None = typer.Option(
+        None, "--ask", metavar="LOGIN", help="Preview a parked question for one GitHub user."
+    ),
     work: str | None = typer.Option(
         None, "--work", help="Add work to this PR with fresh approval."
     ),
@@ -86,6 +98,8 @@ def resume_cmd(
     from wade.cli.delivery import display_preview, display_reply
     from wade.services.delivery import controller, flow, plan_drafts, records
 
+    if ask is not None and (as_json or work is not None):
+        raise typer.BadParameter("Use --ask without --json or --work.", param_hint="--ask")
     if work is not None and (not pr or as_json):
         raise typer.BadParameter("Use --work with --pr in a terminal.", param_hint="--work")
     if repo == "":
@@ -113,6 +127,7 @@ def resume_cmd(
                         "reply": True,
                         "repairs": True,
                         "comparison": True,
+                        "scope_question": {"text": True, "tag": True, "post": {"login", "url"}},
                         "test_first": {"command", "paths", "expected_failure", "observed"},
                         "publication": {"delivered", "covers_task"},
                         "preview": {"key": True, "recipe": True, "target": {"base"}},
@@ -145,8 +160,10 @@ def resume_cmd(
                     )
                 )
             else:
-                display_reply(flow.resume(run))
+                display_reply(flow.resume(run, ask=ask))
             return
+        if ask is not None:
+            raise continuity.ContinuityError("No managed writer with a parked question here.")
         if work is not None:
             raise continuity.ContinuityError("No managed delivery found for this PR.")
         try:

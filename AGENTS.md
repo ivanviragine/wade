@@ -375,7 +375,11 @@ Keep the operation separate from publication. Never force cleanup.
 
 Local handoffs use `services/continuity.py` and `git/checkout.py`. Keep `park`
 and standalone `resume` offline. Checkpoints are private context, never a
-publication approval or evidence of a passing check.
+publication approval or evidence of a passing check. A managed writer can
+include a scope question. Keep posting in `services/delivery/questions.py`
+behind a separate operator confirmation. Verify issue, comment, tag and
+GitHub user through `providers/issue_questions.py`. A reply supplies task
+context only. Keep approval requests on the existing controller path.
 
 Personal registration and observation use `services/registration.py`,
 `services/personal.py` and `services/observer.py`. The lean

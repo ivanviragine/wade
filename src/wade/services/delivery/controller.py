@@ -18,6 +18,7 @@ from wade.services.delivery import (
     coordination,
     handoff,
     preparation,
+    questions,
     records,
     runtime,
     scope,
@@ -206,6 +207,10 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
                 handoff.take_submission(run)
             elif run.phase == "closing":
                 handoff.clear_request(run)
+            if run.scope_question:
+                if waiting := questions.answer(run):
+                    return waiting
+                preparation.current_task(run, run.trusted or run.preview.target)
             # Planning requires a clean checkout and independently verifies its base.
             # A fast-forward during planning is never an edit to include in the PR.
             if not planning_needed and not _include_edits(run):
@@ -294,5 +299,7 @@ def resume(run: Run, advance: Advance) -> Reply:
             f"Writer may still be running at {latest.checkout}. Close it before resuming."
         )
     candidate.verify_source(latest)
-    preparation.current_task(latest, latest.trusted or latest.preview.target)
+    # Let the operator save a local answer even when the tracker is down.
+    if not latest.scope_question:
+        preparation.current_task(latest, latest.trusted or latest.preview.target)
     return coordination.after_launch(latest, _drive(latest, advance, resume=True))

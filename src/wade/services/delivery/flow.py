@@ -22,6 +22,7 @@ from wade.services.delivery import (
     plan_drafts,
     preparation,
     publication,
+    questions,
     records,
     scope,
     specialists,
@@ -251,16 +252,22 @@ def continue_pr(
     return controller.launch(run, close, continuation=continuation)
 
 
-def park(path: Path, *, next_action: str | None) -> Checkpoint:
+def park(path: Path, *, next_action: str | None, question: str | None = None) -> Checkpoint:
     run = controller.select(path, exact_checkout=True)
     if not run:
+        if question is not None:
+            raise DeliveryError(
+                "Use --question in a managed writer checkout or --next for a local note."
+            )
         return continuity.park(path, next_action=next_action)
     candidate.inspect(run)
     if records.busy(run) and run.phase in {"writing", "closing"}:
-        response = handoff.submit(path, park=True, explanation=next_action or "")
+        response = handoff.submit(path, park=True, explanation=next_action or "", question=question)
         if response.kind != "parked":
             raise DeliveryError(response.message)
         run = records.load(run.common, run.id)
+    elif question is not None:
+        questions.replace(run, question)
     last = run.checks[-1] if run.checks else None
     return continuity.park(
         path,
@@ -272,7 +279,9 @@ def park(path: Path, *, next_action: str | None) -> Checkpoint:
     )
 
 
-def resume(run: Run) -> Reply:
+def resume(run: Run, *, ask: str | None = None) -> Reply:
+    if ask is not None:
+        return questions.post(run, ask)
     if run.phase == "published" and run.pr:
         pr = github.read(run.pr)
         more = " Use --work with the change you want to make." if pr.state == "OPEN" else ""

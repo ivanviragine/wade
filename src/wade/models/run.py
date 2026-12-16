@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from crossby.models.usage_history import RunUsage
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 
 from wade.models.comitia import ComitiaReview
 from wade.models.continuity import Checkout, PullRequestKey, TaskKey
@@ -69,6 +69,36 @@ class FeedbackResponse(Settings):
     evidence: str = Field(min_length=1, max_length=4000)
 
 
+def _question_text(value: str) -> str:
+    if not value.strip() or not value.replace("\n", "").isprintable():
+        raise ValueError("Supply a nonempty question without control characters.")
+    return value.strip()
+
+
+QuestionText = Annotated[str, Field(max_length=1000), AfterValidator(_question_text)]
+
+
+class QuestionPost(Settings):
+    """Record the recipient and destination before sending a GitHub comment."""
+
+    issue_id: str
+    sender_id: str
+    login: str
+    recipient_id: str
+    comment_id: str | None = None
+    url: str | None = None
+
+
+class ScopeQuestion(Settings):
+    """Clarification for a parked writer. Distinct from a request for authority."""
+
+    text: QuestionText
+    tag: str = Field(default_factory=lambda: "wade-" + uuid4().hex[:10])
+    scope: str
+    fingerprint: str
+    post: QuestionPost | None = None
+
+
 class Submission(Settings):
     """A writer can describe a correction or dispute, never approve it."""
 
@@ -76,6 +106,7 @@ class Submission(Settings):
     fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
     explanation: str = Field(default="", max_length=16000)
     park: bool = False
+    question: QuestionText | None = None
     responses: tuple[FeedbackResponse, ...] = ()
 
     @property
@@ -419,6 +450,7 @@ class Run(BaseModel):
     attempts: list[Attempt] = []
     test_first: TestFirst | None = None
     comparison: Comparison | None = None
+    scope_question: ScopeQuestion | None = None
     repairs: int = 0
     ticket: str = Field(default_factory=lambda: uuid4().hex)
     submission: Submission | None = None

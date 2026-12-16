@@ -546,6 +546,25 @@ opens no writer on lookup. Adding work keeps the base, checkout and PR
 review allowance, with a fresh confirmation. On interrupted publication,
 resume to verify the remote result before repeating a write.
 
+If the writer needs clarification, keep the question with the work.
+
+```bash
+wade park --question 'Should the initial call count as a retry?'
+wade resume 42 --ask alex  # optional, preview a comment on the linked GitHub issue
+wade resume 42             # use a verified reply, answer locally or leave parked
+```
+
+Parking is local. Posting needs your confirmation, including the exact
+question, recipient and issue. Only the question goes into the comment.
+The recipient starts a new comment with the short tag from the question
+followed by a space and the answer. Resume checks for the latest matching
+reply from that account. Use a new comment for a correction. Replacing a
+question in the parked checkout gives it a new tag.
+
+Replies add context for the writer and reviewer. They cannot grant
+permissions. For any task provider you can answer locally, even if the
+tracker is unavailable. Delivery still needs the usual live checks.
+
 For review comments, use the PR's existing checkout.
 
 ```bash

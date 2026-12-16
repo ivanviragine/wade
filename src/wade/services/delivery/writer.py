@@ -32,6 +32,7 @@ def instructions(run: Run) -> str:
         else None
     )
     return load_prompt_template("delivery-writer.md").format(
+        park=shlex.join([sys.executable, "-I", "-m", "wade", "park", "--question"]),
         submit=shlex.join([sys.executable, "-I", "-m", "wade", "submit"]),
         method=run.methods["writer"],
         task=requirements.material(
