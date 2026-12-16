@@ -104,6 +104,13 @@ def summary(run: Run, result: Verdict, paths: tuple[str, ...], body: str) -> str
     )
 
 
+def check_commit_text(content: str) -> None:
+    if _CLOSE.search(content):
+        raise DeliveryError(
+            "Commit messages contain issue closing keywords. Check them before pushing."
+        )
+
+
 def check_draft_text(content: str) -> None:
     if _CLOSE.search(content):
         raise DeliveryError("Remove issue closing keywords from the plan before sharing a draft.")
@@ -142,7 +149,7 @@ def _match(run: Run, pull: Pull, head: str, result: Verdict) -> None:
         pull.key.repository != run.repository
         or (run.pr and pull.key != run.pr)
         or pull.state != "OPEN"
-        or pull.branch != run.branch
+        or pull.branch != run.destination_branch
         or pull.base != run.preview.target.base
         or pull.head != head
         or (run.feedback and pull.draft != run.feedback.draft)
@@ -159,9 +166,9 @@ def _closure(run: Run, result: Verdict, body: str, links: tuple[str, ...]) -> No
     verify_closure(run, reference(run.preview, partial=result.partial), body, links)
 
 
-def verify_closure(run: Run, intended: str, body: str, links: tuple[str, ...]) -> None:
+def verify_closure(run: Run | None, intended: str, body: str, links: tuple[str, ...]) -> None:
     allowed = set()
-    if intended.startswith("Closes ") and run.repository:
+    if run and intended.startswith("Closes ") and run.repository:
         allowed.add(run.repository.split("/", 1)[1] + "#" + run.preview.key.task_id)
     if set(links) - allowed or any(match.group() != intended for match in _CLOSE.finditer(body)):
         raise DeliveryError(
@@ -183,7 +190,7 @@ def _target(run: Run) -> None:
 
 def _push(run: Run, head: str) -> None:
     operation = run.publication
-    observed = candidate.branch_tip(run.root, run.branch)
+    observed = candidate.branch_tip(run.root, run.destination_branch)
     if operation.pushing and operation.pushing == observed:
         operation.pushed, operation.pushing = observed, None
         records.save(run)
@@ -191,12 +198,13 @@ def _push(run: Run, head: str) -> None:
     if observed != expected:
         raise DeliveryError("Unexpected remote branch tip. Inspect the branch before pushing.")
     if observed == head:
+        operation.pushed = head
         return
     _target(run)
     operation.pushing = head
     records.save(run)
     delivery_work.push(run, head, expected)
-    if candidate.branch_tip(run.root, run.branch) != head:
+    if candidate.branch_tip(run.root, run.destination_branch) != head:
         raise DeliveryError("The push is unconfirmed. Resume to check the branch.")
     operation.pushed, operation.pushing = head, None
     records.save(run)
@@ -223,17 +231,14 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
         or github.access(repository) != operation.repository_id
     ):
         raise DeliveryError("The approved GitHub repository is unavailable or changed.")
-    if _CLOSE.search(delivery_work.messages(run.checkout, target.revision, head)):
-        raise DeliveryError(
-            "Commit messages contain issue closing keywords. Check them before pushing."
-        )
-    existing = github.read(run.pr) if run.pr else github.find(repository, run.branch)
+    check_commit_text(delivery_work.messages(run.checkout, target.revision, head))
+    existing = github.read(run.pr) if run.pr else github.find(repository, run.destination_branch)
     if existing:
         if not run.pr and not operation.creating:
             raise DeliveryError(
                 "Another PR appeared on the delivery branch. Check its destination."
             )
-        expected = candidate.branch_tip(run.root, run.branch)
+        expected = candidate.branch_tip(run.root, run.destination_branch)
         if not expected:
             raise DeliveryError("The PR branch disappeared. Check its owner.")
         if run.feedback and existing.draft != run.feedback.draft:
@@ -268,7 +273,7 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
                 run,
                 "create-again",
                 gates.digest(run.id, head),
-                f"No PR found for {run.branch} after interruption. Retry creation?",
+                f"No PR found for {run.destination_branch} after interruption. Retry creation?",
             )
             if retry:
                 return retry
@@ -277,7 +282,7 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
         run.pr = github.create(
             repository,
             operation.repository_id,
-            run.branch,
+            run.destination_branch,
             target.base,
             title(run),
             proposed,
@@ -295,7 +300,7 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
             or current.head == head
             or current.head != existing.head
             or current.state != "OPEN"
-            or current.branch != run.branch
+            or current.branch != run.destination_branch
             or current.base != target.base
         ):
             break

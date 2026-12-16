@@ -9,7 +9,7 @@ from pathlib import Path
 
 from crossby.config.skills import SKILLS_DIR
 
-from wade.git import candidate
+from wade.git import adoption, candidate
 from wade.git.checkout import checkout_locations, origin_repository, primary_checkout, snapshot
 from wade.git.delivery import committed_file, origin_fingerprint
 from wade.models.recipe import AcceptedPlan, DeliveryTarget, Preview, ResolvedRecipe, ReviewChoice
@@ -163,6 +163,20 @@ def authorize(run: Run, continuation: str) -> bool:
         extra = (
             extra + f" Request {reviewers} on the ready head within the remaining rounds."
         ).strip()
+    if run.adoption:
+        source = run.adoption.source
+        assert source.head
+        extra += (
+            f" Copy {source.branch or 'detached work'} at {source.head[:10]} "
+            f"with tree {run.adoption.tree[:10]}. Start a writer only for repairs."
+        )
+        if run.pr_branch:
+            ready = (
+                " and mark the PR ready"
+                if run.publication.confirmed and run.publication.confirmed.draft
+                else ""
+            )
+            extra += f" Update origin/{run.pr_branch}{ready}."
     if run.feedback:
         extra = (extra + " " + feedback.authorization(run.feedback)).strip()
     if reviews := magoo.preflight(run):
@@ -191,18 +205,22 @@ def authorize(run: Run, continuation: str) -> bool:
         raise DeliveryError("The base changed during approval. Refresh the preview.")
     check_scope(run, target)
     if run.pr and not run.prepared and github.read(run.pr) != run.publication.confirmed:
-        raise DeliveryError("The planning draft changed during approval. Refresh first.")
+        subject = "planning draft" if request.scaffold else "PR"
+        raise DeliveryError(f"The {subject} changed during approval. Refresh first.")
     if run.pr and run.prepared:
         current = candidate.inspect(run)
         if (
             github.read(run.pr) != run.publication.confirmed
-            or candidate.branch_tip(run.root, run.branch) != run.start
+            or candidate.branch_tip(run.root, run.destination_branch) != run.start
             or current.changes
             or current.checkout.head != run.start
         ):
             raise DeliveryError("The PR or checkout changed during approval. Refresh first.")
         if run.feedback and run.publication.confirmed:
             feedback.verify_selection(run.feedback, run.publication.confirmed)
+    if run.adoption:
+        adoption.verify(run.adoption)
+        adoption.retain(run)
     run.approvals.append(question)
     return True
 

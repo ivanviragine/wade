@@ -140,7 +140,7 @@ def _delivered(run: Run, *, merged: bool) -> None:
     if (
         pr.node_id != pub.confirmed.node_id
         or pr.key != pub.confirmed.key
-        or pr.branch != run.branch
+        or pr.branch != run.destination_branch
         or pr.head != run.head
         or pr.head != pub.confirmed.head
         or pr.base != run.preview.target.base

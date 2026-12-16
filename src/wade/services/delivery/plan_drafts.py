@@ -140,7 +140,7 @@ def attach(run: Run, pull: Pull | None) -> None:
         or pull.key != draft.pr
         or pull.node_id != draft.node_id
         or draft.repository_id != run.publication.repository_id
-        or draft.branch != run.branch
+        or draft.branch != run.destination_branch
         or draft.base != run.preview.target.base
     ):
         raise DeliveryError(

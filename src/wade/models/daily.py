@@ -99,6 +99,7 @@ class DeliveryFact(_Fact):
     recipe: str
     phase: str
     base: str
+    destination_branch: str
     head: str | None
     pr: PullRequestKey | None
     started: bool

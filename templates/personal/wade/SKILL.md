@@ -23,6 +23,7 @@ Respect the requested project, date and offline scope. Keep evidence links, unce
 
 - For a status change, check the suggestion with `today --repo ALIAS --json`. Explain the evidence and requested status. On an explicit request, use `task update PAY-142 --repo ALIAS --status "In Review"` with the verified task and status. Relay the terminal decision. A merge into a shared branch only delivers to that branch.
 - `link -- PAY-142` verifies and associates this branch locally. Preserve exact IDs. `unlink` removes that association.
+- To deliver existing work, show `adopt --preview` with the requested task or local link. Use `--pr 107` to select a published PR. From another branch that excludes local edits. Relay the command for separate approval of any new task and delivery. Leave the original checkout untouched.
 - `park` saves progress. Add `--next 'Run the retry test'` for a supplied next step. Leave the index and working files alone.
 - `resume` shows where to continue. `resume 107` selects a task. Use `resume --pr 107` for a pull request. Add `--repo ALIAS` or `--branch NAME` to disambiguate. Show any active writer or pending decision. For additional work on a delivered PR, relay `resume --pr 107 --work 'the requested change'` for terminal approval.
 - Relay missing requirements and show any change to the scope before restarting. Use repository paths like `PRD: docs/retries.md` in a brief. Keep private documents out of public text.

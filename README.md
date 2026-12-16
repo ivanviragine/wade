@@ -789,6 +789,32 @@ different link requires confirmation. `wade unlink` removes the local task
 association and keeps the checkpoint and verified PR. Neither command
 edits Git or the tracker.
 
+### Deliver work you already started
+
+```bash
+wade adopt --preview --diff
+wade adopt 42 --recipe quick-fix
+wade adopt 42 --pr 107
+wade adopt --title "Reduce the retry limit"
+```
+
+Start in the checkout where you worked. The preview shows the commits,
+changed paths and destination. Add `--diff` for the patch. WADE uses the
+linked task unless you supply an ID. With no task it proposes one. You
+approve creation in the configured tracker separately from delivery.
+For Markdown, that decision adds the task to your task file.
+
+After approval WADE copies the commits and final working files, including
+untracked files that Git would add, into a separate delivery checkout.
+Your original branch, staging choices and working edits stay in place.
+Normal planning, checks and reviews apply. A writer starts only for
+repairs. If planning pauses, resume with the task ID to continue from
+the approved copy.
+
+An open PR for this branch keeps its destination and number. From
+another checkout, use `--pr 107` to take just the commits published in
+that PR. Use `wade resume --pr 107` for work WADE already manages.
+
 ### Check what's left
 
 Use `wade scope-check` in a linked branch or delivery checkout. On another

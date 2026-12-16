@@ -11,10 +11,12 @@ from pathlib import Path
 
 from wade.git import candidate
 from wade.git.checkout import checkout_locations, origin_repository
+from wade.git.sync import get_conflicted_files
 from wade.models.recipe import Preview
 from wade.models.run import Attempt, Authorization, Reply, Run
 from wade.services import approval
 from wade.services.delivery import (
+    adoption,
     coordination,
     handoff,
     preparation,
@@ -155,6 +157,9 @@ def _include_edits(run: Run) -> bool:
     if fingerprint == run.fingerprint:
         return True
     state = candidate.inspect(run)
+    copying = run.adoption if run.phase == "preparing" else None
+    if copying and get_conflicted_files(run.checkout):
+        raise DeliveryError(f"Resolve and stage the conflicts in {run.checkout} before resuming.")
     paths = ", ".join(change.path for change in state.changes) or "committed edits"
     question = Authorization(
         action="include",
@@ -169,8 +174,14 @@ def _include_edits(run: Run) -> bool:
     run.fingerprint = fingerprint
     run.retry_closing = False
     run.reply = None
-    run.phase = "parked"
-    run.next_action = "Inspect the developer's added edits and recheck them before delivery."
+    if copying and copying.applied:
+        # The working delta was already applied. Verify the developer's resolution
+        # just like a conflict-free copy, without starting a writer.
+        run.phase = "closing"
+        run.next_action = None
+    else:
+        run.phase = "parked"
+        run.next_action = "Inspect the developer's added edits and recheck them before delivery."
     records.save(run)
     return True
 
@@ -203,6 +214,8 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
 
             if waiting := planning.for_delivery(run):
                 return waiting
+        if run.adoption and not run.adoption.applied:
+            adoption.copy(run)
         if run.retry_closing:
             run.phase = "closing"
             run.retry_closing = False

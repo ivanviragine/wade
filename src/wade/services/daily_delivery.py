@@ -65,6 +65,7 @@ def progress(run: Run) -> DeliveryFact:
         local_findings=len(report.findings) if report else 0,
         phase=run.phase,
         base=run.preview.target.base,
+        destination_branch=run.destination_branch,
         head=run.head,
         pr=run.pr,
         started=any(a.stage == "writer" for a in run.attempts),

@@ -83,7 +83,7 @@ def _merged(run: Run) -> str:
         or not current.merge_commit
         or current.head != run.head
         or current.base != run.preview.target.base
-        or current.branch != run.branch
+        or current.branch != run.destination_branch
     ):
         raise DeliveryError("Cannot verify the intended merge. Check the PR before continuing.")
     default, _, tip = remote_target(run.root, current.base)

@@ -11,6 +11,7 @@ import typer
 from wade.models.recipe import Participant, Preview, ReviewChoice
 from wade.models.run import Reply, StatusAction
 from wade.services import requirements
+from wade.services.delivery.adoption import Offer
 from wade.services.delivery.handoff import submit
 from wade.services.delivery_preview import preview
 from wade.services.project_setup import SETUP_ERRORS
@@ -165,13 +166,18 @@ def run_task(
     as_json: bool,
     preview_only: bool,
     edit: bool = False,
+    adopted: Offer | None = None,
 ) -> None:
     from wade.services import approval, delivery_preview, task_status
     from wade.services.delivery import coordination, flow
     from wade.ui import prompts
 
     try:
-        result = preview(Path.cwd(), task_id, base=base, recipe=recipe, use_brief=use_brief)
+        result = (
+            adopted.task
+            if adopted and adopted.task
+            else preview(Path.cwd(), task_id, base=base, recipe=recipe, use_brief=use_brief)
+        )
         if as_json and edit:
             raise typer.BadParameter("Use --edit in an interactive preview without --json.")
         if as_json:
@@ -216,7 +222,9 @@ def run_task(
         if preview_only:
             typer.echo("Preview only. No writer, check or review started.")
             return
-        args = ["wade", "implement"]
+        args = ["wade", "adopt" if adopted else "implement"]
+        if adopted and adopted.pr:
+            args.extend(["--pr", str(adopted.pr)])
         if base:
             args.extend(["--base", base])
         if recipe:
@@ -232,8 +240,101 @@ def run_task(
                 result,
                 continuation=shlex.join(args),
                 status_actions=selected,
+                adopted=adopted,
                 request_review=request_review,
             )
+        )
+    except SETUP_ERRORS as exc:
+        typer.echo(literal(str(exc)), err=True)
+        raise typer.Exit(1) from None
+
+
+def adopt_cmd(
+    task: str | None = typer.Argument(None, help="Task ID. Defaults to the verified local link."),
+    pr: int | None = typer.Option(
+        None, "--pr", min=1, help="Use an existing open PR in this repository."
+    ),
+    base: str | None = typer.Option(None, "--base", help="Select a base for a new PR."),
+    title: str | None = typer.Option(None, "--title", help="Propose this title for a new task."),
+    recipe: str | None = typer.Option(None, "--recipe", help="Override the project's recipe."),
+    use_brief: bool = typer.Option(
+        False, "--use-brief", help="Use the task as the plan where permitted."
+    ),
+    edit: bool = typer.Option(False, "--edit", help="Choose a recipe and optional actions."),
+    diff: bool = typer.Option(False, "--diff", help="Include the patch in the preview."),
+    preview_only: bool = typer.Option(
+        False, "--preview", help="Show the offer without starting work."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Return a read-only JSON preview."),
+) -> None:
+    """Verify and deliver work started outside WADE in a separate checkout."""
+    from wade.services.delivery import adoption
+
+    try:
+        if as_json and edit:
+            raise typer.BadParameter("Use --edit without --json.")
+        offer = adoption.inspect(
+            Path.cwd(),
+            task,
+            pr=pr,
+            base=base,
+            title=title,
+            recipe=recipe,
+            use_brief=use_brief,
+            diff=diff,
+        )
+        if as_json:
+            typer.echo(offer.model_dump_json(context="preview"))
+            return
+        change = offer.changes
+        source = change.material.source
+        typer.echo(
+            literal(
+                f"Adopt {source.branch or 'detached work'} at {source.head} "
+                f"into {offer.target.base}"
+            )
+        )
+        if offer.pull:
+            typer.echo(f"Existing PR #{offer.pull.key.number} · {literal(offer.pull.url)}")
+        if change.material.remote_only:
+            typer.echo("Use only the published PR. Local edits stay here.")
+        else:
+            typer.echo(
+                "Copy the final working files. Leave the original checkout and staging intact."
+            )
+        for message in change.commits:
+            typer.echo(literal(message))
+        for line in change.stat.splitlines():
+            typer.echo(literal(line))
+        if change.patch:
+            for line in change.patch.splitlines():
+                typer.echo(literal(line))
+        if item := offer.proposed:
+            typer.echo(f"Proposed task in {literal(item.destination)}")
+            typer.echo(literal(item.title))
+            typer.echo(item.body)
+            if preview_only:
+                return
+            created = adoption.create(offer, recipe=recipe, use_brief=use_brief, edit=edit)
+            if not created:
+                typer.echo("No task created.")
+                return
+            task = created.task_id
+            typer.echo(
+                literal(f"Verified task {task}. Use wade adopt with this ID to continue later.")
+            )
+        elif offer.task:
+            task = offer.task.key.task_id
+        assert task
+        run_task(
+            task,
+            base=offer.target.base,
+            recipe=recipe,
+            use_brief=use_brief,
+            as_json=False,
+            preview_only=preview_only,
+            edit=edit,
+            adopted=offer,
         )
     except SETUP_ERRORS as exc:
         typer.echo(literal(str(exc)), err=True)
