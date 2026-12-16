@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from crossby.models.ai import AIToolID
@@ -196,6 +196,15 @@ def resolve_recipe(
         choice = config.models.get(selected, {}).get(complexity or Complexity.MEDIUM, ModelChoice())
         return Participant(tool=selected, model=choice.model, effort=choice.effort)
 
+    def specialist(name: Literal["test_writer", "docs_writer"]) -> Participant | None:
+        tool = getattr(named, name)
+        if tool is None:
+            tool = getattr(defaults, name)
+        return participant(tool) if tool else None
+
+    test_writer = specialist("test_writer")
+    if test_writer and not config.checks.code:
+        raise ConfigError("A test_writer needs a trusted test command in checks.code.")
     writer = participant(named.writer or defaults.writer)
     planner = participant(named.planner or defaults.planner or writer.tool) if needs_plan else None
     implementation = _review(config, name, "implementation_review") if name != "pr-only" else None
@@ -262,6 +271,8 @@ def resolve_recipe(
         else "direct",
         planner=planner,
         writer=writer,
+        test_writer=test_writer,
+        docs_writer=specialist("docs_writer"),
         plan_review=stage_choice("plan_review", _review(config, name, "plan_review"))
         if needs_plan
         else None,

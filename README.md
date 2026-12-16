@@ -681,6 +681,53 @@ review for every change. Adding `plan_review` requires a reviewed plan even for
 small changes. See [recipe selection](docs/dev/wade-v2-spec.md#5-recipes)
 for the three review stages, optional tools and round limits.
 
+### Give a specialist one job
+
+Add either writer to a named recipe. For example, this team wants a
+regression test before implementing a fix, and a separate docs writer
+if review finds missing documentation.
+
+```yaml
+version: 3
+ai: {default_tool: claude}
+checks:
+  code: [./scripts/test.sh]
+recipes:
+  definitions:
+    regression:
+      planning: direct
+      test_writer: codex
+      docs_writer: claude
+```
+
+Run `wade implement 42 --recipe regression --preview` to see the participants
+and checks. Remove `--preview` to start. WADE asks each specialist for exact
+edits in a fresh read-only session and applies them in the task checkout.
+The implementation writer keeps the normal interactive session.
+
+**Test first.** WADE checks the starting code, then runs the test writer's
+choice of a listed code check with just the proposed test changes. Use a
+test command that exits 1 on a failing assertion and includes its message
+in the output. WADE shows the expected failure it actually observed before
+launching the implementation writer. The same test files must remain intact
+and the check must pass on the combined change. Use `project.tests` to add
+test locations outside conventional test directories and test filenames.
+
+If the setup fails, correct it and resume. WADE can retry the check without
+buying another test-writer call. If the test already passes or fails for
+another reason, inspect it in the task checkout. To request a replacement,
+restore the starting files there and resume. WADE preserves your edits
+until you make that choice. Choose a recipe without `test_writer` when
+adopting existing work. PR feedback corrections skip the test-first step.
+
+**Documentation repairs.** A missing documentation verdict with no
+outstanding code fixes can go to `docs_writer`. Its changes stay in the
+README, `docs/` or locations named in `project.docs`. WADE charges one
+repair and verifies the updated commit in the same run. A failed proposal
+returns the original findings to the implementation writer. Both jobs
+inherit the recipe's complexity-based tool settings. Set a writer to
+`false` in a recipe to override a specialist configured in the defaults.
+
 ### Track everyday work across tools
 
 In a terminal, register a checkout once. This works without `wade init` or an

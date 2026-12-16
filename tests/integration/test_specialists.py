@@ -1,0 +1,331 @@
+"""Optional test-first and documentation writers in one real delivery checkout."""
+
+from __future__ import annotations
+
+import json
+from unittest.mock import Mock
+
+import pytest
+from crossby import api
+from crossby.models.ai import AIToolID
+
+from tests.integration import test_delivery
+from tests.integration.delivery_project import PASS, PR, RULES, fake_writer, git
+from tests.integration.test_delivery import SUBMIT, Host, invoke, response
+
+host = test_delivery.host
+CHECK = "sh check.sh"
+SETTINGS = f"""checks:
+  code: [{CHECK}]
+recipes:
+  definitions:
+    focused:
+      planning: direct
+      test_writer: codex
+      docs_writer: codex
+      implementation_review: {{runner: wade, tool: claude, max_rounds: 1}}
+"""
+SCRIPT = """set -eu
+echo check >> ../check-runs
+if test -f ../broken; then echo 'runner unavailable' >&2; exit 2; fi
+if test -f tests/retry.sh; then sh tests/retry.sh; fi
+"""
+TEST = """test "$(cat limit)" = 1 || { echo "Expected one retry"; exit 1; }
+"""
+MISSING = PASS.model_copy(update={"docs": "missing", "docs_reason": "Document the retry limit."})
+DOCUMENTED = PASS.model_copy(update={"docs": "updated", "docs_paths": ("README.md",)})
+
+
+def proposal(path: str, before: str, after: str, **extra: object) -> api.AskResult:
+    return api.AskResult(
+        status=api.AskStatus.SUCCEEDED,
+        duration_seconds=1,
+        delivery="prompt",
+        provenance=api.CliProvenance(tool=AIToolID.CODEX),
+        output=api.JsonOutput(
+            value={"edits": [{"path": path, "before": before, "after": after}], **extra}
+        ),
+    )
+
+
+def regression(test: str = TEST, path: str = "tests/retry.sh") -> api.AskResult:
+    return proposal(path, "", test, check=1, expected_failure="Expected one retry")
+
+
+def setup(host: Host, monkeypatch: pytest.MonkeyPatch, settings: str = SETTINGS) -> None:
+    root = host.root
+    (root / ".wade.yml").write_text(RULES + settings)
+    (root / "limit").write_text("2\n")
+    (root / "README.md").write_text("# Retry\n\nNo documented limit.\n")
+    (root / "check.sh").write_text(SCRIPT)
+    git(root, "add", ".wade.yml", "limit", "check.sh", "README.md")
+    git(root, "commit", "-m", "Configure specialists")
+    git(root, "push", "origin", "HEAD:refs/heads/integration")
+    monkeypatch.setattr(
+        api,
+        "preflight",
+        lambda req: Mock(unmet=(), provenance=api.CliProvenance(tool=req.backend.tool)),
+    )
+
+
+def test_two_writers_see_different_material_and_return_to_one_run(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch)
+    requests = []
+    replies = iter(
+        [
+            regression(),
+            response(MISSING),
+            proposal("README.md", "No documented limit.", "Retry once."),
+            response(DOCUMENTED),
+        ]
+    )
+
+    def ask(req: api.AskRequest) -> api.AskResult:
+        requests.append(req)
+        return next(replies)
+
+    host.review.side_effect = ask
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"""
+printf '%s' "$*" > ../instructions
+test -f tests/retry.sh
+test "$(cat limit)" = 2
+echo 1 > limit
+{SUBMIT} > ../first
+{SUBMIT} > ../again
+""",
+    )
+    preview = invoke("implement", "42", "--recipe", "focused", "--preview")
+    assert "Test first" in preview and "Documentation writer" in preview and "codex" in preview
+    assert not host.review.called
+    result = invoke("implement", "42", "--recipe", "focused")
+    assert "Ready for review" in result, result
+    run = host.saved()
+    assert run.pr == PR and run.repairs == 1
+    assert [(a.stage, a.focused) for a in run.attempts] == [
+        ("test_writer", False),
+        ("writer", False),
+        ("implementation_review", False),
+        ("docs_writer", False),
+        ("implementation_review", True),
+    ]
+    assert all(a.finished and a.outcome == "succeeded" for a in run.attempts)
+    assert run.attempts[2].assessment == MISSING
+    assert (run.checkout / "README.md").read_text() == "# Retry\n\nRetry once.\n"
+    assert (run.checkout / "tests/retry.sh").read_text() == TEST
+    assert (host.root / "limit").read_text() == "2\n"
+    assert not (host.root / "tests/retry.sh").exists()
+    assert git(run.checkout, "status", "--porcelain") == ""
+    assert (host.root.parent / "first").read_bytes() == (host.root.parent / "again").read_bytes()
+    assert (host.root.parent / "check-runs").read_text().splitlines() == ["check"] * 4
+    assert "Expected one retry" in (host.root.parent / "instructions").read_text()
+    assert "Keep one retry per call" in requests[0].prompt
+    assert "Document the retry limit." in requests[2].prompt
+    assert [r.backend.tool for r in requests] == ["codex", "claude", "codex", "claude"]
+    assert all(
+        r.response_schema and api.RestrictionChannel.FILE_EDITS in r.require_blocked
+        for r in requests
+    )
+    state = json.loads(invoke("resume", "--pr", "107", "--json"))
+    assert state["test_first"]["observed"] and state["test_first"]["command"] == CHECK
+
+
+def test_setup_problem_is_not_a_red_test_or_a_spent_repair(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch)
+    broken = host.root.parent / "broken"
+    broken.touch()
+    fake_writer(host.root, monkeypatch, f"echo 1 > limit\n{SUBMIT}")
+    out = invoke("implement", "42", "--recipe", "focused")
+    assert "setup" in out.lower() and "runner unavailable" in out
+    assert not host.review.called and host.saved().repairs == 0 and not host.mutations
+    broken.unlink()
+    host.review.side_effect = [regression(), response(PASS)]
+    assert "Ready for review" in invoke("resume", "42")
+    assert host.saved().pr == PR
+
+
+@pytest.mark.parametrize(
+    "test", ["exit 0\n", "echo unrelated; exit 1\n", "echo 'Expected one retry'; exit 2\n"]
+)
+def test_wrong_failure_or_unexpected_pass_cannot_start_implementation(
+    host: Host, monkeypatch: pytest.MonkeyPatch, test: str
+) -> None:
+    setup(host, monkeypatch)
+    host.review.return_value = regression(test)
+    fake_writer(host.root, monkeypatch, "touch ../launched")
+    out = invoke("implement", "42", "--recipe", "focused")
+    assert "parked" in out and not (host.root.parent / "launched").exists()
+    saved = host.saved()
+    assert not saved.repairs and not host.mutations
+    assert [a.stage for a in saved.attempts] == ["test_writer"] and not saved.pr
+    assert "parked" in invoke("resume", "42")
+    assert host.review.call_count == 1
+
+
+def test_deleting_the_regression_test_does_not_make_it_pass(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch)
+    host.review.side_effect = [regression(), response(PASS)]
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"""
+echo 1 > limit
+mv tests/retry.sh ../saved-test
+{SUBMIT} > ../rejected
+""",
+    )
+    invoke("implement", "42", "--recipe", "focused")
+    assert (
+        not host.mutations
+        and "regression test" in (host.root.parent / "rejected").read_text().lower()
+    )
+    fake_writer(host.root, monkeypatch, f"mv ../saved-test tests/retry.sh\n{SUBMIT}")
+    assert "Ready for review" in invoke("resume", "42")
+    assert sum(a.stage == "test_writer" for a in host.saved().attempts) == 1
+
+
+@pytest.mark.parametrize(
+    "path", ["limit", "../test_escape.py", "tests/../../test_escape.py", "tests/conftest.py"]
+)
+def test_reject_out_of_job_files_before_applying_any_edits(
+    host: Host, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    setup(host, monkeypatch)
+    result = regression()
+    assert isinstance(result.output, api.JsonOutput)
+    data = result.output.value
+    assert isinstance(data, dict)
+    data["edits"].append({"path": path, "before": "2" if path == "limit" else "", "after": "1"})
+    host.review.return_value = result
+    fake_writer(host.root, monkeypatch, "touch ../launched")
+    assert "parked" in invoke("implement", "42", "--recipe", "focused")
+    run = host.saved()
+    assert not (host.root.parent / "launched").exists()
+    assert not (host.root.parent / "test_escape.py").exists()
+    assert not (run.checkout / "tests" / "retry.sh").exists()
+    assert git(run.checkout, "status", "--porcelain") == ""
+
+
+def test_invalid_doc_change_returns_the_same_findings_without_writing_code(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch, SETTINGS.replace("      test_writer: codex\n", ""))
+    host.review.side_effect = [response(MISSING), proposal("limit", "1", "0"), response(DOCUMENTED)]
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"""
+echo 1 > limit
+{SUBMIT} > ../repair
+{SUBMIT} > ../repeated
+printf '\\nRetry once.\\n' >> README.md
+{SUBMIT} > ../done
+""",
+    )
+    assert "Ready for review" in invoke("implement", "42", "--recipe", "focused")
+    run = host.saved()
+    issue = (host.root.parent / "repair").read_text()
+    assert issue == (host.root.parent / "repeated").read_text()
+    assert "Document the retry limit" in issue and "non-documentation" in issue
+    assert run.repairs == 1 and (run.checkout / "limit").read_text() == "1\n"
+    assert host.review.call_count == 3
+
+
+def test_fresh_work_on_a_pr_demonstrates_the_failure_on_that_pr(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch)
+    fake_writer(host.root, monkeypatch, f"echo add > change.txt\n{SUBMIT}")
+    assert "Ready for review" in invoke("implement", "42")
+    before = host.saved()
+    from wade.services.delivery import flow
+
+    host.review.side_effect = [regression(), response(PASS)]
+    fake_writer(host.root, monkeypatch, f"echo 1 > limit\n{SUBMIT}")
+    reply = flow.continue_pr(
+        before, "Change limit", "continue", show=lambda _: None, recipe="focused"
+    )
+    assert reply.kind == "published", reply.message
+    run = host.saved()
+    assert run.start == before.head and run.pr == before.pr and run.checkout == before.checkout
+    assert run.test_first and run.test_first.observed
+
+
+def test_correct_setup_reuses_the_proposed_test_without_paying_for_another_author(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch)
+    broken = host.root.parent / "broken"
+
+    def simulate(req: api.AskRequest) -> api.AskResult:
+        if req.backend.tool == "codex":
+            broken.touch()
+            return regression()
+        return response(PASS)
+
+    host.review.side_effect = simulate
+    fake_writer(host.root, monkeypatch, f"echo 1 > limit\n{SUBMIT}")
+    assert "runner unavailable" in invoke("implement", "42", "--recipe", "focused")
+    saved = host.saved()
+    assert (
+        not saved.checks
+        and not saved.repairs
+        and saved.test_first
+        and not saved.test_first.observed
+    )
+    broken.unlink()
+    assert "Ready for review" in invoke("resume", "42")
+    assert host.review.call_count == 2
+    assert host.saved().test_first and len(host.saved().checks) == 1
+
+
+def test_a_developer_can_remove_an_unproved_proposal_and_request_a_new_test(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch)
+    host.review.side_effect = [regression("exit 0\n"), regression(), response(PASS)]
+    fake_writer(host.root, monkeypatch, f"echo 1 > limit\n{SUBMIT}")
+    result = invoke("implement", "42", "--recipe", "focused")
+    assert "already passes" in result and "resume" in result
+    old = host.saved()
+    assert old.test_first and not old.test_first.observed
+    git(old.checkout, "rm", "-fq", "tests/retry.sh")
+    host.prompt.side_effect = lambda question, *_: "another test" not in question
+    assert "parked" in invoke("resume", "42")
+    assert host.review.call_count == 1
+    host.prompt.side_effect = None
+    assert "Ready for review" in invoke("resume", "42")
+    assert [a.stage for a in host.saved().attempts] == [
+        "test_writer",
+        "test_writer",
+        "writer",
+        "implementation_review",
+    ]
+
+
+def test_documentation_proposal_cannot_overwrite_a_late_edit(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch, SETTINGS.replace("      test_writer: codex\n", ""))
+
+    def change(req: api.AskRequest) -> api.AskResult:
+        if req.backend.tool == "claude":
+            return response(MISSING)
+        (host.saved().checkout / "README.md").write_text("Another editor\n")
+        return proposal("README.md", "No documented limit.", "Retry once.")
+
+    host.review.side_effect = change
+    fake_writer(host.root, monkeypatch, f"echo 1 > limit\n{SUBMIT}")
+    assert "parked" in invoke("implement", "42", "--recipe", "focused")
+    assert not host.mutations
+    saved = host.saved()
+    assert (saved.checkout / "README.md").read_text() == "Another editor\n"
+    assert saved.repairs == 1 and not saved.pr

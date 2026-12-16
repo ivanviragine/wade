@@ -262,3 +262,31 @@ def test_check_deadline_defaults_to_fifteen_minutes() -> None:
     assert settings().checks.timeout_seconds == 900
     with pytest.raises(ConfigError, match="timeout_seconds"):
         settings("checks: {timeout_seconds: 0}")
+
+
+def test_specialists_follow_complexity_and_can_be_disabled_individually() -> None:
+    default = resolve_recipe(settings(), task("easy"))
+    assert not default.test_writer and not default.docs_writer
+    config = settings("""
+checks: {code: [./scripts/test.sh]}
+models:
+  codex:
+    complex: {model: specialist, effort: high}
+recipes:
+  defaults: {docs_writer: codex}
+  definitions:
+    rigorous: {test_writer: codex}
+    feature: {docs_writer: false}
+""")
+    selected = resolve_recipe(config, task("complex"))
+    assert selected.test_writer and selected.test_writer.model == "specialist"
+    assert selected.test_writer.effort == "high" and selected.test_writer == selected.docs_writer
+    assert selected.writer.tool == "claude"
+    assert resolve_recipe(config, task("easy")).docs_writer
+    assert not resolve_recipe(config, task("medium")).docs_writer
+
+
+def test_test_first_cannot_run_an_unconfigured_command() -> None:
+    config = settings("recipes: {defaults: {test_writer: codex}}")
+    with pytest.raises(ConfigError, match=r"checks\.code"):
+        resolve_recipe(config, task())

@@ -285,6 +285,13 @@ approved settings, then `services/delivery_preview.py` to select work.
 Keep `config/recipes.py` free of network and filesystem access. The v1
 config builder, migrations and blanket allowlist must never handle v3 runs.
 
+Keep optional specialist jobs in `services/delivery/specialists.py`.
+Test and docs writers propose structured edits through Crossby's read-only
+profile. Validate the entire proposal in `git/specialist_edits.py` before
+applying it. Only a demonstrated regression may start a test-first
+implementation. Recheck its files and the combined result at closing.
+A docs repair keeps the original assessment and shares the repair allowance.
+
 For v2 delivery, `services/delivery/controller.py` owns the run in the
 shared Git directory. The Crossby writer child and `wade submit` can
 request completion. Only the controller records decisions and advances

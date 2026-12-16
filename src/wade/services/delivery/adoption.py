@@ -129,8 +129,14 @@ def inspect(
         if pull:
             # A new task cannot be the target of an existing closing link.
             publication.verify_closure(None, "", pull.body, pull.closing)
-        resolve_recipe(
+        selected = resolve_recipe(
             target.config, None, explicit=recipe, use_brief=use_brief, estimate=Complexity.MEDIUM
+        )
+    else:
+        selected = task.recipe
+    if selected.test_writer:
+        raise DeliveryError(
+            "Adoption starts with existing changes. Choose a recipe without test_writer."
         )
     if pull and pull.branch in (target.base, target.default_branch):
         raise DeliveryError("Keep the default and integration branches as destinations.")

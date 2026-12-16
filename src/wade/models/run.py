@@ -29,6 +29,8 @@ from wade.models.task import Complexity
 Phase = Literal["preparing", "planning", "writing", "closing", "decision", "parked", "published"]
 Stage = Literal[
     "writer",
+    "test_writer",
+    "docs_writer",
     "planner",
     "plan_review",
     "implementation_review",
@@ -104,6 +106,31 @@ class Assessment(Settings):
     docs_paths: tuple[str, ...]
     risks: tuple[str, ...]
     covers_task: bool
+
+
+class Edit(Settings):
+    """An exact replacement. Empty before is valid only when creating a file."""
+
+    path: str = Field(pattern=r"^[^\x00-\x1f]+$")
+    before: str
+    after: str = Field(min_length=1)
+
+
+class Changes(Settings):
+    edits: tuple[Edit, ...] = Field(min_length=1)
+
+
+class Regression(Changes):
+    check: int = Field(ge=1)
+    expected_failure: str = Field(min_length=6, max_length=500, pattern=r"\S")
+
+
+class TestFirst(Settings):
+    command: str
+    paths: tuple[str, ...]
+    blobs: str
+    expected_failure: str
+    observed: bool = False
 
 
 class Attempt(BaseModel):
@@ -364,6 +391,7 @@ class Run(BaseModel):
     status_actions: tuple[StatusAction, ...] = ()
     request_review: bool = False
     attempts: list[Attempt] = []
+    test_first: TestFirst | None = None
     repairs: int = 0
     ticket: str = Field(default_factory=lambda: uuid4().hex)
     submission: Submission | None = None

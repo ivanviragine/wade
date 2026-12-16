@@ -16,12 +16,21 @@ from wade.models.run import Run
 from wade.services import requirements
 from wade.services.delivery import records, runtime
 from wade.services.delivery.records import DeliveryError
+from wade.ui.console import literal
 from wade.utils.templates import load_prompt_template
 
 
 def instructions(run: Run) -> str:
     task = run.preview.task
     plan = run.preview.plan
+    test = run.test_first
+    red = (
+        load_prompt_template("test-handoff.md").format(
+            command=test.command, failure=test.expected_failure, paths=", ".join(test.paths)
+        )
+        if test and test.observed
+        else None
+    )
     return load_prompt_template("delivery-writer.md").format(
         submit=shlex.join([sys.executable, "-I", "-m", "wade", "submit"]),
         method=run.methods["writer"],
@@ -32,6 +41,7 @@ def instructions(run: Run) -> str:
         context="\n\n".join(
             item
             for item in (
+                red,
                 run.instructions,
                 run.next_action,
                 run.reply.message if run.reply and run.reply.kind == "repair" else None,
@@ -49,6 +59,13 @@ def launch(run_id: str) -> int:
             break
         if run.writer == os.getpid():
             candidate.inspect(run)
+            if run.test_first and run.test_first.observed:
+                test = run.test_first
+                print(
+                    literal(f"Verified failing test · {test.command} · {test.expected_failure}"),
+                    file=sys.stderr,
+                    flush=True,
+                )
             author = run.preview.recipe.writer
             return AbstractAITool.get(author.tool).launch(
                 working_dir=checkout,

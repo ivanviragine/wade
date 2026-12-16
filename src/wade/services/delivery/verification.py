@@ -187,6 +187,12 @@ def _tools(
     return tuple(sorted(changed))
 
 
+def protect_checks(run: Run, base: str, tree: str, paths: tuple[str, ...]) -> None:
+    """Specialists cannot edit the command they are supposed to make pass."""
+    if _tools(run.checkout, base, tree, paths, "\n".join(commands(run))):
+        raise DeliveryError("The specialist job would change the test setup. Check it separately.")
+
+
 def rules_changed(run: Run, paths: tuple[str, ...]) -> Reply | None:
     target = run.trusted or run.preview.target
     if not run.head:
@@ -250,7 +256,7 @@ def ensure_current(run: Run) -> None:
         )
 
 
-def _tail(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
+def diagnostics(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
     # Python can return partial bytes on timeout even for text commands.
     def last(stream: str | bytes | None, size: int) -> str:
         if not stream:
@@ -261,7 +267,7 @@ def _tail(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
     return (last(stdout, 1700) + "\n" + last(stderr, 700)).strip()
 
 
-def execute(run: Run, command: str) -> CheckResult:
+def execute(run: Run, command: str, *, baseline: bool = False) -> CheckResult:
     target = run.trusted or run.preview.target
     # Keep just the digest. Environment values can contain credentials.
     environment = {
@@ -278,7 +284,7 @@ def execute(run: Run, command: str) -> CheckResult:
         environment,
     )
     last = next((item for item in reversed(run.checks) if item.inputs == key), None)
-    if last and last.passed:
+    if not baseline and last and last.passed:
         return last
     ensure_current(run)
     timeout = target.config.checks.timeout_seconds
@@ -288,24 +294,35 @@ def execute(run: Run, command: str) -> CheckResult:
         detail = (
             "passed"
             if passed
-            else _tail(result.stdout, result.stderr) or f"exit {result.returncode}"
+            else diagnostics(result.stdout, result.stderr) or f"exit {result.returncode}"
         )
     except subprocess.TimeoutExpired as exc:
         unit = "second" if timeout == 1 else "seconds"
         passed, detail = False, f"Check timed out after {timeout} {unit}."
-        if output := _tail(exc.stdout, exc.stderr):
+        if output := diagnostics(exc.stdout, exc.stderr):
             detail += "\n" + output
     except process.CommandError:
         passed, detail = False, "Check could not start. Check its environment."
     ensure_current(run)
     receipt = CheckResult(command=command, inputs=key, passed=passed, detail=detail)
-    run.checks.append(receipt)
-    records.save(run)
+    if not baseline:
+        run.checks.append(receipt)
+        records.save(run)
     return receipt
 
 
 def verify(run: Run, paths: tuple[str, ...]) -> Reply | None:
     target = run.trusted or run.preview.target
+    test = run.test_first
+    if run.preview.recipe.test_writer:
+        if not test or not test.observed or test.command not in target.config.checks.code:
+            raise DeliveryError(
+                "Missing original failing test or approved command. Inspect the test setup."
+            )
+        if not run.head or delivery_work.blobs(run.checkout, run.head, test.paths) != test.blobs:
+            return gates.repair(
+                run, ["Restore the original regression test. " + ", ".join(test.paths)]
+            )
     if pending := rules_changed(run, paths):
         return pending
     problems = []

@@ -86,10 +86,11 @@ def refresh(run: Run) -> Reply | None:
     old = (run.trusted or original).config
     new = target.config
     preparation.check_required_reviews(run, target)
-    changed = (old.checks, old.knowledge, old.project.docs) != (
+    changed = (old.checks, old.knowledge, old.project.docs, old.project.tests) != (
         new.checks,
         new.knowledge,
         new.project.docs,
+        new.project.tests,
     )
     if changed and (
         pending := gates.decide(

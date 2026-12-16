@@ -244,6 +244,10 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
                 run.next_action = str(exc).partition("\n")[0]
                 return Reply(kind="parked", message=str(exc))
             runtime.preflight(run.preview, run.root)
+        from wade.services.delivery import specialists
+
+        if pending := specialists.before_writer(run):
+            return pending
         _serve(run, advance)
         return handoff.progress(run)
     except SETUP_ERRORS as exc:
