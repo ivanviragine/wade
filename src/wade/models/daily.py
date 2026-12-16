@@ -164,6 +164,7 @@ class Work(BaseModel):
     commits: list[Evidence] = Field(default_factory=list)
     follow_ups: tuple[ScopeReminder, ...] = ()
     suggestion: str | None = None
+    suggestion_project: str | None = Field(None, exclude=True)
     command: str | None = None
     uncertain: bool = False
     waiting_for: tuple[str, ...] = ()

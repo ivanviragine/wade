@@ -309,12 +309,21 @@ def _apply(change: Change, *, run_id: str | None = None) -> str:
     return f"Verified {daily_views.task_name(observed)} · {observed.status}."
 
 
-def update(alias: str, task_id: str, requested: str | None, *, snooze: bool = False) -> str:
+def update(
+    alias: str,
+    task_id: str,
+    requested: str | None,
+    *,
+    snooze: bool = False,
+    expected: TaskKey | None = None,
+) -> str:
     """Standalone status actions never inherit a run's permission."""
     before = _proposal(alias, task_id, requested)
     if isinstance(before, str):
         return before
     task, project = before.task, before.project
+    if expected and task.key != expected:
+        raise ValueError("Tracker or task changed. Refresh before updating.")
     if snooze:
         status_hints.snooze(project.common_dir, task, before.target)
         return "Snoozed this status suggestion for one day. The tracker is unchanged."

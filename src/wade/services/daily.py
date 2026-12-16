@@ -589,6 +589,7 @@ def collect(
                     visible = shown
             if target and (visible or include_declined):
                 item.suggestion = target
+                item.suggestion_project = alias
                 item.command = command(alias, task, target)
         except (ValueError, OSError) as exc:
             coverage.append(

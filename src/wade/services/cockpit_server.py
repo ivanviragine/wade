@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import secrets
 import threading
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from queue import Queue
 from typing import ClassVar
 
-from wade.models.cockpit import Overview, ReportRequest
-from wade.services import cockpit, registration
+from wade.models.cockpit import Click, Operation, Outcome, Overview, ReportRequest
+from wade.services import approval, cockpit, cockpit_actions, registration
 from wade.utils.templates import get_templates_dir
 
 _ASSETS = {
@@ -29,6 +31,9 @@ class CockpitServer(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(32)
         self.view: Overview | None = None
         self.lock = threading.Lock()
+        self.operator: Queue[Operation] | None = None
+        self.last: str | None = None
+        self.outcome: Outcome | None = None
         folder = get_templates_dir() / "cockpit"
         self.assets = {
             route: ((folder / name).read_bytes(), mime) for route, (name, mime) in _ASSETS.items()
@@ -38,6 +43,44 @@ class CockpitServer(ThreadingHTTPServer):
         self.origin = "http://" + self.host
         # URL fragments stay in the browser. The page removes it from history.
         self.url = f"{self.origin}/#{self.token}"
+
+    def run(self, execute: Callable[[Operation], Outcome]) -> None:
+        """One foreground operator owns the terminal, independently of the HTTP connection."""
+        if self.offline or not approval.can_confirm():
+            return self.serve_forever()
+        self.operator = Queue(maxsize=1)
+        thread = threading.Thread(target=self.serve_forever, daemon=True)
+        thread.start()
+        try:
+            while True:
+                request = self.operator.get()
+                result = execute(request)
+                with self.lock:
+                    self.outcome = result
+        finally:
+            self.shutdown()
+            thread.join()
+
+    def act(self, click: Click) -> Outcome:
+        """Called under the view lock. Do not queue a second terminal owner."""
+        assert self.view is not None
+        op = cockpit_actions.select(self.view, click)
+        if local := cockpit_actions.local_action(op):
+            return local
+        if self.last == click.id and self.outcome:
+            return self.outcome
+        if self.operator is None or (self.outcome and self.outcome.running):
+            return Outcome(
+                message="Continue in a separate interactive terminal.",
+                command=cockpit_actions.continuation(op),
+            )
+        self.last = click.id
+        self.outcome = Outcome(
+            message="Continue in the wade ui terminal. You can close this tab.",
+            running=True,
+        )
+        self.operator.put_nowait(op)
+        return self.outcome
 
 
 class _Request(BaseHTTPRequestHandler):
@@ -85,7 +128,7 @@ class _Request(BaseHTTPRequestHandler):
             )
         ):
             return self._reply(403)
-        if self.path not in ("/api/today", "/api/report"):
+        if self.path not in ("/api/today", "/api/report", "/api/action", "/api/progress"):
             return self._reply(404)
         try:
             length = int(self.headers.get("Content-Length", "-1"))
@@ -102,11 +145,17 @@ class _Request(BaseHTTPRequestHandler):
                     ui.view = None
                     ui.view = cockpit.overview(ui.repo, offline=ui.offline, quota=ui.quota)
                     payload = ui.view.model_dump_json()
-                elif ui.view is not None:
+                elif self.path == "/api/progress":
+                    if not ui.outcome or ui.last != Click.model_validate_json(body).id:
+                        return self._reply(409)
+                    payload = ui.outcome.model_dump_json()
+                elif ui.view is None:
+                    return self._reply(409)
+                elif self.path == "/api/action":
+                    payload = ui.act(Click.model_validate_json(body)).model_dump_json()
+                else:
                     project = ReportRequest.model_validate_json(body).project
                     payload = cockpit.report(ui.view, project).model_dump_json()
-                else:
-                    return self._reply(409)
             except registration.PERSONAL_ERRORS:
                 return self._reply(400)
             except Exception:

@@ -1,16 +1,47 @@
-"""Read models for one local cockpit. No execution or confirmation authority."""
+"""Views and selections for one local cockpit. A selection never grants approval."""
 
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
+from uuid import uuid4
 
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime, Field
 
 from wade.models.activity import Alias
 from wade.models.availability import Availability, Quota
+from wade.models.continuity import Recovery
 from wade.models.daily import Action, Standup, Work
 from wade.models.outcomes import Counts, Review
 from wade.models.recipe import Settings
+
+
+class Control(Settings):
+    """The server chooses a target. This ID selects it, without conveying approval."""
+
+    id: str = Field(default_factory=lambda: uuid4().hex)
+    kind: Literal["start", "link", "task", "pr", "resume", "status"]
+    label: str
+    project: Alias
+    row: int | None = None
+
+
+class Click(Settings):
+    id: str
+    task_id: str | None = Field(None, min_length=1)
+
+
+class Operation(Settings):
+    control: Control
+    work: Work
+    task_id: str | None
+
+
+class Outcome(Settings):
+    message: str
+    command: str | None = None
+    recovery: Recovery | None = None
+    running: bool = False
 
 
 class Card(Settings):
@@ -18,6 +49,7 @@ class Card(Settings):
     subject: str
     action: Action | None
     feedback: tuple[str, ...]
+    controls: tuple[Control, ...]
 
 
 class Overview(Settings):

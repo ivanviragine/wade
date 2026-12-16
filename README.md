@@ -890,10 +890,17 @@ Add `--quota TOOL/MODEL` for a Crossby capacity reading. Opening **Usage**
 or a managed run loads the matching repository's delivery history and PR
 outcomes. Use `--offline` to stay with local and cached observations.
 
-This read-only view runs on your computer. Keep the private terminal link
-to yourself. Use `--no-open` to print it without launching the browser.
-Closing a tab leaves the server running. Press Ctrl+C in the terminal to
-stop it and expire the link.
+Open a checkout to **Link task** by ID or recover its parked notes. From a
+task, select **Start task**, resume the existing run by task or PR number,
+or act on a suggested status. Check the preview and answer any prompts in
+the terminal running `wade ui`. If that terminal is busy, noninteractive or
+inside an agent, copy the command into a separate terminal. With `--offline`,
+you can still recover a local checkpoint. Refresh to pick up new work.
+
+Keep the private terminal link to yourself. Use `--no-open` to print it
+without launching the browser. You can close the tab during a run and
+reopen the link later. Keep the terminal open while working. Press Ctrl+C
+there to stop the server and expire the link.
 
 ### Fit work into your day
 
