@@ -96,6 +96,8 @@ def _review(choice: ReviewChoice | None) -> str:
         parts.append("one possible focused recheck per round")
     elif choice.runner == "comitia":
         parts.append("each follow-up runs the full panel")
+    elif choice.runner == "magoo":
+        parts.append("each follow-up runs the full method · no posting")
     return " · ".join(parts)
 
 
@@ -144,7 +146,10 @@ def display_preview(result: Preview, *, reuse: bool = False, draft: bool = False
             typer.echo(f"{label:9}{literal(' · '.join(commands))}")
     if not config.checks.code:
         typer.echo("Checks   No code checks configured")
-    how = "with implementation review" if recipe.implementation_review else "separately"
+    implementation = recipe.implementation_review
+    how = (
+        "with implementation review" if implementation and implementation.reviewer else "separately"
+    )
     docs = (f"Assess changes before publishing ({how})", *config.checks.docs)
     typer.echo(f"Docs     {literal(' · '.join(docs))}")
     typer.echo(f"Before push    {literal(_review(recipe.implementation_review))}")

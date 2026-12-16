@@ -116,10 +116,6 @@ def _preflight(run: Run) -> None:
         from wade.services.delivery import plan_runtime
 
         plan_runtime.preflight(recipe, run.root, generate=True)
-    if recipe.implementation_review and recipe.implementation_review.runner != "wade":
-        raise DeliveryError("This installation needs a WADE implementation reviewer.")
-    if recipe.pr_review and recipe.pr_review.runner == "magoo":
-        raise DeliveryError("This installation cannot start a Magoo PR review yet.")
     repository = delivery_work.destination(run)
     run.publication.repository_id = github.access(repository)
 

@@ -9,7 +9,7 @@ from wade.git import delivery_work
 from wade.models.run import Assessment, Attempt, Reply, Run, Stage, Verdict
 from wade.providers import delivery as github
 from wade.services import requirements
-from wade.services.delivery import gates, runtime, verification
+from wade.services.delivery import gates, magoo, records, runtime, verification
 from wade.services.delivery.records import DeliveryError
 from wade.utils.templates import load_prompt_template
 
@@ -116,14 +116,99 @@ def _focused(run: Run, last: Attempt, docs: tuple[str, ...]) -> bool:
     return bool(relevant or any(f.blocking for f in result.findings)) and touched <= relevant
 
 
+def _current(run: Run, attempt: Attempt | None) -> Assessment | None:
+    target = run.trusted or run.preview.target
+    explanation = run.submission.review_evidence if run.submission else ""
+    if (
+        attempt
+        and attempt.head == run.head
+        and attempt.base == target.revision
+        and attempt.scope == requirements.agreement(run.preview)
+        and attempt.explanation == explanation
+        and attempt.outcome == "succeeded"
+    ):
+        return attempt.assessment
+    return None
+
+
+def _crossby(
+    run: Run,
+    stage: Stage,
+    paths: tuple[str, ...],
+    docs: tuple[str, ...],
+    number: int,
+    prior: Assessment | None = None,
+) -> Assessment:
+    choice = run.preview.recipe.implementation_review
+    author = (
+        choice.reviewer
+        if stage == "implementation_review" and choice
+        else run.preview.recipe.writer
+    )
+    assert author and run.head
+    target = run.trusted or run.preview.target
+    # A read-only reviewer may have a file reader and no shell, even for git diff.
+    with TemporaryDirectory(prefix="wade-review-") as directory:
+        patch = Path(directory).resolve() / "candidate.diff"
+        patch.write_bytes(delivery_work.patch(run.checkout, target.revision, run.head))
+        return runtime.review(
+            run,
+            stage,
+            author,
+            _prompt(run, stage, paths, docs, prior, patch),
+            number=number,
+            focused=prior is not None,
+            readable_dirs=(patch.parent,),
+        )
+
+
+def _branch(
+    run: Run,
+    paths: tuple[str, ...],
+    docs: tuple[str, ...],
+    attempts: list[Attempt],
+) -> Reply | Assessment:
+    prior = magoo.previous(attempts)
+    attempt = magoo.preview(run, len(attempts) + 1, prior)
+    receipt = attempt.magoo
+    assert receipt
+    plan = receipt.plan
+    interrupted = attempts and attempts[-1].outcome == "running"
+    if interrupted or run.magoo.get(plan.recipe) != plan.method():
+        why = "Previous review interrupted." if interrupted else "The method changed."
+        if pending := gates.decide(
+            run,
+            "magoo",
+            gates.digest(attempt.round, plan.plan_id),
+            f"{why} Run a full branch review at {plan.target.checkout_revision[:10]}? "
+            + magoo.describe(plan),
+        ):
+            return pending
+    # Magoo reviews code. A separate read-only call supplies WADE's docs
+    # and task-coverage fields, including the verified PR summary.
+    prior_docs = next((a for a in reversed(run.attempts) if a.stage == "docs"), None)
+    summary = _current(run, prior_docs) or _crossby(run, "docs", paths, docs, attempt.round)
+    verification.ensure_current(run)
+    run.attempts.append(attempt)
+    records.save(run)
+    try:
+        findings = magoo.execute(attempt, prior)
+        attempt.assessment = summary.model_copy(
+            update={
+                "findings": (*summary.findings, *findings),
+                "risks": (*summary.risks, *(d.describe() for d in receipt.disagreements)),
+            }
+        )
+        return attempt.assessment
+    finally:
+        runtime.finish(run, attempt)
+
+
 def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
     target = run.trusted or run.preview.target
     docs = documents(run, paths)
     choice = run.preview.recipe.implementation_review
     stage: Stage = "implementation_review" if choice else "docs"
-    author = choice.reviewer if choice else run.preview.recipe.writer
-    if not author:
-        raise DeliveryError("This review needs its configured runner. Select a supported reviewer.")
     # Explicit cancellation preserves the pending round, even during a focused
     # verification. Failed calls and timeouts still consume their allowance.
     attempts = [
@@ -131,18 +216,9 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
     ]
     last = attempts[-1] if attempts else None
     explanation = run.submission.review_evidence if run.submission else ""
-    result = None
-    if (
-        last
-        and last.head == run.head
-        and last.base == target.revision
-        and last.scope == requirements.agreement(run.preview)
-        and last.explanation == explanation
-        and last.outcome == "succeeded"
-    ):
-        result = last.assessment
+    result = _current(run, last)
     if result is None:
-        focused = bool(choice and last and _focused(run, last, docs))
+        focused = bool(choice and choice.runner == "wade" and last and _focused(run, last, docs))
         spent = sum(not item.focused for item in attempts)
         if (
             choice
@@ -150,23 +226,17 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
             and (extra := gates.extension(run, stage, choice.max_rounds, spent))
         ):
             return extra
-        prior = last.assessment if focused and last else None
         verification.ensure_current(run)
         if not run.head:
             raise DeliveryError("Cannot review an unverified commit.")
-        # A read-only reviewer may have a file reader and no shell, even for git diff.
-        with TemporaryDirectory(prefix="wade-review-") as directory:
-            patch = Path(directory).resolve() / "candidate.diff"
-            patch.write_bytes(delivery_work.patch(run.checkout, target.revision, run.head))
-            result = runtime.review(
-                run,
-                stage,
-                author,
-                _prompt(run, stage, paths, docs, prior, patch),
-                number=spent if focused else spent + 1,
-                focused=focused,
-                readable_dirs=(patch.parent,),
-            )
+        if choice and choice.runner == "magoo":
+            checked = _branch(run, paths, docs, attempts)
+            if isinstance(checked, Reply):
+                return checked
+            result = checked
+        else:
+            prior = last.assessment if focused and last else None
+            result = _crossby(run, stage, paths, docs, spent if focused else spent + 1, prior)
         verification.ensure_current(run)
     problems = [f.description for f in result.findings if f.blocking]
     missing = doc_problem(result, docs)

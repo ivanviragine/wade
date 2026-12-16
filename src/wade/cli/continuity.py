@@ -115,7 +115,9 @@ def resume_cmd(
                     },
                 )
                 snapshot["pr_review"] = (
-                    budget.model_dump(mode="json", exclude={"reports"}) if budget else None
+                    budget.model_dump(mode="json", exclude={"reports", "attempts"})
+                    if budget
+                    else None
                 )
                 typer.echo(json.dumps(snapshot))
                 return

@@ -25,6 +25,8 @@ def outstanding(work: Work) -> tuple[str, ...]:
             run = row.delivery
             if not run or run.pr != pull.key or run.head != pull.head or run.base != pull.base:
                 continue
+            if run.magoo_pending:
+                waiting.append("Magoo")
             for bot, names in ((False, run.reviewers), (True, run.bots)):
                 for name in names:
                     if coordination.latest(pull.signals, pull.head, name, bot) not in (
@@ -42,6 +44,12 @@ def progress(run: Run) -> DeliveryFact:
     choice = run.preview.recipe.pr_review
     budget = records.pr_budget(run.pr, None) if run.pr and choice else None
     watching = choice and (not choice.optional or (budget and run.head in budget.heads))
+    local = bool(choice and choice.runner == "magoo" and watching)
+    report = (
+        coordination.magoo_report(budget, run.head, choice.profile)
+        if local and choice and budget and run.head
+        else None
+    )
     return DeliveryFact(
         run_id=run.id,
         recipe=run.preview.recipe.name,
@@ -49,6 +57,8 @@ def progress(run: Run) -> DeliveryFact:
         bots=choice.bots if choice and watching else (),
         rounds=len(budget.heads) if budget else 0,
         review_limit=budget.limit if budget else 0,
+        magoo_pending=local and not report,
+        local_findings=len(report.findings) if report else 0,
         phase=run.phase,
         base=run.preview.target.base,
         head=run.head,

@@ -109,6 +109,8 @@ class DeliveryFact(_Fact):
     bots: tuple[str, ...] = ()
     rounds: int = 0
     review_limit: int = 0
+    magoo_pending: bool = False
+    local_findings: int = 0
 
 
 class LocalWork(_Fact):

@@ -19,7 +19,7 @@ from wade.models.task import Task, TaskState, parse_dependency_refs
 from wade.providers import delivery as github
 from wade.services import approval, delivery_preview, personal, requirements, task_status
 from wade.services.continuity import task_key
-from wade.services.delivery import feedback, records, runtime
+from wade.services.delivery import feedback, magoo, records, runtime
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import resolve_target
 from wade.utils import process
@@ -165,6 +165,8 @@ def authorize(run: Run, continuation: str) -> bool:
         ).strip()
     if run.feedback:
         extra = (extra + " " + feedback.authorization(run.feedback)).strip()
+    if reviews := magoo.preflight(run):
+        extra = (reviews + " " + extra).strip()
     question = Authorization(
         action="launch",
         status_actions=run.status_actions,

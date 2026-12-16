@@ -580,7 +580,7 @@ wade merge --pr 107 --cleanup               # offer separate local cleanup
 Omit `--pr` for the current branch. Use `--json` to inspect without acting.
 Run `merge` from the primary checkout if you want to remove the task worktree.
 
-On a ready PR, WADE asks once for the configured reviewers. You can include
+On a ready PR, WADE asks once for the configured GitHub reviewers. You can include
 the request at launch with `implement --edit` or `feedback --edit`. A quick
 fix leaves it optional. The whole group uses one round for that commit.
 Set `pr_review.max_rounds` in the recipe to allow another round after
@@ -601,6 +601,33 @@ it can apply the status change included at launch. Cleanup keeps the
 shared branch, default branch, remote branch and run history. A dirty or
 parked checkout stays in place. Read the ignored paths in the cleanup
 prompt before approving removal. Git also removes these files.
+
+### Review code with Magoo
+
+With [Magoo](https://github.com/ivanviragine/magoo-pr) installed, use
+`implementation_review: {runner: magoo, profile: standard, max_rounds: 2}`
+in a recipe to review the checked branch before pushing. WADE separately
+checks documentation and task coverage with a read-only session using
+the writer's tool. You receive one list of corrections.
+
+To review the **published PR**, choose
+`pr_review: {runner: magoo, profile: deep, max_rounds: 1}`. WADE waits
+for a ready PR, then runs Magoo on the actual GitHub change. A quick
+fix keeps PR review optional unless required. Select it with `--edit`
+or run `wade review pr --pr 107 --request` later.
+
+The default Magoo profile is `standard`. At launch, check the tools and
+maximum sessions per round. Selecting Magoo in both stages pays for two
+separate reviews. Each follow-up uses the earlier run number with
+`--prior` and spends a full round. Use the same checkout for follow-ups
+so Magoo can verify the earlier result.
+
+Findings stay local. Use `wade review pr --pr 107` to check the results,
+then `wade feedback --pr 107 --edit` to work through them alongside any
+GitHub threads. WADE treats open P0, P1 and explicit Blocker findings as
+blocking. A required review needs a complete result for the current head
+with those findings resolved. GitHub approval rules still apply. To share
+comments, inspect and approve them separately in Magoo.
 
 ### Choose a v2 recipe
 

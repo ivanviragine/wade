@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.recipe import ReviewChoice, Scaffold
-from wade.models.run import PlanRun, PublishedReview, ReviewReport, ReviewRequest, Run
+from wade.models.run import Attempt, PlanRun, PublishedReview, ReviewReport, ReviewRequest, Run
 from wade.services import requirements
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
@@ -174,6 +174,7 @@ def pr_budget(
     spend_on: str | None = None,
     report: ReviewReport | None = None,
     request: ReviewRequest | None = None,
+    attempt: Attempt | None = None,
     extend: bool = False,
 ) -> PublishedReview:
     """Remember the first PR limit and recipients, even across separate clones."""
@@ -181,7 +182,7 @@ def pr_budget(
     key = hashlib.sha256(pr.model_dump_json().encode()).hexdigest() + ".json"
     with file_lock(home / ".wade" / Path(*_REVIEWS) / key, create_parent=False):
         try:
-            raw = safe_state.read_state_file_strict(home, _REVIEWS, key)
+            raw = safe_state.read_state_file_strict(home, _REVIEWS, key, max_bytes=_MAX_RUN)
             budget = PublishedReview.model_validate_json(raw)
         except safe_state.StateFileError as exc:
             if not isinstance(exc.__cause__, FileNotFoundError):
@@ -192,18 +193,20 @@ def pr_budget(
                 reviewers=choice.reviewers if choice else (),
                 bots=choice.bots if choice else (),
                 automatic=choice.automatic if choice else (),
+                magoo_profile=choice.profile if choice and choice.runner == "magoo" else None,
             )
         except ValidationError:
             raise DeliveryError("Cannot verify the PR's existing review allowance.") from None
         if budget.pr != pr:
             raise DeliveryError("The review record belongs to another PR.")
-        if choice is None and spend_on is None and report is None and not request:
+        if choice is None and spend_on is None and report is None and not request and not attempt:
             return budget  # A lookup cannot establish the initial allowance.
-        if (spend_on is not None or request) and (
+        if (spend_on is not None or request or attempt) and (
             not choice
             or choice.reviewers != budget.reviewers
             or choice.bots != budget.bots
             or choice.automatic != budget.automatic
+            or choice.profile != budget.magoo_profile
         ):
             raise DeliveryError("Review recipients changed. Confirm the new request first.")
         if request:
@@ -223,8 +226,28 @@ def pr_budget(
             if not same:
                 spend_on = request.head
             budget = budget.model_copy(update={"requests": (*budget.requests, request)})
+        if attempt:
+            if not attempt.magoo or not budget.magoo_profile or attempt.stage != "pr_review":
+                raise DeliveryError("Cannot verify the Magoo PR attempt.")
+            prior = budget.attempts[-1] if budget.attempts else None
+            if attempt.outcome == "running":
+                if attempt.round != len(budget.heads) + 1 or (
+                    prior
+                    and prior.outcome == "running"
+                    and prior.magoo
+                    and alive(prior.magoo.owner)
+                ):
+                    raise DeliveryError("Another review started. Refresh the PR.")
+                spend_on = attempt.head
+                budget = budget.model_copy(update={"attempts": (*budget.attempts, attempt)})
+            else:
+                if not prior or prior.id != attempt.id or prior.outcome != "running":
+                    raise DeliveryError("This PR review is no longer pending.")
+                budget = budget.model_copy(update={"attempts": (*budget.attempts[:-1], attempt)})
+                if attempt.outcome == "cancelled":
+                    budget = budget.model_copy(update={"heads": budget.heads[:-1]})
         if spend_on is not None:
-            if spend_on in budget.heads:
+            if not attempt and spend_on in budget.heads:
                 raise DeliveryError("A review is already recorded for this head.")
             if extend and len(budget.heads) == budget.limit:
                 budget = budget.model_copy(update={"limit": budget.limit + 1})
@@ -241,8 +264,9 @@ def pr_budget(
                 raise DeliveryError("A PR review report changed after it was recorded.")
             if not previous:
                 budget = budget.model_copy(update={"reports": (*budget.reports, report)})
-        if not safe_state.atomic_write_state_file(
-            home, _REVIEWS, key, budget.model_dump_json().encode()
+        data = budget.model_dump_json().encode()
+        if len(data) > _MAX_RUN or not safe_state.atomic_write_state_file(
+            home, _REVIEWS, key, data
         ):
             raise DeliveryError("Could not record the PR review allowance.")
         return budget

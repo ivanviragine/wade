@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shlex
+from datetime import UTC, datetime
 from pathlib import Path
 
 from wade.git import candidate
@@ -10,10 +11,10 @@ from wade.git.checkout import checkout_locations, origin_repository
 from wade.models.continuity import PullRequestKey
 from wade.models.published import BOT_LOGINS, TRIGGERS, PullHealth, ReviewSignal, ReviewStatus
 from wade.models.recipe import ReviewChoice
-from wade.models.run import Reply, ReviewRequest, Run
+from wade.models.run import PublishedReview, Reply, ReviewReport, ReviewRequest, Run
 from wade.providers import published
 from wade.services import approval
-from wade.services.delivery import feedback, records
+from wade.services.delivery import feedback, magoo, records
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import SETUP_ERRORS
 
@@ -59,6 +60,8 @@ def verify(run: Run, health: PullHealth) -> None:
 
 
 def recipients(choice: ReviewChoice | None) -> str:
+    if choice and choice.runner == "magoo" and choice.optional:
+        return f"Magoo {choice.profile} (local PR review)"
     if not choice or choice.runner != "github":
         return ""
     return ", ".join(
@@ -80,12 +83,37 @@ def latest(reviews: tuple[ReviewSignal, ...], head: str, name: str, bot: bool) -
     return reply
 
 
+def magoo_report(budget: PublishedReview, head: str, profile: str | None) -> ReviewReport | None:
+    """Only a verified run for this PR may satisfy its Magoo requirement."""
+    for item in reversed(budget.attempts):
+        receipt = item.magoo
+        if (
+            item.head == head
+            and item.outcome == "succeeded"
+            and receipt
+            and receipt.plan.recipe == budget.magoo_profile == profile
+            and receipt.method_version
+            and receipt.plan.target.kind == "pr"
+        ):
+            return next((r for r in budget.reports if r.head == head and r.id == item.id), None)
+    return None
+
+
+def _running(budget: PublishedReview) -> bool:
+    return any(
+        a.outcome == "running" and a.magoo and records.alive(a.magoo.owner)
+        for a in budget.attempts[-1:]
+    )
+
+
 def status(health: PullHealth, run: Run | None) -> ReviewStatus:
     pr = health.pr
     budget = records.pr_budget(pr.key, None)
     choice = run.preview.recipe.pr_review if run else None
     notes, missing, actions = [], [], []
     manual = []
+    magoo_available = False
+    local_blockers = 0
     history = [r for r in budget.requests if r.head == pr.head]
     if health.truncated:
         notes.append("Partial GitHub history. Check the PR for earlier activity.")
@@ -94,7 +122,26 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
     elif not choice:
         notes.append("WADE review requests disabled.")
     elif choice.runner == "magoo":
-        missing.append("Magoo")
+        report = magoo_report(budget, pr.head, choice.profile)
+        for attempt in budget.attempts:
+            receipt = attempt.magoo
+            if not receipt or not attempt.head:
+                continue
+            outcome = attempt.outcome
+            label = str(outcome)
+            if outcome == "running" and not records.alive(receipt.owner):
+                label = "interrupted"
+            if outcome == "succeeded":
+                noun = "blocker" if len(receipt.blockers) == 1 else "blockers"
+                label = f"run {receipt.run_id} · {len(receipt.blockers)} {noun}"
+            notes.append(f"Local Magoo {receipt.plan.recipe} · {attempt.head[:10]} · {label}")
+        if not report:
+            if not choice.optional or pr.head in budget.heads:
+                missing.append("Magoo")
+            magoo_available = not _running(budget) and not pr.draft and pr.state == "OPEN"
+        elif report.findings:
+            local_blockers = sum(f.blocking for f in report.findings)
+            notes.append(f"Review local findings with wade feedback --pr {pr.key.number}.")
     elif not choice.bots and not choice.reviewers:
         notes.append("Open for human review.")
     else:
@@ -136,6 +183,8 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
         triggered=health.triggered,
         missing=tuple(missing),
         actions=tuple(actions),
+        magoo_available=magoo_available,
+        local_blockers=local_blockers,
         notes=tuple(notes),
     )
 
@@ -147,10 +196,68 @@ def _command(run: Run) -> str:
     )
 
 
+def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
+    pr = health.pr
+    choice = run.preview.recipe.pr_review
+    assert choice and choice.runner == "magoo"
+    budget = records.pr_budget(pr.key, None)
+    if (
+        _running(budget)
+        or magoo_report(budget, pr.head, choice.profile)
+        or pr.draft
+        or pr.state != "OPEN"
+    ):
+        return "No additional Magoo review to start."
+    spent = len(budget.heads)
+    extend = spent >= budget.limit
+    if launch and (extend or pr.head in budget.heads):
+        return f"Review pending. To approve another full round, use {_command(run)}."
+    prior = magoo.previous(budget.attempts)
+    attempt = magoo.preview(run, spent + 1, prior, health=health)
+    assert attempt.magoo
+    plan = attempt.magoo.plan
+    preapproved = (
+        launch
+        and run.magoo.get(plan.recipe) == plan.method()
+        and any(a.action == "launch" for a in run.approvals)
+    )
+    if not preapproved:
+        action = "Add one round and run" if extend else "Run"
+        follow = f" with --prior {plan.prior}" if plan.prior else ""
+        if not approval.confirm_action(
+            f"{action} a full review of {pr.url} at {pr.head[:10]} → {pr.base}{follow}? "
+            f"{spent}/{budget.limit} used. {magoo.describe(plan.method())}",
+            _command(run),
+        ):
+            return "Review declined. The PR stays ready."
+    before = published.inspect(pr.key)
+    verify(run, before)
+    if before.pr.state != "OPEN" or before.pr.draft or before.base_head != health.base_head:
+        raise DeliveryError("The PR changed during review preview. Refresh first.")
+    records.pr_budget(pr.key, choice, attempt=attempt, extend=extend)
+    report = None
+    try:
+        findings = magoo.execute(attempt, prior)
+        report = ReviewReport(id=attempt.id, head=pr.head, findings=findings)
+    finally:
+        attempt.finished = datetime.now(UTC)
+        records.pr_budget(pr.key, choice, attempt=attempt, report=report)
+    after = published.inspect(pr.key)
+    if after.pr.head != pr.head or after.pr.base != pr.base:
+        return f"Magoo reviewed the previous revision {pr.head[:10]}. Refresh the PR."
+    noun = "finding" if len(findings) == 1 else "findings"
+    message = f"Local Magoo review {attempt.magoo.run_id} · {len(findings)} {noun}."
+    if findings:
+        message += f" Inspect them with wade feedback --pr {pr.key.number}."
+    return message
+
+
 def request(run: Run, health: PullHealth, *, launch: bool = False) -> str:
     verify(run, health)
     view = status(health, run)
     choice = run.preview.recipe.pr_review
+    if choice and choice.runner == "magoo":
+        return _magoo_request(run, health, launch=launch)
     if not choice or not view.actions:
         return "No additional request to send."
     pr = health.pr
@@ -204,7 +311,7 @@ def after_launch(run: Run, reply: Reply) -> Reply:
         or not run.publication.confirmed
         or run.publication.confirmed.draft
         or run.publication.pushed != run.head
-        or not recipients(choice)
+        or (choice.runner != "magoo" and not recipients(choice))
     ):
         return reply
     try:
