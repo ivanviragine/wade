@@ -250,6 +250,9 @@ def plan_cmd(
     brief: str | None = typer.Argument(None, help="New project brief for a v2 plan."),
     base: str | None = typer.Option(None, "--base", help="Base branch for planned work."),
     recipe: str | None = typer.Option(None, "--recipe", help="Choose a planning recipe."),
+    discuss: list[str] | None = typer.Option(  # noqa: B008
+        None, "--discuss", help="Compare options in Comitia before planning. Repeat per option."
+    ),
     files: list[Path] | None = typer.Option(  # noqa: B008
         None, "--from", help="PLAN.md or PLAN-<slug>.md. Repeat for a bundle."
     ),
@@ -337,7 +340,20 @@ def plan_cmd(
 
     project = find_config_file()
     if any(
-        (brief, base, recipe, files, resume, preview, as_json, publish, drafts, limit, estimates)
+        (
+            brief,
+            base,
+            recipe,
+            files,
+            resume,
+            preview,
+            as_json,
+            publish,
+            drafts,
+            limit,
+            estimates,
+            discuss,
+        )
     ) or (project and is_delivery_file(project)):
         from wade.cli.planning import plan_v2
 
@@ -366,6 +382,7 @@ def plan_cmd(
             base=base,
             recipe=recipe,
             files=files or [],
+            options=tuple(discuss or []),
             resume=resume,
             publish=publish or drafts or limit is not None,
             drafts=drafts,

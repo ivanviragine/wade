@@ -94,6 +94,8 @@ def _review(choice: ReviewChoice | None) -> str:
     parts.append(f"{choice.max_rounds} round{'s' if choice.max_rounds != 1 else ''} max")
     if choice.runner == "wade":
         parts.append("one possible focused recheck per round")
+    elif choice.runner == "comitia":
+        parts.append("each follow-up runs the full panel")
     return " · ".join(parts)
 
 

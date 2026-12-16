@@ -45,7 +45,22 @@ def show(plan: PlanRun) -> None:
         )
     if plan.recipe.planner and not plan.bundle:
         typer.echo("Planner    " + literal(_person(plan.recipe.planner)))
+    if plan.options:
+        typer.echo("Comitia decision-debate · " + literal(" / ".join(plan.options)))
+    if plan.approach:
+        typer.echo("Selected approach    " + literal(plan.approach))
     typer.echo("Plan review    " + literal(_review(plan.recipe.plan_review)))
+    for attempt in plan.attempts:
+        panel = attempt.comitia
+        if panel and panel.run_id:
+            typer.echo(
+                literal(
+                    f"Comitia {panel.recipe} · {attempt.outcome} · "
+                    f"comitia report {panel.run_id} in {plan.checkout}"
+                )
+            )
+            for difference in panel.disagreements:
+                typer.echo("Disagreement    " + literal(difference.describe()))
     for item in plan.tasks:
         for document in item.requirements:
             typer.echo(literal(f"{item.filename} · {requirements.summary(document)}"))
@@ -98,6 +113,7 @@ def plan_v2(
     base: str | None,
     recipe: str | None,
     files: list[Path],
+    options: tuple[str, ...],
     resume: str | None,
     publish: bool,
     drafts: bool,
@@ -119,13 +135,15 @@ def plan_v2(
             args.append("--publish")
         if drafts:
             args.append("--drafts")
+        for option in options:
+            args.extend(["--discuss", option])
         for change in estimates:
             args.extend(["--estimate", change])
         supplied = read_input(files) if files else None
         if estimates and supplied:
             supplied = plan_input.estimates(supplied, estimates)
         if resume:
-            if brief or issue or base or recipe:
+            if brief or issue or base or recipe or options:
                 raise ValueError("Resume the saved target and recipe. Use --from to revise it.")
             saved = planning.existing(Path.cwd(), resume)
             delivery_preview.check_visibility(saved)
@@ -152,7 +170,13 @@ def plan_v2(
             if not issue and not brief and not files and approval.can_confirm() and not as_json:
                 brief = prompts.input_prompt("What should this plan accomplish?")
             plan = planning.prepare(
-                Path.cwd(), issue=issue, brief=brief, base=base, recipe=recipe, supplied=supplied
+                Path.cwd(),
+                issue=issue,
+                brief=brief,
+                base=base,
+                recipe=recipe,
+                supplied=supplied,
+                options=options,
             )
             if limit is not None:
                 plan.permission = plan_publication.permission(plan, limit, drafts)

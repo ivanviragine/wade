@@ -23,7 +23,7 @@ from crossby.models.ai import PlanArtifactLocation, PlanSessionRequest
 from wade.models.recipe import Participant, ResolvedRecipe
 from wade.models.run import Attempt, PlanInput, PlanRun
 from wade.services import native_plan_service, requirements
-from wade.services.delivery import plan_input, records, runtime
+from wade.services.delivery import comitia, plan_input, records, runtime
 from wade.services.delivery.records import DeliveryError
 from wade.utils import safe_state
 from wade.utils.templates import load_prompt_template
@@ -47,7 +47,9 @@ def _request(person: Participant, path: Path, prompt: str) -> PlanSessionRequest
 
 def preflight(recipe: ResolvedRecipe, root: Path, *, generate: bool) -> None:
     choice = recipe.plan_review
-    if choice:
+    if choice and choice.runner == "comitia":
+        comitia.executable()
+    elif choice:
         if not choice.reviewer or choice.runner != "wade":
             raise DeliveryError("This installation needs a WADE plan reviewer.")
         runtime.check_review(
@@ -83,7 +85,7 @@ def instructions(plan: PlanRun) -> str:
     )
     previous = plan.bundle.model_dump_json() if plan.bundle else ""
     return load_prompt_template("delivery-plan.md").format(
-        brief=requirements.material(plan.brief, plan.requirements),
+        brief=requirements.material(requirements.planning_brief(plan), plan.requirements),
         method=plan.methods["planner"],
         base=plan.target.base,
         scope=scope,

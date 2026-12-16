@@ -1,0 +1,313 @@
+"""Run one native Comitia plan, then verify its public report by run number."""
+
+from __future__ import annotations
+
+import hashlib
+import shutil
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import TypeVar
+
+from pydantic import BaseModel
+
+from wade.models.comitia import Answer, ComitiaReview, History, Person, Preview, Refusal, Report
+from wade.models.run import Assessment, Attempt, Finding, PlanRun
+from wade.services import approval, requirements
+from wade.services.delivery import records, runtime
+from wade.services.delivery.records import DeliveryError
+from wade.ui import prompts
+from wade.utils.templates import load_prompt_template
+
+_Result = TypeVar("_Result", bound=BaseModel)
+
+
+def executable() -> str:
+    binary = shutil.which("comitia")
+    if not binary:
+        raise DeliveryError("Install Comitia or choose a recipe using a WADE reviewer.")
+    return str(Path(binary).absolute())
+
+
+def _read(root: Path, binary: str, schema: type[_Result], *args: str) -> _Result:
+    try:
+        result = subprocess.run(
+            [binary, *args, "--json"], cwd=root, capture_output=True, timeout=120
+        )
+    except subprocess.TimeoutExpired:
+        raise DeliveryError(f"Comitia {args[0]} timed out.") from None
+    if result.returncode:
+        try:
+            refusal = Refusal.model_validate_json(result.stdout)
+            detail = refusal.error or " ".join(refusal.refusals)
+        except ValueError:
+            detail = ""
+        hint = " ".join(detail.split())[:360] or f"Check the profile and access in {root}."
+        raise DeliveryError(f"Comitia {args[0]} failed. {hint}")
+    try:
+        return schema.model_validate_json(result.stdout, strict=True)
+    except ValueError:
+        raise DeliveryError(f"Comitia returned an invalid {args[0]} result.") from None
+
+
+def _matches(seat: Person, actual: Person) -> bool:
+    # Comitia can report an observed model when the profile used a tool's default.
+    return (
+        seat.tool == actual.tool
+        and seat.effort == actual.effort
+        and (not seat.model or seat.model == actual.model)
+    )
+
+
+def _participants(preview: Preview, answers: tuple[Answer, ...]) -> bool:
+    expected = [s for s in preview.seats if s.role == "participant"]
+    return len(expected) == len(answers) and all(
+        a.id == s.id and a.stated is not None and _matches(s, a)
+        for s, a in zip(expected, answers, strict=True)
+    )
+
+
+def _report(
+    root: Path,
+    binary: str,
+    receipt: ComitiaReview,
+    previous: ComitiaReview | None,
+) -> Assessment:
+    # Native approval needs the real terminal. Identify the new run by the unique
+    # material path, even if another Comitia user ran a different panel concurrently.
+    if receipt.prior != (previous.run_id if previous else None):
+        raise DeliveryError("Cannot verify the earlier Comitia review.")
+    paths = tuple(item.path for item in receipt.material)
+    history = _read(root, binary, History, "runs")
+    matches = [row for row in history.runs if row.material == paths]
+    if len(matches) != 1 or (receipt.run_id and matches[0].run != receipt.run_id):
+        receipt.status = "unavailable"
+        raise DeliveryError(f"Cannot identify one matching Comitia run in {root}.")
+    entry = matches[0]
+    receipt.run_id = entry.run
+    if entry.status not in ("done", "partial"):
+        receipt.status = entry.status
+        if entry.status in ("running", "starting"):
+            raise DeliveryError(f"Comitia run {entry.run} is still active. Resume when it ends.")
+        raise DeliveryError(f"Comitia run {entry.run} did not finish. Inspect it in {root}.")
+    report = _read(root, binary, Report, "report", str(entry.run))
+    receipt.status = report.status
+    writer = next(s for s in receipt.seats if s.role == "report writer")
+    if (
+        report.run != entry.run
+        or report.material != paths
+        or report.recipe != receipt.recipe
+        or report.goal != receipt.goal
+        or report.format != receipt.format
+        or report.prior != receipt.prior
+        or report.approval != receipt.approval
+        or not report.approved_via.strip()
+        or not _matches(writer, report.written_by)
+    ):
+        raise DeliveryError(f"Comitia report {entry.run} does not match the approved plan.")
+    receipt.approved_via = report.approved_via
+    receipt.disagreements = report.disagreements
+    receipt.findings = report.findings
+    receipt.sessions = report.sessions
+    ids = {f.id for f in report.findings}
+    if len(ids) != len(report.findings) or (
+        previous and any(f.id not in ids for f in previous.findings if f.status == "open")
+    ):
+        # Do not let a partial result replace an earlier list it failed to carry.
+        receipt.status = "inconsistent"
+        raise DeliveryError("Comitia did not account for each finding.")
+    if (
+        report.status != "done"
+        or entry.status != "done"
+        or report.failures
+        or (not report.findings and any(a.stated for a in report.participants))
+        or not _participants(receipt, report.participants)
+    ):
+        raise DeliveryError(f"Comitia report {entry.run} is incomplete. No review credit.")
+    return Assessment(
+        summary=f"Comitia {receipt.recipe} · run {entry.run}",
+        findings=tuple(
+            Finding(
+                description=f"{f.id} · {f.title}\n{f.detail}".strip(),
+                paths=(),
+                blocking=f.severity == "blocker",
+            )
+            for f in report.findings
+            if f.status == "open"
+        ),
+        risks=tuple(d.describe() for d in report.disagreements),
+        covers_task=True,
+        docs="not_applicable",
+        docs_reason="Plan only",
+        docs_paths=(),
+    )
+
+
+def _run(
+    plan: PlanRun,
+    profile: str,
+    material: str,
+    *,
+    head: str | None = None,
+    number: int = 0,
+    previous: ComitiaReview | None = None,
+) -> Assessment:
+    if not approval.can_confirm():
+        raise DeliveryError("Continue with Comitia in a separate terminal.")
+    root = plan.checkout.resolve()
+    binary = executable()
+    goal = load_prompt_template("comitia-plan.md" if head else "comitia-discuss.md").strip()
+    prior = previous.run_id if previous else None
+    with TemporaryDirectory(prefix="wade-comitia-") as folder:
+        file = Path(folder).resolve() / ("proposal.md" if head else "options.md")
+        data = material.encode()
+        digest = hashlib.sha256(data).hexdigest()
+        file.write_bytes(data)
+        args = [profile, "--material", str(file), "--goal", goal]
+        if prior:
+            args.extend(["--prior", str(prior)])
+        check = _read(root, binary, Preview, "check", *args)
+        if (
+            check.refusals
+            or check.root != str(root)
+            or check.recipe != profile
+            or check.goal != goal
+            or check.prior != prior
+            or len(check.material) != 1
+            or check.material[0].path != str(file)
+            or check.material[0].sha256 != digest
+            or not any(s.role == "participant" for s in check.seats)
+            or sum(s.role == "report writer" for s in check.seats) != 1
+            or any(s.commands for s in check.seats)
+        ):
+            raise DeliveryError(f"Cannot verify a read-only Comitia plan for {profile}.")
+        receipt = ComitiaReview(**check.model_dump())
+        attempt = Attempt(
+            stage="plan_review" if head else "discussion",
+            comitia=receipt,
+            material=digest,
+            head=head,
+            round=number,
+            base=plan.target.revision,
+            scope=requirements.plan_scope(plan),
+            explanation=plan.explanation,
+        )
+        plan.attempts.append(attempt)
+        records.save(plan)
+        try:
+            # Do not pipe, answer or replace Comitia's native approval. Its CLI
+            # checks this exact plan ID again and renders the full review live.
+            code = subprocess.run(
+                [binary, "run", *args, "--plan", check.plan_id], cwd=root
+            ).returncode
+            if code in (2, 3):
+                attempt.outcome = "cancelled"
+                raise DeliveryError("Comitia declined or refused the plan. No round spent.")
+            if code:
+                raise DeliveryError(f"Comitia failed. Inspect comitia runs in {root}.")
+            receipt.status = "awaiting_report"
+            records.save(plan)
+            result = _report(root, binary, receipt, previous)
+            if head:
+                attempt.assessment = result
+            attempt.outcome = "succeeded"
+            return result
+        except (DeliveryError, OSError):
+            if attempt.outcome == "running":
+                attempt.outcome = "failed"
+            raise
+        finally:
+            # Ctrl+C can interrupt our wait after the panel saved its report.
+            # Leave the original attempt running for the same lookup as a crash.
+            if attempt.outcome != "running":
+                runtime.finish(plan, attempt)
+
+
+def _last_review(plan: PlanRun) -> ComitiaReview | None:
+    return next(
+        (
+            a.comitia
+            for a in reversed(plan.attempts)
+            if a.stage == "plan_review"
+            and a.comitia
+            and a.comitia.approved_via
+            and a.comitia.status in ("done", "partial")
+        ),
+        None,
+    )
+
+
+def recover(plan: PlanRun, command: str) -> None:
+    """Consult the matching run after a controller restart or interrupted read."""
+    if not plan.attempts:
+        return
+    attempt = plan.attempts[-1]
+    receipt = attempt.comitia
+    if not receipt or (attempt.outcome != "running" and receipt.status != "awaiting_report"):
+        return
+    attempt.outcome = "running"
+    receipt.status = "awaiting_report"
+    previous = _last_review(plan) if receipt.prior else None
+    try:
+        result = _report(plan.checkout, executable(), receipt, previous)
+    except DeliveryError as exc:
+        if receipt.status in ("running", "starting"):
+            raise
+        attempt.outcome = "failed"
+        if receipt.status != "awaiting_report" or not approval.confirm_action(
+            f"{exc} Leave the result unverified and allow a new paid attempt within the limit?",
+            command,
+        ):
+            raise
+        receipt.status = "unavailable"
+    else:
+        if attempt.stage == "plan_review":
+            attempt.assessment = result
+        attempt.outcome = "succeeded"
+    finally:
+        if attempt.outcome != "running":
+            runtime.finish(plan, attempt)
+
+
+def review(plan: PlanRun, digest: str, number: int) -> Assessment:
+    choice = plan.recipe.plan_review
+    assert choice and choice.profile and plan.bundle
+    content = [
+        f"Base {plan.target.base} at {plan.target.revision}",
+        requirements.plan_material(plan),
+        plan.bundle.model_dump_json(indent=2),
+    ]
+    if plan.explanation:
+        content.append("Planner response\n\n" + plan.explanation)
+    return _run(
+        plan,
+        choice.profile,
+        "\n\n".join(content),
+        head=digest,
+        number=number,
+        previous=_last_review(plan),
+    )
+
+
+def discuss(plan: PlanRun) -> None:
+    """A discussion is advisory. Only the developer's choice becomes a planning input."""
+    if not plan.options or plan.approach:
+        return
+    previous = next(
+        (
+            a
+            for a in reversed(plan.attempts)
+            if a.stage == "discussion" and a.outcome == "succeeded" and a.comitia
+        ),
+        None,
+    )
+    if not previous:
+        options = "\n".join(f"- {option}" for option in plan.options)
+        _run(plan, "decision-debate", requirements.plan_material(plan) + "\n\nOptions\n" + options)
+    if not approval.can_confirm():
+        raise DeliveryError("Select the approach in a separate terminal.")
+    index = prompts.select("Which approach should guide the plan?", ["Pause here", *plan.options])
+    if not index:
+        raise DeliveryError("No approach selected. The discussion is saved.")
+    plan.approach = plan.options[index - 1]
+    records.save(plan)

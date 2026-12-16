@@ -12,7 +12,7 @@ from crossby.config.skills import SKILLS_DIR
 from wade.git import candidate
 from wade.git.checkout import checkout_locations, origin_repository, primary_checkout, snapshot
 from wade.git.delivery import committed_file, origin_fingerprint
-from wade.models.recipe import AcceptedPlan, DeliveryTarget, Preview
+from wade.models.recipe import AcceptedPlan, DeliveryTarget, Preview, ResolvedRecipe, ReviewChoice
 from wade.models.run import Authorization, Run
 from wade.models.skill import SkillRef, SkillSource
 from wade.models.task import Task, TaskState, parse_dependency_refs
@@ -43,12 +43,17 @@ def method_text(root: Path, revision: str, method: SkillRef) -> str:
     return choices.pop().decode("utf-8")
 
 
+def needs_method(recipe: ResolvedRecipe, role: str) -> bool:
+    choice = getattr(recipe, role)
+    return bool(choice) and (not isinstance(choice, ReviewChoice) or choice.runner == "wade")
+
+
 def methods(root: Path, request: Preview) -> dict[str, str]:
     """Freeze the instructions for the selected roles, independent of later edits."""
     return {
         role: method_text(root, request.target.revision, method)
         for role, method in request.target.config.methods
-        if getattr(request.recipe, role)
+        if needs_method(request.recipe, role)
     }
 
 

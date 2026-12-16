@@ -236,7 +236,7 @@ def resolve_recipe(
         return ReviewChoice(
             runner=runner,
             reviewer=reviewer,
-            profile=settings.profile,
+            profile=settings.profile or ("prd-review" if runner == "comitia" else None),
             bots=tuple(dict.fromkeys(settings.bots or ())),
             automatic=tuple(
                 name

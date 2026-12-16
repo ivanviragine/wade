@@ -443,6 +443,36 @@ In an interactive planning checkout, submit the answer with
 Close the planner to start the review. Closing without a handoff leaves
 the plan open. WADE never searches your tool history for an answer.
 
+### Compare approaches and review a plan with Comitia
+
+For an open design choice, supply alternatives with the initial brief or issue.
+
+```bash
+wade plan --issue 42 --discuss "Retry in the request" --discuss "Queue a retry"
+```
+
+WADE shows your choices before starting. The optional [Comitia](https://github.com/ivanviragine/comitia)
+CLI uses its `decision-debate` profile in the planning checkout. Read its
+report and select the approach for the planner. You can pause here and use
+`wade plan --resume PLAN_ID` to choose later. Skip `--discuss` for routine work.
+
+Independently, set `plan_review: {runner: comitia, profile: prd-review, max_rounds: 2}`
+in a [project recipe](#choose-a-v2-recipe) for an internal plan review.
+`prd-review` is the default Comitia profile. Use a named Comitia recipe on
+the target base to change the participants. Comitia shows its own plan,
+access and approval prompt as configured. Each approved run reviews the
+whole submitted bundle with its brief, requirements and any response to
+the earlier review. Comitia keeps its own copy of the material.
+
+An open blocker keeps the proposal editable. A revised plan uses the
+specific earlier Comitia run and spends another full round. A refusal
+spends no round. A partial report spends a round and leaves review pending.
+Keep its findings for the next round. If reading a finished panel fails,
+resume the plan to retrieve the report without starting a new review.
+Inspect the saved result and disagreements with `wade plan --resume PLAN_ID --preview`.
+A design discussion alone gives no review credit. Reusing an accepted
+plan skips both calls.
+
 ### Publish a reviewed plan
 
 A plan stays local until you choose to publish. Use the ID from `wade plan`.
