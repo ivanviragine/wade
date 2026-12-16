@@ -55,7 +55,12 @@ def launch(run: Run) -> Iterator[Writer]:
             yield child
         finally:
             if stored:
-                safe_state.delete_state_file(run.common, _TICKETS, name)
+                retire(run, child.pid)
+
+
+def retire(run: Run, pid: int) -> None:
+    """Normal exit and verified takeover retire only the original writer's ticket."""
+    safe_state.delete_state_file(run.common, _TICKETS, f"{run.id}-{pid}.json")
 
 
 def _ticket(run: Run) -> bytes | None:

@@ -119,22 +119,25 @@ def _serve(run: Run, advance: Advance) -> None:
     )
     run.attempts.append(attempt)
     records.save(run)
-    with terminal.launch(run) as process:
-        run.writer = process.pid
-        records.save(run)
-        try:
+    process: terminal.Writer | None = None
+    try:
+        with terminal.launch(run) as process:
+            run.writer = process.pid
+            records.save(run)
             while True:
                 done = process.poll() is not None
                 _step(run, advance)
                 if done:
                     break
                 time.sleep(0.2)
-        finally:
-            code = process.poll()
-            if code is not None:
-                run.writer = None
-                attempt.outcome = "succeeded" if code == 0 else "failed"
-                runtime.finish(run, attempt)
+    finally:
+        # On interruption a PTY owner stops its child during context exit.
+        # An inherited process may still be live and must retain its claim.
+        code = process.poll() if process else 1
+        if code is not None:
+            run.writer = None
+            attempt.outcome = "succeeded" if code == 0 else "failed"
+            runtime.finish(run, attempt)
     if run.phase == "writing":
         run.phase = "parked"
         run.next_action = (
@@ -183,12 +186,15 @@ def _include_edits(run: Run) -> bool:
 
 
 def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
+    previous_writer = run.writer
     owner = records.claim(run, resume=resume)
     if owner is not run:
         return handoff.progress(owner)
     try:
         planning_needed = run.preview.recipe.planning == "new" and not run.preview.plan
         if resume and run.prepared:
+            if previous_writer:
+                terminal.retire(run, previous_writer)
             candidate.inspect(run)
             # The previous writer was verified stopped before taking ownership.
             # An abrupt shutdown cannot supply a successful tool exit.

@@ -45,7 +45,9 @@ def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
                         row=index,
                         kind="terminal",
                         label="Open terminal",
-                        session=row.delivery.terminal,
+                        # A read-only attachment stays valid across tab refreshes
+                        # only for this launch. Mutations still get fresh IDs.
+                        id=row.delivery.terminal,
                     )
                 )
                 if row.delivery.phase != "decision":
@@ -175,9 +177,8 @@ def _managed(op: Operation, root: Path) -> Run:
 def local_action(op: Operation) -> Outcome | None:
     """Link, recover or attach without launching another writer."""
     if op.control.kind == "terminal":
-        assert op.control.session
         run = _managed(op, _root(op))
-        address = terminal.resolve(run, op.control.session)
+        address = terminal.resolve(run, op.control.id)
         return Outcome(
             message="Terminal connected." if address else "This terminal is no longer available.",
             terminal_url=address,

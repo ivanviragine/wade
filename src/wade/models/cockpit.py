@@ -24,7 +24,6 @@ class Control(Settings):
     label: str
     project: Alias
     row: int | None = None
-    session: str | None = None
 
 
 class Click(Settings):

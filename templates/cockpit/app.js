@@ -577,7 +577,7 @@ async function checkpoint(control, run) {
 }
 
 async function attach(control, row) {
-  const {project, session} = control;
+  const {project, id: session} = control;
   const run = row.delivery.run_id;
   const waiting = el("p", "", "Checking the live terminal…");
   $("#terminal-title").textContent = project + "  /  " + row.location.branch;
@@ -626,7 +626,7 @@ async function boot() {
   try {saved = JSON.parse(sessionStorage.getItem("wade-terminal"));} catch {}
   if (!saved?.session || !data) return;
   const card = findRun(saved.project, saved.run);
-  const control = card?.controls.find(c => c.kind === "terminal" && c.session === saved.session);
+  const control = card?.controls.find(c => c.kind === "terminal" && c.id === saved.session);
   if (card) openWork(card);
   if (control) await attach(control, card.work.local[control.row]);
   else try {sessionStorage.removeItem("wade-terminal");} catch {}
