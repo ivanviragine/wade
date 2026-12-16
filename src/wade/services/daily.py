@@ -91,8 +91,11 @@ def _local(project: Registration, day: date) -> ProjectFacts:
         row = facts.local.get(key, LocalWork(project=project.alias, location=_location(old)))
         facts.local[key] = row.model_copy(update={"checkpoint": saved})
     events: dict[str, list[Evidence]] = defaultdict(list)
+    imported: dict[str, list[Evidence]] = defaultdict(list)
     for event in activity.history(project, since, until, notices=facts.gaps):
-        if event.kind in ("edit", "commit", "pr_action"):
+        if event.source == "dale":
+            imported[associations.filename(event.location)].append(event)
+        elif event.kind in ("edit", "commit", "pr_action"):
             events[associations.filename(event.location)].append(event)
     for key, entries in events.items():
         row = facts.local.get(key, LocalWork(project=project.alias, location=entries[-1].location))
@@ -122,6 +125,11 @@ def _local(project: Registration, day: date) -> ProjectFacts:
             elif saved_link.task and saved_link.checkout.repository == primary.checkout.repository:
                 facts.links.setdefault(associations.filename(saved_link.checkout), saved_link)
     daily_delivery.attach(facts, day)
+    # Imported history is never a link or a status signal on a later task.
+    for name, observations in imported.items():
+        facts.local["dale:" + name] = LocalWork(
+            project=project.alias, location=observations[-1].location, events=tuple(observations)
+        )
     return facts
 
 

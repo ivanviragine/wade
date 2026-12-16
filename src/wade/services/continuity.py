@@ -186,6 +186,25 @@ def checkpoints(common_dir: Path, *, notices: list[str] | None = None) -> list[C
     return sorted(records, key=lambda item: item.saved_at, reverse=True)
 
 
+def import_checkpoint(saved: Checkpoint) -> None:
+    """Add an observation without replacing a local handoff or creating links."""
+    checkout = saved.snapshot.checkout
+    if (
+        saved.imported_from != "dale"
+        or saved.links != WorkLinks()
+        or saved.last_check
+        or associations.current(checkout)
+    ):
+        raise ContinuityError("An imported checkpoint cannot set task, PR or check evidence.")
+    text = saved.model_dump_json()
+    if len(
+        text.encode()
+    ) > safe_state.MAX_STATE_FILE_BYTES or not safe_state.exclusive_write_state_file(
+        Path.home(), _directory(checkout.common_dir), _filename(checkout), text
+    ):
+        raise ContinuityError("Cannot add this checkpoint. Existing work is unchanged.")
+
+
 def park(
     path: Path,
     *,

@@ -11,7 +11,7 @@ import typer
 
 from wade.cli.activity import personal_errors
 from wade.models.daily import Action, Coverage, NextAction, Standup
-from wade.services import daily, daily_sources, daily_views
+from wade.services import daily, daily_sources, daily_views, personal
 from wade.ui.console import literal
 
 Repo = Annotated[
@@ -89,6 +89,8 @@ def status_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = Fals
                     f"{len(row.snapshot.changes)} changed paths" if row.snapshot else "historical"
                 )
                 typer.echo(literal(f"  {row.project} · {row.location.path} · {branch} · {state}"))
+                if history := daily_views.history_text(row):
+                    typer.echo(literal("  DALE · " + history))
                 if row.delivery:
                     delivery = row.delivery
                     checked = (
@@ -216,8 +218,8 @@ def standup_cmd(
         None, "--date", help="Local date in YYYY-MM-DD. Defaults to today."
     ),
     style: Annotated[
-        Literal["plain", "markdown", "slack", "json"], typer.Option("--format")
-    ] = "plain",
+        Literal["plain", "markdown", "slack", "json"] | None, typer.Option("--format")
+    ] = None,
 ) -> None:
     """Prepare an evidence-backed update. Nothing is posted."""
     try:
@@ -225,6 +227,7 @@ def standup_cmd(
     except ValueError:
         raise typer.BadParameter("Use YYYY-MM-DD.", param_hint="--date") from None
     with personal_errors():
+        style = style or personal.registry().standup_format or "plain"
         view = daily.collect(repo, day=report_day, offline=offline)
         report = daily_views.standup(view, tuple(plan or ()))
         if as_json or style == "json":

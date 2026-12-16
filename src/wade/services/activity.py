@@ -32,10 +32,12 @@ def _name(event: Evidence, call: str = "") -> str:
     if event.kind == "commit":
         # The same change can be reachable from several local branches.
         key = "git:" + str(event.location.head)
+    elif event.dale:
+        key = "dale:" + event.dale.id
     else:
         # Without a call ID, retain one observation per identical path set
         # and branch for this session/day. Never persist a raw host payload.
-        key = event.model_dump_json(exclude={"at"}) + "\0" + call
+        key = event.model_dump_json(exclude={"at", "dale"}) + "\0" + call
     return hashlib.sha256(key.encode()).hexdigest() + ".json"
 
 

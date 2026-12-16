@@ -21,6 +21,7 @@ Respect the requested project, date and offline scope. Keep evidence links, unce
 
 ## Act on an explicit request
 
+- For a DALE import, use `import dale --repo ALIAS --json` with the requested dates. Summarize skipped records and the eligible history. Relay the same selection with `--apply` instead of `--json` for terminal approval. Never infer task IDs from a DALE handoff.
 - For a status change, check the suggestion with `today --repo ALIAS --json`. Explain the evidence and requested status. On an explicit request, use `task update PAY-142 --repo ALIAS --status "In Review"` with the verified task and status. Relay the terminal decision. A merge into a shared branch only delivers to that branch.
 - `link -- PAY-142` verifies and associates this branch locally. Preserve exact IDs. `unlink` removes that association.
 - To deliver existing work, show `adopt --preview` with the requested task or local link. Use `--pr 107` to select a published PR. From another branch that excludes local edits. Relay the command for separate approval of any new task and delivery. Leave the original checkout untouched.

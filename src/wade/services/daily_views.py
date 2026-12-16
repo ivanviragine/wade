@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shlex
+from collections import Counter
 from datetime import date
 
 from wade.models.activity import Evidence
@@ -242,6 +243,23 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
     return tuple(item for _, item in sorted(ranked, key=lambda pair: pair[0]))
 
 
+def history_text(row: LocalWork) -> str:
+    """Describe imported observations without inferring authorship or live PR state."""
+    activities: Counter[str] = Counter()
+    for event in row.events:
+        if not event.dale:
+            continue
+        kind = event.dale.kind.replace("-", " ").replace("pr ", "PR ").replace("ci ", "CI ")
+        if event.dale.outcome:
+            kind += " " + event.dale.outcome
+        if event.pr:
+            kind += f" (#{event.pr})"
+        activities[kind] += 1
+    return ", ".join(
+        f"{name} ({count})" if count > 1 else name for name, count in activities.items()
+    )
+
+
 def standup(view: Daily, plans: tuple[str, ...]) -> Standup:
     entries = []
     for work in view.work:
@@ -271,6 +289,9 @@ def standup(view: Daily, plans: tuple[str, ...]) -> Standup:
             dirty = len(row.snapshot.changes) if row.snapshot and view.date == date.today() else 0
             edits = {path for e in row.events if e.kind == "edit" for path in e.paths}
             evidence = []
+            if prior := history_text(row):
+                evidence.append("DALE · " + prior)
+                refs.append(f"{row.project} · {branch} · DALE")
             if dirty:
                 evidence.append(f"{dirty} changed path{'s' if dirty != 1 else ''} (working diff)")
             elif edits and not work.commits:

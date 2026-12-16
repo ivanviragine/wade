@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -19,6 +20,7 @@ repo_app = typer.Typer(
     help="Register local repositories and their linked worktrees.", no_args_is_help=True
 )
 activity_app = typer.Typer(help="Control offline activity collection.", no_args_is_help=True)
+import_app = typer.Typer(help="Bring in selected personal history once.", no_args_is_help=True)
 
 
 @contextmanager
@@ -230,3 +232,68 @@ def sync(
             typer.echo("Coverage · " + literal(message), err=True)
         verb = "Would import" if dry_run else "Imported"
         typer.echo(f"{verb} {len(result.events)} local commits.")
+
+
+@import_app.command("dale")
+def import_dale(
+    repo: Annotated[
+        list[str] | None,
+        typer.Option("--repo", help="Registered alias. Repeat to select several. Defaults to all."),
+    ] = None,
+    start: str | None = typer.Option(
+        None,
+        "--from",
+        help="First local date, YYYY-MM-DD. Defaults to 30 days including the end date.",
+    ),
+    end: str | None = typer.Option(
+        None, "--to", help="Last local date, YYYY-MM-DD. Defaults to today."
+    ),
+    source: Annotated[
+        Path | None, typer.Option("--source", help="DALE folder. Defaults to ~/.dale.")
+    ] = None,
+    apply: bool = typer.Option(False, "--apply", help="Confirm and import the preview locally."),
+    as_json: bool = typer.Option(
+        False, "--json", help="Show every eligible record without writing."
+    ),
+) -> None:
+    """Preview DALE history, parked work and supported preferences. No tracker writes."""
+    from wade.services import dale_import
+
+    if apply and as_json:
+        raise typer.BadParameter("Use --apply without --json to confirm the preview.")
+    folder = (source or Path.home() / ".dale").expanduser().resolve()
+    with personal_errors():
+        until = date.fromisoformat(end) if end else date.today()
+        since = date.fromisoformat(start) if start else until - timedelta(days=29)
+        view = dale_import.inspect(folder, tuple(repo or ()), since, until)
+        if as_json:
+            typer.echo(view.model_dump_json())
+            return
+        typer.echo(literal(f"DALE · {folder} · {since} to {until} · {', '.join(view.projects)}"))
+        typer.echo(f"{len(view.events)} observations · {len(view.checkpoints)} handoffs")
+        for row in view.events[:12]:
+            assert row.dale
+            detail = ", ".join(row.paths[:2]) if row.paths else f"PR #{row.pr}" if row.pr else ""
+            typer.echo(
+                literal(
+                    f"  {row.at.astimezone():%Y-%m-%d %H:%M} · {row.location.branch} "
+                    f"· {row.dale.kind} {detail}"
+                )
+            )
+        if len(view.events) > 12:
+            typer.echo("  See --json for all observations.")
+        for saved in view.checkpoints:
+            place = saved.snapshot.checkout
+            typer.echo(literal(f"  {place.path} · {place.branch} · {saved.next_action}"))
+        if view.standup_format:
+            typer.echo(f"Standup format · {view.standup_format}")
+        for message, count in view.notices.items():
+            typer.echo(literal(f"{message} ({count})"))
+        if not view.changes:
+            typer.echo("No new records or settings to import.")
+        elif not apply:
+            typer.echo("Preview only. Use --apply to confirm this selection.")
+        elif dale_import.apply(folder, view):
+            typer.echo("Imported into your local WADE profile. DALE files are unchanged.")
+        else:
+            typer.echo("Import declined.")

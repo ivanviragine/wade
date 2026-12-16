@@ -29,6 +29,8 @@ def _describe(saved: Checkpoint) -> None:
         typer.echo(f"Task    {task.provider}  {_literal(task.task_id)}  ({_literal(task.scope)})")
     if pr:
         typer.echo(f"PR      {_literal(pr.repository)}#{pr.number}")
+    if saved.imported_from:
+        typer.echo("Source  DALE handoff")
     if saved.last_check:
         typer.echo(f"Check   {_literal(saved.last_check)} (at park)")
     if saved.next_action:

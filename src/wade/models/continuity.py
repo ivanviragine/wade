@@ -57,6 +57,7 @@ class Snapshot(_Record):
 class Checkpoint(_Record):
     version: Literal[1] = 1
     saved_at: AwareDatetime
+    imported_from: Literal["dale"] | None = None
     snapshot: Snapshot
     links: WorkLinks = WorkLinks()
     next_action: str | None = None
