@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import webbrowser
 from contextlib import suppress
 
@@ -11,6 +12,12 @@ from wade.cli.activity import personal_errors
 from wade.cli.daily import Offline, Repo
 from wade.services import daily, time_planning
 from wade.services.cockpit_server import CockpitServer
+
+
+def _open(url: str) -> None:
+    # The private link is also printed for hosts without a graphical browser.
+    with suppress(webbrowser.Error, OSError):
+        webbrowser.open(url)
 
 
 def ui_cmd(
@@ -26,12 +33,10 @@ def ui_cmd(
         if quota is not None:
             time_planning.quota(quota, offline=True)  # Validate before opening the browser.
         with CockpitServer(repo, offline=offline, quota=quota) as ui:
-            typer.echo("Private WADE cockpit · keep this link to yourself · Ctrl+C to stop")
+            typer.echo("Private WADE cockpit · open this link locally · Ctrl+C to stop")
             typer.echo(ui.url)
             if not no_open:
-                try:
-                    webbrowser.open(ui.url)
-                except (webbrowser.Error, OSError):
-                    typer.echo("Open the link above in your browser.")
+                # Some launchers wait for a page response or even for the tab to close.
+                threading.Thread(target=_open, args=(ui.url,), daemon=True).start()
             with suppress(KeyboardInterrupt):
                 ui.serve_forever()

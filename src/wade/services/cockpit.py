@@ -25,14 +25,18 @@ def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
                 action=ranked.get(index),
             )
         )
-    capacity = time_planning.next_action(view, repo=repo, target=quota, offline=offline)
+    capacity = (
+        time_planning.next_action(view, repo=repo, target=quota, offline=offline).quota
+        if quota
+        else None
+    )
     return Overview(
         day=view.date,
         cards=tuple(cards),
         offline=offline,
         standup=daily_views.standup(view, ()),
         availability=availability.read(view.date, offline=offline),
-        quota=capacity.quota,
+        quota=capacity,
         refreshed=datetime.now(UTC),
     )
 

@@ -109,4 +109,7 @@ class _Request(BaseHTTPRequestHandler):
                     return self._reply(409)
             except registration.PERSONAL_ERRORS:
                 return self._reply(400)
+            except Exception:
+                # The HTTP boundary cannot echo a provider traceback or its payload.
+                return self._reply(500)
         self._reply(200, payload.encode(), "application/json")

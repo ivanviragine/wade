@@ -131,6 +131,12 @@ for (const item of document.querySelectorAll("[data-page]")) {
   item.prepend(icon(item.dataset.page));
   item.onclick = () => navigate(item.dataset.page);
 }
+$(".brand").onclick = () => {
+  filter = "All work";
+  $("#search").value = "";
+  $("#repo").value = "";
+  navigate("today");
+};
 $(".search").prepend(icon("search"));
 $("#refresh").prepend(icon("refresh"));
 $("#refresh").onclick = refresh;
@@ -168,9 +174,18 @@ async function refresh() {
     if (detail.open) detail.close();
     render();
   } catch (error) {
-    if (!data) view.replaceChildren();
+    // Individual stale feeds still have a timestamp. A failed snapshot has no
+    // verified scope, so its previous work and reports must go away together.
+    data = null;
+    reports = new Map();
+    detail.close();
+    $("#content").replaceChildren();
+    $("#filters").hidden = true;
+    $("#repo").replaceChildren();
+    $("#fresh").textContent = "";
+    view.replaceChildren();
     notice.textContent = error.message === "link" ? "Open the current private link from your terminal."
-      : (data ? "Showing the previous snapshot. " : "") + "Refresh failed. Check wade ui and wade status in the terminal.";
+      : "Refresh failed. Retry or check wade status in the terminal.";
   } finally {
     refreshButton.disabled = false;
     refreshButton.classList.remove("busy");
@@ -247,9 +262,19 @@ function queue() {
   const section = el("section", "queue", tabs);
   const next = filtered[0]?.action?.actionable && filtered.shift();
   if (next) section.append(workButton(next, true));
-  if (filtered.length) section.append(div("panel list", ...filtered.map(c => workButton(c, false))));
-  if (!next && !filtered.length) section.append(div("panel panel-body", el("h2", "", "No matching work"),
-    muted("Try a different filter or check your sources.")));
+  const active = [], quiet = [];
+  for (const card of filtered) {
+    const w = card.work;
+    const idle = !search && !card.action && !w.task && !w.pulls.length && !w.commits.length &&
+      !changed(w) && w.local.length && w.local.every(row => !row.checkpoint && !row.delivery && !row.events.length);
+    (idle ? quiet : active).push(workButton(card, false));
+  }
+  if (active.length) section.append(div("panel list", ...active));
+  if (!next && !active.length) section.append(div("panel panel-body",
+    el("h2", "", quiet.length ? "No work needs attention" : "No matching work"),
+    muted(quiet.length ? "Check your sources for gaps." : "Try a different filter or check your sources.")));
+  if (quiet.length) section.append(el("details", "quiet",
+    el("summary", "", countOf(quiet.length, "other checkout")), div("panel list", ...quiet)));
   return section;
 }
 
@@ -323,8 +348,12 @@ function standup() {
 
 async function showReport(project, target, id) {
   try {
-    if (!reports.has(project)) reports.set(project, request("report", {project}));
-    const report = await reports.get(project);
+    const batch = reports;
+    if (!batch.has(project)) batch.set(project, request("report", {project}).catch(error => {
+      batch.delete(project);
+      throw error;
+    }));
+    const report = await batch.get(project);
     if (id) {
       const reviews = report.reviews[id];
       if (!reviews) {
@@ -349,7 +378,7 @@ async function showReport(project, target, id) {
     }
     for (const gap of report.gaps) target.append(el("p","gap",gap));
   } catch {
-    target.replaceChildren(muted("History unavailable. Refresh to try again."));
+    target.replaceChildren(muted("History unavailable. Reopen to try again."));
   }
 }
 

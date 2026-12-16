@@ -131,10 +131,11 @@ def test_use_a_private_origin_and_explicit_refresh(
                 marker.unlink()
                 assert server.view and "code.py" in server.view.model_dump_json()
                 assert "code.py" not in client.post(endpoint).text
-                monkeypatch.setattr(cockpit, "overview", Mock(side_effect=ValueError("PRIVATE")))
-                failure = client.post(endpoint)
-                assert failure.status_code == 400 and "PRIVATE" not in failure.text
-                assert server.view is None
+                for status, error in ((400, ValueError("PRIVATE")), (500, RuntimeError("PRIVATE"))):
+                    monkeypatch.setattr(cockpit, "overview", Mock(side_effect=error))
+                    failure = client.post(endpoint)
+                    assert failure.status_code == status and "PRIVATE" not in failure.text
+                    assert server.view is None
         finally:
             server.shutdown()
             thread.join(timeout=5)
@@ -144,14 +145,28 @@ def test_use_a_private_origin_and_explicit_refresh(
 def test_ui_command_opens_once_and_can_print_only(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    opened = Mock()
+    ready = threading.Event()
+
+    def open_and_wait(url: str) -> bool:
+        # A foreground browser may wait for the first response before returning.
+        if httpx.get(url, timeout=3, trust_env=False).status_code == 200:
+            ready.set()
+        return True
+
+    def serve(server: CockpitServer) -> None:
+        server.timeout = 3
+        server.handle_request()
+        assert ready.wait(3)
+        raise KeyboardInterrupt
+
+    opened = Mock(side_effect=open_and_wait)
     monkeypatch.setattr("webbrowser.open", opened)
-    serve = Mock(side_effect=KeyboardInterrupt)
-    monkeypatch.setattr(CockpitServer, "serve_forever", serve)
+    monkeypatch.setattr(CockpitServer, "serve_forever", Mock(side_effect=KeyboardInterrupt))
     assert "TOOL/MODEL" in cli("ui", "--quota", "invalid", ok=False)
     assert "repo add" in cli("ui", "--repo", ".", ok=False)
     first = cli("ui", "--offline", "--no-open").splitlines()[-1]
     opened.assert_not_called()
+    monkeypatch.setattr(CockpitServer, "serve_forever", serve)
     second = cli("ui", "--offline").splitlines()[-1]
     opened.assert_called_once_with(second)
-    assert first.startswith("http://127.0.0.1:") and first != second and serve.call_count == 2
+    assert first.startswith("http://127.0.0.1:") and first != second

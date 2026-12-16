@@ -29,7 +29,7 @@ p, a, code, h2,h3,strong,.summary,.tag,li,.refs,.repo {overflow-wrap:anywhere; u
 .wrap {width:min(1200px,92%); margin:auto}
 header {background:var(--panel); border-bottom:1px solid var(--line)}
 .bar {justify-content:space-between; height:72px; gap:42px}
-.brand {font-weight:780; letter-spacing:1.7px; font-size:19px; gap:10px}
+.brand {color:var(--teal);font-weight:780; letter-spacing:1.7px; font-size:19px; gap:10px}
 .brand:hover {text-decoration:none}
 nav {display:flex; height:100%; gap:26px; flex:1}
 nav button {height:100%; border-bottom:3px solid transparent; padding-top:3px;
@@ -140,6 +140,8 @@ dialog::backdrop {background:#18292747}
 .section .entry strong:first-letter {text-transform:uppercase}
 details {margin-top:12px; font-size:14px}
 summary {font-weight:550; color:var(--teal); padding:3px}
+.quiet {margin:0}
+.quiet summary {padding:9px 5px; color:var(--sub)}
 @media (prefers-reduced-motion:no-preference) {
   .busy .icon {animation:spin 1s linear infinite}
   @keyframes spin {to{transform:rotate(360deg)}}
