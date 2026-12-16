@@ -17,12 +17,13 @@ from wade.git.repo import GitError
 from wade.models.recipe import DeliveryTarget, Preview, Requirement, Requirements
 from wade.models.run import PlanRun
 from wade.services import personal
+from wade.utils.markdown import MarkdownStructureError, scan_markdown_structure
 
 _LABEL = r"(?:prd|(?:product )?requirements?(?: doc(?:ument)?)?|spec(?:ification)?)"
 _PREFIX = re.compile(rf"^{_LABEL}\s*:\s*", re.I)
 _NAME = re.compile(rf"^{_LABEL}\s*:?$", re.I)
 _MAX_FILES = 4
-_MAX_BYTES = 32768
+_MAX_BYTES = 96 * 1024
 
 
 def sources(brief: str) -> tuple[str, ...]:
@@ -66,7 +67,7 @@ def sources(brief: str) -> tuple[str, ...]:
                     section = heading
                 if _PREFIX.match(value) or section:
                     path = _PREFIX.sub("", value).strip().strip("<>")
-                    if re.fullmatch(
+                    if (child.type == "code_inline" and path == child.content) or re.fullmatch(
                         r"(?:https?://\S+|[^\s\[\]]+\.(?:mdx?|txt|rst)(?:#\S+)?)", path, re.I
                     ):
                         found[path] = None
@@ -74,7 +75,7 @@ def sources(brief: str) -> tuple[str, ...]:
 
 
 def _path(root: Path, source: str, target: DeliveryTarget) -> str | None:
-    path = unquote(source.split("#", 1)[0])
+    path = unquote(source.split("#", 1)[0].split("?", 1)[0])
     if path.startswith("https://github.com/"):
         repo = origin_repository(root)
         if repo and path.lower().startswith(f"https://{repo}/"):
@@ -98,6 +99,22 @@ def refresh(root: Path, target: DeliveryTarget, documents: Requirements) -> Requ
     return _read(root, target, tuple(doc.source for doc in documents))
 
 
+def _section(content: str, anchor: str) -> str:
+    """Select one heading and its subsections, preserving the document's source text."""
+    headings = scan_markdown_structure(content).headings
+    matches = [
+        h for h in headings if re.sub(r"[^\w -]", "", h.title.lower()).replace(" ", "-") == anchor
+    ]
+    if len(matches) != 1:
+        raise MarkdownStructureError("Missing or ambiguous heading")
+    start = matches[0]
+    end = next(
+        (h.start for h in headings if h.start > start.start and h.level <= start.level),
+        len(content),
+    )
+    return content[start.start : end]
+
+
 def _read(root: Path, target: DeliveryTarget, refs: tuple[str, ...]) -> Requirements:
     if not refs:
         return ()
@@ -115,12 +132,21 @@ def _read(root: Path, target: DeliveryTarget, refs: tuple[str, ...]) -> Requirem
         ):
             documents.append(Requirement(source=source, gap="Excluded"))
             continue
-        if PurePosixPath(path).suffix.lower() not in {".md", ".mdx", ".txt", ".rst"}:
+        suffix = PurePosixPath(path).suffix.lower()
+        if suffix not in {".md", ".mdx", ".txt", ".rst"}:
             documents.append(Requirement(source=source, gap="Unsupported document type"))
             continue
         try:
-            data = committed_file(root, target.revision, path, max_bytes=remaining)
+            anchor = unquote(source.partition("#")[2]) if suffix in {".md", ".mdx"} else ""
+            data = committed_file(
+                root, target.revision, path, max_bytes=1024 * 1024 if anchor else remaining
+            )
             if data and b"\x00" not in data and (content := data.decode("utf-8")).strip():
+                if anchor:
+                    content = _section(content, anchor)
+                    data = content.encode()
+                    if len(data) > remaining:
+                        raise ValueError("Section exceeds the remaining space")
                 documents.append(
                     Requirement(
                         source=source, version=hashlib.sha256(data).hexdigest(), content=content
@@ -128,11 +154,17 @@ def _read(root: Path, target: DeliveryTarget, refs: tuple[str, ...]) -> Requirem
                 )
                 remaining -= len(data)
                 continue
-            gap = "Missing or empty on the selected base"
+            gap = (
+                "Binary document"
+                if data and b"\x00" in data
+                else "Missing or empty on the selected base"
+            )
         except UnicodeError:
             gap = "Needs UTF-8 text"
+        except MarkdownStructureError:
+            gap = "Cannot locate one Markdown heading for this link"
         except ValueError:
-            gap = "Exceeds the 32 KiB total for linked requirements"
+            gap = "Exceeds the 96 KiB total for requirements or 1 MiB source for section links"
         except GitError:
             gap = "Cannot read a regular file on the selected base"
         documents.append(Requirement(source=source, gap=gap))

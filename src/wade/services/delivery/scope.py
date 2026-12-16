@@ -62,6 +62,13 @@ def reconcile(run: Run, target: DeliveryTarget) -> Reply | None:
     ):
         return pending
     run.preview = updated
+    # A resubmission of the same work now answers a different question.
+    run.last_failure = None
+    if run.reply and run.reply.kind == "repair":
+        if run.next_action == run.reply.message:
+            run.next_action = None
+        run.reply = None
+        run.reply_fingerprint = None
     run.publication.covers_task = False
     run.publication.delivered = None
     run.publication.reviewed_base = None
@@ -69,16 +76,53 @@ def reconcile(run: Run, target: DeliveryTarget) -> Reply | None:
     return None
 
 
+def refresh(run: Run) -> Reply | None:
+    original = run.preview.target
+    target = resolve_target(run.root, explicit=original.base)
+    if target.default_branch != original.default_branch:
+        raise DeliveryError("The default branch changed. Recheck the closure intent.")
+    if pending := reconcile(run, target):
+        return pending
+    old = (run.trusted or original).config
+    new = target.config
+    preparation.check_required_reviews(run, target)
+    changed = (old.checks, old.knowledge, old.project.docs) != (
+        new.checks,
+        new.knowledge,
+        new.project.docs,
+    )
+    if changed and (
+        pending := gates.decide(
+            run,
+            "checks",
+            target.config_digest,
+            f"Verification changed on {target.base}. Use {new.checks.code} and {new.checks.docs} "
+            f"with the updated rules at {target.revision[:10]}?",
+        )
+    ):
+        return pending
+    run.trusted = target
+    return None
+
+
 def before_writer(run: Run) -> Reply | None:
     """Show the changed inputs before paying for a new writer turn."""
-    base = run.preview.target.base
-    pending = reconcile(run, resolve_target(run.root, explicit=base))
-    if not pending or not pending.question:
-        return pending
-    if not approval.confirm_action(pending.question.description, preparation.resume_command(run)):
-        return Reply(kind="parked", message="Scope left unchanged. Resume when ready.")
-    run.approvals.append(pending.question)
-    records.save(run)
-    if reconcile(run, resolve_target(run.root, explicit=base)):
-        raise DeliveryError("The scope changed again during confirmation. Resume to review it.")
+    seen: set[str] = set()
+    while pending := refresh(run):
+        if not pending.question:
+            return pending
+        if pending.question.action in seen:
+            raise DeliveryError("The inputs changed again during confirmation. Resume to review.")
+        seen.add(pending.question.action)
+        if not approval.confirm_action(
+            pending.question.description, preparation.resume_command(run)
+        ):
+            note = (
+                "Scope left unchanged."
+                if pending.question.action == "scope"
+                else "Writer not started."
+            )
+            return Reply(kind="parked", message=f"{note} Resume when ready.")
+        run.approvals.append(pending.question)
+        records.save(run)
     return None

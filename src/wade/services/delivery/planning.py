@@ -13,7 +13,6 @@ from wade.git import candidate, delivery_work
 from wade.git.checkout import checkout_locations, primary_checkout, snapshot
 from wade.git.delivery import origin_fingerprint
 from wade.git.worktree import create_detached_worktree
-from wade.models.config import ProviderID
 from wade.models.recipe import AcceptedPlan, DeliveryTarget, Preview
 from wade.models.run import Attempt, Authorization, PlanInput, PlanRun, Reply, Run
 from wade.services import approval, delivery_preview, personal, requirements
@@ -106,19 +105,6 @@ def existing(path: Path, identity: str) -> PlanRun:
     if not result or result.origin != origin_fingerprint(path):
         raise DeliveryError("No saved plan with that ID for this origin.")
     return result
-
-
-def check_visibility(plan: PlanRun) -> None:
-    """Recheck personal exclusions before presenting the contents of a saved plan."""
-    rules = personal.delivery_rules(plan.common, plan.target.config.exclude)
-    keys = {record.task for record in plan.accepted.values()}
-    if plan.task:
-        keys.add(plan.task)
-    for key in keys:
-        if key.task_id in rules.tasks:
-            raise DeliveryError("A task in this plan is excluded.")
-        if key.provider == ProviderID.CLICKUP and (rules.lists or rules.tasks):
-            delivery_preview.read_task(plan.root, plan.target.config.provider, key, rules=rules)
 
 
 def check_documents(plan: PlanRun, target: DeliveryTarget) -> None:

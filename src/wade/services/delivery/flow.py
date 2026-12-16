@@ -25,36 +25,6 @@ from wade.services.delivery import (
     verification,
 )
 from wade.services.delivery.records import DeliveryError
-from wade.services.project_setup import resolve_target
-
-
-def _refresh(run: Run) -> Reply | None:
-    original = run.preview.target
-    target = resolve_target(run.root, explicit=original.base)
-    if target.default_branch != original.default_branch:
-        raise DeliveryError("The default branch changed. Recheck the closure intent.")
-    if pending := scope.reconcile(run, target):
-        return pending
-    old = (run.trusted or original).config
-    new = target.config
-    preparation.check_required_reviews(run, target)
-    changed = (old.checks, old.knowledge, old.project.docs) != (
-        new.checks,
-        new.knowledge,
-        new.project.docs,
-    )
-    if changed and (
-        pending := gates.decide(
-            run,
-            "checks",
-            target.config_digest,
-            f"Verification changed on {target.base}. Use {new.checks.code} and {new.checks.docs} "
-            f"with the updated rules at {target.revision[:10]}?",
-        )
-    ):
-        return pending
-    run.trusted = target
-    return None
 
 
 def _accept_commit(run: Run, head: str) -> None:
@@ -76,7 +46,7 @@ def close(run: Run) -> Reply:
 
     delivery_work.destination(run)
     for _ in range(3):
-        if pending := _refresh(run):
+        if pending := scope.refresh(run):
             return pending
         target = run.trusted or run.preview.target
         head = delivery_work.commit(run, publication.title(run), on_staged=save_index)

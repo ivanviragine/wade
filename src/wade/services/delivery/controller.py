@@ -221,8 +221,15 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
         elif was_decision:
             return handoff.progress(run)
         if resume:
-            if pending := scope.before_writer(run):
-                return pending
+            try:
+                if pending := scope.before_writer(run):
+                    return pending
+            except DeliveryError as exc:
+                # A new project requirement leaves the same run resumable,
+                # whether it was detected before the writer or during closing.
+                run.phase = "parked"
+                run.next_action = str(exc)
+                return handoff.progress(run)
             runtime.preflight(run.preview, run.root)
         _serve(run, advance)
         return handoff.progress(run)

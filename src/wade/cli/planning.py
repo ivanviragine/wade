@@ -10,7 +10,7 @@ import typer
 
 from wade.cli.delivery import _person, _review
 from wade.models.run import PlanInput, PlanOffer, PlanRun
-from wade.services import approval, requirements
+from wade.services import approval, delivery_preview, requirements
 from wade.services.delivery import plan_input, plan_publication, planning
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui import prompts
@@ -127,8 +127,9 @@ def plan_v2(
         if resume:
             if brief or issue or base or recipe:
                 raise ValueError("Resume the saved target and recipe. Use --from to revise it.")
-            plan = planning.existing(Path.cwd(), resume)
-            planning.check_visibility(plan)
+            saved = planning.existing(Path.cwd(), resume)
+            delivery_preview.check_visibility(saved)
+            plan = saved
             args.extend(["--resume", resume])
             if estimates and not supplied:
                 if not plan.bundle:

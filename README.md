@@ -393,7 +393,10 @@ Link a requirements file in a task or brief with `PRD: docs/retries.md`,
 `[Spec](docs/retries.md)` or a list of links under `## Requirements`.
 WADE reads the version on the selected base. The preview lists each
 document fingerprint or explains what’s missing. It includes up to four
-UTF-8 text files (`.md`, `.mdx`, `.rst`, `.txt`) and 32 KiB total.
+UTF-8 text files (`.md`, `.mdx`, `.rst`, `.txt`) and 96 KiB total.
+For a long Markdown file, link a heading such as
+`[Spec](docs/design.md#retry-policy)`. Only that section and its subsections
+count toward the total. WADE can read sections from files up to 1 MiB.
 Use a repository path or a GitHub file link on that base. External links
 stay visible without a download. Include relevant excerpts in the brief.
 

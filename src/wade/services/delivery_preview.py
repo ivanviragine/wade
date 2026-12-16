@@ -19,6 +19,7 @@ from wade.models.activity import Exclusions
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import Checkout, TaskKey
 from wade.models.recipe import AcceptedPlan, DeliveryTarget, PlanMatch, Preview, Requirements
+from wade.models.run import PlanRun
 from wade.models.task import Task, TaskState, format_task_ref, parse_task_refs
 from wade.providers import published
 from wade.providers.clickup import ClickUpProvider
@@ -119,6 +120,30 @@ def choices(request: Preview) -> tuple[str, ...]:
     return (request.recipe.name, *(name for name in names if name != request.recipe.name))
 
 
+def check_visibility(plan: PlanRun) -> None:
+    """Withhold even recovery instructions until all saved task links are visible."""
+    tasks = {record.task: record.custom_id for record in plan.accepted.values()}
+    if plan.task:
+        tasks[plan.task] = plan.custom_id
+    if plan.publication:
+        # Creation can succeed just before the read-back was interrupted.
+        for key in plan.publication.created.values():
+            tasks.setdefault(key, None)
+    if not tasks:
+        return
+    current = resolve_target(plan.root, explicit=plan.target.base)
+    rules = personal.delivery_rules(plan.common, current.config.exclude)
+    # A split bundle is displayed as a whole. Respect every participating base.
+    for base in {item.base for item in plan.tasks} - {current.base}:
+        if extra := resolve_target(plan.root, explicit=base).config.exclude:
+            rules = personal.combine(rules, extra)
+    for key, alias in tasks.items():
+        if key.task_id in rules.tasks or alias in rules.tasks:
+            raise ConfigError("A task in this plan is excluded.")
+        if key.provider == ProviderID.CLICKUP and (rules.lists or rules.tasks):
+            read_task(plan.root, plan.target.config.provider, key, rules=rules)
+
+
 def saved_plan(
     checkout: Checkout,
     task_id: str,
@@ -155,6 +180,7 @@ def saved_plan(
                 or any(matches(item.task, item.custom_id) for item in plan.accepted.values())
             )
         ):
+            check_visibility(plan)
             raise ConfigError(f"Finish publication with wade plan --resume {plan.id} --publish.")
         for item in plan.accepted.values():
             if (not explicit or item.base_branch == explicit.base) and matches(
@@ -183,6 +209,7 @@ def saved_plan(
             and matches(plan.task, plan.custom_id)
             and (plan.bundle or plan_input.pending(plan) is not None)
         ):
+            check_visibility(plan)
             raise ConfigError(
                 f"A revised plan awaits review. Continue with wade plan --resume {plan.id}."
             )

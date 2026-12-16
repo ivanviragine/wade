@@ -9,7 +9,7 @@ import shlex
 import pytest
 from crossby import api
 
-from tests.integration import test_delivery, test_planning
+from tests.integration import test_delivery, test_delivery_status, test_planning
 from tests.integration.delivery_project import PASS, fake_writer, git
 from tests.integration.test_delivery import SUBMIT, Host, change_base, invoke, response
 from wade.models.activity import Exclusions, Registration, Registry
@@ -56,6 +56,7 @@ Spec: other.md
 [req]: docs/limits.md
 """
     assert requirements.sources(text) == ("docs/limits.md", "scope.md#test", "other.md", "rules.md")
+    assert requirements.sources("PRD: `docs/My policy.md`") == ("docs/My policy.md",)
     assert not requirements.sources("Only handle a timeout. Use README.md as an example.")
 
 
@@ -108,9 +109,9 @@ def test_unavailable_documents_do_not_disappear_or_trigger_a_download(host: Host
 
 def test_local_privacy_and_size_limits_apply_before_reading_content(host: Host) -> None:
     link(host)
-    change_base(host, "policy.md", "x" * 32769)
+    change_base(host, "policy.md", "x" * (96 * 1024 + 1))
     (doc,) = preview(host.root, "42").requirements
-    assert not doc.content and doc.gap and "32 KiB" in doc.gap
+    assert not doc.content and doc.gap and "96 KiB" in doc.gap
     change_base(host, "policy.md", "excluded-note-sentinel")
     personal.save_registry(
         Registry(
@@ -238,7 +239,10 @@ def test_an_edited_document_during_planning_cannot_certify_an_old_review(host: H
 
 def test_same_repository_link_and_invalid_text_are_visible(host: Host) -> None:
     change_base(host, "policy.md", DOCUMENT)
-    link(host, "[PRD](https://github.com/example/test/blob/integration/policy.md#retry-policy)")
+    link(
+        host,
+        "[PRD](https://github.com/example/test/blob/integration/policy.md?plain=1#retry-policy)",
+    )
     (doc,) = preview(host.root, "42").requirements
     assert doc.content == DOCUMENT
     link_uri = "https://github.com/Example/Test/blob/Integration/policy.md"
@@ -247,6 +251,8 @@ def test_same_repository_link_and_invalid_text_are_visible(host: Host) -> None:
     git(host.root, "commit", "-m", "invalid text", "--", "policy.md")
     git(host.root, "push", "origin", "HEAD:refs/heads/integration")
     assert "Needs UTF-8" in invoke("implement", "42", "--preview")
+    change_base(host, "policy.md", "a\x00b")
+    assert "Binary document" in invoke("implement", "42", "--preview")
 
 
 @pytest.mark.parametrize("drift", [False, True])
@@ -301,3 +307,62 @@ def test_exclusions_apply_after_a_plan_was_saved(host: Host) -> None:
         message = invoke(*args, code=1)
         assert "excluded" in message and "policy.md" not in message
     assert not host.mutations
+
+
+@pytest.mark.parametrize("later_edit", [False, True])
+def test_post_merge_compares_the_verified_spec_update_and_detects_drift(
+    host: Host, monkeypatch: pytest.MonkeyPatch, later_edit: bool
+) -> None:
+    change_base(host, "policy.md", DOCUMENT)
+    link(host)
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(host, monkeypatch)
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"echo clarified >> policy.md\necho ok > fix.py\n{SUBMIT} > ../first\n",
+    )
+    assert "Ready for review" in invoke("implement", "42")
+    test_delivery_status.merge(host)
+    if later_edit:
+        saved = host.saved()
+        assert saved.head
+        git(host.root, "merge", "--ff-only", saved.head)
+        change_base(host, "policy.md", REVISED)
+        assert "changed requirements" in invoke("task", "close", "42", code=1)
+        assert "state: closed" not in (host.root / "ISSUES.md").read_text()
+    else:
+        assert "Verified" in invoke("task", "close", "42")
+
+
+def test_new_base_exclusion_withholds_a_saved_plan(host: Host) -> None:
+    invoke("plan", "--issue", "42", "--from", test_planning.file(host))
+    plan = test_planning.saved(host)
+    change_base(host, ".wade.yml", test_delivery.CONFIG + "exclude: {tasks: ['42']}\n")
+    out = invoke("plan", "--resume", plan.id, "--json", code=1)
+    assert "excluded" in out and "Bound retries" not in out
+
+
+def test_section_links_select_only_the_approved_markdown_section(host: Host) -> None:
+    first = "# Service\n\n## Verify retries!\nOne attempt.\n\n### Example\n~~~\n## Fake\n~~~\n"
+    change_base(host, "policy.md", first + "\n## Other work\n" + "x" * 150000)
+    link(host, "PRD: policy.md#verify-retries")
+    before = preview(host.root, "42")
+    (ref,) = before.requirements
+    assert ref.content.startswith("## Verify retries!") and "## Fake" in ref.content
+    assert "Other work" not in ref.content and ref.version
+    change_base(host, "policy.md", first + "\n## Other work\nNew context.")
+    assert preview(host.root, "42").scope_digest == before.scope_digest
+    change_base(host, "policy.md", first.replace("One attempt.", "Two attempts."))
+    assert preview(host.root, "42").scope_digest != before.scope_digest
+    change_base(host, "policy.md", "# A renamed section\nDo not send the whole text.")
+    (latest,) = preview(host.root, "42").requirements
+    assert latest.gap and "heading" in latest.gap and not latest.content
+
+
+def test_spec_and_delivery_map_fit_the_same_brief(host: Host) -> None:
+    change_base(host, "spec.md", "s" * 67000)
+    change_base(host, "delivery.md", "d" * 26000)
+    link(host, "PRD: spec.md\nSpec: delivery.md")
+    documents = preview(host.root, "42").requirements
+    assert [len(d.content) for d in documents] == [67000, 26000]

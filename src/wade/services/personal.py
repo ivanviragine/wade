@@ -102,16 +102,16 @@ def project_exclusions(root: Path, local: Exclusions | None = None) -> Exclusion
         rules = Exclusions.model_validate(raw["exclude"])
     except (OSError, ValueError, RecursionError, ConfigError, yaml.YAMLError):
         raise PersonalError(f"{root} · cannot verify exclusions in .wade.yml.") from None
-    return _combine(local, rules)
+    return combine(local, rules)
 
 
 def delivery_rules(common: Path, rules: Exclusions | None) -> Exclusions:
     """Use the selected base and local registration for delivery exclusions."""
     project = registration(common)
-    return _combine(project.exclude if project else Exclusions(), rules or Exclusions())
+    return combine(project.exclude if project else Exclusions(), rules or Exclusions())
 
 
-def _combine(local: Exclusions, rules: Exclusions) -> Exclusions:
+def combine(local: Exclusions, rules: Exclusions) -> Exclusions:
     return Exclusions(
         paths=local.paths + rules.paths,
         branches=local.branches + rules.branches,
