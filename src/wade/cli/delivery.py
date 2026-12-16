@@ -136,7 +136,17 @@ def display_preview(result: Preview, *, reuse: bool = False, draft: bool = False
         typer.echo(f"Plan review    {literal(_review(recipe.plan_review))}")
     else:
         typer.echo("Plan     " + ("reuse accepted plan" if result.plan else "work from the brief"))
+    if recipe.test_writer:
+        typer.echo(
+            f"Test first    {literal(_person(recipe.test_writer))}"
+            " · run proposed tests before implementation and verify failure"
+        )
     typer.echo(f"Writer   {literal(_person(recipe.writer))} · {recipe.max_repairs} repairs max")
+    if recipe.docs_writer:
+        typer.echo(
+            f"Documentation writer    {literal(_person(recipe.docs_writer))}"
+            " · only for missing docs, within the repair limit"
+        )
     if reuse and config.project.setup:
         typer.echo("Setup    Reuse the prepared checkout. No new setup commands.")
     for label, commands in (

@@ -24,6 +24,7 @@ from wade.services.delivery import (
     publication,
     records,
     scope,
+    specialists,
     verification,
 )
 from wade.services.delivery.records import DeliveryError
@@ -47,7 +48,8 @@ def close(run: Run) -> Reply:
         records.save(run)
 
     delivery_work.destination(run)
-    for _ in range(3):
+    movements = 0
+    while movements < 3:
         if pending := scope.refresh(run):
             return pending
         target = run.trusted or run.preview.target
@@ -93,11 +95,17 @@ def close(run: Run) -> Reply:
             return pending
         result = assessment.assess(run, paths)
         if isinstance(result, Reply):
-            return result
+            if result.kind != "repair":
+                return result
+            if outstanding := specialists.documentation(run, result):
+                return outstanding
+            # The new edits need the same commit, sync, verification and review path.
+            continue
         reviewed = requirements.agreement(run.preview)
         if pending := scope.reconcile(run, target):
             return pending
         if reviewed != requirements.agreement(run.preview):
+            movements += 1
             continue
         try:
             reply = publication.publish(run, result, paths)
@@ -111,6 +119,7 @@ def close(run: Run) -> Reply:
                 return reply.model_copy(update={"message": reply.message + note})
             return reply
         except publication.BaseMovedError:
+            movements += 1
             continue
     return Reply(kind="parked", message="The target keeps moving. Resume once the branch settles.")
 
@@ -137,6 +146,10 @@ def start(
     run = preparation.propose(path, request)
     run.status_actions = status_actions
     if adopted:
+        if request.recipe.test_writer:
+            raise DeliveryError(
+                "Adoption starts with existing changes. Choose a recipe without test_writer."
+            )
         adoption.attach(run, adopted)
     run.request_review = request_review
     existing = records.conflict(run)
@@ -182,6 +195,11 @@ def continue_pr(
         use_brief=saved.preview.plan is None,
         accepted=preparation.current_plan(saved, saved.trusted or saved.preview.target),
     )
+    if selection and request.recipe.test_writer:
+        # Feedback can consist entirely of disputed comments and no code changes.
+        request = request.model_copy(
+            update={"recipe": request.recipe.model_copy(update={"test_writer": None})}
+        )
     if request.key != saved.preview.key:
         raise DeliveryError("The PR's tracker changed. Review the task link.")
     # The PR has already been implemented. Preserve its current body on follow-ups.

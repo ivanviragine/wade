@@ -48,6 +48,7 @@ class Project(Settings):
     automatic_bots: tuple[BotName, ...] = ()
     setup: tuple[Command, ...] = ()
     docs: tuple[Annotated[str, Field(min_length=1)], ...] = ()
+    tests: tuple[Annotated[str, Field(min_length=1)], ...] = ()
 
 
 class Checks(Settings):
@@ -80,6 +81,8 @@ class Recipe(Settings):
     planning: Planning | None = None
     planner: AIToolID | None = None
     writer: AIToolID | None = None
+    test_writer: AIToolID | Literal[False] | None = None
+    docs_writer: AIToolID | Literal[False] | None = None
     plan_review: Review | Literal[False] | None = None
     implementation_review: Review | Literal[False] | None = None
     pr_review: Review | Literal[False] | None = None
@@ -154,6 +157,8 @@ class ResolvedRecipe(Settings):
     planning: Literal["direct", "reuse", "new", "brief"]
     planner: Participant | None
     writer: Participant
+    test_writer: Participant | None = None
+    docs_writer: Participant | None = None
     plan_review: ReviewChoice | None
     implementation_review: ReviewChoice | None
     pr_review: ReviewChoice | None

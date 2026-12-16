@@ -14,7 +14,7 @@ from crossby.ai_tools import AbstractAITool
 from pydantic import BaseModel
 
 from wade.models.recipe import Participant, Preview
-from wade.models.run import Assessment, Attempt, PlanRun, Run, Stage
+from wade.models.run import Assessment, Attempt, Changes, PlanRun, Regression, Run, Stage
 from wade.services import requirements
 from wade.services.delivery import records
 from wade.services.delivery.records import DeliveryError
@@ -88,6 +88,18 @@ def preflight(preview: Preview, root: Path) -> None:
                     f"{author.tool} cannot receive this task. Choose an interactive CLI."
                 )
             check_choice(author, adapter)
+    if recipe.test_writer:
+        check_review(
+            request(
+                recipe.test_writer, root, load_prompt_template("test-writer.md"), schema=Regression
+            )
+        )
+    if recipe.docs_writer:
+        check_review(
+            request(
+                recipe.docs_writer, root, load_prompt_template("docs-writer.md"), schema=Changes
+            )
+        )
     assessors = {
         choice.reviewer
         for choice in (recipe.plan_review, recipe.implementation_review)
@@ -113,13 +125,6 @@ def structured(result: api.AskResult, person: Participant, schema: type[_Respons
         )
     except (TypeError, ValueError):
         raise DeliveryError("Review output did not satisfy the requested schema.") from None
-
-
-def _assessment(result: api.AskResult, person: Participant) -> Assessment:
-    value = structured(result, person, Assessment)
-    if not value.summary.strip() or any(not f.description.strip() for f in value.findings):
-        raise DeliveryError("Reviewer returned an empty assessment or finding.")
-    return value
 
 
 def finish(run: Run | PlanRun, attempt: Attempt) -> None:
@@ -161,8 +166,31 @@ def review(
     focused: bool = False,
     readable_dirs: tuple[Path, ...] = (),
 ) -> Assessment:
-    """Persist the invocation before dispatch. Never parse prose or accept a partial."""
-    req = request(person, run.checkout, prompt, readable_dirs=readable_dirs)
+    return ask(
+        run,
+        stage,
+        person,
+        prompt,
+        Assessment,
+        number=number,
+        focused=focused,
+        readable_dirs=readable_dirs,
+    )
+
+
+def ask(
+    run: Run | PlanRun,
+    stage: Stage,
+    person: Participant,
+    prompt: str,
+    schema: type[_Response],
+    *,
+    number: int = 0,
+    focused: bool = False,
+    readable_dirs: tuple[Path, ...] = (),
+) -> _Response:
+    """Record each read-only provider call with its own role and schema."""
+    req = request(person, run.checkout, prompt, readable_dirs=readable_dirs, schema=schema)
     check_review(req)
     head: str | None
     if isinstance(run, PlanRun):
@@ -203,11 +231,14 @@ def review(
             result.succeeded and not result.denials and result.provenance.tool == person.tool
         ):
             attempt.outcome = "invalid_output"
-        assessment = _assessment(result, person)
+        value = structured(result, person, schema)
+        if isinstance(value, Assessment):
+            if not value.summary.strip() or any(not f.description.strip() for f in value.findings):
+                raise DeliveryError("Reviewer returned an empty assessment or finding.")
+            attempt.assessment = value
         attempt.outcome = "succeeded"
-        attempt.assessment = assessment
-        return assessment
+        return value
     except api.AskError as exc:
-        raise DeliveryError(f"{person.tool} could not start or complete the review. {exc}") from exc
+        raise DeliveryError(f"{person.tool} could not start or complete {stage}. {exc}") from exc
     finally:
         finish(run, attempt)
