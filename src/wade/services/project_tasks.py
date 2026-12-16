@@ -1,0 +1,289 @@
+"""Work with the project's tracker without starting or approving a delivery."""
+
+from __future__ import annotations
+
+import shlex
+import subprocess
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from graphlib import CycleError, TopologicalSorter
+from pathlib import Path
+
+import httpx
+from pydantic import BaseModel
+
+from wade.config.loader import find_config_file, is_delivery_file
+from wade.git.checkout import checkout_locations, primary_checkout, snapshot
+from wade.git.delivery import primary_tip, project_file
+from wade.git.repo import GitError
+from wade.models.activity import Exclusions
+from wade.models.config import ProviderID
+from wade.models.continuity import Checkout
+from wade.models.recipe import DeliveryConfig
+from wade.models.task import Task, TaskState, parse_dependency_refs
+from wade.providers.base import AbstractTaskProvider
+from wade.providers.clickup import ClickUpProvider
+from wade.providers.github import GitHubProvider
+from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
+from wade.services import approval, delivery_preview, personal, project_setup, task_status
+from wade.services.continuity import task_scope
+from wade.ui.console import literal
+from wade.utils.filelock import file_lock
+from wade.utils.http import APIError
+from wade.utils.process import CommandError
+
+
+class Project(BaseModel, frozen=True):
+    root: Path
+    checkout: Checkout
+    config: DeliveryConfig
+    rules: Exclusions
+    scope: str
+
+
+def uses_delivery(path: Path) -> bool:
+    """Never let a linked checkout opt a v2 project back into the legacy writers."""
+    local = find_config_file(path)
+    if local and is_delivery_file(local):
+        return True
+    try:
+        root = primary_checkout(path)
+    except GitError:
+        return False
+    if is_delivery_file(root / ".wade.yml"):
+        return True
+    head = primary_tip(root)
+    data = project_file(root, head) if head else None
+    return bool(data and is_delivery_file(data))
+
+
+def settings(path: Path) -> DeliveryConfig:
+    root = primary_checkout(path)
+    _, common = checkout_locations(root)
+    config = project_setup.preferred_settings(root, common)
+    if config is None:
+        raise ValueError("Run wade init in the primary checkout or commit its project settings.")
+    return config
+
+
+def project(path: Path) -> Project:
+    root = primary_checkout(path)
+    checkout = snapshot(root).checkout
+    config = settings(root)
+    rules = personal.delivery_rules(checkout.common_dir, config.exclude)
+    scope = task_scope(checkout, config.provider)
+    if (
+        config.provider.name == ProviderID.MARKDOWN
+        and Path(scope).is_relative_to(root)
+        and not personal.included(Path(scope).relative_to(root).as_posix(), rules)
+    ):
+        raise ValueError("The task file is excluded.")
+    return Project(root=root, checkout=checkout, config=config, rules=rules, scope=scope)
+
+
+@contextmanager
+def provider(source: Project) -> Iterator[AbstractTaskProvider]:
+    config = source.config.provider
+    if config.name == ProviderID.GITHUB:
+        yield GitHubProvider(config, repository=source.scope)
+    elif config.name == ProviderID.CLICKUP:
+        with closing(ClickUpProvider(config)) as clickup:
+            yield clickup
+    else:
+        yield MarkdownIssueProvider(config, project_root=source.root)
+
+
+_REQUEST_ERRORS = (
+    APIError,
+    httpx.HTTPError,
+    CommandError,
+    TimeoutError,
+    subprocess.TimeoutExpired,
+    KeyError,
+)
+
+
+@contextmanager
+def access(path: Path) -> Iterator[Project]:
+    """Keep raw provider payloads out of diagnostics, including after uncertain writes."""
+    try:
+        yield project(path)
+    except MarkdownProviderError as exc:
+        raise ValueError(literal(str(exc))) from None
+    except _REQUEST_ERRORS as exc:
+        raise ValueError(
+            "Tracker request failed. Check the destination and any recent changes before retrying."
+        ) from exc
+
+
+def read(source: Project, number: str) -> Task:
+    return delivery_preview.resolve_task(source.checkout, source.config, number)[0]
+
+
+def _list(source: Project) -> str:
+    name = source.config.provider.settings.get("list_id")
+    if not name or name in source.rules.lists:
+        raise ValueError("The configured ClickUp list is missing or excluded.")
+    return name
+
+
+def tasks(source: Project, state: str, limit: int) -> list[Task]:
+    if state not in {"all", "open", "closed"}:
+        raise ValueError("Use --state open, closed or all.")
+    selected = None if state == "all" else TaskState(state)
+    with provider(source) as client:
+        if isinstance(client, ClickUpProvider):
+            _list(source)
+            return client.list_tasks(state=selected, limit=limit, exclusions=source.rules)
+        hidden = source.rules.tasks
+        rows = client.list_tasks(state=selected, limit=limit + len(hidden))
+        return [t for t in rows if t.id not in hidden][:limit]
+
+
+def _confirm(source: Project, action: str, args: list[str]) -> None:
+    question = f"{action} on {source.config.provider.name} {literal(source.scope)}?"
+    command = shlex.join(["wade", "task", *args])
+    if not approval.can_confirm():
+        retry = f" with {command}" if command.replace("\n", "").isprintable() else ""
+        raise approval.NeedsTerminalError(
+            f"{question}\nReview and confirm in a separate terminal{retry}."
+        )
+    if not approval.confirm_action(question, command):
+        raise ValueError("Cancelled. No tracker changes.")
+
+
+def _recheck(source: Project) -> None:
+    current = project(Path.cwd())
+    if (current.root, current.scope, current.config.provider, current.rules) != (
+        source.root,
+        source.scope,
+        source.config.provider,
+        source.rules,
+    ):
+        raise ValueError("The tracker changed. Review the destination again.")
+
+
+def create(
+    source: Project, title: str, body: str, labels: list[str], *, body_file: str | None = None
+) -> Task:
+    if not title.strip() or len(title) > 256 or not title.isprintable():
+        raise ValueError("Supply a one-line title of up to 256 characters.")
+    title = title.strip()
+    if any(not name.strip() or not name.isprintable() for name in labels):
+        raise ValueError("Use one nonempty line per label.")
+    labels = [name.strip() for name in labels]
+    if source.config.provider.name == ProviderID.MARKDOWN:
+        if any("," in name for name in labels):
+            raise ValueError("Use a separate --label for each Markdown label.")
+        body = body.lstrip("\r\n")
+    details = f"Create {literal(title)}"
+    args = ["create", "--title", title]
+    if source.config.provider.name == ProviderID.CLICKUP:
+        details += f" in list {literal(_list(source))}"
+    if labels:
+        details += " with labels " + literal(", ".join(labels))
+        for label in labels:
+            args.extend(("--label", label))
+    if body or body_file:
+        details += "\n" + literal(body)
+        args.extend(("--body-file", body_file) if body_file else ("--body", body))
+    _confirm(source, details, args)
+    _recheck(source)
+    with provider(source) as client:
+        created = client.create_task(title, body, labels)
+    retry = f"Check the new task {literal(created.id)} before retrying."
+    try:
+        result, _, _, home = delivery_preview.resolve_task(
+            source.checkout, source.config, created.id
+        )
+    except (MarkdownProviderError, *project_setup.SETUP_ERRORS, *_REQUEST_ERRORS) as exc:
+        raise ValueError(f"{retry} Its details could not be verified.") from exc
+    if (
+        result.title != title
+        or result.body.rstrip() != body.rstrip()
+        or not set(labels).issubset(label.name for label in result.labels)
+        or result.state != TaskState.OPEN
+        or (source.config.provider.name == ProviderID.CLICKUP and home != _list(source))
+    ):
+        raise ValueError(f"{retry} Its details differ.")
+    return result
+
+
+def update(source: Project, number: str, file: Path | None, comment: str | None) -> None:
+    before, key, _, home = delivery_preview.resolve_task(source.checkout, source.config, number)
+    args = ["update", number]
+    action = f"Update {literal(key.task_id)} · {literal(before.title)}"
+    body = None
+    if file is not None:
+        body = file.read_text(encoding="utf-8")
+        if not body.strip():
+            raise ValueError("The replacement body is empty.")
+        action += f"\nReplace the whole body with {literal(body)}"
+        if source.config.provider.name != ProviderID.MARKDOWN:
+            action += (
+                "\nA simultaneous remote edit could be overwritten. Use --comment to add a note."
+            )
+        args.extend(("--plan-file", str(file)))
+    if comment:
+        action += f"\nPost a comment saying {literal(comment)}"
+        args.extend(("--comment", comment))
+    if body is None and not comment:
+        raise ValueError("Supply --plan-file, --comment or a suggested --status.")
+    _confirm(source, action, args)
+    with file_lock(task_status.lock_path(key), create_parent=False), provider(source) as client:
+        _recheck(source)
+        current, identity, _, current_home = delivery_preview.resolve_task(
+            source.checkout, source.config, number
+        )
+        if (current, identity, current_home) != (before, key, home):
+            raise ValueError("The task changed. Review it again before updating.")
+        if isinstance(client, MarkdownIssueProvider):
+            client.update_task(key.task_id, body=body, comment=comment, expected=before)
+            return
+        if body is not None:
+            changed = client.update_task(key.task_id, body=body)
+            if changed.id != key.task_id or changed.body.rstrip() != body.rstrip():
+                raise ValueError(
+                    "The body update could not be verified. Read the task before retrying."
+                )
+        if comment:
+            try:
+                client.comment_on_task(key.task_id, comment)
+            except (OSError, *_REQUEST_ERRORS) as exc:
+                if body is None:
+                    raise
+                raise ValueError(
+                    "The body was updated. Check whether the comment was posted before retrying."
+                ) from exc
+
+
+def dependencies(source: Project, numbers: list[str]) -> list[str]:
+    """Read only declared links. No implicit agent, edits or tracker writes."""
+    if not numbers:
+        raise ValueError("Supply the task IDs to check.")
+    selected: dict[str, Task] = {}
+    aliases: dict[str, str] = {}
+    for number in numbers:
+        task, _, custom_id, _ = delivery_preview.resolve_task(
+            source.checkout, source.config, number
+        )
+        selected[task.id] = task
+        for name in (task.id, custom_id):
+            if name and aliases.setdefault(name, task.id) != task.id:
+                raise ValueError(f"Ambiguous task reference {literal(name)}.")
+    edges: set[tuple[str, str]] = set()
+    for task in selected.values():
+        refs = parse_dependency_refs(task.body, source.config.provider.name)
+        edges.update((task.id, aliases.get(ref, ref)) for ref in refs["depends_on"])
+        edges.update((aliases.get(ref, ref), task.id) for ref in refs["blocks"])
+    graph: TopologicalSorter[str] = TopologicalSorter()
+    for task_id, dependency in sorted(edges):
+        for name in (task_id, dependency):
+            if name not in selected:
+                raise ValueError(f"Include referenced task {literal(name)} in the check.")
+        graph.add(task_id, dependency)
+    try:
+        graph.prepare()
+    except CycleError as exc:
+        raise ValueError("Dependency cycle involving " + literal(", ".join(exc.args[1]))) from None
+    return [f"{task} depends on {other}" for task, other in sorted(edges)]

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import io
 import os
 import re
 import secrets
@@ -176,7 +177,7 @@ def _join_labels(names: list[str]) -> str:
     return ", ".join(name for name in names if name)
 
 
-def _task_headings(text: str) -> list[re.Match[str]]:
+def _task_headings(text: str, *, require_closed: bool = False) -> list[re.Match[str]]:
     """Keep ordinary heading matches outside top-level fenced examples.
 
     Scan original lines and retain regex offsets; neither code examples nor
@@ -203,6 +204,8 @@ def _task_headings(text: str) -> list[re.Match[str]]:
             if delimiter is None:
                 headings.append(heading)
             heading = next(matches, None)
+    if require_closed and delimiter is not None:
+        raise MarkdownProviderError("Close all code fences. The task file is unchanged.")
     return headings
 
 
@@ -492,23 +495,33 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         with file_lock(self._path):
             yield
 
-    def _persist(self, prelude: str, sections: list[_Section]) -> None:
+    def _persist(
+        self, prelude: str, sections: list[_Section], *, edited: _Section | None = None
+    ) -> None:
         """Reassemble the file from prelude + sections and write atomically."""
         if not prelude and not sections:
             self._write_text(DEFAULT_FILE_HEADER)
             return
 
-        body_parts: list[str] = []
-        if prelude.strip():
-            body_parts.append(prelude.rstrip() + "\n")
-        elif sections:
-            # Ensure file always has at least the default header.
-            body_parts.append(DEFAULT_FILE_HEADER.rstrip() + "\n")
-
+        buffer = io.StringIO(newline=None)
+        header = prelude if prelude.strip() else DEFAULT_FILE_HEADER
+        buffer.write(header.rstrip() + "\n")
+        starts = []
         for section in sections:
-            body_parts.append("\n" + _format_section(section))
+            buffer.write("\n")
+            starts.append(buffer.tell())
+            buffer.write(_format_section(section))
 
-        self._write_text("".join(body_parts))
+        # Compare boundaries. A pasted heading with the same ID can hide the real
+        # task inside a code fence while leaving the list of IDs unchanged.
+        text = buffer.getvalue()
+        # An old unmatched fence in the final entry needn't block unrelated work.
+        headings = _task_headings(text, require_closed=bool(sections and edited is sections[-1]))
+        if [heading.start() for heading in headings] != starts:
+            raise MarkdownProviderError(
+                "Check issue headings and code fences. The task file is unchanged."
+            )
+        self._write_text(text)
 
     # --- Section helpers ---
 
@@ -613,7 +626,7 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
                 span=(0, 0),
             )
             sections.append(section)
-            self._persist(prelude, sections)
+            self._persist(prelude, sections, edited=section)
 
         logger.info("markdown.task_created", task_id=new_id, title=title, path=str(self._path))
         return _section_to_task(section)
@@ -653,8 +666,12 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
     def read_task(self, task_id: str) -> Task:
         """Return the task with the given ID. Raises ``TaskNotFoundError`` if absent."""
         _, sections = self._load_sections()
-        task = _section_to_task(self._find_section(sections, task_id))
-        children = [_section_to_task(s) for s in sections if s.meta.get("parent") == task_id]
+        return self._with_children(self._find_section(sections, task_id), sections)
+
+    @staticmethod
+    def _with_children(section: _Section, sections: list[_Section]) -> Task:
+        task = _section_to_task(section)
+        children = [_section_to_task(s) for s in sections if s.meta.get("parent") == section.id]
         task.subtask_ids = [c.id for c in children]
         task.has_open_children = any(c.state != TaskState.CLOSED for c in children)
         return task
@@ -668,17 +685,26 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         task_id: str,
         body: str | None = None,
         title: str | None = None,
+        *,
+        expected: Task | None = None,
+        comment: str | None = None,
     ) -> Task:
-        """Rewrite the section's title and/or body, preserving everything else."""
+        """Compare and apply a body replacement and comment in one file write."""
         with self._lock():
             prelude, sections = self._load_sections()
             section = self._find_section(sections, task_id)
+            if expected is not None and self._with_children(section, sections) != expected:
+                raise MarkdownProviderError("The task changed. Review it again before updating.")
             if title is not None:
                 section.title = title.strip()
             if body is not None:
-                section.body = body.rstrip()
-            self._persist(prelude, sections)
-        return _section_to_task(section)
+                section.body = body.lstrip("\r\n").rstrip()
+            if comment is not None:
+                timestamp = datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
+                added = f"### Comment — {timestamp}\n\n{comment.rstrip()}"
+                section.body = "\n\n".join(filter(None, (section.body.rstrip(), added)))
+            self._persist(prelude, sections, edited=section)
+        return self._with_children(section, sections)
 
     def close_task(self, task_id: str, reason: CloseReason | None = None) -> Task:
         """Close only this task's metadata while preserving user bytes and staging.
@@ -740,13 +766,7 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
 
     def comment_on_task(self, task_id: str, body: str) -> None:
         """Append a timestamped ``### Comment`` block to the task body."""
-        with self._lock():
-            prelude, sections = self._load_sections()
-            section = self._find_section(sections, task_id)
-            timestamp = datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
-            comment_block = f"\n\n### Comment — {timestamp}\n\n{body.rstrip()}"
-            section.body = (section.body.rstrip() + comment_block).strip()
-            self._persist(prelude, sections)
+        self.update_task(task_id, comment=body)
 
     # --- Label management ---
 

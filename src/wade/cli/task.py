@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import shlex
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import typer
@@ -14,17 +17,77 @@ from wade.cli.autocomplete import (
     complete_models,
     complete_permission_modes,
 )
+from wade.models.task import Task, parse_dependency_refs
+from wade.services import project_tasks
+from wade.services.project_setup import SETUP_ERRORS
+from wade.ui.console import literal
 
 task_app = typer.Typer(
-    help="GitHub Issue management.",
+    help="Read and manage tasks on the configured tracker.",
     invoke_without_command=True,
 )
+
+
+def _delivery() -> bool:
+    return project_tasks.uses_delivery(Path.cwd())
+
+
+@contextmanager
+def _tracker() -> Iterator[project_tasks.Project]:
+    try:
+        with project_tasks.access(Path.cwd()) as source:
+            yield source
+    except SETUP_ERRORS as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+
+
+def _display(
+    source: project_tasks.Project,
+    tasks: list[Task],
+    *,
+    as_json: bool,
+    body: bool = False,
+    deps: bool = False,
+) -> None:
+    rows = []
+    for t in tasks:
+        row: dict[str, object] = {
+            "number": t.id,
+            "title": t.title,
+            "state": t.state.value,
+            "labels": [label.name for label in t.labels],
+            "url": t.url,
+        }
+        if body:
+            row["body"] = t.body
+        refs = parse_dependency_refs(t.body, source.config.provider.name) if deps else {}
+        if any(refs.values()):
+            row["deps"] = refs
+        if as_json:
+            rows.append(row)
+            continue
+        typer.echo(literal(f"{t.id} · {t.state} · {t.title}"))
+        if body:
+            for line in t.body.splitlines():
+                typer.echo(literal(line))
+        for kind, numbers in refs.items():
+            if numbers:
+                typer.echo(literal(f"  {kind.replace('_', ' ')} {', '.join(numbers)}"))
+    if as_json:
+        typer.echo(json.dumps(rows[0] if body else rows, indent=2))
+    elif not tasks:
+        typer.echo("No tasks found.")
 
 
 @task_app.callback()
 def task_callback(ctx: typer.Context) -> None:
     """Show interactive menu when no subcommand is given."""
     if ctx.invoked_subcommand is not None:
+        return
+
+    if _delivery():
+        typer.echo(ctx.get_help())
         return
 
     from wade.ui import prompts
@@ -117,12 +180,25 @@ def create(
         None, "--label", "-l", help="Extra label(s) to apply (can repeat)."
     ),
 ) -> None:
-    """Create a new GitHub Issue (interactive by default, non-interactive with --title)."""
+    """Preview a task and confirm its creation on the configured tracker."""
+    if _delivery():
+        if not title:
+            raise typer.BadParameter("Supply --title for the new task.")
+        if body_file is not None and body is not None:
+            raise typer.BadParameter("Choose --body or --body-file.")
+        with _tracker() as source:
+            content = (
+                Path(body_file).expanduser().read_text(encoding="utf-8")
+                if body_file
+                else body or ""
+            )
+            created = project_tasks.create(source, title, content, label or [], body_file=body_file)
+            typer.echo(literal(f"Created {created.id} · {created.title}"))
+            typer.echo(shlex.join(["wade", "implement", created.id]))
+        return
     from wade.ui.console import console
 
     if title is not None:
-        from pathlib import Path
-
         from wade.services.task_service import create_task
         from wade.utils.conventional import ConventionalTitleError
 
@@ -167,10 +243,17 @@ def create(
 @task_app.command("list")
 def list_tasks(
     state: str = typer.Option("open", "--state", "-s", help="Filter by state: open, closed, all."),
+    limit: int = typer.Option(50, "--limit", min=1, help="Maximum visible tasks."),
     deps: bool = typer.Option(False, "--deps", help="Show dependency refs."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON."),
 ) -> None:
-    """List GitHub Issues."""
+    """List tasks on the project tracker."""
+    if _delivery():
+        with _tracker() as source:
+            _display(
+                source, project_tasks.tasks(source, state, limit), as_json=json_output, deps=deps
+            )
+        return
     from wade.services.task_service import list_tasks as do_list
     from wade.ui import prompts
     from wade.ui.console import console
@@ -198,6 +281,10 @@ def read(
     json_output: bool = typer.Option(False, "--json", help="Output as JSON."),
 ) -> None:
     """Read a task."""
+    if _delivery():
+        with _tracker() as source:
+            _display(source, [project_tasks.read(source, number)], as_json=json_output, body=True)
+        return
     from wade.services.task_service import read_task
 
     task = read_task(number, json_mode=json_output)
@@ -221,7 +308,6 @@ def update(
     if status is not None:
         from wade.cli.activity import personal_errors
         from wade.services import task_status
-        from wade.ui.console import literal
 
         if plan_file is not None or comment is not None:
             raise typer.BadParameter("Apply --status separately from body edits and comments.")
@@ -231,9 +317,14 @@ def update(
     if repo is not None:
         raise typer.BadParameter("Use --repo with --status.")
 
+    plan_path = Path(plan_file).expanduser() if plan_file else None
+    if _delivery():
+        with _tracker() as source:
+            project_tasks.update(source, number, plan_path, comment)
+            typer.echo(literal(f"Updated {number}"))
+        return
     from wade.services.task_service import update_task
 
-    plan_path = Path(plan_file).expanduser() if plan_file else None
     success = update_task(number, body_file=plan_path, comment=comment)
     raise typer.Exit(0 if success else 1)
 
@@ -245,13 +336,9 @@ def close(
     repo: str | None = typer.Option(None, "--repo", help="Registered alias for a delivered task."),
 ) -> None:
     """Close a task."""
-    from wade.config.loader import find_config_file, is_delivery_file
-
-    project = find_config_file()
-    if repo is not None or (project and is_delivery_file(project)):
+    if repo is not None or _delivery():
         from wade.cli.activity import personal_errors
         from wade.services import task_status
-        from wade.ui.console import literal
 
         if comment is not None:
             raise typer.BadParameter("Keep comments separate from a verified status change.")
@@ -309,7 +396,15 @@ def deps(
         help="Dependency-analysis methodology skill ref. Repeat for an ordered binding.",
     ),
 ) -> None:
-    """Analyze dependencies between issues."""
+    """Check existing task dependencies."""
+    if _delivery():
+        if any((ai, model, effort, mode, yolo, permission_mode, sandbox is not None, skill)):
+            raise typer.BadParameter("Use wade task deps ID... to inspect the existing links.")
+        with _tracker() as source:
+            lines = project_tasks.dependencies(source, numbers)
+            for line in lines or ["No declared links."]:
+                typer.echo(literal(line))
+        return
     from wade.services.deps_service import analyze_deps
     from wade.ui import prompts
     from wade.ui.console import console

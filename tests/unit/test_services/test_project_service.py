@@ -22,6 +22,7 @@ from wade.models.project import (
     ProjectSort,
     ProjectValue,
 )
+from wade.models.recipe import DeliveryConfig
 from wade.providers.github_projects import GitHubProjectsProvider
 from wade.services.project_service import bind, evaluate, execute
 
@@ -675,3 +676,23 @@ def test_generic_assignee_identity_filters_preserve_api_spelling(alias: str) -> 
         ).rows
         == []
     )
+
+
+def test_standalone_board_mutations_require_an_operator_even_with_apply() -> None:
+    provider = FakeProvider([item(1, 10)])
+    config = DeliveryConfig(version=3, github_projects=settings())
+    request = ProjectRequest(operation="sync", apply=True)
+    with patch("wade.services.check_service._github_hostname", return_value="github.com"):
+        with (
+            patch("wade.services.approval.can_confirm", return_value=False),
+            pytest.raises(ProjectError, match="separate terminal"),
+        ):
+            execute(request, provider=provider, project_config=config)
+        assert provider.writes == []
+        with (
+            patch("wade.services.approval.can_confirm", return_value=True),
+            patch("wade.services.approval.prompts.confirm", return_value=True) as confirm,
+        ):
+            result = execute(request, provider=provider, project_config=config)
+        assert "score_out" in confirm.call_args.args[0]
+        assert result.success and len(provider.writes) == 2

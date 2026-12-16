@@ -251,13 +251,14 @@ def _proposal(alias: str, task_id: str, requested: str | None) -> Change | str:
     )
 
 
-def _lock(key: TaskKey) -> Path:
+def lock_path(key: TaskKey) -> Path:
+    """Share one write lock across updates and status moves for the same task."""
     digest = hashlib.sha256(key.model_dump_json().encode()).hexdigest()
     return Path.home() / ".wade" / Path(*_RECEIPTS) / digest
 
 
 def _save(receipt: Receipt) -> None:
-    name = _lock(receipt.key).name + ".json"
+    name = lock_path(receipt.key).name + ".json"
     if receipt.run_id:
         # Once per named transition, including across a crash or a manual reversal.
         digest = hashlib.sha256(receipt.target.encode()).hexdigest()
@@ -340,7 +341,7 @@ def update(
     if not approved:
         status_hints.decline(project.common_dir, task, before.target)
         return "Kept the current status. The suggestion is dismissed until the situation changes."
-    with file_lock(_lock(task.key), create_parent=False):
+    with file_lock(lock_path(task.key), create_parent=False):
         after = _proposal(alias, task_id, requested)
         if isinstance(after, str):
             return after
@@ -358,7 +359,7 @@ def preapproved(run: Run, when: Literal["ready", "merged"]) -> str:
         return ""
     try:
         key = run.preview.key
-        with file_lock(_lock(key), create_parent=False):
+        with file_lock(lock_path(key), create_parent=False):
             available, _ = options(run.preview)
             if action not in available or not any(
                 a.action == "launch" and action in a.status_actions for a in run.approvals

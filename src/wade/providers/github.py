@@ -95,9 +95,18 @@ def _parse_gh_task(raw: dict[str, Any]) -> Task:
 class GitHubProvider(AbstractTaskProvider):
     """GitHub Issues + PRs via the gh CLI."""
 
-    def __init__(self, config: ProviderConfig | None = None) -> None:
+    def __init__(
+        self, config: ProviderConfig | None = None, *, repository: str | None = None
+    ) -> None:
         super().__init__(config)
         self._repo_nwo: str | None = None
+        self._repository = repository
+
+    def _issue(self, *args: str) -> list[str]:
+        command = ["gh", "issue", *args]
+        if self._repository:
+            command.extend(["--repo", self._repository])
+        return command
 
     def read_issue(self, repository: str, task_id: str, *, timeout: float = 120) -> Task:
         """Read exactly this issue, even when the caller is in another repository."""
@@ -153,7 +162,7 @@ class GitHubProvider(AbstractTaskProvider):
         exclude_labels: list[str] | None = None,
     ) -> list[Task]:
         """List issues with optional label and state filters. Pass state=None to list all states."""
-        cmd = ["gh", "issue", "list", "--limit", str(limit)]
+        cmd = self._issue("list", "--limit", str(limit))
 
         # Map state: None means "all"
         gh_state = "all" if state is None else state.value
@@ -176,7 +185,14 @@ class GitHubProvider(AbstractTaskProvider):
 
         result = run(cmd, check=True, retries=3)
         raw_list = json.loads(result.stdout)
-        return [_parse_gh_task(item) for item in raw_list]
+        tasks = [_parse_gh_task(item) for item in raw_list]
+        if self._repository and any(
+            not task.id.isdigit()
+            or (task.url or "").lower() != f"https://{self._repository}/issues/{task.id}".lower()
+            for task in tasks
+        ):
+            raise ValueError("GitHub returned issues from an unexpected repository.")
+        return tasks
 
     def find_tasks_by_body_marker(
         self,
@@ -219,7 +235,7 @@ class GitHubProvider(AbstractTaskProvider):
         labels: list[str] | None = None,
     ) -> Task:
         """Create a GitHub Issue. Returns the created task with ID and URL."""
-        cmd = ["gh", "issue", "create", "--title", title]
+        cmd = self._issue("create", "--title", title)
 
         # Write body to temp file to handle multiline content safely
         with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False) as f:
@@ -236,6 +252,11 @@ class GitHubProvider(AbstractTaskProvider):
             result = run(cmd, check=True)
             url = result.stdout.strip()
             number = _extract_number_from_url(url)
+            if (
+                self._repository
+                and url.lower() != f"https://{self._repository}/issues/{number}".lower()
+            ):
+                raise ValueError("GitHub returned an unexpected issue. Verify it before retrying.")
 
             logger.info("github.issue_created", number=number, title=title)
 
@@ -252,6 +273,8 @@ class GitHubProvider(AbstractTaskProvider):
 
     def read_task(self, task_id: str) -> Task:
         """Read a single issue by number."""
+        if self._repository:
+            return self.read_issue(self._repository, task_id)
         result = run(
             [
                 "gh",
@@ -339,16 +362,16 @@ class GitHubProvider(AbstractTaskProvider):
                 body_file = f.name
             try:
                 run(
-                    ["gh", "issue", "edit", task_id, "--body-file", body_file],
+                    self._issue("edit", task_id, "--body-file", body_file),
                     check=True,
-                    retries=3,
+                    retries=0 if self._repository else 3,
                 )
             finally:
                 Path(body_file).unlink(missing_ok=True)
 
         if title is not None:
             run(
-                ["gh", "issue", "edit", task_id, "--title", title],
+                self._issue("edit", task_id, "--title", title),
                 check=True,
                 retries=3,
             )
@@ -367,7 +390,7 @@ class GitHubProvider(AbstractTaskProvider):
     def comment_on_task(self, task_id: str, body: str) -> None:
         """Add a comment to an issue."""
         run(
-            ["gh", "issue", "comment", task_id, "--body", body],
+            self._issue("comment", task_id, "--body", body),
             check=True,
         )
 

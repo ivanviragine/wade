@@ -122,10 +122,10 @@ def find_config_file(start: Path | None = None) -> Path | None:
     return None
 
 
-def is_delivery_file(path: Path) -> bool:
-    """Recognize the new schema before any legacy migration or skill processing."""
+def is_delivery_file(path: Path | bytes) -> bool:
+    """Recognize v3 in a local file or committed blob before legacy dispatch."""
     try:
-        raw = yaml.safe_load(path.read_bytes())
+        raw = yaml.safe_load(path if isinstance(path, bytes) else path.read_bytes())
     except (OSError, yaml.YAMLError, UnicodeError):
         return False
     return isinstance(raw, dict) and raw.get("version") == 3

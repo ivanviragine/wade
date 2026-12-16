@@ -37,6 +37,7 @@ def test_dependency_endpoints_are_resolved_before_syntax(
     assert [(e.from_task, e.to_task, e.reason) for e in edges] == [(source, target, "reason")]
 
 
+@pytest.mark.usefixtures("cli_project")
 @pytest.mark.parametrize("width", [40, 80])
 def test_created_task_hint_is_a_copyable_command(width: int) -> None:
     task_id = "[red]" + "x" * 45 + "'&"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import pytest
 from typer.testing import CliRunner
 
 from wade.cli.task import task_app
@@ -13,6 +14,7 @@ from wade.models.task import Task, TaskState
 runner = CliRunner()
 
 
+@pytest.mark.usefixtures("cli_project")
 class TestTaskDepsCLI:
     def test_deps_requires_numbers_when_non_interactive(self) -> None:
         with patch("wade.ui.prompts.is_tty", return_value=False):

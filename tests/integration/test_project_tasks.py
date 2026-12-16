@@ -1,0 +1,445 @@
+"""Standalone task commands share the primary tracker with linked deliveries."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from contextlib import nullcontext
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from tests.integration.delivery_project import git
+from tests.integration.test_delivery import invoke
+from wade.config.loader import ConfigError
+from wade.config.recipes import parse_settings
+from wade.models.config import ProviderID
+from wade.models.continuity import TaskKey
+from wade.models.recipe import DeliveryConfig
+from wade.models.task import Task
+from wade.providers.markdown import MarkdownIssueProvider
+from wade.services import approval, task_status
+from wade.utils.filelock import file_lock
+from wade.utils.http import HTTPClient
+
+TASKS = """## #42 Retry a timeout
+
+<!-- wade
+state: open
+labels: complexity:easy
+-->
+
+Allow one retry.
+
+## #43 Show a warning
+
+<!-- wade
+state: open
+labels: complexity:medium
+-->
+
+**Depends on:** #42
+
+## #44 Private
+
+<!-- wade
+state: open
+-->
+
+Confidential.
+"""
+
+
+@pytest.fixture
+def tracker(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_git_repo.resolve()
+    (root / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: markdown}\nexclude: {tasks: ['44']}\n"
+    )
+    (root / "ISSUES.md").write_text(TASKS)
+    git(root, "add", ".")
+    git(root, "commit", "-m", "Set up the tracker")
+    monkeypatch.chdir(root)
+    return root
+
+
+def test_read_in_linked_checkout_uses_the_primary_tracker(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = tracker.parent / "linked"
+    git(tracker, "worktree", "add", "-b", "worker", str(other))
+    monkeypatch.chdir(other)
+    (other / "ISSUES.md").write_text("")
+    tasks = json.loads(invoke("task", "list", "--json", "--deps"))
+    assert {t["number"] for t in tasks} == {"42", "43"}
+    assert next(t for t in tasks if t["number"] == "43")["deps"]["depends_on"] == ["42"]
+    assert json.loads(invoke("task", "read", "42", "--json"))["body"] == "Allow one retry."
+    assert "excluded" in invoke("task", "read", "44", code=1)
+    assert "Show a warning" in invoke("task", "list")
+    assert "42" in invoke("task", "deps", "--check", "42", "43")
+    assert "42" in invoke("task", "deps", "43", code=1)
+    (other / ".wade.yml").write_text("version: 2\nprovider: {name: github}\n")
+    assert "provider.name: github" in invoke("project", "items", code=1)
+    (other / ".wade.yml").write_text("version: 2\nprovider: {name: markdown}\n")
+    assert "Allow one retry." in invoke("task", "read", "42")
+    assert "separate terminal" in invoke("task", "create", "--title", "fix: wrong project", code=1)
+    assert not (other / "ISSUES.md").read_text()
+    assert not git(tracker, "status", "--porcelain")
+    config = tracker / ".wade.yml"
+    config.write_text("version: 3\ngithub_projects: null\n")
+    git(tracker, "commit", "-am", "Broken board settings")
+    config.unlink()
+    assert "github_projects" in invoke("task", "read", "42", code=1)
+
+
+def test_list_limit_counts_visible_tasks(tracker: Path) -> None:
+    (tracker / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: markdown}\nexclude: {tasks: ['42']}\n"
+    )
+    git(tracker, "commit", "-am", "Hide the first task")
+    rows = json.loads(invoke("task", "list", "--limit", "1", "--json"))
+    assert [row["number"] for row in rows] == ["43"]
+
+
+def test_confirm_new_task_and_replace_or_comment_on_the_intended_body(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = (
+        "task",
+        "create",
+        "--title",
+        "Document retries",
+        "--body",
+        "Write notes.",
+        "--label",
+        "docs",
+    )
+    assert "separate terminal" in invoke(*args, code=1)
+    assert (tracker / "ISSUES.md").read_text() == TASKS
+    confirm = Mock(return_value=False)
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", confirm)
+    invoke(*args, code=1)
+    assert (tracker / "ISSUES.md").read_text() == TASKS
+    assert all(
+        token in confirm.call_args.args[0] for token in ("ISSUES.md", "Write notes.", "docs")
+    )
+    confirm.return_value = True
+    number = invoke(*args).split()[1]
+    assert number not in {"42", "43", "44"}
+    created = json.loads(invoke("task", "read", number, "--json"))
+    assert created["labels"] == ["docs"] and created["body"] == "Write notes."
+    path = tracker.parent / "new content.md"
+    path.write_text("Publish the limits.\n")
+    invoke("task", "update", number, "--plan-file", str(path))
+    assert "Publish the limits." in confirm.call_args.args[0]
+    invoke("task", "update", number, "--comment", "Agreed")
+    text = invoke("task", "read", number)
+    assert "Publish the limits." in text and "Agreed" in text
+    assert git(tracker, "status", "--porcelain") == "M ISSUES.md"
+
+
+def test_markdown_parent_can_be_edited_and_creation_preserves_indentation(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tracker / "ISSUES.md"
+    file.write_text(
+        TASKS.replace("labels: complexity:medium", "parent: 42\nlabels: complexity:medium")
+    )
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    invoke("task", "update", "42", "--plan-file", "README.md")
+    assert "parent: 42" in file.read_text()
+    assert "Test Repo" in invoke("task", "read", "42")
+    task_id = invoke("task", "create", "--title", "Code", "--body", "\n    retry()").split()[1]
+    assert json.loads(invoke("task", "read", task_id, "--json"))["body"] == "    retry()"
+    previous = file.read_text()
+    invoke("task", "create", "--title", "Test", "--label", "docs, urgent", code=1)
+    assert file.read_text() == previous
+
+
+def test_waiting_update_checks_the_current_exclusions(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def waiting(*args: object, **kwargs: object) -> nullcontext[None]:
+        config = tracker / ".wade.yml"
+        config.write_text(config.read_text().replace("'44'", "'42'"))
+        git(tracker, "commit", "-am", "Exclude this task")
+        return nullcontext()
+
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    monkeypatch.setattr("wade.services.project_tasks.file_lock", waiting)
+    assert "changed" in invoke("task", "update", "42", "--comment", "Wait", code=1)
+    assert (tracker / "ISSUES.md").read_text() == TASKS
+
+
+def test_recheck_task_before_overwriting(tracker: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def changed(*args: object, **kwargs: object) -> bool:
+        (tracker / "ISSUES.md").write_text(TASKS.replace("one retry", "two retries"))
+        return True
+
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", changed)
+    message = invoke("task", "update", "42", "--plan-file", "README.md", code=1)
+    assert "changed" in message
+    assert (tracker / "ISSUES.md").read_text() == TASKS.replace("one retry", "two retries")
+
+
+@pytest.mark.parametrize("args", [("--plan-file", "README.md"), ("--comment", "A note")])
+def test_markdown_rechecks_the_approved_body_under_the_write_lock(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch, args: tuple[str, str]
+) -> None:
+    original = MarkdownIssueProvider.update_task
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+
+    def update(
+        client: MarkdownIssueProvider,
+        number: str,
+        *,
+        body: str | None,
+        expected: Task,
+        comment: str | None = None,
+    ) -> Task:
+        original(client, number, body="A teammate just edited this.")
+        return original(client, number, body=body, expected=expected, comment=comment)
+
+    monkeypatch.setattr(MarkdownIssueProvider, "update_task", update)
+    assert "changed" in invoke("task", "update", "42", *args, code=1)
+    text = (tracker / "ISSUES.md").read_text()
+    assert "A teammate just edited this." in text and "A note" not in text
+
+
+def test_terminal_instructions_do_not_echo_raw_control_characters(tracker: Path) -> None:
+    output = invoke("task", "update", "42", "--comment", "Notes\x1b]0;test\x07", code=1)
+    assert "separate terminal" in output and "\x07" not in output and "\x1b" not in output
+
+
+def test_project_items_checks_the_configured_provider(tracker: Path) -> None:
+    assert "provider.name: github" in invoke("project", "items", code=1)
+
+
+def test_github_issue_commands_cannot_inherit_another_gh_repo(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tracker / ".wade.yml").write_text("version: 3\n")
+    git(tracker, "commit", "-am", "Use origin issues")
+    git(tracker, "remote", "add", "origin", "https://github.com/team/app.git")
+    monkeypatch.setenv("GH_REPO", "someone/else")
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    url = "https://github.com/team/app/issues/42"
+    raw = {"number": 42, "html_url": url, "url": url, "title": "Fix retries"}
+    actions: list[str] = []
+
+    def command(args: list[str], **options: object) -> subprocess.CompletedProcess[str]:
+        output = ""
+        if args[:2] == ["gh", "api"]:
+            assert args[2:] == ["--hostname", "github.com", "repos/team/app/issues/42"]
+            output = json.dumps(raw)
+        else:
+            assert args[:2] == ["gh", "issue"]
+            assert args[args.index("--repo") + 1] == "github.com/team/app"
+            actions.append(args[2])
+            if args[2] == "list":
+                output = json.dumps([raw])
+            elif args[2] == "create":
+                output = url
+            elif args[2] == "edit":
+                key = TaskKey(provider=ProviderID.GITHUB, scope="github.com/team/app", task_id="42")
+                with (
+                    pytest.raises(BlockingIOError),
+                    file_lock(task_status.lock_path(key), blocking=False, create_parent=False),
+                ):
+                    pytest.fail("A second local writer acquired the task during the edit.")
+                raw["body"] = Path(args[args.index("--body-file") + 1]).read_text()
+            elif args[2] == "comment":
+                assert "Looks good" in args
+            else:
+                raise AssertionError(args)
+        return subprocess.CompletedProcess(args, 0, output)
+
+    monkeypatch.setattr("wade.providers.github.run", command)
+    assert "Fix retries" in invoke("task", "list")
+    assert "42" in invoke("task", "create", "--title", "Fix retries")
+    invoke("task", "update", "42", "--comment", "Looks good", "--plan-file", "README.md")
+    assert actions == ["list", "create", "edit", "comment"]
+    raw["pull_request"] = {}
+    assert "pull request" in invoke("task", "update", "42", "--comment", "Do not send", code=1)
+    assert actions.count("comment") == 1
+
+
+def test_clickup_filters_aliases_and_writes_only_the_verified_native_id(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tracker / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: clickup, settings: {team_id: team, list_id: tray}}\n"
+        "exclude: {tasks: [PAY-100], lists: [hidden]}\n"
+    )
+    git(tracker, "commit", "-am", "Use team tracker")
+    task = {
+        "team_id": "team",
+        "list": {"id": "tray"},
+        "status": {"status": "Open"},
+        "name": "Fix retries",
+        "id": "01A/z",
+        "custom_id": "PAY-142",
+    }
+
+    def lookup(path: str, **kwargs: object) -> dict[str, object]:
+        if path == "/api/v2/team/team/task":
+            return {
+                "tasks": [
+                    task,
+                    {**task, "id": "200", "name": "Restricted", "custom_id": "PAY-100"},
+                    {**task, "id": "201", "name": "Private", "list": {"id": "hidden"}},
+                ]
+            }
+        if path == "/api/v2/task/002":
+            return {
+                **task,
+                "id": "002",
+                "custom_id": "PAY-143",
+                "markdown_description": "**Depends on:** clickup:PAY-142",
+            }
+        return task
+
+    post = Mock(return_value=task)
+    monkeypatch.setattr(HTTPClient, "get", Mock(side_effect=lookup))
+    monkeypatch.setattr(HTTPClient, "post", post)
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "dummy")
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    assert [t["number"] for t in json.loads(invoke("task", "list", "--json"))] == ["01A/z"]
+    assert "002 depends on 01A/z" in invoke("task", "deps", "01A/z", "002")
+    assert "01A/z" in invoke("task", "create", "--title", "Fix retries")
+    assert post.call_args.args == ("/api/v2/list/tray/task",)
+    invoke("task", "update", "PAY-142", "--comment", "Proceed")
+    assert post.call_args.args == ("/api/v2/task/01A%2Fz/comment",)
+    assert "excluded" in invoke("task", "read", "PAY-100", code=1)
+    task["list"] = {"id": "hidden"}
+    assert "excluded" in invoke("task", "update", "PAY-142", "--comment", "Stop", code=1)
+    assert post.call_count == 2
+
+
+@pytest.mark.parametrize("missing", ["body", "label", "lookup"])
+def test_creation_identifies_the_new_task_when_readback_fails(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    original = MarkdownIssueProvider.read_task
+
+    def read(client: MarkdownIssueProvider, number: str) -> Task:
+        if missing == "lookup":
+            raise TimeoutError
+        task = original(client, number)
+        return task.model_copy(update={"body": ""} if missing == "body" else {"labels": []})
+
+    monkeypatch.setattr(MarkdownIssueProvider, "read_task", read)
+    output = invoke(
+        "task", "create", "--title", "Add notes", "--body", "Help", "--label", "docs", code=1
+    )
+    title = next(
+        line
+        for line in (tracker / "ISSUES.md").read_text().splitlines()
+        if line.endswith("Add notes")
+    )
+    assert title.split()[1].removeprefix("#") in output
+    assert "before retrying" in output
+
+
+@pytest.mark.parametrize("text", ["## #50 Another task\n\nUnintended", "Unclosed example\n```\n"])
+def test_a_comment_cannot_add_or_hide_other_markdown_tasks(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    invoke("task", "update", "42", "--comment", text, code=1)
+    assert (tracker / "ISSUES.md").read_text() == TASKS
+
+
+def test_last_task_cannot_hide_the_next_created_task(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tracker / "ISSUES.md"
+    single = TASKS.partition("## #43")[0]
+    file.write_text(single)
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    assert "fences" in invoke("task", "update", "42", "--comment", "Example\n~~~", code=1)
+    assert file.read_text() == single
+    invoke("task", "create", "--title", "Next task")
+    assert "Next task" in invoke("task", "list")
+
+
+def test_pasted_heading_cannot_replace_an_existing_markdown_task(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    invoke("task", "update", "43", "--comment", "## #44 Another task\n\n~~~", code=1)
+    assert (tracker / "ISSUES.md").read_text() == TASKS
+
+
+def test_an_open_fence_in_an_existing_task_does_not_stop_unrelated_edits(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tracker / "ISSUES.md"
+    file.write_text(TASKS + "\n~~~\n")
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    invoke("task", "update", "42", "--comment", "Ready")
+    assert "Ready" in file.read_text() and file.read_text().endswith("~~~\n")
+
+
+def test_invalid_markdown_comment_leaves_the_approved_body_replacement_unwritten(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    path = tracker.parent / "plan.md"
+    path.write_text("New plan.")
+    output = invoke(
+        "task", "update", "42", "--plan-file", str(path), "--comment", "## #50 Oops", code=1
+    )
+    assert "unchanged" in output
+    assert (tracker / "ISSUES.md").read_text() == TASKS
+
+
+def test_task_dependency_check_reports_a_cycle_without_writing(tracker: Path) -> None:
+    text = TASKS.replace("Allow one retry.", "**Depends on:** #43")
+    (tracker / "ISSUES.md").write_text(text)
+    assert "cycle" in invoke("task", "deps", "42", "43", code=1)
+    assert (tracker / "ISSUES.md").read_text() == text
+
+
+def test_shared_markdown_file_outside_the_checkout(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = tracker.parent / "Shared.md"
+    shared.write_text(TASKS)
+    (tracker / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: markdown, settings: {path: "
+        + json.dumps(str(shared))
+        + "}}\n"
+    )
+    git(tracker, "commit", "-am", "Use central tracker")
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    prompt = Mock(return_value=True)
+    monkeypatch.setattr(approval.prompts, "confirm", prompt)
+    invoke("task", "update", "43", "--comment", "Received")
+    assert str(shared) in prompt.call_args.args[0]
+    assert "Received" in shared.read_text()
+    assert (tracker / "ISSUES.md").read_text() == TASKS
+
+
+def test_board_preferences_survive_saving_and_reopening_delivery() -> None:
+    config = parse_settings(
+        b"version: 3\ngithub_projects:\n  target: {owner: team, kind: organization, number: 7}\n"
+    )
+    assert DeliveryConfig.model_validate_json(config.model_dump_json()) == config
+    with pytest.raises(ConfigError, match="github_projects"):
+        parse_settings(b"version: 3\ngithub_projects: null\n")
