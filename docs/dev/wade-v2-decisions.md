@@ -387,3 +387,18 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 
 **Preserve the destination across terminals.** The same issue number can exist in two projects. Outside the running project's checkouts, include the exact task checkout in the suggested resume command, quoted for the shell. Keep local commands short. When displaying a previously saved decision, retain the original authorization request and format the command for the caller's current directory.
+
+
+## P5 · Keep the handoff usable
+
+**Keep operator edits in the task checkout.** The installed CLI could collect an observation, but only the old runner could establish authorship. Use the existing parked delivery and the operator's terminal. Confirm the proposal, recheck ownership under the same lock as resume and leave the receipt in the working tree. This keeps one path through edit reconciliation, commit, checks and review. The tracker and the primary checkout stay untouched.
+
+**Bind a proposal to its source.** A worker's observation stays with that run. A plan can supply a proposal only through the accepted member for this task. A matching issue number is insufficient, especially after replanning or a split. Check the original snapshot and the current claim. A separate evidence check needs the local receipt too, because a shared disposition can outlive an undone edit.
+
+**Keep the checkpoint and the status hint together.** Cursor's edit callback cannot show a message. A parked checkpoint used to return before the next session could surface a verified status mismatch. Append the same one-time hint as for other edits and keep showing the resume command. Clean starts stay quiet.
+
+
+**Preserve the repair when including edits.** In the installed workflow, accepting an observation between a failed implementation review and the next writer erased the outstanding finding. Keep the finding and the developer's park note when the developer includes edits. The previous answer still applies only to the original fingerprint. Changed work must pass through checks and review. A change in task scope still clears obsolete advice.
+
+
+**Check what reaches Git.** A local writer could add a syntactically valid acceptance directly to the history file. A disposable PR reproduced that gap. Before committing, compare new acceptance events with the original local receipts for their proposals. Receipts already on the base or in the original PR can come from another machine and need no local copy.

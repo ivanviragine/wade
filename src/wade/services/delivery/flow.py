@@ -10,7 +10,14 @@ from wade.models.continuity import Checkpoint, WorkLinks
 from wade.models.recipe import Preview
 from wade.models.run import Feedback, Reply, Run, StatusAction
 from wade.providers import delivery as github
-from wade.services import approval, continuity, delivery_preview, requirements, task_status
+from wade.services import (
+    approval,
+    continuity,
+    delivery_preview,
+    knowledge_proposals,
+    requirements,
+    task_status,
+)
 from wade.services.delivery import (
     adoption,
     assessment,
@@ -54,6 +61,10 @@ def close(run: Run) -> Reply:
         if pending := scope.refresh(run):
             return pending
         target = run.trusted or run.preview.target
+        try:
+            knowledge_proposals.check_new_receipts(run)
+        except ValueError as exc:
+            return gates.repair(run, [str(exc)])
         head = delivery_work.commit(run, publication.title(run), on_staged=save_index)
         _accept_commit(run, head)
         if not run.feedback or head != run.start:

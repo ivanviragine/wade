@@ -77,6 +77,27 @@ detached plan, task when known, commit and claim. Restoring the original branch
 and origin restores access if the checkout changes. A worker may submit feedback
 without permission to append to tracked knowledge.
 
+### Accepting observations during delivery
+
+Use `wade knowledge proposals list` to find a proposal ID. A reviewed plan can
+carry observations in its typed bundle. WADE keeps them local, with the plan
+ID and any named member. Only the accepted member for the task can supply
+an owner. A new run for the same issue does not inherit another writer's
+observations. Feedback from a primary checkout stays unassigned.
+
+Park the task and let the writer exit. Open a terminal in the saved checkout.
+Run `wade knowledge proposals accept ID` and confirm the displayed observation
+and path. WADE verifies the original committed claim and its current content.
+The original task, repository and selected plan must still match. A resumed
+writer, changed claim or declined confirmation leaves the proposal pending.
+
+The receipt is a local edit in the ratings file. No separate commit or push
+occurs. To assess a claim, use `wade knowledge check ENTRY current --file PATH
+--note REASON --proposal ID` with committed evidence. This requires the
+matching receipt in this checkout and the shared acceptance record. On
+resume, inspect the edits and include them in normal delivery. The regular
+checks and recipe reviews still apply.
+
 ### Session bundles
 
 Tracked mutation requires an attached linked implementation or PR-comment

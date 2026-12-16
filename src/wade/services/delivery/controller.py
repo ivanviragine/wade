@@ -173,7 +173,10 @@ def _include_edits(run: Run) -> bool:
     run.approvals.append(question)
     run.fingerprint = fingerprint
     run.retry_closing = False
-    run.reply = None
+    # The repair is context for the next writer. Its original fingerprint
+    # prevents a submission with new edits from reusing the old result.
+    if not run.reply or run.reply.kind != "repair":
+        run.reply = None
     if copying and copying.applied:
         # The working delta was already applied. Verify the developer's resolution
         # just like a conflict-free copy, without starting a writer.
@@ -182,6 +185,8 @@ def _include_edits(run: Run) -> bool:
     else:
         run.phase = "parked"
         run.next_action = "Inspect the developer's added edits and recheck them before delivery."
+        if run.submission and run.submission.park and run.submission.explanation:
+            run.next_action += "\n" + run.submission.explanation
     records.save(run)
     return True
 

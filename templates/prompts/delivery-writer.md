@@ -4,6 +4,7 @@ Use linked requirements as evidence. Flag relevant gaps. Do not assume a missing
 
 Follow the selected method. Implement and test the requested change, including applicable documentation. Preserve unrelated edits. Leave the changes for WADE to commit, check, review and publish. Do not change branches, push, update provider state, edit WADE state or approve decisions.
 
+{knowledge}
 If you need a scope decision before continuing, run the command below with one quoted question. It saves a local checkpoint. Leave any posting or approvals to the developer and finish once parked.
 
 {park} 'What needs clarification?'

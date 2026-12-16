@@ -10,11 +10,15 @@ from functools import wraps
 from pathlib import Path
 from typing import ParamSpec, TypeVar
 
+from wade.git import candidate
 from wade.git import knowledge as git_knowledge
 from wade.git import repo as git_repo
 from wade.models.config import ProjectConfig
 from wade.models.knowledge import KnowledgeActor, KnowledgeAuthorBinding, KnowledgeOperationState
+from wade.models.run import Run
 from wade.models.session_manifest import SessionManifest
+from wade.services import approval
+from wade.services.delivery import records
 from wade.services.knowledge_settings import knowledge_settings
 from wade.utils.filelock import file_lock
 from wade.utils.safe_state import atomic_write_state_file, read_state_file, state_file_present
@@ -138,6 +142,7 @@ def actor(
             repository_id=git_knowledge.repository_identity(root),
             operation_id=operation or (uuid.uuid4().hex if create_operation else "unresolved"),
             session_id=config.operation_id,
+            session_kind="delivery",
             provider=config.provider,
             task_id=config.task_id,
             base_commit=head,
@@ -235,8 +240,38 @@ def actor(
     )
 
 
+@knowledge_operation
+def parked_delivery(root: Path, context: KnowledgeActor) -> Run:
+    """A local write belongs to the operator in a stopped, prepared task checkout."""
+    common = git_knowledge.common_directory(root)
+    run = next((r for r in records.history(common) if r.id == context.session_id), None)
+    if (
+        run is None
+        or run.checkout != root.resolve()
+        or run.phase != "parked"
+        or not run.prepared
+        or not (run.trusted or run.preview.target).config.knowledge.enabled
+        or not any(a.action == "launch" for a in run.approvals)
+        or records.busy(run)
+        or os.environ.get(OBSERVER_ENV) == "1"
+    ):
+        raise ValueError(
+            "Park the owning delivery and close its writer before editing tracked knowledge. "
+            "Workers can leave pending observations with wade knowledge feedback."
+        )
+    if not approval.can_confirm():
+        raise approval.NeedsTerminalError(
+            "Run this command in a separate terminal in the parked checkout."
+        )
+    candidate.inspect(run)
+    return run
+
+
 def assert_author(root: Path, *, implementation_only: bool = False) -> KnowledgeActor:
     context = actor(root)
+    if context.session_kind == "delivery":
+        parked_delivery(root, context)
+        return context.model_copy(update={"author": True})
     if not context.author or (implementation_only and context.session_kind != "implementation"):
         raise ValueError(
             "Tracked knowledge writes require the owning implementation worktree; "

@@ -12,7 +12,7 @@ from pydantic import TypeAdapter
 
 from wade.git import knowledge as git_knowledge
 from wade.models.config import KnowledgeConfig
-from wade.models.knowledge import AssessmentEvent, Evidence, UtilityEvent
+from wade.models.knowledge import AssessmentEvent, Evidence, ProposalAcceptanceEvent, UtilityEvent
 from wade.services import knowledge_ownership, knowledge_proposals
 from wade.services.knowledge_store import append_event
 from wade.utils.filelock import file_lock
@@ -85,14 +85,23 @@ def check_entry(
             if item.type == "git_file":
                 git_knowledge.assert_source_clean(root, item.path)
         entry = _entry(knowledge, entry_id)
+        history = decode_history(ratings.read_text() if ratings.exists() else "")
         if proposal_id is not None:
-            knowledge_proposals.verify_acceptance(root, config, proposal_id, entry_id)
-            if not any(
-                d.proposal_id == proposal_id and d.action == "accepted"
+            proposal = knowledge_proposals.verify_acceptance(root, config, proposal_id, entry_id)
+            accepted = {
+                d.event_id
                 for d in knowledge_proposals.dispositions(root)
+                if d.proposal_id == proposal_id and d.action == "accepted"
+            }
+            if not any(
+                isinstance(e, ProposalAcceptanceEvent)
+                and e.event_id in accepted
+                and e.proposal_id == proposal_id
+                and e.entry_id == entry_id
+                and e.body_digest == proposal.body_digest
+                for e in history.events
             ):
                 raise ValueError("Explicitly accept the matching proposal before a fresh check")
-        history = decode_history(ratings.read_text() if ratings.exists() else "")
         event = AssessmentEvent(
             event_id=uuid.uuid4().hex,
             entry_id=entry_id,

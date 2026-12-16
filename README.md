@@ -379,7 +379,16 @@ With `knowledge.enabled: true`, use `wade knowledge get` to read project
 notes and `wade knowledge status` to see pending feedback. In a delivery
 worktree, `wade knowledge feedback ID useful` records an observation against
 the current task and run. Inspect it with `wade knowledge proposals list`.
-The tracked notes and ratings stay unchanged.
+Workers can keep going. The tracked notes and ratings stay unchanged.
+
+To include an observation, park the task and close the writer. In a separate
+terminal in that task's checkout, run `wade knowledge proposals accept ID`.
+Use the proposal ID from the list. Review the note and destination before
+confirming. The receipt is a local edit until you resume and include it in
+the regular checks and review. Acceptance alone leaves the claim unverified.
+Use `wade knowledge check ENTRY current --file src/retry.py --note 'Read the limit' --proposal ID`
+to record evidence separately. To add a note of your own in the parked checkout,
+use `wade knowledge add --session implementation --text 'Retry only once.'`.
 
 ### Plan a change with v2
 

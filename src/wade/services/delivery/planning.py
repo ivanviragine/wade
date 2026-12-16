@@ -15,7 +15,7 @@ from wade.git.delivery import origin_fingerprint
 from wade.git.worktree import create_detached_worktree
 from wade.models.recipe import AcceptedPlan, DeliveryTarget, Preview
 from wade.models.run import Attempt, Authorization, PlanInput, PlanRun, Reply, Run
-from wade.services import approval, delivery_preview, personal, requirements
+from wade.services import approval, delivery_preview, knowledge_proposals, personal, requirements
 from wade.services.delivery import (
     comitia,
     gates,
@@ -313,6 +313,7 @@ def _advance(plan: PlanRun, supplied: PlanInput | None = None) -> None:
         return
     _unchanged(plan)
     _verify(plan)
+    knowledge_proposals.stage_plan(plan)
     plan.phase = "ready"
     if plan.task and len(plan.tasks) == 1:
         member = plan.bundle.plans[0]
