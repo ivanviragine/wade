@@ -126,6 +126,9 @@ def inspect(
         raise DeliveryError("The task differs from the local link. Check it with wade link first.")
     target = task.target if task else resolve_target(path, explicit=base)
     if not task:
+        if pull:
+            # A new task cannot be the target of an existing closing link.
+            publication.verify_closure(None, "", pull.body, pull.closing)
         resolve_recipe(
             target.config, None, explicit=recipe, use_brief=use_brief, estimate=Complexity.MEDIUM
         )
@@ -172,7 +175,7 @@ def validate(offer: Offer) -> None:
     adoption.verify(offer.changes.material)
 
 
-def create(offer: Offer) -> TaskKey | None:
+def create(offer: Offer, *, recipe: str | None, use_brief: bool, edit: bool) -> TaskKey | None:
     """Record the new task separately. Never pass a task approval through to delivery."""
     item = offer.proposed
     assert item
@@ -184,6 +187,12 @@ def create(offer: Offer) -> TaskKey | None:
     args = ["wade", "adopt", "--title", item.title, "--base", offer.target.base]
     if offer.pr:
         args.extend(["--pr", str(offer.pr)])
+    if recipe:
+        args.extend(["--recipe", recipe])
+    if use_brief:
+        args.append("--use-brief")
+    if edit:
+        args.append("--edit")
     if not approval.confirm_action(
         f"Create this task in {item.destination}? Delivery needs a separate decision.",
         shlex.join(args),
@@ -206,8 +215,13 @@ def create(offer: Offer) -> TaskKey | None:
             if safe_state.state_file_present(*receipt)
             else None
         )
+        key = None
+        if prior is not None and prior != b"pending":
+            try:
+                key = TaskKey.model_validate_json(prior)
+            except ValueError:
+                raise DeliveryError(f"Cannot verify the saved task ID for {item.token}.") from None
         try:
-            key = None
             if prior == b"pending":
                 key = planned_tasks.find_in(root, config, item.token, repo)
                 if not key and not approval.confirm_action(
@@ -215,8 +229,6 @@ def create(offer: Offer) -> TaskKey | None:
                     shlex.join(args),
                 ):
                     return None
-            elif prior is not None:
-                key = TaskKey.model_validate_json(prior)
             if not key:
                 if not safe_state.atomic_write_state_file(*receipt, b"pending"):
                     raise DeliveryError("Cannot save the task request.")
@@ -229,6 +241,8 @@ def create(offer: Offer) -> TaskKey | None:
                     repository=repo,
                     repository_id=repo_id,
                 )
+        except (DeliveryError, approval.NeedsTerminalError):
+            raise
         except PROVIDER_ERRORS as exc:
             raise DeliveryError(f"Check the tracker for {item.token} before retrying.") from exc
         task, actual, _, group = delivery_preview.resolve_task(place, target.config, key.task_id)

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -24,6 +25,16 @@ class Changes(BaseModel):
     stat: str
     patch: str | None
     working: tuple[str, ...]
+
+
+@contextmanager
+def _scratch_objects(place: Checkout) -> Iterator[Path]:
+    """Read local history without leaving rejected changes in the object store."""
+    with TemporaryDirectory(prefix="wade-preview-") as folder:
+        objects = Path(folder) / "objects"
+        (objects / "info").mkdir(parents=True)
+        (objects / "info/alternates").write_text(str(place.common_dir / "objects") + "\n")
+        yield objects
 
 
 def _working_tree(source: Checkout, omit: tuple[str, ...], objects: Path | None = None) -> str:
@@ -71,16 +82,25 @@ def capture(
         working = tuple(
             p for c in state.changes for p in (c.path, c.original_path) if p and p not in omit
         )
-    committed = delivery_work.paths(root, fork, head)
+    # Pushing a branch also transfers intermediate commits. A file deleted
+    # before the tip can still be present in one of their trees.
+    touched = _read(
+        root,
+        "--no-replace-objects",
+        "log",
+        "--format=",
+        "--name-only",
+        "--no-renames",
+        "--cc",
+        "-z",
+        f"{base}..{head}",
+        "--",
+    )
+    committed = tuple(dict.fromkeys(p for p in touched.split("\0") if p))
     if any(not included(p) for p in (*committed, *working)):
         raise GitError("This change includes excluded paths. Separate that work first.")
     delivery_work.protect(root, (*committed, *working))
-    # Even the loose blobs created by a preview belong in scratch storage.
-    # Git can still read the original history via its alternates mechanism.
-    with TemporaryDirectory(prefix="wade-preview-") as folder:
-        objects = Path(folder) / "objects"
-        (objects / "info").mkdir(parents=True)
-        (objects / "info/alternates").write_text(str(place.common_dir / "objects") + "\n")
+    with _scratch_objects(place) as objects:
         tree = (
             _working_tree(place, omit, objects)
             if working
@@ -127,11 +147,10 @@ def verify(material: Adoption) -> None:
     if material.remote_only:
         if source.branch and remote_target(source.path, source.branch)[2] == source.head:
             return
-    elif (
-        snapshot(source.path).checkout == source
-        and _working_tree(source, material.omit) == material.tree
-    ):
-        return
+    elif snapshot(source.path).checkout == source:
+        with _scratch_objects(source) as objects:
+            if _working_tree(source, material.omit, objects) == material.tree:
+                return
     raise GitError("The source changed during approval. Refresh the adoption preview.")
 
 
@@ -139,6 +158,8 @@ def retain(run: Run) -> None:
     """Keep both objects reachable while a plan or a human decision is pending."""
     item = run.adoption
     assert item and item.source.head
+    if not item.remote_only and _working_tree(item.source, item.omit) != item.tree:
+        raise GitError("The source changed before copying. Refresh the adoption preview.")
     ref = f"refs/wade/recovery/{run.id}/adopted"
     _git(run.root, "update-ref", ref + "/head", item.source.head)
     _git(run.root, "update-ref", ref + "/tree", item.tree)

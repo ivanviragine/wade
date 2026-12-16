@@ -315,7 +315,7 @@ def adopt_cmd(
             typer.echo(item.body)
             if preview_only:
                 return
-            created = adoption.create(offer)
+            created = adoption.create(offer, recipe=recipe, use_brief=use_brief, edit=edit)
             if not created:
                 typer.echo("No task created.")
                 return

@@ -171,7 +171,12 @@ def authorize(run: Run, continuation: str) -> bool:
             f"with tree {run.adoption.tree[:10]}. Start a writer only for repairs."
         )
         if run.pr_branch:
-            extra += f" Update origin/{run.pr_branch} and mark the PR ready."
+            ready = (
+                " and mark the PR ready"
+                if run.publication.confirmed and run.publication.confirmed.draft
+                else ""
+            )
+            extra += f" Update origin/{run.pr_branch}{ready}."
     if run.feedback:
         extra = (extra + " " + feedback.authorization(run.feedback)).strip()
     if reviews := magoo.preflight(run):
@@ -200,7 +205,8 @@ def authorize(run: Run, continuation: str) -> bool:
         raise DeliveryError("The base changed during approval. Refresh the preview.")
     check_scope(run, target)
     if run.pr and not run.prepared and github.read(run.pr) != run.publication.confirmed:
-        raise DeliveryError("The PR changed during approval. Refresh first.")
+        subject = "planning draft" if request.scaffold else "PR"
+        raise DeliveryError(f"The {subject} changed during approval. Refresh first.")
     if run.pr and run.prepared:
         current = candidate.inspect(run)
         if (

@@ -342,7 +342,7 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
                 not pull
                 or pull.key != run.pr
                 or pull.base != run.base
-                or pull.branch != local.location.branch
+                or pull.branch != run.destination_branch
                 or pull.head_repository != pull.key.repository
                 or (run.head and pull.head != run.head)
             )

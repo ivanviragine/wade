@@ -166,9 +166,9 @@ def _closure(run: Run, result: Verdict, body: str, links: tuple[str, ...]) -> No
     verify_closure(run, reference(run.preview, partial=result.partial), body, links)
 
 
-def verify_closure(run: Run, intended: str, body: str, links: tuple[str, ...]) -> None:
+def verify_closure(run: Run | None, intended: str, body: str, links: tuple[str, ...]) -> None:
     allowed = set()
-    if intended.startswith("Closes ") and run.repository:
+    if run and intended.startswith("Closes ") and run.repository:
         allowed.add(run.repository.split("/", 1)[1] + "#" + run.preview.key.task_id)
     if set(links) - allowed or any(match.group() != intended for match in _CLOSE.finditer(body)):
         raise DeliveryError(

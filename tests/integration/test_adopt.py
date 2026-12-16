@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -12,6 +13,7 @@ from tests.integration.delivery_project import PASS, PR, fake_writer, git
 from tests.integration.test_delivery import BLOCK, SUBMIT, Host, invoke, response
 from wade.git import candidate
 from wade.providers import delivery as github
+from wade.services import daily
 from wade.services.approval import confirm_action as terminal_confirm
 from wade.services.delivery import planned_tasks, records
 
@@ -103,7 +105,9 @@ def test_approval_does_not_grant_authority_over_new_edits(
 
         monkeypatch.setattr(approval, "can_confirm", lambda: False)
         monkeypatch.setattr(approval, "confirm_action", terminal_confirm)
+    objects = git(root, "count-objects", "-v")
     result = invoke("adopt", "42", code=0 if decision == "decline" else 1)
+    assert git(root, "count-objects", "-v") == objects
     assert {
         "decline": "Launch declined",
         "drift": "source changed",
@@ -176,8 +180,8 @@ def test_lost_creation_response_recovers_the_same_task(
     monkeypatch.setattr(github, "find", lambda *_: None)
     with monkeypatch.context() as lost:
 
-        def timeout(*args: object, **kwargs: object) -> None:
-            create(*args, **kwargs)  # type: ignore[arg-type]
+        def timeout(*args: Any, **kwargs: Any) -> None:
+            create(*args, **kwargs)
             raise TimeoutError
 
         lost.setattr(planned_tasks, "create_in", timeout)
@@ -224,7 +228,9 @@ def test_existing_pr_keeps_human_notes_original_checkout_and_remote_identity(
     source: Host, monkeypatch: pytest.MonkeyPatch, explicit: bool
 ) -> None:
     root = source.root
-    existing_pr(source)
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(source, monkeypatch)
+    existing_pr(source, draft=not explicit)
     if explicit:
         git(root, "switch", "trunk")
     (root / "fix.py").write_text("outside\n")
@@ -235,9 +241,18 @@ def test_existing_pr_keeps_human_notes_original_checkout_and_remote_identity(
     assert "Ready for review" in out, out
     saved = source.saved()
     assert saved.branch != "manual" and saved.destination_branch == "manual"
-    assert source.mutations == ["updatePullRequest", "markPullRequestReadyForReview"]
+    assert ("mark the PR ready" in source.prompt.call_args.args[0]) == (not explicit)
+    assert source.mutations == (
+        ["updatePullRequest"]
+        if explicit
+        else ["updatePullRequest", "markPullRequestReadyForReview"]
+    )
     assert "Reviewer notes" in str(source.pull["body"])
     assert saved.pr == PR and saved.head == candidate.branch_tip(root, "manual")
+    view = daily.collect("client")
+    [work] = [w for w in view.work if w.task and w.task.key == saved.preview.key]
+    assert not work.uncertain and [p.key for p in work.pulls] == [PR]
+    assert "delivery PR unavailable" not in view.model_dump_json()
     assert (saved.checkout / "fix.py").read_text() == ("first\n" if explicit else "outside\n")
     assert before == original(root)
     assert "already has a delivery" in invoke(*args, code=1)
@@ -247,6 +262,60 @@ def test_existing_pr_keeps_human_notes_original_checkout_and_remote_identity(
     assert before == original(root)
     assert candidate.branch_tip(root, "manual") == source.saved().head
     assert git(root, "show", "origin/manual:fix.py") == "revised"
+
+
+def test_conflicting_pr_does_not_leave_a_new_task(source: Host) -> None:
+    existing_pr(source, draft=False)
+    source.pull["body"] = "Closes #88"
+    before = original(source.root)
+    out = invoke("adopt", "--title", "New issue", code=1)
+    assert "closing" in out and not source.prompt.called
+    assert original(source.root) == before and not source.mutations
+
+
+def test_task_confirmation_preserves_recipe_and_preview_choices(
+    source: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wade.services import approval
+
+    monkeypatch.setattr(approval, "can_confirm", lambda: False)
+    monkeypatch.setattr(approval, "confirm_action", terminal_confirm)
+    out = invoke("adopt", "--recipe", "feature", "--use-brief", "--edit", code=1)
+    assert "separate terminal" in out and "--title" in out
+    assert "--recipe feature" in out and "--use-brief" in out and "--edit" in out
+
+
+def test_local_creation_failure_does_not_suggest_an_issue_exists(
+    source: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = original(source.root)
+    monkeypatch.setattr("wade.utils.safe_state.atomic_write_state_file", lambda *_: False)
+    out = invoke("adopt", "--title", "Retry once", code=1)
+    assert "Cannot save the task request" in out and "Check the tracker" not in out
+    assert original(source.root) == before and not source.mutations
+
+
+def test_resume_verifies_the_resolved_copy_once_without_a_writer(source: Host) -> None:
+    root = source.root
+    git(root, "branch", "outside")
+    test_delivery.change_base(source, "fix.py", "other change\n")
+    git(root, "switch", "outside")
+    (root / "fix.py").write_text("my change\n")
+    before = original(root)
+    out = invoke("adopt", "42", code=1)
+    saved = source.saved()
+    assert "Inspect the copied edits" in out
+    assert saved.adoption and saved.adoption.applied and git(saved.checkout, "ls-files", "-u")
+    assert "Resolve and stage" in invoke("resume", "42", code=1)
+    assert not source.mutations and original(root) == before
+    (saved.checkout / "fix.py").write_text("combined\n")
+    git(saved.checkout, "add", "fix.py")
+    out = invoke("resume", "42")
+    assert "Ready for review" in out, out
+    assert original(root) == before and source.review.call_count == 1
+    assert git(saved.checkout, "show", "HEAD:fix.py") == "combined"
+    assert not (root.parent / "writer").exists()
+    assert [a.stage for a in source.saved().attempts] == ["implementation_review"]
 
 
 def test_adopt_on_a_planning_draft_keeps_the_developers_local_branch(source: Host) -> None:
@@ -301,12 +370,18 @@ def test_plan_pause_keeps_the_approved_work_even_when_source_moves(
     assert not (source.root.parent / "writing.log").exists()
 
 
-def test_omitted_paths_are_not_disclosed_in_the_preview(source: Host) -> None:
+@pytest.mark.parametrize("history", [False, True])
+def test_omitted_paths_are_not_disclosed_in_the_preview(source: Host, history: bool) -> None:
     root = source.root
     test_delivery.change_base(
         source, ".wade.yml", test_delivery.CONFIG + "\nexclude:\n  paths: ['private/**']\n"
     )
     (root / "private").mkdir()
     (root / "private/secret.txt").write_text("secret material")
+    if history:
+        git(root, "add", "private/secret.txt")
+        git(root, "commit", "-m", "chore: local notes")
+        git(root, "rm", "--", "private/secret.txt")
+        git(root, "commit", "-m", "chore: remove local notes")
     out = invoke("adopt", "42", "--json", "--diff", code=1)
     assert "excluded paths" in out and "secret" not in out and not source.mutations
