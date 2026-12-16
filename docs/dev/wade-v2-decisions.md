@@ -374,3 +374,16 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Run commit hooks where setup ran.** Hooks may require a prepared environment or test the entire change. A failing test alone or a temporary branch without dependencies can fail before the developer sees a choice. Use Git tree objects for local comparisons. None of those temporary commits enters the delivery history. Make the actual commit with normal hooks and signing after selection.
 
 **Deliberate cleanup.** Choosing a winner doesn't discard the other work. Keep both branches local after delivery. During explicit merge cleanup, ask separately about the exact comparison heads, including unpublished work. Preserve changed checkouts, checkpoints and ignored files. A branch can move after inspection, so deletion also checks the approved commit.
+
+
+## U5 · Answer a paused question
+
+**Ask from the parked work.** A writer can already hand work back to the operator. Save one question there and reuse resume for the answer. This works locally for all providers. Only an explicit `--ask LOGIN` and an interactive confirmation can post the exact comment to the linked GitHub issue. Keep the park note and the rest of the checkout private. Record the approved recipient, destination and text before sending. If the connection fails, refresh the conversation without repeating the write.
+
+**Match one conversation.** GitHub issue comments form a single list. Include a short, unique reply tag so an unrelated comment from the right person cannot restart work. Read back to the original question and match GitHub user IDs. Use the latest tagged reply, ignoring edited or hidden content. A replacement question gets a fresh tag. Check the task, plan and checkout again before using a reply. A local answer remains available if the tracker is down. The ordinary resume checks still decide whether the writer can start. No answer can grant permissions, resolve a review or change the recipe.
+
+
+**Confirm a question was saved.** A writer can outlive its controller. Check the actual parked question before telling the writer to exit successfully. Show the next step in daily work even when a separate park note is present. Only resume checks GitHub for an answer. Restore the comment link after a lost response. If no comment arrived, explain how to start a replacement. If the recipient edited an answer, ask for a fresh comment so the operator knows why work is still paused.
+
+
+**Preserve the destination across terminals.** The same issue number can exist in two projects. Outside the running project's checkouts, include the exact task checkout in the suggested resume command, quoted for the shell. Keep local commands short. When displaying a previously saved decision, retain the original authorization request and format the command for the caller's current directory.

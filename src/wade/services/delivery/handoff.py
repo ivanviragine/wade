@@ -12,7 +12,7 @@ from wade.git import candidate
 from wade.git.checkout import checkout_locations
 from wade.models.run import Decision, FeedbackResponse, Reply, Run, Submission
 from wade.services import approval
-from wade.services.delivery import feedback, records
+from wade.services.delivery import feedback, questions, records
 from wade.services.delivery.preparation import resume_command
 from wade.services.delivery.records import DeliveryError
 from wade.utils import safe_state
@@ -54,6 +54,7 @@ def submit(
     explanation: str = "",
     wait: float = 10,
     park: bool = False,
+    question: str | None = None,
     responses: tuple[FeedbackResponse, ...] = (),
 ) -> Reply:
     """Bound the caller's wait without cancelling the request or creating a new one."""
@@ -91,6 +92,7 @@ def submit(
                 fingerprint=fingerprint,
                 explanation=explanation,
                 park=park,
+                question=question,
                 responses=responses,
             )
             if not safe_state.atomic_write_state_file(
@@ -139,6 +141,8 @@ def take_submission(run: Run) -> bool:
             run.next_action = request.explanation or (
                 run.reply.message if run.reply else "Continue writing."
             )
+            if request.question:
+                questions.remember(run, request.question, request.fingerprint)
         else:
             run.phase = "closing"
             run.reply = None

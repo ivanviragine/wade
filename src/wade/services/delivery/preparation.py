@@ -80,7 +80,13 @@ def resume_command(run: Run) -> str:
             ["wade", "resume", "--pr", str(run.pr.number), "--repo", str(run.checkout)]
         )
     task = run.preview.key.task_id
-    return shlex.join(["wade", "resume", *(["--"] if task.startswith("-") else []), task])
+    # A personal shortcut can be invoked from home or a different project
+    # with its own issue of the same number. A path selects this exact checkout.
+    where = []
+    if Path.cwd() not in (run.root, run.checkout) and run.checkout.is_dir():
+        where = ["--repo", str(run.checkout)]
+    args = [*where, "--", task] if task.startswith("-") else [task, *where]
+    return shlex.join(["wade", "resume", *args])
 
 
 def current_task(run: Run, target: DeliveryTarget) -> Task:

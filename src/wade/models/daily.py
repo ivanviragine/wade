@@ -117,6 +117,7 @@ class DeliveryFact(_Fact):
     magoo_pending: bool = False
     magoo_base: str | None = None
     local_findings: int = 0
+    question_action: str | None = None
 
 
 class LocalWork(_Fact):

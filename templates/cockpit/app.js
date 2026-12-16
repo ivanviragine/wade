@@ -491,6 +491,7 @@ function localDetails(row, options) {
     const d = row.delivery;
     const history = div("",muted("Reading review reports…"));
     block.append(div("between",el("strong","",d.recipe),tag(label(d.phase),"teal")),
+      d.question_action ? el("p", "callout", d.question_action) : "",
       muted(d.destination_branch + " → " + d.base + " · " + short(d.head)),
       muted(d.passed == null ? "No local checks yet" : "Local checks " + (d.passed ? "passed" : "failed") + " · " + when(d.checked_at)),
       d.review_limit ? muted("PR review rounds · " + d.rounds + " of " + d.review_limit) : "",
