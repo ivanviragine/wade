@@ -31,6 +31,14 @@ def _tracker() -> Iterator[project_tasks.Project]:
         raise typer.Exit(1) from None
 
 
+def _task_file(raw: str) -> Path:
+    try:
+        return Path(raw).expanduser()
+    except RuntimeError:
+        typer.echo(literal(f"Cannot expand path {raw}. Use a full or relative path."), err=True)
+        raise typer.Exit(1) from None
+
+
 def _display(
     source: project_tasks.Project,
     tasks: list[Task],
@@ -86,9 +94,7 @@ def create(
     if body_file is not None and body is not None:
         raise typer.BadParameter("Choose --body or --body-file.")
     with _tracker() as source:
-        content = (
-            Path(body_file).expanduser().read_text(encoding="utf-8") if body_file else body or ""
-        )
+        content = _task_file(body_file).read_text(encoding="utf-8") if body_file else body or ""
         created = project_tasks.create(source, title, content, label or [], body_file=body_file)
         typer.echo(literal(f"Created {created.id} · {created.title}"))
         typer.echo(shlex.join(["wade", "implement", created.id]))
@@ -142,7 +148,7 @@ def update(
     if repo is not None:
         raise typer.BadParameter("Use --repo with --status.")
 
-    plan_path = Path(plan_file).expanduser() if plan_file else None
+    plan_path = _task_file(plan_file) if plan_file else None
     with _tracker() as source:
         project_tasks.update(source, number, plan_path, comment)
         typer.echo(literal(f"Updated {number}"))

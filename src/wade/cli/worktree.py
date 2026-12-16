@@ -22,10 +22,12 @@ def list_worktrees(as_json: bool = typer.Option(False, "--json")) -> None:
     if as_json:
         typer.echo(json.dumps([row.model_dump(mode="json") for row in rows]))
         return
+    if any(row.history_unavailable for row in rows):
+        typer.echo("Cannot read delivery history. Showing Git checkouts only.", err=True)
     for row in rows:
         parts = [row.branch or "(bare)", (row.head or "")[:10], row.path]
         if row.task:
-            parts.extend([row.task, row.phase or ""])
+            parts.extend([row.custom_id or row.task, row.phase or ""])
         if row.pr:
             parts.append(f"PR #{row.pr}")
         typer.echo(literal(" · ".join(parts)))

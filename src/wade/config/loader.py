@@ -14,7 +14,7 @@ class ConfigError(Exception):
 
 
 def find_config_file(start: Path | None = None) -> Path | None:
-    """Walk up from start (or CWD) looking for .wade.yml.
+    """Find the nearest .wade.yml without leaving the current Git checkout.
 
     Returns the path to the config file, or None if not found.
     """
@@ -27,8 +27,8 @@ def find_config_file(start: Path | None = None) -> Path | None:
         if candidate.is_symlink() or candidate.exists():
             return candidate
         parent = current.parent
-        if parent == current:
-            break  # Reached filesystem root
+        if parent == current or (current / ".git").exists():
+            break
         current = parent
 
     return None

@@ -111,3 +111,34 @@ def test_checkout_navigation_uses_exact_paths_and_branches(project: Path) -> Non
     run(project, "cd", "topic", code=1)
     run(project, "worktree", "remove", "develop/topic", code=1)
     assert linked.is_dir()
+
+
+def test_unicode_checkout(project: Path) -> None:
+    linked = project.parent / "café\u2028side notes"
+    git(project, "worktree", "add", "-b", "side", str(linked))
+    assert run(project, "cd", "side").strip() == str(linked)
+
+
+def test_damaged_history_does_not_hide_git_checkouts(project: Path) -> None:
+    directory = project / ".git/.wade/delivery/runs"
+    directory.mkdir(parents=True)
+    (directory / ("a" * 32 + ".json")).write_text("{")
+    assert run(project, "cd", "trunk").strip() == str(project)
+    listing = json.loads(run(project, "worktree", "list", "--json"))
+    assert listing[0]["path"] == str(project) and listing[0]["history_unavailable"]
+    assert "history is unreadable" in run(project, "worktree", "remove", "trunk", code=1)
+
+
+def test_configuration_stops_at_repository_boundary(project: Path) -> None:
+    child = project / "nested"
+    child.mkdir()
+    git(child, "init", "-b", "nested")
+    assert "CONFIG_NOT_FOUND" in run(child, "check-config", code=1)
+    assert "No project file" in run(child, "knowledge", "status", code=1)
+
+
+def test_invalid_user_path_is_a_cli_error(project: Path) -> None:
+    path = "~absent-wade-user/body.md"
+    for args in (["create", "--title", "New", "--body-file"], ["update", "42", "--plan-file"]):
+        message = run(project, "task", *args, path, code=1)
+        assert "Traceback" not in message and path in message

@@ -154,11 +154,11 @@ def list_worktrees(repo_root: Path) -> list[Worktree]:
         ``head``, and ``branch`` attributes. The branch value is the short ref
         name (e.g., "main") or "(detached)" for detached HEAD worktrees.
     """
-    result = _run_git("worktree", "list", "--porcelain", cwd=repo_root)
+    result = _run_git("worktree", "list", "--porcelain", "-z", cwd=repo_root)
     worktrees: list[Worktree] = []
     current: Worktree | None = None
 
-    for line in result.stdout.splitlines():
+    for line in result.stdout.split("\0"):
         if line.startswith("worktree "):
             if current is not None:
                 worktrees.append(current)

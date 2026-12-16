@@ -236,11 +236,9 @@ def _approved_file(root: Path, receipt: SetupApproval) -> bytes | None:
 
 def preferred_settings(root: Path, common: Path) -> DeliveryConfig | None:
     """Use only committed or init-approved preferences to identify the tracker."""
-    if settings := committed_settings(root):
-        return settings
     receipt = _receipt(root, safe_state.read_state_file(common, _APPROVAL, _RECORD))
     local = _approved_file(root, receipt) if receipt else None
-    return parse_settings(local) if local else None
+    return parse_settings(local) if local else committed_settings(root)
 
 
 def target_exclusions(root: Path, common: Path, base: str, *, offline: bool) -> Exclusions:
@@ -293,11 +291,12 @@ def resolve_target(
     if requested is None:
         requested, reason = plan_base, "accepted plan"
     if requested is None:
-        settings = committed_settings(root)
-        if settings is not None:
-            requested = settings.project.base_branch
-        elif receipt:
+        # The primary checkout may contain an older, unpublished first draft.
+        # Always check the branch actually approved by init for its own rules.
+        if receipt:
             requested = receipt.base_branch
+        elif settings := committed_settings(root):
+            requested = settings.project.base_branch
         elif data is not None:
             raise ConfigError(
                 "The saved initial setup is unreadable or belongs to another origin. "

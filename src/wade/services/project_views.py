@@ -14,6 +14,8 @@ from wade.services.delivery import merging, preparation, records
 
 class Entry(Worktree):
     task: str | None = None
+    custom_id: str | None = None
+    history_unavailable: bool = False
     phase: str | None = None
     pr: int | None = None
     run_id: str | None = None
@@ -21,7 +23,14 @@ class Entry(Worktree):
 
 def entries(path: Path) -> list[Entry]:
     root, common = checkout_locations(path)
-    runs = records.history(common)
+    try:
+        runs = records.history(common)
+    except records.DeliveryError:
+        # Git still knows where the checkouts are. Withhold all run associations.
+        return [
+            Entry(**item.model_dump(), history_unavailable=True)
+            for item in worktree.list_worktrees(root)
+        ]
     result: list[Entry] = []
     for item in worktree.list_worktrees(root):
         entry = Entry.model_validate(item.model_dump())
@@ -31,6 +40,7 @@ def entries(path: Path) -> list[Entry]:
                 if run.phase == "published" and run.head != item.head:
                     break
                 entry.task = run.preview.key.task_id
+                entry.custom_id = run.preview.custom_id
                 entry.phase = run.phase
                 entry.pr = run.pr.number if run.pr else None
                 entry.run_id = run.id
@@ -40,7 +50,11 @@ def entries(path: Path) -> list[Entry]:
 
 
 def select(path: Path, target: str) -> Entry:
-    matches = [entry for entry in entries(path) if target in (entry.path, entry.branch, entry.task)]
+    matches = [
+        entry
+        for entry in entries(path)
+        if target in (entry.path, entry.branch, entry.task, entry.custom_id)
+    ]
     if len(matches) != 1:
         raise ValueError("Select one checkout by its exact path or branch from wade worktree list.")
     selected = matches[0]
@@ -51,6 +65,8 @@ def select(path: Path, target: str) -> Entry:
 
 def remove(path: Path, target: str) -> str:
     entry = select(path, target)
+    if entry.history_unavailable:
+        raise ValueError("Delivery history is unreadable. Keep this checkout until it is repaired.")
     if not entry.run_id:
         raise ValueError("WADE only removes a verified merged delivery checkout.")
     _, common = checkout_locations(path)

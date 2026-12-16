@@ -96,11 +96,12 @@ WADE refuses confirmation from detected agents and piped input. Choose `--provid
 `ISSUES.md` or `--provider clickup --team-id TEAM --list-id LIST` for ClickUp.
 Keep the ClickUp token in `CLICKUP_API_TOKEN`.
 
-Until the target branch has its own config, WADE can use the exact settings
-you approved for that branch. A different `--base` needs its own committed
-settings. Once the file lands on the approved branch, its rules take precedence.
-An invalid or older file there stops delivery. Keep the old file separately
-if you need it. WADE v2 requires `version: 3` and does no automatic migration.
+Until the target branch has its own config, WADE uses the exact settings you
+approved for that branch, even if a local commit contains an older draft.
+A different `--base` needs its own committed settings. Once the file lands on
+the approved branch, its rules take precedence. An invalid or older file there
+stops delivery. Keep the old file separately if you need it. WADE v2 requires
+`version: 3` and does no automatic migration.
 
 The preview reads the task and verifies the remote branch. It shows which
 recipe WADE selected, what will run and when it will ask for another decision.
@@ -1035,11 +1036,15 @@ and the effect of a new commit.
 
 `wade worktree list --json` includes checkouts created outside WADE.
 `wade cd` and `wade worktree cd` print the path for an exact branch,
-checkout path or managed task. If two rows match, use the full path.
+checkout path, task ID or ClickUp custom ID. If two rows match, use the full path.
+If WADE can’t read delivery history, it still lists the Git checkouts and
+leaves out task and PR associations.
 When a published branch points to a different commit, find it by path or
 branch. WADE leaves the previous task and PR out of its listing.
 `wade worktree remove` is for verified merged deliveries. Local changes,
 a saved checkpoint or an unresolved recovery keep the checkout in place.
+Check the ignored paths in the confirmation prompt. WADE keeps the checkout
+if a new ignored file appears before the final check.
 
 Use `eval "$(wade shell-init)"` in Bash or Zsh to change directories
 directly. For Fish use `wade shell-init --shell fish | source`.

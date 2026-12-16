@@ -29,6 +29,21 @@ def history_text(root: Path, commit: str, path: str) -> str:
     return legacy_yaml_history(legacy)
 
 
+def _check_path(path: Path) -> None:
+    if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
+        raise ValueError("Knowledge history cannot follow symlinks")
+
+
+def checked_history(path: Path) -> str:
+    """Reject an unreadable relationship log before appending a replacement note."""
+    _check_path(path)
+    text = path.read_text() if path.exists() else ""
+    decoded = decode_history(text)
+    if decoded.problems:
+        raise ValueError("; ".join(decoded.problems))
+    return text
+
+
 def append_event(
     path: Path, record: dict[str, Any], *, tracked: bool = True, run: Run | None = None
 ) -> bool:
@@ -36,18 +51,15 @@ def append_event(
         from wade.services.knowledge_ownership import assert_author_path
 
         assert_author_path(path)
-    if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
-        raise ValueError("Knowledge history cannot follow symlinks")
+    _check_path(path)
     with file_lock(path):
         if tracked:
             from wade.services.knowledge_service import _materialize_migration_locked
 
             _materialize_migration_locked(path)
-        text = path.read_text() if path.exists() else ""
-        if tracked:
-            decoded = decode_history(text)
-            if decoded.problems:
-                raise ValueError("; ".join(decoded.problems))
+            text = checked_history(path)
+        else:
+            text = path.read_text() if path.exists() else ""
         event_id = record.get("event_id", record.get("disposition_id"))
         for line in text.splitlines():
             if not line.strip():

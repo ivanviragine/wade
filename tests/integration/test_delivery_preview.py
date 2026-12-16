@@ -255,6 +255,22 @@ def test_preview_on_another_branch_cannot_use_or_end_setup(
     assert resolve_target(project).base == "feature/checkout"
 
 
+def test_fresh_approval_takes_precedence_over_a_local_only_commit(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = project / ".wade.yml"
+    config.write_text(RULES + "project: {base_branch: trunk}\n")
+    git(project, "add", ".wade.yml")
+    git(project, "commit", "-m", "Unpublished starting configuration")
+    config.write_text(RULES + "project: {base_branch: feature/checkout}\n")
+    approve(project, monkeypatch)
+    selected = resolve_target(project)
+    assert selected.base == "feature/checkout" and selected.source == "init"
+    assert resolve_target(project, explicit="feature/checkout") == selected.model_copy(
+        update={"reason": "--base"}
+    )
+
+
 def test_changed_setup_keeps_last_approved_destination_for_lookup(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -473,6 +473,20 @@ class TestFeedbackHistory:
 
 
 class TestRecordSupersede:
+    def test_supersede_checks_history_before_appending(
+        self, project_root: Path, config: KnowledgeConfig
+    ) -> None:
+        first = append_knowledge(project_root, config, "Old", "implementation")
+        before = first.path.read_bytes()
+        ratings = resolve_ratings_path(first.path)
+        ratings.write_text("{invalid history}")
+        with pytest.raises(ValueError):
+            append_knowledge(
+                project_root, config, "New", "implementation", supersedes=first.entry_id
+            )
+        assert first.path.read_bytes() == before
+        assert ratings.read_text() == "{invalid history}"
+
     def test_records_supersede_link(self, tmp_path: Path) -> None:
         ratings_path = tmp_path / "KNOWLEDGE.ratings.jsonl"
         record_supersede(ratings_path, "old12345", "new67890")

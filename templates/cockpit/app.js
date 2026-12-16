@@ -62,7 +62,7 @@ try {
   if (saved === "dark" || saved === "light") theme.value = saved;
 } catch { /* Storage is optional. */ }
 showTheme();
-systemDark.addEventListener("change", showTheme);
+systemDark.onchange = showTheme;
 theme.onchange = () => {
   showTheme();
   try {

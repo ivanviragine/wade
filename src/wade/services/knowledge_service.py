@@ -632,8 +632,12 @@ def append_knowledge(
             for parsed in parse_entries(path.read_text(encoding="utf-8"))
             if parsed.entry_id is not None
         }
-        if supersedes and supersedes not in existing_ids:
-            raise ValueError(f"Entry ID '{supersedes}' not found in knowledge file.")
+        if supersedes:
+            from wade.services.knowledge_store import checked_history
+
+            if supersedes not in existing_ids:
+                raise ValueError(f"Entry ID '{supersedes}' not found in knowledge file.")
+            checked_history(resolve_ratings_path(path))
         entry_id = _generate_entry_id()
         while entry_id in existing_ids:
             entry_id = _generate_entry_id()

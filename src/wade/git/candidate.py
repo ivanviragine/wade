@@ -123,7 +123,5 @@ def ignored_paths(checkout: Path) -> tuple[str, ...]:
         "--others",
         "--ignored",
         "--exclude-standard",
-        "--directory",
-        "--no-empty-directory",
     )
     return tuple(filter(None, output.split("\0")))

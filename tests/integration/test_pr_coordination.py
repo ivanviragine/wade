@@ -14,8 +14,11 @@ from tests.integration import test_delivery, test_delivery_status, test_feedback
 from tests.integration.delivery_project import PR, fake_writer, git
 from tests.integration.test_delivery import CONFIG, SUBMIT, Host, change_base, invoke
 from wade.git import candidate
+from wade.models.continuity import PullRequestKey
+from wade.models.published import PullHealth
 from wade.models.run import Run
 from wade.providers import delivery as github
+from wade.providers import published
 from wade.services import approval
 from wade.services.delivery import records
 from wade.ui import prompts
@@ -557,6 +560,62 @@ def test_no_approval_from_piped_stdin(site: GitHub, monkeypatch: pytest.MonkeyPa
         result = CliRunner().invoke(app, list(args), input="y\ny\n")
         assert result.exit_code == 1 and "separate terminal" in result.output
     assert not site.requests
+
+
+def test_new_ignored_file_in_existing_directory_prevents_removal(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    test_delivery_status.merge(site.host)
+    with (run.common / "info/exclude").open("a") as stream:
+        stream.write("\nscratch/\n")
+    scratch = run.checkout / "scratch"
+    scratch.mkdir()
+    (scratch / "old.txt").touch()
+
+    def another_file(*args: str) -> bool:
+        (scratch / "new.txt").write_text("keep me")
+        return True
+
+    site.host.prompt.side_effect = another_file
+    message = invoke(*MERGE, "--cleanup")
+    assert "preserved" in message
+    assert (scratch / "new.txt").read_text() == "keep me"
+
+
+def test_worktree_custom_identifier_is_an_exact_alias(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    run.preview = run.preview.model_copy(update={"custom_id": "PAY-142"})
+    records.save(run)
+    assert invoke("cd", "PAY-142").strip() == invoke("cd", "42").strip() == str(run.checkout)
+    assert "Select one checkout" in invoke("cd", "pay-142", code=1)
+
+
+def test_cleanup_rechecks_local_files_after_the_last_github_read(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    test_delivery_status.merge(site.host)
+    with (run.common / "info/exclude").open("a") as stream:
+        stream.write("\n.env.local\n")
+    late = run.checkout / ".env.local"
+    inspect = published.inspect
+
+    def finish_read(key: PullRequestKey) -> PullHealth:
+        result = inspect(key)
+        late.write_text("unsaved note")
+        return result
+
+    def approve(*args: str) -> bool:
+        monkeypatch.setattr(published, "inspect", finish_read)
+        return True
+
+    site.host.prompt.side_effect = approve
+    message = invoke(*MERGE, "--cleanup")
+    assert late.read_text() == "unsaved note"
+    assert "preserved" in message
 
 
 def test_cleanup_includes_ignored_paths_and_preserves_later_files(
