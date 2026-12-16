@@ -37,7 +37,13 @@ def _check_path(path: Path) -> None:
 def checked_history(path: Path) -> str:
     """Reject an unreadable relationship log before appending a replacement note."""
     _check_path(path)
-    text = path.read_text() if path.exists() else ""
+    if not path.exists():
+        return ""
+    if not path.is_file():
+        raise ValueError("Expected a regular knowledge history file")
+    # Verify write access without changing the file before a linked note is added.
+    with path.open("r+", encoding="utf-8") as stream:
+        text = stream.read()
     decoded = decode_history(text)
     if decoded.problems:
         raise ValueError("; ".join(decoded.problems))

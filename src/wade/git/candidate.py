@@ -136,6 +136,15 @@ def prepare(run: Run) -> None:
         )
 
 
+def ignored_stamp(checkout: Path, paths: tuple[str, ...]) -> str:
+    """Detect edits and replacements without reading secrets or hashing dependencies."""
+    digest = hashlib.sha256()
+    for name in paths:
+        info = (checkout / name).lstat()
+        digest.update(str((info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)).encode())
+    return digest.hexdigest()
+
+
 def ignored_paths(checkout: Path) -> tuple[str, ...]:
     """Unforced worktree removal also removes ignored files. Name the affected paths."""
     output = _read(

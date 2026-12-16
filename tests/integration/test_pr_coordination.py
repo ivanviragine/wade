@@ -577,6 +577,25 @@ def test_no_approval_from_piped_stdin(site: GitHub, monkeypatch: pytest.MonkeyPa
     assert not site.requests
 
 
+def test_edited_ignored_file_during_confirmation_prevents_removal(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    test_delivery_status.merge(site.host)
+    with (run.common / "info/exclude").open("a") as stream:
+        stream.write("\n.env.local\n")
+    local = run.checkout / ".env.local"
+    local.write_text("old")
+
+    def edit(*args: str) -> bool:
+        local.write_text("new")
+        return True
+
+    site.host.prompt.side_effect = edit
+    assert "preserved" in invoke(*MERGE, "--cleanup")
+    assert local.read_text() == "new"
+
+
 def test_new_ignored_file_in_existing_directory_prevents_removal(
     site: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:

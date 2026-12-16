@@ -140,6 +140,7 @@ def remove_checkout(run: Run, *, continuation: str) -> str:
         return "No local task checkout to remove."
     coordination.verify(run, _cleanup_health(run))
     ignored = _checkout_files(run)
+    stamp = candidate.ignored_stamp(run.checkout, ignored)
     warning = ""
     if ignored:
         # Keep a dependency tree readable at the prompt, but compare every file.
@@ -163,8 +164,11 @@ def remove_checkout(run: Run, *, continuation: str) -> str:
     health = _cleanup_health(run)
     with file_lock(run.common / ".wade/delivery", create_parent=False):
         coordination.verify(run, health)
-        if _checkout_files(run) != ignored:
-            raise DeliveryError("Ignored paths changed during approval. Inspect them first.")
+        if (
+            _checkout_files(run) != ignored
+            or candidate.ignored_stamp(run.checkout, ignored) != stamp
+        ):
+            raise DeliveryError("Ignored files changed during approval. Inspect them first.")
         worktree.remove_worktree(run.root, run.checkout, force=False)
         try:
             if commit_oid(run.root, f"refs/heads/{run.branch}") != run.head:

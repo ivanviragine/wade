@@ -98,6 +98,7 @@ Keep the ClickUp token in `CLICKUP_API_TOKEN`.
 
 Until the target branch has its own config, WADE uses the exact settings you
 approved for that branch, even if a local commit contains an older draft.
+If the draft changes, WADE uses the primary checkout’s committed preference.
 A different `--base` needs its own committed settings. Once the file lands on
 the approved branch, its rules take precedence. An invalid or older file there
 stops delivery. Keep the old file separately if you need it. WADE v2 requires
@@ -1045,7 +1046,7 @@ listing.
 `wade worktree remove` is for verified merged deliveries. Local changes,
 a saved checkpoint or an unresolved recovery keep the checkout in place.
 Check the ignored paths in the confirmation prompt. WADE keeps the checkout
-if a new ignored file appears before the final check.
+if ignored files appear or change before the final check.
 
 Use `eval "$(wade shell-init)"` in Bash or Zsh to change directories
 directly. For Fish use `wade shell-init --shell fish | source`.

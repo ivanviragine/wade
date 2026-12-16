@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from contextlib import nullcontext
 from pathlib import Path
+from typing import IO, Any
 
 import pytest
 import yaml
@@ -486,6 +487,27 @@ class TestRecordSupersede:
             )
         assert first.path.read_bytes() == before
         assert ratings.read_text() == "{invalid history}"
+
+    def test_read_only_history_does_not_leave_an_unlinked_replacement(
+        self, project_root: Path, config: KnowledgeConfig, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        first = append_knowledge(project_root, config, "Original", "implementation")
+        before = first.path.read_bytes()
+        ratings = resolve_ratings_path(first.path)
+        ratings.touch()
+        original = Path.open
+
+        def read_only(file: Path, mode: str = "r", *args: Any, **kwargs: Any) -> IO[Any]:
+            if file == ratings and any(flag in mode for flag in "aw+"):
+                raise PermissionError("read-only history")
+            return original(file, mode, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", read_only)
+        with pytest.raises(PermissionError):
+            append_knowledge(
+                project_root, config, "Replacement", "implementation", supersedes=first.entry_id
+            )
+        assert first.path.read_bytes() == before
 
     def test_records_supersede_link(self, tmp_path: Path) -> None:
         ratings_path = tmp_path / "KNOWLEDGE.ratings.jsonl"

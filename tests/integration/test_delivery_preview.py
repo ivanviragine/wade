@@ -271,6 +271,16 @@ def test_fresh_approval_takes_precedence_over_a_local_only_commit(
     )
 
 
+def test_committed_preference_replaces_an_outdated_setup(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve(project, monkeypatch)
+    branch = "feature/checkout"
+    publish_config(project, RULES + f"project: {{base_branch: {branch}}}\n", branch)
+    selected = resolve_target(project)
+    assert selected.base == branch and selected.source == "base"
+
+
 def test_changed_setup_keeps_last_approved_destination_for_lookup(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
