@@ -119,7 +119,9 @@ planning, writing, checks and the three review stages.
 
 - `records.py` stores typed state and coordinates controller ownership.
   `preparation.py` and `git/candidate.py` bind the selected checkout to
-  the preview and approved method text.
+  the preview and approved method text. New delivery checkouts get an ID in
+  their own Git admin directory under `.wade/checkout`. A follow-up on the
+  same checkout retains that ID. Git removes it with the worktree.
 - `controller.py` accepts a submission from the current writer, drives
   `flow.py` and retains the result across caller timeouts. `verification.py`
   checks the candidate against the approved verifier.

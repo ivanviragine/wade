@@ -1039,8 +1039,9 @@ and the effect of a new commit.
 checkout path, task ID or ClickUp custom ID. If two rows match, use the full path.
 If WADE can’t read delivery history, it still lists the Git checkouts and
 leaves out task and PR associations.
-When a published branch points to a different commit, find it by path or
-branch. WADE leaves the previous task and PR out of its listing.
+If you recreate a checkout or move a published branch to a new commit,
+find it by path or branch. WADE leaves the previous task and PR out of its
+listing.
 `wade worktree remove` is for verified merged deliveries. Local changes,
 a saved checkpoint or an unresolved recovery keep the checkout in place.
 Check the ignored paths in the confirmation prompt. WADE keeps the checkout

@@ -245,6 +245,7 @@ def continue_pr(
         )
     run = preparation.propose(saved.root, request)
     run.checkout, run.branch, run.start = saved.checkout, saved.branch, pr.head
+    run.checkout_id = saved.checkout_id
     run.pr_branch = saved.pr_branch
     run.prepared = True
     run.setup_completed = None

@@ -375,14 +375,29 @@ def test_reusing_a_branch_for_other_work_does_not_reuse_its_task(
     site: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run = deliver(site, monkeypatch)
-    git(run.root, "worktree", "remove", str(run.checkout))
-    git(run.root, "branch", "-m", run.branch, "previous-task")
-    git(run.root, "worktree", "add", "-b", run.branch, str(run.checkout), run.start)
+    git(run.checkout, "commit", "--allow-empty", "-m", "Start separate work on the same branch")
     assert invoke("cd", run.branch).strip() == str(run.checkout)
     rows = json.loads(invoke("worktree", "list", "--json"))
     row = next(item for item in rows if item["path"] == str(run.checkout))
     assert row["task"] is row["pr"] is row["run_id"] is None
     assert "Select one checkout" in invoke("cd", "42", code=1)
+
+
+def test_recreated_checkout_at_same_commit_does_not_inherit_cleanup(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    test_delivery_status.merge(site.host)
+    git(run.root, "worktree", "remove", str(run.checkout))
+    git(run.root, "worktree", "add", str(run.checkout), run.branch)
+    assert git(run.checkout, "rev-parse", "HEAD") == run.head
+    site.host.prompt.reset_mock()
+    assert invoke("cd", run.branch).strip() == str(run.checkout)
+    assert "Select one checkout" in invoke("cd", "42", code=1)
+    invoke("worktree", "remove", run.branch, code=1)
+    assert "preserved" in invoke(*MERGE, "--cleanup")
+    site.host.prompt.assert_not_called()
+    assert run.checkout.exists()
 
 
 def test_cleanup_preserves_unreadable_recovery_evidence(

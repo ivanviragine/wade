@@ -91,8 +91,10 @@ Use `utils/markdown.py` to preserve unrelated Markdown and fenced examples
 when updating owned sections. Validate proposed output before writing.
 Keep Git operations in `git/` and safe state helpers in `utils/`. Never
 clean up on diff similarity, branch disappearance or an issue status alone.
-Revalidate the exact checkout, head, origin, target and merge evidence. Keep
-user files, checkpoints and incomplete recovery evidence on any uncertainty.
+Revalidate the exact checkout, head, origin, target and merge evidence. Check
+the checkout ID stored in the worktree’s private Git directory before reusing
+its task association. Keep user files, checkpoints and incomplete recovery
+evidence on any uncertainty.
 
 **Knowledge authority** lives in typed append-only receipts and committed Git
 snapshots. Main/detached/bounded workers observe via ignored Git-common-dir

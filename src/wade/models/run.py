@@ -427,6 +427,7 @@ class Run(BaseModel):
     root: Path
     common: Path
     checkout: Path
+    checkout_id: str = Field(default_factory=lambda: uuid4().hex, pattern=r"^[a-f0-9]{32}$")
     origin: str
     repository: str | None
     branch: str

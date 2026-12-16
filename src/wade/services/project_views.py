@@ -5,7 +5,7 @@ from __future__ import annotations
 import shlex
 from pathlib import Path
 
-from wade.git import worktree
+from wade.git import candidate, worktree
 from wade.git.checkout import checkout_locations, primary_checkout
 from wade.models.worktree import Worktree
 from wade.services import project_setup, project_tasks
@@ -37,7 +37,9 @@ def entries(path: Path) -> list[Entry]:
         for run in runs:
             if run.checkout == Path(item.path) and run.branch == item.branch:
                 # A published task describes a specific head. The branch may be reused.
-                if run.phase == "published" and run.head != item.head:
+                if not candidate.owns_checkout(run) or (
+                    run.phase == "published" and run.head != item.head
+                ):
                     break
                 entry.task = run.preview.key.task_id
                 entry.custom_id = run.preview.custom_id
