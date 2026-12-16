@@ -247,6 +247,8 @@ def continue_pr(
     )
     if request.key != saved.preview.key:
         raise DeliveryError("The PR's tracker changed. Review the task link.")
+    # The PR has already been implemented. Preserve its current body on follow-ups.
+    request = request.model_copy(update={"scaffold": None})
     # Corrections and additional work may change the internal review depth.
     # A different allowance or default offer cannot rewrite a published PR.
     original, selected = saved.preview.recipe.pr_review, request.recipe.pr_review

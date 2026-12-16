@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from wade.git import candidate, delivery_work
@@ -14,7 +15,7 @@ from wade.models.run import PlanItem, PlanRun, Pull, Run
 from wade.models.task import TaskReference
 from wade.providers import delivery as github
 from wade.services import approval
-from wade.services.delivery import gates, planned_tasks, publication, records
+from wade.services.delivery import planned_tasks, publication, records
 from wade.services.delivery.records import DeliveryError
 from wade.utils.task_identity import encode_task_id
 
@@ -44,10 +45,6 @@ def lookup(
     return None
 
 
-def _digest(body: str) -> str:
-    return gates.digest(body.replace("\r\n", "\n"))
-
-
 def _validate(pr: Pull, branch: str, head: str, base: str, digest: str) -> None:
     if (
         pr.branch != branch
@@ -56,14 +53,16 @@ def _validate(pr: Pull, branch: str, head: str, base: str, digest: str) -> None:
         or not pr.draft
         or pr.state != "OPEN"
         or pr.closing
-        or _digest(pr.body) != digest
+        or publication.draft_digest(pr.body) != digest
     ):
         raise DeliveryError(
             "The planning draft or its target changed. Inspect the PR before continuing."
         )
 
 
-def create(plan: PlanRun, item: PlanItem, task: TaskKey, continuation: str) -> None:
+def create(
+    plan: PlanRun, item: PlanItem, task: TaskKey, continuation: str, *, recheck: Callable[[], None]
+) -> None:
     progress = plan.publication
     assert progress and progress.offer.repository and progress.offer.repository_id
     repository = progress.offer.repository
@@ -91,11 +90,17 @@ def create(plan: PlanRun, item: PlanItem, task: TaskKey, continuation: str) -> N
         delivery_work.push_scaffold(plan.root, repository, branch, head)
         if candidate.branch_tip(plan.root, branch) != head:
             raise DeliveryError("The draft push is unconfirmed.")
-    if not existing:
-        if progress.pending == operation and not approval.confirm_action(
+    if not existing and progress.pending == operation:
+        if not approval.confirm_action(
             f"No open draft for {branch} after interruption. Retry creation?", continuation
         ):
             raise DeliveryError("Draft creation paused.")
+        recheck()
+        planned_tasks.verify(plan, item, task)
+        existing = github.find(repository, branch)
+        if candidate.branch_tip(plan.root, branch) != head:
+            raise DeliveryError("The draft branch changed during approval. Check the remote PR.")
+    if not existing:
         progress.pending = operation
         records.save(plan)
         key = github.create(
@@ -108,7 +113,7 @@ def create(plan: PlanRun, item: PlanItem, task: TaskKey, continuation: str) -> N
             draft=True,
         )
         existing = github.read(key)
-    _validate(existing, branch, head, item.base, _digest(body))
+    _validate(existing, branch, head, item.base, publication.draft_digest(body))
     progress.drafts[name] = Scaffold(
         pr=existing.key,
         repository_id=progress.offer.repository_id,
@@ -116,7 +121,7 @@ def create(plan: PlanRun, item: PlanItem, task: TaskKey, continuation: str) -> N
         branch=branch,
         base=item.base,
         head=head,
-        body_digest=_digest(body),
+        body_digest=publication.draft_digest(body),
     )
     progress.pending = None
     records.save(plan)
@@ -141,6 +146,8 @@ def attach(run: Run, pull: Pull | None) -> None:
             "Cannot verify the planning draft. Check the original repository and PR."
         )
     _validate(pull, draft.branch, draft.head, draft.base, draft.body_digest)
+    if run.preview.plan:
+        publication.check_draft_text(run.preview.plan.content)
     run.start = draft.head
     run.pr = draft.pr
     run.publication.expected = draft.head

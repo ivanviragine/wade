@@ -112,6 +112,9 @@ def authorize(run: Run, continuation: str) -> bool:
     check_scope(run, request.target)
     destination = f"update PR #{run.pr.number}" if run.pr else "open a ready PR"
     extra = " ".join(task_status.describe(request, action) + "." for action in run.status_actions)
+    if request.scaffold:
+        action = "Include the accepted plan in" if request.plan else "Remove the old plan from"
+        extra = f"{action} the draft and mark it ready after checks. {extra}".strip()
     if run.feedback:
         extra = (extra + " " + feedback.authorization(run.feedback)).strip()
     question = Authorization(

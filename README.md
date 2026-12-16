@@ -437,12 +437,17 @@ Run `wade implement CHILD_ID` when its prerequisites are complete.
 For optional draft PRs, include `--drafts` at publication. Each draft
 starts with an empty commit and the plan. There are no review requests.
 `wade resume --pr 107` shows the task to start. Implementation uses the
-same PR after verifying its branch and tip.
+same PR after verifying its branch and tip. `--use-brief` removes the
+old plan from that PR during delivery. Notes outside the managed sections
+stay in place.
 
 To include publication in the original planning approval, use
 `wade plan "Improve retries" --publish-up-to 3`. WADE confirms the tracker
 and branch at launch. It asks again if the reviewed proposal exceeds
 the limit or uses another branch. Add `--drafts` if you want those too.
+Before any publication starts, `--resume PLAN_ID --publish` selects tasks
+only. Add `--drafts` to include draft PRs. Once a write has started, a
+retry continues the same approved bundle.
 
 ### Deliver a change with v2
 

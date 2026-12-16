@@ -10,8 +10,8 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from wade.models.continuity import PullRequestKey
-from wade.models.recipe import ReviewChoice
+from wade.models.continuity import PullRequestKey, TaskKey
+from wade.models.recipe import ReviewChoice, Scaffold
 from wade.models.run import PlanRun, PublishedReview, ReviewReport, Run
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
@@ -76,6 +76,19 @@ def plans(common: Path) -> list[PlanRun]:
         p for f in files if re.fullmatch(r"[a-f0-9]{32}\.json", f) and (p := plan(common, f[:-5]))
     ]
     return sorted(items, key=lambda p: p.updated, reverse=True)
+
+
+def scaffold(
+    history: list[PlanRun], origin: str, key: TaskKey, base: str | None
+) -> Scaffold | None:
+    """Replanning replaces the proposal, not ownership of an existing draft."""
+    for plan in history:
+        progress = plan.publication
+        if plan.origin == origin and progress and progress.complete:
+            for name, draft in progress.drafts.items():
+                if progress.created[name] == key and draft.base == base:
+                    return draft
+    return None
 
 
 def save(run: Run | PlanRun) -> None:

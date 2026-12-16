@@ -53,7 +53,7 @@ def body(plan: PlanRun, item: PlanItem) -> str:
     token = _token(plan, item)
     # ClickUp converts Markdown to rich text and can drop HTML comments.
     marker = token if provider == ProviderID.CLICKUP else f"<!-- {token} -->"
-    return text + "\n\n" + marker
+    return text.replace("\r\n", "\n").replace("\r", "\n") + "\n\n" + marker
 
 
 def clickup_task(plan: PlanRun, key: TaskKey) -> tuple[Task, str | None]:

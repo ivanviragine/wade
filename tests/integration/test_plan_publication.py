@@ -161,10 +161,14 @@ def test_existing_issue_gets_one_draft_then_the_writer_updates_that_pr(
     assert git(repo, "rev-parse", start + "^") == saved(host).target.revision
     assert not git(repo, "diff", start + "^", start)
     assert "#107" in invoke("implement", "42", "--preview")
+    assert "not both" in invoke("resume", "43", "--pr", "107", code=1)
     assert "wade implement -- 42" in invoke("resume", "--pr", "107")
     parked = json.loads(invoke("resume", "--pr", "107", "--json"))
     assert parked["phase"] == "planned" and parked["task"]["task_id"] == "42"
     assert not records.history(repo / ".git")
+    host.pull["body"] = (
+        str(host.pull["body"]) + "\n\n## Operator notes\nCheck the dashboard first.\n"
+    )
     fake_writer(repo, monkeypatch, f"echo fix > fix.py\n{SUBMIT} > ../result\n")
     assert "Ready for review" in invoke("implement", "42")
     run = host.saved()
@@ -175,6 +179,7 @@ def test_existing_issue_gets_one_draft_then_the_writer_updates_that_pr(
         "markPullRequestReadyForReview",
     ]
     assert not host.pull["isDraft"] and "Bound retries" in str(host.pull["body"])
+    assert "Check the dashboard first." in str(host.pull["body"])
     assert git(run.checkout, "rev-parse", "HEAD^") == start
     assert "Published" in invoke(*command)
     assert len(host.mutations) == 3
@@ -348,6 +353,10 @@ def test_clickup_children_use_exact_ids_list_and_alias_after_a_dropped_reply(
     assert "reviewed" in invoke("plan", "--issue", "a0", *smaller_pair(host))
     command = ("plan", "--resume", saved(host).id, "--publish")
     assert "Resume" in invoke(*command, code=1)
+    parent["list"] = {"id": "another"}
+    assert "different ClickUp list" in invoke(*command, code=1)
+    assert len(rows) == 2 and not lookups
+    parent["list"] = {"id": "checkout"}
     assert "Published" in invoke(*command)
     assert len(rows) == 3 and lookups == [True]
     for task_id in ("001Ab/z", "PAY-142"):
@@ -474,3 +483,129 @@ def test_cannot_publish_an_unrelated_task_when_the_reply_is_uncertain(
     assert "Check the title" in invoke(*command, code=1)
     assert len(tracker(host).list_tasks()) == 3
     assert not saved(host).accepted and not host.mutations
+
+
+def test_replanning_a_task_keeps_its_empty_draft_and_promotes_the_current_plan(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert "Published" in invoke("plan", "--issue", "42", "--from", file(host), "--drafts")
+    host.pull["body"] = str(host.pull["body"]) + "\n\n## Related work\nKeep my notes."
+    updated = file(host, PLAN + "\n## Rollout\nCheck error rates.\n")
+    assert "reviewed" in invoke("plan", "--issue", "42", "--from", updated)
+    assert "#107" in invoke("implement", "42", "--preview")
+    assert "Check error rates." not in str(host.pull["body"])
+    fake_writer(host.root, monkeypatch, f"echo fix > fix.py\n{SUBMIT} > ../result\n")
+    assert "Ready for review" in invoke("implement", "42")
+    assert host.mutations == [
+        "createPullRequest",
+        "updatePullRequest",
+        "markPullRequestReadyForReview",
+    ]
+    assert "Keep my notes." in str(host.pull["body"])
+    assert str(host.pull["body"]).count("Check error rates.") == 1
+
+
+def test_preapproval_preview_and_crlf_plans(host: Host) -> None:
+    out = invoke("plan", "Add the cap", "--publish-up-to", "2", "--drafts", "--preview")
+    assert "up to 2" in out and "ISSUES.md" in out and "draft PR" in out
+    assert "github.com/example/test" in out and "integration" in out
+    host.prompt.assert_not_called()
+    document = file(host, PLAN.replace("\n", "\r\n"))
+    assert "Published" in invoke("plan", "--from", document, "--publish")
+    (item,) = saved(host).accepted.values()
+    assert preview(item.task.task_id)["recipe"]["planning"] == "reuse"
+
+
+def test_incomplete_split_has_a_continuation_for_its_parent(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    command = split(host)
+    original = MarkdownIssueProvider.create_planned
+    stopper = Mock(side_effect=OSError("offline"))
+    monkeypatch.setattr(MarkdownIssueProvider, "create_planned", stopper)
+    assert "Resume" in invoke(*command, code=1)
+    assert "Finish publication" in invoke("implement", "42", "--preview", code=1)
+    monkeypatch.setattr(MarkdownIssueProvider, "create_planned", original)
+    assert "Published" in invoke(*command)
+    assert preview("42")["target"]["base"] == "trunk"
+
+
+def test_retrying_draft_rechecks_remote_after_confirmation(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    command = ("plan", "--resume")
+    assert "reviewed" in invoke("plan", "--issue", "42", "--from", file(host))
+    command = (*command, saved(host).id, "--drafts")
+    real = github.create
+    monkeypatch.setattr(github, "create", Mock(side_effect=OSError("no response")))
+    assert "Resume" in invoke(*command, code=1)
+    create = Mock(wraps=real)
+    monkeypatch.setattr(github, "create", create)
+
+    def advance(*args: object) -> bool:
+        repo = host.root
+        git(repo, "fetch", "origin", "wade/42")
+        new = git(repo, "commit-tree", "FETCH_HEAD^{tree}", "-p", "FETCH_HEAD", "-m", "Moved")
+        git(repo, "push", "origin", new + ":refs/heads/wade/42")
+        return True
+
+    host.prompt.side_effect = advance
+    assert "branch" in invoke(*command, code=1)
+    create.assert_not_called()
+    assert not host.mutations
+
+
+def test_retry_requires_the_base_confirmed_at_publication(host: Host) -> None:
+    assert "reviewed" in invoke("plan", "--issue", "42", "--from", file(host))
+    job = saved(host)
+    test_delivery.change_base(host, "new.txt", "New base")
+    host.drop = "createPullRequest"
+    command = ("plan", "--resume", job.id, "--drafts")
+    assert "Resume" in invoke(*command, code=1)
+    # Simulate a server-side rollback of this fixture's bare origin.
+    origin = host.root.parent / "origin.git"
+    git(origin, "update-ref", "refs/heads/integration", job.target.revision)
+    assert "history" in invoke(*command, code=1)
+    assert not saved(host).publication.complete
+    assert host.mutations == ["createPullRequest"]
+
+
+def test_resume_can_narrow_an_unpublished_draft_offer(host: Host) -> None:
+    host.prompt.side_effect = [True, False, True]
+    initial = invoke(
+        "plan", "Tune retries", *smaller_pair(host), "--publish-up-to", "1", "--drafts"
+    )
+    assert "declined" in initial
+    args = ("plan", "--resume", saved(host).id)
+    assert "offer" not in json.loads(invoke(*args, "--json"))
+    assert "No branches or PRs." in invoke(*args, "--publish", "--preview")
+    assert "Published" in invoke(*args, "--publish")
+    assert not host.mutations and len(tracker(host).list_tasks()) == 4
+
+
+def test_tracker_dependency_lines_fail_before_creating_any_task(host: Host) -> None:
+    members = smaller_pair(host)
+    file(host, PLAN + "\n## Dependencies\n**Depends on:** markdown:42\n", "PLAN-migrate.md")
+    before = (host.root / "ISSUES.md").read_bytes()
+    assert "## Depends On" in invoke("plan", "Try", *members, "--publish", code=1)
+    assert (host.root / "ISSUES.md").read_bytes() == before
+
+
+def test_refresh_pruned_draft_and_use_the_current_brief(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = host.root
+    # A single-branch clone has no tracking ref for the scaffold.
+    git(repo, "config", "remote.origin.fetch", "+refs/heads/trunk:refs/remotes/origin/trunk")
+    assert "Published" in invoke("plan", "--issue", "42", "--from", file(host), "--drafts")
+    head = git(repo, "ls-remote", "origin", "refs/heads/wade/42").split()[0]
+    git(repo, "prune", "--expire=now")
+    assert subprocess.run(["git", "cat-file", "-e", head], cwd=repo).returncode
+    host.pull["body"] = str(host.pull["body"]) + "\n\nCheck the dashboard."
+    fake_writer(repo, monkeypatch, f"echo fix > fix.py\n{SUBMIT} > ../result\n")
+    assert "Ready for review" in invoke("implement", "42", "--use-brief")
+    run = host.saved()
+    assert run.start == head and run.pr == PR and not run.preview.plan
+    assert "Bound retries" not in str(host.pull["body"])
+    assert "Check the dashboard." in str(host.pull["body"])
+    assert "current issue brief" in str(host.pull["body"])

@@ -137,12 +137,13 @@ def saved_plan(
             progress
             and not progress.complete
             and (
-                any(matches(key, None) for key in progress.created.values())
+                (progress.offer.parent and matches(progress.offer.parent, plan.custom_id))
+                or any(matches(key, None) for key in progress.created.values())
                 or any(matches(item.task, item.custom_id) for item in plan.accepted.values())
             )
         ):
             raise ConfigError(f"Finish publication with wade plan --resume {plan.id} --publish.")
-        for name, item in plan.accepted.items():
+        for item in plan.accepted.values():
             if (not explicit or item.base_branch == explicit.base) and matches(
                 item.task, item.custom_id
             ):
@@ -150,7 +151,7 @@ def saved_plan(
                     task=item.task,
                     base=item.base_branch,
                     plan=item,
-                    scaffold=progress.drafts.get(name) if progress else None,
+                    scaffold=records.scaffold(history, origin, item.task, item.base_branch),
                 )
         if (
             progress
@@ -214,7 +215,11 @@ def preview(
         custom_id, list_id = fact.custom_id, fact.list_id
     else:
         task = read_task(primary_checkout(path), config.provider, key)
-    if prior and (accepted or target.reason == "accepted plan") and prior.task != key:
+    if (
+        prior
+        and (accepted or prior.scaffold or target.reason == "accepted plan")
+        and prior.task != key
+    ):
         raise ConfigError(
             "This plan belongs to a different task or tracker. Select the intended --base."
         )

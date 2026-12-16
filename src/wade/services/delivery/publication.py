@@ -14,7 +14,7 @@ from wade.providers import delivery as github
 from wade.services.delivery import gates, preparation, records, verification
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import resolve_target
-from wade.utils.markdown import replace_owned_section
+from wade.utils.markdown import replace_owned_section, scan_markdown_structure
 
 _CLOSE = re.compile(
     r"\b(?:fix(?:es|ed)?|clos(?:e[sd]?|ing)|resolv(?:e[sd]?|ing))\s*:?\s+"
@@ -49,9 +49,25 @@ def title(run: Run) -> str:
 
 
 def summary(run: Run, result: Verdict, paths: tuple[str, ...], body: str) -> str:
-    """Only the managed summary is replaceable. Preserve plans and unowned sections."""
+    """Refresh managed delivery text without losing human notes or an existing plan."""
+    if run.preview.scaffold:
+        updated = replace_owned_section(
+            body,
+            name="plan",
+            heading=None,
+            content=run.preview.plan.content.strip().replace("@", "&#64;")
+            if run.preview.plan
+            else "",
+        )
+        if _body(updated) != _body(body) and draft_digest(body) != run.preview.scaffold.body_digest:
+            raise DeliveryError(
+                "The draft plan changed. Check the current proposal before publishing."
+            )
+        body = updated
     line = reference(run.preview, partial=result.partial)
     lines = [line, "", "## Summary", "", plain(result.review.summary)]
+    if run.preview.scaffold and not run.preview.plan:
+        lines.append("\nDelivered against the current issue brief.")
     if result.partial:
         lines.append("\nPartial delivery. The task remains open.")
     if result.draft:
@@ -85,10 +101,28 @@ def summary(run: Run, result: Verdict, paths: tuple[str, ...], body: str) -> str
     )
 
 
-def draft_body(reference_line: str, content: str) -> str:
-    """Keep the accepted plan outside the summary that delivery will replace."""
+def check_draft_text(content: str) -> None:
     if _CLOSE.search(content):
         raise DeliveryError("Remove issue closing keywords from the plan before sharing a draft.")
+
+
+def draft_digest(body: str) -> str:
+    """A teammate may add notes outside both managed sections."""
+    check_draft_text(body)
+    body = body.replace("\r\n", "\n")
+    fields = scan_markdown_structure(body)
+    plan = fields.owned("plan")
+    summary = fields.owned("summary")
+    if not plan or not summary:
+        raise DeliveryError("The planning draft lost its plan or summary. Inspect the PR first.")
+    return gates.digest(
+        body[plan.start : plan.end].rstrip("\n"), body[summary.start : summary.end].rstrip("\n")
+    )
+
+
+def draft_body(reference_line: str, content: str) -> str:
+    """Keep the accepted plan outside the summary that delivery will replace."""
+    check_draft_text(content)
     summary = replace_owned_section(
         "",
         name="summary",

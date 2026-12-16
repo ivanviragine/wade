@@ -32,6 +32,15 @@ def show(plan: PlanRun) -> None:
             f"at {plan.target.revision[:10]}"
         )
     )
+    if plan.permission and plan.phase != "ready":
+        limit = plan.permission
+        action = "with draft PRs" if limit.drafts else "without drafts"
+        typer.echo(
+            literal(
+                f"Publish up to {limit.limit} tasks in {limit.destination} "
+                f"on {limit.base} {action} after review."
+            )
+        )
     if plan.recipe.planner and not plan.bundle:
         typer.echo("Planner    " + literal(_person(plan.recipe.planner)))
     typer.echo("Plan review    " + literal(_review(plan.recipe.plan_review)))
@@ -122,9 +131,15 @@ def plan_v2(
                 supplied = plan_input.estimates(PlanInput(bundle=plan.bundle), estimates)
             if publish and plan.publication and supplied and supplied.bundle == plan.bundle:
                 supplied = None  # Retrying the same publication, not editing a saved plan.
-            if plan.permission and not supplied:
+            if (
+                plan.permission
+                and not (publish or supplied or preview or as_json)
+                and plan.phase != "ready"
+            ):
+                # Continue an unfinished preapproved planner. An explicit --publish
+                # selects tasks only unless --drafts was also supplied.
                 publish = True
-                drafts = drafts or plan.permission.drafts
+                drafts = plan.permission.drafts
         else:
             if estimates and not supplied:
                 raise ValueError("Use --estimate with --from or --resume.")
