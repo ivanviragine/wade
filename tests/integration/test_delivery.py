@@ -381,9 +381,9 @@ recipes:
     assert host.mutations == ["createPullRequest"]
 
 
-def submitted(host: Host) -> Run:
-    run = preparation.propose(host.root, preview(host.root, "42"))
-    assert preparation.authorize(run, "wade implement 42")
+def submitted(host: Host, task_id: str = "42") -> Run:
+    run = preparation.propose(host.root, preview(host.root, task_id))
+    assert preparation.authorize(run, "wade implement " + task_id)
     assert records.claim(run) is run
     preparation.prepare(run)
     run.phase = "closing"

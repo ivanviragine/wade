@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shlex
 import uuid
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -26,10 +27,16 @@ from wade.models.session_manifest import SessionManifest
 from wade.services import approval, knowledge_ownership
 from wade.services.delivery import records
 from wade.services.knowledge_settings import knowledge_settings
-from wade.services.knowledge_store import append_event
+from wade.services.knowledge_store import append_event, history_text
 from wade.ui.console import literal
 from wade.utils.filelock import file_lock
-from wade.utils.knowledge_events import body_digest, canonical_json, decode_history, digest_text
+from wade.utils.knowledge_events import (
+    body_digest,
+    canonical_json,
+    decode_history,
+    digest_text,
+    legacy_yaml_history,
+)
 from wade.utils.knowledge_file import parse_entries, resolve_knowledge_path, resolve_ratings_path
 from wade.utils.safe_state import atomic_write_state_file, read_state_file
 
@@ -489,7 +496,7 @@ def _verify_delivery(run: Run, proposal: KnowledgeProposal, path: Path) -> None:
 
 
 def check_new_receipts(run: Run) -> None:
-    """A worker editing the ratings file cannot supply an operator's acceptance."""
+    """Keep existing history and admit only the exact receipts issued by the operator."""
     target = run.trusted or run.preview.target
     if not target.config.knowledge.enabled:
         return
@@ -497,20 +504,39 @@ def check_new_receipts(run: Run) -> None:
     ratings = resolve_ratings_path(path)
     if ratings.is_symlink() or (ratings.exists() and not ratings.is_file()):
         raise ValueError("Restore the regular knowledge ratings file before submitting.")
-    if not ratings.exists():
-        return
-
-    def receipts(text: str) -> set[ProposalAcceptanceEvent]:
-        return {e for e in decode_history(text).events if isinstance(e, ProposalAcceptanceEvent)}
-
-    added = receipts(ratings.read_text())
-    # Existing PRs and the base can carry receipts issued on another machine.
-    for revision in {run.start, target.revision}:
-        if not added:
-            return
-        relative = ratings.relative_to(run.checkout).as_posix()
-        added -= receipts(git_knowledge.read_tree_text(run.checkout, revision, relative) or "")
-    for event in added:
+    relative = ratings.relative_to(run.checkout).as_posix()
+    original = decode_history(history_text(run.checkout, run.start, relative))
+    legacy = ratings.with_suffix(".yml")
+    text = ratings.read_text() if ratings.exists() else ""
+    if not ratings.exists() and legacy.is_file() and not legacy.is_symlink():
+        text = legacy_yaml_history(legacy.read_text())
+    current = decode_history(text)
+    if current.problems:
+        raise ValueError("Repair the knowledge history before submitting. " + current.problems[0])
+    # Existing PRs and incoming base events can come from another machine.
+    base = (
+        original
+        if run.start == target.revision
+        else decode_history(history_text(run.checkout, target.revision, relative))
+    )
+    prior = Counter(map(canonical_json, original.legacy_records))
+    incoming = Counter(map(canonical_json, base.legacy_records))
+    working = Counter(map(canonical_json, current.legacy_records))
+    if not prior <= working <= (prior | incoming) or not set(original.events) <= set(
+        current.events
+    ):
+        raise ValueError("Restore the original knowledge history before submitting.")
+    for event in set(current.events).difference(original.events, base.events):
+        if not isinstance(event, ProposalAcceptanceEvent):
+            if (
+                digest_text(canonical_json(event.model_dump(mode="json")))
+                not in run.knowledge_receipts
+            ):
+                raise ValueError(
+                    "Remove the unapproved knowledge history edit. Use wade knowledge feedback "
+                    "to leave an observation for the developer."
+                )
+            continue
         raw = read_state_file(
             run.common, ("knowledge", "acceptances"), _key(event.proposal_id) + ".json"
         )

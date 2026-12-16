@@ -51,7 +51,7 @@ def check_entry(
     proposal_id: str | None = None,
 ) -> AssessmentEvent:
     """Derive proof from HEAD; never assess dirty source or auto-run tests/network."""
-    knowledge_ownership.assert_author(root)
+    author = knowledge_ownership.assert_author(root)
     head = git_knowledge.resolve_commit(root, "HEAD")
     evidence: list[Evidence] = []
     for spec in files:
@@ -78,7 +78,7 @@ def check_entry(
         raise ValueError("A check requires --file or explicitly typed --evidence-file proof")
     knowledge = resolve_knowledge_path(root, config)
     ratings = resolve_ratings_path(knowledge)
-    with file_lock(knowledge):
+    with knowledge_ownership.edit(author) as run, file_lock(knowledge):
         if head != git_knowledge.resolve_commit(root, "HEAD"):
             raise ValueError("HEAD changed while gathering evidence; retry the check")
         for item in evidence:
@@ -118,7 +118,7 @@ def check_entry(
         )
         if history.problems or candidate.problems:
             raise ValueError("; ".join((*history.problems, *candidate.problems)))
-        append_event(ratings, event.model_dump(mode="json"))
+        append_event(ratings, event.model_dump(mode="json"), run=run)
         if proposal_id is not None:
             knowledge_proposals.disposition(
                 root, proposal_id, "assessed", "Fresh committed-evidence assessment", event.event_id
@@ -153,9 +153,9 @@ def feedback(
 
 def assign_identity(root: Path, config: KnowledgeConfig, position: int) -> str:
     """Explicitly identify one previously plain entry by its displayed position."""
-    knowledge_ownership.assert_author(root)
+    author = knowledge_ownership.assert_author(root)
     path = resolve_knowledge_path(root, config)
-    with file_lock(path):
+    with knowledge_ownership.edit(author), file_lock(path):
         text = path.read_text()
         entries = parse_entries(text)
         if position < 1 or position > len(entries):

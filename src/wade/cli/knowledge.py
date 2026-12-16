@@ -63,13 +63,7 @@ def add(
     ] = None,
 ) -> None:
     """Add a knowledge entry to the parked worktree."""
-    from wade.services.knowledge_service import (
-        append_knowledge,
-        find_entry_id,
-        record_supersede,
-        resolve_canonical_knowledge_path,
-        resolve_ratings_path,
-    )
+    from wade.services.knowledge_service import append_knowledge
     from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
@@ -98,11 +92,6 @@ def add(
     # detached-HEAD plan/deps worktree has none, so refuse (see helper).
     _refuse_write_in_throwaway_session(project_root, "wade knowledge add")
     try:
-        knowledge_path = resolve_canonical_knowledge_path(project_root, config.knowledge)
-        if supersedes and not find_entry_id(knowledge_path, supersedes):
-            console.error(f"Entry ID '{supersedes}' not found in knowledge file.")
-            raise typer.Exit(1)
-
         result = append_knowledge(
             project_root=project_root,
             config=config.knowledge,
@@ -112,11 +101,10 @@ def add(
             tags=tag,
             kind=kind,
             claim_key=claim_key,
+            supersedes=supersedes,
         )
 
         if supersedes:
-            ratings_path = resolve_ratings_path(knowledge_path)
-            record_supersede(ratings_path, supersedes, result.entry_id)
             console.success(
                 f"Knowledge entry {result.entry_id} added to {result.path} "
                 f"(supersedes {supersedes})"

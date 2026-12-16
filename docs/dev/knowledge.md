@@ -98,6 +98,13 @@ matching receipt in this checkout and the shared acceptance record. On
 resume, inspect the edits and include them in normal delivery. The regular
 checks and recipe reviews still apply.
 
+Make tracked edits with the knowledge commands in a separate terminal while
+the checkout is parked. Resume waits while the command writes. Closing
+preserves earlier receipts, checks each new acceptance against its proposal
+and checks other new history entries against the exact operator edits.
+If a writer edited the history file directly, restore those lines and use
+`knowledge feedback` for the observation.
+
 ### Session bundles
 
 Tracked mutation requires an attached linked implementation or PR-comment

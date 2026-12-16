@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 from typing import ParamSpec, TypeVar
@@ -265,6 +266,18 @@ def parked_delivery(root: Path, context: KnowledgeActor) -> Run:
         )
     candidate.inspect(run)
     return run
+
+
+@contextmanager
+def edit(author: KnowledgeActor) -> Iterator[Run | None]:
+    """Revalidate a parked writer under the resume lock for a short local edit."""
+    if author.session_kind != "delivery":
+        yield None
+        return
+    root = Path(author.root)
+    common = git_knowledge.common_directory(root)
+    with file_lock(common / ".wade/delivery", create_parent=False):
+        yield parked_delivery(root, author)
 
 
 def assert_author(root: Path, *, implementation_only: bool = False) -> KnowledgeActor:
