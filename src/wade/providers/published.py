@@ -51,7 +51,11 @@ def signals(
         if not name or not head or not item.get("submittedAt") or item["state"] == "PENDING":
             continue
         bot = author.get("__typename") == "Bot"
-        teams = [n["combinedSlug"].lower() for n in (item.get("onBehalfOf") or {}).get("nodes", [])]
+        teams = [
+            n["combinedSlug"].lower()
+            for n in (item.get("onBehalfOf") or {}).get("nodes") or []
+            if n and n.get("combinedSlug")
+        ]
         for actor in (name, *teams):
             result.append(
                 ReviewSignal(
@@ -227,8 +231,8 @@ def check_reviewers(repository: str, reviewers: tuple[str, ...]) -> None:
             )
             found = (result.get("organization") or {}).get("team") or {}
             if str(found.get("combinedSlug")).lower() == reviewer and any(
-                row["nameWithOwner"].lower() == owner + "/" + name
-                for row in (found.get("repositories") or {}).get("nodes", [])
+                row and str(row.get("nameWithOwner", "")).lower() == owner + "/" + name
+                for row in (found.get("repositories") or {}).get("nodes") or []
             ):
                 continue
         elif not separator:
@@ -243,8 +247,8 @@ def check_reviewers(repository: str, reviewers: tuple[str, ...]) -> None:
             )
             collaborators = (result.get("repository") or {}).get("collaborators") or {}
             if str((result.get("viewer") or {}).get("login", "")).lower() != reviewer and any(
-                str(row.get("login", "")).lower() == reviewer
-                for row in collaborators.get("nodes", [])
+                row and str(row.get("login", "")).lower() == reviewer
+                for row in collaborators.get("nodes") or []
             ):
                 continue
         raise ValueError(f"Cannot verify {reviewer} as a required PR reviewer for {repository}.")

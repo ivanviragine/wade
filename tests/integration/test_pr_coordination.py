@@ -84,7 +84,10 @@ class GitHub:
         result: dict[str, Any]
         if "collaborators(" in query:
             login = payload["variables"]["login"]
+            assert "collaborators(first:1,login:$login)" in query
             nodes = [{"login": login}] if login != "absent" else []
+            if login == "invisible":
+                nodes = None
             result = {"viewer": {"login": "me"}, "repository": {"collaborators": {"nodes": nodes}}}
             return Mock(stdout=json.dumps({"data": result}))
         if "organization(login:" in query:
@@ -93,7 +96,7 @@ class GitHub:
                 "organization": {
                     "team": {
                         "combinedSlug": "example/dev",
-                        "repositories": {"nodes": [{"nameWithOwner": "example/test"}]},
+                        "repositories": {"nodes": [None, {"nameWithOwner": "example/test"}]},
                     }
                 }
             }
@@ -316,7 +319,8 @@ def test_preapproved_request_merge_and_task_close_only_after_verified_delivery(
     host.prompt.assert_called_once()
     site.codex(site.head)
     site.drop = "mergePullRequest"
-    assert "integration" in invoke(*MERGE, "--preview")
+    preview = invoke(*MERGE, "--preview")
+    assert "integration" in preview and "MERGE" in preview
     assert host.pull["state"] == "OPEN" and len(site.requests) == 1
     assert "Merged" in invoke(*MERGE)
     assert host.prompt.call_count == 2 and len(site.requests) == 2
@@ -417,7 +421,7 @@ def test_delivery_status_and_today_show_missing_review_offline(
     assert len(site.requests) == 1
 
 
-@pytest.mark.parametrize("who", ["absent", "me", "wrong/team"])
+@pytest.mark.parametrize("who", ["absent", "me", "wrong/team", "invisible"])
 def test_required_reviewer_must_be_available_before_a_writer(site: GitHub, who: str) -> None:
     host = site.host
     settings = CONFIG + "\nrecipes:\n  defaults:\n    pr_review: {reviewers: [" + who + "]}\n"
@@ -490,3 +494,88 @@ def test_no_approval_from_piped_stdin(site: GitHub, monkeypatch: pytest.MonkeyPa
         result = CliRunner().invoke(app, list(args), input="y\ny\n")
         assert result.exit_code == 1 and "separate terminal" in result.output
     assert not site.requests
+
+
+def test_cleanup_includes_ignored_paths_and_preserves_later_files(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    host = site.host
+    test_delivery_status.merge(host)
+    exclude = run.common / "info/exclude"
+    with exclude.open("a") as stream:
+        stream.write("\n.env.*\n")
+    (run.checkout / ".env.local").write_text("private note")
+    host.prompt.return_value = False
+    assert "Kept the local checkout" in invoke(*MERGE, "--cleanup")
+    question = host.prompt.call_args.args[0]
+    assert ".env.local" in question and "private note" not in question
+
+    def add_file(*args: str) -> bool:
+        (run.checkout / ".env.new").touch()
+        return True
+
+    host.prompt.side_effect = add_file
+    assert "preserved" in invoke(*MERGE, "--cleanup")
+    assert (run.checkout / ".env.local").read_text() == "private note"
+    assert (run.checkout / ".env.new").exists()
+
+
+def test_only_send_remaining_approved_reviewers_if_one_is_added_during_confirmation(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deliver(site, monkeypatch, reviewers="reviewers: [pat, bob]", required=False, quick=True)
+
+    def external_request(*args: str) -> bool:
+        site.pending.append({"requestedReviewer": {"login": "pat"}})
+        return True
+
+    site.host.prompt.side_effect = external_request
+    assert "Requested bob" in invoke(*REVIEW, "--request")
+    assert [op["userLogins"] for op in site.requests] == [["bob"]]
+    site.pending.clear()
+    site.review("bob", site.head, "COMMENTED")
+    status = json.loads(invoke(*REVIEW, "--json"))
+    assert "bob" in status["missing"]
+    assert not any("bob request unconfirmed" in note for note in status["notes"])
+    assert records.pr_budget(PR, None).heads == (site.head,)
+
+
+def test_partial_optional_feedback_disclosed_before_merge(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deliver(site, monkeypatch, required=False, quick=True)
+    site.truncated = True
+    site.host.prompt.return_value = False
+    assert "declined" in invoke(*MERGE)
+    assert "partial" in site.host.prompt.call_args.args[0].lower()
+    assert not site.requests
+
+
+def test_merge_rechecks_live_base_requirements_before_authorizing(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deliver(site, monkeypatch, required=False, quick=True)
+    host = site.host
+    host.prompt.reset_mock()
+    settings = (host.root / ".wade.yml").read_text()
+    change_base(
+        host,
+        ".wade.yml",
+        settings.replace("project:\n", "project:\n  required_reviews: [pr_review]\n"),
+    )
+    assert "requires pr_review" in invoke(*MERGE, "--preview", code=1)
+    host.prompt.assert_not_called()
+    assert not site.requests
+
+
+def test_unconfirmed_merge_reports_the_failure_without_repeating_or_cleaning_up(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch, required=False, quick=True)
+    site.real_merge = False
+    site.drop = "mergePullRequest"
+    message = invoke(*MERGE, "--cleanup", code=1)
+    assert "Cannot confirm the GitHub result" in message and "Cannot verify" in message
+    assert len(site.requests) == 1
+    assert run.checkout.exists()

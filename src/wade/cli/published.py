@@ -85,7 +85,10 @@ def merge_cmd(
             return
         _show(offer.review)
         typer.echo(
-            literal(f"Target   {offer.review.base} at {offer.base_head[:10]} · {offer.reference}")
+            literal(
+                f"Target   {offer.review.base} at {offer.base_head[:10]} · "
+                f"{offer.method or 'no merge method'} · {offer.reference}"
+            )
         )
         for reason in offer.blockers:
             typer.echo(literal("Blocked   " + reason))

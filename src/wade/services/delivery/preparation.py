@@ -97,6 +97,18 @@ def current_task(run: Run, target: DeliveryTarget) -> Task:
     return task
 
 
+def check_required_reviews(run: Run, target: DeliveryTarget) -> None:
+    """Keep the approved choices, subject to the live project's mandatory stages."""
+    for stage in target.config.project.required_reviews:
+        choice = getattr(run.preview.recipe, stage)
+        if stage == "plan_review" and run.preview.plan and run.preview.plan.reviewed:
+            continue
+        if not choice or not choice.required:
+            raise DeliveryError(
+                f"The updated base requires {stage}. Revisit the recipe before delivery."
+            )
+
+
 def check_scope(run: Run, target: DeliveryTarget) -> None:
     current = current_task(run, target)
     if current.keep_open and not run.preview.task.keep_open:

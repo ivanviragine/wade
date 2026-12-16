@@ -71,6 +71,7 @@ def pull(number: int = 107, **overrides: object) -> dict[str, Any]:
         "reviewDecision": None,
         "closingIssuesReferences": {"nodes": []},
         "reviewRequests": {"nodes": []},
+        "comments": {"nodes": []},
         "reviewThreads": {"nodes": [{"isResolved": True, "isOutdated": False}]},
         "reviews": {"nodes": []},
         "changes": {"nodes": [{"commit": {"oid": head}}]},
@@ -1128,3 +1129,24 @@ def test_status_never_uses_ambiguous_or_unconfirmed_values(
     output = cli(*command, "Coding", ok=False)
     assert "did not confirm" in output and "PRIVATE" not in output
     send.assert_called_once()
+
+
+def test_partial_pr_comments_and_missing_team_leave_review_metadata_usable(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add", "--as", "client")
+    item = review(107, submitted=datetime.now(UTC), mine=True)
+    item.update(
+        author={"login": "dev", "__typename": "User"},
+        commit={"oid": git("rev-parse", "HEAD")},
+        onBehalfOf={"nodes": [None]},
+    )
+    row = pull(
+        107,
+        reviews={"nodes": [item]},
+        comments={"nodes": [], "pageInfo": {"hasPreviousPage": True}},
+    )
+    github(monkeypatch, [row])
+    report = cli("standup")
+    assert "#107" in report and "partial comments" in report

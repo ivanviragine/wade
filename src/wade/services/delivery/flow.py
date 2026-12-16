@@ -71,14 +71,7 @@ def _refresh(run: Run) -> Reply | None:
         return pending
     old = (run.trusted or original).config
     new = target.config
-    for stage in new.project.required_reviews:
-        choice = getattr(run.preview.recipe, stage)
-        if stage == "plan_review" and run.preview.plan and run.preview.plan.reviewed:
-            continue
-        if not choice or not choice.required:
-            raise DeliveryError(
-                f"The updated base requires {stage}. Revisit the recipe before delivery."
-            )
+    preparation.check_required_reviews(run, target)
     changed = (old.checks, old.knowledge, old.project.docs) != (
         new.checks,
         new.knowledge,

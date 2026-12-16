@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import shlex
-from contextlib import suppress
 from pathlib import Path
 
 from wade.git import branch, candidate, delivery_work, merge_evidence, worktree
@@ -16,7 +15,7 @@ from wade.providers import published
 from wade.services import approval, continuity, review_recovery, task_status
 from wade.services.delivery import coordination, preparation, publication
 from wade.services.delivery.records import DeliveryError
-from wade.services.project_setup import SETUP_ERRORS
+from wade.services.project_setup import SETUP_ERRORS, resolve_target
 
 
 def preview(run: Run, health: PullHealth) -> MergePreview:
@@ -46,10 +45,14 @@ def preview(run: Run, health: PullHealth) -> MergePreview:
         ):
             blocked.append("Address the requested changes with wade feedback.")
         if not blocked:
-            default, _, tip = remote_target(run.root, pr.base)
-            if default != run.preview.target.default_branch or tip != health.base_head:
+            target = resolve_target(run.root, explicit=pr.base)
+            if (
+                target.default_branch != run.preview.target.default_branch
+                or target.revision != health.base_head
+            ):
                 raise DeliveryError("The target branch changed. Refresh before merging.")
-            preparation.check_scope(run, run.trusted or run.preview.target)
+            preparation.check_required_reviews(run, target)
+            preparation.check_scope(run, target)
             publication.verify_closure(run, ref, pr.body, pr.closing)
             if ref not in pr.body.splitlines():
                 raise DeliveryError("The PR's task reference changed. Check closure intent.")
@@ -93,7 +96,7 @@ def _command(run: Run, cleanup: bool) -> str:
     return shlex.join([*args, *(["--cleanup"] if cleanup else [])])
 
 
-def _cleanable(run: Run) -> None:
+def _cleanable(run: Run) -> tuple[str, ...]:
     assert run.pr
     default = _merged(run)
     if (
@@ -116,19 +119,24 @@ def _cleanable(run: Run) -> None:
     if review_recovery.inspect_incomplete_recovery(run.root, run.checkout, run.branch):
         raise DeliveryError("This checkout has an incomplete recovery.")
     coordination.verify(run, published.inspect(run.pr))
+    return candidate.ignored_paths(run.checkout)
 
 
 def _cleanup(run: Run) -> str:
     if not run.checkout.exists():
         return "No local task checkout to remove."
-    _cleanable(run)
+    ignored = _cleanable(run)
+    warning = (
+        " Also removes ignored paths " + ", ".join(map(repr, ignored)) + "." if ignored else ""
+    )
     if not approval.confirm_action(
         f"Remove clean task checkout {run.checkout} and its local branch {run.branch} "
-        f"at {run.head}? Keep the remote branch and run history.",
+        f"at {run.head}?{warning} Keep the remote branch and run history.",
         _command(run, True),
     ):
         return "Kept the local checkout."
-    _cleanable(run)
+    if _cleanable(run) != ignored:
+        raise DeliveryError("Ignored paths changed during approval. Inspect them first.")
     worktree.remove_worktree(run.root, run.checkout, force=False)
     try:
         if merge_evidence.commit_oid(run.root, f"refs/heads/{run.branch}") != run.head:
@@ -150,6 +158,8 @@ def merge(run: Run, health: PullHealth, offer: MergePreview, *, cleanup: bool) -
         extra = ""
         if health.unresolved:
             extra = f" GitHub allows merging with {health.unresolved} open discussions."
+        if health.truncated:
+            extra += " Partial GitHub history. Inspect earlier review activity before approving."
         if not approval.confirm_action(
             f"Merge {pr.url} at {pr.head} into {pr.base} at {offer.base_head} "
             f"using {offer.method} ({offer.reference})?{extra}",
@@ -165,12 +175,21 @@ def merge(run: Run, health: PullHealth, offer: MergePreview, *, cleanup: bool) -
             or refreshed.method != offer.method
             or refreshed.reference != offer.reference
             or current.unresolved != health.unresolved
+            or current.truncated != health.truncated
         ):
             raise DeliveryError("The PR, review or target changed during approval. Refresh first.")
         # A dropped response can still mean success. Never submit a second mutation.
-        with suppress(*SETUP_ERRORS):
+        failure = ""
+        try:
             published.merge(current)
-        _merged(run)
+        except SETUP_ERRORS as exc:
+            failure = str(exc)
+        try:
+            _merged(run)
+        except SETUP_ERRORS as exc:
+            if failure:
+                raise DeliveryError(f"{failure} {exc}") from exc
+            raise
         note = f"Merged {pr.url} into {pr.base}." + task_status.preapproved(run, "merged")
     if cleanup:
         try:

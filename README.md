@@ -538,7 +538,8 @@ Before merging, WADE checks the verified delivery, reviews, CI, GitHub
 rules and task links again. After verifying the merge on the agreed base,
 it can apply the status change included at launch. Cleanup keeps the
 shared branch, default branch, remote branch and run history. A dirty or
-parked checkout stays in place.
+parked checkout stays in place. Read the ignored paths in the cleanup
+prompt before approving removal. Git also removes these files.
 
 ### Choose a v2 recipe
 

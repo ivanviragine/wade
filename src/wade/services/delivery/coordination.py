@@ -71,14 +71,13 @@ def recipients(choice: ReviewChoice | None) -> str:
 
 def latest(reviews: tuple[ReviewSignal, ...], head: str, name: str, bot: bool) -> str | None:
     actor = BOT_LOGINS.get(name, name) if bot else name
+    reply = None
     for review in reversed(reviews):
-        if (review.name, review.bot, review.head) == (
-            actor,
-            bot,
-            head,
-        ) and review.result != "commented":
-            return review.result
-    return None
+        if (review.name, review.bot, review.head) == (actor, bot, head):
+            if review.result != "commented":
+                return review.result
+            reply = review.result
+    return reply
 
 
 def status(health: PullHealth, run: Run | None) -> ReviewStatus:
@@ -177,8 +176,12 @@ def request(run: Run, health: PullHealth, *, launch: bool = False) -> str:
         before = published.inspect(pr.key)
         verify(run, before)
         pending = status(before, run)
-        if not any((a.recipients, a.bot) == (op.recipients, op.bot) for a in pending.actions):
+        # A teammate can request part of an approved batch during the prompt.
+        needed = {name for a in pending.actions if a.bot == op.bot for name in a.recipients}
+        remaining = tuple(name for name in op.recipients if name in needed)
+        if not remaining:
             continue
+        op = op.model_copy(update={"recipients": remaining})
         records.pr_budget(pr.key, choice, request=op, extend=extend)
         try:
             published.request(pr, op)

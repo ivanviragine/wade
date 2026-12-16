@@ -239,7 +239,9 @@ def resolve_recipe(
             profile=settings.profile,
             bots=tuple(dict.fromkeys(settings.bots or ())),
             automatic=tuple(
-                name for name in settings.bots or () if name in config.project.automatic_bots
+                name
+                for name in dict.fromkeys(settings.bots or ())
+                if name in config.project.automatic_bots
             ),
             reviewers=tuple(dict.fromkeys(name.lower() for name in settings.reviewers or ())),
             max_rounds=settings.max_rounds or 1,
