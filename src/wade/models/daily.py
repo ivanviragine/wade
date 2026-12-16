@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from wade.models.activity import Evidence, Exclusions, Location, Registration
+from wade.models.availability import Availability, Interval, Quota
 from wade.models.config import Tracker
 from wade.models.continuity import Checkout, Checkpoint, PullRequestKey, Snapshot, TaskKey
 from wade.models.published import ReviewSignal
@@ -31,6 +32,7 @@ class TaskFact(_Fact):
     prerequisites: tuple[str, ...] = Field(default=(), exclude=True)
     due: date | None = None
     priority: int | None = None
+    estimate_minutes: int | None = Field(default=None, gt=0)
 
 
 class ReviewFact(_Fact):
@@ -180,6 +182,7 @@ class Action(_Fact):
     task: TaskKey | None = None
     pr: PullRequestKey | None = None
     actionable: bool = True
+    estimate_minutes: int | None = Field(default=None, gt=0)
     command: str | None = None
 
 
@@ -193,6 +196,33 @@ class Daily(_Fact):
 class NextAction(_Fact):
     action: Action | None
     coverage: tuple[Coverage, ...]
+    minutes: int | None = None
+    blocked: int = 0
+    unknown_estimates: int = 0
+    availability: Availability | None = None
+    quota: Quota | None = None
+
+
+class Scheduled(_Fact):
+    slot: Interval
+    action: Action
+
+
+class Remaining(_Fact):
+    action: Action
+    reason: Literal["blocked", "unknown estimate", "unknown availability", "no continuous block"]
+
+
+class TimePlan(_Fact):
+    start: date
+    end: date
+    coverage: tuple[Coverage, ...]
+    availability: Availability
+    scheduled: tuple[Scheduled, ...]
+    remaining: tuple[Remaining, ...]
+    available_minutes: int | None
+    requested_minutes: int
+    overcommitted_minutes: int | None
 
 
 class ReportLine(_Fact):

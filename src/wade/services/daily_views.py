@@ -228,6 +228,19 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
             task=task.key if task else None,
             pr=work.pulls[0].key if len(work.pulls) == 1 else None,
             actionable=not blocked,
+            # A task estimate doesn't say how long a peer review or a status update takes.
+            estimate_minutes=task.estimate_minutes
+            if (
+                task
+                and not task.closed
+                and task.assigned is not False
+                and task.blocked is False
+                and not work.uncertain
+                and not work.waiting_for
+                and not work.suggestion
+                and not any(p.requested for p in work.pulls)
+            )
+            else None,
         )
         ranked.append(
             (

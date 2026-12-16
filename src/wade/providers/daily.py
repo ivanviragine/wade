@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 import time
+from collections.abc import Iterable
 from datetime import UTC, date, datetime
 from typing import Any, Literal
 
@@ -54,7 +56,7 @@ _GITHUB = """query($owner:String!, $name:String!) {
         number title url state body
         assignees(first:15) { nodes{login} }
         milestone{dueOn}
-        labels(first:20) {nodes{name}}
+        labels(first:20) {pageInfo{hasNextPage} nodes{name}}
         blockedBy(first:10) {pageInfo{hasNextPage} nodes{number state repository{nameWithOwner}}}
       }
     }
@@ -87,6 +89,18 @@ def _nodes(raw: dict[str, Any], field: str, gaps: set[str]) -> list[dict[str, An
     return [value for value in connection["nodes"] if isinstance(value, dict)]
 
 
+def estimate_minutes(labels: Iterable[str], milliseconds: object = None) -> int | None:
+    """Prefer ClickUp's native duration. Conflicting explicit labels supply no estimate."""
+    if type(milliseconds) is int and milliseconds > 0:
+        return (milliseconds + 59_999) // 60_000
+    values = set()
+    for label in labels:
+        match = re.fullmatch(r"estimate:\s*([1-9][0-9]{0,4})([mh])", label.strip(), re.IGNORECASE)
+        if match:
+            values.add(int(match[1]) * (60 if match[2].lower() == "h" else 1))
+    return values.pop() if len(values) == 1 else None
+
+
 def _github_issue(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> TaskFact:
     labels = {str(item["name"]).casefold() for item in _nodes(row, "labels", gaps)}
     dependencies = _nodes(row, "blockedBy", gaps)
@@ -113,6 +127,9 @@ def _github_issue(repository: str, row: dict[str, Any], viewer: str, gaps: set[s
         blocked=None if refs else blocked,
         prerequisites=tuple(refs),
         due=date.fromisoformat(due[:10]) if due else None,
+        estimate_minutes=None
+        if ((row.get("labels") or {}).get("pageInfo") or {}).get("hasNextPage")
+        else estimate_minutes(labels),
         priority=1 if labels & {"urgent", "priority:high", "p0", "p1"} else None,
     )
 
@@ -254,6 +271,7 @@ def task_fact(task: Task, key: TaskKey, completed: dict[str, bool] | None = None
         closed=task.state == TaskState.CLOSED,
         url=task.url,
         observed_at=datetime.now(UTC),
+        estimate_minutes=estimate_minutes(label.name for label in task.labels),
         blocked=task.blocked or blocked_by(deps, completed),
         prerequisites=tuple(deps),
     )

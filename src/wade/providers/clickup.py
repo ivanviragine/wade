@@ -27,7 +27,7 @@ from wade.models.task import (
 )
 from wade.providers._pr_delegate import GitHubPRDelegateMixin
 from wade.providers.base import AbstractTaskProvider
-from wade.providers.daily import blocked_by, remaining
+from wade.providers.daily import blocked_by, estimate_minutes, remaining
 from wade.utils.http import APIError, HTTPClient
 
 if TYPE_CHECKING:
@@ -331,6 +331,9 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
             else None,
             due=due.astimezone().date() if due else None,
             priority=priority,
+            estimate_minutes=estimate_minutes(
+                (tag["name"] for tag in raw.get("tags") or ()), raw.get("time_estimate")
+            ),
             blocked=blocked_by(deps, completed),
             prerequisites=tuple(deps),
         )
