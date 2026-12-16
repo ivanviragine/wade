@@ -92,10 +92,9 @@ def ensure_available(run: Run) -> None:
         raise GitError(f"Work already exists at {run.checkout}. Park or move it first.")
     expected = run.publication.expected if run.pr else None
     # A single-branch clone can lose the local scaffold object between sessions.
-    actual = (
-        remote_target(run.root, run.branch)[2] if expected else branch_tip(run.root, run.branch)
-    )
-    if run.branch == run.preview.target.base or actual != expected:
+    remote = run.destination_branch
+    actual = remote_target(run.root, remote)[2] if expected else branch_tip(run.root, remote)
+    if remote == run.preview.target.base or actual != expected:
         if expected:
             raise GitError("The remote PR branch changed. Check the approved tip before starting.")
         raise GitError(f"Branch {run.branch} already exists on origin. Check the open PR first.")

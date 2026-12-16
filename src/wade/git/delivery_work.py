@@ -14,12 +14,24 @@ from wade.git.repo import GitError
 from wade.models.run import Run
 
 
-def _git(path: Path, *args: str) -> str:
+def _git(path: Path, *args: str, index: Path | None = None, objects: Path | None = None) -> str:
     env = {key: value for key, value in os.environ.items() if key not in _LOCAL_ENV}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1")
+    if index is not None:
+        env["GIT_INDEX_FILE"] = str(index)
+    if objects:
+        env["GIT_OBJECT_DIRECTORY"] = str(objects)
     try:
         result = subprocess.run(
-            ["git", *args],
+            [
+                "git",
+                *(
+                    ["-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false"]
+                    if index
+                    else []
+                ),
+                *args,
+            ],
             cwd=path,
             capture_output=True,
             env=env,
@@ -125,7 +137,7 @@ def blobs(root: Path, head: str, names: tuple[str, ...]) -> str:
     )
 
 
-def _protect(root: Path, names: tuple[str, ...]) -> None:
+def protect(root: Path, names: tuple[str, ...]) -> None:
     hooks = Path(_read(root, "rev-parse", "--git-path", "hooks").rstrip("\n"))
     directory = root / hooks
     resolved = directory.resolve()
@@ -160,11 +172,11 @@ def commit(run: Run, subject: str, *, on_staged: Callable[[str], None] | None = 
         raise GitError("Work changed since submission. Review the latest edits first.")
     if _read(root, "ls-files", "-u"):
         raise GitError("Resolve the outstanding merge conflicts before submitting.")
-    _protect(root, tuple(p for c in state.changes for p in (c.path, c.original_path) if p))
+    protect(root, tuple(p for c in state.changes for p in (c.path, c.original_path) if p))
     if head != run.start:
         base = (run.trusted or run.preview.target).revision
         common = _git(root, "merge-base", base, head)
-        _protect(root, paths(root, common, head))
+        protect(root, paths(root, common, head))
     ref = f"refs/wade/recovery/{run.id}/{run.fingerprint}"
     _git(root, "update-ref", ref + "/head", head)
     _git(root, "update-ref", ref + "/index", _git(root, "write-tree"))
@@ -173,7 +185,7 @@ def commit(run: Run, subject: str, *, on_staged: Callable[[str], None] | None = 
     tree = _git(root, "write-tree")
     _git(root, "update-ref", ref + "/tree", tree)
     changed = paths(root, head, tree)
-    _protect(root, changed)
+    protect(root, changed)
     submitted = {p for item in state.changes for p in (item.path, item.original_path)}
     if not submitted.issuperset(changed) or candidate.contents(root, state) != before:
         raise GitError("Work changed during staging. Inspect the staged files before resuming.")
@@ -219,7 +231,7 @@ def sync(run: Run, base: str) -> str:
     changed = paths(root, base, head)
     if not changed:
         raise GitError("No changes relative to the target branch. Nothing to publish.")
-    _protect(root, changed)
+    protect(root, changed)
     raw = _read(root, "diff", "--raw", "--no-renames", "-z", base, head, "--").split("\0")
     if any("160000" in item.split()[:2] or item.startswith(":160000 ") for item in raw[::2]):
         raise GitError("The change modifies a submodule. Review the gitlink separately.")
@@ -235,7 +247,7 @@ def push(run: Run, head: str, expected: str | None) -> None:
     destination(run)
     if clean(run) != head or (expected and not ancestor(run.checkout, expected, head)):
         raise GitError("The proposed update is no longer a fast-forward of the verified branch.")
-    ref = f"refs/heads/{run.branch}"
+    ref = f"refs/heads/{run.destination_branch}"
     _git(
         run.checkout,
         "push",

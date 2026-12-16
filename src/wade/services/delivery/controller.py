@@ -15,6 +15,7 @@ from wade.models.recipe import Preview
 from wade.models.run import Attempt, Authorization, Reply, Run
 from wade.services import approval
 from wade.services.delivery import (
+    adoption,
     coordination,
     handoff,
     preparation,
@@ -203,6 +204,8 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
 
             if waiting := planning.for_delivery(run):
                 return waiting
+        if run.adoption and not run.adoption.applied:
+            adoption.copy(run)
         if run.retry_closing:
             run.phase = "closing"
             run.retry_closing = False

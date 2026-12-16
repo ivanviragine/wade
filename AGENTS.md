@@ -293,6 +293,12 @@ inspection in `git/candidate.py`, typed results in `models/run.py` and
 review transport in `services/delivery/runtime.py`. Use disposable
 writer executables and isolated storage in tests.
 
+For adoption, `git/adoption.py` snapshots work through a private index.
+`services/delivery/adoption.py` binds the approved selection to a normal
+delivery. Keep `run.branch` for the local checkout and use
+`run.destination_branch` for the remote branch. They can differ when
+adopting an existing PR. Never switch or stage the source checkout.
+
 For v2 planning, `services/delivery/planning.py` runs the same explicit
 handoff and plan review for local proposals and the planning step of a
 delivery. `plan_runtime.py` owns Crossby startup. `plan_input.py` accepts

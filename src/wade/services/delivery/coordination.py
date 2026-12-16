@@ -48,7 +48,7 @@ def verify(run: Run, health: PullHealth) -> None:
         or run.pr != pr.key
         or pub.confirmed.key != pr.key
         or pub.confirmed.node_id != pr.node_id
-        or run.branch != pr.branch
+        or run.destination_branch != pr.branch
         or run.preview.target.base != pr.base
         or pub.confirmed.head != pr.head
         or run.head != pr.head

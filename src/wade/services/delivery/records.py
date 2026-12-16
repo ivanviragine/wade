@@ -144,6 +144,7 @@ def conflict(proposal: Run) -> Run | None:
             continue
         if (
             other.branch == proposal.branch
+            or other.destination_branch == proposal.destination_branch
             or other.checkout == proposal.checkout
             or other.preview.key == proposal.preview.key
             or (proposal.pr and other.pr == proposal.pr)

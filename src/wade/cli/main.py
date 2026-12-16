@@ -951,7 +951,7 @@ from wade.cli.daily import (  # noqa: E402
     today_cmd,
     unlink_cmd,
 )
-from wade.cli.delivery import submit_cmd  # noqa: E402
+from wade.cli.delivery import adopt_cmd, submit_cmd  # noqa: E402
 from wade.cli.deps_session import deps_session_app  # noqa: E402
 from wade.cli.feedback import feedback_cmd  # noqa: E402
 from wade.cli.hook import hook_command  # noqa: E402
@@ -985,6 +985,7 @@ review_app.command("pr")(review_pr_cmd)
 app.command("park", rich_help_panel="Daily work")(park_cmd)
 app.command("resume", rich_help_panel="Daily work")(resume_cmd)
 app.command("scope-check", rich_help_panel="Daily work")(scope_check_cmd)
+app.command("adopt", rich_help_panel="Workflow")(adopt_cmd)
 app.command("link", rich_help_panel="Daily work")(link_cmd)
 app.command("unlink", rich_help_panel="Daily work")(unlink_cmd)
 app.command("status", rich_help_panel="Daily work")(status_cmd)

@@ -12,6 +12,7 @@ from wade.models.run import Feedback, Reply, Run, StatusAction
 from wade.providers import delivery as github
 from wade.services import approval, continuity, delivery_preview, requirements, task_status
 from wade.services.delivery import (
+    adoption,
     assessment,
     controller,
     feedback,
@@ -130,16 +131,20 @@ def start(
     *,
     continuation: str,
     status_actions: tuple[StatusAction, ...] = (),
+    adopted: adoption.Offer | None = None,
     request_review: bool = False,
 ) -> Reply:
     run = preparation.propose(path, request)
     run.status_actions = status_actions
+    if adopted:
+        adoption.attach(run, adopted)
     run.request_review = request_review
     existing = records.conflict(run)
     if existing:
         return handoff.progress(existing)
     _preflight(run)
-    plan_drafts.attach(run, github.find(delivery_work.destination(run), run.branch))
+    if not run.pr:
+        plan_drafts.attach(run, github.find(delivery_work.destination(run), run.destination_branch))
     return controller.launch(run, close, continuation=continuation)
 
 
@@ -163,10 +168,10 @@ def continue_pr(
     if (
         pr.state != "OPEN"
         or (selection and (pr.head != reviewed or pr.draft != selection.draft))
-        or pr.branch != saved.branch
+        or pr.branch != saved.destination_branch
         or pr.base != saved.preview.target.base
         or delivery_work.clean(saved) != pr.head
-        or candidate.branch_tip(saved.root, saved.branch) != pr.head
+        or candidate.branch_tip(saved.root, saved.destination_branch) != pr.head
     ):
         raise DeliveryError("The open PR and its clean checkout must still match. Refresh first.")
     request = delivery_preview.preview(
@@ -200,7 +205,8 @@ def continue_pr(
             update={"recipe": request.recipe.model_copy(update={"pr_review": original})}
         )
     run = preparation.propose(saved.root, request)
-    run.checkout, run.branch, run.start = saved.checkout, pr.branch, pr.head
+    run.checkout, run.branch, run.start = saved.checkout, saved.branch, pr.head
+    run.pr_branch = saved.pr_branch
     run.prepared = True
     run.setup_completed = None
     run.pr = pr.key

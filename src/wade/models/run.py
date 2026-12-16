@@ -11,7 +11,7 @@ from crossby.models.usage_history import RunUsage
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from wade.models.comitia import ComitiaReview
-from wade.models.continuity import PullRequestKey, TaskKey
+from wade.models.continuity import Checkout, PullRequestKey, TaskKey
 from wade.models.magoo import MagooReview, Method
 from wade.models.plan_bundle import PlanBundle
 from wade.models.recipe import (
@@ -322,6 +322,16 @@ class Publication(BaseModel):
     delivered: AwareDatetime | None = None
 
 
+class Adoption(Settings):
+    """Pinned Git inputs for a copy. The original checkout is never the writer's."""
+
+    source: Checkout
+    tree: str
+    remote_only: bool = False
+    omit: tuple[str, ...] = ()
+    applied: bool = False
+
+
 class Run(BaseModel):
     """Only the active controller updates this record. A closed tool can be replaced."""
 
@@ -338,6 +348,8 @@ class Run(BaseModel):
     branch: str
     start: str
     preview: Preview
+    adoption: Adoption | None = None
+    pr_branch: str | None = None  # Existing PRs can use a different local checkout branch.
     magoo: dict[str, Method] = {}
     methods: dict[str, str]
     pr: PullRequestKey | None = None
@@ -366,3 +378,7 @@ class Run(BaseModel):
     instructions: str | None = None
     feedback: Feedback | None = None
     retry_closing: bool = False
+
+    @property
+    def destination_branch(self) -> str:
+        return self.pr_branch or self.branch
