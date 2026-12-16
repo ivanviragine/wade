@@ -384,3 +384,6 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 
 **Confirm a question was saved.** A writer can outlive its controller. Check the actual parked question before telling the writer to exit successfully. Show the next step in daily work even when a separate park note is present. Only resume checks GitHub for an answer. Restore the comment link after a lost response. If no comment arrived, explain how to start a replacement. If the recipient edited an answer, ask for a fresh comment so the operator knows why work is still paused.
+
+
+**Preserve the destination across terminals.** The same issue number can exist in two projects. Outside the running project's checkouts, include the exact task checkout in the suggested resume command, quoted for the shell. Keep local commands short. When displaying a previously saved decision, retain the original authorization request and format the command for the caller's current directory.

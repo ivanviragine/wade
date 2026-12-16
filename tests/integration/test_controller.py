@@ -21,7 +21,7 @@ from wade.models.recipe import ReviewChoice
 from wade.models.run import Assessment, Attempt, Authorization, Reply, Run
 from wade.models.task import Task, TaskState
 from wade.services import approval, delivery_preview
-from wade.services.delivery import controller, handoff, preparation, records, runtime
+from wade.services.delivery import controller, flow, handoff, preparation, records, runtime
 from wade.services.delivery.records import DeliveryError
 from wade.services.delivery_preview import preview, scope_digest
 
@@ -126,6 +126,12 @@ def test_timeout_and_terminal_answer_return_to_same_controller(
     advance = Mock(side_effect=[pending, Reply(kind="published", message="ok")])
     controller._step(run, advance)
     assert handoff.submit(run.checkout) == pending
+    with monkeypatch.context() as outside:
+        outside.chdir(run.root.parent)
+        outside.setattr(approval, "can_confirm", lambda: False)
+        preview = flow.resume(run)
+        assert preview.question == question
+        assert shlex.join(["wade", "resume", "42", "--repo", str(run.checkout)]) in preview.message
     controller._step(run, advance)
     advance.assert_called_once()
     with pytest.raises(approval.NeedsTerminalError, match="wade resume 42"):

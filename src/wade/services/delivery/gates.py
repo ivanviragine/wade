@@ -17,10 +17,15 @@ def digest(*items: object) -> str:
 def decide(run: Run, action: str, evidence: str, description: str) -> Reply | None:
     if any(item.action == action and item.evidence == evidence for item in run.approvals):
         return None
+    return decision(run, Authorization(action=action, evidence=evidence, description=description))
+
+
+def decision(run: Run, question: Authorization) -> Reply:
+    """Keep the original decision and render its command for the current terminal."""
     return Reply(
         kind="decision",
-        message=f"{description} Decide with {resume_command(run)}.",
-        question=Authorization(action=action, evidence=evidence, description=description),
+        message=f"{question.description} Decide with {resume_command(run)}.",
+        question=question,
     )
 
 
