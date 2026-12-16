@@ -34,6 +34,7 @@ from wade.services import (
     daily_views,
     delivery_preview,
     personal,
+    requirements,
     status_hints,
 )
 from wade.services.daily_sources import DEFAULT_SECONDS, PROVIDER_ERRORS
@@ -165,11 +166,18 @@ def _delivered(run: Run, *, merged: bool) -> None:
         raise ValueError("Cannot confirm the merge on the agreed branch.")
     try:
         task = delivery_preview.read_task(
-            run.root, run.preview.target.config.provider, run.preview.key
+            run.root,
+            run.preview.target.config.provider,
+            run.preview.key,
+            rules=personal.delivery_rules(
+                run.common, (run.trusted or run.preview.target).config.exclude
+            ),
         )
     except ConfigError:
         raise ValueError("Cannot verify the delivered requirements.") from None
-    if task.keep_open or delivery_preview.scope_digest(task) != run.preview.scope_digest:
+    target = (run.trusted or run.preview.target).model_copy(update={"revision": tip})
+    documents = requirements.read(run.root, target, task.body)
+    if task.keep_open or delivery_preview.scope_digest(task, documents) != run.preview.scope_digest:
         raise ValueError("Check child tasks or changed requirements before closing this task.")
 
 

@@ -17,6 +17,7 @@ from wade.models.recipe import (
     DeliveryTarget,
     Participant,
     Preview,
+    Requirements,
     ResolvedRecipe,
     Scaffold,
     Settings,
@@ -121,6 +122,7 @@ class ProposedTask(Settings):
     complexity: Complexity
     base: str
     depends_on: tuple[str, ...]
+    requirements: Requirements = ()
 
 
 class PlanPermission(Settings):
@@ -176,6 +178,7 @@ class PlanRun(BaseModel):
     methods: dict[str, str]
     brief: str
     scope_digest: str
+    requirements: Requirements = ()
     task: TaskKey | None = None
     custom_id: str | None = None
     inline: bool = False

@@ -33,7 +33,9 @@ def project_file(root: Path, revision: str) -> bytes | None:
     return committed_file(root, revision, ".wade.yml")
 
 
-def committed_file(root: Path, revision: str, path: str) -> bytes | None:
+def committed_file(
+    root: Path, revision: str, path: str, *, max_bytes: int | None = None
+) -> bytes | None:
     """Read one regular blob by exact repository path, ignoring local replacements."""
     entry = _read(root, "--no-replace-objects", "ls-tree", revision, "--", ":(literal)" + path)
     if not entry:
@@ -41,6 +43,10 @@ def committed_file(root: Path, revision: str, path: str) -> bytes | None:
     if not entry.startswith(("100644 blob ", "100755 blob ")):
         raise GitError(f"{path} must be a regular file in the selected commit.")
     blob = entry.split()[2]
+    if max_bytes is not None:
+        size = int(_read(root, "--no-replace-objects", "cat-file", "-s", blob))
+        if size > max_bytes:
+            raise ValueError("Document exceeds the available space.")
     return _read_bytes(root, "--no-replace-objects", "cat-file", "blob", blob)
 
 

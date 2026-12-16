@@ -14,7 +14,15 @@ from wade.git.checkout import checkout_locations, origin_repository
 from wade.models.recipe import Preview
 from wade.models.run import Attempt, Authorization, Reply, Run
 from wade.services import approval
-from wade.services.delivery import coordination, handoff, preparation, records, runtime, writer
+from wade.services.delivery import (
+    coordination,
+    handoff,
+    preparation,
+    records,
+    runtime,
+    scope,
+    writer,
+)
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import SETUP_ERRORS
 
@@ -213,6 +221,8 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
         elif was_decision:
             return handoff.progress(run)
         if resume:
+            if pending := scope.before_writer(run):
+                return pending
             runtime.preflight(run.preview, run.root)
         _serve(run, advance)
         return handoff.progress(run)

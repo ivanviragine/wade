@@ -299,6 +299,10 @@ delivery. `plan_runtime.py` owns Crossby startup. `plan_input.py` accepts
 only submitted material. Keep the bundle and review history outside the
 checkout. A plan correction never spends an implementation review round.
 Use the approved task, base and scope for reuse across worktrees.
+Resolve explicit document references in `services/requirements.py` on the
+selected base. Keep file contents out of tracker updates and PR summaries.
+Use `delivery/scope.py` to compare changes. Verify against the current
+task, document versions and accepted plan before publication.
 
 For plan publication use `delivery/plan_publication.py`. Require the
 approved bundle or a matching bounded launch decision. Create prerequisites

@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from wade.git import delivery_work
 from wade.models.run import Assessment, Attempt, Reply, Run, Stage, Verdict
 from wade.providers import delivery as github
+from wade.services import requirements
 from wade.services.delivery import gates, runtime, verification
 from wade.services.delivery.records import DeliveryError
 from wade.utils.templates import load_prompt_template
@@ -60,7 +61,9 @@ def _prompt(
     material = load_prompt_template("delivery-material.md").format(
         stage=stage,
         method=run.methods.get(stage, stage),
-        task="\n".join((task.title, task.body, run.instructions or "")),
+        task=requirements.material(
+            "\n".join((task.title, task.body, run.instructions or "")), run.preview.requirements
+        ),
         plan=plan.content if plan else "None",
         base=target.revision,
         head=run.head,
@@ -100,7 +103,7 @@ def _focused(run: Run, last: Attempt, docs: tuple[str, ...]) -> bool:
         last.focused
         or not result
         or last.base != target.revision
-        or last.scope != run.preview.scope_digest
+        or last.scope != requirements.agreement(run.preview)
         or last.outcome != "succeeded"
         or not last.head
         or not run.head
@@ -133,7 +136,7 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
         last
         and last.head == run.head
         and last.base == target.revision
-        and last.scope == run.preview.scope_digest
+        and last.scope == requirements.agreement(run.preview)
         and last.explanation == explanation
         and last.outcome == "succeeded"
     ):
@@ -176,7 +179,7 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
             if item.stage == stage
             and item.outcome == "succeeded"
             and item.base == target.revision
-            and item.scope == run.preview.scope_digest
+            and item.scope == requirements.agreement(run.preview)
         ]
         previous = recent[-2].assessment if len(recent) > 1 else None
         if (
@@ -207,7 +210,7 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
         decision := gates.decide(
             run,
             "partial",
-            gates.digest(run.head, run.preview.scope_digest),
+            gates.digest(run.head, requirements.agreement(run.preview)),
             f"Partial coverage. {result.summary} Deliver this part and leave the task open?",
         )
     ):

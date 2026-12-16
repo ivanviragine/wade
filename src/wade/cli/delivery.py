@@ -10,6 +10,7 @@ import typer
 
 from wade.models.recipe import Participant, Preview, ReviewChoice
 from wade.models.run import Reply, StatusAction
+from wade.services import requirements
 from wade.services.delivery.handoff import submit
 from wade.services.delivery_preview import preview
 from wade.services.project_setup import SETUP_ERRORS
@@ -103,6 +104,8 @@ def display_preview(result: Preview, *, reuse: bool = False, draft: bool = False
     config = target.config
     source = "approved initial setup" if target.source == "init" else f"origin/{target.base}"
     typer.echo(f"Task     {literal(result.custom_id or task.id)} · {literal(task.title)}")
+    for document in result.requirements:
+        typer.echo("Requirements    " + literal(requirements.summary(document)))
     readiness = "draft PR" if draft else "ready PR"
     typer.echo(
         f"Target   {literal(target.base)} at {target.revision[:10]} · {target.reason} · {readiness}"
@@ -165,7 +168,7 @@ def run_task(
         if as_json and edit:
             raise typer.BadParameter("Use --edit in an interactive preview without --json.")
         if as_json:
-            typer.echo(result.model_dump_json())
+            typer.echo(result.model_dump_json(context="preview"))
             return
         display_preview(result)
         selected: tuple[StatusAction, ...] = ()

@@ -11,7 +11,9 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    FieldSerializationInfo,
     StrictInt,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -166,11 +168,29 @@ class Scaffold(Settings):
     body_digest: str
 
 
+class Requirement(Settings):
+    """One explicitly linked document, or the reason its contents are missing."""
+
+    source: str
+    version: str | None = None
+    content: str = Field(default="", repr=False)
+    gap: str | None = None
+
+    @field_serializer("content")
+    def _contents(self, value: str, info: FieldSerializationInfo) -> str:
+        # Keep the comparison text in local records, including nested accepted plans.
+        return "" if info.context == "preview" else value
+
+
+Requirements = tuple[Requirement, ...]
+
+
 class AcceptedPlan(Settings):
     """Only a previously accepted plan for the current scope can supply a target."""
 
     task: TaskKey
     scope_digest: str
+    requirements: Requirements = ()
     content: str = Field(min_length=1)
     base_branch: str | None = None
     reviewed: bool = False
@@ -217,6 +237,7 @@ class Preview(Settings):
     list_id: str | None = None
     task: Task
     scope_digest: str
+    requirements: Requirements = ()
     plan: AcceptedPlan | None
     scaffold: Scaffold | None = None
     target: DeliveryTarget

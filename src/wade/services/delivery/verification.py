@@ -15,6 +15,7 @@ from wade.git import candidate, delivery_work
 from wade.git.delivery import committed_file
 from wade.git.knowledge import publication_ref
 from wade.models.run import CheckResult, Reply, Run
+from wade.services import requirements
 from wade.services.delivery import gates, records
 from wade.services.delivery.records import DeliveryError
 from wade.services.knowledge_reconcile import reconcile_knowledge
@@ -273,7 +274,7 @@ def execute(run: Run, command: str) -> CheckResult:
         run.head,
         target.config_digest,
         command,
-        run.preview.scope_digest,
+        requirements.agreement(run.preview),
         environment,
     )
     last = next((item for item in reversed(run.checks) if item.inputs == key), None)

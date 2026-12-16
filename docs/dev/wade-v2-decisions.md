@@ -243,3 +243,13 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 
 **Read the cached remote default first.** Cloning with `-b wade-v2` can leave only `origin/main` locally. Prefer the exact remote-tracking ref over a divergent local branch, then use the exact local branch if necessary. A tag or a merge into the integration branch is insufficient evidence of publication. Keep this read offline.
+
+
+## E1 · Linked requirements
+
+**Follow explicit references once.** A task or a planning brief can name a spec. A new task proposed in a bundle can name its own file on its selected base. The existing tracker brief remains authoritative for an existing task. Keep incidental links, examples and links inside referenced documents out of discovery. Read regular text blobs from the agreed Git revision and respect project and personal exclusions. This works offline without sending arbitrary URLs to an external service. Four files and 32 KiB bound prompt growth. List gaps so the developer can supply a relevant excerpt.
+
+**Keep a content version and enough text to compare.** The original document may have moved when a session resumes. Save its digest and content alongside the local brief. An unrelated commit keeps the same document version. A changed requirement needs a fresh decision and a revised plan if the work used one. Show the change before restarting a writer. Recheck the decision against the current inputs. Keep existing edits and charge prior reviews to the original allowance. A changed plan also invalidates checks and review of the earlier agreement.
+
+
+**Respect the same exclusions on direct use.** Check both native IDs and aliases, plus the actual ClickUp list, before exposing a brief or sending it to a model. A missing list is inconclusive when the developer has list exclusions. Save comparison text locally. JSON previews report the reference and version or gap, including for nested tasks in a resumed plan.

@@ -15,14 +15,16 @@ from wade.config.loader import ConfigError
 from wade.config.recipes import recipe_names, resolve_recipe
 from wade.git.checkout import primary_checkout, snapshot
 from wade.git.delivery import origin_fingerprint
+from wade.models.activity import Exclusions
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import Checkout, TaskKey
-from wade.models.recipe import AcceptedPlan, DeliveryTarget, PlanMatch, Preview
+from wade.models.recipe import AcceptedPlan, DeliveryTarget, PlanMatch, Preview, Requirements
 from wade.models.task import Task, TaskState, format_task_ref, parse_task_refs
 from wade.providers import published
 from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
+from wade.services import associations, personal, requirements
 from wade.services.continuity import task_key
 from wade.services.delivery import plan_input, records
 from wade.services.project_setup import preferred_settings, resolve_target
@@ -44,7 +46,7 @@ def _downstream(line: str) -> bool:
     )
 
 
-def scope_digest(task: Task) -> str:
+def scope_digest(task: Task, documents: Requirements = ()) -> str:
     """A relabel or status change alone does not rewrite the task's brief."""
     task = task.model_copy(update={"body": task.body.rstrip()})
     if "<!-- wade:deps:start -->" in task.body:
@@ -70,18 +72,28 @@ def scope_digest(task: Task) -> str:
                 if s
             )
             task = task.model_copy(update={"body": body})
-    return hashlib.sha256(
+    digest = hashlib.sha256(
         task.model_dump_json(include={"id", "title", "body"}).encode()
     ).hexdigest()
+    return requirements.version(digest, documents)
 
 
-def read_task(root: Path, provider: ProviderConfig, key: TaskKey) -> Task:
+def read_task(
+    root: Path, provider: ProviderConfig, key: TaskKey, *, rules: Exclusions | None = None
+) -> Task:
+    if rules and key.task_id in rules.tasks:
+        raise ConfigError("This task is excluded by the project or personal settings.")
     try:
         if provider.name == ProviderID.GITHUB:
             task = GitHubProvider(provider).read_issue(key.scope, key.task_id)
         elif provider.name == ProviderID.CLICKUP:
             with closing(ClickUpProvider(provider)) as clickup:
-                task = clickup.read_workspace_task(key.task_id)
+                if rules and (rules.tasks or rules.lists):
+                    task, fact = clickup.resolve_task(key.task_id, time.monotonic() + 30)
+                    if not associations.permitted(fact, rules):
+                        raise ConfigError("The task or list is excluded or cannot be verified.")
+                else:
+                    task = clickup.read_workspace_task(key.task_id)
         else:
             task = MarkdownIssueProvider(provider, project_root=root).read_task(key.task_id)
     except (
@@ -205,6 +217,9 @@ def preview(
         accepted = prior.plan
     config = target.config
     key = task_key(checkout, config.provider, task_id)
+    rules = personal.delivery_rules(checkout.common_dir, config.exclude)
+    if task_id in rules.tasks:
+        raise ConfigError("This task is excluded by the project or personal settings.")
     custom_id = list_id = None
     if key.provider == ProviderID.CLICKUP:
         try:
@@ -212,6 +227,8 @@ def preview(
                 task, fact = clickup.resolve_task(task_id, time.monotonic() + 30)
         except (APIError, httpx.HTTPError, KeyError, TypeError, ValidationError):
             raise ConfigError("Cannot verify this ClickUp task. Check its ID and access.") from None
+        if not associations.permitted(fact, rules):
+            raise ConfigError("The task or list is excluded or cannot be verified.")
         key = task_key(checkout, config.provider, task.id)
         custom_id, list_id = fact.custom_id, fact.list_id
     else:
@@ -226,11 +243,14 @@ def preview(
         )
     if task.state == TaskState.CLOSED:
         raise ConfigError(f"Task {task_id!r} is closed. Check its status before implementation.")
-    digest = scope_digest(task)
+    documents = requirements.read(path, target, task.body)
+    digest = scope_digest(task, documents)
     if accepted and accepted.scope_digest != digest:
+        change = requirements.changes(accepted.requirements, documents)
         raise ConfigError(
             "The task changed after plan acceptance. Revisit it with wade plan --issue "
             f"{task_id} or use --use-brief for the current requirements."
+            + (f"\n{change}" if change else "")
         )
     if accepted and "plan_review" in config.project.required_reviews and not accepted.reviewed:
         raise ConfigError("This project requires plan review. Revisit the plan with wade plan.")
@@ -262,6 +282,7 @@ def preview(
         list_id=list_id,
         task=task,
         scope_digest=digest,
+        requirements=documents,
         plan=accepted,
         scaffold=prior.scaffold if prior else None,
         target=target,

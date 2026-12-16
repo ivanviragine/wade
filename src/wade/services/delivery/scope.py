@@ -1,0 +1,84 @@
+"""Review scope changes before resuming a writer or publishing its work."""
+
+from __future__ import annotations
+
+import difflib
+import shlex
+
+from wade.models.recipe import DeliveryTarget
+from wade.models.run import Reply, Run
+from wade.services import approval, delivery_preview, requirements
+from wade.services.delivery import gates, preparation, records
+from wade.services.delivery.records import DeliveryError
+from wade.services.project_setup import resolve_target
+
+
+def reconcile(run: Run, target: DeliveryTarget) -> Reply | None:
+    current = preparation.current_task(run, target)
+    documents = requirements.read(run.root, target, current.body)
+    digest = delivery_preview.scope_digest(current, documents)
+    previous = run.preview.task
+    plan = preparation.current_plan(run, target)
+    updated = run.preview.model_copy(
+        update={"task": current, "scope_digest": digest, "requirements": documents, "plan": plan}
+    )
+    before, after = requirements.agreement(run.preview), requirements.agreement(updated)
+    if before == after:
+        if current.keep_open and not previous.keep_open:
+            run.preview = updated
+            records.save(run)
+        return None
+    change = requirements.changes(run.preview.requirements, documents)
+    if plan and (
+        plan.scope_digest != digest
+        or (run.preview.plan and run.preview.plan.reviewed and not plan.reviewed)
+    ):
+        command = shlex.join(["wade", "plan", "--issue", current.id, "--base", target.base])
+        raise DeliveryError(
+            f"The accepted plan needs review for the new scope. Run {command} and resume.\n{change}"
+        )
+    changes = "\n".join(
+        difflib.unified_diff(
+            [
+                previous.title,
+                *previous.body.splitlines(),
+                *(run.preview.plan.content.splitlines() if run.preview.plan else []),
+            ],
+            [
+                current.title,
+                *current.body.splitlines(),
+                *(plan.content.splitlines() if plan else []),
+            ],
+            lineterm="",
+            n=1,
+        )
+    )
+    if pending := gates.decide(
+        run,
+        "scope",
+        gates.digest(before, after),
+        f"Task requirements changed.\n{change}\n{changes[:2500]}"
+        "\nAccept scope and repeat verification?",
+    ):
+        return pending
+    run.preview = updated
+    run.publication.covers_task = False
+    run.publication.delivered = None
+    run.publication.reviewed_base = None
+    records.save(run)
+    return None
+
+
+def before_writer(run: Run) -> Reply | None:
+    """Show the changed inputs before paying for a new writer turn."""
+    base = run.preview.target.base
+    pending = reconcile(run, resolve_target(run.root, explicit=base))
+    if not pending or not pending.question:
+        return pending
+    if not approval.confirm_action(pending.question.description, preparation.resume_command(run)):
+        return Reply(kind="parked", message="Scope left unchanged. Resume when ready.")
+    run.approvals.append(pending.question)
+    records.save(run)
+    if reconcile(run, resolve_target(run.root, explicit=base)):
+        raise DeliveryError("The scope changed again during confirmation. Resume to review it.")
+    return None

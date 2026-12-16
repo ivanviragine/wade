@@ -430,3 +430,32 @@ def test_clickup_workspace_and_opaque_id(project: Path, monkeypatch: pytest.Monk
     with pytest.raises(ConfigError) as malformed:
         preview(project, key.task_id)
     assert "PRIVATE CONTENT" not in str(malformed.value)
+
+
+@pytest.mark.parametrize("rule", ["lists: [restricted]", "tasks: [PAY-142]", "tasks: [01A]"])
+def test_clickup_preview_respects_the_native_id_alias_and_actual_list(
+    project: Path, monkeypatch: pytest.MonkeyPatch, rule: str
+) -> None:
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "fake")
+    settings = propose(
+        project, ai=AIToolID.CODEX, provider=ProviderID.CLICKUP, team_id="t", list_id="l"
+    )
+    publish_config(project, settings.content.decode() + "\nexclude: {" + rule + "}\n")
+    response = Mock(
+        return_value={
+            "id": "01A",
+            "custom_id": "PAY-142",
+            "team_id": "t",
+            "name": "Sensitive",
+            "status": {"status": "Open"},
+            "list": {"id": "restricted"},
+        }
+    )
+    monkeypatch.setattr(HTTPClient, "get", response)
+    for task in ("01A", "PAY-142"):
+        with pytest.raises(ConfigError, match="excluded"):
+            preview(project, task)
+    if rule.startswith("lists"):
+        response.return_value.pop("list")
+        with pytest.raises(ConfigError, match="cannot be verified"):
+            preview(project, "01A")

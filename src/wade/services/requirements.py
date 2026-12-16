@@ -1,0 +1,198 @@
+"""Resolve the requirements named by a brief, without following links recursively."""
+
+from __future__ import annotations
+
+import difflib
+import hashlib
+import re
+from fnmatch import fnmatchcase
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
+
+from markdown_it import MarkdownIt
+
+from wade.git.checkout import checkout_locations, origin_repository
+from wade.git.delivery import committed_file
+from wade.git.repo import GitError
+from wade.models.recipe import DeliveryTarget, Preview, Requirement, Requirements
+from wade.models.run import PlanRun
+from wade.services import personal
+
+_LABEL = r"(?:prd|(?:product )?requirements?(?: doc(?:ument)?)?|spec(?:ification)?)"
+_PREFIX = re.compile(rf"^{_LABEL}\s*:\s*", re.I)
+_NAME = re.compile(rf"^{_LABEL}\s*:?$", re.I)
+_MAX_FILES = 4
+_MAX_BYTES = 32768
+
+
+def sources(brief: str) -> tuple[str, ...]:
+    """Recognize explicit labels and Markdown links. Ignore examples and incidental links."""
+    if not re.search(_LABEL, brief, re.I):
+        return ()
+    found: dict[str, None] = {}
+    section = heading = 0
+    for token in MarkdownIt("commonmark").parse(brief):
+        if token.type == "heading_open":
+            heading = int(token.tag[1:])
+            if heading <= section:
+                section = 0
+        elif token.type == "heading_close":
+            heading = 0
+        if token.type != "inline":
+            continue
+        line = link = label = ""
+        for child in token.children or []:
+            if child.type == "link_open":
+                link = str(child.attrGet("href") or "")
+                label = ""
+            elif child.type == "link_close":
+                if link and (
+                    section or _PREFIX.match(line.strip()) or _NAME.fullmatch(label.strip())
+                ):
+                    found[link] = None
+                link = ""
+                line = ""
+            elif child.type in ("softbreak", "hardbreak"):
+                line = ""
+            elif child.type in ("text", "code_inline"):
+                if link:
+                    label += child.content
+                    continue
+                if child.type == "code_inline" and not line.strip() and not section:
+                    continue
+                line += child.content
+                value = line.strip()
+                if heading and _NAME.fullmatch(value):
+                    section = heading
+                if _PREFIX.match(value) or section:
+                    path = _PREFIX.sub("", value).strip().strip("<>")
+                    if re.fullmatch(
+                        r"(?:https?://\S+|[^\s\[\]]+\.(?:mdx?|txt|rst)(?:#\S+)?)", path, re.I
+                    ):
+                        found[path] = None
+    return tuple(found)
+
+
+def _path(root: Path, source: str, target: DeliveryTarget) -> str | None:
+    path = unquote(source.split("#", 1)[0])
+    if path.startswith("https://github.com/"):
+        repo = origin_repository(root)
+        if repo and path.lower().startswith(f"https://{repo}/"):
+            relative = path[len(f"https://{repo}/") :]
+            for ref in (target.base, target.revision):
+                prefix = f"blob/{ref}/"
+                if relative.startswith(prefix):
+                    path = relative[len(prefix) :]
+                    break
+    if ":" in path or path.startswith("/") or "\\" in path or not path.isprintable():
+        return None
+    return PurePosixPath(path).as_posix()
+
+
+def read(root: Path, target: DeliveryTarget, brief: str) -> Requirements:
+    """Use only regular text blobs from the chosen base. Never read a writer's edits."""
+    return _read(root, target, sources(brief))
+
+
+def refresh(root: Path, target: DeliveryTarget, documents: Requirements) -> Requirements:
+    return _read(root, target, tuple(doc.source for doc in documents))
+
+
+def _read(root: Path, target: DeliveryTarget, refs: tuple[str, ...]) -> Requirements:
+    if not refs:
+        return ()
+    root, common = checkout_locations(root)
+    rules = personal.delivery_rules(common, target.config.exclude)
+    documents = []
+    remaining = _MAX_BYTES
+    for source in refs[:_MAX_FILES]:
+        path = _path(root, source, target)
+        if path is None:
+            documents.append(Requirement(source=source, gap="Needs a repository path or a reader"))
+            continue
+        if not personal.included(path, rules) or any(
+            fnmatchcase(target.base, pattern) for pattern in rules.branches
+        ):
+            documents.append(Requirement(source=source, gap="Excluded"))
+            continue
+        if PurePosixPath(path).suffix.lower() not in {".md", ".mdx", ".txt", ".rst"}:
+            documents.append(Requirement(source=source, gap="Unsupported document type"))
+            continue
+        try:
+            data = committed_file(root, target.revision, path, max_bytes=remaining)
+            if data and b"\x00" not in data and (content := data.decode("utf-8")).strip():
+                documents.append(
+                    Requirement(
+                        source=source, version=hashlib.sha256(data).hexdigest(), content=content
+                    )
+                )
+                remaining -= len(data)
+                continue
+            gap = "Missing or empty on the selected base"
+        except UnicodeError:
+            gap = "Needs UTF-8 text"
+        except ValueError:
+            gap = "Exceeds the 32 KiB total for linked requirements"
+        except GitError:
+            gap = "Cannot read a regular file on the selected base"
+        documents.append(Requirement(source=source, gap=gap))
+    if len(refs) > _MAX_FILES:
+        documents.append(Requirement(source="Other references", gap="Only four documents included"))
+    return tuple(documents)
+
+
+def version(digest: str, documents: Requirements) -> str:
+    if not documents:
+        return digest
+    value = hashlib.sha256(digest.encode())
+    for document in documents:
+        value.update(document.model_dump_json(exclude={"content"}).encode())
+    return value.hexdigest()
+
+
+def plan_scope(plan: PlanRun) -> str:
+    """A proposal may itself define the brief for a new task on another base."""
+    digest = plan.scope_digest
+    for item in plan.tasks:
+        digest = version(digest, item.requirements)
+    return digest
+
+
+def agreement(request: Preview) -> str:
+    """Plan review binds the brief. Code and checks also depend on the accepted plan."""
+    if not request.plan:
+        return request.scope_digest
+    return hashlib.sha256((request.scope_digest + request.plan.content).encode()).hexdigest()
+
+
+def summary(document: Requirement) -> str:
+    return f"{document.source} · {document.gap or (document.version or '')[:12]}"
+
+
+def material(brief: str, documents: Requirements) -> str:
+    return "\n\n".join([brief, *(f"{summary(d)}\n{d.content}".strip() for d in documents)])
+
+
+def changes(before: Requirements, after: Requirements) -> str:
+    """Show the actual change, including gaps, without redisplaying a newly excluded file."""
+    old = {d.source: d for d in before}
+    new = {d.source: d for d in after}
+    lines = []
+    for name in dict.fromkeys((*old, *new)):
+        left, right = old.get(name), new.get(name)
+        if left == right:
+            continue
+        if not left or not right or left.gap or right.gap:
+            lines.append(f"{name} · {right.gap or 'now available' if right else 'removed'}")
+            continue
+        lines.extend(
+            difflib.unified_diff(
+                left.content.splitlines(),
+                right.content.splitlines(),
+                fromfile=summary(left),
+                tofile=summary(right),
+                n=1,
+                lineterm="",
+            )
+        )
+    return "\n".join(lines)[:2500]
