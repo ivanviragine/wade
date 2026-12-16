@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from wade.cli.main import _should_register_update_hint, app
+from wade.cli.main import app
 from wade.git.checkout import primary_checkout, snapshot
 from wade.git.repo import GitError
 from wade.models.config import ProviderConfig, ProviderID
@@ -80,8 +80,6 @@ def test_cross_tool_checkpoint_preserves_dirty_work(
     )
     assert git(root, "show", ":first file.md") == b"# Test Repo\n"
     assert (root / "first file.md").read_text() == "unstaged secret"
-    for command in ("park", "resume"):
-        assert not _should_register_update_hint(command, ["wade", command])
 
 
 def test_worktrees_repark_and_disambiguate(

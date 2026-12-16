@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import stat
 from pathlib import Path
 from uuid import uuid4
 
@@ -10,11 +13,11 @@ from pydantic import ValidationError
 
 from wade.git.checkout import checkout_locations
 from wade.git.delivery import remote_target
-from wade.models.plan_bundle import PlanBundle, PlanMember
+from wade.models.plan_bundle import BUNDLE_MARKER, PlanBundle, PlanMember
 from wade.models.recipe import Requirements
 from wade.models.run import PlanInput, PlanRun, ProposedTask
 from wade.models.task import Complexity, PlanFile
-from wade.services import interactive_plan_service, native_plan_service, requirements
+from wade.services import requirements
 from wade.services.delivery import records
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import resolve_target
@@ -25,6 +28,43 @@ from wade.utils.markdown import scan_markdown_structure
 
 _INPUT = ("delivery", "plan-input")
 _LIMIT = 2_000_000
+
+
+def read_artifact(path: Path) -> str:
+    """Read one explicitly named native artifact, bounded and without following a link."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("Plan source must be a regular file")
+        data = stream.read(_LIMIT + 1)
+    if len(data) > _LIMIT:
+        raise ValueError("Plan source exceeds the 2 MB import limit")
+    return data.decode("utf-8")
+
+
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate field in plan bundle")
+        result[key] = value
+    return result
+
+
+def parse_artifact(markdown: str) -> PlanBundle:
+    """Accept one Markdown plan or one explicit envelope, never infer task boundaries."""
+    if not markdown.strip() or len(markdown.encode("utf-8")) > _LIMIT:
+        raise ValueError("native plan is blank or exceeds the 2 MB import limit")
+    if not markdown.strip().startswith("<!-- wade:plan-bundle:"):
+        return PlanBundle(plans=(PlanMember(filename="PLAN.md", markdown=markdown),))
+    match = re.fullmatch(
+        re.escape(BUNDLE_MARKER) + r"\s*```json\s*\n(.*)\n```\s*",
+        markdown.strip(),
+        re.DOTALL,
+    )
+    if match is None:
+        raise ValueError("malformed or unsupported WADE plan bundle envelope")
+    return PlanBundle.model_validate(json.loads(match[1], object_pairs_hook=_unique_keys))
 
 
 def parse(member: PlanMember) -> PlanFile:
@@ -85,12 +125,12 @@ def read(files: list[Path], *, stdin: str | None = None, explanation: str = "") 
         if stdin is not None:
             if files:
                 raise DeliveryError("Choose files or stdin for one handoff.")
-            source = native_plan_service.parse_artifact(stdin)
+            source = parse_artifact(stdin)
         else:
             members = []
             size = 0
             for path in files:
-                text = interactive_plan_service.read_artifact(path)
+                text = read_artifact(path)
                 size += len(text.encode())
                 if size > _LIMIT:
                     raise DeliveryError("The complete plan exceeds 2 MB.")

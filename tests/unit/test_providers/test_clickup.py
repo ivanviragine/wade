@@ -8,7 +8,6 @@ import httpx
 import pytest
 
 from wade.models.config import ProviderConfig, ProviderID
-from wade.models.review import PRComment, PRReviewStatus
 from wade.models.task import Complexity, Label, TaskState
 from wade.providers.clickup import ClickUpProvider, _parse_clickup_task
 from wade.utils.http import APIError
@@ -610,32 +609,7 @@ class TestRemoveLabel:
 
 
 # ---------------------------------------------------------------------------
-# Project board operations
-# ---------------------------------------------------------------------------
-
-
-class TestMoveToInProgress:
-    def test_success(self, provider: ClickUpProvider) -> None:
-        provider._client = MagicMock()
-        provider._client.put.return_value = _make_raw_task(status="in progress")
-
-        result = provider.move_to_in_progress("abc123")
-
-        assert result is True
-        call_json = provider._client.put.call_args[1]["json"]
-        assert call_json["status"] == "in progress"
-
-    def test_failure_returns_false(self, provider: ClickUpProvider) -> None:
-        provider._client = MagicMock()
-        provider._client.put.side_effect = APIError(500, "server error")
-
-        result = provider.move_to_in_progress("abc123")
-
-        assert result is False
-
-
-# ---------------------------------------------------------------------------
-# Space ID resolution
+# ClickUp space configuration
 # ---------------------------------------------------------------------------
 
 
@@ -669,58 +643,8 @@ class TestResolveSpaceId:
 
 
 # ---------------------------------------------------------------------------
-# PR-review delegation to GitHub
+# Status and task recovery
 # ---------------------------------------------------------------------------
-
-
-class TestPRReviewDelegation:
-    """ClickUp tasks live in ClickUp; PRs flow through GitHub."""
-
-    def _build(self) -> tuple[ClickUpProvider, MagicMock]:
-        gh = MagicMock()
-        with patch.dict("os.environ", {"CLICKUP_API_TOKEN": "pk_test"}):
-            provider = ClickUpProvider(CLICKUP_CONFIG, github_provider=gh)
-        return provider, gh
-
-    def test_get_pr_review_threads_delegates(self) -> None:
-        provider, gh = self._build()
-        gh.get_pr_review_threads.return_value = ["t1"]
-        assert provider.get_pr_review_threads(42) == ["t1"]
-        gh.get_pr_review_threads.assert_called_once_with(42)
-
-    def test_resolve_review_thread_delegates(self) -> None:
-        provider, gh = self._build()
-        gh.resolve_review_thread.return_value = True
-        assert provider.resolve_review_thread("THREAD_ID") is True
-        gh.resolve_review_thread.assert_called_once_with("THREAD_ID")
-
-    def test_get_pr_issue_comments_delegates(self) -> None:
-        provider, gh = self._build()
-        expected = [PRComment(login="u", body="hi")]
-        gh.get_pr_issue_comments.return_value = expected
-        assert provider.get_pr_issue_comments(7) == expected
-        gh.get_pr_issue_comments.assert_called_once_with(7)
-
-    def test_get_pr_review_status_delegates(self) -> None:
-        provider, gh = self._build()
-        status = PRReviewStatus()
-        gh.get_pr_review_status.return_value = status
-        assert provider.get_pr_review_status(99) is status
-        gh.get_pr_review_status.assert_called_once_with(99)
-
-    def test_get_repo_nwo_delegates(self) -> None:
-        provider, gh = self._build()
-        gh.get_repo_nwo.return_value = "owner/repo"
-        assert provider.get_repo_nwo() == "owner/repo"
-        gh.get_repo_nwo.assert_called_once_with()
-
-    def test_inner_github_provider_lazy_init(self) -> None:
-        with patch.dict("os.environ", {"CLICKUP_API_TOKEN": "pk_test"}):
-            provider = ClickUpProvider(CLICKUP_CONFIG)
-        assert provider._pr_github is None
-        gh = provider._pr_gh()
-        assert gh is not None
-        assert provider._pr_gh() is gh
 
 
 @pytest.mark.parametrize(
@@ -807,66 +731,3 @@ def test_filtered_full_page_does_not_hide_later_matches(
     )
     assert [task.id for task in tasks] == ["retained-done"]
     assert [c.kwargs["params"]["page"] for c in provider._client.get.call_args_list] == ["0", "1"]
-
-
-class TestFindParentIssue:
-    """Exact tracking-parent lookup across the configured List (#490)."""
-
-    def test_scans_every_page_for_the_exact_child(self, provider: ClickUpProvider) -> None:
-        provider._client = MagicMock()
-        provider._client.get.side_effect = [
-            {
-                "tasks": [_make_raw_task(task_id="near", description="- [ ] clickup:abc12345")]
-                + [_make_raw_task(task_id=f"filler-{index}") for index in range(99)]
-            },
-            {
-                "tasks": [
-                    _make_raw_task(task_id="abc1234", description="- [ ] clickup:abc1234"),
-                    _make_raw_task(task_id="parent", description="- [x] clickup:abc1234 — done"),
-                ]
-            },
-        ]
-
-        assert provider.find_parent_issue("abc1234", label="feature-plan") == "parent"
-
-        first, second = provider._client.get.call_args_list
-        assert first.kwargs["params"]["page"] == "0"
-        assert second.kwargs["params"]["page"] == "1"
-        assert first.kwargs["params"]["tags[]"] == "feature-plan"
-        assert first.kwargs["params"]["list_ids[]"] == "901"
-        assert first.kwargs["params"]["include_closed"] == "false"
-
-    def test_legacy_hash_checklist_matches_exactly(self, provider: ClickUpProvider) -> None:
-        provider._client = MagicMock()
-        provider._client.get.return_value = {
-            "tasks": [
-                _make_raw_task(task_id="other", description="- [ ] #ABC1234\n- [ ] #abc12"),
-                _make_raw_task(task_id="legacy", description="- [ ] #abc1234 — child"),
-            ]
-        }
-        assert provider.find_parent_issue("abc1234") == "legacy"
-
-    def test_closed_candidates_and_prose_are_ignored(self, provider: ClickUpProvider) -> None:
-        provider._client = MagicMock()
-        provider._client.get.return_value = {
-            "tasks": [
-                _make_raw_task(
-                    task_id="closed",
-                    status="closed",
-                    status_type="closed",
-                    description="- [ ] clickup:abc1234",
-                ),
-                _make_raw_task(task_id="prose", description="Mentions clickup:abc1234 only."),
-            ]
-        }
-        assert provider.find_parent_issue("abc1234") is None
-        assert provider._client.get.call_count == 1
-
-    def test_lookup_failure_is_not_absence(self, provider: ClickUpProvider) -> None:
-        provider._client = MagicMock()
-        provider._client.get.side_effect = [
-            {"tasks": [_make_raw_task(task_id=f"filler-{index}") for index in range(100)]},
-            APIError(500, "outage"),
-        ]
-        with pytest.raises(APIError):
-            provider.find_parent_issue("abc1234")

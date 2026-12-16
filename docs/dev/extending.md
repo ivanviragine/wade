@@ -1,69 +1,50 @@
 # Extending WADE
 
-Step-by-step guides for common extension tasks. For architecture context, see `docs/dev/architecture.md`.
+Start from the [architecture guide](architecture.md). Use the nearest
+command and its tests as examples of the current behavior.
 
-## Adding a New Subcommand to `task`
+## Add a command
 
-The task CLI is in `src/wade/cli/task.py`, business logic in `src/wade/services/task_service.py`. When adding a new subcommand:
+Define typed inputs and results in `src/wade/models/`. Put the operation
+in a service, with any Git and provider details in their respective layers.
+Parse flags and render results in `src/wade/cli/`. Register the command
+in the appropriate Typer group. Make help work without a project and keep
+JSON on stdout separate from diagnostics.
 
-1. **Implement the service method** — Add the business logic in `task_service.py` (or a new service if warranted)
-2. **Wire the CLI** — Add a Typer command function in `cli/task.py` with appropriate options/arguments
-3. **Add models** — If the subcommand introduces new data types, add them to `models/task.py`
-4. **Update help** — Typer generates help automatically from docstrings and `help=` parameters
-5. **Update docs** — README.md (user-facing), skill files (agent-facing)
+Use the same service for the terminal, the [personal skill](skills-system.md)
+and cockpit actions. Present the actual target and effect before a write.
+Recheck the decision against current evidence. Cover the admitted action,
+a declined action and a changed target.
 
-## Adding a New AI Tool
+## Add an AI tool or method
 
-AI tool adapters (`AbstractAITool` subclasses, using `__init_subclass__` auto-registration) live in the external [`crossby`](https://github.com/ivanviragine/crossby) package, not in this repo — see `docs/dev/architecture.md` for the full list of what moved there. Adding a new AI tool means adding an adapter in crossby, then in wade: bump the `crossby` pin in `pyproject.toml`, and add the tool's binary name to `README.md`'s "Supported AI Tools" table. No changes to wade's `services/` or `cli/` are needed unless the tool needs command-specific handling.
+Implement tool-specific launch, structured responses, terminal behavior
+and usage in [Crossby](https://github.com/ivanviragine/crossby). Adopt a
+released API with a matching dependency range, lockfile and public contract
+tests. A recipe may use only capabilities supported for its selected steps.
 
-### Native planning collectors
+For a new method, keep workflow commands out of the methodology. Add the
+asset and reference in `models/skill.py` when shipping a built-in. Verify
+resolution against the pinned base and from a clean wheel installation.
 
-For **planning collectors**, activation-only `supports_plan_mode` is insufficient.
-Adopt a published Crossby release with complete-session metadata, public
-`preflight_plan_session`, `run_plan_session`, and supported `PlanCommandPolicy`.
-Update `pyproject.toml`, the tracked `uv.lock`, and the Crossby contract tripwire
-together, then verify without local sources or PR overrides. Do not manually
-bump WADE's version. Temporary isolated development must record the full SHA.
-WADE must not add tool-specific flags, protocol parsing, private collectors,
-storage scraping, or an editing-mode fallback to make a collector eligible.
+## Add a tracker
 
-Extend tests at the public request/result/interaction boundary, plus deterministic
-CLI handoff tests. An artifact source need not support a requested output path:
-WADE imports returned Markdown using the same explicit one/multi-plan contract.
-Validate native regressions against the adopted release (see
-[testing](testing.md#native-planning-dependency-validation)); do not equate mocked
-success with installed/authenticated all-tool success.
+Define its identity and configuration, including how to scope credentials
+without storing tokens. Implement task operations and bounded daily reads
+under `providers/`. Register selection in project and personal services.
+Preserve native task IDs, list exclusions, exact readback and partial
+coverage. GitHub PR identity stays independent of task identity.
 
-## Adding a New Provider
-
-The provider system uses `AbstractTaskProvider` ABC (`src/wade/providers/base.py`) with `GitHubProvider`, `ClickUpProvider`, and `MarkdownIssueProvider` as current implementations. Unlike AI tools (which are external, via crossby), providers are local to wade and use a registry pattern. To add a new provider (e.g., Linear, Jira):
-
-1. Create `src/wade/providers/<provider_name>.py`
-2. Implement all abstract methods from `AbstractTaskProvider`
-3. Add the provider ID to `ProviderID` enum in `models/config.py`
-4. Register the provider in `providers/__init__.py` via `register_provider(ProviderID.YOUR_ID, YourProvider)` (use a lazy loader for optional dependencies)
-
-Providers that support planning handoff recovery must also implement
-`find_tasks_by_body_marker`. It must exhaustively search the provider's open
-tasks for the exact durable marker; a bounded task-list page can miss a task
-created before a local recovery-progress write failed, causing a duplicate.
-
-Task IDs are opaque, authoritative strings: return the provider's exact ID in
-`Task.id` and accept it unchanged in every method. Do not assume digits — WADE
-encodes branch/path identity (`utils/task_identity.py`) and renders references
-under the provider's `ProviderID` value as namespace (`<provider>:<id>`; only
-GitHub uses PR closing keywords). Implement `find_parent_issue` with the shared
-`parse_tracking_child_ids(..., provider=...)` parser and an exhaustive scan
-whose failures raise rather than return `None`.
-
-Non-GitHub providers (ClickUp, Markdown) still need PRs and PR-review APIs, which are GitHub-only. They get these by composing `GitHubPRDelegateMixin` (`providers/_pr_delegate.py`), which routes PR/review calls through `gh` while task CRUD stays on the provider's own backend.
+Exercise the same provider across task commands, preview, personal links,
+delivery, feedback and status suggestions. Include an opt-in live smoke
+test and a deterministic transport fixture. See [testing](testing.md).
 
 ## Version Bumping
 
 Release Please maintains one pending release PR from unreleased Conventional
 Commits. It updates `src/wade/__init__.py`, `pyproject.toml`, `uv.lock`, the release
 manifest and `CHANGELOG.md` together. Merge that reviewed PR after required CI
-and review are clear to approve shipping; tagging, package verification, PyPI
+and review are clear to approve shipping. Tagging, package verification, PyPI
 upload and GitHub release finalization are automatic. Follow the
 [release guide](releases.md) for App setup, exact version overrides and recovery.
 The old `auto_version.py` entry point refuses to mutate managed releases.

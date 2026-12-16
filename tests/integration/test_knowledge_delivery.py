@@ -222,7 +222,7 @@ def test_writer_cannot_submit_its_own_acceptance_event(
     assert not project.mutations and not run.checks
 
 
-@pytest.mark.parametrize("kind", ["assessment", "utility", "invalid"])
+@pytest.mark.parametrize("kind", ["assessment", "utility", "invalid", "redirected"])
 def test_cannot_publish_an_unapproved_history_change(
     project: Host, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
@@ -245,7 +245,11 @@ def test_cannot_publish_an_unapproved_history_change(
         run = records.claim(records.load(run.common, run.id), resume=True)
         run.phase = "closing"
         content = json.dumps({**event, "outcome": "contradicted"})
-    elif kind == "utility":
+    elif kind in ("utility", "redirected"):
+        if kind == "redirected":
+            notes = run.checkout / "NOTES.md"
+            notes.rename(run.checkout / "different.md")
+            notes.symlink_to("different.md")
         content = UtilityEvent(
             event_id="worker", entry_id=ENTRY, feedback="useful", recorded_at=datetime.now(UTC)
         ).model_dump_json()

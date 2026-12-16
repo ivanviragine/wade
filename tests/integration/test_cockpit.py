@@ -104,6 +104,10 @@ def test_use_a_private_origin_and_explicit_refresh(
                     assert res.status_code == 200 and "no-store" in res.headers["cache-control"]
                     assert "frame-ancestors 'none'" in res.headers["content-security-policy"]
                     assert server.token not in res.text and "code.py" not in res.text
+                    if file == "/":
+                        assert 'aria-label="Color theme"' in res.text
+                        for choice in ("System", "Light", "Dark"):
+                            assert f">{choice}</option>" in res.text
                 endpoint = "/api/today"
                 assert client.get(endpoint).status_code == 404
                 assert client.get("/.git/config").status_code == 404

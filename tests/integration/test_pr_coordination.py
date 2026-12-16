@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from typing import Any
@@ -13,8 +14,11 @@ from tests.integration import test_delivery, test_delivery_status, test_feedback
 from tests.integration.delivery_project import PR, fake_writer, git
 from tests.integration.test_delivery import CONFIG, SUBMIT, Host, change_base, invoke
 from wade.git import candidate
+from wade.models.continuity import PullRequestKey
+from wade.models.published import PullHealth
 from wade.models.run import Run
 from wade.providers import delivery as github
+from wade.providers import published
 from wade.services import approval
 from wade.services.delivery import records
 from wade.ui import prompts
@@ -335,6 +339,82 @@ def test_preapproved_request_merge_and_task_close_only_after_verified_delivery(
     assert candidate.branch_tip(run.root, "trunk") != run.head
 
 
+def test_worktree_commands_follow_a_managed_checkout_until_verified_cleanup(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    host = site.host
+    before = list(site.requests)
+    rows = json.loads(invoke("worktree", "list", "--json"))
+    row = next(item for item in rows if item["task"] == "42")
+    assert (row["pr"], row["run_id"], row["phase"]) == (107, run.id, "published")
+    for selector in (run.branch, "42", str(run.checkout)):
+        assert invoke("cd", selector).strip() == str(run.checkout)
+
+    command = ("worktree", "remove", "42")
+    host.prompt.reset_mock()
+    assert "Cannot verify" in invoke(*command, code=1)
+    host.prompt.assert_not_called()
+    assert run.checkout.exists()
+    test_delivery_status.merge(host)
+    with monkeypatch.context() as patch:
+        patch.setattr(approval, "confirm_action", REAL_CONFIRM)
+        patch.setattr(approval, "can_confirm", lambda: False)
+        guidance = invoke(*command, code=1)
+        assert "wade worktree remove" in guidance and str(run.checkout) in guidance
+        assert "wade merge" not in guidance
+    assert run.checkout.exists()
+    assert "Removed" in invoke(*command)
+    host.prompt.assert_called_once()
+    assert not run.checkout.exists()
+    assert "Select one checkout" in invoke("cd", "42", code=1)
+    assert site.requests == before
+
+
+def test_reusing_a_branch_for_other_work_does_not_reuse_its_task(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    git(run.checkout, "commit", "--allow-empty", "-m", "Start separate work on the same branch")
+    assert invoke("cd", run.branch).strip() == str(run.checkout)
+    rows = json.loads(invoke("worktree", "list", "--json"))
+    row = next(item for item in rows if item["path"] == str(run.checkout))
+    assert row["task"] is row["pr"] is row["run_id"] is None
+    assert "Select one checkout" in invoke("cd", "42", code=1)
+
+
+def test_recreated_checkout_at_same_commit_does_not_inherit_cleanup(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    test_delivery_status.merge(site.host)
+    git(run.root, "worktree", "remove", str(run.checkout))
+    git(run.root, "worktree", "add", str(run.checkout), run.branch)
+    assert git(run.checkout, "rev-parse", "HEAD") == run.head
+    site.host.prompt.reset_mock()
+    assert invoke("cd", run.branch).strip() == str(run.checkout)
+    assert "Select one checkout" in invoke("cd", "42", code=1)
+    invoke("worktree", "remove", run.branch, code=1)
+    assert "preserved" in invoke(*MERGE, "--cleanup")
+    site.host.prompt.assert_not_called()
+    assert run.checkout.exists()
+
+
+def test_cleanup_preserves_unreadable_recovery_evidence(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    test_delivery_status.merge(site.host)
+    site.host.prompt.reset_mock()
+    key = hashlib.sha256(str(run.checkout).encode()).hexdigest()
+    marker = run.common / ".wade/review-recovery" / f"{key}.json"
+    marker.parent.mkdir(exist_ok=True)
+    marker.write_text("interrupted write")
+    assert "incomplete recovery" in invoke(*MERGE, "--cleanup")
+    assert run.checkout.exists() and marker.read_text() == "interrupted write"
+    site.host.prompt.assert_not_called()
+
+
 def test_external_merge_keeps_checkpoint_and_dirty_files(
     site: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -495,6 +575,81 @@ def test_no_approval_from_piped_stdin(site: GitHub, monkeypatch: pytest.MonkeyPa
         result = CliRunner().invoke(app, list(args), input="y\ny\n")
         assert result.exit_code == 1 and "separate terminal" in result.output
     assert not site.requests
+
+
+def test_edited_ignored_file_during_confirmation_prevents_removal(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    test_delivery_status.merge(site.host)
+    with (run.common / "info/exclude").open("a") as stream:
+        stream.write("\n.env.local\n")
+    local = run.checkout / ".env.local"
+    local.write_text("old")
+
+    def edit(*args: str) -> bool:
+        local.write_text("new")
+        return True
+
+    site.host.prompt.side_effect = edit
+    assert "preserved" in invoke(*MERGE, "--cleanup")
+    assert local.read_text() == "new"
+
+
+def test_new_ignored_file_in_existing_directory_prevents_removal(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    test_delivery_status.merge(site.host)
+    with (run.common / "info/exclude").open("a") as stream:
+        stream.write("\nscratch/\n")
+    scratch = run.checkout / "scratch"
+    scratch.mkdir()
+    (scratch / "old.txt").touch()
+
+    def another_file(*args: str) -> bool:
+        (scratch / "new.txt").write_text("keep me")
+        return True
+
+    site.host.prompt.side_effect = another_file
+    message = invoke(*MERGE, "--cleanup")
+    assert "preserved" in message
+    assert (scratch / "new.txt").read_text() == "keep me"
+
+
+def test_worktree_custom_identifier_is_an_exact_alias(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    run.preview = run.preview.model_copy(update={"custom_id": "PAY-142"})
+    records.save(run)
+    assert invoke("cd", "PAY-142").strip() == invoke("cd", "42").strip() == str(run.checkout)
+    assert "Select one checkout" in invoke("cd", "pay-142", code=1)
+
+
+def test_cleanup_rechecks_local_files_after_the_last_github_read(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    test_delivery_status.merge(site.host)
+    with (run.common / "info/exclude").open("a") as stream:
+        stream.write("\n.env.local\n")
+    late = run.checkout / ".env.local"
+    inspect = published.inspect
+
+    def finish_read(key: PullRequestKey) -> PullHealth:
+        result = inspect(key)
+        late.write_text("unsaved note")
+        return result
+
+    def approve(*args: str) -> bool:
+        monkeypatch.setattr(published, "inspect", finish_read)
+        return True
+
+    site.host.prompt.side_effect = approve
+    message = invoke(*MERGE, "--cleanup")
+    assert late.read_text() == "unsaved note"
+    assert "preserved" in message
 
 
 def test_cleanup_includes_ignored_paths_and_preserves_later_files(

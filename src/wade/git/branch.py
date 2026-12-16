@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shlex
 import stat
 import subprocess
 import uuid
@@ -485,41 +484,6 @@ def live_remote_head_exists(repo_root: Path, branch_name: str, remote: str = "or
     ):
         raise GitError(f"Malformed or ambiguous live remote response for {ref}: {result.stdout!r}")
     return True
-
-
-def preserve_and_align_branch(
-    repo_root: Path, branch_name: str, old_oid: str, selected_oid: str
-) -> str | None:
-    """Atomically preserve the observed tip and CAS-align a reserved branch.
-
-    Call only after Git has reserved this branch in the new recovery worktree.
-    A lock/CAS failure is never retried here: a changed tip needs fresh preparation.
-    """
-    ref = f"refs/heads/{branch_name}"
-    _run_git("check-ref-format", ref, cwd=repo_root)
-    for oid in (old_oid, selected_oid):
-        if len(oid) not in (40, 64) or any(c not in "0123456789abcdef" for c in oid):
-            raise GitError("Recovery requires full commit object identities")
-    if old_oid == selected_oid:
-        commands = f"start\nverify {ref} {old_oid}\nprepare\ncommit\n"
-        backup = None
-    else:
-        backup = f"refs/wade/recovery/{branch_name}/{old_oid}"
-        existing = resolve_ref_commit(repo_root, backup)
-        if existing is not None and existing != old_oid:
-            raise GitError(f"Recovery ref {backup} does not preserve the expected tip {old_oid}")
-        preserve = (
-            f"verify {backup} {old_oid}" if existing is not None else f"create {backup} {old_oid}"
-        )
-        commands = f"start\n{preserve}\nupdate {ref} {selected_oid} {old_oid}\nprepare\ncommit\n"
-    _run_git("update-ref", "--no-deref", "--stdin", cwd=repo_root, input_text=commands)
-    return backup
-
-
-def recovery_branch_command(repo_root: Path, backup_ref: str) -> str:
-    """Quote a non-forcing command that makes a preserved tip an ordinary branch."""
-    name = "recovered-" + backup_ref.rsplit("/", 1)[-1][:12]
-    return shlex.join(["git", "-C", str(repo_root), "branch", name, backup_ref])
 
 
 class ReviewTrackingError(GitError):

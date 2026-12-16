@@ -9,6 +9,9 @@ try {
 } catch { /* Private browsing may disable storage. The current tab still works. */ }
 
 const paths = {
+  system: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z M12 3v18 M15 6v12 M18 8v8",
+  light: "M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10Z M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
+  dark: "M20.9 13.2A9 9 0 0 1 10.8 3.1 9 9 0 1 0 20.9 13.2Z",
   terminal: "M3 4h18v16H3z M7 9l3 3-3 3m6 0h4",
   today: "M4 5h16v15H4z M8 3v4m8-4v4M4 10h16M8 14h3v2H8z",
   standup: "M5 3h14v18H5z M9 8h6m-6 4h6m-6 4h3",
@@ -42,6 +45,31 @@ function icon(name) {
   svg.append(path);
   return svg;
 }
+
+// Only save the palette for this browser origin.
+const theme = $("#theme");
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+function showTheme() {
+  const dark = theme.value === "dark" || (theme.value === "system" && systemDark.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  const picker = $(".theme");
+  picker.title = "Color theme · " + theme.selectedOptions[0].text;
+  picker.querySelector("svg")?.remove();
+  picker.prepend(icon(theme.value));
+}
+try {
+  const saved = localStorage.getItem("wade-theme");
+  if (saved === "dark" || saved === "light") theme.value = saved;
+} catch { /* Storage is optional. */ }
+showTheme();
+systemDark.onchange = showTheme;
+theme.onchange = () => {
+  showTheme();
+  try {
+    if (theme.value === "system") localStorage.removeItem("wade-theme");
+    else localStorage.setItem("wade-theme", theme.value);
+  } catch { /* The selected palette still applies in this tab. */ }
+};
 
 // Provider titles, file names, checkpoints and report lines are always plain text.
 function el(tag, cls, ...children) {
@@ -169,7 +197,7 @@ async function refresh() {
     const selected = selector.value;
     selector.replaceChildren(new Option("All repositories", ""), ...projects().map(s => new Option(s.project, s.project)));
     if (projects().some(s => s.project === selected)) selector.value = selected;
-    $("#fresh").textContent = (data.offline ? "Offline · " : "Updated ") + clock(data.refreshed);
+    $("#fresh").replaceChildren(data.offline ? "Offline " : "Updated ", el("time", "", clock(data.refreshed)));
     $("#date").textContent = new Date(data.day + "T12:00:00").toLocaleDateString([], {weekday:"long", month:"long", day:"numeric"});
     notice.textContent = "";
     if (detail.open) detail.close();

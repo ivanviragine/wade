@@ -15,7 +15,7 @@ from crossby.models.ai import AIToolID
 from typer.testing import CliRunner
 
 from wade.cli.main import app
-from wade.config.loader import ConfigError, parse_config_file
+from wade.config.loader import ConfigError
 from wade.git.repo import GitError
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import TaskKey
@@ -24,6 +24,7 @@ from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.services import approval, project_setup
 from wade.services.delivery_preview import preview, read_task
+from wade.services.knowledge_settings import knowledge_settings
 from wade.services.project_setup import propose, resolve_target, save_setup
 from wade.utils.http import HTTPClient
 
@@ -84,6 +85,29 @@ def approve(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert save_setup(propose(project), draft_only=False)
 
 
+def test_config_read_failure_is_actionable(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = project / ".wade.yml"
+    path.write_text(RULES)
+    read = Path.read_bytes
+
+    def denied(file: Path) -> bytes:
+        if file == path:
+            raise PermissionError("Access denied")
+        return read(file)
+
+    monkeypatch.setattr(Path, "read_bytes", denied)
+    with pytest.raises(ConfigError, match=r"Cannot read .*\.wade.yml"):
+        knowledge_settings(project)
+
+
+def test_init_uses_crossby_tier_effort(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mapping = project_setup.get_defaults("codex").model_copy(update={"complex_effort": "high"})
+    monkeypatch.setattr(project_setup, "get_defaults", lambda tool: mapping)
+    models = yaml.safe_load(propose(project, ai=AIToolID.CODEX).content)["models"]["codex"]
+    assert models["complex"]["effort"] == "high"
+    assert "effort" not in models["easy"]
+
+
 def test_fresh_setup_and_both_cli_views(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = project
     (root / "scripts").mkdir()
@@ -132,8 +156,7 @@ def test_fresh_setup_and_both_cli_views(project: Path, monkeypatch: pytest.Monke
     assert not git(root, "diff", "--cached", "--name-only")
     assert git(root, "worktree", "list", "--porcelain").count("worktree ") == 1
     assert runner.invoke(app, [*cmd, "--yolo"]).exit_code != 0
-    with pytest.raises(ConfigError, match="old workflow"):
-        parse_config_file(root / ".wade.yml")
+    assert runner.invoke(app, ["check-config"]).exit_code == 0
 
 
 def test_interactive_setup_requires_a_developer(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -232,6 +255,76 @@ def test_preview_on_another_branch_cannot_use_or_end_setup(
     assert resolve_target(project).base == "feature/checkout"
 
 
+def test_fresh_approval_takes_precedence_over_a_local_only_commit(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = project / ".wade.yml"
+    config.write_text(RULES + "project: {base_branch: trunk}\n")
+    git(project, "add", ".wade.yml")
+    git(project, "commit", "-m", "Unpublished starting configuration")
+    config.write_text(RULES + "project: {base_branch: feature/checkout}\n")
+    approve(project, monkeypatch)
+    selected = resolve_target(project)
+    assert selected.base == "feature/checkout" and selected.source == "init"
+    assert resolve_target(project, explicit="feature/checkout") == selected.model_copy(
+        update={"reason": "--base"}
+    )
+
+
+def test_publication_keeps_approved_branch_but_retires_local_rules(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = project / ".wade.yml"
+    config.write_text(RULES + "project: {base_branch: trunk}\n")
+    git(project, "add", ".wade.yml")
+    git(project, "commit", "-m", "Local project preferences")
+    branch = "feature/checkout"
+    config.write_text(RULES + f"project: {{base_branch: {branch}}}\n")
+    approve(project, monkeypatch)
+    peer = project.parent / "publisher"
+    git(project, "worktree", "add", "-b", "publisher", str(peer))
+    publish_config(peer, RULES.replace("codex", "claude"), branch)
+    for _ in range(2):
+        target = resolve_target(project)
+        assert target.base == branch and target.source == "base"
+        assert target.config.ai.default_tool == "claude"
+    git(peer, "rm", ".wade.yml")
+    git(peer, "commit", "-m", "Remove project settings")
+    git(peer, "push", "origin", f"HEAD:refs/heads/{branch}")
+    with pytest.raises(ConfigError, match="origin/feature/checkout"):
+        resolve_target(project)
+
+
+def test_older_preview_keeps_newer_approval(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    approve(project, monkeypatch)
+    peer = project.parent / "publisher"
+    git(project, "worktree", "add", "-b", "publisher", str(peer))
+    publish_config(peer, RULES)
+    remote = project_setup.remote_target
+
+    def during_lookup(root: Path, branch: str | None) -> tuple[str, str, str]:
+        result = remote(root, branch)
+        (project / ".wade.yml").write_text(RULES + "project: {base_branch: feature/checkout}\n")
+        approve(project, monkeypatch)
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(project_setup, "remote_target", during_lookup)
+        assert resolve_target(project).source == "base"
+    selected = resolve_target(project)
+    assert selected.base == "feature/checkout" and selected.source == "init"
+
+
+def test_committed_preference_replaces_an_outdated_setup(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve(project, monkeypatch)
+    branch = "feature/checkout"
+    publish_config(project, RULES + f"project: {{base_branch: {branch}}}\n", branch)
+    selected = resolve_target(project)
+    assert selected.base == branch and selected.source == "base"
+
+
 def test_changed_setup_keeps_last_approved_destination_for_lookup(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -266,7 +359,7 @@ def test_remote_rules_win_and_expire_initial_approval(
     assert result.target.revision == revision
     assert result.target.source == "base" and result.recipe.writer.tool == "claude"
     assert (project / ".wade.yml").read_text() == RULES
-    assert not (project / ".git/.wade/setup/approved.json").exists()
+    assert project_setup.preferred_settings(project, project / ".git") is None
     with pytest.raises(ConfigError, match="no matching"):
         resolve_target(project, explicit="feature/checkout")
 
@@ -281,24 +374,23 @@ def test_unsupported_remote_never_falls_back(
     publish_config(other, invalid)
     with pytest.raises(ConfigError, match="origin/trunk"):
         resolve_target(project)
-    assert not (project / ".git/.wade/setup/approved.json").exists()
+    assert project_setup.preferred_settings(project, project / ".git") is None
     assert (project / ".wade.yml").read_text() == RULES
 
 
 def test_concurrent_retirement_is_already_complete(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from wade.utils import safe_state
-
     approve(project, monkeypatch)
     publish_config(project, RULES)
-    original = safe_state.delete_state_file
+    remote = project_setup.remote_target
 
-    def remove_first(root: Path, dirs: tuple[str, ...], name: str) -> bool:
-        assert original(root, dirs, name)
-        return original(root, dirs, name)
+    def resolve_first(root: Path, branch: str | None) -> tuple[str, str, str]:
+        monkeypatch.setattr(project_setup, "remote_target", remote)
+        assert resolve_target(project).source == "base"
+        return remote(root, branch)
 
-    monkeypatch.setattr(safe_state, "delete_state_file", remove_first)
+    monkeypatch.setattr(project_setup, "remote_target", resolve_first)
     assert resolve_target(project).source == "base"
 
 
@@ -328,7 +420,7 @@ def test_unreadable_base_config_still_ends_setup(
     git(peer, "push", "origin", "HEAD:refs/heads/trunk")
     with pytest.raises(ConfigError, match=r"origin/trunk.*UTF-8"):
         resolve_target(project)
-    assert not (project / ".git/.wade/setup/approved.json").exists()
+    assert project_setup.preferred_settings(project, project / ".git") is None
 
 
 def test_committed_preference_and_pinned_rules_ignore_writer(project: Path) -> None:

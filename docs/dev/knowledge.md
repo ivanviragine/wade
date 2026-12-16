@@ -2,7 +2,7 @@
 
 Knowledge prose and `KNOWLEDGE.ratings.jsonl` are tracked in the owning worktree.
 The sidecar now also contains immutable, schema1 typed receipts. Legacy YAML and
-JSONL votes remain historical usefulness only; reads do not migrate them. First
+JSONL votes remain historical usefulness only. Reads do not migrate them. First
 owned append performs the existing deterministic YAML seed migration. Neither
 negative usefulness nor legacy stale counts hide claims by default.
 
@@ -13,13 +13,14 @@ publication (`branch-local`, `integrated`, `unavailable`), usefulness and histor
 relationships are independent. `knowledge check` derives claim-body SHA256,
 HEAD, ordinary tracked file blobs and UTC timestamp. Dirty/staged/untracked,
 missing, symlink and submodule evidence is refused before appending. Evidence
-paths marked skip-worktree or assume-unchanged fail closed: their hidden working
-bytes cannot establish committed proof. Normal injected AGENTS/gitignore flags
-do not block unrelated unflagged source paths, and no generated files are edited.
+paths marked skip-worktree or assume-unchanged are rejected. Their hidden working
+bytes cannot establish committed proof. The check reads the selected source files without editing generated files.
 Local object reads disable Git replacement objects as well as lazy fetching.
-Explicit
-JSON evidence additionally supports recorded tests, fetched URL snapshots and
+Explicit JSON evidence additionally supports recorded tests, fetched URL snapshots and
 PR/issue/ADR decisions. No command automatically runs tests or fetches URL bytes.
+
+Use a regular file at the configured knowledge path. A symlink can redirect
+its history lookup to a different file, even inside the same checkout.
 
 Reconciliation resolves target, configured main and effective PR base once and
 reads committed Git trees. It disables lazy object fetching and optional index
@@ -110,105 +111,25 @@ an accepted observation before submitting it, remove its pending receipt.
 If a writer edited the history file directly, restore those lines and use
 `knowledge feedback` for the observation.
 
-### Session bundles
+## Boundaries and verification
 
-Tracked mutation requires an attached linked implementation or PR-comment
-worktree with its current valid frozen task/session bundle and an immutable
-`.wade/knowledge-author.json` association to the original worktree path, branch,
-repository, provider and task. Switching branches cannot transfer authority or
-reassign that association through skill refresh. Legacy sessions missing it must
-explicitly refresh their frozen skills before authoring; they cannot synthesize
-an association through an ordinary read. Initial composition uses the effective
-configuration supplied to bootstrap even before main's configuration is copied
-into an older dependency checkout. Subsequent actor reads validate actual local
-configuration; normal preflight/full-bootstrap and plan-to-implementation
-transitions retain the same original author association. Main, detached
-planning/dependency analysis and all bounded delegations observe only, including
-when they share an author's checkout. Delegation sets a scoped child environment
-and distinct invocation identity, restores the parent environment on every exit,
-and cannot grant itself author authority via a methodology binding digest.
+`services/knowledge_settings.py` resolves the approved worker settings
+before consulting any file in a worker checkout. A personal checkout can
+read its local settings, inspect claims and record observations. A plan
+may carry observations, including per-member proposals for split plans.
+Neither path gives the observer authority to edit receipts.
 
-Observations persist directly in ignored Git-common-dir `.wade/knowledge/`
-partitions, not main's tracked sidecar. Each schema1 proposal retains repository
-identity, operation/session identity, provider, originating task when known,
-base commit, entry/body digest, original payload, proposal ID and optional plan
-member. Parent task bindings identify the actual persisted destination task. Bounded
-worker proposals use the registered base even if an author advances live HEAD;
-a changed claim snapshot requires a fresh operation rather than corrupting the
-repository queue.
-A completed planning parent records that association after task persistence and
-before offering child implementation or cleanup. Multi-plan observations without
-member ownership remain unresolved; another worktree cannot claim them by
-supplying a task number. Accept verifies repository/provider/task, original
-parent binding and unchanged claim. It writes an auditable neutral acceptance,
-never an assessment; a subsequent explicit check creates fresh committed proof.
-Acceptance payloads are canonicalized once under the shared queue lock, so valid
-same-task worktrees reuse the same timestamp and event bytes on repeated accept.
-Retain/discard/accepted/assessed dispositions keep original proposal bytes.
-Bounded plan reviewers retain their original parent session and reviewed member;
-in-plan dependency observers retain that parent, and are associated only when
-its actual persisted destination is unambiguous. Standalone dependency analysis
-records service-verified task identities and its frozen invocation before launch.
-A single verified destination remains usable after cleanup; multiple or failed
-lookups remain pending. All workers remain observation-only.
+`services/knowledge_ownership.py` checks the actual worktree, origin,
+current branch, run and terminal. Keep the edit lock shared with resume.
+`services/knowledge_proposals.py` verifies an observation against the
+original claim and the selected run or plan. An unrelated, stale or
+ambiguous observation stays pending. Never infer its owner from a branch
+name, a copied project file or the text of a claim.
 
-No bootstrap, review startup, completion or automatic retained-worktree sweep
-accepts feedback, drains main's old spool, resets tracked files or guesses owner.
-Legacy transport logs remain pending. `knowledge proposals recover --worktree`
-verifies the original retained parent's identity, archives full original bytes
-and payloads durably into the ignored queue, and preserves the source log. Add `--from-main` to recover only uncommitted
-main records bearing that original parent's explicit handoff ID; main bytes
-remain unchanged and foreign/unresolved records stay pending.
-Missing owner proof or corrupt/unsafe paths retain originals and report failure.
-Both native and validated collected parents support legacy recovery from actual
-persistence progress; neither relies on a synthetic completion flag. New
-observations survive disposable-worktree cleanup without a spool.
+`services/knowledge_store.py` appends typed events. The acceptance record
+lives under the shared Git directory. Closing verifies the candidate's
+tracked history before committing. Changes to ordinary source still go
+through the configured review and verification steps.
 
-Plan artifact protocol v2 adds typed `knowledge_proposals`; v1 historical votes
-remain readable. Session workflow revisions advance (plan4, implementation3,
-PR-comment3) so old bundles require explicit refresh/recovery validation rather
-than silent reinterpretation. For an intact retained native or collected parent,
-run `wade plan-session refresh <original .wade/plans>`: old frozen bytes are durably
-archived and original artifacts/identity/provider progress are preserved. Native
-refresh closes old review/completion gates before replacement; run a genuine fresh
-review for every plan, `plan-session done`, then `plan --recover`. Interrupted native
-refresh keeps a durable pending flag and requires the same explicit retry.
-Collected refresh creates no native completion state: `plan --recover` performs
-its existing parent review before persistence. An incomplete composition fails
-frozen-bundle validation; retry explicit refresh against the retained original.
-Refresh itself never dispatches a reviewer or provider mutation. Receipt/proposal event schemas begin at1; no
-session-manifest schema change is needed because proposal ownership freezes the
-actual operation/session and task association independently of methodology.
-
-A tolerant `knowledge get` read reports structural evidence problems and
-withholds correctness labels for invalid history, including conflicting payloads
-under one durable event ID. Raw prose remains readable; corrupted history never
-silently promotes the first payload to checked-current.
-
-## Boundaries and closing gates
-
-`models/knowledge.py` is pure typed data. `git/knowledge.py` owns local Git queries.
-`utils/knowledge_events.py` and `utils/knowledge_file.py` are pure folds/parsers
-that may import leaf models, never services. Ownership, append persistence,
-proposals, assessment and reconciliation services orchestrate; CLI only parses
-and renders. Generated session bundles/support projections are never edited.
-
-Knowledge changes must be committed before final review. Shared implementation
-and PR-comment completion runs authoritative read-only reconciliation after
-normal sync. Completion resolves the logical effective base to a full locally
-available object ID using its sync probe's remote-first branch order, including
-remote-only PR bases; it never fetches inside reconciliation. The closing gate pins the reviewed tip and the permitted actual base-merge tip.
-Direct late authored commits require fresh review and documentation. For clean
-sync reuse, knowledge prose blocks and legacy history must be unchanged from
-one parent, and typed history must be the exact immutable parent union. Concurrent
-ambiguous edits, added knowledge in an amended merge, multiple merge bases, or
-invalid snapshots require the normal fresh closing workflow. This comparison
-covers knowledge/history, not every non-knowledge source-tree change.
-Before and after every successful push, checks require a clean tree, repeat
-reconciliation, and verify the
-pinned tip. Push names the approved SHA explicitly, so a concurrent branch advance
-cannot substitute a later commit. A recovery merge on that pinned path requires
-fresh closing checks rather than re-keying an old review to a new candidate.
-Failures clear the done marker and prevent PR finalization; a push already made
-is not rolled back. This does not alter configured pass caps or sanctioned review
-exceptions. No `done.*` option weakens the knowledge structural gate.
+Use the knowledge tests in [the testing guide](testing.md#coverage-by-workflow)
+to check operation identity, drift, independent receipts and merges.

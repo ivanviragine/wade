@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import quote
 
 import structlog
@@ -24,15 +24,10 @@ from wade.models.task import (
     TaskState,
     parse_complexity_from_body,
     parse_complexity_from_labels,
-    parse_tracking_child_ids,
 )
-from wade.providers._pr_delegate import GitHubPRDelegateMixin
 from wade.providers.base import AbstractTaskProvider
 from wade.providers.daily import blocked_by, estimate_minutes, remaining
 from wade.utils.http import APIError, HTTPClient
-
-if TYPE_CHECKING:
-    from wade.providers.github import GitHubProvider
 
 logger = structlog.get_logger()
 
@@ -113,17 +108,12 @@ class MissingClickUpTokenError(ValueError):
     """The named credential is unset. No provider response or token is included."""
 
 
-class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
-    """ClickUp tasks + tags via REST API v2.
-
-    PRs continue to flow through GitHub, so PR-review thread / comment APIs
-    are delegated to an inner GitHubProvider via :class:`GitHubPRDelegateMixin`.
-    """
+class ClickUpProvider(AbstractTaskProvider):
+    """ClickUp tasks and tags via REST API v2."""
 
     def __init__(
         self,
         config: ProviderConfig | None = None,
-        github_provider: GitHubProvider | None = None,
     ) -> None:
         super().__init__(config)
 
@@ -149,7 +139,6 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
             },
         )
         self._space_id: str | None = None
-        self._init_pr_delegate(github_provider)
 
     # --- Issue CRUD ---
 
@@ -521,58 +510,6 @@ class ClickUpProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
                 task_id=task_id,
                 tag=label_name,
             )
-
-    # --- Parent / tracking-task detection ---
-
-    def find_parent_issue(self, task_id: str, label: str | None = None) -> str | None:
-        """Find the open tracking task whose checklist lists exactly *task_id*.
-
-        Scans every page of the configured List (constrained to the ``label``
-        tag when given) with the shared checklist parser, so ``- [ ]
-        clickup:abc1234`` and legacy ``- [ ] #abc1234`` items match while a
-        longer or differently-cased ID never does. Checked and unchecked items
-        both count, and the task itself is excluded. API failures propagate:
-        an incomplete scan is never reported as "no parent".
-        """
-        page = 0
-        while True:
-            params: dict[str, Any] = {
-                "page": str(page),
-                "subtasks": "false",
-                "include_closed": "false",
-                "include_markdown_description": "true",
-                "list_ids[]": self._list_id,
-            }
-            if label:
-                params["tags[]"] = label
-            data = self._client.get(f"/api/v2/team/{self._team_id}/task", params=params)
-            raw_tasks: list[dict[str, Any]] = data.get("tasks", [])
-            for raw in raw_tasks:
-                candidate = _parse_clickup_task(raw)
-                if candidate.id == task_id or candidate.state != TaskState.OPEN:
-                    continue
-                children = parse_tracking_child_ids(
-                    candidate.body, include_checked=True, provider=ProviderID.CLICKUP
-                )
-                if task_id in children:
-                    return candidate.id
-            if len(raw_tasks) < self._PAGE_SIZE:
-                return None
-            page += 1
-
-    # --- Project board operations ---
-
-    def move_to_in_progress(self, task_id: str) -> bool:
-        """Move a task to 'in progress' status."""
-        try:
-            self._client.put(
-                _task_path(task_id),
-                json={"status": "in progress"},
-            )
-            logger.info("clickup.moved_to_in_progress", task_id=task_id)
-            return True
-        except APIError:
-            return False
 
     # --- Internal helpers ---
 

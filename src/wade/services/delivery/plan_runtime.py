@@ -16,17 +16,37 @@ from crossby.ai_tools import (
     InteractiveSession,
     PlanSessionError,
     preflight_plan_session,
+    terminal_interaction_handler,
 )
 from crossby.ai_tools.plan_mode import PlanModeLaunchError
-from crossby.models.ai import PlanArtifactLocation, PlanSessionRequest
+from crossby.models.ai import (
+    PlanArtifactLocation,
+    PlanInteraction,
+    PlanInteractionOutcome,
+    PlanInteractionResponse,
+    PlanSessionRequest,
+)
 
 from wade.models.recipe import Participant, ResolvedRecipe
 from wade.models.run import Attempt, PlanInput, PlanRun
-from wade.services import native_plan_service, requirements
+from wade.services import requirements
 from wade.services.delivery import comitia, plan_input, records, runtime
 from wade.services.delivery.records import DeliveryError
+from wade.ui import prompts
 from wade.utils import safe_state
 from wade.utils.templates import load_prompt_template
+
+
+def interact(interaction: PlanInteraction) -> PlanInteractionResponse:
+    """Present native IDs/constraints; Crossby validates and transports every response."""
+    if not prompts.is_tty():
+        return PlanInteractionResponse(outcome=PlanInteractionOutcome.SKIPPED)
+    try:
+        return terminal_interaction_handler(interaction)
+    except EOFError:
+        return PlanInteractionResponse(outcome=PlanInteractionOutcome.SKIPPED)
+    except KeyboardInterrupt:
+        return PlanInteractionResponse(outcome=PlanInteractionOutcome.CANCELLED)
 
 
 def _directory(tool: AbstractAITool, root: Path) -> Path | None:
@@ -161,7 +181,7 @@ def generate(plan: PlanRun) -> PlanInput | None:
         else:
             result = adapter.run_plan_session(
                 _request(person, plan.checkout, prompt),
-                interaction_handler=native_plan_service.interact,
+                interaction_handler=interact,
             )
             if result.usage:
                 with suppress(ValueError):

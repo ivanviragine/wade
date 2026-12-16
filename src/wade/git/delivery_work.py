@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
 from wade.git import candidate
-from wade.git.checkout import _LOCAL_ENV, _read, _read_bytes
-from wade.git.pr import parse_origin_repository
-from wade.git.repo import GitError
+from wade.git.checkout import _read, _read_bytes, parse_origin_repository
+from wade.git.repo import GitError, git_environment
 from wade.models.run import Run
 
 
 def _git(path: Path, *args: str, index: Path | None = None, objects: Path | None = None) -> str:
-    env = {key: value for key, value in os.environ.items() if key not in _LOCAL_ENV}
+    env = git_environment()
     env.update(GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1")
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
@@ -69,8 +67,7 @@ def verify_destination(path: Path, repository: str) -> None:
         ).splitlines()
         if len(urls) != 1:
             raise GitError("Choose one origin destination before delivery.")
-        repo = parse_origin_repository(urls[0])
-        if f"{repo.host}/{repo.owner}/{repo.name}".lower() != repository:
+        if parse_origin_repository(urls[0]) != repository:
             raise GitError(
                 "Origin points to a different destination. Check the fetch and push URLs."
             )

@@ -13,6 +13,7 @@ from wade.git.repo import GitError
 from wade.git.worktree import create_worktree
 from wade.models.continuity import Snapshot
 from wade.models.run import Run
+from wade.utils import safe_state
 from wade.utils.gitref import is_valid_git_ref
 
 
@@ -39,6 +40,22 @@ def verify_source(run: Run) -> None:
         raise GitError("The checkout or origin changed. Check the delivery destination.")
 
 
+def _worktree_dir(run: Run) -> Path:
+    directory = Path(_read(run.checkout, "rev-parse", "--absolute-git-dir").removesuffix("\n"))
+    if directory.parent != run.common / "worktrees":
+        raise GitError("Expected a linked delivery worktree.")
+    return directory
+
+
+def owns_checkout(run: Run) -> bool:
+    """Git removes the private worktree directory even when the branch survives."""
+    try:
+        directory = _worktree_dir(run)
+    except GitError:
+        return False
+    return safe_state.read_state_file(directory, (), "checkout") == run.checkout_id.encode()
+
+
 def inspect(run: Run) -> Snapshot:
     verify_source(run)
     state = snapshot(run.checkout)
@@ -49,6 +66,7 @@ def inspect(run: Run) -> Snapshot:
         or place.repository != run.repository
         or place.branch != run.branch
         or not place.head
+        or not owns_checkout(run)
     ):
         raise GitError("The task worktree or branch changed. Restore it before continuing.")
     return state
@@ -107,11 +125,24 @@ def ensure_available(run: Run) -> None:
 def prepare(run: Run) -> None:
     ensure_available(run)
     create_worktree(run.root, run.branch, run.checkout, run.start)
+    if not safe_state.exclusive_write_state_file(
+        _worktree_dir(run), (), "checkout", run.checkout_id
+    ):
+        raise GitError("Cannot identify the new worktree. Kept it for inspection.")
     state = inspect(run)
     if state.checkout.head != run.start or state.changes:
         raise GitError(
             "New worktree differs from the approved start. Work preserved for inspection."
         )
+
+
+def ignored_stamp(checkout: Path, paths: tuple[str, ...]) -> str:
+    """Detect edits and replacements without reading secrets or hashing dependencies."""
+    digest = hashlib.sha256()
+    for name in paths:
+        info = (checkout / name).lstat()
+        digest.update(str((info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)).encode())
+    return digest.hexdigest()
 
 
 def ignored_paths(checkout: Path) -> tuple[str, ...]:
@@ -123,7 +154,5 @@ def ignored_paths(checkout: Path) -> tuple[str, ...]:
         "--others",
         "--ignored",
         "--exclude-standard",
-        "--directory",
-        "--no-empty-directory",
     )
     return tuple(filter(None, output.split("\0")))

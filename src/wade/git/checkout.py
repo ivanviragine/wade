@@ -2,36 +2,13 @@
 
 from __future__ import annotations
 
-import os
+import re
 import subprocess
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from wade.git.pr import parse_origin_repository
-from wade.git.repo import GitError
+from wade.git.repo import GitError, git_environment
 from wade.models.continuity import ChangedPath, Checkout, Snapshot
-
-# Repository-specific state from `git rev-parse --local-env-vars`. Keep
-# user/system configuration, transport helpers and other process settings.
-_LOCAL_ENV = frozenset(
-    "GIT_" + name
-    for name in (
-        "ALTERNATE_OBJECT_DIRECTORIES",
-        "CONFIG",
-        "CONFIG_PARAMETERS",
-        "CONFIG_COUNT",
-        "OBJECT_DIRECTORY",
-        "DIR",
-        "WORK_TREE",
-        "IMPLICIT_WORK_TREE",
-        "GRAFT_FILE",
-        "INDEX_FILE",
-        "NO_REPLACE_OBJECTS",
-        "REPLACE_REF_BASE",
-        "PREFIX",
-        "SHALLOW_FILE",
-        "COMMON_DIR",
-    )
-)
 
 
 def _read(path: Path, *args: str, optional: bool = False) -> str:
@@ -44,7 +21,7 @@ def _read(path: Path, *args: str, optional: bool = False) -> str:
 def _read_bytes(path: Path, *args: str, optional: bool = False) -> bytes:
     # Hooks can inherit GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE from an unrelated
     # checkout. Always discover the repository from the requested directory.
-    env = {k: v for k, v in os.environ.items() if k not in _LOCAL_ENV}
+    env = git_environment()
     env["GIT_NO_LAZY_FETCH"] = "1"
     try:
         result = subprocess.run(
@@ -64,16 +41,51 @@ def _read_bytes(path: Path, *args: str, optional: bool = False) -> bytes:
     raise GitError(f"Cannot read Git {args[0]} at {path}: {detail}")
 
 
+def commit_oid(root: Path, ref: str) -> str:
+    """Read a commit ID without replacement-object interpretation."""
+    return _read(root, "--no-replace-objects", "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
+
+
+def parse_origin_repository(raw: str) -> str:
+    """Parse a single configured repository URL without contacting the host."""
+    scp = re.fullmatch(r"git@([A-Za-z0-9.-]+):([^/]+)/([^/]+)", raw)
+    if scp:
+        host, owner, name = scp.groups()
+    else:
+        parsed = urlsplit(raw)
+        if (
+            parsed.scheme not in {"https", "ssh"}
+            or not parsed.hostname
+            or parsed.port is not None
+            or parsed.query
+            or parsed.fragment
+            or parsed.password is not None
+            or (parsed.scheme == "https" and parsed.username is not None)
+            or (parsed.scheme == "ssh" and parsed.username not in {None, "git"})
+        ):
+            raise GitError("unsupported origin URL; expected a GitHub SSH or HTTPS repository")
+        host = parsed.hostname
+        parts = parsed.path.strip("/").split("/")
+        if len(parts) != 2:
+            raise GitError("origin URL must identify exactly one owner/repository")
+        owner, name = parts
+    name = name.removesuffix(".git")
+    if not re.fullmatch(r"[A-Za-z0-9.-]+", host) or not all(
+        re.fullmatch(r"[A-Za-z0-9_.-]+", part) and part not in {".", ".."} for part in (owner, name)
+    ):
+        raise GitError("unsupported origin repository identity")
+    return f"{host}/{owner}/{name}".lower()
+
+
 def origin_repository(path: Path) -> str | None:
     """Return a unique normalized host/owner/name for origin, when available."""
     urls = _read(path, "config", "--get-all", "remote.origin.url", optional=True).splitlines()
     if len(urls) != 1:
         return None
     try:
-        origin = parse_origin_repository(urls[0])
+        return parse_origin_repository(urls[0])
     except (GitError, ValueError):
         return None
-    return f"{origin.host}/{origin.owner}/{origin.name}".lower()
 
 
 def checkout_locations(path: Path) -> tuple[Path, Path]:

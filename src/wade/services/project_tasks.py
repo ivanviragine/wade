@@ -12,10 +12,7 @@ from pathlib import Path
 import httpx
 from pydantic import BaseModel
 
-from wade.config.loader import find_config_file, is_delivery_file
 from wade.git.checkout import checkout_locations, primary_checkout, snapshot
-from wade.git.delivery import primary_tip, project_file
-from wade.git.repo import GitError
 from wade.models.activity import Exclusions
 from wade.models.config import ProviderID
 from wade.models.continuity import Checkout
@@ -39,22 +36,6 @@ class Project(BaseModel, frozen=True):
     config: DeliveryConfig
     rules: Exclusions
     scope: str
-
-
-def uses_delivery(path: Path) -> bool:
-    """Never let a linked checkout opt a v2 project back into the legacy writers."""
-    local = find_config_file(path)
-    if local and is_delivery_file(local):
-        return True
-    try:
-        root = primary_checkout(path)
-    except GitError:
-        return False
-    if is_delivery_file(root / ".wade.yml"):
-        return True
-    head = primary_tip(root)
-    data = project_file(root, head) if head else None
-    return bool(data and is_delivery_file(data))
 
 
 def settings(path: Path) -> DeliveryConfig:

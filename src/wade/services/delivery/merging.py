@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
+import hashlib
 import shlex
 from pathlib import Path
 
-from wade.git import branch, candidate, delivery_work, merge_evidence, worktree
+from wade.git import branch, candidate, delivery_work, worktree
+from wade.git.checkout import commit_oid
 from wade.git.delivery import remote_target
 from wade.git.repo import GitError
 from wade.models.published import MergePreview, PullHealth
 from wade.models.run import Run
 from wade.providers import delivery as github
 from wade.providers import published
-from wade.services import approval, continuity, review_recovery, task_status
+from wade.services import approval, continuity, task_status
 from wade.services.delivery import alternatives, coordination, preparation, publication
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import SETUP_ERRORS, resolve_target
+from wade.utils.filelock import file_lock
+from wade.utils.safe_state import state_file_present
 
 
 def preview(run: Run, health: PullHealth) -> MergePreview:
@@ -98,7 +102,7 @@ def _command(run: Run, cleanup: bool) -> str:
     return shlex.join([*args, *(["--cleanup"] if cleanup else [])])
 
 
-def _cleanable(run: Run) -> tuple[str, ...]:
+def _cleanup_health(run: Run) -> PullHealth:
     assert run.pr
     default = _merged(run)
     if (
@@ -109,9 +113,7 @@ def _cleanable(run: Run) -> tuple[str, ...]:
         raise DeliveryError(
             "Keep the primary and current checkout. Run cleanup from the primary checkout."
         )
-    ignored = _checkout_files(run)
-    coordination.verify(run, published.inspect(run.pr))
-    return ignored
+    return published.inspect(run.pr)
 
 
 def _checkout_files(run: Run) -> tuple[str, ...]:
@@ -119,39 +121,62 @@ def _checkout_files(run: Run) -> tuple[str, ...]:
     if (
         state.changes
         or state.checkout.head != run.head
-        or merge_evidence.commit_oid(run.root, f"refs/heads/{run.branch}") != run.head
+        or commit_oid(run.root, f"refs/heads/{run.branch}") != run.head
     ):
         raise DeliveryError("The local branch or working files changed. Inspect them first.")
     if continuity.checkpoint_present(state.checkout):
         raise DeliveryError("A checkpoint is still saved for this checkout.")
-    if review_recovery.inspect_incomplete_recovery(run.root, run.checkout, run.branch):
+    # Even an unreadable recovery marker represents work we must not remove.
+    key = hashlib.sha256(
+        str(run.checkout.parent.resolve() / run.checkout.name).encode()
+    ).hexdigest()
+    if state_file_present(run.common, ("review-recovery",), f"{key}.json"):
         raise DeliveryError("This checkout has an incomplete recovery.")
     return candidate.ignored_paths(run.checkout)
 
 
-def _cleanup(run: Run) -> str:
+def remove_checkout(run: Run, *, continuation: str) -> str:
     if not run.checkout.exists():
         return "No local task checkout to remove."
-    ignored = _cleanable(run)
-    warning = (
-        " Also removes ignored paths " + ", ".join(map(repr, ignored)) + "." if ignored else ""
-    )
+    coordination.verify(run, _cleanup_health(run))
+    ignored = _checkout_files(run)
+    stamp = candidate.ignored_stamp(run.checkout, ignored)
+    warning = ""
+    if ignored:
+        # Keep a dependency tree readable at the prompt, but compare every file.
+        if len(ignored) <= 20:
+            warning = f" Also removes ignored paths {', '.join(map(repr, ignored))}."
+        else:
+            paths = sorted(
+                {name.split("/", 1)[0] + "/" if "/" in name else name for name in ignored}
+            )
+            warning = (
+                f" Also removes {len(ignored)} ignored files in {', '.join(map(repr, paths))}."
+            )
     if not approval.confirm_action(
         f"Remove clean task checkout {run.checkout} and its local branch {run.branch} "
         f"at {run.head}?{warning} Keep the remote branch and run history.",
-        _command(run, True),
+        continuation,
     ):
         return "Kept the local checkout."
-    if _cleanable(run) != ignored:
-        raise DeliveryError("Ignored paths changed during approval. Inspect them first.")
-    worktree.remove_worktree(run.root, run.checkout, force=False)
-    try:
-        if merge_evidence.commit_oid(run.root, f"refs/heads/{run.branch}") != run.head:
-            raise GitError("Local branch changed.")
-        branch.delete_branch(run.root, run.branch, force=False)
-    except GitError:
-        return f"Removed the clean checkout. Git kept local branch {run.branch}."
-    return "Removed the clean task checkout and its local branch."
+    # Finish network reads first. Serialize the last local checks and removal
+    # with writer claims, without holding that lock over a prompt or GitHub.
+    health = _cleanup_health(run)
+    with file_lock(run.common / ".wade/delivery", create_parent=False):
+        coordination.verify(run, health)
+        if (
+            _checkout_files(run) != ignored
+            or candidate.ignored_stamp(run.checkout, ignored) != stamp
+        ):
+            raise DeliveryError("Ignored files changed during approval. Inspect them first.")
+        worktree.remove_worktree(run.root, run.checkout, force=False)
+        try:
+            if commit_oid(run.root, f"refs/heads/{run.branch}") != run.head:
+                raise GitError("Local branch changed.")
+            branch.delete_branch(run.root, run.branch, force=False)
+        except GitError:
+            return f"Removed the clean checkout. Git kept local branch {run.branch}."
+        return "Removed the clean task checkout and its local branch."
 
 
 def _cleanup_options(run: Run) -> str:
@@ -227,7 +252,7 @@ def merge(run: Run, health: PullHealth, offer: MergePreview, *, cleanup: bool) -
         note = f"Merged {pr.url} into {pr.base}." + task_status.preapproved(run, "merged")
     if cleanup:
         try:
-            note += " " + _cleanup(run)
+            note += " " + remove_checkout(run, continuation=_command(run, True))
         except SETUP_ERRORS as exc:
             note += f" Checkout preserved. {exc}"
         try:

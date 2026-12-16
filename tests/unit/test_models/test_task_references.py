@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from wade.models.deps import DependencyEdge, DependencyGraph
 from wade.models.task import (
     TaskReference,
     escape_reference_id,
@@ -183,22 +182,3 @@ class TestTaskReference:
         )
         assert ref.link == "[clickup:abc1234](https://app.clickup.com/t/abc1234)"
         assert ref.reference_line(close=False) == f"Implements {ref.link}"
-
-
-class TestMermaid:
-    def test_safe_aliases_keep_exact_labels(self) -> None:
-        graph = DependencyGraph(
-            edges=[
-                DependencyEdge(from_task="a]b", to_task='q"x', reason="first | second"),
-                DependencyEdge(from_task="abc1234", to_task="a]b"),
-            ]
-        )
-        mermaid = graph.generate_mermaid({"abc1234": 'Title "quoted"'}, "clickup")
-        lines = mermaid.splitlines()
-        assert lines[0] == "graph TD"
-        assert '    t0["clickup:a%5Db clickup:a%5Db"]' in lines
-        assert '    t1["clickup:abc1234 Title #quot;quoted#quot;"]' in lines
-        assert "    t0 -->|first #124; second| t2" in lines
-        assert "    t1 --> t0" in lines
-        for line in lines[1:]:
-            assert line.split()[0].rstrip('"[').startswith("t")

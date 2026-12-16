@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -9,6 +10,35 @@ from pathlib import Path
 import structlog
 
 log = structlog.get_logger(__name__)
+
+
+# Repository-specific state from `git rev-parse --local-env-vars`. Keep
+# user/system configuration, transport helpers and other process settings.
+_LOCAL_ENV = frozenset(
+    "GIT_" + name
+    for name in (
+        "ALTERNATE_OBJECT_DIRECTORIES",
+        "CONFIG",
+        "CONFIG_PARAMETERS",
+        "CONFIG_COUNT",
+        "OBJECT_DIRECTORY",
+        "DIR",
+        "WORK_TREE",
+        "IMPLICIT_WORK_TREE",
+        "GRAFT_FILE",
+        "INDEX_FILE",
+        "NO_REPLACE_OBJECTS",
+        "REPLACE_REF_BASE",
+        "PREFIX",
+        "SHALLOW_FILE",
+        "COMMON_DIR",
+    )
+)
+
+
+def git_environment() -> dict[str, str]:
+    """Select the given checkout even when Git launched the caller from another repo."""
+    return {k: v for k, v in os.environ.items() if k not in _LOCAL_ENV}
 
 
 class GitError(Exception):
@@ -37,12 +67,15 @@ def _run_git(
     cmd = ["git", *args]
     log.debug("git.run", cmd=cmd, cwd=str(cwd))
     try:
-        if input_text is None:
-            result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=check)
-        else:
-            result = subprocess.run(
-                cmd, cwd=cwd, capture_output=True, text=True, check=check, input=input_text
-            )
+        result = subprocess.run(
+            cmd,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=check,
+            env=git_environment(),
+            input=input_text,
+        )
     except subprocess.CalledProcessError as exc:
         raise GitError(
             f"git {' '.join(args)} failed (exit {exc.returncode}): {exc.stderr.strip()}"

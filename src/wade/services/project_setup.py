@@ -7,6 +7,7 @@ from pathlib import Path
 
 import yaml
 from crossby.ai_tools import AbstractAITool
+from crossby.config.defaults import get_defaults
 from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
@@ -37,8 +38,8 @@ from wade.models.recipe import (
 )
 from wade.models.task import Complexity
 from wade.services.approval import confirm_action
-from wade.services.init_service.config_io import _resolve_models
 from wade.utils import safe_state
+from wade.utils.filelock import file_lock
 
 _APPROVAL = ("setup",)
 _RECORD = "approved.json"
@@ -52,6 +53,17 @@ def _local_file(root: Path) -> bytes | None:
             f"Expected a regular file at {file}. Leave it aside before running wade init."
         )
     return file.read_bytes() if file.exists() else None
+
+
+def check_local(root: Path) -> DeliveryConfig:
+    """Read local edits for inspection only. Delivery uses the approved target."""
+    try:
+        data = _local_file(root)
+    except OSError as exc:
+        raise ConfigError(f"Cannot read {root / CONFIG_FILENAME}. Check file permissions.") from exc
+    if data is None:
+        raise ConfigError(f"Cannot read {root / CONFIG_FILENAME}.")
+    return parse_settings(data)
 
 
 def _documented_checks(root: Path) -> tuple[str, ...]:
@@ -106,7 +118,7 @@ def propose(
         hints.append(
             f"Tool from {'--ai' if ai else 'Crossby detection'} and model defaults from Crossby."
         )
-        models = _resolve_models(tool)
+        models = get_defaults(tool)
         mapping = {
             tier: ModelChoice(model=getattr(models, tier), effort=getattr(models, f"{tier}_effort"))
             for tier in Complexity
@@ -146,7 +158,7 @@ def propose(
             recipes=Recipes(by_complexity=DEFAULTS),
         )
         content = yaml.safe_dump(
-            config.model_dump(mode="json", exclude_unset=True), sort_keys=False
+            config.model_dump(mode="json", exclude_unset=True, exclude_none=True), sort_keys=False
         ).encode()
         parse_settings(content)
     return Setup(
@@ -166,6 +178,18 @@ def _approval(content: bytes, origin: str) -> bytes:
         base_branch=parse_settings(content).project.base_branch,
     )
     return approval.model_dump_json().encode()
+
+
+def _save_approval(common: Path, content: bytes, *, previous: bytes | None = None) -> None:
+    with file_lock(common / ".wade/setup", create_parent=False):
+        # A preview may have waited on the remote while a newer init completed.
+        if (
+            previous is not None
+            and safe_state.read_state_file(common, _APPROVAL, _RECORD) != previous
+        ):
+            return
+        if not safe_state.atomic_write_state_file(common, _APPROVAL, _RECORD, content):
+            raise ConfigError("Cannot save setup. Check the shared Git directory and retry.")
 
 
 def save_setup(setup: Setup, *, draft_only: bool, continuation: str = "wade init") -> bool:
@@ -192,12 +216,8 @@ def save_setup(setup: Setup, *, draft_only: bool, continuation: str = "wade init
                 )
     if _local_file(root) != setup.content:
         raise ConfigError("The file changed. Review it again with wade init.")
-    if not draft_only and not safe_state.atomic_write_state_file(
-        common, _APPROVAL, _RECORD, _approval(setup.content, setup.origin)
-    ):
-        raise ConfigError(
-            "Cannot save initial approval. Check the Git directory and repeat wade init."
-        )
+    if not draft_only:
+        _save_approval(common, _approval(setup.content, setup.origin))
     return True
 
 
@@ -218,18 +238,21 @@ def _receipt(root: Path, data: bytes | None) -> SetupApproval | None:
     return receipt if receipt.origin == origin_fingerprint(root) else None
 
 
-def _approved_file(root: Path, receipt: SetupApproval) -> bytes | None:
+def _matching_file(root: Path, receipt: SetupApproval) -> bytes | None:
     local = _local_file(root)
     return local if local and hashlib.sha256(local).hexdigest() == receipt.digest else None
 
 
+def _approved_file(root: Path, receipt: SetupApproval) -> bytes | None:
+    # Once the base supplies rules the draft can identify the branch only.
+    return None if receipt.base_configured else _matching_file(root, receipt)
+
+
 def preferred_settings(root: Path, common: Path) -> DeliveryConfig | None:
     """Use only committed or init-approved preferences to identify the tracker."""
-    if settings := committed_settings(root):
-        return settings
     receipt = _receipt(root, safe_state.read_state_file(common, _APPROVAL, _RECORD))
     local = _approved_file(root, receipt) if receipt else None
-    return parse_settings(local) if local else None
+    return parse_settings(local) if local else committed_settings(root)
 
 
 def target_exclusions(root: Path, common: Path, base: str, *, offline: bool) -> Exclusions:
@@ -282,10 +305,12 @@ def resolve_target(
     if requested is None:
         requested, reason = plan_base, "accepted plan"
     if requested is None:
-        settings = committed_settings(root)
-        if settings is not None:
+        if receipt and _matching_file(root, receipt):
+            requested = receipt.base_branch
+        elif settings := committed_settings(root):
             requested = settings.project.base_branch
         elif receipt:
+            # A changed draft cannot redirect us. Check the approved base itself.
             requested = receipt.base_branch
         elif data is not None:
             raise ConfigError(
@@ -301,14 +326,9 @@ def resolve_target(
     content = project_file(root, revision)
     from_base = content is not None
     if from_base:
-        if (
-            receipt
-            and not safe_state.delete_state_file(common, _APPROVAL, _RECORD)
-            and safe_state.state_file_present(common, _APPROVAL, _RECORD)
-        ):
-            raise ConfigError(
-                "Could not retire the temporary setup. Check the shared Git directory."
-            )
+        if receipt and not receipt.base_configured:
+            retired = receipt.model_copy(update={"base_configured": True})
+            _save_approval(common, retired.model_dump_json().encode(), previous=data)
     elif receipt:
         content = _approved_file(root, receipt)
     if content is None:
