@@ -8,9 +8,8 @@ keeps its own version, compatibility requirements and package checks.
 Task PRs target `wade-v2`. They run CI without starting a release.
 Before the combined PR to `main`, verify the [release scenarios](testing.md#validate-the-release-candidate)
 and [terminal attachment](testing.md#test-browser-attachment) from a clean
-install of the declared dependencies. A successful run against a companion
-checkout proves the integration, but users need a published Crossby version
-with that API. Update the dependency floor, lock and contract test together.
+install of the declared dependencies. Use the published Crossby package.
+Keep its dependency floor, lock and contract test in sync.
 
 Use a breaking Conventional Commit for the combined change. Review the
 repository's own `project.base_branch` when the integration branch retires.

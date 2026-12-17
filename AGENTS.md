@@ -272,7 +272,8 @@ Resolve browser selections against the current view in
 `services/cockpit_actions.py`. Reuse the CLI services and foreground terminal
 for launches, managed resumes and status decisions. A request thread must
 never grant approval or own a writer. For interactive writers use Crossby's
-public terminal API through `services/delivery/terminal.py` when available.
+public terminal API through `services/delivery/terminal.py` on PTY hosts.
+Use the ordinary subprocess for redirected streams or hosts without PTYs.
 Keep the short-lived ticket in private Git state and expose a URL only
 after checking the original launch, checkout and active child again.
 Ship the browser assets under `templates/cockpit/`. Use plain text for provider

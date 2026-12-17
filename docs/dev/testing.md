@@ -106,30 +106,17 @@ themes. No controls should overlap or require horizontal scrolling.
 
 ## Test browser attachment
 
-The ordinary locked install supports CLI writers and checkpoints. The
-browser reconnection test requires a public terminal interface on a
-PTY-capable host. Until this ships in Crossby, test a reviewed checkout
-of [Crossby PR 340](https://github.com/ivanviragine/crossby/pull/340) in
-a separate environment. Use the following in a subshell from the WADE
-checkout, with the companion checkout in `../crossby-terminal`.
+Use the locked install on a macOS or Linux host with pseudo-terminals.
 
 ```bash
-(
-  set -e
-  export UV_PROJECT_ENVIRONMENT="$(mktemp -d)/venv"
-  uv sync --locked --all-extras
-  uv pip install --python "$UV_PROJECT_ENVIRONMENT/bin/python" \
-    --no-deps --reinstall ../crossby-terminal
-  UV_NO_SYNC=1 ./scripts/test.sh tests/integration/test_terminal.py \
-    tests/integration/test_questions.py -rs
-)
+./scripts/test.sh tests/unit/test_skills/test_crossby_contract.py \
+  tests/integration/test_terminal.py tests/integration/test_questions.py -rs
 ```
 
-Check that `test_installed_crossby_reconnects_a_real_writer` ran. A skip
-does not verify the feature. Check the source revision of the companion
-checkout, since its package version can match a build without this API.
-Never change the normal installation for this check. Adopt a public
-dependency with the declaration, lock and contract tests together.
+Check that `test_installed_crossby_reconnects_a_real_writer` ran and passed.
+It opens a real PTY, reconnects twice and checks for one launch and ticket
+cleanup. The fallback tests cover redirected input, redirected output and
+hosts without PTYs.
 
 ## Optional live tests
 

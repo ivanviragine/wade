@@ -31,22 +31,13 @@ class Writer(Protocol):
 def launch(run: Run) -> Iterator[Writer]:
     """Only the controller launches. Pick one transport before starting the child."""
     command = [sys.executable, "-I", "-m", "wade.services.delivery.writer", run.id]
-    open_terminal = getattr(api, "open_terminal", None)
-    supported = getattr(api, "pty_supported", None)
-    if not (
-        callable(open_terminal)
-        and callable(supported)
-        and callable(getattr(api, "terminal_url", None))
-        and supported()
-        and sys.stdin.isatty()
-        and sys.stdout.isatty()
-    ):
+    if not (api.pty_supported() and sys.stdin.isatty() and sys.stdout.isatty()):
         yield subprocess.Popen(command, cwd=run.checkout)
         return
 
     # A missing attachment must not keep a CLI writer from doing its work.
     # Never retry a launch after the terminal API has taken ownership.
-    with open_terminal(command, cwd=run.checkout) as child:
+    with api.open_terminal(command, cwd=run.checkout) as child:
         name = f"{run.id}-{child.pid}.json"
         stored = safe_state.atomic_write_state_file(
             run.common, _TICKETS, name, child.ticket.encode(), max_bytes=4096
@@ -94,13 +85,12 @@ def _wait_for_checkpoint(run: Run) -> None:
 
 def resolve(run: Run, expected: str) -> str | None:
     """Recheck the live worker and checkout before revealing a private URL."""
-    lookup = getattr(api, "terminal_url", None)
     data = _ticket(run)
-    if not data:
+    if not data or run.writer is None:
         if not records.alive(run.writer):
             _wait_for_checkpoint(run)
         return None
-    if not callable(lookup) or hashlib.sha256(data).hexdigest() != expected:
+    if hashlib.sha256(data).hexdigest() != expected:
         return None
     place = snapshot(run.checkout).checkout
     if (
@@ -110,8 +100,8 @@ def resolve(run: Run, expected: str) -> str | None:
         or place.repository != run.repository
     ):
         return None
-    address = lookup(data.decode(), pid=run.writer, cwd=run.checkout)
-    if isinstance(address, str):
+    address = api.terminal_url(data.decode(), pid=run.writer, cwd=run.checkout)
+    if address is not None:
         return address
     _wait_for_checkpoint(run)
     return None
