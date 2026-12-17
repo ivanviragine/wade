@@ -144,11 +144,12 @@ then hand the action to the foreground terminal. The browser cannot supply
 a terminal decision. Keep private links, user content and full responses out
 of logs.
 
-`services/delivery/terminal.py` can reconnect to the original writer
-when Crossby provides its public terminal API. Check the live owner and
-child each time. A reload, multiple tabs or a stale link cannot create a
-second writer. Without this API, start the ordinary interactive child and
-offer checkpoint recovery. See [paired testing](testing.md#test-browser-attachment).
+`services/delivery/terminal.py` uses Crossby's public terminal API for
+interactive writers on PTY hosts. Check the live owner and child on each
+attachment. A reload, multiple tabs or a stale link cannot create a second
+writer. For redirected input or output and hosts without PTYs, start the
+ordinary child and offer checkpoint recovery. Choose the launch path once.
+See [browser attachment tests](testing.md#test-browser-attachment).
 
 ## GitHub Projects v2 commands
 

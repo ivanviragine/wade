@@ -44,9 +44,9 @@ def capabilities(monkeypatch: pytest.MonkeyPatch) -> tuple[Mock, Mock]:
     child = Mock(ticket="private ticket", pid=os.getpid())
     launch = Mock(return_value=nullcontext(child))
     resolve = Mock(return_value=ADDRESS)
-    monkeypatch.setattr(api, "open_terminal", launch, raising=False)
-    monkeypatch.setattr(api, "terminal_url", resolve, raising=False)
-    monkeypatch.setattr(api, "pty_supported", lambda: True, raising=False)
+    monkeypatch.setattr(api, "open_terminal", launch)
+    monkeypatch.setattr(api, "terminal_url", resolve)
+    monkeypatch.setattr(api, "pty_supported", lambda: True)
     return launch, resolve
 
 
@@ -162,6 +162,23 @@ def test_takeover_retires_an_interrupted_ticket(
     assert other.read_text() == "other run"
 
 
+@pytest.mark.parametrize("unavailable", ["pty", "stdin", "stdout"])
+def test_inherited_terminal_when_attachment_is_unavailable(
+    host: Host, monkeypatch: pytest.MonkeyPatch, unavailable: str
+) -> None:
+    run = prepare(host, monkeypatch)
+    start, _ = capabilities(monkeypatch)
+    monkeypatch.setattr(api, "pty_supported", lambda: unavailable != "pty")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: unavailable != "stdin")
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: unavailable != "stdout")
+    with patch("subprocess.Popen") as inherited, terminal.launch(run) as child:
+        assert child is inherited.return_value
+        inherited.assert_called_once_with(
+            [sys.executable, "-I", "-m", "wade.services.delivery.writer", run.id], cwd=run.checkout
+        )
+    start.assert_not_called()
+
+
 def test_no_second_launch_after_a_terminal_error(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -202,9 +219,8 @@ def test_interrupted_owner_records_the_exit_after_terminal_teardown(
 def test_installed_crossby_reconnects_a_real_writer(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    opener = getattr(api, "open_terminal", None)
-    if not opener or not getattr(api, "pty_supported", lambda: False)():
-        pytest.skip("requires a Crossby build with public terminal support")
+    if not api.pty_supported():
+        pytest.skip("requires a POSIX pseudo-terminal")
 
     run = prepare(host, monkeypatch)
     fake_writer(
@@ -213,7 +229,7 @@ def test_installed_crossby_reconnects_a_real_writer(
         'echo "$$" >> launches\nwhile [ ! -f finish ]; do sleep 0.05; done\n',
     )
     # The test runner has no controlling terminal. Crossby still owns a real PTY.
-    monkeypatch.setattr(api, "open_terminal", partial(opener, mirror=False))
+    monkeypatch.setattr(api, "open_terminal", partial(api.open_terminal, mirror=False))
     with terminal.launch(run) as child:
         run.writer = child.pid
         records.save(run)
