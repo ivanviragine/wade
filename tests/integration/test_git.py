@@ -202,7 +202,8 @@ class TestIsWorktree:
 
     def test_linked_worktree_is_detected(self, tmp_git_repo: Path, tmp_path: Path) -> None:
         wt_dir = tmp_path / "wt"
-        create_worktree(tmp_git_repo, "wt-branch", wt_dir)
+        main = detect_main_branch(tmp_git_repo)
+        create_worktree(tmp_git_repo, "wt-branch", wt_dir, base_branch=main)
         assert is_worktree(wt_dir) is True
 
 
