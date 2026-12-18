@@ -466,3 +466,5 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Use the PR number for history.** Branch names can be reused. Keep automatic lookup limited to one open PR. For a skipped optional review, link to live status so the launcher never needs a new network request just to decide whether to offer a review.
 
 **Show what the shared review round covered.** The personal record already stores the recipients, Magoo profile and results by repository and PR. Use it for inspection across clones. Require a local delivery for actions and keep head and base checks on the report. An interrupted launcher cannot promise that another review is available.
+
+**Keep the shared record specific to its PR.** Save GitHub's PR node ID and whether a Magoo result was expected when the allowance was created. A second clone can explain a missing result even when no round ran. If GitHub reuses a repository address and PR number, a different node must neither display nor spend the original PR's allowance.

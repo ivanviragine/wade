@@ -17,6 +17,7 @@ from tests.integration.test_pr_coordination import MERGE, REVIEW, GitHub
 from wade.models.magoo import MagooReview
 from wade.models.run import Attempt, FeedbackItem, Finding
 from wade.providers import delivery as github
+from wade.providers import published
 from wade.services.delivery import coordination, magoo, records
 from wade.ui import prompts
 
@@ -195,6 +196,9 @@ def test_pr_only_does_not_grant_review_on_bad_or_refused_result(
     status = json.loads(invoke(*REVIEW, "--json"))
     assert status["rounds"] == int(bad not in ("wrong repo", "decline"))
     assert status["missing"] == ["Magoo"] and status["magoo_available"]
+    with chdir(test_pr_coordination.other_checkout(dev.root)):
+        other = json.loads(invoke(*REVIEW, "--json"))
+        assert other["missing"] == ["Magoo"] and not other["magoo_available"]
     monkeypatch.delenv("MAGOO_MODE")
     assert "Local Magoo review" in invoke(*REVIEW, "--request")
     assert not json.loads(invoke(*MERGE, "--json"))["blockers"]
@@ -303,6 +307,9 @@ def test_optional_review_never_holds_up_delivery(
     assert "--request" not in out.split("Optional review")[-1]
     assert "Close the writer" not in (site.host.root.parent / "first").read_text()
     assert not (panel / "calls").exists()
+    with chdir(test_pr_coordination.other_checkout(site.host.root)):
+        other = json.loads(invoke(*REVIEW, "--json"))
+        assert not other["missing"] and not other["magoo_available"]
     site.host.pull["isDraft"] = True
     assert "No additional" in invoke(*REVIEW, "--request")
     assert not (panel / "calls").exists()
@@ -340,8 +347,9 @@ def test_second_request_cannot_use_a_stale_preview(site: GitHub, panel: Path) ->
     assert len(records.pr_budget(PR, None).heads) == 1
 
 
+@pytest.mark.parametrize("state", ["closed", "merged"])
 def test_pr_closes_during_review_preserves_findings_without_feedback_advice(
-    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch, state: str
 ) -> None:
     settings(site.host, pr=1)
     monkeypatch.setenv("MAGOO_MODE", "p1")
@@ -349,18 +357,35 @@ def test_pr_closes_during_review_preserves_findings_without_feedback_advice(
 
     def close_after_review(attempt: Attempt, earlier: MagooReview | None) -> tuple[Finding, ...]:
         findings = execute(attempt, earlier)
-        site.host.pull["state"] = "CLOSED"
+        if state == "merged":
+            test_delivery_status.merge(site.host)
+        else:
+            site.host.pull["state"] = "CLOSED"
         return findings
 
     monkeypatch.setattr(magoo, "execute", close_after_review)
     out = invoke("implement", "42")
     assert "1 finding" in out and "wade feedback" not in out
+    assert f"PR #107 is {state}" in out
     view = json.loads(invoke(*REVIEW, "--json"))
-    assert view["state"] == "closed" and view["local_blockers"] == 1
+    assert view["state"] == state
+    if state == "merged":
+        # The fixture also advanced the observed base. Keep the report as history.
+        assert "earlier head or base" in out and view["local_blockers"] == 0
+        assert view["missing"] == ["Magoo"]
+    else:
+        assert view["local_blockers"] == 1
     assert "wade feedback" not in str(view["notes"])
+    # A later adoption without PR review still shows the original findings.
+    saved = site.host.saved()
+    disabled = saved.preview.recipe.model_copy(update={"pr_review": None})
+    preview = saved.preview.model_copy(update={"recipe": disabled})
+    adopted = saved.model_copy(update={"preview": preview})
+    status = coordination.status(published.inspect(PR), adopted)
+    assert "run 51" in str(status.notes) and not status.magoo_available
     with chdir(test_pr_coordination.other_checkout(site.host.root)):
         copy = json.loads(invoke(*REVIEW, "--json"))
-        assert copy["local_blockers"] == 1 and copy["rounds"] == 1
+        assert copy["local_blockers"] == view["local_blockers"] and copy["rounds"] == 1
         assert "run 51" in str(copy["notes"]) and not copy["magoo_available"]
         assert "No linked delivery" in invoke(*REVIEW, "--request", code=1)
     assert len(reviews(panel)) == 1

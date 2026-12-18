@@ -274,9 +274,14 @@ def test_lost_response_does_not_republish_or_ping_again(
     deliver(site, monkeypatch, reviewers="bots: [codex], reviewers: [pat]")
     assert len(site.requests) == 1
     site.drop = "addComment"
-    assert "unconfirmed" in invoke(*REVIEW, "--request")
+    lost = invoke(*REVIEW, "--request")
+    assert "unconfirmed" in lost and "wade review pr" in lost and "--request" not in lost
     site.comments.clear()
     assert "unconfirmed" in invoke(*REVIEW, "--request")
+    site.host.pull["state"] = "CLOSED"
+    closed = invoke(*REVIEW)
+    assert "codex request unconfirmed" in closed and "retry" not in closed
+    assert "Waiting for" not in closed and "--request" not in closed
     assert len(site.requests) == 2
     assert site.host.mutations == ["createPullRequest"]
     assert len(records.pr_budget(PR, None).heads) == 1
@@ -518,6 +523,22 @@ def test_finished_pr_shows_review_history_without_open_pr_advice(
         assert "Waiting for" not in preview
     assert len(site.requests) == 1
     site.host.prompt.assert_not_called()
+
+
+def test_another_pr_at_the_same_address_cannot_inherit_local_review_history(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    monkeypatch.chdir(other_checkout(run.root))
+    assert json.loads(invoke(*REVIEW, "--json"))["rounds"] == 1
+    site.host.pull["id"] = "replacement"
+    site.comments.clear()
+    current = json.loads(invoke(*REVIEW, "--json"))
+    assert not current["rounds"] and not current["missing"] and not current["actions"]
+    with pytest.raises(records.DeliveryError, match="different GitHub PR"):
+        records.pr_budget(github.read(PR), run.preview.recipe.pr_review)
+    site.host.pull["id"] = "pr"
+    assert json.loads(invoke(*REVIEW, "--json"))["rounds"] == 1
 
 
 def test_external_merge_keeps_checkpoint_and_dirty_files(

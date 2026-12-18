@@ -118,7 +118,7 @@ def unlinked_message(pr: Pull) -> str:
 def status(health: PullHealth, run: Run | None) -> ReviewStatus:
     pr = health.pr
     active = pr.state == "OPEN"
-    budget = records.pr_budget(pr.key, None)
+    budget = records.pr_budget(pr, None)
     choice = run.preview.recipe.pr_review if run else None
     # A different clone can show the same review history. Only the delivery's
     # recipe can authorize a request or make a review mandatory.
@@ -133,9 +133,9 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
         notes.append("Partial GitHub history. Check the PR for earlier activity.")
     if not run:
         notes.append(unlinked_message(pr))
-    if run and not choice:
+    elif not choice:
         notes.append("WADE review requests disabled.")
-    elif uses_magoo:
+    if uses_magoo:
         profile = choice.profile if choice else budget.magoo_profile
         report = magoo_report(budget, pr.head, profile, base=health.base_head)
         for attempt in budget.attempts:
@@ -153,7 +153,8 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
                 label += " · earlier base"
             notes.append(f"Local Magoo {receipt.plan.recipe} · {attempt.head[:10]} · {label}")
         if not report:
-            if (choice and not choice.optional) or pr.head in budget.heads:
+            expected = not choice.optional if choice else budget.magoo_expected
+            if expected or pr.head in budget.heads:
                 missing.append("Magoo")
             magoo_available = bool(choice) and active and not pr.draft and not _running(budget)
         elif report.findings:
@@ -171,12 +172,12 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
                 if result in ("approved", "clean"):
                     continue
                 missing.append(name)
-                if not active or not choice:
-                    continue
                 already = name in (health.triggered if bot else health.requested)
                 if already or name in sent or result in ("running", "changes requested"):
                     if name in sent and not already and not result:
-                        notes.append(f"{name} request unconfirmed. Check GitHub before retrying.")
+                        notes.append(f"{name} request unconfirmed. Check GitHub.")
+                elif not active or not choice:
+                    continue
                 elif bot:
                     if name not in choice.automatic:
                         actions.append(ReviewRequest(head=pr.head, recipients=(name,), bot=True))
@@ -257,7 +258,7 @@ def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
     pr = health.pr
     choice = run.preview.recipe.pr_review
     assert choice and choice.runner == "magoo"
-    budget = records.pr_budget(pr.key, None)
+    budget = records.pr_budget(pr, None)
     if (
         _running(budget)
         or magoo_report(budget, pr.head, choice.profile, base=health.base_head)
@@ -291,22 +292,22 @@ def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
     verify(run, before)
     if before.pr.state != "OPEN" or before.pr.draft or before.base_head != health.base_head:
         raise DeliveryError("The PR changed during review preview. Refresh first.")
-    records.pr_budget(pr.key, choice, attempt=attempt, extend=extend)
+    records.pr_budget(pr, choice, attempt=attempt, extend=extend)
     report = None
     try:
         findings = magoo.execute(attempt, prior)
         report = ReviewReport(id=attempt.id, head=pr.head, base=attempt.base, findings=findings)
     finally:
         attempt.finished = datetime.now(UTC)
-        records.pr_budget(pr.key, choice, attempt=attempt, report=report, extend=extend)
+        records.pr_budget(pr, choice, attempt=attempt, report=report, extend=extend)
     after = published.inspect(pr.key)
-    if after.pr.head != pr.head or after.pr.base != pr.base or after.base_head != health.base_head:
-        return "Magoo reviewed an earlier head or base. Refresh the PR."
     noun = "finding" if len(findings) == 1 else "findings"
     message = f"Local Magoo review {attempt.magoo.run_id} · {len(findings)} {noun}."
     if after.pr.state != "OPEN":
         message += f" PR #{pr.key.number} is {after.pr.state.lower()}."
-    elif findings:
+    if after.pr.head != pr.head or after.pr.base != pr.base or after.base_head != health.base_head:
+        return message + " Magoo reviewed an earlier head or base."
+    if findings and after.pr.state == "OPEN":
         message += f" Inspect them with wade feedback --pr {pr.key.number}."
     return message
 
@@ -320,7 +321,7 @@ def request(run: Run, health: PullHealth, *, launch: bool = False) -> str:
     if not choice or not view.actions:
         return "No additional request to send."
     pr = health.pr
-    budget = records.pr_budget(pr.key, None)
+    budget = records.pr_budget(pr, None)
     extend = view.rounds >= view.limit and pr.head not in budget.heads
     names = ", ".join(TRIGGERS[r] if a.bot else r for a in view.actions for r in a.recipients)
     if launch and extend:
@@ -348,13 +349,13 @@ def request(run: Run, health: PullHealth, *, launch: bool = False) -> str:
         if not remaining:
             continue
         op = op.model_copy(update={"recipients": remaining})
-        records.pr_budget(pr.key, choice, request=op, extend=extend)
+        records.pr_budget(pr, choice, request=op, extend=extend)
         try:
             published.request(pr, op)
         except SETUP_ERRORS:
             return (
-                f"Request unconfirmed for {', '.join(op.recipients)}. Check GitHub. "
-                f"Continue unsent requests with {_command(run)}."
+                f"Request unconfirmed for {', '.join(op.recipients)}. Check GitHub.\n"
+                f"Review status · {_command(run, request=False)}"
             )
         sent.extend(op.recipients)
     return "Requested " + ", ".join(sent) + "." if sent else "No additional request to send."

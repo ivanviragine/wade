@@ -350,6 +350,7 @@ class PublishedReview(Settings):
 
     pr: PullRequestKey
     limit: int = Field(ge=0)
+    node_id: str | None = None
     reviewers: tuple[str, ...] = ()
     bots: tuple[str, ...] = ()
     automatic: tuple[str, ...] = ()
@@ -357,6 +358,7 @@ class PublishedReview(Settings):
     heads: tuple[str, ...] = ()
     reports: tuple[ReviewReport, ...] = ()
     magoo_profile: str | None = None
+    magoo_expected: bool = False
     attempts: tuple[Attempt, ...] = ()
 
 

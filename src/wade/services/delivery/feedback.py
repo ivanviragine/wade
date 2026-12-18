@@ -48,7 +48,7 @@ def targets(path: Path, number: int | None) -> tuple[Pull, ...]:
 
 def _reports(pr: Pull) -> tuple[FeedbackItem, ...]:
     items = []
-    for report in records.pr_budget(pr.key, None).reports:
+    for report in records.pr_budget(pr, None).reports:
         if report.head != pr.head or (report.base and pr.base_head and report.base != pr.base_head):
             continue
         for i, finding in enumerate(report.findings, 1):
@@ -85,7 +85,7 @@ def inspect(path: Path, pr: Pull) -> Inbox:
             if state in ("changed", "unconfirmed", "pending", "disputed"):
                 previous.append(f"{item.url or item.id} · {state} · {response.evidence}")
     threads = [t for t in github.threads(pr) if not t.resolved or t.id in revisit]
-    budget = records.pr_budget(pr.key, None)
+    budget = records.pr_budget(pr, None)
     return Inbox(
         key=pr.key,
         head=pr.head,
