@@ -61,10 +61,10 @@ def review_pr_cmd(
         if as_json:
             typer.echo(status.model_dump_json())
             return
-        if request and not run:
-            raise ValueError(coordination.unlinked_message(health.pr))
         _show(status)
-        if request and run:
+        if request:
+            if not run:
+                raise ValueError("A confirmed delivery is required to request a review.")
             typer.echo(literal(coordination.request(run, health)))
         elif status.actions or status.magoo_available:
             typer.echo("Include --request to confirm a review.")

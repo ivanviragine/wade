@@ -111,8 +111,8 @@ def _running(budget: PublishedReview) -> bool:
 
 def unlinked_message(pr: Pull) -> str:
     if pr.state != "OPEN":
-        return f"PR #{pr.key.number} is already {pr.state.lower()}. No linked delivery."
-    return "No linked delivery. Adopt this PR to request reviews or merge."
+        return f"PR #{pr.key.number} is {pr.state.lower()}. No linked delivery in this clone."
+    return "No linked delivery in this clone. Adopt this PR to request reviews or merge."
 
 
 def status(health: PullHealth, run: Run | None) -> ReviewStatus:
@@ -120,6 +120,10 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
     active = pr.state == "OPEN"
     budget = records.pr_budget(pr.key, None)
     choice = run.preview.recipe.pr_review if run else None
+    # A different clone can show the same review history. Only the delivery's
+    # recipe can authorize a request or make a review mandatory.
+    roster = choice or budget
+    uses_magoo = choice.runner == "magoo" if choice else budget.magoo_profile is not None
     notes, missing, actions = [], [], []
     manual = []
     magoo_available = False
@@ -129,10 +133,11 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
         notes.append("Partial GitHub history. Check the PR for earlier activity.")
     if not run:
         notes.append(unlinked_message(pr))
-    elif not choice:
+    if run and not choice:
         notes.append("WADE review requests disabled.")
-    elif choice.runner == "magoo":
-        report = magoo_report(budget, pr.head, choice.profile, base=health.base_head)
+    elif uses_magoo:
+        profile = choice.profile if choice else budget.magoo_profile
+        report = magoo_report(budget, pr.head, profile, base=health.base_head)
         for attempt in budget.attempts:
             receipt = attempt.magoo
             if not receipt or not attempt.head:
@@ -148,25 +153,25 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
                 label += " · earlier base"
             notes.append(f"Local Magoo {receipt.plan.recipe} · {attempt.head[:10]} · {label}")
         if not report:
-            if not choice.optional or pr.head in budget.heads:
+            if (choice and not choice.optional) or pr.head in budget.heads:
                 missing.append("Magoo")
-            magoo_available = active and not pr.draft and not _running(budget)
+            magoo_available = bool(choice) and active and not pr.draft and not _running(budget)
         elif report.findings:
             local_blockers = sum(f.blocking for f in report.findings)
-            if active:
+            if active and choice:
                 notes.append(f"Review local findings with wade feedback --pr {pr.key.number}.")
-    elif not choice.bots and not choice.reviewers:
-        if active:
+    elif not roster.bots and not roster.reviewers:
+        if active and choice:
             notes.append("Open for human review.")
     else:
-        for bot, names in ((False, choice.reviewers), (True, choice.bots)):
+        for bot, names in ((False, roster.reviewers), (True, roster.bots)):
             sent = {name for r in history if r.bot == bot for name in r.recipients}
             for name in names:
                 result = latest(health.reviews, pr.head, name, bot)
                 if result in ("approved", "clean"):
                     continue
                 missing.append(name)
-                if not active:
+                if not active or not choice:
                     continue
                 already = name in (health.triggered if bot else health.requested)
                 if already or name in sent or result in ("running", "changes requested"):
@@ -366,5 +371,5 @@ def after_launch(run: Run, reply: Reply) -> Reply:
         else:
             note = request(run, published.inspect(run.pr), launch=True)
     except SETUP_ERRORS as exc:
-        note = f"Review pending. {exc} Check with {_command(run)}."
+        note = f"Review not confirmed. {exc}"
     return reply.model_copy(update={"message": reply.message + "\n" + note})

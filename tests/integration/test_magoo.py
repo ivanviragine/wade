@@ -185,8 +185,8 @@ def test_pr_only_does_not_grant_review_on_bad_or_refused_result(
     settings(dev, pr=1)
     monkeypatch.setenv("MAGOO_MODE", bad)
     out = invoke("implement", "42", "--recipe", "pr-only")
-    assert "Ready for review" in out and "Review pending" in out, out
-    assert out.lower().count("review pending") == 1
+    assert "Ready for review" in out and out.count("Review not confirmed") == 1, out
+    assert status_command(dev) in out and status_command(dev) + " --request" not in out
     replay = json.loads(invoke("resume", "--pr", "107", "--json"))["reply"]
     assert status_command(dev) in replay["message"]
     assert dev.saved().phase == "published" and not site.requests
@@ -358,6 +358,12 @@ def test_pr_closes_during_review_preserves_findings_without_feedback_advice(
     view = json.loads(invoke(*REVIEW, "--json"))
     assert view["state"] == "closed" and view["local_blockers"] == 1
     assert "wade feedback" not in str(view["notes"])
+    with chdir(test_pr_coordination.other_checkout(site.host.root)):
+        copy = json.loads(invoke(*REVIEW, "--json"))
+        assert copy["local_blockers"] == 1 and copy["rounds"] == 1
+        assert "run 51" in str(copy["notes"]) and not copy["magoo_available"]
+        assert "No linked delivery" in invoke(*REVIEW, "--request", code=1)
+    assert len(reviews(panel)) == 1
 
 
 def test_pr_turns_to_draft_while_deciding(site: GitHub, panel: Path) -> None:
@@ -419,7 +425,7 @@ def test_native_refusal_does_not_leave_a_larger_limit_for_future_pushes(
 ) -> None:
     settings(site.host, pr=1)
     monkeypatch.setenv("MAGOO_MODE", "partial")
-    assert "Review pending" in invoke("implement", "42")
+    assert "Review not confirmed" in invoke("implement", "42")
     assert len(records.pr_budget(PR, None).heads) == 1
     monkeypatch.setenv("MAGOO_MODE", "decline")
     assert "Plan changed" in invoke(*REVIEW, "--request", code=1)

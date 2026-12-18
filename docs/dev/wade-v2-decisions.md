@@ -464,3 +464,5 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Respect the final PR state.** GitHub can retain the draft flag after closure. Use the closed or merged state for review and merge guidance. Keep missing results visible in text and JSON as historical facts. Stop suggesting adoption, feedback or further review once those actions are unavailable.
 
 **Use the PR number for history.** Branch names can be reused. Keep automatic lookup limited to one open PR. For a skipped optional review, link to live status so the launcher never needs a new network request just to decide whether to offer a review.
+
+**Show what the shared review round covered.** The personal record already stores the recipients, Magoo profile and results by repository and PR. Use it for inspection across clones. Require a local delivery for actions and keep head and base checks on the report. An interrupted launcher cannot promise that another review is available.
