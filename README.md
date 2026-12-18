@@ -310,7 +310,7 @@ draft needs separate approval.
 wade park --next 'Exercise the retry path'   # in the task checkout
 wade resume 42                              # also answers a pending decision
 wade resume --pr 107                        # same session by PR
-wade resume --pr 107 --json                 # inspect locally without launching
+wade resume --pr 107 --json                 # inspect without launching a writer
 wade resume --pr 107 --work 'Add a test'    # new work on a delivered PR
 ```
 
@@ -693,6 +693,11 @@ Use `--date YYYY-MM-DD` and `--format plain|markdown|slack|json`. Nothing is
 posted. The four commands support `--repo ALIAS`, `--offline` and `--json`.
 Use `--repo .` to see just this repository from any of its worktrees.
 
+Today keeps earlier merges out of the current queue unless there is new activity,
+an open task, parked work or another reason to act. Search the cockpit, select
+**PRs**, or use `wade status` to inspect the full observed list. Standup still
+includes the evidence for the date you choose.
+
 WADE reads the tracker in the primary checkout's v3 settings, or GitHub
 Issues for a GitHub origin. You can connect a tracker just for your personal
 views, even without project setup. Use a variable name with `--token-env`
@@ -986,9 +991,14 @@ can offer to continue delivery after showing the current state. If several workt
 `--repo` or a branch with `--branch`. For detached work, use the full saved
 commit ID with `--branch`. When a checkpoint has a verified link,
 `wade resume 107` looks for a task and `wade resume --pr 107` looks for a PR.
-Neither command infers links from branch names. Run `wade status` to discover
-a PR opened in the browser. A unique match on repository, branch and commit
-makes that checkpoint available by PR number, even offline. Use `--json`
+Neither command infers links from branch names. If you opened a PR in the
+browser after parking in a registered repository, run `wade resume --pr 107`
+directly. WADE checks local links first. On a miss it refreshes that project
+and verifies the repository, branch and parked commit before remembering a
+unique match. If you committed more work before opening the PR, park again
+at its tip. Use `wade resume --pr 107 --offline` to inspect a saved run or
+checkpoint without refreshing or continuing a writer. Planning drafts
+need an online lookup to verify task visibility. Use `--json`
 with either `park` or `resume` for structured output.
 
 ### Task IDs and references

@@ -162,6 +162,11 @@ def test_existing_issue_gets_one_draft_then_the_writer_updates_that_pr(
     assert not git(repo, "diff", start + "^", start)
     assert "#107" in invoke("implement", "42", "--preview")
     assert "not both" in invoke("resume", "43", "--pr", "107", code=1)
+    with monkeypatch.context() as offline:
+        remote = Mock(side_effect=AssertionError("offline resume contacted the remote"))
+        offline.setattr("wade.services.delivery_preview.resolve_target", remote)
+        assert "without --offline" in invoke("resume", "--pr", "107", "--offline", code=1)
+        remote.assert_not_called()
     assert "wade implement -- 42" in invoke("resume", "--pr", "107")
     parked = json.loads(invoke("resume", "--pr", "107", "--json"))
     assert parked["phase"] == "planned" and parked["task"]["task_id"] == "42"

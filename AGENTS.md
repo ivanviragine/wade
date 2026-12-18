@@ -223,7 +223,9 @@ and verifies the merge on the agreed branch before status or cleanup.
 Keep the operation separate from publication. Never force cleanup.
 
 Local handoffs use `services/continuity.py` and `git/checkout.py`. Keep `park`
-and standalone `resume` offline. Checkpoints are private context, never a
+and local handoff reads offline. Only an explicit `resume --pr` miss may
+discover a PR through the selected registration's daily refresh. Check local
+drafts first and respect `--offline`. Checkpoints are private context, never a
 publication approval or evidence of a passing check. A managed writer can
 include a scope question. Keep posting in `services/delivery/questions.py`
 behind a separate operator confirmation. Verify issue, comment, tag and

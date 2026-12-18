@@ -8,11 +8,11 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from wade.git.activity import worktree_paths
-from wade.git.checkout import checkout_locations, snapshot
+from wade.git.checkout import checkout_locations, origin_repository, snapshot
 from wade.git.repo import GitError
 from wade.models.activity import Evidence, Location, Registration, Registry
 from wade.models.config import ProviderID
-from wade.models.continuity import Checkout, PullRequestKey, Snapshot, TaskKey
+from wade.models.continuity import Checkout, PullRequestKey, Recovery, Snapshot, TaskKey
 from wade.models.daily import (
     Association,
     Coverage,
@@ -23,6 +23,7 @@ from wade.models.daily import (
     PullFact,
     Work,
 )
+from wade.providers import daily as provider
 from wade.services import (
     activity,
     associations,
@@ -158,15 +159,21 @@ def _share(deadline: float, remaining: int) -> float:
     return min(deadline, now + (deadline - now) / remaining)
 
 
-def _providers(
-    facts: ProjectFacts, pages: dict[str, Feed], *, day: date, offline: bool, deadline: float
-) -> ProjectFacts:
+def _sources(facts: ProjectFacts) -> list[ProviderID]:
     tracker = facts.tracker
     sources = [tracker.name] if tracker else []
     if (facts.primary.repository or "").startswith(
         "github.com/"
     ) and ProviderID.GITHUB not in sources:
         sources.append(ProviderID.GITHUB)
+    return sources
+
+
+def _providers(
+    facts: ProjectFacts, pages: dict[str, Feed], *, day: date, offline: bool, deadline: float
+) -> ProjectFacts:
+    tracker = facts.tracker
+    sources = _sources(facts)
     if ProviderID.CLICKUP not in sources:
         _check_links(facts)
     for index, source in enumerate(sources):
@@ -239,6 +246,97 @@ def _fresh(facts: ProjectFacts, source: ProviderID) -> bool:
     return any(c.source == source and c.state == "current" for c in facts.sources)
 
 
+def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> Recovery | None:
+    """Refresh one registered project on a PR miss, only for unlinked handoffs."""
+    # As in local resume, a sibling can identify a removed checkout by path.
+    missing = exact and not path.exists()
+    root, common = checkout_locations(Path.cwd() if missing else path)
+    selected = path.resolve() if missing else root
+    project = personal.registration(common)
+    repository = origin_repository(root)
+    if not project or not repository:
+        return None
+    # Most misses have no eligible handoff. Avoid collecting the entire
+    # project and reconciling activity just to report an empty lookup.
+    key = PullRequestKey(repository=repository, number=number)
+    saved = continuity.checkpoints(common)
+    if any(item.links.pr == key for item in saved):
+        raise continuity.ContinuityError(
+            f"PR #{number} is linked to another checkout. Try wade resume --pr {number} "
+            "without a path or branch filter."
+        )
+    places = (s.snapshot.checkout for s in saved if not s.links.pr)
+    candidates = {
+        associations.filename(place)
+        for place in places
+        if place.branch
+        and place.repository == repository
+        and (branch is None or place.branch == branch)
+        and (not exact or place.path == selected)
+    }
+    if not candidates:
+        return None
+    day = date.today()
+    facts = _local(project, day)
+    if facts.primary.repository != repository or ProviderID.GITHUB not in _sources(facts):
+        return None
+    candidates.intersection_update(
+        name
+        for name, row in facts.local.items()
+        if row.checkpoint
+        and not row.delivery
+        and not row.checkpoint.links.pr
+        and row.checkpoint.snapshot.checkout.repository == repository
+    )
+    if not candidates:
+        return None
+    deadline = time.monotonic() + daily_sources.DEFAULT_SECONDS
+    try:
+        page = provider.github(repository, deadline, requested=number)
+    except daily_sources.PROVIDER_ERRORS:
+        raise continuity.ContinuityError(
+            f"Could not verify PR #{number} on GitHub. Check the number and access, "
+            "or resume by branch."
+        ) from None
+    facts = _providers(facts, {repository: page}, day=day, offline=False, deadline=deadline)
+    if not _fresh(facts, ProviderID.GITHUB):
+        raise continuity.ContinuityError("Could not refresh GitHub. Resume by branch.")
+    pull = facts.pulls.get(key)
+    if not pull:
+        raise continuity.ContinuityError(
+            f"PR #{number} is unavailable in this project. Check the number or resume by branch."
+        )
+    # Reuse the same ambiguity, tracker and exclusion checks as status. Never
+    # assign another PR or update an unrelated checkout while resolving a miss.
+    facts.local = {
+        name: row
+        for name, row in facts.local.items()
+        if name in candidates and _match(facts, row, None) == [pull]
+    }
+    if len(facts.local) > 1:
+        raise continuity.ContinuityError("Several checkpoints match. Choose one with --repo PATH.")
+    if not facts.local:
+        raise continuity.NoCheckpointError(
+            f"PR #{number} is {pull.state}. No unique parked checkout matches its branch and "
+            "commit. Use wade status --offline to inspect the links."
+        )
+    # The provider read may have overlapped another terminal parking new work
+    # on the same branch. A link belongs only to the handoff we actually saw.
+    local = next(iter(facts.local.values()))
+    if local.checkpoint not in continuity.checkpoints(common):
+        raise continuity.ContinuityError("The parked work changed. Retry resume.")
+    _combine(facts, {})
+    # Status can withhold a conflicting link or encounter a local write
+    # failure. Only a successful reread proves the handoff can be recovered.
+    try:
+        return continuity.resume(path, pr=number, branch=branch, exact_checkout=exact)
+    except continuity.NoCheckpointError:
+        raise continuity.ContinuityError(
+            f"Could not link PR #{number} to the parked checkout. "
+            "Use wade status --offline to inspect the links or resume by branch."
+        ) from None
+
+
 def _remember(
     facts: ProjectFacts, local: LocalWork, link: Association | None, pull: PullFact
 ) -> LocalWork:
@@ -247,6 +345,10 @@ def _remember(
         return local
     saved = local.checkpoint
     if not _fresh(facts, ProviderID.GITHUB) or (link and link.pr == pull.key):
+        return local
+    # A live tip can explain the working copy in status without proving that
+    # an earlier handoff on this branch belongs to the same PR.
+    if saved and saved.snapshot.checkout.head != pull.head:
         return local
     if saved and saved.links.pr and (not link or link.pr != saved.links.pr):
         return local
