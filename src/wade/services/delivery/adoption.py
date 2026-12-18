@@ -110,11 +110,10 @@ def inspect(
         if base and base != pull.base:
             raise DeliveryError("An existing PR keeps its base. Check the requested destination.")
         base = pull.base
-        for saved in records.history(place.common_dir):
-            if saved.matches_pr(pull):
-                raise DeliveryError(
-                    f"This PR already has a delivery. Use wade resume --pr {pull.key.number}."
-                )
+        if next(records.pr_runs(place.common_dir, pull), None):
+            raise DeliveryError(
+                f"This PR already has a delivery. Use wade resume --pr {pull.key.number}."
+            )
     local = not pull or pull.branch == place.branch
     link = associations.current(place) if local else None
     linked = link.task.key if link and link.task else None

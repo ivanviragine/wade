@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -56,6 +57,16 @@ def history(common: Path) -> list[Run]:
         raise DeliveryError("Cannot read delivery history in this checkout.") from exc
     runs = [load(common, name[:-5]) for name in files if name.endswith(".json")]
     return sorted(runs, key=lambda r: r.updated, reverse=True)
+
+
+def pr_runs(common: Path, pr: Pull) -> Iterator[Run]:
+    """Find deliveries and reserve an interrupted creation for resume only."""
+    for run in history(common):
+        # GitHub can return the number before we can read back the new PR's ID.
+        if run.matches_pr(pr) or (
+            run.phase != "published" and run.pr == pr.key and run.publication.confirmed is None
+        ):
+            yield run
 
 
 def plan(common: Path, plan_id: str) -> PlanRun | None:

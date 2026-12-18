@@ -26,12 +26,12 @@ def _show(status: ReviewStatus) -> None:
             f"CI {status.checks or 'no checks'} · {status.open_threads} open threads"
         )
     )
-    typer.echo(
-        literal(
-            f"{status.rounds}/{status.limit} WADE review rounds · "
-            f"{status.decision or 'no GitHub decision'}"
-        )
+    rounds = (
+        f"{status.rounds}/{status.limit} WADE review rounds"
+        if status.limit
+        else "No WADE review rounds recorded"
     )
+    typer.echo(literal(f"{rounds} · {status.decision or 'no GitHub decision'}"))
     for review in status.reviews:
         typer.echo(literal(f"  {review.name} · {review.head[:10]} · {review.result}"))
     if status.requested or status.triggered:

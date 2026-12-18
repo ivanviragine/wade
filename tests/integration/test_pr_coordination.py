@@ -571,6 +571,49 @@ def test_another_pr_at_the_same_address_cannot_inherit_local_review_history(
     assert json.loads(invoke(*REVIEW, "--json"))["rounds"] == 1
 
 
+def test_interrupted_first_pr_readback_reserves_the_run_until_resume(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = site.host
+    fake_writer(host.root, monkeypatch, f"echo fix > fix.py\n{SUBMIT} > ../first\n")
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(github, "read", Mock(side_effect=ValueError("Lost PR readback")))
+        assert "Lost PR readback" in invoke("implement", "42")
+    pending = host.saved()
+    assert pending.pr == PR and not pending.publication.confirmed
+    assert pending.phase != "published"
+
+    monkeypatch.setattr(github, "threads", lambda _: ())
+    host.prompt.reset_mock()
+    adopt = invoke("adopt", "--pr", "107", "--title", "Duplicate", "--preview", code=1)
+    assert "already has a delivery" in adopt
+    assert "Existing run" in invoke("feedback", "--pr", "107", "--preview")
+    text = invoke(*REVIEW)
+    assert "resume --pr 107" in text and "--request" not in text
+    assert "Finish or resume" in invoke(*REVIEW, "--request", code=1)
+    assert "Finish or resume" in invoke(*MERGE, "--preview", code=1)
+    assert not site.requests
+    host.prompt.assert_not_called()
+
+    assert "Ready for review" in invoke("resume", "--pr", "107")
+    assert host.saved().id == pending.id and host.saved().phase == "published"
+    assert host.mutations == ["createPullRequest"]
+
+
+def test_parked_follow_up_is_not_a_changed_pr(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    fake_writer(site.host.root, monkeypatch, "exit 0\n")
+    invoke("resume", "--pr", "107", "--work", "Add another case")
+    pending = site.host.saved()
+    assert pending.id != run.id and pending.phase == "parked"
+    assert pending.publication.confirmed and site.head == run.head
+    text = invoke(*REVIEW)
+    assert "resume --pr 107" in text and "changed since delivery" not in text
+    assert "--request" not in text and len(site.requests) == 1
+
+
 def test_replacement_pr_cannot_reuse_the_original_delivery(
     site: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -583,13 +626,14 @@ def test_replacement_pr_cannot_reuse_the_original_delivery(
     site.comments.clear()
     view = json.loads(invoke(*REVIEW, "--json"))
     assert not view["required"] and not view["actions"] and not view["missing"]
-    assert "No linked delivery" in invoke(*REVIEW)
+    text = invoke(*REVIEW)
+    assert "No linked delivery" in text and "0/0" not in text
     assert "confirmed delivery" in invoke(*REVIEW, "--request", code=1)
     assert "No linked delivery" in invoke(*MERGE, "--preview", code=1)
     for args in ((), ("--json",), ("--work", "Add another case")):
         error = invoke("resume", "--pr", "107", *args, code=1)
         assert "different PR" in error and "rounds left" not in error
-    assert "107" in invoke("adopt", "42", "--pr", "107", "--preview")
+    assert "Existing PR #107" in invoke("adopt", "42", "--pr", "107", "--preview")
     assert host.saved().id == run.id and len(site.requests) == 1
     host.prompt.assert_not_called()
     assert records.saved_budget(run) == original

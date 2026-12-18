@@ -117,6 +117,7 @@ def test_feedback_on_a_replacement_pr_does_not_use_the_previous_writer(
     host.pull["id"] = "replacement"
     text = invoke(*ARGS, "--preview")
     assert "No managed checkout" in text and "Correction recipe" not in text
+    assert "rounds left" not in text
     assert not reviews.writes
     host.prompt.assert_not_called()
 

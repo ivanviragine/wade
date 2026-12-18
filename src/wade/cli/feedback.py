@@ -64,13 +64,11 @@ def feedback_cmd(
         if as_json:
             typer.echo(inbox.model_dump_json())
             return
-        noun = "round" if inbox.remaining == 1 else "rounds"
-        typer.echo(
-            literal(
-                f"{inbox.url} → {inbox.base} · {inbox.head[:10]} · "
-                f"PR review · {inbox.remaining} {noun} left"
-            )
-        )
+        heading = f"{inbox.url} → {inbox.base} · {inbox.head[:10]}"
+        if inbox.limit:
+            noun = "round" if inbox.remaining == 1 else "rounds"
+            heading += f" · PR review · {inbox.remaining} {noun} left"
+        typer.echo(literal(heading))
         for previous in inbox.previous:
             typer.echo("Previous  " + literal(previous))
         items = inbox.items

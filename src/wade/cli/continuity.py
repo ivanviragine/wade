@@ -151,7 +151,7 @@ def resume_cmd(
                 typer.echo(json.dumps(snapshot))
                 return
             typer.echo(f"{_literal(run.branch)} · {_literal(str(run.checkout))} · {run.phase}")
-            if budget:
+            if budget and budget.limit:
                 typer.echo(
                     f"PR #{budget.pr.number} · {budget.limit - len(budget.heads)} of "
                     f"{budget.limit} PR review rounds left"
