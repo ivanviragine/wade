@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shlex
 import sys
+from contextlib import chdir
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from tests.integration.test_pr_coordination import MERGE, REVIEW, GitHub
 from wade.models.run import FeedbackItem
 from wade.providers import delivery as github
 from wade.services.delivery import coordination, magoo, records
+from wade.ui import prompts
 
 host = test_delivery.host
 site = test_pr_coordination.site
@@ -56,6 +58,10 @@ def reviews(directory: Path) -> list[list[str]]:
     return [args for args in calls if args[0] in ("branch", "pr")]
 
 
+def status_command(dev: Host) -> str:
+    return shlex.join(["wade", "review", "pr", "--repo", str(dev.root), "--pr", "107"])
+
+
 def test_branch_and_pr_use_distinct_targets_and_budgets(site: GitHub, panel: Path) -> None:
     dev = site.host
     settings(dev, branch=1, pr=1)
@@ -64,10 +70,21 @@ def test_branch_and_pr_use_distinct_targets_and_budgets(site: GitHub, panel: Pat
     assert not (panel / "calls").exists()
     out = invoke(*args)
     assert "Ready for review" in out and "Local Magoo review 52" in out, out
+    assert "review pending" not in out.lower()
+    handoff = json.loads((dev.root.parent / "first").read_text())
+    assert "Close the writer" in handoff["message"] and "Magoo" in handoff["message"]
+    assert "Close the writer" not in out
+    replay = json.loads(invoke("resume", "--pr", "107", "--json"))["reply"]
+    assert "Ready for review" in replay["message"]
+    assert status_command(dev) in replay["message"]
+    assert "pending" not in replay["message"].lower()
+    assert "Close the writer" not in replay["message"]
     assert f"magoo report 51 in {dev.root}" in out
     dev.prompt.assert_called_once()
     assert dev.prompt.call_args.args[0].count("up to 10 sessions") == 2
     saved = dev.saved()
+    with chdir(saved.checkout):
+        assert json.loads(invoke("submit", "--json")) == replay
     assert [a.stage for a in saved.attempts] == ["writer", "docs", "implementation_review"]
     review = saved.attempts[-1]
     assert review.magoo and review.magoo.run_id == 51
@@ -96,7 +113,11 @@ def test_branch_and_pr_use_distinct_targets_and_budgets(site: GitHub, panel: Pat
     assert not status["missing"] and not status["reviews"] and not status["decision"]
     assert not json.loads(invoke(*MERGE, "--json"))["blockers"]
     assert "No additional" in invoke(*REVIEW, "--request")
-    invoke("resume", "--pr", "107")
+    with chdir(dev.root.parent):
+        resumed = invoke("resume", "--repo", str(saved.checkout), "--pr", "107")
+        assert status_command(dev) in resumed
+        command = shlex.split(resumed.split("Magoo review status · ")[1].splitlines()[0])[1:]
+        assert "0 blockers" in invoke(*command)
     assert len(reviews(panel)) == 2
 
 
@@ -164,6 +185,9 @@ def test_pr_only_does_not_grant_review_on_bad_or_refused_result(
     monkeypatch.setenv("MAGOO_MODE", bad)
     out = invoke("implement", "42", "--recipe", "pr-only")
     assert "Ready for review" in out and "Review pending" in out, out
+    assert out.lower().count("review pending") == 1
+    replay = json.loads(invoke("resume", "--pr", "107", "--json"))["reply"]
+    assert status_command(dev) in replay["message"]
     assert dev.saved().phase == "published" and not site.requests
     assert not records.pr_budget(PR, None).reports
     assert json.loads(invoke(*MERGE, "--json"))["blockers"]
@@ -174,6 +198,41 @@ def test_pr_only_does_not_grant_review_on_bad_or_refused_result(
     assert "Local Magoo review" in invoke(*REVIEW, "--request")
     assert not json.loads(invoke(*MERGE, "--json"))["blockers"]
     assert dev.mutations == ["createPullRequest"]
+
+
+def test_dispute_only_handoff_does_not_offer_a_new_review(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = site.host
+    settings(dev, pr=1)
+    monkeypatch.setenv("MAGOO_MODE", "p1")
+    invoke("implement", "42", "--recipe", "pr-only")
+    fake_writer(dev.root, monkeypatch, f"{SUBMIT} --dispute '1=covered by tests' > ../answer\n")
+    out = invoke("feedback", "--pr", "107", "--recipe", "quick-fix")
+    assert "Disputes recorded locally" in out
+    assert "Close the writer" not in (dev.root.parent / "answer").read_text()
+    assert len(reviews(panel)) == 1
+
+
+def test_feedback_reply_does_not_cache_the_allowance_before_review(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = site.host
+    settings(dev, pr=2)
+    monkeypatch.setenv("MAGOO_MODE", "p1")
+    assert "wade feedback --pr 107" in invoke("implement", "42")
+    fake_writer(
+        dev.root,
+        monkeypatch,
+        f"echo fixed > fix.py\n{SUBMIT} --fixed '1=Limited the retry' > ../fixed-reply\n",
+    )
+    out = invoke("feedback", "--pr", "107")
+    assert "Local Magoo review 52" in out and "0 findings" in out
+    assert len(records.pr_budget(PR, None).heads) == 2
+    replay = json.loads(invoke("resume", "--pr", "107", "--json"))["reply"]["message"]
+    assert status_command(dev) in replay and "addressed" in replay
+    assert "rounds left" not in replay and "Fresh PR review" not in replay
+    assert len(reviews(panel)) == 2
 
 
 def test_pr_only_feedback_without_comments_does_not_reset_rounds(
@@ -191,10 +250,13 @@ def test_pr_only_feedback_without_comments_does_not_reset_rounds(
     assert not item["can_resolve"]
     assert "Retry is unbounded" not in invoke("resume", "--pr", "107", "--json")
     fake_writer(
-        dev.root, monkeypatch, f"echo fixed > fix.py\n{SUBMIT} --fixed '1=Limited the retry'\n"
+        dev.root,
+        monkeypatch,
+        f"echo fixed > fix.py\n{SUBMIT} --fixed '1=Limited the retry' > ../fixed-reply\n",
     )
     out = invoke("feedback", "--pr", "107", "--recipe", "quick-fix")
     assert "Ready for review" in out and "approve another full round" in out, out
+    assert "launching terminal" in (dev.root.parent / "fixed-reply").read_text()
     assert site.head != first and dev.mutations.count("createPullRequest") == 1
     assert not site.requests and len(reviews(panel)) == 1
     assert json.loads(invoke(*MERGE, "--json"))["blockers"]
@@ -232,12 +294,27 @@ def test_optional_review_never_holds_up_delivery(
 ) -> None:
     settings(site.host, pr=1, optional=True)
     assert "Optional review" in invoke("implement", "42")
+    assert "Close the writer" not in (site.host.root.parent / "first").read_text()
     assert not (panel / "calls").exists()
     site.host.pull["isDraft"] = True
     assert "No additional" in invoke(*REVIEW, "--request")
     assert not (panel / "calls").exists()
     site.host.pull["isDraft"] = False
     assert "Local Magoo" in invoke(*REVIEW, "--request")
+    assert len(reviews(panel)) == 1 and not site.requests
+
+
+def test_optional_review_selected_at_launch_has_a_status_command(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = site.host
+    settings(dev, pr=1, optional=True)
+    monkeypatch.setattr(prompts, "is_tty", lambda: True)
+    monkeypatch.setattr(prompts, "select", lambda _, names: names.index("quick-fix"))
+    monkeypatch.setattr(prompts, "multi_select", lambda _, names: [len(names) - 1])
+    assert "Local Magoo review" in invoke("implement", "42", "--edit")
+    assert "Close the writer" in (dev.root.parent / "first").read_text()
+    assert status_command(dev) in invoke("resume", "--pr", "107")
     assert len(reviews(panel)) == 1 and not site.requests
 
 

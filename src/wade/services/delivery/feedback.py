@@ -234,12 +234,11 @@ def finish(run: Run, reply: Reply) -> Reply:
             note += " · " + answer.evidence
         notes.append(note)
     if run.publication.pushed == pr.head and not pr.draft:
-        budget = records.pr_budget(pr.key, None)
-        remaining = budget.limit - len(budget.heads)
+        # The launcher may spend a round after this reply is saved. Show the
+        # remaining allowance in the live preview and resume output only.
         choice = run.preview.recipe.pr_review
-        if choice:
-            status = "required" if choice.required else "optional" if choice.optional else "pending"
-            notes.append(f"Fresh PR review {status} for {pr.head[:10]}. {remaining} rounds left.")
-        else:
+        if not choice:
             notes.append(f"PR review disabled for {pr.head[:10]}.")
+        elif choice.optional and not run.request_review:
+            notes.append(f"Fresh PR review optional for {pr.head[:10]}.")
     return reply.model_copy(update={"message": "\n".join(notes)})

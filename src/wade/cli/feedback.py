@@ -64,10 +64,11 @@ def feedback_cmd(
         if as_json:
             typer.echo(inbox.model_dump_json())
             return
+        noun = "round" if inbox.remaining == 1 else "rounds"
         typer.echo(
             literal(
                 f"{inbox.url} → {inbox.base} · {inbox.head[:10]} · "
-                f"{inbox.remaining} PR review rounds left"
+                f"PR review · {inbox.remaining} {noun} left"
             )
         )
         for previous in inbox.previous:
@@ -121,7 +122,7 @@ def feedback_cmd(
         request_review = False
         names = coordination.recipients(inbox.saved.preview.recipe.pr_review)
         if names and not inbox.draft and inbox.remaining:
-            typer.echo(literal(f"After a push · {names} · {inbox.remaining} rounds left."))
+            typer.echo(literal(f"After a push · {names}."))
             if edit:
                 request_review = prompts.confirm("Include this review request in launch approval?")
         typer.echo("Use --edit to change the selection.")

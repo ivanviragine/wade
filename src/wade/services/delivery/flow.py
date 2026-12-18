@@ -22,6 +22,7 @@ from wade.services.delivery import (
     adoption,
     assessment,
     controller,
+    coordination,
     feedback,
     gates,
     handoff,
@@ -309,7 +310,8 @@ def resume(run: Run, *, ask: str | None = None) -> Reply:
     if run.phase == "published" and run.pr:
         pr = github.read(run.pr)
         more = " Use --work with the change you want to make." if pr.state == "OPEN" else ""
-        return Reply(kind="published", message=f"{pr.state} · {pr.url}.{more}")
+        message = f"{pr.state} · {pr.url}.{more}" + coordination.magoo_status_hint(run)
+        return Reply(kind="published", message=message)
     if run.phase == "decision" and run.reply and not approval.can_confirm():
         return gates.decision(run, run.reply.question) if run.reply.question else run.reply
     if not approval.can_confirm() and not records.busy(run):

@@ -194,11 +194,38 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
     )
 
 
-def _command(run: Run) -> str:
+def _command(run: Run, *, request: bool = True) -> str:
     assert run.pr
-    return shlex.join(
-        ["wade", "review", "pr", "--repo", str(run.root), "--pr", str(run.pr.number), "--request"]
-    )
+    args = ["wade", "review", "pr", "--repo", str(run.root), "--pr", str(run.pr.number)]
+    if request:
+        args.append("--request")
+    return shlex.join(args)
+
+
+def _ready_review(run: Run) -> ReviewChoice | None:
+    """A dispute-only reply can be published without pushing a candidate."""
+    publication = run.publication
+    pr = publication.confirmed
+    if not run.pr or not pr or pr.draft or not publication.pushed or publication.pushed != run.head:
+        return None
+    choice = run.preview.recipe.pr_review
+    if not choice or (choice.runner != "magoo" and not recipients(choice)):
+        return None
+    return choice
+
+
+def review_on_exit(run: Run) -> ReviewChoice | None:
+    choice = _ready_review(run)
+    if choice and choice.optional and not run.request_review:
+        return None
+    return choice
+
+
+def magoo_status_hint(run: Run) -> str:
+    choice = review_on_exit(run)
+    if not choice or choice.runner != "magoo":
+        return ""
+    return f"\nMagoo review status · {_command(run, request=False)}"
 
 
 def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
@@ -308,16 +335,8 @@ def request(run: Run, health: PullHealth, *, launch: bool = False) -> str:
 
 def after_launch(run: Run, reply: Reply) -> Reply:
     """Ask in the launching terminal only after the writer has its PR link and exits."""
-    choice = run.preview.recipe.pr_review
-    if (
-        reply.kind != "published"
-        or not choice
-        or not run.pr
-        or not run.publication.confirmed
-        or run.publication.confirmed.draft
-        or run.publication.pushed != run.head
-        or (choice.runner != "magoo" and not recipients(choice))
-    ):
+    choice = _ready_review(run)
+    if reply.kind != "published" or not choice or not run.pr:
         return reply
     try:
         if choice.optional and not run.request_review:

@@ -11,7 +11,7 @@ from wade.models.recipe import Preview
 from wade.models.run import Pull, Reply, Run, Verdict
 from wade.models.task import TaskReference
 from wade.providers import delivery as github
-from wade.services.delivery import gates, preparation, records, verification
+from wade.services.delivery import coordination, gates, preparation, records, verification
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import resolve_target
 from wade.utils.markdown import replace_owned_section, scan_markdown_structure
@@ -362,5 +362,9 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
             kind="parked",
             message=f"Draft shared at {current.url}. Resolve the dispute to continue.",
         )
-    pending = " PR review pending." if choice and not choice.optional else ""
-    return Reply(kind="published", message=f"Ready for review · {current.url}.{pending}")
+    # The launcher reports the local Magoo outcome after the writer exits.
+    # A pending label here would also be replayed after a successful review.
+    message = f"Ready for review · {current.url}." + coordination.magoo_status_hint(run)
+    if choice and choice.runner == "github" and not choice.optional:
+        message += " PR review pending."
+    return Reply(kind="published", message=message)

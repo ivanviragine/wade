@@ -12,7 +12,7 @@ from wade.git import candidate
 from wade.git.checkout import checkout_locations
 from wade.models.run import Decision, FeedbackResponse, Reply, Run, Submission
 from wade.services import approval
-from wade.services.delivery import feedback, questions, records
+from wade.services.delivery import coordination, feedback, questions, records
 from wade.services.delivery.preparation import resume_command
 from wade.services.delivery.records import DeliveryError
 from wade.utils import safe_state
@@ -26,6 +26,11 @@ def progress(run: Run) -> Reply:
     if run.phase == "decision" and run.reply:
         return run.reply
     if run.phase == "published" and run.reply:
+        choice = coordination.review_on_exit(run)
+        if choice and records.alive(run.writer) and records.alive(run.controller):
+            target = "Magoo PR review status" if choice.runner == "magoo" else "the GitHub request"
+            note = f"\nClose the writer and check the launching terminal for {target}."
+            return run.reply.model_copy(update={"message": run.reply.message + note})
         return run.reply
     if not records.alive(run.controller) or run.phase == "parked":
         detail = run.next_action or "Work preserved."

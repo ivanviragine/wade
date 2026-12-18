@@ -380,8 +380,9 @@ If it's already merged, use `wade worktree remove 42` from the primary
 checkout to request just the local cleanup. If a task has several checkouts,
 use an exact branch or path from `wade worktree list`.
 
-On a ready PR, WADE asks once for the configured GitHub reviewers. You can include
-the request at launch with `implement --edit` or `feedback --edit`. A quick
+When the writer asks you to close it, return to the launching terminal.
+WADE handles the GitHub review request there after the writer exits.
+You can include the request at launch with `implement --edit` or `feedback --edit`. A quick
 fix leaves it optional. The whole group uses one round for that commit.
 Set `pr_review.max_rounds` in the recipe to allow another round after
 feedback. Only a separate decision can extend the remaining allowance.
@@ -411,9 +412,12 @@ checks documentation and task coverage with a read-only session using
 the writer's tool. You receive one list of corrections.
 
 To review the **published PR**, choose
-`pr_review: {runner: magoo, profile: deep, max_rounds: 1}`. WADE waits
-for a ready PR, then runs Magoo on the actual GitHub change. A quick
-fix keeps PR review optional unless required. Select it with `--edit`
+`pr_review: {runner: magoo, profile: deep, max_rounds: 1}`. Once the writer
+shows the ready PR link, close the writer session. Check the launching
+terminal for the Magoo result or a request to approve another round.
+After an interruption, `wade resume --pr 107` shows a project-specific
+command to check the review without spending another round.
+A quick fix keeps PR review optional unless required. Select it with `--edit`
 or run `wade review pr --pr 107 --request` later.
 
 The default Magoo profile is `standard`. At launch, check the tools and
