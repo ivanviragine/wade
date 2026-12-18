@@ -291,8 +291,13 @@ def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> 
     if not candidates:
         return None
     deadline = time.monotonic() + daily_sources.DEFAULT_SECONDS
+    unavailable = (
+        f"PR #{number} is unavailable in this project. Check the number or resume by branch."
+    )
     try:
         page = provider.github(repository, deadline, requested=number)
+    except provider.PullNotFoundError:
+        raise continuity.ContinuityError(unavailable) from None
     except daily_sources.PROVIDER_ERRORS:
         raise continuity.ContinuityError(
             f"Could not verify PR #{number} on GitHub. Check the number and access, "
@@ -303,9 +308,7 @@ def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> 
         raise continuity.ContinuityError("Could not refresh GitHub. Resume by branch.")
     pull = facts.pulls.get(key)
     if not pull:
-        raise continuity.ContinuityError(
-            f"PR #{number} is unavailable in this project. Check the number or resume by branch."
-        )
+        raise continuity.ContinuityError(unavailable)
     # Reuse the same ambiguity, tracker and exclusion checks as status. Never
     # assign another PR or update an unrelated checkout while resolving a miss.
     matches = {
@@ -426,10 +429,10 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
                 local = local.model_copy(update={"checkpoint": saved})
         run = local.delivery
         if run and run.pr:
-            # An established delivery can never move to another PR just because
-            # the developer reused a branch name.
+            # A branch, PR number and even the commit can survive a repository
+            # replacement. Only the original PR can supply delivery evidence.
             tracked = facts.pulls.get(run.pr)
-            matches = [tracked] if tracked else []
+            matches = [tracked] if tracked and run.matches_pr(tracked) else []
         else:
             matches = _match(facts, local, link.pr if link else None)
         pull = matches[0] if len(matches) == 1 else None

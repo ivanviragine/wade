@@ -26,6 +26,7 @@ class Inbox(Settings):
     draft: bool
     items: tuple[FeedbackItem, ...]
     remaining: int
+    limit: int = Field(exclude=True)
     previous: tuple[str, ...]
     active: str | None
     saved: Run | None = Field(exclude=True)
@@ -66,7 +67,7 @@ def _reports(pr: Pull) -> tuple[FeedbackItem, ...]:
 
 def inspect(path: Path, pr: Pull) -> Inbox:
     _, common = checkout_locations(path)
-    runs = [r for r in records.history(common) if r.pr == pr.key]
+    runs = list(records.pr_runs(common, pr))
     active = next((r for r in runs if r.phase != "published" or records.busy(r)), None)
     previous = []
     revisit = set()
@@ -94,6 +95,7 @@ def inspect(path: Path, pr: Pull) -> Inbox:
         draft=pr.draft,
         items=(*threads, *_reports(pr)),
         remaining=budget.limit - len(budget.heads),
+        limit=budget.limit,
         previous=tuple(previous),
         active=active.id if active else None,
         saved=active or (runs[0] if runs else None),

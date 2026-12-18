@@ -21,6 +21,7 @@ from tests.integration.test_delivery import (
     change_base,
     invoke,
 )
+from wade.models.daily import Daily
 from wade.services import approval, daily, daily_views, personal, registration, task_status
 from wade.services.delivery import records
 from wade.utils.http import APIError, HTTPClient
@@ -44,7 +45,7 @@ def github_view(
             rows.append(
                 {
                     **example.pull,
-                    "createdAt": datetime.now(UTC).isoformat(),
+                    "createdAt": example.pull.get("createdAt", datetime.now(UTC).isoformat()),
                     "reviewRequests": {"nodes": []},
                     "reviews": {"nodes": []},
                     "viewerDidAuthor": True,
@@ -497,6 +498,41 @@ def remove_old_checkout(host: Host) -> None:
         saved.id + ".json",
         saved.model_dump_json().encode(),
     )
+
+
+def test_replacement_pr_merge_does_not_suggest_closing_the_original_task(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, writes = issue_project(host, monkeypatch)
+    assert "task update 42" in invoke("today")
+    view = Daily.model_validate_json(invoke("status", "--json"))
+    [work] = [item for item in view.work if item.task and item.task.key.task_id == "42"]
+    [saved] = [row.delivery for row in work.local if row.delivery]
+    assert saved.matches_pr(work.pulls[0])
+    host.pull["id"] = "replacement"
+    assert "task update 42" not in invoke("today")
+    assert "No matching" in invoke("task", "close", "42", code=1)
+    host.prompt.assert_not_called()
+    assert not writes
+
+
+def test_standup_does_not_credit_a_delivery_to_another_pr_linking_the_same_issue(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue_project(host, monkeypatch)
+    host.pull.update(
+        state="OPEN",
+        mergedAt=None,
+        mergeCommit=None,
+        createdAt=(datetime.now(UTC) - timedelta(days=2)).isoformat(),
+        closingIssuesReferences={
+            "nodes": [{"number": 42, "repository": {"nameWithOwner": "example/test"}}],
+            "pageInfo": {"hasNextPage": False},
+        },
+    )
+    assert "Updated PR #107" in invoke("standup")
+    host.pull["id"] = "replacement"
+    assert "Updated PR #107" not in invoke("standup")
 
 
 def test_browser_merge_after_checkout_was_removed_still_offers_task_closure(

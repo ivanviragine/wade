@@ -250,6 +250,8 @@ def test_lost_create_and_update_responses_reuse_verified_results(
     interrupted = host.saved()
     assert interrupted.publication.creating and interrupted.publication.pushed
     assert host.mutations == ["createPullRequest"] and not interrupted.pr
+    error = invoke("adopt", "--pr", "107", "--title", "Duplicate", "--preview", code=1)
+    assert "wade resume 42" in error
     fake_writer(host.root, monkeypatch, "exit 7")
     assert "Ready for review" in invoke("resume", "42")
     published = host.saved()
@@ -618,6 +620,26 @@ def test_cannot_start_new_work_after_remote_changed_during_approval(
     host.prompt.side_effect = intervene
     assert "changed during approval" in invoke("resume", "--pr", "107", "--work", "More", code=1)
     assert host.saved().id == saved.id and (saved.checkout / "fix.py").read_text() == "human work"
+    assert host.mutations == ["createPullRequest"]
+
+
+def test_pr_identity_changes_after_approval_stop_the_follow_up_before_push(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_writer(host.root, monkeypatch, f"echo first > fix.py\n{SUBMIT} > ../first\n")
+    assert "Ready for review" in invoke("implement", "42")
+    first = host.saved()
+
+    def replace_during_review(request: api.AskRequest) -> api.AskResult:
+        host.pull["id"] = "replacement"
+        return response(PASS)
+
+    host.review.side_effect = replace_during_review
+    fake_writer(host.root, monkeypatch, f"echo more > second.py\n{SUBMIT} > ../second\n")
+    text = invoke("resume", "--pr", "107", "--work", "Add one case")
+    assert "destination, state or head changed" in text
+    assert host.saved().phase == "parked" and (first.checkout / "second.py").is_file()
+    assert candidate.branch_tip(host.root, first.destination_branch) == first.head
     assert host.mutations == ["createPullRequest"]
 
 

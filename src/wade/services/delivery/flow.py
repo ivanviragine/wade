@@ -8,7 +8,7 @@ from pathlib import Path
 from wade.git import candidate, delivery_work
 from wade.models.continuity import Checkpoint, WorkLinks
 from wade.models.recipe import Preview
-from wade.models.run import Feedback, Reply, Run, StatusAction
+from wade.models.run import Feedback, Pull, Reply, Run, StatusAction
 from wade.providers import delivery as github
 from wade.services import (
     approval,
@@ -179,12 +179,22 @@ def start(
     return controller.launch(run, close, continuation=continuation)
 
 
+def _current_pr(run: Run, current: Pull | None) -> Pull:
+    """Verify identity before displaying a saved delivery or continuing its work."""
+    assert run.pr
+    pr = current or github.read(run.pr)
+    if not run.matches_pr(pr):
+        raise DeliveryError("The PR changed identity. Check the delivery before continuing.")
+    return pr
+
+
 def continue_pr(
     saved: Run,
     instructions: str,
     continuation: str,
     *,
     show: Callable[[Preview], None],
+    current: Pull | None = None,
     selection: Feedback | None = None,
     reviewed: str | None = None,
     request_review: bool = False,
@@ -195,7 +205,7 @@ def continue_pr(
         raise DeliveryError("Resume the existing writer first.")
     if not instructions.strip():
         raise DeliveryError("Describe the additional work for this PR.")
-    pr = github.read(saved.pr)
+    pr = _current_pr(saved, current)
     if (
         pr.state != "OPEN"
         or (selection and (pr.head != reviewed or pr.draft != selection.draft))
@@ -304,11 +314,11 @@ def park(path: Path, *, next_action: str | None, question: str | None = None) ->
     )
 
 
-def resume(run: Run, *, ask: str | None = None) -> Reply:
+def resume(run: Run, *, ask: str | None = None, current: Pull | None = None) -> Reply:
     if ask is not None:
         return questions.post(run, ask)
     if run.phase == "published" and run.pr:
-        pr = github.read(run.pr)
+        pr = _current_pr(run, current)
         more = " Use --work with the change you want to make." if pr.state == "OPEN" else ""
         message = f"{pr.state} · {pr.url}.{more}" + coordination.review_status_hint(run)
         return Reply(kind="published", message=message)

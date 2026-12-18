@@ -23,7 +23,12 @@ def outstanding(work: Work) -> tuple[str, ...]:
             continue
         for row in work.local:
             run = row.delivery
-            if not run or run.pr != pull.key or run.head != pull.head or run.base != pull.base:
+            if (
+                not run
+                or not run.matches_pr(pull)
+                or run.head != pull.head
+                or run.base != pull.base
+            ):
                 continue
             if run.magoo_pending or (
                 run.magoo_base and pull.base_head and run.magoo_base != pull.base_head
@@ -80,6 +85,7 @@ def progress(run: Run) -> DeliveryFact:
         destination_branch=run.destination_branch,
         head=run.head,
         pr=run.pr,
+        pr_node_id=publication.confirmed.node_id if publication.confirmed else None,
         started=any(a.stage in ("writer", "alternative") for a in run.attempts),
         checked_at=last.at if last else None,
         passed=last.passed if last else None,

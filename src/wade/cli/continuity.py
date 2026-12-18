@@ -113,10 +113,17 @@ def resume_cmd(
         raise typer.BadParameter("Specify a checkout path.", param_hint="--repo")
     try:
         path, exact = continuity.resume_target(repo)
-        run = (
-            controller.select(path, task_id=task_id, pr=pr, branch=branch, exact_checkout=exact)
+        run, current = (
+            controller.select_for_resume(
+                path,
+                task_id=task_id,
+                pr=pr,
+                branch=branch,
+                exact_checkout=exact,
+                offline=offline,
+            )
             if path.is_dir()
-            else None
+            else (None, None)
         )
         if run:
             budget = records.saved_budget(run)
@@ -148,7 +155,7 @@ def resume_cmd(
                 typer.echo(json.dumps(snapshot))
                 return
             typer.echo(f"{_literal(run.branch)} · {_literal(str(run.checkout))} · {run.phase}")
-            if budget:
+            if budget and budget.limit:
                 typer.echo(
                     f"PR #{budget.pr.number} · {budget.limit - len(budget.heads)} of "
                     f"{budget.limit} PR review rounds left"
@@ -165,11 +172,12 @@ def resume_cmd(
                         run,
                         work,
                         shlex.join(args),
+                        current=current,
                         show=lambda result: display_preview(result, reuse=True),
                     )
                 )
             else:
-                display_reply(flow.resume(run, ask=ask))
+                display_reply(flow.resume(run, ask=ask, current=current))
             return
         if ask is not None:
             raise continuity.ContinuityError("No managed writer with a parked question here.")

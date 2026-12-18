@@ -45,6 +45,7 @@ class ReviewFact(_Fact):
 
 class PullFact(_Fact):
     key: PullRequestKey
+    node_id: str | None = Field(default=None, min_length=1)
     url: str
     branch: str
     head_repository: str | None
@@ -105,6 +106,7 @@ class DeliveryFact(_Fact):
     destination_branch: str
     head: str | None
     pr: PullRequestKey | None
+    pr_node_id: str | None = None
     started: bool
     checked_at: AwareDatetime | None
     passed: bool | None
@@ -118,6 +120,12 @@ class DeliveryFact(_Fact):
     magoo_base: str | None = None
     local_findings: int = 0
     question_action: str | None = None
+
+    def matches_pr(self, pull: PullFact) -> bool:
+        """A task can independently link another PR with the same number."""
+        return (
+            self.pr == pull.key and self.pr_node_id is not None and self.pr_node_id == pull.node_id
+        )
 
 
 class LocalWork(_Fact):

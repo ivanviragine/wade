@@ -115,6 +115,8 @@ the next lookup. Offline misses stop before draft visibility checks, which
 can read the remote base and tracker.
 
 `services/daily.py` combines local sources and bounded provider reads.
+The GitHub feed caches `PullFact.node_id`. Match it to the delivery's
+confirmed PR ID before attributing a merge or review to that delivery.
 Keep coverage, cached times and failures visible. `status`, `today`,
 `standup` and `services/cockpit.py` reuse the same evidence. Use
 `daily_views.earlier_merges` for the current queue only. Keep the full observation
@@ -138,7 +140,10 @@ planning, writing, checks and the three review stages.
   checks the candidate against the approved verifier.
 - `publication.py`, `feedback.py`, `coordination.py` and `merging.py`
   separate publishing a head, correcting it, requesting PR reviews and
-  verifying merge or cleanup. Review spend and recipients follow the PR.
+  verifying merge or cleanup. Use `Run.matches_pr` to match the stored GitHub
+  node ID before joining a live PR to a delivery. A changed head keeps the
+  PR's review history. A different node at the same address starts separately.
+  Review suggestions and requests compare the same delivered head and target.
 - `services/project_views.py` lists actual Git worktrees. Git subprocesses
   use `git/repo.py`’s `git_environment()` to drop inherited checkout variables
   that can point to a different repository. Navigation never

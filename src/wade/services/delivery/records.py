@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -56,6 +57,17 @@ def history(common: Path) -> list[Run]:
         raise DeliveryError("Cannot read delivery history in this checkout.") from exc
     runs = [load(common, name[:-5]) for name in files if name.endswith(".json")]
     return sorted(runs, key=lambda r: r.updated, reverse=True)
+
+
+def claims_pr(run: Run, pr: Pull) -> bool:
+    """A known number awaiting its first readback reserves the run for resume only."""
+    return run.matches_pr(pr) or (
+        run.phase != "published" and run.pr == pr.key and run.publication.confirmed is None
+    )
+
+
+def pr_runs(common: Path, pr: Pull) -> Iterator[Run]:
+    return (run for run in history(common) if claims_pr(run, pr))
 
 
 def plan(common: Path, plan_id: str) -> PlanRun | None:
@@ -146,6 +158,14 @@ def busy(run: Run) -> bool:
     return alive(run.controller) or alive(run.writer)
 
 
+def _same_pr(left: Run, right: Run) -> bool:
+    if left.pr is None or left.pr != right.pr:
+        return False
+    # A number is still reserved until the initial publication is confirmed.
+    a, b = left.publication.confirmed, right.publication.confirmed
+    return a is None or b is None or a.node_id == b.node_id
+
+
 def conflict(proposal: Run) -> Run | None:
     for other in history(proposal.common):
         if other.phase == "published" and not busy(other):
@@ -155,7 +175,7 @@ def conflict(proposal: Run) -> Run | None:
             or other.destination_branch == proposal.destination_branch
             or other.checkout == proposal.checkout
             or other.preview.key == proposal.preview.key
-            or (proposal.pr and other.pr == proposal.pr)
+            or _same_pr(proposal, other)
         ):
             return other
     return None
@@ -213,9 +233,9 @@ def pr_budget(
     key = hashlib.sha256(pr.model_dump_json().encode()).hexdigest() + ".json"
     with file_lock(home / ".wade" / Path(*_REVIEWS) / key, create_parent=False):
         budget = _read_budget(home, key)
-        if budget and budget.pr == pr and node_id and budget.node_id not in (node_id, None):
-            # A recreated repository can reuse this address. Keep the original record
-            # intact and serialize all claims at this address under the same lock.
+        if budget and budget.pr == pr and node_id and budget.node_id != node_id:
+            # A reused address or an old record without an ID cannot identify this PR.
+            # Preserve that record and serialize both files under the address lock.
             key = hashlib.sha256(f"{key}:{node_id}".encode()).hexdigest() + ".json"
             budget = _read_budget(home, key)
         if budget is None:
@@ -229,7 +249,7 @@ def pr_budget(
                 magoo_profile=choice.profile if choice and choice.runner == "magoo" else None,
                 magoo_expected=bool(choice and choice.runner == "magoo" and not choice.optional),
             )
-        if budget.pr != pr or (node_id and budget.node_id not in (node_id, None)):
+        if budget.pr != pr or (node_id and budget.node_id != node_id):
             raise DeliveryError("The review record belongs to another PR.")
         if reading:
             return budget  # A lookup cannot establish the initial allowance.

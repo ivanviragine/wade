@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -221,6 +222,31 @@ def existing_pr(source: Host, *, draft: bool = True) -> None:
         == PR
     )
     source.mutations.clear()
+
+
+def test_parked_task_on_an_older_pr_number_does_not_claim_a_new_delivery(
+    source: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_writer(source.root, monkeypatch, f"echo one > one.py\n{SUBMIT} > ../first\n")
+    assert "Ready for review" in invoke("implement", "42")
+    old = source.saved()
+    assert old.publication.confirmed
+    old.phase = "parked"
+    old.publication.confirmed = old.publication.confirmed.model_copy(update={"node_id": "old"})
+    records.save(old)
+    source.pull.clear()
+    existing_pr(source, draft=False)
+    assert "Ready for review" in invoke("adopt", "43", "--pr", "107")
+    with patch.object(github, "read", wraps=github.read) as read:
+        current = json.loads(invoke("resume", "--pr", "107", "--json"))
+        read.assert_called_once_with(PR)
+    assert current["preview"]["key"]["task_id"] == "43"
+    source.prompt.return_value = False
+    with patch.object(github, "read", wraps=github.read) as read:
+        invoke("resume", "--pr", "107", "--work", "Add a test")
+        read.assert_called_once_with(PR)
+    assert json.loads(invoke("resume", "42", "--offline", "--json"))["id"] == old.id
+    assert records.load(old.common, old.id).phase == "parked"
 
 
 @pytest.mark.parametrize("explicit", [False, True])

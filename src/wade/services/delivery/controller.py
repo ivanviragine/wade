@@ -11,7 +11,8 @@ from wade.git import candidate
 from wade.git.checkout import checkout_locations, origin_repository
 from wade.git.sync import get_conflicted_files
 from wade.models.recipe import Preview
-from wade.models.run import Attempt, Authorization, Reply, Run
+from wade.models.run import Attempt, Authorization, Pull, Reply, Run
+from wade.providers import delivery as github
 from wade.services import approval
 from wade.services.delivery import (
     adoption,
@@ -39,7 +40,23 @@ def select(
     branch: str | None = None,
     exact_checkout: bool = False,
 ) -> Run | None:
-    """Look up a managed session without starting work, even for a published PR."""
+    """Local lookup for the controller and cockpit."""
+    run, _ = select_for_resume(
+        path, task_id=task_id, pr=pr, branch=branch, exact_checkout=exact_checkout, offline=True
+    )
+    return run
+
+
+def select_for_resume(
+    path: Path,
+    *,
+    task_id: str | None,
+    pr: int | None,
+    branch: str | None,
+    exact_checkout: bool,
+    offline: bool,
+) -> tuple[Run | None, Pull | None]:
+    """Resolve a requested PR once, before preferring a parked run over a published one."""
     if task_id is not None and pr is not None:
         raise DeliveryError("Use a task ID or --pr, not both.")
     checkout, common = checkout_locations(path)
@@ -52,6 +69,19 @@ def select(
         and (branch is None or run.branch == branch)
         and (not exact_checkout or checkout == run.checkout)
     ]
+    current = None
+    if (
+        pr
+        and not offline
+        and (key := next((r.pr for r in matches if r.publication.confirmed), None))
+    ):
+        current = github.read(key)
+        matches = [r for r in matches if records.claims_pr(r, current)]
+        if not matches:
+            raise DeliveryError(
+                f"PR #{pr} is a different PR from the saved delivery. "
+                "Inspect the saved work with --offline or adopt the current PR."
+            )
     active = [r for r in matches if r.phase != "published" or records.busy(r)]
     if task_id is None and pr is None and branch is None:
         active = [r for r in active if r.checkout == checkout] or active
@@ -60,10 +90,10 @@ def select(
             "Several sessions match. Select --branch from " + ", ".join(r.branch for r in active)
         )
     if active:
-        return active[0]
+        return active[0], current
     if matches and (pr is not None or task_id is not None):
-        return matches[0]
-    return None
+        return matches[0], current
+    return None, None
 
 
 def _advance(run: Run, advance: Advance) -> Reply:

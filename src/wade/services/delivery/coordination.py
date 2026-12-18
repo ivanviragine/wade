@@ -31,31 +31,35 @@ def lookup(path: Path, number: int | None) -> tuple[PullHealth, Run | None]:
         if not repository:
             raise DeliveryError("Select a checkout with a GitHub origin.")
         key = PullRequestKey(repository=repository, number=number)
-    run = next((r for r in records.history(common) if r.pr == key), None)
-    return published.inspect(key), run
+    health = published.inspect(key)
+    return health, next(records.pr_runs(common, health.pr), None)
+
+
+def _matches_delivery(run: Run, health: PullHealth) -> bool:
+    """Use the same live comparison for suggestions and actual requests."""
+    pr = health.pr
+    pub = run.publication
+    return (
+        run.matches_pr(pr)
+        and pub.delivered is not None
+        and pub.repository_id == health.repository_id
+        and run.repository == pr.key.repository
+        and run.destination_branch == pr.branch
+        and run.preview.target.base == pr.base
+        and pub.confirmed is not None
+        and pub.confirmed.head == run.head == pr.head
+    )
 
 
 def verify(run: Run, health: PullHealth) -> None:
     """Check delivery independently of review results and approvals."""
+    if run.phase != "published":
+        raise DeliveryError("Finish or resume the current delivery first.")
     candidate.verify_source(run)
-    pr = health.pr
-    pub = run.publication
-    if (
-        not pub.confirmed
-        or not pub.delivered
-        or pub.repository_id != health.repository_id
-        or run.repository != pr.key.repository
-        or run.pr != pr.key
-        or pub.confirmed.key != pr.key
-        or pub.confirmed.node_id != pr.node_id
-        or run.destination_branch != pr.branch
-        or run.preview.target.base != pr.base
-        or pub.confirmed.head != pr.head
-        or run.head != pr.head
-    ):
+    if not _matches_delivery(run, health):
         raise DeliveryError("The PR differs from the confirmed delivery. Check the head and base.")
-    latest = next((r for r in records.history(run.common) if r.pr == pr.key), None)
-    if not latest or latest.id != run.id or run.phase != "published" or records.conflict(run):
+    latest = next(records.pr_runs(run.common, health.pr), None)
+    if not latest or latest.id != run.id or records.conflict(run):
         raise DeliveryError("Finish or resume the current delivery first.")
 
 
@@ -119,7 +123,7 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
     pr = health.pr
     active = pr.state == "OPEN"
     budget = records.pr_budget(pr, None)
-    choice = run.preview.recipe.pr_review if run else None
+    choice = run.preview.recipe.pr_review if run and run.publication.confirmed else None
     # A different clone can show the same review history. Only the delivery's
     # recipe can authorize a request or make a review mandatory.
     roster = choice or budget
@@ -128,11 +132,18 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
     manual = []
     magoo_available = False
     local_blockers = 0
+    available = bool(active and run and run.phase == "published" and _matches_delivery(run, health))
     history = [r for r in budget.requests if r.head == pr.head]
     if health.truncated:
         notes.append("Partial GitHub history. Check the PR for earlier activity.")
     if not run:
         notes.append(unlinked_message(pr))
+    elif active and run.phase != "published":
+        notes.append(f"Delivery in progress. Continue with wade resume --pr {pr.key.number}.")
+    elif active and not available:
+        notes.append(
+            "The PR changed since delivery. Check its head and base before requesting review."
+        )
     elif not choice:
         notes.append("WADE review requests disabled.")
     if uses_magoo:
@@ -156,13 +167,13 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
             expected = not choice.optional if choice else budget.magoo_expected
             if expected or pr.head in budget.heads:
                 missing.append("Magoo")
-            magoo_available = bool(choice) and active and not pr.draft and not _running(budget)
+            magoo_available = bool(choice) and available and not pr.draft and not _running(budget)
         elif report.findings:
             local_blockers = sum(f.blocking for f in report.findings)
-            if active and choice:
+            if available and choice:
                 notes.append(f"Review local findings with wade feedback --pr {pr.key.number}.")
     elif not roster.bots and not roster.reviewers:
-        if active and choice:
+        if available and choice:
             notes.append("Open for human review.")
     else:
         for bot, names in ((False, roster.reviewers), (True, roster.bots)):
@@ -176,7 +187,7 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
                 if already or name in sent or result in ("running", "changes requested"):
                     if name in sent and not already and not result:
                         notes.append(f"{name} request unconfirmed. Check GitHub.")
-                elif not active or not choice:
+                elif not available or not choice:
                     continue
                 elif bot:
                     if name not in choice.automatic:

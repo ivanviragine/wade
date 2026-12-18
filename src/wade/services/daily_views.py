@@ -146,7 +146,7 @@ def suggestion(work: Work, tracker: Tracker) -> tuple[str, str | None]:
             if (
                 pull.merged_at
                 and run
-                and run.pr == pull.key
+                and run.matches_pr(pull)
                 and run.covers_task
                 and run.phase == "published"
                 and not _changed(work)
@@ -192,7 +192,7 @@ def local_feedback(work: Work) -> tuple[str, ...]:
             if (
                 saved
                 and saved.local_findings
-                and saved.pr == pull.key
+                and saved.matches_pr(pull)
                 and saved.base == pull.base
                 and saved.head == pull.head
                 and (not pull.base_head or saved.magoo_base == pull.base_head)
@@ -374,7 +374,7 @@ def standup(view: Daily, plans: tuple[str, ...]) -> Standup:
                 refs.append(pull.url)
             elif pull.author and any(
                 row.delivery
-                and row.delivery.pr == pull.key
+                and row.delivery.matches_pr(pull)
                 and row.delivery.delivered
                 and row.delivery.delivered.astimezone().date() == view.date
                 for row in work.local

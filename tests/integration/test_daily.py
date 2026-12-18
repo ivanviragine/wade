@@ -57,6 +57,7 @@ def files() -> str:
 def pull(number: int = 107, **overrides: object) -> dict[str, Any]:
     head = git("rev-parse", "HEAD")
     return {
+        "id": f"pr-{number}",
         "number": number,
         "url": f"{ORIGIN}/pull/{number}",
         "state": "OPEN",
@@ -678,6 +679,27 @@ def test_resume_miss_does_not_claim_a_different_pr_or_overwrite_a_link(
     cli("resume", "--pr", "108", ok=False)
     request.assert_not_called()
     assert result("resume")["checkpoint"]["links"]["pr"]["number"] == 107
+
+
+def test_resume_distinguishes_a_missing_pr_from_a_failed_refresh(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add")
+    cli("park", "--next", "Keep this handoff")
+    request = github(monkeypatch, [pull(108)])
+    # gh exits 1 with partial data and a NOT_FOUND error on the requested alias.
+    data = json.loads(request.return_value.stdout)
+    data["data"]["repository"]["requested"] = None
+    data["errors"] = [{"type": "NOT_FOUND", "path": ["repository", "requested"]}]
+    request.return_value.returncode = 1
+    request.return_value.stdout = json.dumps(data)
+    assert "PR #107 is unavailable" in cli("resume", "--pr", "107", ok=False)
+    data["errors"].append({"type": "FORBIDDEN", "path": ["repository", "issues"]})
+    request.return_value.stdout = json.dumps(data)
+    assert "Could not verify PR #107" in cli("resume", "--pr", "107", ok=False)
+    saved = result("resume", "--offline")["checkpoint"]
+    assert saved["next_action"] == "Keep this handoff" and not saved["links"]["pr"]
 
 
 def test_resume_uses_the_callers_origin_and_can_recover_a_removed_checkout(

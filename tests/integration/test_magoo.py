@@ -296,6 +296,9 @@ def test_advice_is_visible_and_blockers_still_count(
     assert review["result"] == "findings"
     assert review["blockers"] == int(mode == "held")
     assert review["advisory"] == int(mode != "held")
+    dev.pull["id"] = "replacement"
+    assert "local findings" not in invoke("status")
+    assert "local findings" not in invoke("today", "--offline")
 
 
 def test_optional_review_never_holds_up_delivery(
@@ -552,6 +555,19 @@ def test_deferred_draft_feedback_does_not_require_pr_runner(
     )
     out = invoke("feedback", "--pr", "107")
     assert "Updated draft" in out and (panel / "calls").read_bytes() == calls
+
+
+def test_retargeted_pr_does_not_offer_an_unavailable_magoo_review(
+    site: GitHub, panel: Path
+) -> None:
+    settings(site.host, pr=1, optional=True)
+    invoke("implement", "42")
+    assert json.loads(invoke(*REVIEW, "--json"))["magoo_available"]
+    site.host.pull["baseRefName"] = "trunk"
+    view = json.loads(invoke(*REVIEW, "--json"))
+    assert not view["magoo_available"] and "--request" not in invoke(*REVIEW)
+    assert "confirmed delivery" in invoke(*REVIEW, "--request", code=1)
+    assert not (panel / "calls").exists()
 
 
 def test_shared_base_advances_after_review_without_changing_the_pr(

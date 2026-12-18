@@ -378,7 +378,7 @@ class CheckResult(Settings):
 
 class Pull(Settings):
     key: PullRequestKey
-    node_id: str
+    node_id: str = Field(min_length=1)
     url: str
     branch: str
     head: str
@@ -473,3 +473,8 @@ class Run(BaseModel):
     @property
     def destination_branch(self) -> str:
         return self.pr_branch or self.branch
+
+    def matches_pr(self, pr: Pull) -> bool:
+        """The same GitHub PR can have new commits. A reused number can name another PR."""
+        saved = self.publication.confirmed
+        return saved is not None and self.pr == saved.key == pr.key and saved.node_id == pr.node_id
