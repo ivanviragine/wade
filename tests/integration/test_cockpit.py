@@ -58,6 +58,8 @@ def test_today_separates_old_merges_but_keeps_fresh_evidence_and_parked_work(
     today = result("today")
     visible = {p["key"]["number"] for w in today["work"] for p in w["pulls"]}
     assert visible == {102, 103, 104, 105, 106}
+    assert all("work_index" not in action for action in today["attention"])
+    assert "Check the rollout" in today["attention"][0]["reason"]
     assert "/pull/101" in cli("status", "--offline")
     view = cockpit.overview(".", offline=True, quota=None)
     assert [p.key.number for c in view.cards if c.earlier_merge for p in c.work.pulls] == [101]

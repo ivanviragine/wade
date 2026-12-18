@@ -375,6 +375,26 @@ def test_worktree_commands_follow_a_managed_checkout_until_verified_cleanup(
     assert site.requests == before
 
 
+def test_a_later_park_preserves_the_open_pr_and_its_review_status(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(site.host, monkeypatch)
+    monkeypatch.chdir(run.checkout)
+    git(run.checkout, "commit", "--allow-empty", "-m", "Try a manual follow-up")
+    invoke("park", "--next", "Check the follow-up")
+    for args in (("status",), ("today", "--offline")):
+        rows = json.loads(invoke(*args, "--json"))["work"]
+        (published,) = [w for w in rows if any(p["key"]["number"] == 107 for p in w["pulls"])]
+        assert "codex" in published["waiting_for"]
+        assert any(r["delivery"] and r["delivery"]["run_id"] == run.id for r in published["local"])
+        (parked,) = [w for w in rows if any(r["checkpoint"] for r in w["local"])]
+        assert not parked["task"] and not parked["pulls"]
+        assert not parked["local"][0]["delivery"]
+    assert len(site.requests) == 1
+
+
 def test_reusing_a_branch_for_other_work_does_not_reuse_its_task(
     site: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:

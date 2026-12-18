@@ -133,8 +133,8 @@ def attach(facts: ProjectFacts, day: date) -> None:
                 facts.recheck.add(key)
             continue
         row = facts.local.get(name)
-        # A later park at a different commit can describe separate work on a
-        # reused branch. The published run stays available by its original PR.
+        # A later park can be separate work on a reused branch. Keep the
+        # delivered PR and its review evidence independent of that handoff.
         saved = row.checkpoint if row else None
         if (
             saved
@@ -146,7 +146,8 @@ def attach(facts: ProjectFacts, day: date) -> None:
             and saved.links.task != key
             and not records.busy(run)
         ):
-            continue
+            name = "delivery:" + run.id
+            row = None
         if not row:
             if run.phase == "published" and run.updated.astimezone().date() != day:
                 # A fresh provider page can still report this PR merging today.

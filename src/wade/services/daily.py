@@ -325,6 +325,12 @@ def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> 
     local = next(iter(facts.local.values()))
     if local.checkpoint not in continuity.checkpoints(common):
         raise continuity.ContinuityError("The parked work changed. Retry resume.")
+    if local.checkpoint and local.checkpoint.snapshot.checkout.head != pull.head:
+        raise continuity.ContinuityError(
+            f"PR #{number} matches the live checkout but differs from the parked commit. "
+            "To replace the handoff, run wade park at the PR tip and retry. "
+            "Otherwise resume by branch."
+        )
     _combine(facts, {})
     # Status can withhold a conflicting link or encounter a local write
     # failure. Only a successful reread proves the handoff can be recovered.
