@@ -362,9 +362,6 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
             kind="parked",
             message=f"Draft shared at {current.url}. Resolve the dispute to continue.",
         )
-    # The launcher reports the local Magoo outcome after the writer exits.
-    # A pending label here would also be replayed after a successful review.
-    message = f"Ready for review · {current.url}." + coordination.magoo_status_hint(run)
-    if choice and choice.runner == "github" and not choice.optional:
-        message += " PR review pending."
+    # Replaying this reply after a review must not claim it is still pending.
+    message = f"Ready for review · {current.url}." + coordination.review_status_hint(run)
     return Reply(kind="published", message=message)

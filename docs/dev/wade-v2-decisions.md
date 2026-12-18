@@ -456,3 +456,7 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Keep both observations.** A developer can commit and park a possible follow-up before deciding whether it belongs to an open PR. The branch alone cannot answer that question. Show the parked checkout independently and keep the published run under its own identity so pending reviews remain visible. The provider read happens after local collection. This also works from the offline cache without a second lookup.
 
 **Explain when a new park helps.** If the live checkout matches a PR but its saved handoff describes a different commit, preserve the old handoff and explain how to replace it. Ambiguous matches need inspection before choosing a checkout.
+
+**Keep saved replies accurate after GitHub review.** A bot or reviewer can finish long after the writer exits. Use the same read-only status command for GitHub and Magoo. An automatic bot needs no trigger or exit instruction. Only a live request can spend a round.
+
+**Make the lookup explicit.** JSON selects an output format. A PR lookup can still refresh and save a verified association. Show `--offline` for a local inspection. When the remote branch advances past a park, updating the checkout and replacing the handoff remain developer choices.

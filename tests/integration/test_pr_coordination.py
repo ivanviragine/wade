@@ -246,6 +246,16 @@ def test_group_once_and_automatic_bot_observed_without_a_trigger(
     assert host.mutations == ["createPullRequest"]
 
 
+def test_automatic_bot_has_a_status_command_without_a_request(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch, reviewers="bots: [coderabbit]", automatic=True)
+    handoff = json.loads((site.host.root.parent / "first").read_text())["message"]
+    assert "GitHub review status" in handoff and "Close the writer" not in handoff
+    assert run.reply and run.reply.message == handoff
+    assert not site.requests and not records.pr_budget(PR, None).heads
+
+
 def test_lost_response_does_not_republish_or_ping_again(
     site: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -538,6 +548,12 @@ def test_delivery_status_and_today_show_missing_review_offline(
     host.pull["comments"] = {"nodes": site.comments}
     assert "Waiting for review from codex" not in invoke("status")
     assert "Waiting for review from codex" not in invoke("today", "--offline")
+    replay = json.loads(invoke("resume", "--pr", "107", "--json"))["reply"]
+    assert "pending" not in replay["message"].lower()
+    assert "GitHub review status" in replay["message"] and "--repo" in replay["message"]
+    assert "--request" not in replay["message"]
+    monkeypatch.chdir(host.saved().checkout)
+    assert json.loads(invoke("submit", "--json")) == replay
     assert len(site.requests) == 1
 
 

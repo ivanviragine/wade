@@ -317,8 +317,9 @@ def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> 
         raise continuity.ContinuityError("Several checkpoints match. Choose one with --repo PATH.")
     if not facts.local:
         raise continuity.NoCheckpointError(
-            f"PR #{number} is {pull.state}. No unique parked checkout matches its branch and "
-            "commit. Use wade status --offline to inspect the links."
+            f"PR #{number} is {pull.state}. No single handoff matches its branch and commit. "
+            "If the PR has newer commits, update the matching checkout to the PR tip, "
+            "run wade park and retry. Otherwise inspect the links with wade status --offline."
         )
     # The provider read may have overlapped another terminal parking new work
     # on the same branch. A link belongs only to the handoff we actually saw.

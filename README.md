@@ -310,7 +310,8 @@ draft needs separate approval.
 wade park --next 'Exercise the retry path'   # in the task checkout
 wade resume 42                              # also answers a pending decision
 wade resume --pr 107                        # same session by PR
-wade resume --pr 107 --json                 # inspect without launching a writer
+wade resume --pr 107 --json                 # may refresh and save a verified PR link
+wade resume --pr 107 --offline --json       # inspect only what is saved locally
 wade resume --pr 107 --work 'Add a test'    # new work on a delivered PR
 ```
 
@@ -389,7 +390,9 @@ feedback. Only a separate decision can extend the remaining allowance.
 An interrupted request never republishes the PR. Check GitHub for an
 unconfirmed request before contacting that recipient yourself.
 
-`status` and `today` show who is still outstanding. `review pr` refreshes
+`status` and `today` show who is still outstanding. The saved reply for a
+selected review includes a project-specific command to check it, even for
+bots that review automatically. `review pr` refreshes
 the PR directly, including older reviews. A required GitHub review needs
 each named reviewer or team to approve the current commit and each named
 bot to return a clean result. For bots that already review every push,
@@ -1000,7 +1003,8 @@ browser after parking in a registered repository, run `wade resume --pr 107`
 directly. WADE checks local links first. On a miss it refreshes that project
 and verifies the repository, branch and parked commit before remembering a
 unique match. If you committed more work before opening the PR, run
-`wade park` at its tip to replace the earlier handoff, then retry.
+`wade park` at its tip to replace the earlier handoff, then retry. If a
+teammate advanced the PR, update your checkout to that commit first.
 When you park new work on a previously delivered branch, Today and Status
 keep the original PR's review progress separate from the new handoff.
 Use `wade resume --pr 107 --offline` to inspect a saved run or

@@ -21,7 +21,7 @@ from tests.integration.test_delivery import (
     change_base,
     invoke,
 )
-from wade.services import approval, daily, personal, registration, task_status
+from wade.services import approval, daily, daily_views, personal, registration, task_status
 from wade.services.delivery import records
 from wade.utils.http import APIError, HTTPClient
 
@@ -291,6 +291,21 @@ def test_only_full_verified_integration_delivery_can_close_the_individual_issue(
     assert writes == ["42"] and "integration" in host.prompt.call_args.args[0]
     host.prompt.assert_called_once()
     assert "wade task update" not in invoke("status")
+
+
+def test_next_day_reads_closed_issue_missing_from_open_page(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue, writes = issue_project(host, monkeypatch)
+    issue["state"] = "closed"
+    tomorrow = datetime.now().astimezone().date() + timedelta(days=1)
+    for offline in (False, True):
+        view = daily.collect("client", offline=offline, day=tomorrow)
+        (index,) = [i for i, w in enumerate(view.work) if any(p.key == PR for p in w.pulls)]
+        item = view.work[index]
+        assert item.task and item.task.closed and any(r.delivery for r in item.local)
+        assert index in daily_views.earlier_merges(view)
+    assert not writes
 
 
 def test_git_auto_closure_or_late_retarget_keeps_status_read_only(

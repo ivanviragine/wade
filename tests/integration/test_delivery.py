@@ -373,7 +373,7 @@ recipes:
         PASS.model_copy(update={"docs": "updated", "docs_paths": ("README.md",)})
     )
     out = invoke("implement", "42", "--recipe", "pr-only")
-    assert "separately" in out and "PR review pending" in out, out
+    assert "separately" in out and "GitHub review status" in out, out
     run = host.saved()
     assert [a.stage for a in run.attempts] == ["writer", "docs"]
     assert records.pr_budget(PR, None).bots == ("codex",)

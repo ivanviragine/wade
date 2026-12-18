@@ -310,7 +310,7 @@ def resume(run: Run, *, ask: str | None = None) -> Reply:
     if run.phase == "published" and run.pr:
         pr = github.read(run.pr)
         more = " Use --work with the change you want to make." if pr.state == "OPEN" else ""
-        message = f"{pr.state} · {pr.url}.{more}" + coordination.magoo_status_hint(run)
+        message = f"{pr.state} · {pr.url}.{more}" + coordination.review_status_hint(run)
         return Reply(kind="published", message=message)
     if run.phase == "decision" and run.reply and not approval.can_confirm():
         return gates.decision(run, run.reply.question) if run.reply.question else run.reply

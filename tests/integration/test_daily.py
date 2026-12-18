@@ -740,6 +740,19 @@ def test_path_lookup_keeps_an_existing_pr_unambiguous(
     request.assert_not_called()
 
 
+def test_remote_pr_advance_explains_how_to_refresh_a_park(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add")
+    cli("park", "--next", "Keep the local change")
+    github(monkeypatch, [pull(headRefOid="a" * 40)])
+    error = cli("resume", "--pr", "107", ok=False)
+    assert "PR #107" in error and "update" in error and "wade park" in error
+    saved = result("resume", "--offline")["checkpoint"]
+    assert saved["links"]["pr"] is None and saved["next_action"] == "Keep the local change"
+
+
 def test_a_new_live_head_cannot_link_an_older_checkpoint(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
