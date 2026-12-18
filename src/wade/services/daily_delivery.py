@@ -44,7 +44,7 @@ def progress(run: Run) -> DeliveryFact:
     last = run.checks[-1] if run.checks else None
     publication = run.publication
     choice = run.preview.recipe.pr_review
-    budget = records.pr_budget(run.pr, None) if run.pr and choice else None
+    budget = records.saved_budget(run) if choice else None
     watching = choice and (not choice.optional or (budget and run.head in budget.heads))
     local = bool(choice and choice.runner == "magoo" and watching)
     # Join to the observed base after loading the live or cached provider feed.

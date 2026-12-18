@@ -176,6 +176,24 @@ def claim(run: Run, *, resume: bool = False) -> Run:
         return run
 
 
+def _read_budget(home: Path, key: str) -> PublishedReview | None:
+    try:
+        raw = safe_state.read_state_file_strict(home, _REVIEWS, key, max_bytes=_MAX_RUN)
+        return PublishedReview.model_validate_json(raw)
+    except safe_state.StateFileError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return None
+        raise DeliveryError("Cannot verify the PR's existing review allowance.") from exc
+    except ValidationError:
+        raise DeliveryError("Cannot verify the PR's existing review allowance.") from None
+
+
+def saved_budget(run: Run) -> PublishedReview | None:
+    """Offline views need the same PR identity as a live review."""
+    pull = run.publication.confirmed
+    return pr_budget(pull, None) if pull and pull.key == run.pr else None
+
+
 def pr_budget(
     pr: PullRequestKey | Pull,
     choice: ReviewChoice | None,
@@ -194,12 +212,13 @@ def pr_budget(
     home = Path.home()
     key = hashlib.sha256(pr.model_dump_json().encode()).hexdigest() + ".json"
     with file_lock(home / ".wade" / Path(*_REVIEWS) / key, create_parent=False):
-        try:
-            raw = safe_state.read_state_file_strict(home, _REVIEWS, key, max_bytes=_MAX_RUN)
-            budget = PublishedReview.model_validate_json(raw)
-        except safe_state.StateFileError as exc:
-            if not isinstance(exc.__cause__, FileNotFoundError):
-                raise DeliveryError("Cannot verify the PR's existing review allowance.") from exc
+        budget = _read_budget(home, key)
+        if budget and budget.pr == pr and node_id and budget.node_id not in (node_id, None):
+            # A recreated repository can reuse this address. Keep the original record
+            # intact and serialize all claims at this address under the same lock.
+            key = hashlib.sha256(f"{key}:{node_id}".encode()).hexdigest() + ".json"
+            budget = _read_budget(home, key)
+        if budget is None:
             budget = PublishedReview(
                 pr=pr,
                 node_id=node_id,
@@ -210,15 +229,8 @@ def pr_budget(
                 magoo_profile=choice.profile if choice and choice.runner == "magoo" else None,
                 magoo_expected=bool(choice and choice.runner == "magoo" and not choice.optional),
             )
-        except ValidationError:
-            raise DeliveryError("Cannot verify the PR's existing review allowance.") from None
-        if budget.pr != pr:
+        if budget.pr != pr or (node_id and budget.node_id not in (node_id, None)):
             raise DeliveryError("The review record belongs to another PR.")
-        if node_id and budget.node_id and node_id != budget.node_id:
-            # A reused repository name can resolve the same number to a different PR.
-            if reading:
-                return PublishedReview(pr=pr, node_id=node_id, limit=0)
-            raise DeliveryError("The stored review allowance belongs to a different GitHub PR.")
         if reading:
             return budget  # A lookup cannot establish the initial allowance.
         if (spend_on is not None or request or attempt) and (

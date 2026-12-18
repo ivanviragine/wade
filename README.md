@@ -379,7 +379,9 @@ Omit `--pr` to select the current branch’s open PR. For a closed or merged
 PR, pass its number to inspect review history. Only open PRs can be
 adopted or receive new review requests. Use `--json` to inspect without acting.
 Clones under the same user account share the PR's review history and
-round count. Request reviews or merge from the clone managing the delivery.
+round count. If a repository is recreated at the same address, its PRs
+start with their own review rounds. Request reviews or merge from the
+clone managing the delivery.
 
 Run `merge` from the primary checkout if you want to remove the task worktree.
 If it's already merged, use `wade worktree remove 42` from the primary

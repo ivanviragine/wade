@@ -468,3 +468,5 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Show what the shared review round covered.** The personal record already stores the recipients, Magoo profile and results by repository and PR. Use it for inspection across clones. Require a local delivery for actions and keep head and base checks on the report. An interrupted launcher cannot promise that another review is available.
 
 **Keep the shared record specific to its PR.** Save GitHub's PR node ID and whether a Magoo result was expected when the allowance was created. A second clone can explain a missing result even when no round ran. If GitHub reuses a repository address and PR number, a different node must neither display nor spend the original PR's allowance.
+
+**Let the new PR publish independently.** Rejecting a reused address left the writer parked after GitHub marked the new PR ready. Keep the original record intact and use a separate record for the new PR under the same lock. Resume, daily views, Magoo and statistics use the PR identity saved at publication so offline reads find the same history.

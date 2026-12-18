@@ -224,15 +224,16 @@ def _delivery(run: Run) -> Pull | None:
 
 def _observations(
     runs: list[Run], offline: bool, gaps: list[str]
-) -> tuple[dict[PullRequestKey, PublishedReview], dict[PullRequestKey, PullHealth]]:
+) -> tuple[dict[str, PublishedReview], dict[PullRequestKey, PullHealth]]:
     budgets, observations = {}, {}
     deadline = time.monotonic() + 20
-    for key in dict.fromkeys(r.pr for r in runs if r.pr and _delivery(r)):
+    for pull in {p.node_id: p for run in runs if (p := _delivery(run))}.values():
+        key = pull.key
         try:
-            budgets[key] = records.pr_budget(key, None)
+            budgets[pull.node_id] = records.pr_budget(pull, None)
         except (OSError, ValueError):
             gaps.append(f"PR #{key.number} · local review record unavailable.")
-        if offline:
+        if offline or key in observations:
             continue
         if time.monotonic() > deadline:
             gaps.append("Stopped refreshing older PRs after 20 seconds.")
@@ -443,7 +444,7 @@ def collect(repo: str | None = None, *, offline: bool = False) -> Statistics:
         if (
             isinstance(work, Run)
             and (shared := _delivery(work))
-            and (budget := budgets.get(shared.key))
+            and (budget := budgets.get(shared.node_id))
         ):
             items.update({a.id: a for a in budget.attempts if a.head == shared.head})
             reports = {r.id: r.findings for r in budget.reports}
@@ -489,7 +490,7 @@ def collect(repo: str | None = None, *, offline: bool = False) -> Statistics:
             ):
                 health = None
                 gaps.append(f"PR #{key.number} · identity not verified.")
-            budget = budgets.get(key)
+            budget = budgets.get(shared.node_id)
             later = corrections.get((key, shared.head), [])
         samples.append(_sample(work, calls, inline, health, budget, later))
     return statistics.compare(samples, attempts, gaps)

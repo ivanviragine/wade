@@ -154,8 +154,8 @@ def preflight(run: Run) -> str:
             if run.feedback and run.feedback.draft:
                 details.append("PR review deferred until ready.")
                 continue
-            remaining = records.pr_budget(run.pr, None)
-            if remaining.limit and len(remaining.heads) >= remaining.limit:
+            remaining = records.saved_budget(run)
+            if remaining and remaining.limit and len(remaining.heads) >= remaining.limit:
                 details.append("PR review allowance used. Extra rounds require your approval.")
                 continue
         if choice.profile not in run.magoo:
