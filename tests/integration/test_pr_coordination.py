@@ -5,14 +5,17 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from typer.testing import CliRunner
 
 from tests.integration import test_delivery, test_delivery_status, test_feedback
 from tests.integration.delivery_project import PR, fake_writer, git
 from tests.integration.test_delivery import CONFIG, SUBMIT, Host, change_base, invoke
+from wade.cli.main import app
 from wade.git import candidate
 from wade.models.continuity import PullRequestKey
 from wade.models.published import PullHealth
@@ -271,9 +274,14 @@ def test_lost_response_does_not_republish_or_ping_again(
     deliver(site, monkeypatch, reviewers="bots: [codex], reviewers: [pat]")
     assert len(site.requests) == 1
     site.drop = "addComment"
-    assert "unconfirmed" in invoke(*REVIEW, "--request")
+    lost = invoke(*REVIEW, "--request")
+    assert "unconfirmed" in lost and "wade review pr" in lost and "--request" not in lost
     site.comments.clear()
     assert "unconfirmed" in invoke(*REVIEW, "--request")
+    site.host.pull["state"] = "CLOSED"
+    closed = invoke(*REVIEW)
+    assert "codex request unconfirmed" in closed and "retry" not in closed
+    assert "Waiting for" not in closed and "--request" not in closed
     assert len(site.requests) == 2
     assert site.host.mutations == ["createPullRequest"]
     assert len(records.pr_budget(PR, None).heads) == 1
@@ -471,6 +479,68 @@ def test_cleanup_preserves_unreadable_recovery_evidence(
     site.host.prompt.assert_not_called()
 
 
+def other_checkout(root: Path) -> Path:
+    other = root.parent / "another clone"
+    git(root, "init", "-q", str(other))
+    git(other, "remote", "add", "origin", test_delivery.URL)
+    return other
+
+
+@pytest.mark.parametrize("state", ["MERGED", "CLOSED"])
+def test_finished_pr_shows_review_history_without_open_pr_advice(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    run = deliver(site, monkeypatch)
+    site.review("pat", run.head, "APPROVED")
+    other = other_checkout(run.root)
+    with monkeypatch.context() as context:
+        context.chdir(other)
+        assert "Adopt this PR" in invoke(*REVIEW)
+        assert "Adopt this PR" in invoke(*MERGE, "--preview", code=1)
+
+    if state == "MERGED":
+        test_delivery_status.merge(site.host)
+    else:
+        site.host.pull.update(state="CLOSED", isDraft=True)
+    site.host.prompt.reset_mock()
+    for checkout in (run.root, other):
+        monkeypatch.chdir(checkout)
+        view = json.loads(invoke(*REVIEW, "--json"))
+        assert view["state"] == state.lower()
+        assert view["reviews"][0]["name"] == "pat"
+        assert not view["actions"] and not view["magoo_available"]
+        assert view["missing"] == ["codex"]
+        if checkout == other:
+            refused = CliRunner().invoke(app, [*REVIEW, "--request"])
+            assert refused.exit_code == 1 and "confirmed delivery" in refused.stderr
+            assert "pat" in refused.stdout and refused.output.count("No linked delivery") == 1
+        output = invoke(*REVIEW)
+        assert "Adopt this PR" not in output and "Waiting for" not in output
+        assert "wait until ready" not in output
+        assert "No passing result for this revision   codex" in output
+        preview = invoke(*MERGE, "--preview", code=int(checkout == other))
+        assert state.lower() in preview and "Adopt this PR" not in preview
+        assert "Waiting for" not in preview
+    assert len(site.requests) == 1
+    site.host.prompt.assert_not_called()
+
+
+def test_another_pr_at_the_same_address_cannot_inherit_local_review_history(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    monkeypatch.chdir(other_checkout(run.root))
+    assert json.loads(invoke(*REVIEW, "--json"))["rounds"] == 1
+    site.host.pull["id"] = "replacement"
+    site.comments.clear()
+    current = json.loads(invoke(*REVIEW, "--json"))
+    assert not current["rounds"] and not current["missing"] and not current["actions"]
+    with pytest.raises(records.DeliveryError, match="different GitHub PR"):
+        records.pr_budget(github.read(PR), run.preview.recipe.pr_review)
+    site.host.pull["id"] = "pr"
+    assert json.loads(invoke(*REVIEW, "--json"))["rounds"] == 1
+
+
 def test_external_merge_keeps_checkpoint_and_dirty_files(
     site: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -627,10 +697,6 @@ def test_changed_target_unapproved_issue_link_and_current_changes_request_block_
 
 
 def test_no_approval_from_piped_stdin(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
-    from typer.testing import CliRunner
-
-    from wade.cli.main import app
-
     deliver(site, monkeypatch, required=False, quick=True)
     monkeypatch.setattr(approval, "confirm_action", REAL_CONFIRM)
     monkeypatch.setattr(approval, "can_confirm", REAL_CAN_CONFIRM)

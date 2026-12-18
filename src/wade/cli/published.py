@@ -12,7 +12,9 @@ from wade.services.delivery import coordination, merging
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui.console import literal
 
-Pr = Annotated[int | None, typer.Option("--pr", min=1, help="PR number. Defaults to this branch.")]
+Pr = Annotated[
+    int | None, typer.Option("--pr", min=1, help="PR number. Defaults to this branch's open PR.")
+]
 Repo = Annotated[str | None, typer.Option("--repo", help="Registered alias or checkout path.")]
 Json = Annotated[bool, typer.Option("--json", help="Show a read-only preview as JSON.")]
 
@@ -35,7 +37,12 @@ def _show(status: ReviewStatus) -> None:
     if status.requested or status.triggered:
         typer.echo(literal("Requested   " + ", ".join((*status.requested, *status.triggered))))
     if status.missing:
-        typer.echo(literal("Waiting for current review   " + ", ".join(status.missing)))
+        label = (
+            "Waiting for current review"
+            if status.state in ("open", "draft")
+            else "No passing result for this revision"
+        )
+        typer.echo(literal(label + "   " + ", ".join(status.missing)))
     for note in status.notes:
         typer.echo(literal(note))
 
@@ -78,7 +85,7 @@ def merge_cmd(
         path, _ = continuity.resume_target(repo)
         health, run = coordination.lookup(path, pr)
         if not run:
-            raise ValueError("Adopt this PR before merging it with WADE.")
+            raise ValueError(coordination.unlinked_message(health.pr))
         offer = merging.preview(run, health)
         if as_json:
             typer.echo(offer.model_dump_json())

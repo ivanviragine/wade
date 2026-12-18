@@ -351,7 +351,7 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
     operation.delivered = datetime.now(UTC)
     records.save(run)
     choice = run.preview.recipe.pr_review
-    records.pr_budget(current.key, choice)
+    records.pr_budget(current, choice)
     if current.draft and run.feedback and not result.draft:
         return Reply(
             kind="published",

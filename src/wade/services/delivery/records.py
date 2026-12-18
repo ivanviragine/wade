@@ -13,7 +13,15 @@ from pydantic import ValidationError
 
 from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.recipe import ReviewChoice, Scaffold
-from wade.models.run import Attempt, PlanRun, PublishedReview, ReviewReport, ReviewRequest, Run
+from wade.models.run import (
+    Attempt,
+    PlanRun,
+    PublishedReview,
+    Pull,
+    ReviewReport,
+    ReviewRequest,
+    Run,
+)
 from wade.services import requirements
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
@@ -169,7 +177,7 @@ def claim(run: Run, *, resume: bool = False) -> Run:
 
 
 def pr_budget(
-    pr: PullRequestKey,
+    pr: PullRequestKey | Pull,
     choice: ReviewChoice | None,
     *,
     spend_on: str | None = None,
@@ -179,6 +187,10 @@ def pr_budget(
     extend: bool = False,
 ) -> PublishedReview:
     """Remember the first PR limit and recipients, even across separate clones."""
+    node_id = None
+    if isinstance(pr, Pull):
+        node_id, pr = pr.node_id, pr.key
+    reading = choice is None and spend_on is None and not report and not request and not attempt
     home = Path.home()
     key = hashlib.sha256(pr.model_dump_json().encode()).hexdigest() + ".json"
     with file_lock(home / ".wade" / Path(*_REVIEWS) / key, create_parent=False):
@@ -190,17 +202,24 @@ def pr_budget(
                 raise DeliveryError("Cannot verify the PR's existing review allowance.") from exc
             budget = PublishedReview(
                 pr=pr,
+                node_id=node_id,
                 limit=choice.max_rounds if choice else 0,
                 reviewers=choice.reviewers if choice else (),
                 bots=choice.bots if choice else (),
                 automatic=choice.automatic if choice else (),
                 magoo_profile=choice.profile if choice and choice.runner == "magoo" else None,
+                magoo_expected=bool(choice and choice.runner == "magoo" and not choice.optional),
             )
         except ValidationError:
             raise DeliveryError("Cannot verify the PR's existing review allowance.") from None
         if budget.pr != pr:
             raise DeliveryError("The review record belongs to another PR.")
-        if choice is None and spend_on is None and report is None and not request and not attempt:
+        if node_id and budget.node_id and node_id != budget.node_id:
+            # A reused repository name can resolve the same number to a different PR.
+            if reading:
+                return PublishedReview(pr=pr, node_id=node_id, limit=0)
+            raise DeliveryError("The stored review allowance belongs to a different GitHub PR.")
+        if reading:
             return budget  # A lookup cannot establish the initial allowance.
         if (spend_on is not None or request or attempt) and (
             not choice
