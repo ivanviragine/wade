@@ -475,4 +475,6 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Resume an unfinished publication.** GitHub can return a new PR number just before the connection drops. Reserve that number for the unfinished run so adoption cannot create a duplicate task. Resume verifies the PR before completing delivery. While work is parked, show how to continue it and withhold review requests. Only show a remaining round count when an allowance exists.
 
+**Use the same identity in daily suggestions.** Include the PR ID in the existing GitHub feed. Match it to the delivery before suggesting task closure or showing local findings, including from the offline cache. A matching branch and commit alone can point to a replacement PR.
+
 **Offer only reviews the current delivery can request.** A teammate's push or a change of target keeps the history useful. Compare the delivered head and target with the existing status response before suggesting a GitHub or Magoo request. Recheck them before acting. For a mistyped PR number, recognize GitHub's specific missing-field error and leave the parked checkout and cached observations alone.

@@ -45,6 +45,7 @@ class ReviewFact(_Fact):
 
 class PullFact(_Fact):
     key: PullRequestKey
+    node_id: str | None = Field(default=None, min_length=1)
     url: str
     branch: str
     head_repository: str | None
@@ -105,6 +106,7 @@ class DeliveryFact(_Fact):
     destination_branch: str
     head: str | None
     pr: PullRequestKey | None
+    pr_node_id: str | None = Field(exclude=True)
     started: bool
     checked_at: AwareDatetime | None
     passed: bool | None

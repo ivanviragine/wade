@@ -387,7 +387,8 @@ If a teammate pushes a new head or retargets the PR, WADE still shows review
 history and explains why requests are unavailable for that delivery. If the
 number now refers to a different PR, inspect the saved delivery with
 `wade resume --pr 107 --offline`. Use `wade adopt 42 --pr 107 --preview` to
-inspect the new PR before choosing whether to manage it.
+inspect the new PR before choosing whether to manage it. `wade today` checks
+the same PR identity before suggesting feedback or task closure.
 
 Run `merge` from the primary checkout if you want to remove the task worktree.
 If it's already merged, use `wade worktree remove 42` from the primary

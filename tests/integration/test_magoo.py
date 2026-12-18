@@ -296,6 +296,9 @@ def test_advice_is_visible_and_blockers_still_count(
     assert review["result"] == "findings"
     assert review["blockers"] == int(mode == "held")
     assert review["advisory"] == int(mode != "held")
+    dev.pull["id"] = "replacement"
+    assert "local findings" not in invoke("status")
+    assert "local findings" not in invoke("today", "--offline")
 
 
 def test_optional_review_never_holds_up_delivery(

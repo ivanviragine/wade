@@ -19,7 +19,7 @@ from wade.utils.process import run
 # One request per repository. Surface truncation rather than presenting a
 # partial or inaccessible review history as complete.
 _PULL_FIELDS = """fragment DailyPull on PullRequest {
-        number url headRefName headRefOid baseRefName baseRefOid state isDraft createdAt mergedAt
+        id number url headRefName headRefOid baseRefName baseRefOid state isDraft createdAt mergedAt
         viewerDidAuthor headRepository { nameWithOwner }
         closingIssuesReferences(first:5) {
           pageInfo{hasNextPage} nodes {number repository{nameWithOwner}}
@@ -190,6 +190,7 @@ def _pull(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> 
         raise ValueError("Unrecognized pull request state.")
     return PullFact(
         key=PullRequestKey(repository=repository, number=row["number"]),
+        node_id=row["id"],
         url=row["url"],
         branch=row["headRefName"],
         head=row["headRefOid"],

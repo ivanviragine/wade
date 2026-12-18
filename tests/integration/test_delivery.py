@@ -621,6 +621,26 @@ def test_cannot_start_new_work_after_remote_changed_during_approval(
     assert host.mutations == ["createPullRequest"]
 
 
+def test_pr_identity_changes_after_approval_stop_the_follow_up_before_push(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_writer(host.root, monkeypatch, f"echo first > fix.py\n{SUBMIT} > ../first\n")
+    assert "Ready for review" in invoke("implement", "42")
+    first = host.saved()
+
+    def replace_during_review(request: api.AskRequest) -> api.AskResult:
+        host.pull["id"] = "replacement"
+        return response(PASS)
+
+    host.review.side_effect = replace_during_review
+    fake_writer(host.root, monkeypatch, f"echo more > second.py\n{SUBMIT} > ../second\n")
+    text = invoke("resume", "--pr", "107", "--work", "Add one case")
+    assert "destination, state or head changed" in text
+    assert host.saved().phase == "parked" and (first.checkout / "second.py").is_file()
+    assert candidate.branch_tip(host.root, first.destination_branch) == first.head
+    assert host.mutations == ["createPullRequest"]
+
+
 def test_verification_inputs_are_not_executable_wrappers(tmp_git_repo: Path) -> None:
     check = "test -s retry.py && pytest tests/test_retry.py\nruff check scripts/helper.py"
     wrappers = "./verify.sh && uv run python -I scripts/check.py\nmypy --config-file=my.ini src/"

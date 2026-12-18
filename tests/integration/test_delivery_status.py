@@ -499,6 +499,18 @@ def remove_old_checkout(host: Host) -> None:
     )
 
 
+def test_replacement_pr_merge_does_not_suggest_closing_the_original_task(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, writes = issue_project(host, monkeypatch)
+    assert "task update 42" in invoke("today")
+    host.pull["id"] = "replacement"
+    assert "task update 42" not in invoke("today")
+    assert "No matching" in invoke("task", "close", "42", code=1)
+    host.prompt.assert_not_called()
+    assert not writes
+
+
 def test_browser_merge_after_checkout_was_removed_still_offers_task_closure(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:

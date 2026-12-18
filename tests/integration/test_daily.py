@@ -57,6 +57,7 @@ def files() -> str:
 def pull(number: int = 107, **overrides: object) -> dict[str, Any]:
     head = git("rev-parse", "HEAD")
     return {
+        "id": f"pr-{number}",
         "number": number,
         "url": f"{ORIGIN}/pull/{number}",
         "state": "OPEN",

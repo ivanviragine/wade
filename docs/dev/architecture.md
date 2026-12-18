@@ -115,6 +115,8 @@ the next lookup. Offline misses stop before draft visibility checks, which
 can read the remote base and tracker.
 
 `services/daily.py` combines local sources and bounded provider reads.
+The GitHub feed caches `PullFact.node_id`. Match it to the delivery's
+confirmed PR ID before attributing a merge or review to that delivery.
 Keep coverage, cached times and failures visible. `status`, `today`,
 `standup` and `services/cockpit.py` reuse the same evidence. Use
 `daily_views.earlier_merges` for the current queue only. Keep the full observation

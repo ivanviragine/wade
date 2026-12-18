@@ -80,6 +80,7 @@ def progress(run: Run) -> DeliveryFact:
         destination_branch=run.destination_branch,
         head=run.head,
         pr=run.pr,
+        pr_node_id=publication.confirmed.node_id if publication.confirmed else None,
         started=any(a.stage in ("writer", "alternative") for a in run.attempts),
         checked_at=last.at if last else None,
         passed=last.passed if last else None,
