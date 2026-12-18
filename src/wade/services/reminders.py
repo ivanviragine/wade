@@ -231,6 +231,10 @@ def check(
         reason = state.reason
         if not reason or not deliver or state.ignored or _paused(place.common_dir):
             return None
+        if state.source_branch and muted(
+            place.model_copy(update={"branch": state.source_branch}), now
+        ):
+            return None
         if state.pr_at and state.shown and not state.source_branch and not (link and link.pr):
             return None  # One refresh request until the provider confirms this branch's PR.
         if state.quiet or state.snoozed:

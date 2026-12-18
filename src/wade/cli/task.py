@@ -130,6 +130,7 @@ def update(
     ),
     comment: str | None = typer.Option(None, "--comment", help="Comment text to add."),
     status: str | None = typer.Option(None, "--status", help="Apply a verified status suggestion."),
+    pr: int | None = typer.Option(None, "--pr", min=1, help="Require the PR in the status offer."),
     apply: bool = typer.Option(
         False, "--apply", help="Apply this status without a terminal prompt."
     ),
@@ -138,6 +139,8 @@ def update(
     repo: str | None = typer.Option(None, "--repo", help="Registered alias for a status change."),
 ) -> None:
     """Update a task or apply the suggested move from wade today."""
+    if pr is not None and status is None:
+        raise typer.BadParameter("Use --pr with a PR-backed --status suggestion.")
     if (snooze or apply or dismiss) and status is None:
         raise typer.BadParameter("Use --apply, --dismiss or --snooze with the suggested --status.")
     if status is not None:
@@ -148,7 +151,13 @@ def update(
             raise typer.BadParameter("Apply --status separately from body edits and comments.")
         with personal_errors():
             message = task_status.update(
-                repo or ".", number, status, snooze=snooze, apply=apply, dismiss=dismiss
+                repo or ".",
+                number,
+                status,
+                snooze=snooze,
+                apply=apply,
+                dismiss=dismiss,
+                expected_pr=pr,
             )
             typer.echo(literal(message))
         return
@@ -165,6 +174,7 @@ def update(
 def close(
     number: str = typer.Argument(..., help="Task ID to close (e.g. 42 or abc1234)."),
     repo: str | None = typer.Option(None, "--repo", help="Registered alias for a delivered task."),
+    pr: int | None = typer.Option(None, "--pr", min=1, help="Require the PR in the closure offer."),
     apply: bool = typer.Option(
         False, "--apply", help="Apply this closure without a terminal prompt."
     ),
@@ -174,7 +184,9 @@ def close(
     from wade.services import task_status
 
     with personal_errors():
-        typer.echo(literal(task_status.update(repo or ".", number, None, apply=apply)))
+        typer.echo(
+            literal(task_status.update(repo or ".", number, None, apply=apply, expected_pr=pr))
+        )
 
 
 @task_app.command()

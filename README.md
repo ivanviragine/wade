@@ -966,10 +966,12 @@ They combine managed runs, linked branches and browser PRs. For example,
 when a linked PR becomes ready, you can run this from any directory.
 
 ```bash
-wade task update PAY-142 --repo client --status "In Review"
+wade task update PAY-142 --repo client --status "In Review" --pr 107
 ```
 
-By default the command asks in your terminal. In a tool, the WADE skill
+For PR-based suggestions, keep the supplied `--pr` number so your answer
+applies only to that PR. By default the command asks in your terminal.
+In a tool, the WADE skill
 uses `--apply` for the exact move you requested, accepted in chat or asked
 it to make when a specific event happens in this conversation. The flag
 also works directly from a shell. **An agent with shell access can apply

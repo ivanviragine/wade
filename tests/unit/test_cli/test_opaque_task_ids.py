@@ -29,7 +29,7 @@ def test_task_arguments_survive_dispatch(task: str, monkeypatch: pytest.MonkeyPa
         ["deps", task, "42"],
         ["close", task],
         ["close", "--apply", "--", task],
-        ["update", "--status", "In Review", "--apply", "--", task],
+        ["update", "--status", "In Review", "--apply", "--pr", "107", "--", task],
     ):
         result = runner.invoke(app, ["task", *args])
         assert result.exit_code == 0, result.output
@@ -37,7 +37,7 @@ def test_task_arguments_survive_dispatch(task: str, monkeypatch: pytest.MonkeyPa
     update.assert_called_once_with(project, task, None, "Hello")
     deps.assert_called_once_with(project, [task, "42"])
     assert move.call_args_list == [
-        call(".", task, None, apply=False),
-        call(".", task, None, apply=True),
-        call(".", task, "In Review", snooze=False, apply=True, dismiss=False),
+        call(".", task, None, apply=False, expected_pr=None),
+        call(".", task, None, apply=True, expected_pr=None),
+        call(".", task, "In Review", snooze=False, apply=True, dismiss=False, expected_pr=107),
     ]

@@ -293,7 +293,7 @@ For example, a Codex patch, a commit and the PR containing it can all support on
 
 > **PAY-142** is still **In Progress**. PR #107 is ready for review. Move the ClickUp task to **In Review**?
 >
-> `wade task update PAY-142 --repo client --status "In Review"`
+> `wade task update PAY-142 --repo client --status "In Review" --pr 107`
 
 | Observed progress | Suggestion when supported |
 | --- | --- |

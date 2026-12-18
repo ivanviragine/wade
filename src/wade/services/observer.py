@@ -18,7 +18,7 @@ from wade.git.activity import locate
 from wade.git.checkout import origin_repository, snapshot
 from wade.git.delivery import local_default, primary_tip
 from wade.git.repo import GitError
-from wade.models.activity import Evidence, Host, Location, Registry
+from wade.models.activity import Evidence, Exclusions, Host, Location, Registry
 from wade.services import associations, reminders
 from wade.services.activity import reconcile, record, visible_event
 from wade.services.personal import exclusions, observes, registration, registry, visible_snapshot
@@ -229,15 +229,16 @@ def _pr_number(host: Host, event: HookEvent, place: Location, outcome: bool | No
     return None
 
 
-def _pr_source(place: Location, number: int) -> Location:
+def _pr_source(place: Location, number: int, rules: Exclusions) -> Location:
     # gh pr merge --delete-branch can switch back to the base *before* the
     # post-tool hook fires. Only a unique pinned link in this checkout wins.
     link = associations.read(place)
     if link and link.pr and link.pr.number == number:
         return place
+    notices: list[str] | None = None if rules.tasks or rules.lists else []
     matches = [
         saved
-        for saved in associations.saved_links(place.common_dir)
+        for saved in associations.saved_links(place.common_dir, notices=notices)
         if saved.pr
         and saved.pr.number == number
         and saved.pr_node_id
@@ -325,7 +326,7 @@ def observe(host: Host, event: HookEvent) -> str | None:
             return None
         if not number:
             return None
-        source = _pr_source(location, number)
+        source = _pr_source(location, number, rules)
         if not observes(source, rules):
             return None
         if record(
@@ -347,7 +348,7 @@ def observe(host: Host, event: HookEvent) -> str | None:
         # Missing author identity should not swallow a pending PR reminder.
         committed = None
         with suppress(GitError, ValueError, OSError):
-            commits = reconcile(location, rules, now - timedelta(days=1))
+            commits = reconcile(location, rules, now - timedelta(days=1), include_existing=True)
             if commits and location.branch not in {"main", "master", local_default(location.path)}:
                 tip = primary_tip(location.path)
                 if any(item.location.head == tip for item in commits):

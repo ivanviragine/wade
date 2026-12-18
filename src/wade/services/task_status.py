@@ -305,7 +305,7 @@ def _proposal(
         rules=rules,
         task=task,
         target=work.suggestion,
-        pr=work.pulls[0].key.number if work.pulls else None,
+        pr=work.pr_number,
         reason=reason,
         evidence=_proof(work, scope),
     )
@@ -379,6 +379,7 @@ def update(
     apply: bool = False,
     dismiss: bool = False,
     expected: TaskKey | None = None,
+    expected_pr: int | None = None,
 ) -> str:
     """Standalone status actions never inherit a run's permission."""
     if sum((snooze, apply, dismiss)) > 1:
@@ -389,15 +390,17 @@ def update(
     task, project = before.task, before.project
     if expected and task.key != expected:
         raise ValueError("Tracker or task changed. Refresh before updating.")
+    if expected_pr is not None and before.pr != expected_pr:
+        raise ValueError("The suggestion now refers to a different PR. Refresh wade status.")
     if snooze:
-        status_hints.snooze(project.common_dir, task, before.target)
+        status_hints.snooze(project.common_dir, task, before.target, before.pr)
         return "Snoozed this status suggestion for one day. The tracker is unchanged."
     question = (
         f"{before.reason}. Move {task.key.provider} {task.key.scope!r} task "
         f"{daily_views.task_name(task)!r} ({task.title!r}) "
         f"from {task.status!r} to {before.target!r}?"
     )
-    command = daily_views.command(project.alias, task, before.target)
+    command = daily_views.command(project.alias, task, before.target, before.pr)
     try:
         # Status alone can be confirmed conversationally. Never extend this
         # exception to task content, publication, merge or launch approval.
@@ -405,7 +408,7 @@ def update(
     except approval.NeedsTerminalError as exc:
         raise approval.NeedsTerminalError(f"{question} {exc}") from None
     if not approved:
-        status_hints.decline(project.common_dir, task, before.target)
+        status_hints.decline(project.common_dir, task, before.target, before.pr)
         return "Kept the current status. The suggestion is dismissed until the situation changes."
     with file_lock(lock_path(task.key), create_parent=False):
         after = _proposal(alias, task_id, requested)

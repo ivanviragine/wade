@@ -103,7 +103,7 @@ def test_browser_links_only_the_offered_branch_and_recovers_the_same_checkpoint(
             assert shlex.split(data["command"]) == ["cd", "--", str(project)]
         for kind, command in (
             ("start", f"cd -- {shlex.quote(str(project))} && wade implement -- 86Ab"),
-            ("status", "wade task update PAY-142 --repo client --status 'In Review'"),
+            ("status", "wade task update PAY-142 --repo client --status 'In Review' --pr 107"),
         ):
             response = tab.post("/api/action", json={"id": current[kind]}).json()
             assert response["command"] == command and not response["running"]

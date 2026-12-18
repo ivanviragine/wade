@@ -128,6 +128,10 @@ def test_verified_ready_draft_and_completion_from_the_same_tool(
     assert "No matching" in move("In Review", ok=False)
     assert not put.called
     github(monkeypatch, [opened])
+    assert "different PR" in cli(
+        "task", "update", "PAY-142", "--status", "In Review", "--apply", "--pr", "108", ok=False
+    )
+    assert not put.called
     assert "Verified" in move("In Review")
     assert "No pending" in cli("reminders")
     action("gh pr ready --undo 107")
@@ -166,6 +170,40 @@ def test_verified_ready_draft_and_completion_from_the_same_tool(
     ]
 
 
+def test_active_task_details_get_time_before_inactive_pr_history(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    request = clickup(monkeypatch)
+    github(monkeypatch, [])
+    connect()
+    cli("activity", "sync", "--repo", "client")
+    git("switch", "-qc", "older")
+    previous = request("/api/v2/task/86Ab", timeout=1)
+    opened = pull()
+    pages = github(monkeypatch, [opened])
+    cli("start", "PAY-142")
+    git("switch", "-q", "-")
+    calls: list[str] = []
+
+    def details(path: str, **options: object) -> object:
+        if path == "/api/v2/list/list/task":
+            return {"tasks": []}
+        if path == "/api/v2/task/current":
+            calls.append("current")
+            return dict(previous, id="current", custom_id=None)
+        if path == "/api/v2/task/86Ab":
+            calls.append("older")
+        return request(path, **options)
+
+    monkeypatch.setattr(HTTPClient, "get", Mock(side_effect=details))
+    pages.side_effect = lambda *a, **k: calls.append("github") or pages.return_value
+    cli("link", "current")
+    calls.clear()
+    cli("status")
+    assert calls == ["current", "github", "older"]
+
+
 def test_no_false_dismissal_if_another_session_changed_the_suggestion(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -201,6 +239,7 @@ def test_relink_to_verify_a_changed_target_and_skip_broken_history(
     assert view["work"][0]["suggestion"] == "In Review"
     github(monkeypatch, [dict(opened, baseRefName="integration")])
     assert not result("status")["work"][0]["suggestion"]
+    assert "No pending" in cli("reminders")
     assert not result("start", "PAY-142")["suggestion"]
     cli("unlink")
     assert result("start", "PAY-142")["suggestion"] == "In Review"
@@ -292,7 +331,8 @@ def test_finish_personal_pr_on_its_integration_branch(
     git("switch", "-q", "-")
     git("branch", "-D", "retry")
     assert "feature/payments" in cli(*args, ok=False)
-    assert "Verified" in cli(*args, "--apply")
+    assert "different PR" in cli(*args, "--apply", "--pr", "108", ok=False)
+    assert "Verified" in cli(*args, "--apply", "--pr", "107")
     assert "closed" in tasks.read_text() and "## #1 One more" in tasks.read_text()
     assert "Already" in cli(*args, "--apply")
     assert "closed" in cli("start", "001", ok=False)

@@ -25,22 +25,22 @@ def main() -> None:
         host, expected = sys.argv[1:]
         if host not in ("claude", "codex", "cursor"):
             return
-        payload = sys.stdin.read(4 * 1024 * 1024)
-        event = parse_event(payload)
-        if not event.raw or (event.event and event.event != expected):
-            return
-        if not event.event:
-            event = parse_event(payload, event=expected)
-        # A local read error must still produce a valid no-op Stop reply.
+        # Even a malformed payload or a failed local read needs a valid
+        # no-op response when the installed command is a Stop hook.
         note = None
         with suppress(Exception):
-            note = observe(cast(Host, host), event)
-        if event.event == "stop":
+            payload = sys.stdin.read(4 * 1024 * 1024)
+            event = parse_event(payload)
+            if event.raw and (not event.event or event.event == expected):
+                if not event.event:
+                    event = parse_event(payload, event=expected)
+                note = observe(cast(Host, host), event)
+        if expected == "stop":
             output = emit_stop_decision(bool(note), note or "", stop_dialect_for(AIToolID(host)))
             sys.stdout.write(output.stdout)
         elif note:
             output = emit_decision(
-                HookDecision.context(note), output_dialect_for(AIToolID(host)), event=event.event
+                HookDecision.context(note), output_dialect_for(AIToolID(host)), event=expected
             )
             sys.stdout.write(output.stdout)
 

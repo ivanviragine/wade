@@ -187,6 +187,10 @@ class Work(BaseModel):
     waiting_for: tuple[str, ...] = ()
 
     @property
+    def pr_number(self) -> int | None:
+        return self.pulls[0].key.number if len(self.pulls) == 1 else None
+
+    @property
     def projects(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys([self.project, *(row.project for row in self.local)]))
 

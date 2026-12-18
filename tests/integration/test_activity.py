@@ -74,7 +74,7 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
             assert name == directory.replace("-", sep)
             if not intent:
                 assert "start --json -- PAY-142" in body
-                assert "reminders snooze" in body and "--apply -- PAY-142" in body
+                assert "reminders snooze" in body and "--pr 107 --apply -- PAY-142" in body
             assert prefix + name in output and prefix + name in inventory
             command = shlex.split(body.split("```sh\n")[1].split("\n")[0])
             assert command == [sys.executable, "-I", "-m", "wade", *([intent] if intent else [])]
@@ -1035,6 +1035,7 @@ def test_first_stop_skips_inherited_history_and_a_new_commit_counts(
     (root / "change").touch()
     git(root, "add", "change")
     git(root, "commit", "-qm", "fix: retry")
+    cli("activity", "sync", "--repo", "client")
     assert "without a linked task" in (fire("codex", "Stop") or "")
     cli("reminders", "snooze", "2h", "--branch")
     (root / "next").touch()
@@ -1053,6 +1054,8 @@ def test_unrelated_pr_does_not_keep_reminding_and_a_broken_cache_preserves_the_b
     github(monkeypatch, [pull(201, headRefName="elsewhere")])
     connect()
     cli("link", "PAY-142")
+    [saved] = (home / ".wade" / "personal" / "links").glob("*/*.json")
+    saved.with_name("broken.json").write_text("not valid")
     note = fire(
         "claude",
         "PostToolUse",
@@ -1074,8 +1077,9 @@ def test_unrelated_pr_does_not_keep_reminding_and_a_broken_cache_preserves_the_b
     assert json.loads(invoke("codex", "Stop", root, cwd=str(root))) == {"continue": True}
 
 
+@pytest.mark.parametrize("muted", [True, False])
 def test_pr_merge_on_another_branch_and_mcp_scope(
-    home: Path, monkeypatch: pytest.MonkeyPatch
+    home: Path, monkeypatch: pytest.MonkeyPatch, muted: bool
 ) -> None:
     from tests.integration.test_daily import ORIGIN, clickup, connect, github, pull
 
@@ -1087,6 +1091,8 @@ def test_pr_merge_on_another_branch_and_mcp_scope(
     github(monkeypatch, [opened])
     connect()
     cli("start", "PAY-142")
+    if muted:
+        cli("reminders", "snooze", "2h", "--branch")
     git(root, "switch", "-q", "-")
     git(root, "branch", "-D", "retry")
     for repo, merged in (("elsewhere", True), ("client", False), ("client", True)):
@@ -1098,12 +1104,26 @@ def test_pr_merge_on_another_branch_and_mcp_scope(
             tool_response={"merged": merged},
         )
     assert [(e.location.branch, e.pr) for e in events() if e.pr] == [("retry", 107)]
-    assert "PR #107" in (fire("codex", "Stop") or "")
+    assert ("PR #107" in (fire("codex", "Stop") or "")) == (not muted)
     github(monkeypatch, [dict(opened, state="MERGED", mergedAt=datetime.now(UTC).isoformat())])
     assert "Done" in cli("status")
     assert "PR change" in cli("reminders")
     cli("task", "update", "PAY-142", "--status", "Done", "--dismiss")
     assert "No pending" in cli("reminders")
+
+
+@pytest.mark.parametrize("payload", ["", "{malformed", "[]"])
+def test_invalid_codex_stop_still_ends_the_turn(
+    monkeypatch: pytest.MonkeyPatch, payload: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import io
+
+    from wade.hooks.activity import main
+
+    monkeypatch.setattr(sys, "argv", ["activity", "codex", "stop"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(payload))
+    main()
+    assert json.loads(capsys.readouterr().out) == {"continue": True}
 
 
 def test_reminder_controls_keep_evidence_and_respect_timing(

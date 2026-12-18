@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections import defaultdict
+from contextlib import suppress
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -482,6 +483,14 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
                 )
             ):
                 ambiguous = True
+                current = facts.tasks.get(link.task.key) if link.task else None
+                if (
+                    current
+                    and _fresh(facts, ProviderID.GITHUB)
+                    and _fresh(facts, current.key.provider)
+                ):
+                    with suppress(OSError, ValueError):
+                        status_hints.suspend(facts.project.common_dir, current, pull.key.number)
                 if link.pr_node_id == pull.node_id and link.pr_base and link.pr_base != pull.base:
                     facts.gaps.append(
                         "PR target changed. Verify it, then unlink and link again before merging."
@@ -776,14 +785,14 @@ def collect(
                     tracker,
                     target,
                     allow_edits=not item.pulls,
-                    pr=item.pulls[0].key.number if len(item.pulls) == 1 else None,
+                    pr=item.pr_number,
                 )
                 if source.project.alias == alias:
                     visible = shown
             if target and (visible or include_declined):
                 item.suggestion = target
                 item.suggestion_project = alias
-                item.command = command(alias, task, target)
+                item.command = command(alias, task, target, item.pr_number)
         except (ValueError, OSError) as exc:
             coverage.append(
                 Coverage(

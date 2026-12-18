@@ -187,10 +187,12 @@ def suggestion(work: Work, tracker: Tracker) -> tuple[str, str | None]:
     return none
 
 
-def command(project: str, task: TaskFact, status: str) -> str:
+def command(project: str, task: TaskFact, status: str, pr: int | None = None) -> str:
     name = task.custom_id or task.key.task_id
     args = ["wade", "task", "update"]
     opts = ["--repo", project, "--status", status]
+    if pr is not None:
+        opts.extend(["--pr", str(pr)])
     return shlex.join(args + ([*opts, "--", name] if name.startswith("-") else [name, *opts]))
 
 

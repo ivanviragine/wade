@@ -29,10 +29,10 @@ class Notice(BaseModel):
         return not self.declined and (self.until is None or self.until <= now)
 
 
-def _digest(task: TaskFact, target: str | None) -> str | None:
+def _digest(task: TaskFact, target: str | None, pr: int | None) -> str | None:
     if not target:
         return None
-    return hashlib.sha256(repr((task.status, target)).encode()).hexdigest()
+    return hashlib.sha256(repr((task.status, target, pr)).encode()).hexdigest()
 
 
 def _notice(common: Path, key: TaskKey) -> tuple[tuple[str, ...], str]:
@@ -62,7 +62,7 @@ def _remember(
     with file_lock(home / ".wade" / Path(*folder) / name, create_parent=False):
         old = latest(common, task.key)
         current = Notice(
-            observed=task.observed_at, mismatch=_digest(task, status), stage=stage, pr=pr
+            observed=task.observed_at, mismatch=_digest(task, status, pr), stage=stage, pr=pr
         )
         if decline or snooze:
             if not old or old.mismatch != current.mismatch:
@@ -100,9 +100,14 @@ def observe(
     return _remember(common, task, status, stage=stage, pr=pr)
 
 
-def snooze(common: Path, task: TaskFact, status: str) -> None:
-    _remember(common, task, status, snooze=True)
+def suspend(common: Path, task: TaskFact, pr: int) -> None:
+    """A fresh but conflicting PR observation retires yesterday's suggestion."""
+    _remember(common, task, None, pr=pr)
 
 
-def decline(common: Path, task: TaskFact, status: str) -> None:
-    _remember(common, task, status, decline=True)
+def snooze(common: Path, task: TaskFact, status: str, pr: int | None) -> None:
+    _remember(common, task, status, snooze=True, pr=pr)
+
+
+def decline(common: Path, task: TaskFact, status: str, pr: int | None) -> None:
+    _remember(common, task, status, decline=True, pr=pr)
