@@ -473,7 +473,9 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Check identity before reusing a delivery.** A replacement PR can have the same number, branch and commit. Compare the saved GitHub node ID before linking feedback, offering a follow-up or updating an existing PR. Keep older review records without an ID untouched. Guessing their owner could share findings or spend the wrong allowance. Offline inspection still shows the saved delivery.
 
-**Resume an unfinished publication.** GitHub can return a new PR number just before the connection drops. Reserve that number for the unfinished run so adoption cannot create a duplicate task. Resume verifies the PR before completing delivery. While work is parked, show how to continue it and withhold review requests. Only show a remaining round count when an allowance exists.
+**Resume an unfinished publication.** Reserve a new PR number until GitHub confirms it. If the response with the number never arrives, the delivery still owns its branch. Check that branch before offering to create an adoption task and again after approval. Resume by task in this case. Once both PR IDs are known, a reused number alone cannot block adoption on an independent task and branch.
+
+**Select the live PR before preferring a parked run.** Reuse the lookup for the preview or follow-up. Keep the separate refresh after approval to catch changes while the user decides. Preserve the PR ID in daily JSON so a client can make the same comparison. Only show a remaining round count when an allowance exists.
 
 **Use the same identity in daily suggestions and cleanup.** Include the PR ID in the existing GitHub feed. Match it to the delivery before suggesting task closure, showing local findings or crediting an update in standup. The same issue can reference another PR. Only offer to remove comparison checkouts created for the confirmed PR, even when a different PR used the same number and branch.
 

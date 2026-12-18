@@ -21,6 +21,7 @@ from tests.integration.test_delivery import (
     change_base,
     invoke,
 )
+from wade.models.daily import Daily
 from wade.services import approval, daily, daily_views, personal, registration, task_status
 from wade.services.delivery import records
 from wade.utils.http import APIError, HTTPClient
@@ -504,6 +505,10 @@ def test_replacement_pr_merge_does_not_suggest_closing_the_original_task(
 ) -> None:
     _, writes = issue_project(host, monkeypatch)
     assert "task update 42" in invoke("today")
+    view = Daily.model_validate_json(invoke("status", "--json"))
+    [work] = [item for item in view.work if item.task and item.task.key.task_id == "42"]
+    [saved] = [row.delivery for row in work.local if row.delivery]
+    assert saved.matches_pr(work.pulls[0])
     host.pull["id"] = "replacement"
     assert "task update 42" not in invoke("today")
     assert "No matching" in invoke("task", "close", "42", code=1)

@@ -106,7 +106,7 @@ class DeliveryFact(_Fact):
     destination_branch: str
     head: str | None
     pr: PullRequestKey | None
-    pr_node_id: str | None = Field(exclude=True)
+    pr_node_id: str | None = None
     started: bool
     checked_at: AwareDatetime | None
     passed: bool | None

@@ -113,15 +113,19 @@ def resume_cmd(
         raise typer.BadParameter("Specify a checkout path.", param_hint="--repo")
     try:
         path, exact = continuity.resume_target(repo)
-        run = (
-            controller.select(path, task_id=task_id, pr=pr, branch=branch, exact_checkout=exact)
+        run, current = (
+            controller.select_for_resume(
+                path,
+                task_id=task_id,
+                pr=pr,
+                branch=branch,
+                exact_checkout=exact,
+                offline=offline,
+            )
             if path.is_dir()
-            else None
+            else (None, None)
         )
         if run:
-            current = (
-                flow.current_pr(run) if pr and not offline and run.publication.confirmed else None
-            )
             budget = records.saved_budget(run)
             if as_json:
                 snapshot = run.model_dump(
@@ -168,6 +172,7 @@ def resume_cmd(
                         run,
                         work,
                         shlex.join(args),
+                        current=current,
                         show=lambda result: display_preview(result, reuse=True),
                     )
                 )

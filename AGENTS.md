@@ -214,7 +214,7 @@ reports for the current PR head. The controller owns the approved selection.
 The writer supplies evidence for each numbered item. Verify the pushed PR
 and check the conversation before and after any authorized resolution.
 Match a live PR to its saved delivery with `Run.matches_pr`. Use
-`records.pr_runs` for discovery so an interrupted creation can resume
+`records.claims_pr` or `records.pr_runs` for discovery so an interrupted creation can resume
 without granting review or merge permission from the number alone. Pass the full
 PR to `records.pr_budget` so review allowances stay with the same GitHub node
 across runs and clones. Keep explicit offline inspection local.

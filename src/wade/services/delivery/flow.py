@@ -179,15 +179,12 @@ def start(
     return controller.launch(run, close, continuation=continuation)
 
 
-def current_pr(run: Run) -> Pull:
+def _current_pr(run: Run, current: Pull | None) -> Pull:
     """Verify identity before displaying a saved delivery or continuing its work."""
     assert run.pr
-    pr = github.read(run.pr)
+    pr = current or github.read(run.pr)
     if not run.matches_pr(pr):
-        raise DeliveryError(
-            f"PR #{pr.key.number} is a different PR from the saved delivery. "
-            "Inspect the saved work with --offline or adopt the current PR."
-        )
+        raise DeliveryError("The PR changed identity. Check the delivery before continuing.")
     return pr
 
 
@@ -197,6 +194,7 @@ def continue_pr(
     continuation: str,
     *,
     show: Callable[[Preview], None],
+    current: Pull | None = None,
     selection: Feedback | None = None,
     reviewed: str | None = None,
     request_review: bool = False,
@@ -207,7 +205,7 @@ def continue_pr(
         raise DeliveryError("Resume the existing writer first.")
     if not instructions.strip():
         raise DeliveryError("Describe the additional work for this PR.")
-    pr = current_pr(saved)
+    pr = _current_pr(saved, current)
     if (
         pr.state != "OPEN"
         or (selection and (pr.head != reviewed or pr.draft != selection.draft))
@@ -320,7 +318,7 @@ def resume(run: Run, *, ask: str | None = None, current: Pull | None = None) -> 
     if ask is not None:
         return questions.post(run, ask)
     if run.phase == "published" and run.pr:
-        pr = current or current_pr(run)
+        pr = _current_pr(run, current)
         more = " Use --work with the change you want to make." if pr.state == "OPEN" else ""
         message = f"{pr.state} · {pr.url}.{more}" + coordination.review_status_hint(run)
         return Reply(kind="published", message=message)

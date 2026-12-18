@@ -59,14 +59,15 @@ def history(common: Path) -> list[Run]:
     return sorted(runs, key=lambda r: r.updated, reverse=True)
 
 
+def claims_pr(run: Run, pr: Pull) -> bool:
+    """A known number awaiting its first readback reserves the run for resume only."""
+    return run.matches_pr(pr) or (
+        run.phase != "published" and run.pr == pr.key and run.publication.confirmed is None
+    )
+
+
 def pr_runs(common: Path, pr: Pull) -> Iterator[Run]:
-    """Find deliveries and reserve an interrupted creation for resume only."""
-    for run in history(common):
-        # GitHub can return the number before we can read back the new PR's ID.
-        if run.matches_pr(pr) or (
-            run.phase != "published" and run.pr == pr.key and run.publication.confirmed is None
-        ):
-            yield run
+    return (run for run in history(common) if claims_pr(run, pr))
 
 
 def plan(common: Path, plan_id: str) -> PlanRun | None:
@@ -157,6 +158,14 @@ def busy(run: Run) -> bool:
     return alive(run.controller) or alive(run.writer)
 
 
+def _same_pr(left: Run, right: Run) -> bool:
+    if left.pr is None or left.pr != right.pr:
+        return False
+    # A number is still reserved until the initial publication is confirmed.
+    a, b = left.publication.confirmed, right.publication.confirmed
+    return a is None or b is None or a.node_id == b.node_id
+
+
 def conflict(proposal: Run) -> Run | None:
     for other in history(proposal.common):
         if other.phase == "published" and not busy(other):
@@ -166,7 +175,7 @@ def conflict(proposal: Run) -> Run | None:
             or other.destination_branch == proposal.destination_branch
             or other.checkout == proposal.checkout
             or other.preview.key == proposal.preview.key
-            or (proposal.pr and other.pr == proposal.pr)
+            or _same_pr(proposal, other)
         ):
             return other
     return None

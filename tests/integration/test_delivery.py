@@ -250,6 +250,8 @@ def test_lost_create_and_update_responses_reuse_verified_results(
     interrupted = host.saved()
     assert interrupted.publication.creating and interrupted.publication.pushed
     assert host.mutations == ["createPullRequest"] and not interrupted.pr
+    error = invoke("adopt", "--pr", "107", "--title", "Duplicate", "--preview", code=1)
+    assert "wade resume 42" in error
     fake_writer(host.root, monkeypatch, "exit 7")
     assert "Ready for review" in invoke("resume", "42")
     published = host.saved()

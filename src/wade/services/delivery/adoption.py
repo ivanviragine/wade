@@ -20,7 +20,7 @@ from wade.providers import delivery as github
 from wade.services import approval, associations, delivery_preview, personal
 from wade.services.continuity import task_scope
 from wade.services.daily_sources import PROVIDER_ERRORS
-from wade.services.delivery import gates, planned_tasks, publication, records
+from wade.services.delivery import gates, planned_tasks, preparation, publication, records
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import resolve_target
 from wade.utils import safe_state
@@ -83,6 +83,20 @@ def existing_work(request: Preview) -> Preview:
     )
 
 
+def _check_delivery(common: Path, pull: Pull) -> None:
+    for saved in records.history(common):
+        if records.claims_pr(saved, pull):
+            raise DeliveryError(
+                f"This PR already has a delivery. Use wade resume --pr {pull.key.number}."
+            )
+        # A lost creation response can leave the writer with only the branch.
+        # Check the same destination as launch before offering to create a task.
+        if saved.phase != "published" and saved.destination_branch == pull.branch:
+            raise DeliveryError(
+                f"This branch already has a delivery. Use {preparation.resume_command(saved)}."
+            )
+
+
 def inspect(
     path: Path,
     task_id: str | None,
@@ -110,10 +124,7 @@ def inspect(
         if base and base != pull.base:
             raise DeliveryError("An existing PR keeps its base. Check the requested destination.")
         base = pull.base
-        if next(records.pr_runs(place.common_dir, pull), None):
-            raise DeliveryError(
-                f"This PR already has a delivery. Use wade resume --pr {pull.key.number}."
-            )
+        _check_delivery(place.common_dir, pull)
     local = not pull or pull.branch == place.branch
     link = associations.current(place) if local else None
     linked = link.task.key if link and link.task else None
@@ -182,8 +193,10 @@ def validate(offer: Offer) -> None:
     place = offer.changes.material.source
     if origin_fingerprint(place.path) != offer.origin:
         raise DeliveryError("The adoption origin changed. Refresh the preview.")
-    if offer.pull and github.read(offer.pull.key) != offer.pull:
-        raise DeliveryError("The PR changed. Refresh the adoption preview.")
+    if offer.pull:
+        if github.read(offer.pull.key) != offer.pull:
+            raise DeliveryError("The PR changed. Refresh the adoption preview.")
+        _check_delivery(place.common_dir, offer.pull)
     adoption.verify(offer.changes.material)
 
 

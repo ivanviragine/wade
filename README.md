@@ -390,6 +390,9 @@ number now refers to a different PR, inspect the saved delivery with
 inspect the new PR before choosing whether to manage it. `wade today` checks
 the same PR identity before suggesting feedback or task closure.
 
+If the connection drops while opening a PR, use `wade resume 42` with the
+original task ID. WADE checks the branch for the existing PR before retrying.
+
 Run `merge` from the primary checkout if you want to remove the task worktree.
 If it's already merged, use `wade worktree remove 42` from the primary
 checkout to request just the local cleanup. If a task has several checkouts,
