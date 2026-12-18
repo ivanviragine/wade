@@ -26,6 +26,19 @@ def progress(run: Run) -> Reply:
     if run.phase == "decision" and run.reply:
         return run.reply
     if run.phase == "published" and run.reply:
+        choice = run.preview.recipe.pr_review
+        pr = run.publication.confirmed
+        if (
+            choice
+            and choice.runner == "magoo"
+            and (not choice.optional or run.request_review)
+            and pr
+            and not pr.draft
+            and records.alive(run.writer)
+            and records.alive(run.controller)
+        ):
+            note = " Close the writer to continue with the Magoo PR review."
+            return run.reply.model_copy(update={"message": run.reply.message + note})
         return run.reply
     if not records.alive(run.controller) or run.phase == "parked":
         detail = run.next_action or "Work preserved."

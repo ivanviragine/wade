@@ -444,3 +444,7 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Find a browser PR on the first request.** A developer who knows the PR number should not have to run status first. Prefer existing runs, local handoffs and planning drafts. For an unlinked checkpoint in a registered project, include the requested PR in the same bounded read as the recent page. This preserves history for offline use and allows the normal checks for conflicting links and hidden work. Require the same repository, branch and commit. A saved match needs no refresh. Offline inspection never continues a writer.
 
 **Keep offline lookups local.** A saved planning draft can require a remote base or tracker read to check visibility. Ask for an online retry in that case. On a discovery conflict, point to the cached status so the requested older PR stays visible. Recheck the checkpoint after the provider responds. A newer park on a reused branch at a different commit can describe separate work even when the original delivery is still available by PR number.
+
+## Reporting the local PR review
+
+**Separate publication from the Magoo result.** In a live delivery the saved publication message said a review was pending even after Magoo finished. Save the ready PR link. Show a temporary exit instruction to the active writer when Magoo is selected. The launcher reports the result after the writer exits. Use the review record to check the current head and base. Replaying the handoff must never start another review or spend another round.

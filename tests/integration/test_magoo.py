@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shlex
 import sys
+from contextlib import chdir
 from pathlib import Path
 
 import pytest
@@ -64,10 +65,20 @@ def test_branch_and_pr_use_distinct_targets_and_budgets(site: GitHub, panel: Pat
     assert not (panel / "calls").exists()
     out = invoke(*args)
     assert "Ready for review" in out and "Local Magoo review 52" in out, out
+    assert "review pending" not in out.lower()
+    handoff = json.loads((dev.root.parent / "first").read_text())
+    assert "Close the writer" in handoff["message"] and "Magoo" in handoff["message"]
+    assert "Close the writer" not in out
+    replay = json.loads(invoke("resume", "--pr", "107", "--json"))["reply"]
+    assert "Ready for review" in replay["message"]
+    assert "pending" not in replay["message"].lower()
+    assert "Close the writer" not in replay["message"]
     assert f"magoo report 51 in {dev.root}" in out
     dev.prompt.assert_called_once()
     assert dev.prompt.call_args.args[0].count("up to 10 sessions") == 2
     saved = dev.saved()
+    with chdir(saved.checkout):
+        assert json.loads(invoke("submit", "--json")) == replay
     assert [a.stage for a in saved.attempts] == ["writer", "docs", "implementation_review"]
     review = saved.attempts[-1]
     assert review.magoo and review.magoo.run_id == 51
@@ -164,6 +175,7 @@ def test_pr_only_does_not_grant_review_on_bad_or_refused_result(
     monkeypatch.setenv("MAGOO_MODE", bad)
     out = invoke("implement", "42", "--recipe", "pr-only")
     assert "Ready for review" in out and "Review pending" in out, out
+    assert out.lower().count("review pending") == 1
     assert dev.saved().phase == "published" and not site.requests
     assert not records.pr_budget(PR, None).reports
     assert json.loads(invoke(*MERGE, "--json"))["blockers"]
@@ -232,6 +244,7 @@ def test_optional_review_never_holds_up_delivery(
 ) -> None:
     settings(site.host, pr=1, optional=True)
     assert "Optional review" in invoke("implement", "42")
+    assert "Close the writer" not in (site.host.root.parent / "first").read_text()
     assert not (panel / "calls").exists()
     site.host.pull["isDraft"] = True
     assert "No additional" in invoke(*REVIEW, "--request")

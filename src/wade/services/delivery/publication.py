@@ -362,5 +362,9 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
             kind="parked",
             message=f"Draft shared at {current.url}. Resolve the dispute to continue.",
         )
-    pending = " PR review pending." if choice and not choice.optional else ""
-    return Reply(kind="published", message=f"Ready for review · {current.url}.{pending}")
+    # The launcher reports the local Magoo outcome after the writer exits.
+    # A pending label here would also be replayed after a successful review.
+    message = f"Ready for review · {current.url}."
+    if choice and choice.runner == "github" and not choice.optional:
+        message += " PR review pending."
+    return Reply(kind="published", message=message)

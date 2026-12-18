@@ -411,9 +411,10 @@ checks documentation and task coverage with a read-only session using
 the writer's tool. You receive one list of corrections.
 
 To review the **published PR**, choose
-`pr_review: {runner: magoo, profile: deep, max_rounds: 1}`. WADE waits
-for a ready PR, then runs Magoo on the actual GitHub change. A quick
-fix keeps PR review optional unless required. Select it with `--edit`
+`pr_review: {runner: magoo, profile: deep, max_rounds: 1}`. Once the writer
+shows the ready PR link, close the writer session. WADE runs the selected
+Magoo review on that PR and reports the result in the launching terminal.
+A quick fix keeps PR review optional unless required. Select it with `--edit`
 or run `wade review pr --pr 107 --request` later.
 
 The default Magoo profile is `standard`. At launch, check the tools and
