@@ -23,6 +23,7 @@ from wade.models.daily import (
     PullFact,
     Work,
 )
+from wade.providers import daily as provider
 from wade.services import (
     activity,
     associations,
@@ -237,6 +238,62 @@ def _match(facts: ProjectFacts, local: LocalWork, pinned: PullRequestKey | None)
 
 def _fresh(facts: ProjectFacts, source: ProviderID) -> bool:
     return any(c.source == source and c.state == "current" for c in facts.sources)
+
+
+def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> bool:
+    """Refresh one registered project on a PR miss, only for unlinked handoffs."""
+    root, common = checkout_locations(path)
+    project = personal.registration(common)
+    if not project:
+        return False
+    day = date.today()
+    facts = _local(project, day)
+    repository = facts.primary.repository
+    if not repository or not repository.startswith("github.com/"):
+        return False
+    candidates = {
+        name
+        for name, row in facts.local.items()
+        if row.checkpoint
+        and not row.delivery
+        and not row.checkpoint.links.pr
+        and row.checkpoint.snapshot.checkout.repository == repository
+        and row.location.branch
+        and (branch is None or row.location.branch == branch)
+        and (not exact or row.location.path == root)
+    }
+    if not candidates:
+        return False
+    deadline = time.monotonic() + daily_sources.DEFAULT_SECONDS
+    try:
+        page = provider.github(repository, deadline, requested=number)
+    except daily_sources.PROVIDER_ERRORS:
+        raise continuity.ContinuityError(
+            f"Could not verify PR #{number} on GitHub. Check access or resume by branch."
+        ) from None
+    facts = _providers(facts, {repository: page}, day=day, offline=False, deadline=deadline)
+    if not _fresh(facts, ProviderID.GITHUB):
+        return False
+    key = PullRequestKey(repository=repository, number=number)
+    pull = facts.pulls.get(key)
+    if not pull:
+        return False
+    # Reuse the same ambiguity, tracker and exclusion checks as status. Never
+    # assign another PR or update an unrelated checkout while resolving a miss.
+    facts.local = {
+        name: row
+        for name, row in facts.local.items()
+        if name in candidates and _match(facts, row, None) == [pull]
+    }
+    if len(facts.local) > 1:
+        raise continuity.ContinuityError("Several checkpoints match. Choose one with --repo PATH.")
+    if not facts.local:
+        raise continuity.NoCheckpointError(
+            f"PR #{number} is {pull.state}. No unique parked checkout matches its branch and "
+            "commit. Use wade status to inspect the links."
+        )
+    _combine(facts, {})
+    return True
 
 
 def _remember(

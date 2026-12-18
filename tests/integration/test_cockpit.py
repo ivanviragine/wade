@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -18,6 +19,40 @@ from wade.services.cockpit_server import CockpitServer
 project = test_daily.project
 host = test_delivery_status.host
 site = test_pr_coordination.site
+
+
+def test_today_separates_old_merges_but_keeps_fresh_evidence_and_parked_work(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    cli("repo", "add")
+    cli("park", "--next", "Check the rollout")
+    now = datetime.now().astimezone()
+    yesterday = (now - timedelta(days=1)).isoformat()
+    old = {"state": "MERGED", "createdAt": yesterday, "mergedAt": yesterday}
+    test_daily.github(
+        monkeypatch,
+        [
+            test_daily.pull(101, headRefName="done", **old),
+            test_daily.pull(102, headRefName="recent", state="MERGED", mergedAt=now.isoformat()),
+            test_daily.pull(103, **old),
+            test_daily.pull(
+                104,
+                headRefName="reviewed",
+                reviews={"nodes": [test_daily.review(104, submitted=now, mine=False)]},
+                **old,
+            ),
+            test_daily.pull(105, headRefName="open", createdAt=yesterday),
+        ],
+    )
+    today = result("today")
+    assert {p["key"]["number"] for w in today["work"] for p in w["pulls"]} == {102, 103, 104, 105}
+    assert "/pull/101" in cli("status", "--offline")
+    view = cockpit.overview(".", offline=True, quota=None)
+    assert [p.key.number for c in view.cards if c.earlier_merge for p in c.work.pulls] == [101]
+    assert view.cards[0].action and "Check the rollout" in view.cards[0].action.reason
+    assert "PR #102 merged" in view.standup.model_dump_json()
+    assert "PR #101 merged" in cli("standup", "--offline", "--date", yesterday[:10])
 
 
 def test_mixed_daily_work_matches_cli_without_launch_or_write(

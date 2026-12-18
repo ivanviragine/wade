@@ -128,7 +128,7 @@ const view = $("#view");
 const notice = $("#notice");
 const detail = $("#detail");
 let page = "today";
-let filter = "All work";
+let filter = "Current";
 let data;
 let reports = new Map();
 
@@ -161,7 +161,7 @@ for (const item of document.querySelectorAll("[data-page]")) {
   item.onclick = () => navigate(item.dataset.page);
 }
 $(".brand").onclick = () => {
-  filter = "All work";
+  filter = "Current";
   $("#search").value = "";
   $("#repo").value = "";
   navigate("today");
@@ -279,12 +279,14 @@ function queue() {
       ...work.pulls.flatMap(p => [p.branch, "#" + p.key.number])]
       .some(v => v && v.toLowerCase().includes(search))));
   const filters = {
-    "All work": () => true, "Changes": changed, "Parked": parked, "PRs": w => w.pulls.length,
+    "Current": c => search || !c.earlier_merge,
+    "Changes": c => changed(c.work), "Parked": c => parked(c.work), "PRs": c => c.work.pulls.length,
   };
-  const filtered = matches.filter(c => filters[filter](c.work));
+  const filtered = matches.filter(filters[filter]);
   const tabs = div("tabs", ...Object.entries(filters).map(([name, include]) => {
-    const count = matches.filter(c => include(c.work)).length;
-    const tab = action("chip", () => {filter = name; render(); $(".chip[aria-pressed=true]").focus();}, name, span("", count));
+    const count = matches.filter(include).length;
+    const label = search && name === "Current" ? "All results" : name;
+    const tab = action("chip", () => {filter = name; render(); $(".chip[aria-pressed=true]").focus();}, label, span("", count));
     tab.setAttribute("aria-pressed", filter === name);
     return tab;
   }));

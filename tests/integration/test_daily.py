@@ -173,7 +173,7 @@ def test_manual_work_from_park_to_browser_pr_task_and_standup(
     (project / "code.py").write_text("PRIVATE TEXT")
     before = git("status", "--porcelain"), git("rev-parse", "HEAD")
     assert result("park", "--next", "Test with two workers")["links"]["pr"] is None
-    cli("resume", "--pr", "107", ok=False)
+    cli("resume", "--pr", "107", "--offline", ok=False)
     request = github(monkeypatch, [pull()])
     first = result("status")
     assert first["work"][0]["local"][0]["checkpoint"]["links"]["pr"]["number"] == 107
@@ -614,6 +614,66 @@ def test_inactive_links_check_exclusions_without_replaying_the_tracker_history(
     assert "/pull/107" in cli("status")
     lookup.assert_not_called()
     assert "/pull/107" in cli("status", "--offline")
+
+
+def test_resume_external_pr_on_first_try_then_stay_local(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    git("switch", "-qc", "from-browser")
+    cli("repo", "add", "--as", "client")
+    (project / "notes").write_text("keep my work")
+    before = git("status", "--porcelain")
+    cli("park", "--next", "Check the retry")
+    # The requested PR is older than the first page of recently updated PRs.
+    request = github(monkeypatch, [])
+    data = json.loads(request.return_value.stdout)
+    data["data"]["repository"]["requested"] = pull(isDraft=True)
+    request.return_value.stdout = json.dumps(data)
+    cli("resume", "--pr", "107", "--offline", ok=False)
+    cli("resume", "107", ok=False)
+    cli("resume", "--pr", "107", "--branch", "elsewhere", ok=False)
+    request.assert_not_called()
+    monkeypatch.chdir(project.parent)
+    found = result("resume", "--repo", "client", "--pr", "107")
+    assert found["checkpoint"]["links"]["pr"] == {"repository": REPO, "number": 107}
+    assert found["checkpoint"]["next_action"] == "Check the retry"
+    assert found["checkpoint"]["links"]["task"] is None
+    assert "requested: pullRequest(number:107)" in request.call_args.args[0][6]
+    assert request.call_count == 1
+    request.reset_mock()
+    monkeypatch.chdir(project)
+    assert result("resume", "--pr", "107", "--offline") == found
+    assert result("resume", "--pr", "107") == found
+    request.assert_not_called()
+    assert git("status", "--porcelain") == before
+
+
+def test_resume_miss_does_not_claim_a_different_pr_or_overwrite_a_link(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add")
+    cli("park")
+    for row in (
+        pull(108),
+        pull(headRepository={"nameWithOwner": "someone/fork"}),
+        pull(headRefOid="a" * 40),
+        pull(headRefName="unrelated"),
+    ):
+        github(monkeypatch, [row])
+        cli("resume", "--pr", "107", ok=False)
+        assert result("resume")["checkpoint"]["links"]["pr"] is None
+    request = github(monkeypatch, [pull()])
+    request.return_value.returncode = 1
+    assert "GitHub" in cli("resume", "--pr", "107", ok=False)
+    assert result("resume")["checkpoint"]["links"]["pr"] is None
+    request = github(monkeypatch, [pull()])
+    cli("resume", "--pr", "107")
+    request = github(monkeypatch, [pull(108)])
+    cli("resume", "--pr", "108", ok=False)
+    request.assert_not_called()
+    assert result("resume")["checkpoint"]["links"]["pr"]["number"] == 107
 
 
 def test_pinned_pr_survives_a_local_commit_without_claiming_matching_heads(

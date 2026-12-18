@@ -34,6 +34,45 @@ def _changed(work: Work) -> bool:
     return any(bool(row.snapshot and row.snapshot.changes) for row in work.local)
 
 
+def earlier_merges(view: Daily) -> set[int]:
+    """Keep finished PRs in history unless there is still work or evidence for this day."""
+    attention = {action.work_index for action in view.attention}
+    earlier = set()
+    for index, work in enumerate(view.work):
+        if (
+            index in attention
+            or not work.pulls
+            or work.commits
+            or (work.task and not work.task.closed)
+        ):
+            continue
+        if any(
+            row.checkpoint
+            or row.events
+            or (
+                row.delivery
+                and (
+                    row.delivery.phase != "published"
+                    or (
+                        row.delivery.checked_at
+                        and row.delivery.checked_at.astimezone().date() == view.date
+                    )
+                )
+            )
+            for row in work.local
+        ):
+            continue
+        if all(
+            pull.state == "merged"
+            and pull.merged_at
+            and pull.merged_at.astimezone().date() < view.date
+            and all(r.submitted_at.astimezone().date() < view.date for r in pull.reviews)
+            for pull in work.pulls
+        ):
+            earlier.add(index)
+    return earlier
+
+
 def after_link(row: LocalWork, commit: Evidence) -> bool:
     """Git commit times have second precision. Never count the starting commit."""
     if not row.linked_at or commit.location.head == row.linked_head:

@@ -153,7 +153,7 @@ def today_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = False
     with personal_errors():
         data = daily.collect(repo, offline=offline)
         if as_json:
-            typer.echo(data.model_dump_json())
+            typer.echo(data.model_dump_json(exclude={"work": daily_views.earlier_merges(data)}))
             return
         if not data.attention or not data.attention[0].actionable:
             typer.echo("No actionable work found.")

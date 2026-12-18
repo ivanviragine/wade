@@ -92,12 +92,19 @@ def resume_cmd(
     work: str | None = typer.Option(
         None, "--work", help="Add work to this PR with fresh approval."
     ),
+    offline: bool = typer.Option(
+        False,
+        "--offline",
+        help="Inspect local state without refreshing GitHub or continuing a run.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print saved and current facts as JSON."),
 ) -> None:
     """Continue a managed session or find local work after parking."""
     from wade.cli.delivery import display_preview, display_reply
     from wade.services.delivery import controller, flow, plan_drafts, records
 
+    if offline and (ask is not None or work is not None):
+        raise typer.BadParameter("Use --offline without --ask or --work.", param_hint="--offline")
     if ask is not None and (as_json or work is not None):
         raise typer.BadParameter("Use --ask without --json or --work.", param_hint="--ask")
     if work is not None and (not pr or as_json):
@@ -146,6 +153,8 @@ def resume_cmd(
                     f"PR #{budget.pr.number} · {budget.limit - len(budget.heads)} of "
                     f"{budget.limit} PR review rounds left"
                 )
+            if offline:
+                return
             if work is not None:
                 args = ["wade", "resume", "--pr", str(pr), "--work", work]
                 if repo:
@@ -174,29 +183,40 @@ def resume_cmd(
             found = (
                 plan_drafts.lookup(path, pr, branch, exact=exact) if pr and path.is_dir() else None
             )
-            if not found:
-                raise
-            draft, task, root = found
-            command = shlex.join(["wade", "implement", "--", task.task_id])
-            if as_json:
-                typer.echo(
-                    json.dumps(
-                        {
-                            "phase": "planned",
-                            "pr": draft.pr.model_dump(),
-                            "task": task.model_dump(),
-                            "branch": draft.branch,
-                            "base": draft.base,
-                            "root": str(root),
-                            "next_action": command,
-                        }
+            if found:
+                draft, task, root = found
+                command = shlex.join(["wade", "implement", "--", task.task_id])
+                if as_json:
+                    typer.echo(
+                        json.dumps(
+                            {
+                                "phase": "planned",
+                                "pr": draft.pr.model_dump(),
+                                "task": task.model_dump(),
+                                "branch": draft.branch,
+                                "base": draft.base,
+                                "root": str(root),
+                                "next_action": command,
+                            }
+                        )
                     )
-                )
-            else:
-                typer.echo(
-                    _literal(f"Planning draft #{pr} → {draft.base}. Start in {root} with {command}")
-                )
-            return
+                else:
+                    typer.echo(
+                        _literal(
+                            f"Planning draft #{pr} → {draft.base}. Start in {root} with {command}"
+                        )
+                    )
+                return
+            from wade.services import daily
+
+            if (
+                not pr
+                or offline
+                or not path.is_dir()
+                or not daily.discover_pr(path, pr, branch, exact=exact)
+            ):
+                raise
+            result = continuity.resume(path, pr=pr, branch=branch, exact_checkout=exact)
     except SETUP_ERRORS as exc:
         _error(exc)
         raise typer.Exit(1) from None

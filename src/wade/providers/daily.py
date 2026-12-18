@@ -18,13 +18,7 @@ from wade.utils.process import run
 
 # One request per repository. Surface truncation rather than presenting a
 # partial or inaccessible review history as complete.
-_GITHUB = """query($owner:String!, $name:String!) {
-  viewer { login }
-  repository(owner:$owner, name:$name) {
-    nameWithOwner
-    pullRequests(first:25, orderBy:{field:UPDATED_AT, direction:DESC}) {
-      pageInfo{hasNextPage}
-      nodes {
+_PULL_FIELDS = """fragment DailyPull on PullRequest {
         number url headRefName headRefOid baseRefName baseRefOid state isDraft createdAt mergedAt
         viewerDidAuthor headRepository { nameWithOwner }
         closingIssuesReferences(first:5) {
@@ -48,7 +42,15 @@ _GITHUB = """query($owner:String!, $name:String!) {
         reviewThreads(first:30) {pageInfo{hasNextPage} nodes {isResolved isOutdated}}
         changes: commits(last:50) {pageInfo{hasPreviousPage} nodes{commit{oid}}}
         commits(last:1) {nodes{commit { oid statusCheckRollup{state} }}}
-      }
+}"""
+
+_GITHUB = """query($owner:String!, $name:String!) {
+  viewer { login }
+  repository(owner:$owner, name:$name) {
+    nameWithOwner
+    pullRequests(first:25, orderBy:{field:UPDATED_AT, direction:DESC}) {
+      pageInfo{hasNextPage}
+      nodes { ...DailyPull }
     }
     issues(first:25, states:[OPEN], orderBy:{field:UPDATED_AT, direction:DESC}) {
       pageInfo{hasNextPage}
@@ -60,8 +62,10 @@ _GITHUB = """query($owner:String!, $name:String!) {
         blockedBy(first:10) {pageInfo{hasNextPage} nodes{number state repository{nameWithOwner}}}
       }
     }
+    # Requested PR
   }
-}"""
+}
+"""
 
 
 def remaining(deadline: float) -> float:
@@ -212,8 +216,11 @@ def _pull(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> 
     )
 
 
-def github(repository: str, deadline: float) -> Feed:
+def github(repository: str, deadline: float, *, requested: int | None = None) -> Feed:
     host, owner, name = repository.split("/")
+    # A parked PR can fall outside the recent page. Keep both in the same
+    # read so that discovery cannot evict the project's normal offline view.
+    extra = f"requested: pullRequest(number:{requested:d}) {{ ...DailyPull }}" if requested else ""
     response = run(
         [
             "gh",
@@ -222,7 +229,7 @@ def github(repository: str, deadline: float) -> Feed:
             "--hostname",
             host,
             "-f",
-            "query=" + _GITHUB,
+            "query=" + _GITHUB.replace("# Requested PR", extra) + _PULL_FIELDS,
             "-f",
             "owner=" + owner,
             "-f",
@@ -248,6 +255,12 @@ def github(repository: str, deadline: float) -> Feed:
     pulls = tuple(
         _pull(repository, row, viewer, gaps) for row in _nodes(repo, "pullRequests", gaps)
     )
+    if requested and repo.get("requested"):
+        specific = _pull(repository, repo["requested"], viewer, gaps)
+        if specific.key.number != requested:
+            raise ValueError("GitHub returned a different PR.")
+        if not any(p.key == specific.key for p in pulls):
+            pulls = (*pulls, specific)
     return Feed(observed_at=datetime.now(UTC), tasks=tasks, pulls=pulls, gaps=tuple(sorted(gaps)))
 
 

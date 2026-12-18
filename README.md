@@ -693,6 +693,11 @@ Use `--date YYYY-MM-DD` and `--format plain|markdown|slack|json`. Nothing is
 posted. The four commands support `--repo ALIAS`, `--offline` and `--json`.
 Use `--repo .` to see just this repository from any of its worktrees.
 
+Today keeps earlier merges out of the current queue unless there is new activity,
+an open task, parked work or another reason to act. Search the cockpit, select
+**PRs**, or use `wade status` to inspect the full observed list. Standup still
+includes the evidence for the date you choose.
+
 WADE reads the tracker in the primary checkout's v3 settings, or GitHub
 Issues for a GitHub origin. You can connect a tracker just for your personal
 views, even without project setup. Use a variable name with `--token-env`
@@ -986,9 +991,12 @@ can offer to continue delivery after showing the current state. If several workt
 `--repo` or a branch with `--branch`. For detached work, use the full saved
 commit ID with `--branch`. When a checkpoint has a verified link,
 `wade resume 107` looks for a task and `wade resume --pr 107` looks for a PR.
-Neither command infers links from branch names. Run `wade status` to discover
-a PR opened in the browser. A unique match on repository, branch and commit
-makes that checkpoint available by PR number, even offline. Use `--json`
+Neither command infers links from branch names. If you opened a PR in the
+browser after parking in a registered repository, run `wade resume --pr 107`
+directly. WADE checks local links first. On a miss it refreshes that project
+and verifies the repository, branch and commit before remembering a unique
+match. Use `wade resume --pr 107 --offline` to inspect saved state without
+refreshing or continuing a managed run. Use `--json`
 with either `park` or `resume` for structured output.
 
 ### Task IDs and references

@@ -106,10 +106,16 @@ that two file versions are identical.
 `models/continuity.py` separates provider-scoped task IDs from repository-scoped
 PR numbers. The personal checkpoint store uses the existing atomic state helpers
 under the user's home directory. Managed run evidence stays with the repository.
+After a missed PR lookup, `daily.discover_pr` can refresh the selected registered
+project for an unlinked checkpoint. The GitHub query includes the requested PR
+alongside the recent page. The same identity and exclusion checks apply as in
+`status`. A verified link works offline on the next lookup.
 
 `services/daily.py` combines local sources and bounded provider reads.
 Keep coverage, cached times and failures visible. `status`, `today`,
 `standup` and `services/cockpit.py` reuse the same evidence. Use
+`daily_views.earlier_merges` for the current queue only. Keep the full observation
+available for search, status and dated reports. Use
 `services/time_planning.py` for calendar and quota constraints. Join
 outcomes and usage in `services/outcomes.py` and `services/statistics.py`.
 
