@@ -67,6 +67,7 @@ def earlier_merges(view: Daily) -> set[int]:
             and pull.merged_at
             and pull.merged_at.astimezone().date() < view.date
             and all(r.submitted_at.astimezone().date() < view.date for r in pull.reviews)
+            and all(s.at.astimezone().date() < view.date for s in pull.signals)
             for pull in work.pulls
         ):
             earlier.add(index)

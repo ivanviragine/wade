@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -30,6 +31,14 @@ def test_today_separates_old_merges_but_keeps_fresh_evidence_and_parked_work(
     now = datetime.now().astimezone()
     yesterday = (now - timedelta(days=1)).isoformat()
     old = {"state": "MERGED", "createdAt": yesterday, "mergedAt": yesterday}
+    update = {
+        "author": {"__typename": "Bot", "login": "chatgpt-codex-connector"},
+        "createdAt": yesterday,
+        "updatedAt": now.isoformat(),
+        "body": "<!-- codex-review-state:v1 "
+        + json.dumps({"code_review": {"commit_sha": git("rev-parse", "HEAD"), "status": "running"}})
+        + " -->",
+    }
     test_daily.github(
         monkeypatch,
         [
@@ -43,10 +52,12 @@ def test_today_separates_old_merges_but_keeps_fresh_evidence_and_parked_work(
                 **old,
             ),
             test_daily.pull(105, headRefName="open", createdAt=yesterday),
+            test_daily.pull(106, headRefName="bot", comments={"nodes": [update]}, **old),
         ],
     )
     today = result("today")
-    assert {p["key"]["number"] for w in today["work"] for p in w["pulls"]} == {102, 103, 104, 105}
+    visible = {p["key"]["number"] for w in today["work"] for p in w["pulls"]}
+    assert visible == {102, 103, 104, 105, 106}
     assert "/pull/101" in cli("status", "--offline")
     view = cockpit.overview(".", offline=True, quota=None)
     assert [p.key.number for c in view.cards if c.earlier_merge for p in c.work.pulls] == [101]

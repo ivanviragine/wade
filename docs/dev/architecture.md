@@ -109,7 +109,10 @@ under the user's home directory. Managed run evidence stays with the repository.
 After a missed PR lookup, `daily.discover_pr` can refresh the selected registered
 project for an unlinked checkpoint. The GitHub query includes the requested PR
 alongside the recent page. The same identity and exclusion checks apply as in
-`status`. A verified link works offline on the next lookup.
+`status`. Recheck the handoff after the provider read. A later handoff on a
+reused branch can belong to separate work. A verified link works offline on
+the next lookup. Offline misses stop before draft visibility checks, which
+can read the remote base and tracker.
 
 `services/daily.py` combines local sources and bounded provider reads.
 Keep coverage, cached times and failures visible. `status`, `today`,

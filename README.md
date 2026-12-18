@@ -310,7 +310,7 @@ draft needs separate approval.
 wade park --next 'Exercise the retry path'   # in the task checkout
 wade resume 42                              # also answers a pending decision
 wade resume --pr 107                        # same session by PR
-wade resume --pr 107 --json                 # inspect locally without launching
+wade resume --pr 107 --json                 # inspect without launching a writer
 wade resume --pr 107 --work 'Add a test'    # new work on a delivered PR
 ```
 
@@ -994,9 +994,11 @@ commit ID with `--branch`. When a checkpoint has a verified link,
 Neither command infers links from branch names. If you opened a PR in the
 browser after parking in a registered repository, run `wade resume --pr 107`
 directly. WADE checks local links first. On a miss it refreshes that project
-and verifies the repository, branch and commit before remembering a unique
-match. Use `wade resume --pr 107 --offline` to inspect saved state without
-refreshing or continuing a managed run. Use `--json`
+and verifies the repository, branch and parked commit before remembering a
+unique match. If you committed more work before opening the PR, park again
+at its tip. Use `wade resume --pr 107 --offline` to inspect a saved run or
+checkpoint without refreshing or continuing a writer. Planning drafts
+need an online lookup to verify task visibility. Use `--json`
 with either `park` or `resume` for structured output.
 
 ### Task IDs and references

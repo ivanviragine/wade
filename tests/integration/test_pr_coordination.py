@@ -375,12 +375,25 @@ def test_reusing_a_branch_for_other_work_does_not_reuse_its_task(
     site: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run = deliver(site, monkeypatch)
+    test_delivery_status.register(monkeypatch)
     git(run.checkout, "commit", "--allow-empty", "-m", "Start separate work on the same branch")
     assert invoke("cd", run.branch).strip() == str(run.checkout)
     rows = json.loads(invoke("worktree", "list", "--json"))
     row = next(item for item in rows if item["path"] == str(run.checkout))
     assert row["task"] is row["pr"] is row["run_id"] is None
     assert "Select one checkout" in invoke("cd", "42", code=1)
+    monkeypatch.chdir(run.checkout)
+    invoke("park", "--next", "Check the follow-up")
+    site.host.pull.update(
+        number=108,
+        url="https://github.com/example/test/pull/108",
+        headRefOid=git(run.checkout, "rev-parse", "HEAD"),
+    )
+    test_delivery_status.github_view(site.host, monkeypatch)
+    new = json.loads(invoke("resume", "--pr", "108", "--json"))
+    assert new["checkpoint"]["links"]["task"] is None
+    assert new["checkpoint"]["links"]["pr"]["number"] == 108
+    assert json.loads(invoke("resume", "--pr", "107", "--offline", "--json"))["id"] == run.id
 
 
 def test_recreated_checkout_at_same_commit_does_not_inherit_cleanup(

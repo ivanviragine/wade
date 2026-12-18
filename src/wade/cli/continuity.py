@@ -180,6 +180,11 @@ def resume_cmd(
                 path, task_id=task_id, pr=pr, branch=branch, exact_checkout=exact
             )
         except continuity.NoCheckpointError:
+            if offline and pr:
+                raise continuity.ContinuityError(
+                    "No local run or parked checkout for this PR. Retry without --offline "
+                    "to check planning drafts and GitHub."
+                ) from None
             found = (
                 plan_drafts.lookup(path, pr, branch, exact=exact) if pr and path.is_dir() else None
             )
@@ -209,7 +214,7 @@ def resume_cmd(
                 return
             from wade.services import daily
 
-            if not pr or offline or not path.is_dir():
+            if not pr:
                 raise
             discovered = daily.discover_pr(path, pr, branch, exact=exact)
             if discovered is None:

@@ -679,6 +679,102 @@ def test_resume_miss_does_not_claim_a_different_pr_or_overwrite_a_link(
     assert result("resume")["checkpoint"]["links"]["pr"]["number"] == 107
 
 
+def test_resume_uses_the_callers_origin_and_can_recover_a_removed_checkout(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sibling = project.parent / "sibling"
+    git("config", "extensions.worktreeConfig", "true")
+    git("config", "--worktree", "remote.origin.url", ORIGIN)
+    git("worktree", "add", "-qb", "topic", str(sibling))
+    cli("repo", "add")
+    cli("park", "--next", "Primary")
+    request = github(monkeypatch, [pull()])
+    monkeypatch.chdir(sibling)
+    git("config", "--worktree", "remote.origin.url", "https://github.com/other/project")
+    cli("resume", "--pr", "107", ok=False)
+    request.assert_not_called()
+    git("config", "--worktree", "remote.origin.url", ORIGIN)
+    cli("park", "--next", "Topic")
+    github(monkeypatch, [pull()])
+    monkeypatch.chdir(project)
+    assert result("resume")["checkpoint"]["links"]["pr"] is None
+    git("worktree", "remove", str(sibling))
+    recovered = result("resume", "--repo", str(sibling), "--pr", "107")
+    assert recovered["current"] is None and recovered["checkpoint"]["next_action"] == "Topic"
+    assert "missing" in recovered["notices"][0]
+
+
+def test_discovery_follows_the_registered_github_host(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = "git.example.org"
+    git("remote", "add", "origin", ORIGIN.replace("github.com", host))
+    cli("repo", "add")
+    cli("park")
+    request = github(monkeypatch, [pull(url=f"https://{host}/acme/client/pull/107")])
+    cli("resume", "--pr", "107", ok=False)
+    request.assert_not_called()
+    cli("repo", "add", "--provider", "github")
+    recovered = result("resume", "--pr", "107")
+    assert recovered["checkpoint"]["links"]["pr"]["repository"] == f"{host}/acme/client"
+    assert request.call_args.args[0][4] == host
+
+
+def test_path_lookup_keeps_an_existing_pr_unambiguous(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    branch = git("branch", "--show-current")
+    cli("repo", "add")
+    cli("park", "--next", "Original")
+    request = github(monkeypatch, [pull()])
+    cli("resume", "--pr", "107")
+    request.reset_mock()
+    git("switch", "-qc", "other")
+    sibling = project.parent / "second"
+    git("worktree", "add", "-q", str(sibling), branch)
+    monkeypatch.chdir(sibling)
+    cli("park", "--next", "Separate")
+    assert "another checkout" in cli("resume", "--pr", "107", "--repo", str(sibling), ok=False)
+    assert result("resume", "--pr", "107")["checkpoint"]["next_action"] == "Original"
+    request.assert_not_called()
+
+
+def test_a_new_live_head_cannot_link_an_older_checkpoint(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add")
+    cli("park", "--next", "Review original work")
+    git("commit", "--allow-empty", "-qm", "Reuse the branch")
+    github(monkeypatch, [pull()])
+    cli("resume", "--pr", "107", ok=False)
+    cli("status")
+    old = result("resume")["checkpoint"]
+    assert old["links"]["pr"] is None and old["next_action"] == "Review original work"
+    cli("park", "--next", "Review new work")
+    assert result("resume", "--pr", "107")["checkpoint"]["next_action"] == "Review new work"
+
+
+def test_resume_does_not_link_work_replaced_during_discovery(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add")
+    cli("park")
+    request = github(monkeypatch, [pull()])
+
+    def replace(*args: object, **kwargs: object) -> object:
+        git("commit", "--allow-empty", "-qm", "Different change")
+        continuity.park(project, next_action="Later work")
+        return request.return_value
+
+    request.side_effect = replace
+    cli("resume", "--pr", "107", ok=False)
+    saved = result("resume")["checkpoint"]
+    assert saved["next_action"] == "Later work" and saved["links"]["pr"] is None
+
+
 def test_pinned_pr_survives_a_local_commit_without_claiming_matching_heads(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1050,7 +1146,7 @@ def test_conflicting_github_links_cannot_attach_a_browser_pr(
     github(monkeypatch, [pull(closingIssuesReferences={"nodes": [reference]})])
     assert "ambiguous" in cli("status")
     error = cli("resume", "--pr", "107", ok=False)
-    assert "wade status" in error and "wade park" not in error
+    assert "wade status --offline" in error and "wade park" not in error
     assert result("resume")["checkpoint"]["links"]["pr"] is None
 
 
