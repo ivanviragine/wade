@@ -432,11 +432,7 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
             # A branch, PR number and even the commit can survive a repository
             # replacement. Only the original PR can supply delivery evidence.
             tracked = facts.pulls.get(run.pr)
-            matches = (
-                [tracked]
-                if tracked and tracked.node_id and tracked.node_id == run.pr_node_id
-                else []
-            )
+            matches = [tracked] if tracked and run.matches_pr(tracked) else []
         else:
             matches = _match(facts, local, link.pr if link else None)
         pull = matches[0] if len(matches) == 1 else None

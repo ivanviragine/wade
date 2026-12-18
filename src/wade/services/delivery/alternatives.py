@@ -248,10 +248,12 @@ def compare(run: Run) -> Reply | None:
 
 def retained(run: Run) -> list[Run]:
     """Collect only the option checkouts created for this PR, including earlier deliveries."""
-    assert run.pr
+    pr = run.publication.confirmed
+    if not pr or pr.key != run.pr:
+        return []
     result = []
-    for saved in records.history(run.common):
-        if saved.pr != run.pr or saved.phase != "published" or not saved.comparison:
+    for saved in records.pr_runs(run.common, pr):
+        if saved.phase != "published" or not saved.comparison:
             continue
         for choice in saved.comparison.options:
             if not choice.prepared or not choice.checkout.exists():

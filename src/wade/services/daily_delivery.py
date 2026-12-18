@@ -23,7 +23,12 @@ def outstanding(work: Work) -> tuple[str, ...]:
             continue
         for row in work.local:
             run = row.delivery
-            if not run or run.pr != pull.key or run.head != pull.head or run.base != pull.base:
+            if (
+                not run
+                or not run.matches_pr(pull)
+                or run.head != pull.head
+                or run.base != pull.base
+            ):
                 continue
             if run.magoo_pending or (
                 run.magoo_base and pull.base_head and run.magoo_base != pull.base_head

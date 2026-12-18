@@ -121,6 +121,12 @@ class DeliveryFact(_Fact):
     local_findings: int = 0
     question_action: str | None = None
 
+    def matches_pr(self, pull: PullFact) -> bool:
+        """A task can independently link another PR with the same number."""
+        return (
+            self.pr == pull.key and self.pr_node_id is not None and self.pr_node_id == pull.node_id
+        )
+
 
 class LocalWork(_Fact):
     project: str

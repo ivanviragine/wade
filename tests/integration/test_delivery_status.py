@@ -44,7 +44,7 @@ def github_view(
             rows.append(
                 {
                     **example.pull,
-                    "createdAt": datetime.now(UTC).isoformat(),
+                    "createdAt": example.pull.get("createdAt", datetime.now(UTC).isoformat()),
                     "reviewRequests": {"nodes": []},
                     "reviews": {"nodes": []},
                     "viewerDidAuthor": True,
@@ -509,6 +509,25 @@ def test_replacement_pr_merge_does_not_suggest_closing_the_original_task(
     assert "No matching" in invoke("task", "close", "42", code=1)
     host.prompt.assert_not_called()
     assert not writes
+
+
+def test_standup_does_not_credit_a_delivery_to_another_pr_linking_the_same_issue(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue_project(host, monkeypatch)
+    host.pull.update(
+        state="OPEN",
+        mergedAt=None,
+        mergeCommit=None,
+        createdAt=(datetime.now(UTC) - timedelta(days=2)).isoformat(),
+        closingIssuesReferences={
+            "nodes": [{"number": 42, "repository": {"nameWithOwner": "example/test"}}],
+            "pageInfo": {"hasNextPage": False},
+        },
+    )
+    assert "Updated PR #107" in invoke("standup")
+    host.pull["id"] = "replacement"
+    assert "Updated PR #107" not in invoke("standup")
 
 
 def test_browser_merge_after_checkout_was_removed_still_offers_task_closure(

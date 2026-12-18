@@ -23,7 +23,7 @@ from tests.integration.test_delivery import SUBMIT, Host, invoke, response
 from wade.git import candidate
 from wade.providers import delivery as github
 from wade.services import approval
-from wade.services.delivery import records
+from wade.services.delivery import alternatives, records
 from wade.ui import prompts
 
 host = test_delivery.host
@@ -284,6 +284,21 @@ echo 1 > limit
     assert git(run.checkout, "diff", run.comparison.options[1].head, "HEAD^") == ""
     assert (run.checkout / "limit").read_text() == "1\n"
     assert host.mutations == ["createPullRequest"] and pick.call_count == 1
+
+
+def test_comparison_cleanup_skips_a_different_pr_with_the_same_number(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch)
+    assert "Ready for review" in invoke(*START)
+    run = host.saved()
+    assert run.publication.confirmed and len(alternatives.retained(run)) == 2
+    replacement = run.model_copy(deep=True)
+    replacement.comparison = None
+    replacement.publication.confirmed = run.publication.confirmed.model_copy(
+        update={"node_id": "replacement"}
+    )
+    assert not alternatives.retained(replacement)
 
 
 def test_retained_branches_require_separate_merge_cleanup_approval(
