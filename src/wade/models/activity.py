@@ -13,6 +13,12 @@ Host = Literal["claude", "codex", "cursor"]
 ReportFormat = Literal["plain", "markdown", "slack", "json"]
 Alias = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")]
 
+# The host matcher and the event reader must accept the same GitHub tools.
+PR_TOOL_PATTERN = (
+    r"(?:mcp__.+__)?(?:github_)?((?:create|merge|update)_pull_request|"
+    r"mark_pull_request_ready_for_review|convert_pull_request_to_draft)"
+)
+
 
 class _Record(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)

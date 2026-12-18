@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict
 from wade.config.loader import ConfigError
 from wade.git import candidate, delivery_work
 from wade.git.checkout import checkout_locations, snapshot
+from wade.git.delivery import remote_target
 from wade.git.repo import GitError
 from wade.models.activity import Exclusions, Registration
 from wade.models.config import ProviderID, Tracker
@@ -55,6 +56,7 @@ class Change(BaseModel):
     target: str
     evidence: str
     reason: str
+    pr: int | None = None
 
 
 class Receipt(BaseModel):
@@ -194,14 +196,66 @@ def _delivered(run: Run, *, merged: bool) -> None:
             raise ValueError("Check changed requirements before closing this task.")
 
 
-def _proof(work: Work) -> str:
+def _personal_merge(project: Registration, tracker: Tracker, work: Work) -> str:
+    """Verify an ordinary PR independently, without inventing a managed delivery."""
+    assert work.task
+    (row,) = work.local
+    (pull,) = work.pulls
+    link = associations.read(row.location)
+    if (
+        not link
+        or not link.task
+        or link.task.key != work.task.key
+        or link.checkout.repository != pull.key.repository
+        or link.checkout.branch != pull.branch
+        or link.pr != pull.key
+        or link.pr_node_id != pull.node_id
+        or link.pr_head != pull.head
+        or link.pr_base != pull.base
+        or link.linked_at != row.linked_at
+    ):
+        raise ValueError("Cannot verify the original task and PR link.")
+    current = github.read(pull.key)
+    if (
+        current.key != pull.key
+        or current.state != "MERGED"
+        or current.draft
+        or not current.merge_commit
+        or current.node_id != pull.node_id
+        or current.branch != pull.branch
+        or current.head != pull.head
+        or current.base != pull.base
+        or current.merged_at != pull.merged_at
+    ):
+        raise ValueError("The merged PR changed. Check its head and destination.")
+    _, base, tip = remote_target(project.root, pull.base)
+    if (
+        base != pull.base
+        or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", current.merge_commit)
+        or not delivery_work.ancestor(project.root, current.merge_commit, tip)
+    ):
+        raise ValueError("Cannot confirm the merge on the linked PR's target branch.")
+    try:
+        task = delivery_preview.read_task(
+            project.root, tracker, work.task.key, rules=personal.exclusions(project)
+        )
+    except ConfigError:
+        raise ValueError("Cannot verify the task requirements.") from None
+    if task.keep_open or task.title != work.task.title:
+        raise ValueError("Check blockers, child tasks or changed requirements before closing.")
+    return current.merge_commit + delivery_preview.scope_digest(task)
+
+
+def _proof(work: Work, scope: str = "") -> str:
     # Ignore changing observation times, CI and unrelated review activity.
     rows = [(r.location, r.linked_at, r.linked_head, r.snapshot, r.delivery) for r in work.local]
-    pulls = [(p.key, p.head, p.base, p.state, p.merged_at) for p in work.pulls]
-    return hashlib.sha256(repr((rows, pulls)).encode()).hexdigest()
+    pulls = [(p.key, p.node_id, p.head, p.base, p.state, p.merged_at) for p in work.pulls]
+    return hashlib.sha256(repr((rows, pulls, scope)).encode()).hexdigest()
 
 
-def _proposal(alias: str, task_id: str, requested: str | None) -> Change | str:
+def _proposal(
+    alias: str, task_id: str, requested: str | None, *, hiding: bool = False
+) -> Change | str:
     project = _project(alias)
     tracker = personal.tracker(project)
     if not tracker:
@@ -232,22 +286,28 @@ def _proposal(alias: str, task_id: str, requested: str | None) -> Change | str:
     if work.pulls:
         pull = work.pulls[0]
         reason = f"{pull.url} is {pull.state} for {pull.base}"
-    if target == "done":
+    scope = ""
+    if target == "done" and not hiding:
         managed = [r.delivery for r in work.local if r.delivery]
-        if len(managed) != 1:
+        if len(work.pulls) != 1 or len(managed) > 1 or (not managed and len(work.local) != 1):
             raise ValueError("Cannot verify one complete delivery.")
-        run = records.load(project.common_dir, managed[0].run_id)
-        if run.preview.key != task.key or run.pr != work.pulls[0].key:
-            raise ValueError("The delivery link changed.")
-        _delivered(run, merged=True)
+        if managed:
+            run = records.load(project.common_dir, managed[0].run_id)
+            if run.preview.key != task.key or run.pr != work.pulls[0].key:
+                raise ValueError("The delivery link changed.")
+            _delivered(run, merged=True)
+        else:
+            scope = _personal_merge(project, tracker, work)
+            reason += ". Confirm only if this PR completes the entire task"
     return Change(
         project=project,
         tracker=tracker,
         rules=rules,
         task=task,
         target=work.suggestion,
+        pr=work.pr_number,
         reason=reason,
-        evidence=_proof(work),
+        evidence=_proof(work, scope),
     )
 
 
@@ -306,7 +366,7 @@ def _apply(change: Change, *, run_id: str | None = None) -> str:
     receipt.confirmed = True
     _save(receipt)
     with suppress(ValueError, OSError):
-        status_hints.observe(project.common_dir, observed, tracker, None)
+        status_hints.observe(project.common_dir, observed, tracker, None, pr=change.pr)
     return f"Verified {daily_views.task_name(observed)} · {observed.status}."
 
 
@@ -316,30 +376,39 @@ def update(
     requested: str | None,
     *,
     snooze: bool = False,
+    apply: bool = False,
+    dismiss: bool = False,
     expected: TaskKey | None = None,
+    expected_pr: int | None = None,
 ) -> str:
     """Standalone status actions never inherit a run's permission."""
-    before = _proposal(alias, task_id, requested)
+    if sum((snooze, apply, dismiss)) > 1:
+        raise ValueError("Choose one of --apply, --dismiss or --snooze.")
+    before = _proposal(alias, task_id, requested, hiding=snooze or dismiss)
     if isinstance(before, str):
         return before
     task, project = before.task, before.project
     if expected and task.key != expected:
         raise ValueError("Tracker or task changed. Refresh before updating.")
+    if expected_pr is not None and before.pr != expected_pr:
+        raise ValueError("The suggestion now refers to a different PR. Refresh wade status.")
     if snooze:
-        status_hints.snooze(project.common_dir, task, before.target)
+        status_hints.snooze(project.common_dir, task, before.target, before.pr)
         return "Snoozed this status suggestion for one day. The tracker is unchanged."
     question = (
         f"{before.reason}. Move {task.key.provider} {task.key.scope!r} task "
         f"{daily_views.task_name(task)!r} ({task.title!r}) "
         f"from {task.status!r} to {before.target!r}?"
     )
-    command = daily_views.command(project.alias, task, before.target)
+    command = daily_views.command(project.alias, task, before.target, before.pr)
     try:
-        approved = approval.confirm_action(question, command)
+        # Status alone can be confirmed conversationally. Never extend this
+        # exception to task content, publication, merge or launch approval.
+        approved = apply or (not dismiss and approval.confirm_action(question, command))
     except approval.NeedsTerminalError as exc:
         raise approval.NeedsTerminalError(f"{question} {exc}") from None
     if not approved:
-        status_hints.decline(project.common_dir, task, before.target)
+        status_hints.decline(project.common_dir, task, before.target, before.pr)
         return "Kept the current status. The suggestion is dismissed until the situation changes."
     with file_lock(lock_path(task.key), create_parent=False):
         after = _proposal(alias, task_id, requested)
@@ -409,6 +478,7 @@ def preapproved(run: Run, when: Literal["ready", "merged"]) -> str:
                     task=task,
                     target=target,
                     reason=when,
+                    pr=run.pr.number if run.pr else None,
                     evidence=run.head or "",
                 ),
                 run_id=run.id,

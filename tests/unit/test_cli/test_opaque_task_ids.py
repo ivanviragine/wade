@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 from typer.testing import CliRunner
@@ -18,20 +18,26 @@ def test_task_arguments_survive_dispatch(task: str, monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(project_tasks, "project", lambda _: project)
     show = Mock()
     monkeypatch.setattr("wade.cli.task._display", show)
-    read, update, deps, close = Mock(), Mock(), Mock(return_value=[]), Mock(return_value="Done")
+    read, update, deps, move = Mock(), Mock(), Mock(return_value=[]), Mock(return_value="Done")
     monkeypatch.setattr(project_tasks, "read", read)
     monkeypatch.setattr(project_tasks, "update", update)
     monkeypatch.setattr(project_tasks, "dependencies", deps)
-    monkeypatch.setattr(task_status, "update", close)
+    monkeypatch.setattr(task_status, "update", move)
     for args in (
         ["read", task],
         ["update", task, "--comment", "Hello"],
         ["deps", task, "42"],
         ["close", task],
+        ["close", "--apply", "--", task],
+        ["update", "--status", "In Review", "--apply", "--pr", "107", "--", task],
     ):
         result = runner.invoke(app, ["task", *args])
         assert result.exit_code == 0, result.output
     read.assert_called_once_with(project, task)
     update.assert_called_once_with(project, task, None, "Hello")
     deps.assert_called_once_with(project, [task, "42"])
-    close.assert_called_once_with(".", task, None)
+    assert move.call_args_list == [
+        call(".", task, None, apply=False, expected_pr=None),
+        call(".", task, None, apply=True, expected_pr=None),
+        call(".", task, "In Review", snooze=False, apply=True, dismiss=False, expected_pr=107),
+    ]

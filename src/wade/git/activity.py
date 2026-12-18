@@ -61,6 +61,15 @@ def worktree_paths(root: Path, common_dir: Path) -> list[Path]:
     return [root, *paths[1:]]
 
 
+def committed_here(root: Path, tip: str) -> bool:
+    """Distinguish a commit from switching to a branch that already had this tip."""
+    try:
+        entry = _read(root, "reflog", "show", "-1", "--format=%H%x00%gs", "HEAD", "--")
+    except GitError:
+        return False
+    return entry.startswith((tip + "\0commit:", tip + "\0commit ("))
+
+
 def local_history(
     location: Location, since: datetime, *, local_branches: bool = False
 ) -> list[Evidence]:

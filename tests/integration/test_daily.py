@@ -1215,8 +1215,9 @@ def test_standalone_clickup_approval_readback_and_retry(
             tool_input={"file_path": f"file {index}.py"},
         )
 
-    assert "wade today" in (edit(0) or "")
-    assert all(edit(i) is None for i in range(1, 20))
+    assert all(edit(i) is None for i in range(4))
+    assert "wade today" in (edit(4) or "")
+    assert all(edit(i) is None for i in range(5, 20))
     assert request.call_count == get_count
     github(monkeypatch, [])
 

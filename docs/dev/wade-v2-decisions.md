@@ -480,3 +480,25 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Use the same identity in daily suggestions and cleanup.** Include the PR ID in the existing GitHub feed. Match it to the delivery before suggesting task closure, showing local findings or crediting an update in standup. The same issue can reference another PR. Only offer to remove comparison checkouts created for the confirmed PR, even when a different PR used the same number and branch.
 
 **Offer only reviews the current delivery can request.** A teammate's push or a change of target keeps the history useful. Compare the delivered head and target with the existing status response before suggesting a GitHub or Magoo request. Recheck them before acting. For a mistyped PR number, recognize GitHub's specific missing-field error and leave the parked checkout and cached observations alone.
+
+## D2, D4, D9 and D10 · Working in an ordinary conversation
+
+These choices supersede the original one-time hints and terminal-only status approval.
+
+**Use the existing branch.** Starting work here is evidence of intent. Keep `link` useful for investigation without starting, and keep `implement` for managed delivery. The general skill and `wade start` use the same local link and daily view. No new permission mode, background process or second writer is needed.
+
+**Trust chat for the specific task move.** The skill can honor an explicit request, an answer to its offer or a named instruction for a later event in the same conversation. The CLI cannot authenticate a chat reply. An agent with shell access can invoke `--apply` for an eligible status change. This is intentional. Reuse the existing provider checks, fresh proposal, write lock and readback. Keep the terminal default, run-specific preapprovals and other permissions unchanged.
+
+**Separate reminders from evidence.** Keep hooks local. The skill can refresh after a meaningful signal. Waiting for ordinary work to accumulate avoids frequent requests. A PR change is a better moment to ask, so use the host's next supported message and a shorter cooldown. Store bounded path and session hashes for timing. A pause quiets the repository across tools while the daily record keeps growing. Declining a move suppresses that mismatch, even on the next refresh.
+
+**Remember the actual PR before the branch goes away.** An explicit task link and an observed matching PR can outlive the checkout. Confirm the PR identity, head, destination, merge on that branch and current task before applying completion. Ask whether the PR covers all the work because a personal session has no managed coverage receipt. Keep partial deliveries, ambiguous links and unfinished parents open. A merge into an integration branch only delivers there.
+
+**Recover without guessing.** A changed PR destination suspends moves until the developer checks the new base and explicitly unlinks and relinks the task before merging. Preserve the PR identity for resume and reverify the head and destination for the new link. A hook without a confirmed branch association may ask for a refresh once. Only a verified relationship warrants repeated reminders. A missing PR number after branch deletion is a reason to refresh, never a reason to pick the base branch's task.
+
+**Keep a chat answer with its PR.** Include the PR number in the suggested status command and carry it through the skill and cockpit. Reject a changed PR before applying or dismissing the suggestion. Keep decisions separate across PRs for the same task. Check the actual head, target and eligibility in the normal status path.
+
+**Give current work priority.** Resolve active tracker links before looking up historical PRs so an older checkout cannot take the whole refresh budget. Stop uses attributable history even if a parallel status check recorded a commit first. The activity log still records it once.
+
+**Distinguish new work from repeated signals.** Ready and merged can call for different moves minutes apart. Deduplicate by action as well as PR, even when a tool omits call IDs. When a branch first appears at Stop, check the last local HEAD reflog entry to distinguish a commit made here from an inherited tip. A checkout exclusion always wins, including after branch deletion. Developers can still refresh other eligible work explicitly.
+
+**Keep one local link.** Store the PR identity and start time with the task association so both change under the same lock. Earlier v2 development builds can reject the new fields. Use the current build across tools instead of maintaining a second copy for downgrades.

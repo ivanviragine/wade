@@ -239,7 +239,9 @@ context only. Keep approval requests on the existing controller path.
 Personal registration and observation use `services/registration.py`,
 `services/personal.py` and `services/observer.py`. The lean
 `python -I -m wade.hooks.activity` entry point reads Crossby events. Keep
-observation offline and nonblocking. Use `git/activity.py` for checkout
+observation offline. Never deny a tool action. A due reminder can request
+one follow-up at Stop. Use Crossby's stop dialect, return a valid no-op on
+failure and never repeat during the same follow-up. Use `git/activity.py` for checkout
 discovery and commit attribution. Apply exclusions both when recording and
 when displaying history. Test host configuration only with an isolated home,
 including overrides for the Claude and Codex settings directories.
@@ -286,9 +288,12 @@ Ship the browser assets under `templates/cockpit/`. Use plain text for provider
 data and never put a private link or a run payload in an HTTP log.
 
 Project only run metadata into daily work through `services/daily_delivery.py`.
-`services/status_hints.py` owns local mismatch reminders. Keep status writes in
-`services/task_status.py`. A standalone action refreshes evidence after
-confirmation. A managed action must match the named launch choice. Recheck
+`services/status_hints.py` owns verified task hints. `services/reminders.py`
+owns local timing and muting, independent of activity collection. Keep status
+writes in `services/task_status.py`. Only a verified status move or closure
+accepts conversational approval through `--apply`. Never generalize this to
+other permissions. Refresh the evidence before writing. A managed automatic
+action must match the named launch choice. Recheck
 full coverage and the merge destination before closing a task. Confirm the
 outcome by reading the provider even if its write response was lost.
 

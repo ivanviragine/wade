@@ -39,17 +39,27 @@ def read(place: Checkout | Location) -> Association | None:
     return _read(place.common_dir, filename(place))
 
 
-def saved_links(common: Path) -> Iterator[Association]:
-    """Include links on branches no longer checked out, for exclusion checks."""
+def saved_links(common: Path, *, notices: list[str] | None = None) -> Iterator[Association]:
+    """Only tolerate gaps when callers don't need every link to enforce exclusions."""
     try:
         names = safe_state.list_state_files_strict(Path.home(), _folder(common))
     except safe_state.StateFileError as exc:
         if isinstance(exc.__cause__, FileNotFoundError):
             return
+        if notices is not None:
+            notices.append("could not read saved links")
+            return
         raise AssociationError("Cannot verify local links.") from exc
     for name in names:
         if name.endswith(".json"):
-            value = _read(common, name)
+            try:
+                value = _read(common, name)
+            except AssociationError:
+                if notices is None:
+                    raise
+                if "unreadable local link" not in notices:
+                    notices.append("unreadable local link")
+                continue
             if value:
                 yield value
 

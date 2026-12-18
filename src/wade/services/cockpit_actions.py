@@ -226,7 +226,7 @@ def continuation(op: Operation) -> str:
     alias = op.control.project
     if op.control.kind == "status":
         assert task and op.work.suggestion
-        return daily_views.command(alias, task, op.work.suggestion)
+        return daily_views.command(alias, task, op.work.suggestion, op.work.pr_number)
     if op.control.kind == "start":
         assert task
         return (
@@ -253,7 +253,11 @@ def foreground(op: Operation, show: Callable[[Preview], None]) -> Outcome:
     if op.control.kind == "status":
         assert task and op.work.suggestion
         message = task_status.update(
-            op.control.project, task.key.task_id, op.work.suggestion, expected=task.key
+            op.control.project,
+            task.key.task_id,
+            op.work.suggestion,
+            expected=task.key,
+            expected_pr=op.work.pr_number,
         )
         return Outcome(message=message)
     if op.control.kind == "start":

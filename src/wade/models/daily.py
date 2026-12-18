@@ -84,7 +84,11 @@ class Association(_Fact):
     checkout: Checkout
     task: TaskFact | None = None
     linked_at: AwareDatetime | None = None
+    started_at: AwareDatetime | None = None
     pr: PullRequestKey | None = None
+    pr_node_id: str | None = None
+    pr_head: str | None = None
+    pr_base: str | None = None
 
 
 class Coverage(_Fact):
@@ -132,6 +136,7 @@ class LocalWork(_Fact):
     project: str
     location: Location
     linked_at: AwareDatetime | None = None
+    started_at: AwareDatetime | None = None
     linked_head: str | None = None
     snapshot: Snapshot | None = None
     checkpoint: Checkpoint | None = None
@@ -180,6 +185,10 @@ class Work(BaseModel):
     command: str | None = None
     uncertain: bool = False
     waiting_for: tuple[str, ...] = ()
+
+    @property
+    def pr_number(self) -> int | None:
+        return self.pulls[0].key.number if len(self.pulls) == 1 else None
 
     @property
     def projects(self) -> tuple[str, ...]:

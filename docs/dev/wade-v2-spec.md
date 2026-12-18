@@ -131,11 +131,13 @@ Skipping an optional action never holds up a ready PR. Ask again for new recipie
 
 ### Who can approve
 
-Reading, parking, explicitly linking work locally and continuing unchanged, authorized work need no extra approval. For new permission, prompt in the developer's interactive terminal when [Crossby's `under_agent()`](https://github.com/ivanviragine/crossby/blob/main/docs/python-api.md) finds no agent. Inside a tool, accept only an action-specific confirmation the host can attribute to the developer. A general host allowance or automatic approval of a shell command is insufficient.
+Reading, parking, explicitly linking work locally and continuing unchanged, authorized work need no extra approval. Apart from the status exception below, for new permission, prompt in the developer's interactive terminal when [Crossby's `under_agent()`](https://github.com/ivanviragine/crossby/blob/main/docs/python-api.md) finds no agent. Inside a tool, accept only an action-specific confirmation the host can attribute to the developer. A general host allowance or automatic approval of a shell command is insufficient.
 
 Otherwise return the preview and a command to run in a separate terminal. Before launch, show the same `wade implement 42` command with any selected recipe override. During a run, `wade resume 42` shows the pending decision and records the answer for the waiting writer without starting another one. Recheck the target and authority before acting.
 
-This guards against accidental self-approval. It cannot isolate a hostile process running as the same user. Piped answers, flags and permission to run a command confer no approval. Replace the blanket `wade *` allowance with access limited to the session's needs.
+This guards against accidental self-approval. It cannot isolate a hostile process running as the same user. Piped answers, generic flags and permission to run a command confer no approval. Replace the blanket `wade *` allowance with access limited to the session's needs.
+
+**Status exception.** Let the developer request or confirm a verified task move, including closure, directly in chat. The agent can invoke `task update --status … --apply` or `task close … --apply` without a terminal. This trusts the agent to interpret the conversation. It grants no approval for launch, publication, merge, comments, task content or changing the linked task.
 
 ### Service boundaries
 
@@ -258,18 +260,18 @@ Ship one WADE skill for Claude Code, Codex and Cursor. It works in ordinary sess
 Verify shortcut names on each host and show the installed forms at setup. If unavailable, use the general skill or CLI.
 
 - **Read.** Call the CLI from the developer's checkout. Preserve the scope, sources and limitations in its answer. No extra model call is needed. A standup stays in the conversation.
-- **Act.** “Park this” saves the current work. “Resume PR 107” calls [`wade resume --pr 107`](#resume-by-pr-number). “Link this to PAY-142” records a local association. “Start issue 42” uses the same recipe and [approval preview](#who-can-approve) as the CLI. Launch in the tool when it supports both confirmation and handoff to the writer. Otherwise show one terminal command. If a writer is active, show where to continue.
+- **Act.** “Park this” saves the current work. “Resume PR 107” calls [`wade resume --pr 107`](#resume-by-pr-number). “Link this to PAY-142” records a local association. “Start issue 42” uses `wade start 42` in this checkout. For an explicit managed run or recipe, show the [approval preview](#who-can-approve) and the matching terminal command. If a writer is active, show where to continue.
 
 ### Work outside a run
 
-**Activity hooks are on by default for registered repositories on supported hosts.** Crossby supplies [hook normalization](https://github.com/ivanviragine/crossby/blob/main/docs/hooks.md) and capabilities. WADE installs and scopes the hooks. Filter unrelated paths immediately. Save richer Git checks for stop or refresh. Hooks stay offline, never run a model or a tracker query and never block ordinary work.
+**Activity hooks are on by default for registered repositories on supported hosts.** Crossby supplies [hook normalization](https://github.com/ivanviragine/crossby/blob/main/docs/hooks.md) and capabilities. WADE installs and scopes the hooks. Filter unrelated paths immediately. Save richer Git checks for stop or refresh. Hooks stay offline, never run a model or a tracker query and never deny an edit.
 
 | Event | Local behavior |
 | --- | --- |
-| Start | Record the checkout, branch and starting commit silently. Offer a brief reminder only for a parked checkpoint, active run or meaningful uncommitted work. |
+| Start | Record the checkout, branch and starting commit silently. Offer a brief reminder only for a parked checkpoint, active run meaningful uncommitted work or a due reminder. |
 | Edit | Record a confirmed write. A proposed, failed or denied edit earns no activity. |
 | PR action | A successful supported action can flag the linked PR for refresh. A command string alone cannot confirm success. |
-| Stop | Reconcile attributable commits for the checkout. Never extend the session or infer completion. |
+| Stop | Reconcile attributable commits for the checkout. Send a due reminder through the host's follow-up channel once. Let the follow-up finish and never infer completion. |
 
 Use confirmed outcomes from each host. Crossby’s `is_write` includes unknown tools, and a single `file_path` can miss a multi-file edit. Check Claude edits, Codex patch paths and moves, and Cursor workspace roots against DALE’s real event shapes. Where Crossby lacks a normalized fact, extend its public hook support or reconcile from Git. Never count a guessed edit or failed PR command.
 
@@ -280,6 +282,7 @@ Prefer a verified link or authoritative provider relationship. A branch name alo
 ### Link or adopt existing work
 
 - **Just track it.** `wade link PAY-142` verifies the task in the selected provider and associates it with this checkout and branch locally. Group the branch’s current work and checkpoint immediately. Ask before replacing a different link. `wade unlink` removes the association. Neither operation changes Git, starts a run or writes to the tracker.
+- **Start here.** `wade start PAY-142` also records intent to work on this task. Return the first supported status suggestion immediately. Stay on this branch in this tool.
 - **Deliver it.** `wade adopt` previews the diff and commits against an existing task or proposes a new one for approval. Use the [usual recipe selection](#5-recipes), preserve the original checkout and verify the adopted change before delivery. A local link grants no publication authority.
 
 For example, a Codex patch, a commit and the PR containing it can all support one standup entry. Reconcile local Git on stop. Refresh provider evidence when the developer opens a view, including changes made in the browser.
@@ -290,7 +293,7 @@ For example, a Codex patch, a commit and the PR containing it can all support on
 
 > **PAY-142** is still **In Progress**. PR #107 is ready for review. Move the ClickUp task to **In Review**?
 >
-> `wade task update PAY-142 --repo client --status "In Review"`
+> `wade task update PAY-142 --repo client --status "In Review" --pr 107`
 
 | Observed progress | Suggestion when supported |
 | --- | --- |
@@ -303,9 +306,9 @@ For example, a Codex patch, a commit and the PR containing it can all support on
 
 [GitHub ignores closing keywords in PR descriptions targeting a non-default branch](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue). Use a reference such as `Refs #42` and keep the verified task link. In Standard, offer to close the issue with the merge or after observing it on refresh. Preapproved can include “Close #42 after merge into feature/checkout”. Verify the actual merge, target and full coverage before writing. If closure is declined or fails, keep the merge recorded and show the actual issue state.
 
-**One hint per mismatch.** Remember the project, task and current-to-suggested status locally. Twenty edits while PAY-142 is in To Do produce at most one hint, even offline. Keep the suggestion visible until resolved or declined. Reconsider it when the situation changes, such as a PR becoming ready. Stay quiet when the tracker is current.
+**Remind in context.** Ordinary work needs five distinct changed paths, 30 minutes since an edit or an attributable working-branch commit. Repeat at most once in two hours per session. A task in progress can get a check after four hours. A successful linked PR action can prompt immediately in Claude Code or at Stop in Codex and Cursor. Revisit an unresolved PR after 30 minutes. Respect dismissal, snooze and repository pause without interrupting activity collection.
 
-Applying a suggestion is a separate action. Standard asks once. Preapproved covers only named transitions in the authorized run. Standalone work inherits no grant. Recheck the task, link and evidence before writing, then verify the result. Skip automation when evidence conflicts. If a write times out, check the tracker before trying again. An optional status update never holds up a PR.
+Applying a suggestion is a separate action. Standard asks once. Preapproved covers only named transitions in the authorized run. Standalone work inherits no launch grant. In chat the developer can request a specific move for a named task and event in the current conversation. Outside a run, closing requires a link predating the merge, the actual PR and destination, and confirmation that the whole task is delivered. Recheck the task, link and evidence before writing, then verify the result. Skip automation when evidence conflicts. If a write times out, check the tracker before trying again. An optional status update never holds up a PR.
 
 ### Priorities, time and reporting
 

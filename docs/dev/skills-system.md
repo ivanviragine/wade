@@ -28,6 +28,12 @@ Python path with spaces. Preserve user edits on updates and removal.
 Installation needs a separate operator confirmation. Registering a project
 does not make its tasks eligible for managed delivery.
 
+The general skill distinguishes starting work in place (`start`), recording
+an association (`link`) and launching a recipe (`implement`). It translates
+chat replies into explicit status actions and local reminder controls.
+The four shortcuts stay read-only. Test the rendered commands with the
+interpreter recorded during registration, including paths containing spaces.
+
 ## Project setup
 
 `wade init` writes a local `.wade.yml`. The exact file approved for the

@@ -17,7 +17,9 @@ from wade.cli.daily import (
     day_plan_cmd,
     link_cmd,
     next_cmd,
+    reminders_cmd,
     standup_cmd,
+    start_cmd,
     status_cmd,
     today_cmd,
     unlink_cmd,
@@ -189,6 +191,8 @@ app.command("park", rich_help_panel="Daily work")(park_cmd)
 app.command("resume", rich_help_panel="Daily work")(resume_cmd)
 app.command("scope-check", rich_help_panel="Daily work")(scope_check_cmd)
 app.command("adopt", rich_help_panel="Workflow")(adopt_cmd)
+app.command("start", rich_help_panel="Daily work")(start_cmd)
+app.command("reminders", rich_help_panel="Daily work")(reminders_cmd)
 app.command("link", rich_help_panel="Daily work")(link_cmd)
 app.command("unlink", rich_help_panel="Daily work")(unlink_cmd)
 app.command("status", rich_help_panel="Daily work")(status_cmd)

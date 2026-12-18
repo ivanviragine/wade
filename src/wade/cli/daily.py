@@ -12,7 +12,15 @@ import typer
 from wade.cli.activity import personal_errors
 from wade.models.availability import Interval, Quota
 from wade.models.daily import Action, Coverage, Standup
-from wade.services import availability, daily, daily_sources, daily_views, personal, time_planning
+from wade.services import (
+    availability,
+    daily,
+    daily_sources,
+    daily_views,
+    personal,
+    reminders,
+    time_planning,
+)
 from wade.ui.console import literal
 
 Repo = Annotated[
@@ -20,6 +28,37 @@ Repo = Annotated[
 ]
 Offline = Annotated[bool, typer.Option("--offline", help="Use local and cached evidence only.")]
 Json = Annotated[bool, typer.Option("--json", help="Output structured evidence.")]
+
+
+def start_cmd(
+    task_id: str = typer.Argument(..., help="Exact tracker ID."), as_json: Json = False
+) -> None:
+    """Start a task here without switching branches or launching a writer."""
+    with personal_errors():
+        work = daily.start(Path.cwd(), task_id)
+        if as_json:
+            typer.echo(work.model_dump_json())
+            return
+        assert work.task
+        typer.echo(literal(f"Working here on {daily_views.subject(work)} · {work.task.status}"))
+        if work.uncertain:
+            typer.echo("Check the task and branch with wade status.")
+        elif work.task.blocked is not False:
+            typer.echo("Check blockers and prerequisites before proceeding.")
+        elif work.suggestion:
+            typer.echo(literal(f"Suggested status · {work.suggestion} · {work.command}"))
+
+
+def reminders_cmd(
+    action: Annotated[
+        reminders.Action, typer.Argument(help="Show or control reminders here.")
+    ] = "show",
+    duration: str | None = typer.Argument(None, help="For snooze, e.g. 2h, 1d or tomorrow."),
+    branch: bool = typer.Option(False, "--branch", help="Snooze all reasons on this branch."),
+) -> None:
+    """Explain or silence reminders while keeping activity and standup evidence."""
+    with personal_errors():
+        typer.echo(literal(reminders.control(Path.cwd(), action, duration, branch=branch)))
 
 
 def link_cmd(

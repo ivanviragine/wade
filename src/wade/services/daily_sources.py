@@ -6,6 +6,7 @@ import hashlib
 import shlex
 import subprocess
 import time
+from collections.abc import Iterator
 from contextlib import closing, suppress
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
@@ -117,7 +118,13 @@ def _with_prerequisites(
     return item.model_copy(update={"blocked": False})
 
 
-def link(path: Path, task_id: str | None, *, unlinked: Checkout | None = None) -> Association:
+def link(
+    path: Path,
+    task_id: str | None,
+    *,
+    unlinked: Checkout | None = None,
+    start: bool = False,
+) -> Association:
     """Verify before binding. Unlink is entirely local, even during an outage."""
     place = snapshot(path).checkout
     if not place.branch:
@@ -133,7 +140,16 @@ def link(path: Path, task_id: str | None, *, unlinked: Checkout | None = None) -
     if task_id is None:
         if not before or not before.task:
             return Association(checkout=place)
-        after = Association(checkout=place, pr=before.pr if same else None)
+        after = Association(checkout=place)
+        if same:
+            after = before.model_copy(
+                update={
+                    "checkout": place,
+                    "task": None,
+                    "linked_at": None,
+                    "started_at": None,
+                }
+            )
     else:
         rules = personal.exclusions(project)
         if not personal.observes(place, rules):
@@ -151,6 +167,8 @@ def link(path: Path, task_id: str | None, *, unlinked: Checkout | None = None) -
             raise personal.PersonalError(
                 "Cannot verify eligibility under task and list exclusions."
             )
+        if start and task.closed:
+            raise personal.PersonalError("This task is closed. Check the tracker before starting.")
         if (
             before
             and before.task
@@ -159,19 +177,21 @@ def link(path: Path, task_id: str | None, *, unlinked: Checkout | None = None) -
                 f"Replace {before.task.key.provider} {before.task.key.task_id!r} "
                 f"({before.task.key.scope!r}) on {place.branch!r} "
                 f"with {tracker.name} {task_id!r} ({task.key.scope!r})?",
-                shlex.join(["wade", "link", "--", task_id]),
+                shlex.join(["wade", "start" if start else "link", "--", task_id]),
             )
         ):
             raise personal.PersonalError("Kept the existing link.")
-        after = Association(
-            checkout=place,
-            task=task,
-            linked_at=datetime.now(UTC),
-            pr=before.pr if same and before else None,
-        )
-        if same and before and before.task and before.task.key == task.key:
-            # Repeating a link must not reset the start of the task's work.
-            after = before.model_copy(update={"task": task})
+        after = Association(checkout=place, task=task, linked_at=datetime.now(UTC))
+        if same and before:
+            if before.task and before.task.key == task.key:
+                # Repeating a link must not reset the start of the task's work.
+                after = before.model_copy(update={"task": task})
+            else:
+                # Preserve identity for resume, but verify the current head
+                # and destination again for this new task association.
+                after = after.model_copy(update={"pr": before.pr, "pr_node_id": before.pr_node_id})
+        if start and not after.started_at:
+            after = after.model_copy(update={"started_at": datetime.now(UTC)})
         if (
             personal.registration(place.common_dir) != project
             or personal.exclusions(project) != rules
@@ -181,7 +201,9 @@ def link(path: Path, task_id: str | None, *, unlinked: Checkout | None = None) -
     if snapshot(path).checkout != place:
         raise personal.PersonalError("Checkout changed. Repeat the command.")
     associations.replace(before, after)
-    if tracker and after.task:
+    # start refreshes the full view. Repeating a link alone must not replace
+    # a PR decision with an incomplete, task-only observation.
+    if tracker and after.task and not start and not after.pr:
         with suppress(ValueError, OSError):
             status_hints.observe(project.common_dir, after.task, tracker, None, allow_edits=True)
     return after
@@ -247,6 +269,41 @@ def _filter(
     return feed.model_copy(update={"tasks": tuple(tasks), "pulls": pulls})
 
 
+def _linked_batches(
+    facts: ProjectFacts,
+    source: ProviderID,
+    github_pages: dict[str, Feed],
+    offline: bool,
+    deadline: float,
+) -> Iterator[set[TaskKey]]:
+    """Finish active tracker reads before spending any budget on older PRs."""
+    active = {
+        link.task.key
+        for name, link in facts.links.items()
+        if link.task and name in facts.local and name not in facts.historical
+    }
+    if source == ProviderID.CLICKUP:
+        active.update(facts.recheck)
+    yield active
+
+    repo = facts.primary.repository
+    if not facts.historical or not repo or not repo.startswith("github.com/") or offline:
+        return
+    # Share the same page with the later GitHub refresh. Only follow links
+    # still on that page, independent of the number of saved branches.
+    if repo not in github_pages:
+        try:
+            github_pages[repo] = sources.github(repo, deadline)
+        except PROVIDER_ERRORS:
+            return
+    recent = {p.key for p in github_pages[repo].pulls}
+    yield {
+        link.task.key
+        for name, link in facts.links.items()
+        if name in facts.historical and name in facts.local and link.task and link.pr in recent
+    } - active
+
+
 def refresh(
     facts: ProjectFacts,
     source: ProviderID,
@@ -303,68 +360,48 @@ def refresh(
             gaps = list(feed.gaps)
             timed_out = False
             extra = []
-            # Inactive branch links are also loaded to filter private PRs.
-            # They must not turn a refresh into one request per historical task.
-            recent = {p.key for p in feed.pulls}
-            if (
-                facts.historical
-                and not offline
-                and source != ProviderID.GITHUB
-                and place.repository
-                and place.repository.startswith("github.com/")
-            ):
-                # ClickUp and Markdown run first so their exclusions can filter
-                # GitHub before caching. Share the same in-memory PR page now.
-                with suppress(*PROVIDER_ERRORS):
-                    if place.repository not in github_pages:
-                        github_pages[place.repository] = sources.github(place.repository, deadline)
-                    recent.update(p.key for p in github_pages[place.repository].pulls)
-            linked = {
-                link.task.key
-                for name, link in links.items()
-                if link.task
-                and name in facts.local
-                and (name not in facts.historical or link.pr in recent)
-            }
-            if source == ProviderID.CLICKUP:
-                linked.update(facts.recheck)
             if tracker and tracker.name == source:
-                # A listed task can have dependencies outside the page. Resolve
-                # them for linked work only, leaving unverified items unknown.
-                feed = feed.model_copy(
-                    update={
-                        "tasks": tuple(
-                            _with_prerequisites(task, project, tracker, place, rules, deadline)
-                            if task.key in linked
-                            else task
-                            for task in feed.tasks
-                        )
-                    }
-                )
-                for key in sorted(linked - known, key=lambda k: k.task_id):
-                    if key.provider != source:
+                for linked in _linked_batches(facts, source, github_pages, offline, deadline):
+                    if not linked:
                         continue
-                    if key != task_key(place, tracker, key.task_id):
-                        gaps.append("linked task outside current tracker")
-                        continue
-                    try:
-                        extra.append(
-                            read_one(
-                                project,
-                                tracker,
-                                place,
-                                key.task_id,
-                                rules,
-                                deadline,
-                                resolve_dependencies=True,
+                    # A listed task can have dependencies outside the page. Resolve
+                    # them for linked work only, leaving unverified items unknown.
+                    feed = feed.model_copy(
+                        update={
+                            "tasks": tuple(
+                                _with_prerequisites(task, project, tracker, place, rules, deadline)
+                                if task.key in linked
+                                else task
+                                for task in feed.tasks
                             )
-                        )
-                    except TimeoutError:
-                        gaps.append("linked task refresh timed out")
-                        timed_out = True
+                        }
+                    )
+                    for key in sorted(linked - known, key=lambda k: k.task_id):
+                        if key.provider != source:
+                            continue
+                        if key != task_key(place, tracker, key.task_id):
+                            gaps.append("linked task outside current tracker")
+                            continue
+                        try:
+                            extra.append(
+                                read_one(
+                                    project,
+                                    tracker,
+                                    place,
+                                    key.task_id,
+                                    rules,
+                                    deadline,
+                                    resolve_dependencies=True,
+                                )
+                            )
+                        except TimeoutError:
+                            gaps.append("linked task refresh timed out")
+                            timed_out = True
+                            break
+                        except PROVIDER_ERRORS:
+                            gaps.append("linked task unavailable")
+                    if timed_out:
                         break
-                    except PROVIDER_ERRORS:
-                        gaps.append("linked task unavailable")
             feed = feed.model_copy(
                 update={"tasks": (*feed.tasks, *extra), "gaps": tuple(dict.fromkeys(gaps))}
             )

@@ -50,6 +50,7 @@ paths in the registration preview before confirming.
 | --- | --- |
 | Track a project you work on by hand | `wade repo add . --as payments` then `wade today` |
 | Connect existing work to a task | `wade link PAY-142` |
+| Start working in this conversation and checkout | `wade start PAY-142` |
 | Pick up yesterday's work | `wade status` or `wade resume --pr 107` |
 | Prepare a standup | `wade standup` |
 | Start with a small issue | `wade implement 42 --preview` then `wade 42` |
@@ -623,9 +624,10 @@ registration. For a submodule or a checkout created with `--separate-git-dir`,
 register its primary checkout first so WADE can find its linked worktrees.
 
 The hooks run locally. They record start and stop, confirmed edits and hints
-to refresh a PR after a successful action. A clean session opens silently.
-You may see a reminder for a checkpoint or uncommitted changes. A hook never
-changes a task. To recover missed commits, `activity sync` imports the last
+to refresh a PR after a successful action. A clean session with nothing
+pending opens silently. You may see a reminder for a checkpoint,
+uncommitted changes or a pending task update. Hooks never contact the tracker
+or change a task. To recover missed commits, `activity sync` imports the last
 seven days by default. Use `--days 1` for the last 24 hours. Git's configured
 email must match the author or committer. Repeating the import is safe.
 
@@ -686,10 +688,17 @@ test the retry”. Later, even in a different tool, ask “resume PAY-142” or
 | Next | `/wade:next` | `$wade:next` | `/wade-next` |
 | Standup | `/wade:standup` | `$wade:standup` | `/wade-standup` |
 
-Use the general `/wade` or `$wade` skill for other requests. It calls the
-installation you used for setup and shows a terminal command when a decision
-needs your approval. A standup stays in your conversation. As with any
-in-tool command, the tool can read the results, including task and PR details.
+Use the general `/wade` or `$wade` skill for other requests. For example,
+say “start PAY-142 here”. WADE checks the task and links the current branch.
+If the task is pending, you can answer “yes” to move it to In Progress.
+Keep coding in the same session. When the PR is ready, you can say “move
+PAY-142 to In Review” or “remind me in two hours”.
+
+The skill calls the installation you used for setup. It can apply a
+[verified status change](#keep-a-task-in-sync) in chat. For a managed
+recipe, ask for `wade implement` and confirm the launch in a terminal.
+A standup stays in your conversation. The tool can read the command
+results, including task and PR details.
 
 Personal skills work with hooks off, including with `--no-hooks`. Check
 `wade repo list` for the installed names. If a name is taken, use the CLI.
@@ -742,6 +751,11 @@ the task. For ClickUp you can also use a verified custom ID. Replacing a
 different link requires confirmation. `wade unlink` removes the local task
 association and keeps the checkpoint and verified PR. Neither command
 edits Git or the tracker.
+
+`wade start PAY-142` also marks work as started locally, so a supported
+status suggestion appears immediately, even before the first edit.
+It leaves your branch and files in place and launches no writer.
+GitHub issues and Markdown tasks have no intermediate tracker move.
 
 ### Open the local cockpit
 
@@ -952,14 +966,22 @@ They combine managed runs, linked branches and browser PRs. For example,
 when a linked PR becomes ready, you can run this from any directory.
 
 ```bash
-wade task update PAY-142 --repo client --status "In Review"
+wade task update PAY-142 --repo client --status "In Review" --pr 107
 ```
 
-Check the proposed task and transition, then confirm once in your terminal.
-No writer starts. Declining hides that suggestion until the situation changes.
-Append `--snooze` to a suggested status command to hide that move for one
-day without writing to the tracker. A different suggested move appears immediately.
-An edit hook can hint once per mismatch, even offline. Reads never update the tracker.
+For PR-based suggestions, keep the supplied `--pr` number so your answer
+applies only to that PR. By default the command asks in your terminal.
+In a tool, the WADE skill
+uses `--apply` for the exact move you requested, accepted in chat or asked
+it to make when a specific event happens in this conversation. The flag
+also works directly from a shell. **An agent with shell access can apply
+an eligible status change, including task closure.** WADE verifies the
+task and evidence again and reads back the result. The flag grants no
+permission for other edits, launching a writer, publishing or merging a PR.
+
+Declining or using `--dismiss` hides that suggestion until the situation
+changes. Append `--snooze` to hide the move for one day. A different move
+can still appear. Reads never update the tracker.
 Set `provider.status_aliases.in_review: [QA, In Review]` in your project settings
 to recognize both names and write `QA`. Explicit blocks take precedence.
 
@@ -973,6 +995,43 @@ target and current scope before closing a GitHub issue or Markdown task.
 For ClickUp the command uses the project's preferred completion status.
 A merge into a feature branch leaves the parent feature and final release separate.
 If GitHub already closed the issue, WADE skips the write.
+
+For work done outside a run, link the task before merging. Let `wade status`
+see the PR while the branch is checked out, especially if you plan to delete
+the branch on merge. WADE checks the linked PR, head and destination again
+before closing. Confirm only when this PR delivers the whole task.
+If the PR changes base, verify the new destination, then run `wade unlink`
+and `wade link TASK` again before merging. Use the PR number when merging
+with branch deletion. If the tool reports no PR identity, `wade status`
+can pick up the change on refresh.
+
+#### Control reminders
+
+Ordinary work can prompt a reminder after five distinct paths, 30 minutes
+since the first edit or an attributable commit on a working branch. WADE
+waits two hours before repeating that reminder in the same session. A task
+last seen in progress can get a check after four hours. A successful linked
+PR action through `gh pr` or a supported GitHub tool can prompt a check
+right away in Claude Code or at the end of the turn in Codex and Cursor.
+A merge prompts a fresh check even if the PR just became ready. The same
+reminder can repeat after 30 minutes. There is no background polling.
+The skill refreshes the evidence when it handles a reminder. If merging
+switches you to an excluded branch, hooks stay silent there. Use
+`wade status` to refresh eligible work.
+
+| Say in chat | Command in this checkout |
+| --- | --- |
+| Why did WADE remind me? | `wade reminders` |
+| Ask again in two hours | `wade reminders snooze 2h` |
+| Mute this branch until tomorrow | `wade reminders snooze tomorrow --branch` |
+| Ignore this one | `wade reminders ignore` |
+| Pause reminders for this repository | `wade reminders pause` |
+| Bring reminders back | `wade reminders resume` |
+
+These controls are local across your tools. Activity, standup evidence and
+explicit status checks continue while reminders are paused.
+
+#### Refresh coverage
 
 Each refresh starts with local work and shares a ten-second budget for
 collection. WADE checks the 25 most recently updated GitHub PRs and open

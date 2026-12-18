@@ -132,8 +132,14 @@ def history(
 
 
 def reconcile(
-    location: Location, rules: Exclusions, since: datetime, *, dry_run: bool = False
+    location: Location,
+    rules: Exclusions,
+    since: datetime,
+    *,
+    dry_run: bool = False,
+    include_existing: bool = False,
 ) -> list[Evidence]:
+    """Stop needs attributable commits even if another reader already recorded them."""
     if not observes(location, rules):
         return []
     changes = []
@@ -141,7 +147,7 @@ def reconcile(
         # All commits here came from the same checked branch. A detached HEAD
         # uses the exact commit as its association key.
         item = _visible_paths(event, rules) if location.branch else visible_event(event, rules)
-        if item and record(item, dry_run=dry_run):
+        if item and (record(item, dry_run=dry_run) or include_existing):
             changes.append(item)
     return changes
 
