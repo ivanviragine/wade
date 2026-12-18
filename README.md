@@ -380,8 +380,9 @@ If it's already merged, use `wade worktree remove 42` from the primary
 checkout to request just the local cleanup. If a task has several checkouts,
 use an exact branch or path from `wade worktree list`.
 
-On a ready PR, WADE asks once for the configured GitHub reviewers. You can include
-the request at launch with `implement --edit` or `feedback --edit`. A quick
+When the writer asks you to close it, return to the launching terminal.
+WADE handles the GitHub review request there after the writer exits.
+You can include the request at launch with `implement --edit` or `feedback --edit`. A quick
 fix leaves it optional. The whole group uses one round for that commit.
 Set `pr_review.max_rounds` in the recipe to allow another round after
 feedback. Only a separate decision can extend the remaining allowance.

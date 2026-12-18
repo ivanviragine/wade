@@ -208,16 +208,22 @@ def _ready_review(run: Run) -> ReviewChoice | None:
     pr = publication.confirmed
     if not run.pr or not pr or pr.draft or not publication.pushed or publication.pushed != run.head:
         return None
-    return run.preview.recipe.pr_review
+    choice = run.preview.recipe.pr_review
+    if not choice or (choice.runner != "magoo" and not recipients(choice)):
+        return None
+    return choice
 
 
-def magoo_on_exit(run: Run) -> bool:
+def review_on_exit(run: Run) -> ReviewChoice | None:
     choice = _ready_review(run)
-    return bool(choice and choice.runner == "magoo" and (not choice.optional or run.request_review))
+    if choice and choice.optional and not run.request_review:
+        return None
+    return choice
 
 
 def magoo_status_hint(run: Run) -> str:
-    if not magoo_on_exit(run):
+    choice = review_on_exit(run)
+    if not choice or choice.runner != "magoo":
         return ""
     return f"\nMagoo review status · {_command(run, request=False)}"
 
@@ -330,12 +336,7 @@ def request(run: Run, health: PullHealth, *, launch: bool = False) -> str:
 def after_launch(run: Run, reply: Reply) -> Reply:
     """Ask in the launching terminal only after the writer has its PR link and exits."""
     choice = _ready_review(run)
-    if (
-        reply.kind != "published"
-        or not choice
-        or not run.pr
-        or (choice.runner != "magoo" and not recipients(choice))
-    ):
+    if reply.kind != "published" or not choice or not run.pr:
         return reply
     try:
         if choice.optional and not run.request_review:

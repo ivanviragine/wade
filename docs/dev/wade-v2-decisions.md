@@ -448,3 +448,5 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 ## Reporting the local PR review
 
 **Separate publication from the Magoo result.** In a live delivery the saved publication message said a review was pending even after Magoo finished. For a selected Magoo review, save the ready PR link and a read-only status command. Include the project path so the same PR number in another repository cannot change the answer. Show an exit instruction only to the active writer after a verified push. A dispute alone needs no review. The launching terminal reports the result or offers another round if the allowance is spent. Replaying the handoff must never start another review or spend another round.
+
+**Show the allowance when it is read.** A feedback push can use the last approved round after the writer exits, for either a GitHub request or a local Magoo review. Show the count in the feedback preview and on resume. Keep it out of the saved reply. Both kinds of request wait for the writer to exit, so give the same handoff guidance for either one.

@@ -214,6 +214,27 @@ def test_dispute_only_handoff_does_not_offer_a_new_review(
     assert len(reviews(panel)) == 1
 
 
+def test_feedback_reply_does_not_cache_the_allowance_before_review(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = site.host
+    settings(dev, pr=2)
+    monkeypatch.setenv("MAGOO_MODE", "p1")
+    assert "wade feedback --pr 107" in invoke("implement", "42")
+    fake_writer(
+        dev.root,
+        monkeypatch,
+        f"echo fixed > fix.py\n{SUBMIT} --fixed '1=Limited the retry' > ../fixed-reply\n",
+    )
+    out = invoke("feedback", "--pr", "107")
+    assert "Local Magoo review 52" in out and "0 findings" in out
+    assert len(records.pr_budget(PR, None).heads) == 2
+    replay = json.loads(invoke("resume", "--pr", "107", "--json"))["reply"]["message"]
+    assert status_command(dev) in replay and "addressed" in replay
+    assert "rounds left" not in replay and "Fresh PR review" not in replay
+    assert len(reviews(panel)) == 2
+
+
 def test_pr_only_feedback_without_comments_does_not_reset_rounds(
     site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -169,6 +169,7 @@ if {SUBMIT} --fixed '1=incomplete' > ../invalid 2>&1; then exit 11; fi
     assert now.preview.recipe.implementation_review.max_rounds == 2
     assert now.preview.recipe.pr_review == saved.preview.recipe.pr_review
     assert "Fresh PR review optional" in output
+    assert now.reply and "rounds left" not in now.reply.message
     assert reviews.writes == ["T1"] and reviews.calls == 2
     assert "disputed" in output and "guard already present" in output and "0 rounds left" in output
     assert now.feedback and now.feedback.outcomes == {

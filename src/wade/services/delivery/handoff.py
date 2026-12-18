@@ -26,12 +26,10 @@ def progress(run: Run) -> Reply:
     if run.phase == "decision" and run.reply:
         return run.reply
     if run.phase == "published" and run.reply:
-        if (
-            coordination.magoo_on_exit(run)
-            and records.alive(run.writer)
-            and records.alive(run.controller)
-        ):
-            note = "\nClose the writer and check the launching terminal for Magoo PR review status."
+        choice = coordination.review_on_exit(run)
+        if choice and records.alive(run.writer) and records.alive(run.controller):
+            target = "Magoo PR review status" if choice.runner == "magoo" else "the GitHub request"
+            note = f"\nClose the writer and check the launching terminal for {target}."
             return run.reply.model_copy(update={"message": run.reply.message + note})
         return run.reply
     if not records.alive(run.controller) or run.phase == "parked":

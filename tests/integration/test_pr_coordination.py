@@ -230,6 +230,9 @@ def test_group_once_and_automatic_bot_observed_without_a_trigger(
         automatic=True,
     )
     assert host.prompt.call_count == 2
+    handoff = json.loads((host.root.parent / "first").read_text())["message"]
+    assert "Close the writer" in handoff and "GitHub" in handoff
+    assert run.reply and "Close the writer" not in run.reply.message
     assert [op.get("userLogins") for op in site.requests] == [["bob"], None]
     assert site.requests[0]["teamSlugs"] == ["example/dev"]
     assert site.requests[1]["body"].startswith("@codex review")
@@ -264,6 +267,7 @@ def test_request_approval_and_existing_triggers(
     host = site.host
     deliver(site, monkeypatch, required=False, quick=True)
     host.prompt.assert_called_once()
+    assert "Close the writer" not in (host.root.parent / "first").read_text()
     assert not site.requests
     assert json.loads(invoke(*REVIEW, "--request", "--json"))["rounds"] == 0
     with monkeypatch.context() as context:
@@ -479,6 +483,8 @@ def test_feedback_rerequests_only_with_fresh_authority_and_room(
     host.prompt.reset_mock()
     out = invoke("feedback", "--pr", "107")
     assert "Ready for review" in out and discussions.writes == ["T1"]
+    reply = json.loads(invoke("resume", "--pr", "107", "--json"))["reply"]["message"]
+    assert "rounds left" not in reply
     assert first.head == old and site.head != old
     assert len(site.requests) == limit and host.prompt.call_count == limit
     assert len(records.pr_budget(PR, None).heads) == limit
