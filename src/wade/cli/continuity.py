@@ -119,7 +119,7 @@ def resume_cmd(
             else None
         )
         if run:
-            budget = records.pr_budget(run.pr, None) if run.pr else None
+            budget = records.saved_budget(run)
             if as_json:
                 snapshot = run.model_dump(
                     mode="json",

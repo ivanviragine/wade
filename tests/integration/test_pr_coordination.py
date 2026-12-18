@@ -19,7 +19,8 @@ from wade.cli.main import app
 from wade.git import candidate
 from wade.models.continuity import PullRequestKey
 from wade.models.published import PullHealth
-from wade.models.run import Run
+from wade.models.recipe import ReviewChoice
+from wade.models.run import Pull, Run
 from wade.providers import delivery as github
 from wade.providers import published
 from wade.services import approval
@@ -525,6 +526,35 @@ def test_finished_pr_shows_review_history_without_open_pr_advice(
     site.host.prompt.assert_not_called()
 
 
+def test_recreated_repository_can_publish_with_its_own_review_round(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    previous = Pull(
+        key=PR,
+        node_id="original",
+        url="https://github.com/example/test/pull/107",
+        branch="previous",
+        head="a" * 40,
+        base="main",
+        body="",
+        state="MERGED",
+        draft=False,
+    )
+    choice = ReviewChoice(runner="github", max_rounds=1, reviewers=("alice",))
+    original = records.pr_budget(previous, choice, spend_on=previous.head)
+    run = deliver(site, monkeypatch)
+    current = github.read(PR)
+    assert current.node_id != previous.node_id
+    assert records.pr_budget(current, None).heads == (run.head,)
+    view = json.loads(invoke("resume", "--pr", "107", "--offline", "--json"))
+    assert view["pr_review"]["heads"] == [run.head]
+    assert view["pr_review"]["bots"] == ["codex"]
+    stats = json.loads(invoke("stats", "--offline", "--json"))
+    assert stats["samples"][0]["reviews"][-1]["rounds"] == 1
+    assert len(site.requests) == 1
+    assert records.pr_budget(previous, None) == original
+
+
 def test_another_pr_at_the_same_address_cannot_inherit_local_review_history(
     site: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -535,8 +565,7 @@ def test_another_pr_at_the_same_address_cannot_inherit_local_review_history(
     site.comments.clear()
     current = json.loads(invoke(*REVIEW, "--json"))
     assert not current["rounds"] and not current["missing"] and not current["actions"]
-    with pytest.raises(records.DeliveryError, match="different GitHub PR"):
-        records.pr_budget(github.read(PR), run.preview.recipe.pr_review)
+    assert not records.pr_budget(github.read(PR), run.preview.recipe.pr_review).heads
     site.host.pull["id"] = "pr"
     assert json.loads(invoke(*REVIEW, "--json"))["rounds"] == 1
 
