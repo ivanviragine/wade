@@ -318,7 +318,7 @@ def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> 
     if not facts.local:
         raise continuity.NoCheckpointError(
             f"PR #{number} is {pull.state}. No single handoff matches its branch and commit. "
-            "If the PR has newer commits, update the matching checkout to the PR tip, "
+            "If the matching branch can fast-forward to the PR tip, update it, "
             "run wade park and retry. Otherwise inspect the links with wade status --offline."
         )
     # The provider read may have overlapped another terminal parking new work

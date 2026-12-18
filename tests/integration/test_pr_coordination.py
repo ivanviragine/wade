@@ -277,7 +277,8 @@ def test_request_approval_and_existing_triggers(
     host = site.host
     deliver(site, monkeypatch, required=False, quick=True)
     host.prompt.assert_called_once()
-    assert "Close the writer" not in (host.root.parent / "first").read_text()
+    handoff = json.loads((host.root.parent / "first").read_text())["message"]
+    assert "Close the writer" not in handoff and "GitHub review status" not in handoff
     assert not site.requests
     assert json.loads(invoke(*REVIEW, "--request", "--json"))["rounds"] == 0
     with monkeypatch.context() as context:
