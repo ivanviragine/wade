@@ -12,7 +12,9 @@ from wade.services.delivery import coordination, merging
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui.console import literal
 
-Pr = Annotated[int | None, typer.Option("--pr", min=1, help="PR number. Defaults to this branch.")]
+Pr = Annotated[
+    int | None, typer.Option("--pr", min=1, help="PR number. Defaults to this branch's open PR.")
+]
 Repo = Annotated[str | None, typer.Option("--repo", help="Registered alias or checkout path.")]
 Json = Annotated[bool, typer.Option("--json", help="Show a read-only preview as JSON.")]
 
@@ -54,11 +56,10 @@ def review_pr_cmd(
         if as_json:
             typer.echo(status.model_dump_json())
             return
+        if request and not run:
+            raise ValueError(coordination.unlinked_message(health.pr))
         _show(status)
-        if request:
-            if not run:
-                # The status already explains why no delivery can make a request.
-                raise typer.Exit(1)
+        if request and run:
             typer.echo(literal(coordination.request(run, health)))
         elif status.actions or status.magoo_available:
             typer.echo("Include --request to confirm a review.")

@@ -299,7 +299,9 @@ def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
         return "Magoo reviewed an earlier head or base. Refresh the PR."
     noun = "finding" if len(findings) == 1 else "findings"
     message = f"Local Magoo review {attempt.magoo.run_id} · {len(findings)} {noun}."
-    if findings:
+    if after.pr.state != "OPEN":
+        message += f" PR #{pr.key.number} is {after.pr.state.lower()}."
+    elif findings:
         message += f" Inspect them with wade feedback --pr {pr.key.number}."
     return message
 
@@ -360,7 +362,7 @@ def after_launch(run: Run, reply: Reply) -> Reply:
         return reply
     try:
         if choice.optional and not run.request_review:
-            note = f"Optional review available with {_command(run)}."
+            note = f"Optional review status · {_command(run, request=False)}"
         else:
             note = request(run, published.inspect(run.pr), launch=True)
     except SETUP_ERRORS as exc:

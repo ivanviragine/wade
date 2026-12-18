@@ -9,10 +9,12 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from typer.testing import CliRunner
 
 from tests.integration import test_delivery, test_delivery_status, test_feedback
 from tests.integration.delivery_project import PR, fake_writer, git
 from tests.integration.test_delivery import CONFIG, SUBMIT, Host, change_base, invoke
+from wade.cli.main import app
 from wade.git import candidate
 from wade.models.continuity import PullRequestKey
 from wade.models.published import PullHealth
@@ -499,7 +501,9 @@ def test_finished_pr_shows_review_history_without_open_pr_advice(
         if checkout == run.root:
             assert view["missing"] == ["codex"]
         else:
-            assert invoke(*REVIEW, "--request", code=1).count("No linked delivery") == 1
+            refused = CliRunner().invoke(app, [*REVIEW, "--request"])
+            assert refused.exit_code == 1 and "No linked delivery" in refused.stderr
+            assert refused.output.count("No linked delivery") == 1
         output = invoke(*REVIEW)
         assert "Adopt this PR" not in output and "Waiting for" not in output
         assert "wait until ready" not in output
@@ -666,10 +670,6 @@ def test_changed_target_unapproved_issue_link_and_current_changes_request_block_
 
 
 def test_no_approval_from_piped_stdin(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
-    from typer.testing import CliRunner
-
-    from wade.cli.main import app
-
     deliver(site, monkeypatch, required=False, quick=True)
     monkeypatch.setattr(approval, "confirm_action", REAL_CONFIRM)
     monkeypatch.setattr(approval, "can_confirm", REAL_CAN_CONFIRM)

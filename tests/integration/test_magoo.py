@@ -14,7 +14,8 @@ from tests.integration import test_delivery, test_delivery_status, test_pr_coord
 from tests.integration.delivery_project import PR, fake_writer, git
 from tests.integration.test_delivery import CONFIG, SUBMIT, Host, change_base, invoke
 from tests.integration.test_pr_coordination import MERGE, REVIEW, GitHub
-from wade.models.run import FeedbackItem
+from wade.models.magoo import MagooReview
+from wade.models.run import Attempt, FeedbackItem, Finding
 from wade.providers import delivery as github
 from wade.services.delivery import coordination, magoo, records
 from wade.ui import prompts
@@ -297,7 +298,9 @@ def test_optional_review_never_holds_up_delivery(
     site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings(site.host, pr=1, optional=True)
-    assert "Optional review" in invoke("implement", "42")
+    out = invoke("implement", "42")
+    assert "Optional review" in out and status_command(site.host) in out
+    assert "--request" not in out.split("Optional review")[-1]
     assert "Close the writer" not in (site.host.root.parent / "first").read_text()
     assert not (panel / "calls").exists()
     site.host.pull["isDraft"] = True
@@ -335,6 +338,26 @@ def test_second_request_cannot_use_a_stale_preview(site: GitHub, panel: Path) ->
         records.pr_budget(PR, choice, attempt=stale)
     assert len(reviews(panel)) == 1
     assert len(records.pr_budget(PR, None).heads) == 1
+
+
+def test_pr_closes_during_review_preserves_findings_without_feedback_advice(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings(site.host, pr=1)
+    monkeypatch.setenv("MAGOO_MODE", "p1")
+    execute = magoo.execute
+
+    def close_after_review(attempt: Attempt, earlier: MagooReview | None) -> tuple[Finding, ...]:
+        findings = execute(attempt, earlier)
+        site.host.pull["state"] = "CLOSED"
+        return findings
+
+    monkeypatch.setattr(magoo, "execute", close_after_review)
+    out = invoke("implement", "42")
+    assert "1 finding" in out and "wade feedback" not in out
+    view = json.loads(invoke(*REVIEW, "--json"))
+    assert view["state"] == "closed" and view["local_blockers"] == 1
+    assert "wade feedback" not in str(view["notes"])
 
 
 def test_pr_turns_to_draft_while_deciding(site: GitHub, panel: Path) -> None:
