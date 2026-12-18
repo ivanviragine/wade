@@ -149,9 +149,10 @@ class GitHub:
                 squashMergeAllowed=True,
                 rebaseMergeAllowed=False,
             )
+            pinned_base = host.pull.get("baseRefOid")
             repo["pullRequest"].update(
                 author={"login": "Me"},
-                baseRefOid=candidate.branch_tip(host.root, "integration"),
+                baseRefOid=pinned_base or candidate.branch_tip(host.root, "integration"),
                 reviewDecision=self.decision,
                 mergeStateStatus=self.state,
                 mergeable="MERGEABLE",

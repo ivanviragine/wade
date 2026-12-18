@@ -347,9 +347,16 @@ def test_second_request_cannot_use_a_stale_preview(site: GitHub, panel: Path) ->
     assert len(records.pr_budget(PR, None).heads) == 1
 
 
-@pytest.mark.parametrize("state", ["closed", "merged"])
+@pytest.mark.parametrize(
+    ("state", "base_changed"),
+    [
+        pytest.param("closed", False, id="closed"),
+        pytest.param("merged", False, id="merged-at-reviewed-base"),
+        pytest.param("merged", True, id="merged-with-different-base"),
+    ],
+)
 def test_pr_closes_during_review_preserves_findings_without_feedback_advice(
-    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch, state: str
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch, state: str, base_changed: bool
 ) -> None:
     settings(site.host, pr=1)
     monkeypatch.setenv("MAGOO_MODE", "p1")
@@ -357,10 +364,24 @@ def test_pr_closes_during_review_preserves_findings_without_feedback_advice(
 
     def close_after_review(attempt: Attempt, earlier: MagooReview | None) -> tuple[Finding, ...]:
         findings = execute(attempt, earlier)
-        if state == "merged":
+        if state == "closed":
+            site.host.pull["state"] = "CLOSED"
+        elif base_changed:
             test_delivery_status.merge(site.host)
         else:
-            site.host.pull["state"] = "CLOSED"
+            # In a two-parent GitHub merge, baseRefOid stays at the first parent.
+            root = site.host.root
+            base = git(root, "rev-parse", "origin/integration")
+            assert base == attempt.base
+            tree = git(root, "rev-parse", f"{site.head}^{{tree}}")
+            merged = git(root, "commit-tree", tree, "-p", base, "-p", site.head, "-m", "Merge")
+            git(root, "push", "origin", f"{merged}:refs/heads/integration")
+            site.host.pull.update(
+                state="MERGED",
+                mergedAt=test_pr_coordination.NOW,
+                mergeCommit={"oid": merged},
+                baseRefOid=git(root, "rev-parse", f"{merged}^1"),
+            )
         return findings
 
     monkeypatch.setattr(magoo, "execute", close_after_review)
@@ -369,11 +390,13 @@ def test_pr_closes_during_review_preserves_findings_without_feedback_advice(
     assert f"PR #107 is {state}" in out
     view = json.loads(invoke(*REVIEW, "--json"))
     assert view["state"] == state
-    if state == "merged":
+    if base_changed:
         # The fixture also advanced the observed base. Keep the report as history.
         assert "earlier head or base" in out and view["local_blockers"] == 0
         assert view["missing"] == ["Magoo"]
     else:
+        assert "earlier head or base" not in out
+        assert view["missing"] == []
         assert view["local_blockers"] == 1
     assert "wade feedback" not in str(view["notes"])
     # A later adoption without PR review still shows the original findings.
@@ -385,6 +408,7 @@ def test_pr_closes_during_review_preserves_findings_without_feedback_advice(
     assert "run 51" in str(status.notes) and not status.magoo_available
     with chdir(test_pr_coordination.other_checkout(site.host.root)):
         copy = json.loads(invoke(*REVIEW, "--json"))
+        assert copy["missing"] == view["missing"]
         assert copy["local_blockers"] == view["local_blockers"] and copy["rounds"] == 1
         assert "run 51" in str(copy["notes"]) and not copy["magoo_available"]
         assert "No linked delivery" in invoke(*REVIEW, "--request", code=1)
