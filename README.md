@@ -412,8 +412,10 @@ the writer's tool. You receive one list of corrections.
 
 To review the **published PR**, choose
 `pr_review: {runner: magoo, profile: deep, max_rounds: 1}`. Once the writer
-shows the ready PR link, close the writer session. WADE runs the selected
-Magoo review on that PR and reports the result in the launching terminal.
+shows the ready PR link, close the writer session. Check the launching
+terminal for the Magoo result or a request to approve another round.
+After an interruption, `wade resume --pr 107` shows a project-specific
+command to check the review without spending another round.
 A quick fix keeps PR review optional unless required. Select it with `--edit`
 or run `wade review pr --pr 107 --request` later.
 

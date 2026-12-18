@@ -194,11 +194,32 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
     )
 
 
-def _command(run: Run) -> str:
+def _command(run: Run, *, request: bool = True) -> str:
     assert run.pr
-    return shlex.join(
-        ["wade", "review", "pr", "--repo", str(run.root), "--pr", str(run.pr.number), "--request"]
-    )
+    args = ["wade", "review", "pr", "--repo", str(run.root), "--pr", str(run.pr.number)]
+    if request:
+        args.append("--request")
+    return shlex.join(args)
+
+
+def _ready_review(run: Run) -> ReviewChoice | None:
+    """A dispute-only reply can be published without pushing a candidate."""
+    publication = run.publication
+    pr = publication.confirmed
+    if not run.pr or not pr or pr.draft or not publication.pushed or publication.pushed != run.head:
+        return None
+    return run.preview.recipe.pr_review
+
+
+def magoo_on_exit(run: Run) -> bool:
+    choice = _ready_review(run)
+    return bool(choice and choice.runner == "magoo" and (not choice.optional or run.request_review))
+
+
+def magoo_status_hint(run: Run) -> str:
+    if not magoo_on_exit(run):
+        return ""
+    return f"\nMagoo review status · {_command(run, request=False)}"
 
 
 def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
@@ -308,14 +329,11 @@ def request(run: Run, health: PullHealth, *, launch: bool = False) -> str:
 
 def after_launch(run: Run, reply: Reply) -> Reply:
     """Ask in the launching terminal only after the writer has its PR link and exits."""
-    choice = run.preview.recipe.pr_review
+    choice = _ready_review(run)
     if (
         reply.kind != "published"
         or not choice
         or not run.pr
-        or not run.publication.confirmed
-        or run.publication.confirmed.draft
-        or run.publication.pushed != run.head
         or (choice.runner != "magoo" and not recipients(choice))
     ):
         return reply

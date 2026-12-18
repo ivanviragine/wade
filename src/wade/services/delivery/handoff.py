@@ -12,7 +12,7 @@ from wade.git import candidate
 from wade.git.checkout import checkout_locations
 from wade.models.run import Decision, FeedbackResponse, Reply, Run, Submission
 from wade.services import approval
-from wade.services.delivery import feedback, questions, records
+from wade.services.delivery import coordination, feedback, questions, records
 from wade.services.delivery.preparation import resume_command
 from wade.services.delivery.records import DeliveryError
 from wade.utils import safe_state
@@ -26,18 +26,12 @@ def progress(run: Run) -> Reply:
     if run.phase == "decision" and run.reply:
         return run.reply
     if run.phase == "published" and run.reply:
-        choice = run.preview.recipe.pr_review
-        pr = run.publication.confirmed
         if (
-            choice
-            and choice.runner == "magoo"
-            and (not choice.optional or run.request_review)
-            and pr
-            and not pr.draft
+            coordination.magoo_on_exit(run)
             and records.alive(run.writer)
             and records.alive(run.controller)
         ):
-            note = "\nClose the writer to continue with the Magoo PR review."
+            note = "\nClose the writer and check the launching terminal for Magoo PR review status."
             return run.reply.model_copy(update={"message": run.reply.message + note})
         return run.reply
     if not records.alive(run.controller) or run.phase == "parked":
