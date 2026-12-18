@@ -18,7 +18,7 @@ from wade.git.activity import locate
 from wade.git.checkout import origin_repository, snapshot
 from wade.git.delivery import local_default, primary_tip
 from wade.git.repo import GitError
-from wade.models.activity import Evidence, Exclusions, Host, Location, Registry
+from wade.models.activity import PR_TOOL_PATTERN, Evidence, Exclusions, Host, Location, Registry
 from wade.services import associations, reminders
 from wade.services.activity import reconcile, record, visible_event
 from wade.services.personal import exclusions, observes, registration, registry, visible_snapshot
@@ -42,6 +42,8 @@ def _responses(raw: dict[str, Any]) -> Iterator[object]:
                 with suppress(json.JSONDecodeError):
                     part = json.loads(part)
             yield part
+            if isinstance(part, dict) and isinstance(part.get("structuredContent"), dict):
+                yield part["structuredContent"]
 
 
 def _outcome(raw: dict[str, Any]) -> bool | None:
@@ -199,13 +201,15 @@ def _pr_action(
                 if link and link.pr and link.pr.repository == origin_repository(place.path):
                     return link.pr.number, action
     else:
-        method = re.fullmatch(
-            r"(?:mcp__.+__)?(create|update|merge)_pull_request", event.tool_name or ""
-        )
+        method = re.fullmatch(PR_TOOL_PATTERN, event.tool_name or "")
         if not method:
             return None
-        action = method[1]
-        if action == "update":
+        action = method[1].partition("_")[0]
+        if action == "mark":
+            action = "ready"
+        elif action == "convert":
+            action = "draft"
+        elif action == "update":
             if not isinstance(data, dict) or not isinstance(data.get("draft"), bool):
                 return None
             action = "draft" if data["draft"] else "ready"

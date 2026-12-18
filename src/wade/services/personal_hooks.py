@@ -14,7 +14,7 @@ from typing import Any
 from crossby.ai_tools import AbstractAITool
 from crossby.hooks import SHELL_TOOL_NAMES
 
-from wade.models.activity import Host, HostInstall
+from wade.models.activity import PR_TOOL_PATTERN, Host, HostInstall
 from wade.services.personal import PersonalError
 from wade.utils.filelock import file_lock
 
@@ -39,10 +39,7 @@ def detected() -> tuple[HostInstall, ...]:
     # Save the matcher we actually installed. Crossby can add shell tools
     # between setup and opt-out without changing ownership of the old row.
     shells = "|".join(sorted(SHELL_TOOL_NAMES | {"Bash", "PowerShell"}))
-    matcher = (
-        f"^(Edit|MultiEdit|Write|NotebookEdit|apply_patch|{shells}|"
-        "(mcp__.+__)?(create|merge|update)_pull_request)$"
-    )
+    matcher = f"^(Edit|MultiEdit|Write|NotebookEdit|apply_patch|{shells}|{PR_TOOL_PATTERN})$"
     for host, filename in _FILES.items():
         file = Path.home() / filename
         if host == "codex" and os.environ.get("CODEX_HOME"):

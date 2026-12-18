@@ -90,6 +90,9 @@ completion of that task. Keep the parent open.
 `services/registration.py` and `services/personal.py` own setup and filters.
 `hooks/activity.py` parses Crossby's host events without loading the CLI.
 `services/observer.py` accepts local evidence only for registered checkouts.
+The installer and observer use the same GitHub tool pattern for MCP and
+the Codex connector. A successful action requests a refresh. Only a fresh
+provider read establishes the PR state.
 `services/associations.py` keeps verified links separate from possible matches.
 The [personal commands](skills-system.md#personal-commands) use this same
 installation and command layer.

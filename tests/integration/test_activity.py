@@ -770,6 +770,34 @@ def test_pr_refresh_requires_a_successful_action_in_this_repo(home: Path) -> Non
     ]
 
 
+def test_github_connector_events_reach_the_installed_codex_hook(home: Path) -> None:
+    root = Path.cwd()
+    git(root, "remote", "add", "origin", "https://github.com/org/client.git")
+    cli("repo", "add", "--as", "client")
+    settings = json.loads((home / ".codex/hooks.json").read_text())
+    matcher = settings["hooks"]["PostToolUse"][0]["matcher"]
+    prefix = "mcp__codex_apps__github_"
+    data = {"repository_full_name": "org/client", "pr_number": 107}
+    snapshot = {"url": "https://github.com/org/client/pull/107", "merged": False}
+    for tool, result, failed in (
+        ("create_pull_request", snapshot, False),
+        ("mark_pull_request_ready_for_review", dict(snapshot, draft=False), False),
+        ("convert_pull_request_to_draft", dict(snapshot, draft=True), False),
+        ("merge_pull_request", {"merged": True}, True),
+        ("merge_pull_request", {"merged": True}, False),
+    ):
+        assert re.fullmatch(matcher, prefix + tool)
+        assert not fire(
+            "codex",
+            "PostToolUse",
+            tool_name=prefix + tool,
+            tool_use_id=f"{tool}-{failed}",
+            tool_input=data,
+            tool_response={"isError": failed, "structuredContent": result},
+        )
+    assert [e.pr for e in events() if e.pr] == [107] * 4
+
+
 def test_no_piped_approval_and_no_hook_effect_for_an_unregistered_repo(
     home: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -1011,12 +1011,13 @@ Ordinary work can prompt a reminder after five distinct paths, 30 minutes
 since the first edit or an attributable commit on a working branch. WADE
 waits two hours before repeating that reminder in the same session. A task
 last seen in progress can get a check after four hours. A successful linked
-PR action can prompt a check right away in Claude Code or at the end of
-the turn in Codex and Cursor. A merge merits a fresh check even if the PR
-just became ready. The same reminder can repeat after 30 minutes. There is
-no background polling. The skill refreshes the evidence when it handles a
-reminder. If merging switches you to an excluded branch, hooks stay silent
-there. Use `wade status` to refresh eligible work.
+PR action through `gh pr` or a supported GitHub tool can prompt a check
+right away in Claude Code or at the end of the turn in Codex and Cursor.
+A merge prompts a fresh check even if the PR just became ready. The same
+reminder can repeat after 30 minutes. There is no background polling.
+The skill refreshes the evidence when it handles a reminder. If merging
+switches you to an excluded branch, hooks stay silent there. Use
+`wade status` to refresh eligible work.
 
 | Say in chat | Command in this checkout |
 | --- | --- |
