@@ -16,7 +16,7 @@ from crossby.hooks import SHELL_TOOL_NAMES, HookEvent
 
 from wade.git.activity import locate
 from wade.git.checkout import origin_repository, snapshot
-from wade.git.delivery import local_default
+from wade.git.delivery import local_default, primary_tip
 from wade.git.repo import GitError
 from wade.models.activity import Evidence, Host, Location, Registry
 from wade.services import associations, reminders
@@ -24,6 +24,7 @@ from wade.services.activity import reconcile, record, visible_event
 from wade.services.personal import exclusions, observes, registration, registry, visible_snapshot
 
 _EDITS = {"edit", "multiedit", "write", "notebookedit", "apply_patch"}
+_PR_URL = re.compile(r"https://([^/]+/[^/]+/[^/]+)/pull/([1-9][0-9]*)")
 _PATCH = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.MULTILINE)
 
 
@@ -77,7 +78,14 @@ def _outcome(raw: dict[str, Any]) -> bool | None:
             return False
         if data.get("success") is True or status in ("success", "succeeded"):
             confirmed = True
-        for key in ("exit_code", "exitCode", "returncode", "return_code", "exit_status"):
+        for key in (
+            "exit_code",
+            "exitCode",
+            "returncode",
+            "returnCode",
+            "return_code",
+            "exit_status",
+        ):
             if data.get(key) is not None:
                 if isinstance(data[key], bool) or data[key] not in (0, "0"):
                     return False
@@ -130,12 +138,12 @@ def _cwd(event: HookEvent) -> Path | None:
     return None
 
 
-def _pr_number(event: HookEvent, place: Location, outcome: bool | None) -> int | None:
+def _pr_number(host: Host, event: HookEvent, place: Location, outcome: bool | None) -> int | None:
     # Only request a refresh. A provider read must still verify the PR and state.
     if event.event not in ("post_tool_use", "afterShellExecution", "afterMCPExecution"):
         return None
     command = event.command
-    data = event.raw.get("tool_input")
+    data = event.raw.get("tool_input") or event.raw.get("toolInput")
     if not command and event.tool_name == "exec_command" and isinstance(data, dict):
         command = data.get("cmd")
     if isinstance(command, str) and command:
@@ -147,14 +155,29 @@ def _pr_number(event: HookEvent, place: Location, outcome: bool | None) -> int |
         if args[:2] != ["gh", "pr"] or len(args) < 3 or args[2] not in {"create", "ready", "merge"}:
             return None
         if any(
-            a in ("--help", "-h", "--dry-run", "--web", "--auto") or a.startswith(("-R", "--repo"))
+            a in ("--help", "-h", "--dry-run", "--web", "--auto", "--disable-auto")
+            or a.startswith(("-R", "--repo"))
             for a in args
         ):
             return None
+        # Claude's successful Bash callback can have streams but no exit
+        # code, including an empty stdout for gh pr ready.
+        result = event.raw.get("tool_response")
+        if (
+            host == "claude"
+            and event.event == "post_tool_use"
+            and isinstance(result, dict)
+            and result.get("interrupted") is False
+            and isinstance(result.get("stdout"), str)
+            and result.get("stderr") == ""
+        ):
+            outcome = True
         if outcome and args[2] != "create":
             for arg in args[3:]:
                 if arg.isascii() and arg.isdecimal():
                     return int(arg)
+                if url := _PR_URL.fullmatch(arg):
+                    return int(url[2]) if url[1].lower() == origin_repository(place.path) else None
                 if arg not in {
                     "--squash",
                     "--merge",
@@ -164,8 +187,9 @@ def _pr_number(event: HookEvent, place: Location, outcome: bool | None) -> int |
                 }:
                     break
             else:
-                # With no explicit argument gh operates on this branch.
-                link = associations.read(place)
+                # Branch deletion can leave the hook on a different branch.
+                # Don't use the base branch's task for a selector-free merge.
+                link = None if "--delete-branch" in args else associations.read(place)
                 if link and link.pr and link.pr.repository == origin_repository(place.path):
                     return link.pr.number
     elif not re.fullmatch(
@@ -179,18 +203,13 @@ def _pr_number(event: HookEvent, place: Location, outcome: bool | None) -> int |
     matches = set()
     for response in _responses(event.raw):
         if isinstance(response, dict):
-            if response.get("merged") is False:
+            merging = (event.tool_name or "").endswith("merge_pull_request")
+            if merging and response.get("merged") is False:
                 return None
-            if (
-                response.get("merged") is True
-                and (event.tool_name or "").endswith("merge_pull_request")
-                and isinstance(data, dict)
-            ):
-                repo = (
-                    data.get("repository_full_name")
-                    or data.get("repo_full_name")
-                    or (f"{data.get('owner')}/{data.get('repo')}")
-                )
+            if merging and response.get("merged") is True and isinstance(data, dict):
+                repo = data.get("repository_full_name") or data.get("repo_full_name")
+                if not repo and data.get("owner") and data.get("repo"):
+                    repo = f"{data['owner']}/{data['repo']}"
                 value = str(
                     data.get("pr_number") or data.get("pullNumber") or data.get("pull_number")
                 )
@@ -200,9 +219,7 @@ def _pr_number(event: HookEvent, place: Location, outcome: bool | None) -> int |
         if isinstance(response, str):
             # Without an exit status, only a standalone URL is positive evidence.
             for line in response.splitlines() if outcome else [response]:
-                match = re.fullmatch(
-                    r"https://([^/]+/[^/]+/[^/]+)/pull/([1-9][0-9]*)", line.strip()
-                )
+                match = _PR_URL.fullmatch(line.strip())
                 if match:
                     matches.add((match[1].lower(), int(match[2])))
     if len(matches) == 1:
@@ -303,7 +320,7 @@ def observe(host: Host, event: HookEvent) -> str | None:
         return None
     if event.event not in ("session_start", "stop"):
         try:
-            number = _pr_number(event, location, outcome)
+            number = _pr_number(host, event, location, outcome)
         except ValueError:  # Unparseable shell quoting or incomplete host JSON.
             return None
         if not number:
@@ -332,7 +349,9 @@ def observe(host: Host, event: HookEvent) -> str | None:
         with suppress(GitError, ValueError, OSError):
             commits = reconcile(location, rules, now - timedelta(days=1))
             if commits and location.branch not in {"main", "master", local_default(location.path)}:
-                committed = commits[0].location.head
+                tip = primary_tip(location.path)
+                if any(item.location.head == tip for item in commits):
+                    committed = tip
         if event.stop_hook_active:
             return None
         return reminders.check(project, location, session, now, committed=committed)
@@ -347,8 +366,9 @@ def observe(host: Host, event: HookEvent) -> str | None:
             return None
         place = location.model_copy(update={"head": live.checkout.head})
         record(Evidence(kind="start", at=now, source=host, location=place), call=call)
-        if reminders.muted(place, now):
-            return None
+        with suppress(OSError, ValueError):
+            if reminders.muted(place, now):
+                return None
         from wade.services.delivery import records
 
         with suppress(records.DeliveryError):

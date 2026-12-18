@@ -998,6 +998,10 @@ For work done outside a run, link the task before merging. Let `wade status`
 see the PR while the branch is checked out, especially if you plan to delete
 the branch on merge. WADE checks the linked PR, head and destination again
 before closing. Confirm only when this PR delivers the whole task.
+If the PR changes base, verify the new destination, then run `wade unlink`
+and `wade link TASK` again before merging. Use the PR number when merging
+with branch deletion. If the tool reports no PR identity, `wade status`
+can pick up the change on refresh.
 
 #### Control reminders
 

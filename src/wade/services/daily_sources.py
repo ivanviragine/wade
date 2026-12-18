@@ -186,14 +186,9 @@ def link(
                 # Repeating a link must not reset the start of the task's work.
                 after = before.model_copy(update={"task": task})
             else:
-                after = before.model_copy(
-                    update={
-                        "checkout": place,
-                        "task": task,
-                        "linked_at": after.linked_at,
-                        "started_at": None,
-                    }
-                )
+                # Preserve identity for resume, but verify the current head
+                # and destination again for this new task association.
+                after = after.model_copy(update={"pr": before.pr, "pr_node_id": before.pr_node_id})
         if start and not after.started_at:
             after = after.model_copy(update={"started_at": datetime.now(UTC)})
         if (

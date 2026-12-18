@@ -64,14 +64,17 @@ def _remember(
         current = Notice(
             observed=task.observed_at, mismatch=_digest(task, status), stage=stage, pr=pr
         )
-        if old and (decline or snooze or old.observed > current.observed):
+        if decline or snooze:
+            if not old or old.mismatch != current.mismatch:
+                raise ValueError("The suggestion changed. Check wade status before hiding it.")
+            current = old
+            current.declined = decline
+            current.until = datetime.now(UTC) + timedelta(days=1) if snooze else None
+        elif old and old.observed > current.observed:
             current = old
         elif old and old.mismatch == current.mismatch:
             current.declined = old.declined
             current.until = old.until
-        if (decline or snooze) and current.mismatch == _digest(task, status):
-            current.declined = decline
-            current.until = datetime.now(UTC) + timedelta(days=1) if snooze else None
         if not safe_state.atomic_write_state_file(
             home, folder, name, current.model_dump_json().encode()
         ):

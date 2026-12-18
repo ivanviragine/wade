@@ -289,6 +289,8 @@ def _proposal(
     scope = ""
     if target == "done" and not hiding:
         managed = [r.delivery for r in work.local if r.delivery]
+        if len(work.pulls) != 1 or len(managed) > 1 or (not managed and len(work.local) != 1):
+            raise ValueError("Cannot verify one complete delivery.")
         if managed:
             run = records.load(project.common_dir, managed[0].run_id)
             if run.preview.key != task.key or run.pr != work.pulls[0].key:

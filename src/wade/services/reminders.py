@@ -69,8 +69,11 @@ def muted(place: Location, now: datetime) -> bool:
     """A branch snooze also silences the general startup briefing."""
     if _paused(place.common_dir):
         return True
-    with _state(place, associations.read(place), now) as state:
-        return bool(state.quiet and now < state.quiet)
+    raw = safe_state.read_state_file(
+        Path.home(), _folder(place.common_dir), associations.filename(place)
+    )
+    until = Branch.model_validate_json(raw).quiet if raw else None
+    return bool(until and now < until)
 
 
 @contextmanager
@@ -144,13 +147,16 @@ def _refresh(
     notice = (
         status_hints.latest(place.common_dir, source.task.key) if source and source.task else None
     )
-    # Only a fresh observation of the same PR can settle a hook signal.
+    # A signal before the first verified link is tentative. A fresh task
+    # view can show that a maintainer acted on somebody else's PR here.
     if state.pr_at and (
         now - state.pr_at >= _EXPIRY
         or (
             notice
             and notice.observed >= state.pr_at
-            and notice.pr == state.pr
+            and (
+                notice.pr == state.pr or not source or not source.pr or source.pr.number != state.pr
+            )
             and (not state.source_branch or not notice.mismatch or not notice.visible(now))
         )
     ):
@@ -204,9 +210,12 @@ def check(
         # older history, including a commit inherited from the base branch.
         if place.head:
             state.initial_head = place.head
-        if committed and committed != (state.initial_head or (link and link.checkout.head)):
+        baseline = state.initial_head or (link and link.checkout.head)
+        if committed and baseline and committed != baseline:
             state.committed = True
             state.first_edit = state.first_edit or now
+        if committed:
+            state.initial_head = committed
         if paths:
             state.first_edit = state.first_edit or now
             for path in paths:
@@ -214,13 +223,16 @@ def check(
                     break
                 state.paths.add(hashlib.sha256(path.encode()).hexdigest())
         if pr:
+            if state.pr != pr:
+                state.reset()
             state.pr, state.pr_at, state.source_branch = pr, now, source_branch
-            state.reset()
         started_at = link.started_at if link else None
         notice = _refresh(state, project, place, link, now)
         reason = state.reason
         if not reason or not deliver or state.ignored or _paused(place.common_dir):
             return None
+        if state.pr_at and state.shown and not state.source_branch and not (link and link.pr):
+            return None  # One refresh request until the provider confirms this branch's PR.
         if state.quiet or state.snoozed:
             if any(until and now < until for until in (state.quiet, state.snoozed)):
                 return None

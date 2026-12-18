@@ -25,7 +25,7 @@ from tests.integration.test_daily import (
 from wade.cli.main import app
 from wade.models.continuity import PullRequestKey
 from wade.models.run import Pull
-from wade.services import approval, task_status
+from wade.services import approval, daily, task_status
 from wade.services.observer import observe
 from wade.utils.http import HTTPClient
 
@@ -166,6 +166,48 @@ def test_verified_ready_draft_and_completion_from_the_same_tool(
     ]
 
 
+def test_no_false_dismissal_if_another_session_changed_the_suggestion(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = clickup(monkeypatch)
+    connect()
+    cli("start", "PAY-142")
+
+    def decline(*_args: object) -> bool:
+        request("/api/v2/task/86Ab", timeout=1)["status"]["status"] = "In Progress"
+        daily.collect("client")
+        return False
+
+    monkeypatch.setattr(approval, "confirm_action", decline)
+    output = cli("task", "update", "PAY-142", "--status", "In Progress", ok=False)
+    assert "suggestion changed" in output
+    assert "dismissed" not in output
+
+
+def test_relink_to_verify_a_changed_target_and_skip_broken_history(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    clickup(monkeypatch, status="In Progress")
+    connect()
+    opened = pull()
+    github(monkeypatch, [opened])
+    assert result("start", "PAY-142")["suggestion"] == "In Review"
+    [saved] = (Path.home() / ".wade" / "personal" / "links").glob("*/*.json")
+    bad = saved.with_name("unreadable.json")
+    bad.write_text("{bad")
+    view = result("status")
+    assert "unreadable local link" in json.dumps(view["coverage"])
+    assert view["work"][0]["suggestion"] == "In Review"
+    github(monkeypatch, [dict(opened, baseRefName="integration")])
+    assert not result("status")["work"][0]["suggestion"]
+    assert not result("start", "PAY-142")["suggestion"]
+    cli("unlink")
+    assert result("start", "PAY-142")["suggestion"] == "In Review"
+    assert json.loads(saved.read_text())["pr_base"] == "integration"
+    assert bad.read_text() == "{bad"
+
+
 def test_decline_in_chat_and_keep_binary_tasks_open(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -198,6 +240,14 @@ def test_finish_personal_pr_on_its_integration_branch(
     tasks.write_text("# Team\n\n## #001 Fix retry\n\n## #1 One more\n")
     git("add", "team.md")
     git("commit", "-qm", "test: work list")
+    # Keep the GitHub identity for the provider fixture, but check the actual
+    # advertised destination against a bare Git remote in this sandbox.
+    origin = project.parent / "published.git"
+    git("init", "--bare", "-q", str(origin))
+    git("-C", str(origin), "symbolic-ref", "HEAD", "refs/heads/main")
+    git("config", f"url.{origin.as_uri()}.insteadOf", ORIGIN)
+    assert git("remote", "get-url", "origin") == origin.as_uri()
+    git("push", "-q", str(origin), "HEAD:refs/heads/main", "HEAD:refs/heads/feature/payments")
     git("switch", "-qc", "retry")
     cli("repo", "add", "--as", "client", "--provider", "markdown", "--tasks-file", "team.md")
     github(monkeypatch, [])
@@ -225,7 +275,6 @@ def test_finish_personal_pr_on_its_integration_branch(
     )
     lookup = Mock(return_value=remote)
     monkeypatch.setattr(task_status.github, "read", lookup)
-    monkeypatch.setattr(task_status, "remote_target", lambda *args: ("main", remote.base, head))
     for changed in (dict(merged, id="other"), dict(merged, baseRefName="other")):
         github(monkeypatch, [changed])
         assert not any(w["suggestion"] for w in result("status")["work"])
@@ -236,11 +285,14 @@ def test_finish_personal_pr_on_its_integration_branch(
     (project / "later").unlink()
     lookup.return_value = remote.model_copy(update={"node_id": "replacement"})
     args = ("task", "close", "001")
-    cli(*args, "--apply", ok=False)
+    assert "merged PR changed" in cli(*args, "--apply", ok=False)
     lookup.return_value = remote
+    assert "Cannot confirm the merge" in cli(*args, "--apply", ok=False)
+    git("push", "-q", str(origin), "HEAD:refs/heads/feature/payments")
     git("switch", "-q", "-")
     git("branch", "-D", "retry")
     assert "feature/payments" in cli(*args, ok=False)
     assert "Verified" in cli(*args, "--apply")
     assert "closed" in tasks.read_text() and "## #1 One more" in tasks.read_text()
     assert "Already" in cli(*args, "--apply")
+    assert "closed" in cli("start", "001", ok=False)

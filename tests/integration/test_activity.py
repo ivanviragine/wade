@@ -736,10 +736,37 @@ def test_pr_refresh_requires_a_successful_action_in_this_repo(home: Path) -> Non
         tool_input={"command": "gh pr merge 26"},
         tool_response={"success": True},
     )
+    # A PR can be returned with merged=false when creation or a draft
+    # transition succeeds. A title edit is unrelated to task status.
+    for number, change in ((27, {"draft": False}), (32, {"title": "renamed"})):
+        fire(
+            "cursor",
+            "afterMCPExecution",
+            toolName="update_pull_request",
+            toolInput=change,
+            result_json=json.dumps(
+                {"merged": False, "html_url": f"https://github.com/org/client/pull/{number}"}
+            ),
+        )
+    for command in (
+        "gh pr ready https://github.com/org/client/pull/28",
+        "gh pr ready https://github.com/other/client/pull/29",
+        "gh pr merge 30 --disable-auto",
+        "gh pr merge 31 --auto",
+    ):
+        fire(
+            "claude",
+            "PostToolUse",
+            tool_name="Bash",
+            tool_input={"command": command},
+            tool_response={"interrupted": False, "stdout": "", "stderr": ""},
+        )
     assert [(e.kind, e.pr) for e in events()] == [
         ("pr_action", 23),
         ("pr_action", 24),
         ("pr_action", 25),
+        ("pr_action", 27),
+        ("pr_action", 28),
     ]
 
 
@@ -997,6 +1024,9 @@ def test_first_stop_skips_inherited_history_and_a_new_commit_counts(
     from tests.integration.test_daily import clickup, connect
 
     root = Path.cwd()
+    (root / "peer").touch()
+    git(root, "add", "peer")
+    git(root, "-c", "user.email=peer@example.com", "commit", "-qm", "feat: another contributor")
     git(root, "switch", "-qc", "new")
     clickup(monkeypatch)
     connect()
@@ -1010,6 +1040,38 @@ def test_first_stop_skips_inherited_history_and_a_new_commit_counts(
     (root / "next").touch()
     assert not fire("claude", "SessionStart")
     assert [e for e in events() if e.kind == "commit" and "change" in e.paths]
+
+
+def test_unrelated_pr_does_not_keep_reminding_and_a_broken_cache_preserves_the_briefing(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.integration.test_daily import ORIGIN, clickup, connect, github, pull
+
+    root = Path.cwd()
+    git(root, "remote", "add", "origin", ORIGIN)
+    clickup(monkeypatch, status="In Progress")
+    github(monkeypatch, [pull(201, headRefName="elsewhere")])
+    connect()
+    cli("link", "PAY-142")
+    note = fire(
+        "claude",
+        "PostToolUse",
+        tool_name="Bash",
+        tool_input={"command": "gh pr merge 201"},
+        tool_response={"exit_code": 0},
+    )
+    assert "PR #201" in (note or "")
+    place = locate(root)
+    assert place
+    project = personal.by_alias("client")
+    assert not reminders.check(project, place, "other", datetime.now(UTC) + timedelta(hours=1))
+    cli("status")
+    assert "No pending" in cli("reminders")
+    cli("park", "--next", "Try again tomorrow")
+    [cache] = (home / ".wade" / "personal" / "reminders").glob("*/*.json")
+    cache.write_text("partial")
+    assert "wade resume" in (fire("claude", "SessionStart") or "")
+    assert json.loads(invoke("codex", "Stop", root, cwd=str(root))) == {"continue": True}
 
 
 def test_pr_merge_on_another_branch_and_mcp_scope(

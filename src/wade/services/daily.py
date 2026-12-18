@@ -121,7 +121,8 @@ def _local(project: Registration, day: date) -> ProjectFacts:
                 )
     # A merge can switch or remove the checkout. Keep a previously observed
     # link in scope only while its PR still appears on the current page.
-    for saved_link in associations.saved_links(project.common_dir):
+    notices = None if rules.tasks or rules.lists else facts.gaps
+    for saved_link in associations.saved_links(project.common_dir, notices=notices):
         old = saved_link.checkout
         if not old.branch:
             continue
@@ -476,11 +477,15 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
                 and link.pr_node_id
                 and (
                     link.pr_node_id != pull.node_id
-                    or link.pr_base != pull.base
+                    or (link.pr_base and link.pr_base != pull.base)
                     or (not local.snapshot and link.pr_head != pull.head)
                 )
             ):
                 ambiguous = True
+                if link.pr_node_id == pull.node_id and link.pr_base and link.pr_base != pull.base:
+                    facts.gaps.append(
+                        "PR target changed. Verify it, then unlink and link again before merging."
+                    )
             related = _related(facts, pull)
             if (
                 task
