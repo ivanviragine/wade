@@ -308,18 +308,30 @@ def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> 
         )
     # Reuse the same ambiguity, tracker and exclusion checks as status. Never
     # assign another PR or update an unrelated checkout while resolving a miss.
-    facts.local = {
+    matches = {
         name: row
         for name, row in facts.local.items()
         if name in candidates and _match(facts, row, None) == [pull]
     }
-    if len(facts.local) > 1:
+    if len(matches) > 1:
         raise continuity.ContinuityError("Several checkpoints match. Choose one with --repo PATH.")
-    if not facts.local:
+    if not matches:
+        advice = "Inspect the links with wade status --offline."
+        if pull.head_repository == repository and any(
+            name in candidates
+            and row.snapshot
+            and row.location.branch == pull.branch
+            and row.location.head != pull.head
+            for name, row in facts.local.items()
+        ):
+            advice = (
+                "If the matching branch can fast-forward to the PR tip, update it, "
+                "run wade park and retry. Otherwise inspect the links with wade status --offline."
+            )
         raise continuity.NoCheckpointError(
-            f"PR #{number} is {pull.state}. No unique parked checkout matches its branch and "
-            "commit. Use wade status --offline to inspect the links."
+            f"PR #{number} is {pull.state}. No unique handoff matches its branch and tip. {advice}"
         )
+    facts.local = matches
     # The provider read may have overlapped another terminal parking new work
     # on the same branch. A link belongs only to the handoff we actually saw.
     local = next(iter(facts.local.values()))

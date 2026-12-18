@@ -209,23 +209,32 @@ def _ready_review(run: Run) -> ReviewChoice | None:
     if not run.pr or not pr or pr.draft or not publication.pushed or publication.pushed != run.head:
         return None
     choice = run.preview.recipe.pr_review
-    if not choice or (choice.runner != "magoo" and not recipients(choice)):
+    if not choice or (choice.runner == "github" and not (choice.bots or choice.reviewers)):
+        return None
+    return choice
+
+
+def _requestable_review(run: Run) -> ReviewChoice | None:
+    """Automatic GitHub bots have review status but need no launch request."""
+    choice = _ready_review(run)
+    if choice and choice.runner == "github" and not recipients(choice):
         return None
     return choice
 
 
 def review_on_exit(run: Run) -> ReviewChoice | None:
-    choice = _ready_review(run)
+    choice = _requestable_review(run)
     if choice and choice.optional and not run.request_review:
         return None
     return choice
 
 
-def magoo_status_hint(run: Run) -> str:
-    choice = review_on_exit(run)
-    if not choice or choice.runner != "magoo":
+def review_status_hint(run: Run) -> str:
+    choice = _ready_review(run)
+    if not choice or (choice.optional and not run.request_review and not choice.automatic):
         return ""
-    return f"\nMagoo review status · {_command(run, request=False)}"
+    name = "Magoo" if choice.runner == "magoo" else "GitHub"
+    return f"\n{name} review status · {_command(run, request=False)}"
 
 
 def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
@@ -335,7 +344,7 @@ def request(run: Run, health: PullHealth, *, launch: bool = False) -> str:
 
 def after_launch(run: Run, reply: Reply) -> Reply:
     """Ask in the launching terminal only after the writer has its PR link and exits."""
-    choice = _ready_review(run)
+    choice = _requestable_review(run)
     if reply.kind != "published" or not choice or not run.pr:
         return reply
     try:

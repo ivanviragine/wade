@@ -658,14 +658,15 @@ def test_resume_miss_does_not_claim_a_different_pr_or_overwrite_a_link(
     git("remote", "add", "origin", ORIGIN)
     cli("repo", "add")
     cli("park")
-    for row in (
-        pull(108),
-        pull(headRepository={"nameWithOwner": "someone/fork"}),
-        pull(headRefOid="a" * 40),
-        pull(headRefName="unrelated"),
+    for rows in (
+        [pull(108)],
+        [pull(headRepository={"nameWithOwner": "someone/fork"})],
+        [pull(headRefName="unrelated")],
+        [pull(), pull(108)],
     ):
-        github(monkeypatch, [row])
-        cli("resume", "--pr", "107", ok=False)
+        github(monkeypatch, rows)
+        error = cli("resume", "--pr", "107", ok=False)
+        assert "wade park" not in error
         assert result("resume")["checkpoint"]["links"]["pr"] is None
     request = github(monkeypatch, [pull()])
     request.return_value.returncode = 1
@@ -738,6 +739,19 @@ def test_path_lookup_keeps_an_existing_pr_unambiguous(
     assert "another checkout" in cli("resume", "--pr", "107", "--repo", str(sibling), ok=False)
     assert result("resume", "--pr", "107")["checkpoint"]["next_action"] == "Original"
     request.assert_not_called()
+
+
+def test_remote_pr_advance_explains_how_to_refresh_a_park(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add")
+    cli("park", "--next", "Keep the local change")
+    github(monkeypatch, [pull(headRefOid="a" * 40)])
+    error = cli("resume", "--pr", "107", ok=False)
+    assert "PR #107" in error and "fast-forward" in error and "wade park" in error
+    saved = result("resume", "--offline")["checkpoint"]
+    assert saved["links"]["pr"] is None and saved["next_action"] == "Keep the local change"
 
 
 def test_a_new_live_head_cannot_link_an_older_checkpoint(

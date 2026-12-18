@@ -349,7 +349,7 @@ Use an explicit choice such as `wade implement 42 --recipe rigorous` first, then
 
 `wade implement 42 --recipe pr-only` is an explicit shortcut for a trivial change. Show who will review the published PR, such as the team's designated reviewer, a configured bot or Magoo. Confirm the review path before publishing. If the project requires internal review or no PR reviewer is available, explain why and offer `quick-fix`. Never switch silently.
 
-Run the normal sync, tests, documentation assessment and publication checks. Record both internal stages as skipped. A successful push can leave the task **ready for review · PR review pending**. The same PR review requirement applies to a custom recipe that skips internal implementation review.
+Run the normal sync, tests, documentation assessment and publication checks. Record both internal stages as skipped. After a successful push, show the PR link and a read-only command to check the current review status. A saved reply can outlive the review. The same PR review requirement applies to a custom recipe that skips internal implementation review.
 
 ### Edit a project recipe
 

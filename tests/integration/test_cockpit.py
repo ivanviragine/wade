@@ -68,6 +68,23 @@ def test_today_separates_old_merges_but_keeps_fresh_evidence_and_parked_work(
     assert "PR #101 merged" in cli("standup", "--offline", "--date", yesterday[:10])
 
 
+def test_old_merge_with_unparked_edits_is_current(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    cli("repo", "add")
+    yesterday = (datetime.now().astimezone() - timedelta(days=1)).isoformat()
+    old = test_daily.pull(state="MERGED", createdAt=yesterday, mergedAt=yesterday)
+    test_daily.github(monkeypatch, [old])
+    (project / "followup.py").write_text("new work\n")
+    today = result("today")
+    assert any(p["key"]["number"] == 107 for w in today["work"] for p in w["pulls"])
+    view = cockpit.overview(".", offline=True, quota=None)
+    (card,) = [c for c in view.cards if c.work.pulls]
+    assert not card.earlier_merge and card.action and "changes" in card.action.reason
+    assert not any(r.events or r.checkpoint for r in card.work.local)
+
+
 def test_mixed_daily_work_matches_cli_without_launch_or_write(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
