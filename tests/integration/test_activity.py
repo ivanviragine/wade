@@ -20,7 +20,7 @@ from typer.testing import CliRunner
 from wade.cli.main import app
 from wade.git.activity import locate
 from wade.models.activity import Host
-from wade.services import activity, continuity, personal, registration
+from wade.services import activity, continuity, personal, registration, reminders
 from wade.services.observer import observe
 
 runner = CliRunner()
@@ -72,6 +72,9 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
             _, meta, body = file.read_text().split("---", 2)
             name = yaml.safe_load(meta)["name"]
             assert name == directory.replace("-", sep)
+            if not intent:
+                assert "start --json -- PAY-142" in body
+                assert "reminders snooze" in body and "--apply -- PAY-142" in body
             assert prefix + name in output and prefix + name in inventory
             command = shlex.split(body.split("```sh\n")[1].split("\n")[0])
             assert command == [sys.executable, "-I", "-m", "wade", *([intent] if intent else [])]
@@ -108,6 +111,10 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
         )
 
     invoke_skill(".agents", "", "link", "001")
+    started = json.loads(invoke_skill(".cursor", "", "start", "--json", "--", "001"))
+    assert started["task"]["key"]["task_id"] == "001"
+    assert "paused" in invoke_skill(".agents", "", "reminders", "pause")
+    assert "resumed" in invoke_skill(".claude", "", "reminders", "resume")
     invoke_skill(".agents", "", "park", "--next", "Check retry")
     cli("activity", "off")
     assert len(list(home.glob(".*/skills/wade*/SKILL.md"))) == 15
@@ -500,7 +507,9 @@ def test_commit_times_dry_run_stop_and_repeated_import(home: Path) -> None:
     (root / "two\nlines").touch()
     git(root, "add", "two\nlines")
     git(root, "commit", "-qm", "PRIVATE-COMMIT-MESSAGE")
-    assert invoke("codex", "Stop", root, cwd=str(root), session_id="one") == ""
+    assert json.loads(invoke("codex", "Stop", root, cwd=str(root), session_id="one")) == {
+        "continue": True
+    }
     commits = [e for e in events() if e.kind == "commit"]
     assert len(commits) == 2
     assert {e.paths for e in commits} == {("README.md",), ("two\nlines",)}
@@ -911,6 +920,196 @@ def test_hook_matching_and_nested_results_in_an_unconfigured_repo(home: Path) ->
 
 
 @pytest.mark.parametrize("tool", ["claude", "codex", "cursor"])
+def test_pr_reminder_in_the_installed_tool(
+    home: Path, monkeypatch: pytest.MonkeyPatch, tool: Host
+) -> None:
+    from tests.integration.test_daily import ORIGIN, clickup, connect, github, pull
+
+    root = Path.cwd()
+    git(root, "remote", "add", "origin", ORIGIN)
+    git(root, "switch", "-qc", "fix/retry")
+    request = clickup(monkeypatch, status="In Progress")
+    fetch = github(monkeypatch, [pull(isDraft=True)])
+    connect()
+    cli("start", "PAY-142")
+    request.reset_mock()
+    fetch.reset_mock()
+    fields = {"cwd": str(root), "session_id": "private-session-name"}
+    if tool == "cursor":
+        msg = invoke(
+            tool, "afterShellExecution", root, **fields, command="gh pr ready 107", exit_code=0
+        )
+    else:
+        msg = invoke(
+            tool,
+            "PostToolUse",
+            root,
+            **fields,
+            tool_name="Bash" if tool == "claude" else "exec_command",
+            tool_input={"command": "gh pr ready"}
+            if tool == "claude"
+            else {"cmd": "gh pr ready 107"},
+            tool_response={"exit_code": 0},
+        )
+    stop = "stop" if tool == "cursor" else "Stop"
+    finished = json.loads(invoke(tool, stop, root, **fields))
+    if tool == "claude":
+        assert "PR #107" in json.loads(msg)["hookSpecificOutput"]["additionalContext"]
+        assert finished == {"continue": True}
+    elif tool == "cursor":
+        assert not msg and "PR #107" in finished["followup_message"]
+    else:
+        assert not msg and finished["decision"] == "block" and "PR #107" in finished["reason"]
+    assert json.loads(invoke(tool, stop, root, **fields)) == {"continue": True}
+    assert json.loads(invoke(tool, stop, root, **fields, stop_hook_active=True)) == {
+        "continue": True
+    }
+    assert "private-session-name" not in "".join(
+        f.read_text() for f in (home / ".wade").rglob("*.json")
+    )
+    assert not fetch.called and not request.called
+
+    github(monkeypatch, [pull()])
+    assert "In Review" in cli("status")
+    place = locate(root)
+    assert place
+    project = personal.by_alias("client")
+    now = datetime.now(UTC)
+
+    def remind(minutes: int) -> str | None:
+        return reminders.check(
+            project, place, f"{tool}:private-session-name", now + timedelta(minutes=minutes)
+        )
+
+    assert not remind(29)
+    assert "PR #107" in (remind(31) or "")
+    assert not remind(50)
+    cli("task", "update", "PAY-142", "--status", "In Review", "--dismiss")
+    cli("link", "PAY-142")
+    assert not json.loads(cli("status", "--json"))["work"][0]["suggestion"]
+    assert not remind(65)
+    assert "No pending" in cli("reminders")
+
+
+def test_first_stop_skips_inherited_history_and_a_new_commit_counts(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.integration.test_daily import clickup, connect
+
+    root = Path.cwd()
+    git(root, "switch", "-qc", "new")
+    clickup(monkeypatch)
+    connect()
+    assert not fire("codex", "SessionStart")
+    assert not fire("codex", "Stop")
+    (root / "change").touch()
+    git(root, "add", "change")
+    git(root, "commit", "-qm", "fix: retry")
+    assert "without a linked task" in (fire("codex", "Stop") or "")
+    cli("reminders", "snooze", "2h", "--branch")
+    (root / "next").touch()
+    assert not fire("claude", "SessionStart")
+    assert [e for e in events() if e.kind == "commit" and "change" in e.paths]
+
+
+def test_pr_merge_on_another_branch_and_mcp_scope(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.integration.test_daily import ORIGIN, clickup, connect, github, pull
+
+    root = Path.cwd()
+    git(root, "remote", "add", "origin", ORIGIN)
+    git(root, "switch", "-qc", "retry")
+    clickup(monkeypatch, status="In Review")
+    opened = pull()
+    github(monkeypatch, [opened])
+    connect()
+    cli("start", "PAY-142")
+    git(root, "switch", "-q", "-")
+    git(root, "branch", "-D", "retry")
+    for repo, merged in (("elsewhere", True), ("client", False), ("client", True)):
+        assert not fire(
+            "codex",
+            "PostToolUse",
+            tool_name="mcp__github__merge_pull_request",
+            tool_input={"owner": "Acme", "repo": repo, "pullNumber": 107},
+            tool_response={"merged": merged},
+        )
+    assert [(e.location.branch, e.pr) for e in events() if e.pr] == [("retry", 107)]
+    assert "PR #107" in (fire("codex", "Stop") or "")
+    github(monkeypatch, [dict(opened, state="MERGED", mergedAt=datetime.now(UTC).isoformat())])
+    assert "Done" in cli("status")
+    assert "PR change" in cli("reminders")
+    cli("task", "update", "PAY-142", "--status", "Done", "--dismiss")
+    assert "No pending" in cli("reminders")
+
+
+def test_reminder_controls_keep_evidence_and_respect_timing(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.integration.test_daily import clickup, connect
+
+    request = clickup(monkeypatch)
+    connect()
+    project, place = personal.by_alias("client"), locate(Path.cwd())
+    assert place
+
+    def hint(minutes: int, **kwargs: object) -> str | None:
+        return reminders.check(project, place, "same", now + timedelta(minutes=minutes), **kwargs)
+
+    def edit(name: str) -> None:
+        assert not fire(
+            "claude",
+            "PostToolUse",
+            tool_name="Edit",
+            tool_use_id=str(len(events())),
+            tool_input={"file_path": name},
+        )
+
+    now = datetime.now(UTC)
+    edit("one")
+    assert not hint(29)
+    assert "without a linked task" in (hint(31) or "")
+    assert not hint(149) and hint(151)
+    for name in ("two", "three", "four", "five"):
+        edit(name)
+    assert "Ignored" in cli("reminders", "ignore")
+    assert not hint(300)
+    assert "Ignored" in cli("reminders")
+    cli("link", "PAY-142")
+    now = datetime.now(UTC)
+    edit("one")
+    assert not hint(29)
+    assert "still appears pending" in (hint(31) or "")
+    assert not hint(149) and hint(151)
+    for i in range(3):
+        edit(str(i))
+    assert "paused" in cli("reminders", "pause")
+    edit("five")
+    assert "paused" in cli("reminders")
+    assert not hint(301, pr=107)
+    assert len([e for e in events() if e.kind == "edit"]) == 10
+    assert "resumed" in cli("reminders", "resume")
+    assert "PR #107" in (hint(302) or "")
+    cli("reminders", "snooze", "2h")
+    assert not hint(110)
+    assert "PR #107" in (hint(125) or "")
+    cli("reminders", "snooze", "2h", "--branch")
+    assert not hint(90, pr=110)
+    assert "PR #110" in (hint(123) or "")
+    assert "Branch" in cli("reminders", "snooze", "tomorrow", "--branch")
+    cli("reminders", "pause", "2h", success=False)
+    cli("reminders", "snooze", "999d", success=False)
+    cli("unlink")
+    cli("link", "PAY-142")
+    request("/api/v2/task/86Ab", timeout=1)["status"]["status"] = "In Progress"
+    cli("status")
+    now = datetime.now(UTC) + timedelta(days=1)
+    assert "four hours" in (hint(1) or "")
+    assert not hint(240) and hint(242)
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex", "cursor"])
 def test_installed_hooks_spend_a_status_hint_only_on_a_supported_event(
     home: Path, monkeypatch: pytest.MonkeyPatch, tool: Host
 ) -> None:
@@ -953,6 +1152,19 @@ def test_installed_hooks_spend_a_status_hint_only_on_a_supported_event(
             tool_response={"success": True},
         )
 
+    # Four earlier distinct paths plus the successful edit above meet the
+    # threshold. Cursor can surface it only on a later supported event.
+    for i in range(4):
+        assert (
+            fire(
+                "claude",
+                "PostToolUse",
+                tool_name="Edit",
+                tool_use_id=f"earlier{i}",
+                tool_input={"file_path": f"earlier{i}.py"},
+            )
+            is None
+        )
     raw = json.loads(edit(1))
     if tool == "cursor":
         note = raw["additional_context"]
@@ -960,7 +1172,7 @@ def test_installed_hooks_spend_a_status_hint_only_on_a_supported_event(
         note = raw["hookSpecificOutput"]["additionalContext"]
     assert "wade today" in note
     assert "wade today" not in edit(2)
-    assert len([e for e in events() if e.kind == "edit"]) == 2
+    assert len([e for e in events() if e.kind == "edit"]) == 6
 
 
 def test_cursor_parked_checkout_keeps_one_ready_pr_hint(

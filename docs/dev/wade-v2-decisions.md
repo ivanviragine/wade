@@ -480,3 +480,15 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Use the same identity in daily suggestions and cleanup.** Include the PR ID in the existing GitHub feed. Match it to the delivery before suggesting task closure, showing local findings or crediting an update in standup. The same issue can reference another PR. Only offer to remove comparison checkouts created for the confirmed PR, even when a different PR used the same number and branch.
 
 **Offer only reviews the current delivery can request.** A teammate's push or a change of target keeps the history useful. Compare the delivered head and target with the existing status response before suggesting a GitHub or Magoo request. Recheck them before acting. For a mistyped PR number, recognize GitHub's specific missing-field error and leave the parked checkout and cached observations alone.
+
+## D2, D4, D9 and D10 · Working in an ordinary conversation
+
+These choices supersede the original one-time hints and terminal-only status approval.
+
+**Use the existing branch.** Starting work here is evidence of intent. Keep `link` useful for investigation without starting, and keep `implement` for managed delivery. The general skill and `wade start` use the same local link and daily view. No new permission mode, background process or second writer is needed.
+
+**Trust chat for the specific task move.** The skill can honor an explicit request, an answer to its offer or a named instruction for a later event in the same conversation. The CLI cannot authenticate a chat reply. An agent with shell access can invoke `--apply` for an eligible status change. This is intentional. Reuse the existing provider checks, fresh proposal, write lock and readback. Keep the terminal default, run-specific preapprovals and other permissions unchanged.
+
+**Separate reminders from evidence.** Keep hooks local. The skill can refresh after a meaningful signal. Waiting for ordinary work to accumulate avoids frequent requests. A PR change is a better moment to ask, so use the host's next supported message and a shorter cooldown. Store bounded path and session hashes for timing. A pause quiets the repository across tools while the daily record keeps growing. Declining a move suppresses that mismatch, even on the next refresh.
+
+**Remember the actual PR before the branch goes away.** An explicit task link and an observed matching PR can outlive the checkout. Confirm the PR identity, head, destination, merge on that branch and current task before applying completion. Ask whether the PR covers all the work because a personal session has no managed coverage receipt. Keep partial deliveries, ambiguous links and unfinished parents open. A merge into an integration branch only delivers there.

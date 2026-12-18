@@ -1,0 +1,246 @@
+"""Ordinary coding sessions should not need a delivery controller."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from tests.integration import test_daily
+from tests.integration.test_daily import (
+    ORIGIN,
+    REPO,
+    cli,
+    clickup,
+    connect,
+    git,
+    github,
+    pull,
+    result,
+    runner,
+)
+from wade.cli.main import app
+from wade.models.continuity import PullRequestKey
+from wade.models.run import Pull
+from wade.services import approval, task_status
+from wade.services.observer import observe
+from wade.utils.http import HTTPClient
+
+project = test_daily.project
+
+
+def test_start_here_then_update_from_a_conversation(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = clickup(monkeypatch)
+    connect()
+    before = git("status", "--porcelain"), git("rev-parse", "HEAD"), git("worktree", "list")
+    cli("link", "PAY-142")
+    assert not result("status")["work"][0]["suggestion"]
+    started = result("start", "PAY-142")
+    assert started["task"]["key"]["task_id"] == "86Ab"
+    assert started["suggestion"] == "In Progress"
+    assert "In Progress" in cli("start", "86Ab")
+    assert result("today")["work"][0]["suggestion"] == "In Progress"
+    assert before == (
+        git("status", "--porcelain"),
+        git("rev-parse", "HEAD"),
+        git("worktree", "list"),
+    )
+
+    task = request("/api/v2/task/86Ab", timeout=1)
+    put = Mock(side_effect=lambda path, *, json: task["status"].update(json))
+    monkeypatch.setattr(HTTPClient, "put", put)
+    monkeypatch.setattr(approval, "under_agent", lambda: True)
+    move = ("task", "update", "PAY-142", "--status", "In Progress")
+    # An explicit status action is distinct from passing a yes through stdin.
+    assert runner.invoke(app, move, input="y\n").exit_code == 1
+    cli(*move, "--apply", "--comment", "not authorized", ok=False)
+    cli("task", "update", "PAY-142", "--apply", ok=False)
+    cli("task", "update", "PAY-142", "--status", "Done", "--apply", ok=False)
+    assert not put.called
+    assert "Verified PAY-142" in cli(*move, "--apply")
+    assert "Already In Progress" in cli(*move, "--apply")
+    put.assert_called_once_with("/api/v2/task/86Ab", json={"status": "In Progress"})
+    assert not result("status")["work"][0]["suggestion"]
+
+
+def test_verified_ready_draft_and_completion_from_the_same_tool(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from crossby.hooks import parse_event
+
+    git("remote", "add", "origin", ORIGIN)
+    git("switch", "-qc", "retry")
+    request = clickup(monkeypatch, status="In Progress")
+    opened = pull()
+    github(monkeypatch, [dict(opened, isDraft=True)])
+    connect()
+    cli("start", "PAY-142")
+    task = request("/api/v2/task/86Ab", timeout=1)
+
+    # Full task reads include children and use the client's default timeout.
+    def get(path: str, params: dict[str, str] | None = None, **options: float) -> object:
+        if params and params.get("include_subtasks") == "true":
+            assert path == "/api/v2/task/86Ab"
+            return task
+        return request(path, params=params, **options)
+
+    monkeypatch.setattr(HTTPClient, "get", Mock(side_effect=get))
+    put = Mock(side_effect=lambda path, *, json: task["status"].update(json))
+    monkeypatch.setattr(HTTPClient, "put", put)
+    monkeypatch.setattr(approval, "under_agent", lambda: True)
+
+    def move(target: str, *, ok: bool = True) -> str:
+        return cli(
+            "task",
+            "update",
+            "--repo",
+            "client",
+            "--status",
+            target,
+            "--apply",
+            "--",
+            "PAY-142",
+            ok=ok,
+        )
+
+    def action(command: str) -> None:
+        event = parse_event(
+            json.dumps(
+                {
+                    "hook_event_name": "PostToolUse",
+                    "cwd": str(project),
+                    "tool_use_id": command,
+                    "tool_name": "exec_command",
+                    "tool_input": {"cmd": command},
+                    "tool_response": {"exit_code": 0},
+                }
+            )
+        )
+        assert observe("codex", event) is None
+        assert "PR change" in cli("reminders")
+
+    action("gh pr ready 107")
+    assert "No matching" in move("In Review", ok=False)
+    assert not put.called
+    github(monkeypatch, [opened])
+    assert "Verified" in move("In Review")
+    assert "No pending" in cli("reminders")
+    action("gh pr ready --undo 107")
+    github(monkeypatch, [dict(opened, isDraft=True)])
+    assert "Verified" in move("In Progress")
+    assert "No pending" in cli("reminders")
+    action("gh pr merge --squash 107")
+    merged = dict(opened, state="MERGED", mergedAt=datetime.now(UTC).isoformat())
+    github(monkeypatch, [merged])
+    head = opened["headRefOid"]
+    remote = Pull(
+        key=PullRequestKey(repository=REPO, number=107),
+        node_id="pr-107",
+        url=opened["url"],
+        branch="retry",
+        head=head,
+        base=opened["baseRefName"],
+        body="",
+        draft=False,
+        state="MERGED",
+        merged_at=merged["mergedAt"],
+        merge_commit=head,
+    )
+    monkeypatch.setattr(task_status.github, "read", Mock(return_value=remote))
+    monkeypatch.setattr(task_status, "remote_target", lambda *args: ("main", remote.base, head))
+    task["subtasks"] = [{"status": {"status": "Open", "type": "open"}}]
+    assert "child tasks" in move("Done", ok=False)
+    task["subtasks"] = []
+    assert "Verified" in move("Done")
+    assert "Already" in move("Done")
+    assert "No pending" in cli("reminders")
+    assert [call.kwargs["json"]["status"] for call in put.call_args_list] == [
+        "In Review",
+        "In Progress",
+        "Done",
+    ]
+
+
+def test_decline_in_chat_and_keep_binary_tasks_open(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = clickup(monkeypatch)
+    connect()
+    cli("start", "PAY-142")
+    args = ("task", "update", "PAY-142", "--status", "In Progress")
+    cli(*args, "--apply", "--dismiss", ok=False)
+    cli(*args, "--snooze", "--apply", ok=False)
+    assert "dismissed" in cli(*args, "--dismiss")
+    assert not result("today")["work"][0]["suggestion"]
+    assert request("/api/v2/task/86Ab", timeout=1)["status"]["status"] == "To Do"
+    cli("unlink")
+    assert not any(w["suggestion"] for w in result("status")["work"])
+    cli("repo", "remove", "client")
+    tasks = project / "issues.md"
+    tasks.write_text("# Tasks\n\n## #001 Investigate a retry\n")
+    cli("repo", "add", "--as", "desk", "--provider", "markdown", "--tasks-file", "issues.md")
+    work = result("start", "001")
+    assert work["task"]["key"]["task_id"] == "001"
+    assert not work["suggestion"] and "In Progress" not in json.dumps(work)
+    assert tasks.read_text().endswith("## #001 Investigate a retry\n")
+
+
+def test_finish_personal_pr_on_its_integration_branch(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    tasks = project / "team.md"
+    tasks.write_text("# Team\n\n## #001 Fix retry\n\n## #1 One more\n")
+    git("add", "team.md")
+    git("commit", "-qm", "test: work list")
+    git("switch", "-qc", "retry")
+    cli("repo", "add", "--as", "client", "--provider", "markdown", "--tasks-file", "team.md")
+    github(monkeypatch, [])
+    cli("start", "001")
+    (project / "fixed.py").write_text("pass\n")
+    git("add", "fixed.py")
+    git("commit", "-qm", "fix: retry")
+    opened = pull()
+    github(monkeypatch, [opened])
+    assert not result("status")["work"][0]["suggestion"]
+    merged = dict(opened, state="MERGED", mergedAt=datetime.now(UTC).isoformat())
+    head = opened["headRefOid"]
+    remote = Pull(
+        key=PullRequestKey(repository=REPO, number=107),
+        node_id="pr-107",
+        url=opened["url"],
+        branch="retry",
+        head=head,
+        base=opened["baseRefName"],
+        body="",
+        draft=False,
+        state="MERGED",
+        merged_at=merged["mergedAt"],
+        merge_commit=head,
+    )
+    lookup = Mock(return_value=remote)
+    monkeypatch.setattr(task_status.github, "read", lookup)
+    monkeypatch.setattr(task_status, "remote_target", lambda *args: ("main", remote.base, head))
+    for changed in (dict(merged, id="other"), dict(merged, baseRefName="other")):
+        github(monkeypatch, [changed])
+        assert not any(w["suggestion"] for w in result("status")["work"])
+    github(monkeypatch, [merged])
+    assert result("status")["work"][0]["suggestion"] == "closed"
+    (project / "later").touch()
+    assert not result("status")["work"][0]["suggestion"]
+    (project / "later").unlink()
+    lookup.return_value = remote.model_copy(update={"node_id": "replacement"})
+    args = ("task", "close", "001")
+    cli(*args, "--apply", ok=False)
+    lookup.return_value = remote
+    git("switch", "-q", "-")
+    git("branch", "-D", "retry")
+    assert "feature/payments" in cli(*args, ok=False)
+    assert "Verified" in cli(*args, "--apply")
+    assert "closed" in tasks.read_text() and "## #1 One more" in tasks.read_text()
+    assert "Already" in cli(*args, "--apply")

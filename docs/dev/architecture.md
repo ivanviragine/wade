@@ -94,6 +94,20 @@ completion of that task. Keep the parent open.
 The [personal commands](skills-system.md#personal-commands) use this same
 installation and command layer.
 
+`start` records intent on the same local association as `link`. It returns
+the matching daily work item and never launches a delivery. A fresh observation
+can pin the PR identity, head and base before the checkout switches branches.
+Only a verified, unambiguous link predating a complete merge can support
+personal closure. A managed run still requires its own coverage proof.
+
+`services/status_hints.py` stores the last observed transition and explicit
+declines. `services/reminders.py` keeps branch counters and session cooldowns
+locally. Crossby formats immediate context or one Stop follow-up. The skill
+refreshes the evidence and handles the conversation. The hooks never call a
+provider. Only the status command accepts `--apply` as a conversational
+decision. It uses the same refreshed evidence, write lock and readback as
+the terminal path. Other approvals stay in `services/approval.py`.
+
 ### Local continuity
 
 `cli/continuity.py` exposes `park` and `resume`. The service in

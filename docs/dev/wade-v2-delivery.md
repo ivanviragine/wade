@@ -47,11 +47,11 @@ Before settling how R1–R3 launch a writer, try attaching a separate local clie
 | ID | Deliverable | Needs | Acceptance example |
 | --- | --- | --- | --- |
 | D1 | Register a repository and enable supported hooks by default | F2 | Without `wade init`, observe a linked worktree while respecting exclusions. Leave a separate clone alone. Repeating setup preserves existing hooks and records each event once. Opting out stops collection. |
-| D2 | Record confirmed activity and recover context quietly | D1 | Replay Claude edits, Codex patches and Cursor events. Include a rename and a failed edit. Clean startup stays silent. Twenty edits produce at most one hint per mismatch, with no per-edit Git scan or network call. Preview local Git history with `wade activity sync --dry-run`. Running the import twice records each change once. |
+| D2 | Record confirmed activity and recover context quietly | D1 | Replay Claude edits, Codex patches and Cursor events. Include a rename and a failed edit. Clean startup stays silent. Coalesce edits, honor reminder cooldowns and pause reminders without stopping collection. Use no per-edit Git scan or network call. Preview local Git history with `wade activity sync --dry-run`. Running the import twice records each change once. |
 | D3 | Connect providers and read tasks, PRs, reviews, threads and CI | F1, F2 | Use project settings or connect ClickUp for a registration using the [existing credential reference](../../README.md#clickup-provider). Respect exclusions. Refresh finds a browser change without a hook. A failed command proves no transition. Label offline sources. |
 | D4 | Link or unlink a branch and combine the evidence | D2, D3, D5 | Park without a task. After refresh verifies a PR opened in the browser, resume that checkpoint by PR number. Without `wade init`, `wade link PAY-142` groups the evidence once without starting a writer or changing ClickUp. Ambiguous work stays visible. A verified mismatch yields a suggestion. |
 | D7 | Expose `status`, `today`, `next` and `standup` | D4 | `next` explains the first actionable item in `today`. A day with zero managed runs still produces a standup with evidence, limitations and explicit plans. |
-| D9 | Package one skill and four read-only shortcuts | D7 | In ordinary Claude Code, Codex and Cursor sessions, inspect status and link work. Park in one tool and resume in another. The shortcuts invoke the same CLI views. |
+| D9 | Package one skill and four read-only shortcuts | D7 | In ordinary Claude Code, Codex and Cursor sessions, use `start` to get a suggestion in place, apply it conversationally and snooze another reminder. Park in one tool and resume in another. The shortcuts invoke the same CLI views. |
 
 ## 2B. First PR
 
@@ -87,7 +87,7 @@ Before settling how R1–R3 launch a writer, try attaching a separate local clie
 
 | ID | Deliverable | Needs | Acceptance example |
 | --- | --- | --- | --- |
-| D10 | Apply an approved status change or task closure | D4, F6 | Verify a ClickUp move to the mapped review status. On GitHub, close a fully delivered task with approval after a verified merge into its selected base. Check the result. Repeating the request makes no second write. A standalone action needs no writer. |
+| D10 | Apply an approved status change or task closure | D4, F6 | Verify a ClickUp move to the mapped review status. On GitHub, close a fully delivered task with approval after a verified merge into its selected base. Check the result. Repeating the request makes no second write. A standalone action needs no writer. Verify a personal PR after checkout changes. Keep other approvals separate. |
 
 **Test together.** Request a fix in the skill and use the host handoff or terminal fallback (D9, R10). Park and resume (D6). Include run records in the daily view (F7, D4) and show the same PR once in `today` and `standup`. Compare approving a ClickUp move from `today` with selecting it under **Edit** at launch (D10). Skip redundant writes for an issue GitHub already closed.
 

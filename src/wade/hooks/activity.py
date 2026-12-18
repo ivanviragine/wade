@@ -6,7 +6,15 @@ import sys
 from contextlib import suppress
 from typing import cast
 
-from crossby.hooks import AIToolID, HookDecision, emit_decision, output_dialect_for, parse_event
+from crossby.hooks import (
+    AIToolID,
+    HookDecision,
+    emit_decision,
+    emit_stop_decision,
+    output_dialect_for,
+    parse_event,
+    stop_dialect_for,
+)
 
 from wade.models.activity import Host
 from wade.services.observer import observe
@@ -23,8 +31,14 @@ def main() -> None:
             return
         if not event.event:
             event = parse_event(payload, event=expected)
-        note = observe(cast(Host, host), event)
-        if note:
+        # A local read error must still produce a valid no-op Stop reply.
+        note = None
+        with suppress(Exception):
+            note = observe(cast(Host, host), event)
+        if event.event == "stop":
+            output = emit_stop_decision(bool(note), note or "", stop_dialect_for(AIToolID(host)))
+            sys.stdout.write(output.stdout)
+        elif note:
             output = emit_decision(
                 HookDecision.context(note), output_dialect_for(AIToolID(host)), event=event.event
             )

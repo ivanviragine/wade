@@ -115,18 +115,36 @@ def _local(project: Registration, day: date) -> ProjectFacts:
                 facts.local[name] = row.model_copy(
                     update={
                         "linked_at": binding.linked_at,
+                        "started_at": binding.started_at,
                         "linked_head": binding.checkout.head,
                     }
                 )
-    if rules.lists or rules.tasks:
-        for saved_link in associations.saved_links(project.common_dir):
-            branch = saved_link.checkout.branch
-            if not branch:
-                continue
-            if not personal.observes(saved_link.checkout, rules):
-                facts.hidden.add(branch)
-            elif saved_link.task and saved_link.checkout.repository == primary.checkout.repository:
-                facts.links.setdefault(associations.filename(saved_link.checkout), saved_link)
+    # A merge can switch or remove the checkout. Keep a previously observed
+    # link in scope only while its PR still appears on the current page.
+    for saved_link in associations.saved_links(project.common_dir):
+        old = saved_link.checkout
+        if not old.branch:
+            continue
+        # An excluded branch stays private even when origin is repointed.
+        if not personal.observes(old, rules):
+            facts.hidden.add(old.branch)
+            continue
+        if not saved_link.task or old.repository != primary.checkout.repository:
+            continue
+        name = associations.filename(old)
+        if name in facts.links:
+            continue
+        if today and saved_link.pr_node_id and saved_link.pr_head:
+            facts.links[name] = saved_link
+            facts.historical.add(name)
+            facts.local[name] = LocalWork(
+                project=project.alias,
+                location=_location(old).model_copy(update={"head": saved_link.pr_head}),
+                linked_at=saved_link.linked_at,
+                linked_head=old.head,
+            )
+        elif rules.lists or rules.tasks:
+            facts.links[name] = saved_link
     daily_delivery.attach(facts, day)
     # Imported history is never a link or a status signal on a later task.
     for name, observations in imported.items():
@@ -365,7 +383,11 @@ def _remember(
     if local.delivery:
         return local
     saved = local.checkpoint
-    if not _fresh(facts, ProviderID.GITHUB) or (link and link.pr == pull.key):
+    if not _fresh(facts, ProviderID.GITHUB):
+        return local
+    if link and link.pr == pull.key and link.pr_head == pull.head:
+        return local
+    if local.snapshot and local.snapshot.checkout.head != pull.head:
         return local
     # A live tip can explain the working copy in status without proving that
     # an earlier handoff on this branch belongs to the same PR.
@@ -382,7 +404,17 @@ def _remember(
     else:
         return local
     try:
-        associations.replace(link, value.model_copy(update={"pr": pull.key}))
+        associations.replace(
+            link,
+            value.model_copy(
+                update={
+                    "pr": pull.key,
+                    "pr_node_id": pull.node_id,
+                    "pr_head": pull.head,
+                    "pr_base": pull.base,
+                }
+            ),
+        )
     except (OSError, ValueError):
         facts.gaps.append("could not remember a PR for resume")
         return local
@@ -438,6 +470,17 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
         pull = matches[0] if len(matches) == 1 else None
         ambiguous = len(matches) > 1 or name in facts.conflicts
         if pull:
+            if (
+                link
+                and link.pr == pull.key
+                and link.pr_node_id
+                and (
+                    link.pr_node_id != pull.node_id
+                    or link.pr_base != pull.base
+                    or (not local.snapshot and link.pr_head != pull.head)
+                )
+            ):
+                ambiguous = True
             related = _related(facts, pull)
             if (
                 task
@@ -609,6 +652,26 @@ def selection(alias: str, state: Registry | None = None) -> Registration:
     return here
 
 
+def start(path: Path, task_id: str) -> Work:
+    """Stay in this checkout and use the same status evidence as the daily views."""
+    link = daily_sources.link(path, task_id, start=True)
+    assert link.task
+    project = personal.registration(link.checkout.common_dir)
+    if project:
+        for work in collect(project.alias).work:
+            if (
+                work.task
+                and work.task.key == link.task.key
+                and any(
+                    row.location.path == link.checkout.path
+                    and row.location.branch == link.checkout.branch
+                    for row in work.local
+                )
+            ):
+                return work
+    raise personal.PersonalError("Task linked. Check the current checkout with wade status.")
+
+
 def collect(
     alias: str | None = None,
     *,
@@ -708,6 +771,7 @@ def collect(
                     tracker,
                     target,
                     allow_edits=not item.pulls,
+                    pr=item.pulls[0].key.number if len(item.pulls) == 1 else None,
                 )
                 if source.project.alias == alias:
                     visible = shown

@@ -84,7 +84,11 @@ class Association(_Fact):
     checkout: Checkout
     task: TaskFact | None = None
     linked_at: AwareDatetime | None = None
+    started_at: AwareDatetime | None = None
     pr: PullRequestKey | None = None
+    pr_node_id: str | None = None
+    pr_head: str | None = None
+    pr_base: str | None = None
 
 
 class Coverage(_Fact):
@@ -132,6 +136,7 @@ class LocalWork(_Fact):
     project: str
     location: Location
     linked_at: AwareDatetime | None = None
+    started_at: AwareDatetime | None = None
     linked_head: str | None = None
     snapshot: Snapshot | None = None
     checkpoint: Checkpoint | None = None

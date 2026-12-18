@@ -16,8 +16,10 @@ from crossby.hooks import SHELL_TOOL_NAMES, HookEvent
 
 from wade.git.activity import locate
 from wade.git.checkout import origin_repository, snapshot
+from wade.git.delivery import local_default
+from wade.git.repo import GitError
 from wade.models.activity import Evidence, Host, Location, Registry
-from wade.services import status_hints
+from wade.services import associations, reminders
 from wade.services.activity import reconcile, record, visible_event
 from wade.services.personal import exclusions, observes, registration, registry, visible_snapshot
 
@@ -128,7 +130,7 @@ def _cwd(event: HookEvent) -> Path | None:
     return None
 
 
-def _pr_number(event: HookEvent, root: Path, outcome: bool | None) -> int | None:
+def _pr_number(event: HookEvent, place: Location, outcome: bool | None) -> int | None:
     # Only request a refresh. A provider read must still verify the PR and state.
     if event.event not in ("post_tool_use", "afterShellExecution", "afterMCPExecution"):
         return None
@@ -142,32 +144,35 @@ def _pr_number(event: HookEvent, root: Path, outcome: bool | None) -> int | None
         if re.search(r"[;&|$<>\x60\n]", command):
             return None
         args = shlex.split(command)
-        if (
-            args[:2] != ["gh", "pr"]
-            or len(args) < 3
-            or args[2] not in {"create", "ready", "merge", "edit"}
-        ):
+        if args[:2] != ["gh", "pr"] or len(args) < 3 or args[2] not in {"create", "ready", "merge"}:
             return None
         if any(
-            a in ("--help", "-h", "--dry-run", "--web") or a.startswith(("-R", "--repo"))
+            a in ("--help", "-h", "--dry-run", "--web", "--auto") or a.startswith(("-R", "--repo"))
             for a in args
         ):
             return None
         if outcome and args[2] != "create":
             for arg in args[3:]:
-                if arg.isdecimal():
+                if arg.isascii() and arg.isdecimal():
                     return int(arg)
                 if arg not in {
                     "--squash",
                     "--merge",
                     "--rebase",
                     "--delete-branch",
-                    "--auto",
                     "--undo",
                 }:
                     break
+            else:
+                # With no explicit argument gh operates on this branch.
+                link = associations.read(place)
+                if link and link.pr and link.pr.repository == origin_repository(place.path):
+                    return link.pr.number
     elif not re.fullmatch(
         r"(?:mcp__.+__)?(?:create|update|merge)_pull_request", event.tool_name or ""
+    ) or (
+        (event.tool_name or "").endswith("update_pull_request")
+        and (not isinstance(data, dict) or not isinstance(data.get("draft"), bool))
     ):
         return None
     # Hosts often return a PR URL instead of a separate shell exit code.
@@ -176,6 +181,21 @@ def _pr_number(event: HookEvent, root: Path, outcome: bool | None) -> int | None
         if isinstance(response, dict):
             if response.get("merged") is False:
                 return None
+            if (
+                response.get("merged") is True
+                and (event.tool_name or "").endswith("merge_pull_request")
+                and isinstance(data, dict)
+            ):
+                repo = (
+                    data.get("repository_full_name")
+                    or data.get("repo_full_name")
+                    or (f"{data.get('owner')}/{data.get('repo')}")
+                )
+                value = str(
+                    data.get("pr_number") or data.get("pullNumber") or data.get("pull_number")
+                )
+                if isinstance(repo, str) and re.fullmatch(r"[1-9][0-9]*", value):
+                    matches.add(("github.com/" + repo.lower(), int(value)))
             response = response.get("html_url") or response.get("url") or response.get("stdout")
         if isinstance(response, str):
             # Without an exit status, only a standalone URL is positive evidence.
@@ -187,13 +207,39 @@ def _pr_number(event: HookEvent, root: Path, outcome: bool | None) -> int | None
                     matches.add((match[1].lower(), int(match[2])))
     if len(matches) == 1:
         repository, number = matches.pop()
-        if repository == origin_repository(root):
+        if repository == origin_repository(place.path):
             return number
     return None
 
 
+def _pr_source(place: Location, number: int) -> Location:
+    # gh pr merge --delete-branch can switch back to the base *before* the
+    # post-tool hook fires. Only a unique pinned link in this checkout wins.
+    link = associations.read(place)
+    if link and link.pr and link.pr.number == number:
+        return place
+    matches = [
+        saved
+        for saved in associations.saved_links(place.common_dir)
+        if saved.pr
+        and saved.pr.number == number
+        and saved.pr_node_id
+        and saved.checkout.path == place.path
+        and saved.checkout.branch
+    ]
+    if len(matches) == 1 and matches[0].checkout.repository == origin_repository(place.path):
+        return place.model_copy(update={"branch": matches[0].checkout.branch})
+    return place
+
+
 def _edits(
-    state: Registry, host: Host, paths: set[str], cwd: Path | None, call: str, now: datetime
+    state: Registry,
+    host: Host,
+    paths: set[str],
+    cwd: Path | None,
+    call: str,
+    now: datetime,
+    session: str,
 ) -> str | None:
     hint = None
     groups: dict[Location, set[str]] = defaultdict(set)
@@ -215,10 +261,16 @@ def _edits(
             )
             with suppress(OSError, ValueError):
                 item = visible_event(edit, exclusions(project))
-                # Cursor's afterFileEdit has no output channel. Keep the hint for
-                # sessionStart if there is still work to resume.
-                if item and record(item, call=call) and not hint and host != "cursor":
-                    hint = status_hints.edit(project, location)
+                if item and record(item, call=call):
+                    note = reminders.check(
+                        project,
+                        location,
+                        session,
+                        now,
+                        paths=item.paths,
+                        deliver=not hint and host != "cursor",
+                    )
+                    hint = hint or note
     return hint
 
 
@@ -231,6 +283,7 @@ def observe(host: Host, event: HookEvent) -> str | None:
     session = event.raw.get("session_id") or event.raw.get("conversation_id") or ""
     call_id = event.raw.get("tool_use_id") or event.raw.get("tool_call_id") or ""
     call = f"{session}:{call_id}"
+    session = f"{host}:{session}"
     outcome = None
     if event.event not in ("session_start", "stop"):
         outcome = _outcome(event.raw)
@@ -238,7 +291,7 @@ def observe(host: Host, event: HookEvent) -> str | None:
             return None
         paths = _paths(host, event, outcome)
         if paths:
-            return _edits(state, host, paths, cwd, call, now)
+            return _edits(state, host, paths, cwd, call, now, session)
     location = locate(cwd, state.projects) if cwd else None
     if not location:
         return None
@@ -250,17 +303,39 @@ def observe(host: Host, event: HookEvent) -> str | None:
         return None
     if event.event not in ("session_start", "stop"):
         try:
-            number = _pr_number(event, location.path, outcome)
+            number = _pr_number(event, location, outcome)
         except ValueError:  # Unparseable shell quoting or incomplete host JSON.
             return None
         if not number:
             return None
-        record(
-            Evidence(kind="pr_action", at=now, source=host, location=location, pr=number), call=call
-        )
+        source = _pr_source(location, number)
+        if not observes(source, rules):
+            return None
+        if record(
+            Evidence(kind="pr_action", at=now, source=host, location=source, pr=number), call=call
+        ):
+            link = associations.read(source)
+            if link and link.task and (not link.pr or link.pr.number == number):
+                return reminders.check(
+                    project,
+                    location,
+                    session,
+                    now,
+                    pr=number,
+                    deliver=host == "claude",
+                    source_branch=source.branch if source != location else None,
+                )
     elif event.event == "stop":
         record(Evidence(kind="stop", at=now, source=host, location=location), call=call)
-        reconcile(location, rules, now - timedelta(days=1))
+        # Missing author identity should not swallow a pending PR reminder.
+        committed = None
+        with suppress(GitError, ValueError, OSError):
+            commits = reconcile(location, rules, now - timedelta(days=1))
+            if commits and location.branch not in {"main", "master", local_default(location.path)}:
+                committed = commits[0].location.head
+        if event.stop_hook_active:
+            return None
+        return reminders.check(project, location, session, now, committed=committed)
     else:
         from wade.services.continuity import has_checkpoint
 
@@ -272,6 +347,8 @@ def observe(host: Host, event: HookEvent) -> str | None:
             return None
         place = location.model_copy(update={"head": live.checkout.head})
         record(Evidence(kind="start", at=now, source=host, location=place), call=call)
+        if reminders.muted(place, now):
+            return None
         from wade.services.delivery import records
 
         with suppress(records.DeliveryError):
@@ -282,15 +359,13 @@ def observe(host: Host, event: HookEvent) -> str | None:
                 for run in records.history(location.common_dir)
             ):
                 return "WADE has an active delivery here. Run wade status --repo . to inspect it."
+        note = ""
         if has_checkpoint(live.checkout):
             note = "WADE has a parked checkpoint here. Use wade resume to inspect it."
         elif live.changes:
             note = f"WADE found {len(live.changes)} changed paths. Use wade park to save a handoff."
-        else:
-            return None
-        if live.changes and host == "cursor":
-            with suppress(OSError, ValueError):
-                if hint := status_hints.edit(project, location):
-                    note += " " + hint
-        return note
+        with suppress(OSError, ValueError):
+            if hint := reminders.check(project, place, session, now):
+                note = f"{note} {hint}".strip()
+        return note or None
     return None

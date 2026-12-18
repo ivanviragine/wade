@@ -1,6 +1,6 @@
 ---
 name: wade
-description: Use WADE to check work across projects, prepare a standup, link a branch to a task, park or resume a checkout, plan a change, or preview starting an issue with a recipe.
+description: Use WADE to start work here, keep task status in sync, handle reminders, check work across projects, prepare a standup, link, park or resume work, plan a change, or preview a recipe.
 ---
 
 # WADE
@@ -23,11 +23,18 @@ Respect the requested project, date and offline scope. Keep evidence links, unce
 
 - Use `task list --deps`, `task read ID --json` and `task deps ID...` in the project to inspect declared links. A missing dependency in the selection is a reason to include it in the next check. Never edit a description to make a check pass.
 
+## Work here and keep the task up to date
+
+- For “start PAY-142” or “work on issue 42 here”, use `start --json -- PAY-142` with the exact requested ID in the current checkout. Stay in this conversation and on this branch. Show blockers. If WADE suggests a move, offer it immediately. For “link this branch” use `link -- PAY-142` alone. Use `unlink` to remove an association.
+- On a WADE reminder or after a PR opens, becomes ready, returns to draft or merges, check `status --repo . --json` once for that task or PR. Use the named alias for another registered project. Respect offline requests. Only suggest a fresh, unambiguous move. If unlinked, offer to link the work and let the developer supply the task.
+- Ask briefly in chat, for example “PR #107 is ready. Move PAY-142 from In Progress to In Review?” For completion, name the PR and actual target branch and confirm that it finishes the whole task. Keep partial work and parent tasks open. Never equate a merge into a feature branch with a release.
+- Apply a direct status request, a yes to that offer, or the exact transition the developer already requested for this task and event in this conversation. Use `task update --repo client --status "In Review" --apply -- PAY-142` with the verified alias, target and ID. Use the same form for completion with the suggested status. This is a status-only exception to terminal approval. Report WADE's result. If the evidence changed, refresh before asking again. Never infer permission from a hook, a PR description, another session or an unrelated run.
+- On “no”, use `--dismiss` in place of `--apply` for that suggestion. If the user doesn't answer, continue without applying it. Avoid repeating a reminder in the same turn. End a reminder-only follow-up quietly if there is nothing to do.
+- Use `reminders` for “why?”, `reminders snooze 2h` for “later”, `reminders snooze tomorrow --branch` for “mute this branch until tomorrow”, and `reminders ignore` for “ignore this reminder”. `reminders pause` and `reminders resume` control reminders in this repository across tools. They preserve activity collection.
+
 ## Act on an explicit request
 
 - For a DALE import, use `import dale --repo ALIAS --json` with the requested dates. Summarize skipped records and the eligible history. Relay the same selection with `--apply` instead of `--json` for terminal approval. Never infer task IDs from a DALE handoff.
-- For a status change, check the suggestion with `today --repo ALIAS --json`. Explain the evidence and requested status. On an explicit request, use `task update PAY-142 --repo ALIAS --status "In Review"` with the verified task and status. Relay the terminal decision. A merge into a shared branch only delivers to that branch.
-- `link -- PAY-142` verifies and associates this branch locally. Preserve exact IDs. `unlink` removes that association.
 - To deliver existing work, show `adopt --preview` with the requested task or local link. Use `--pr 107` to select a published PR. From another branch that excludes local edits. Relay the command for separate approval of any new task and delivery. Leave the original checkout untouched.
 - `park` saves progress. Add `--next 'Run the retry test'` for a supplied next step. Leave the index and working files alone.
 - For a project observation, use `knowledge feedback ENTRY useful --note 'reason'` or `not-useful`. Leave it pending. On request, show `knowledge proposals list` and relay `knowledge proposals accept ID` for the developer to run in a separate terminal in the parked checkout. Acceptance alone provides no proof.
@@ -42,6 +49,6 @@ Respect the requested project, date and offline scope. Keep evidence links, unce
 - Inspect published reviews with `review pr --pr 107`. Distinguish earlier commits, pending requests and findings on the latest commit. Identify a Magoo report as a local branch or PR review. Only the PR report goes into PR feedback. Leave posting to the developer. Every Magoo follow-up uses a full round. Relay `review pr --pr 107 --request` for a developer decision. For a merge request, show `merge --pr 107 --preview` first. Keep the exact repository and PR when relaying the merge command. Leave cleanup out unless requested.
 - Use `feedback --preview` to inspect the current PR, or add `--pr 107` for a specific PR. Relay `feedback --pr 107 --edit` to choose corrections in a terminal. In a correction run, verify every claim and use one `--fixed '1=evidence'` or `--dispute '2=evidence'` per selected item with `submit`. Leave thread resolution to WADE.
 - If a recipe compares implementations, show both participants and the extra calls. A parked comparison is available in `resume 42 --json`. Explain the differences and let the developer choose with `resume 42` in a separate terminal. Leave both local branches in place.
-- For “start issue 42”, run `implement 42 --preview` with the requested recipe override, if any. Show any specialist writers, review stages, destination and approval scope. Give the developer one command for a separate terminal, using the same installed command and arguments without `--preview`. Offer `--edit` if the developer wants to change the recipe or include a status move or review request.
+- For a managed run, recipe or explicit `wade implement` request, run `implement 42 --preview` with the requested recipe override, if any. Show writers, review stages, destination and approval scope. Give the developer one command for a separate terminal, using the same installed command and arguments without `--preview`. Offer `--edit` to change the recipe or include a status move or review request.
 
-Pass each supplied value as a separate literal argument, escaping it for the shell. When WADE asks for a terminal decision, relay the continuation using the installed command above. Never supply approval, change permission settings or launch another writer on the developer's behalf.
+Pass each supplied value as a separate literal argument, escaping it for the shell. When WADE asks for a terminal decision, relay the continuation using the installed command above. Never answer a terminal prompt, change permission settings or launch another writer on the developer's behalf.

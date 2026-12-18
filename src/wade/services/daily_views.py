@@ -142,6 +142,20 @@ def suggestion(work: Work, tracker: Tracker) -> tuple[str, str | None]:
             return none
         pull = work.pulls[0]
         if pull.state == "merged":
+            if not runs and len(work.local) == 1:
+                local = work.local[0]
+                # An explicit link predating the merge is a reason to ask
+                # whether it delivered the task. A reference alone is not.
+                if (
+                    local.linked_at
+                    and pull.merged_at
+                    and pull.merged_at >= local.linked_at
+                    and local.pr == pull.key
+                    and pull.node_id
+                    and not _changed(work)
+                ):
+                    return local.project, transition(task, tracker, "done")
+                return none
             run = runs[0].delivery if len(runs) == 1 else None
             if (
                 pull.merged_at
@@ -163,7 +177,8 @@ def suggestion(work: Work, tracker: Tracker) -> tuple[str, str | None]:
     if meaning(tracker, task.status) == "todo":
         for row in work.local:
             if (
-                (row.delivery and row.delivery.started and row.delivery.phase != "published")
+                (row.started_at and not row.delivery and row.snapshot)
+                or (row.delivery and row.delivery.started and row.delivery.phase != "published")
                 or (row.snapshot and row.snapshot.changes)
                 or any(after_link(row, event) for event in work.commits)
                 or any(e.kind == "edit" for e in row.events)
