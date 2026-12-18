@@ -376,6 +376,8 @@ wade merge --pr 107 --cleanup               # offer separate local cleanup
 ```
 
 Omit `--pr` for the current branch. Use `--json` to inspect without acting.
+Review history stays available after a PR is closed or merged. Only open
+PRs can be adopted or receive new review requests.
 Run `merge` from the primary checkout if you want to remove the task worktree.
 If it's already merged, use `wade worktree remove 42` from the primary
 checkout to request just the local cleanup. If a task has several checkouts,

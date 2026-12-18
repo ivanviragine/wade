@@ -28,8 +28,10 @@ def preview(run: Run, health: PullHealth) -> MergePreview:
     pr = health.pr
     ref = publication.reference(run.preview, partial=not run.publication.covers_task)
     blocked = []
-    if pr.state != "MERGED":
-        if pr.state != "OPEN" or pr.draft:
+    if pr.state == "CLOSED":
+        blocked.append("This PR is closed.")
+    elif pr.state != "MERGED":
+        if pr.draft:
             blocked.append("A ready, open PR is required.")
         if health.checks not in (None, "SUCCESS"):
             blocked.append(f"CI is {health.checks}.")

@@ -471,6 +471,45 @@ def test_cleanup_preserves_unreadable_recovery_evidence(
     site.host.prompt.assert_not_called()
 
 
+@pytest.mark.parametrize("state", ["MERGED", "CLOSED"])
+def test_finished_pr_shows_review_history_without_open_pr_advice(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    run = deliver(site, monkeypatch)
+    site.review("pat", run.head, "APPROVED")
+    other = run.root.parent / "another clone"
+    git(run.root, "init", "-q", str(other))
+    git(other, "remote", "add", "origin", test_delivery.URL)
+    with monkeypatch.context() as context:
+        context.chdir(other)
+        assert "Adopt this PR" in invoke(*REVIEW)
+        assert "Adopt this PR" in invoke(*MERGE, "--preview", code=1)
+
+    if state == "MERGED":
+        test_delivery_status.merge(site.host)
+    else:
+        site.host.pull.update(state="CLOSED", isDraft=True)
+    site.host.prompt.reset_mock()
+    for checkout in (run.root, other):
+        monkeypatch.chdir(checkout)
+        view = json.loads(invoke(*REVIEW, "--json"))
+        assert view["state"] == state.lower()
+        assert view["reviews"][0]["name"] == "pat"
+        assert not view["actions"] and not view["magoo_available"]
+        if checkout == run.root:
+            assert view["missing"] == ["codex"]
+        else:
+            assert invoke(*REVIEW, "--request", code=1).count("No linked delivery") == 1
+        output = invoke(*REVIEW)
+        assert "Adopt this PR" not in output and "Waiting for" not in output
+        assert "wait until ready" not in output
+        preview = invoke(*MERGE, "--preview", code=int(checkout == other))
+        assert state.lower() in preview and "Adopt this PR" not in preview
+        assert "Waiting for" not in preview
+    assert len(site.requests) == 1
+    site.host.prompt.assert_not_called()
+
+
 def test_external_merge_keeps_checkpoint_and_dirty_files(
     site: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:

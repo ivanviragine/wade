@@ -460,3 +460,5 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Keep saved replies accurate after GitHub review.** A bot or reviewer can finish long after the writer exits. Use the same read-only status command for GitHub and Magoo. Show it for automatic bots even on an optional quick fix. They need no trigger or exit instruction. Only a live request can spend a round. Leave earlier development records as written.
 
 **Make the lookup explicit.** JSON selects an output format. A PR lookup can still refresh and save a verified association. Show `--offline` for a local inspection. Suggest a fast-forward only for a matching local branch at a different commit in the same repository. Updating the checkout and replacing the handoff remain developer choices.
+
+**Respect the final PR state.** GitHub can retain the draft flag after closure. Use the closed or merged state for review and merge guidance. Preserve review history and missing results for inspection, but stop suggesting adoption, feedback or further review once those actions are unavailable.

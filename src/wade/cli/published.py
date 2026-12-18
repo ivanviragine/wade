@@ -34,7 +34,7 @@ def _show(status: ReviewStatus) -> None:
         typer.echo(literal(f"  {review.name} · {review.head[:10]} · {review.result}"))
     if status.requested or status.triggered:
         typer.echo(literal("Requested   " + ", ".join((*status.requested, *status.triggered))))
-    if status.missing:
+    if status.missing and status.state in ("open", "draft"):
         typer.echo(literal("Waiting for current review   " + ", ".join(status.missing)))
     for note in status.notes:
         typer.echo(literal(note))
@@ -57,7 +57,8 @@ def review_pr_cmd(
         _show(status)
         if request:
             if not run:
-                raise ValueError("A confirmed delivery is required to request a review.")
+                # The status already explains why no delivery can make a request.
+                raise typer.Exit(1)
             typer.echo(literal(coordination.request(run, health)))
         elif status.actions or status.magoo_available:
             typer.echo("Include --request to confirm a review.")
@@ -78,7 +79,7 @@ def merge_cmd(
         path, _ = continuity.resume_target(repo)
         health, run = coordination.lookup(path, pr)
         if not run:
-            raise ValueError("Adopt this PR before merging it with WADE.")
+            raise ValueError(coordination.unlinked_message(health.pr))
         offer = merging.preview(run, health)
         if as_json:
             typer.echo(offer.model_dump_json())

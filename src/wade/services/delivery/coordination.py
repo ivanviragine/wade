@@ -11,7 +11,7 @@ from wade.git.checkout import checkout_locations, origin_repository
 from wade.models.continuity import PullRequestKey
 from wade.models.published import BOT_LOGINS, TRIGGERS, PullHealth, ReviewSignal, ReviewStatus
 from wade.models.recipe import ReviewChoice
-from wade.models.run import PublishedReview, Reply, ReviewReport, ReviewRequest, Run
+from wade.models.run import PublishedReview, Pull, Reply, ReviewReport, ReviewRequest, Run
 from wade.providers import published
 from wade.services import approval
 from wade.services.delivery import feedback, magoo, records
@@ -109,8 +109,15 @@ def _running(budget: PublishedReview) -> bool:
     )
 
 
+def unlinked_message(pr: Pull) -> str:
+    if pr.state != "OPEN":
+        return f"PR #{pr.key.number} is already {pr.state.lower()}. No linked delivery."
+    return "No linked delivery. Adopt this PR to request reviews or merge."
+
+
 def status(health: PullHealth, run: Run | None) -> ReviewStatus:
     pr = health.pr
+    active = pr.state == "OPEN"
     budget = records.pr_budget(pr.key, None)
     choice = run.preview.recipe.pr_review if run else None
     notes, missing, actions = [], [], []
@@ -121,7 +128,7 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
     if health.truncated:
         notes.append("Partial GitHub history. Check the PR for earlier activity.")
     if not run:
-        notes.append("No linked delivery. Adopt this PR to request reviews or merge.")
+        notes.append(unlinked_message(pr))
     elif not choice:
         notes.append("WADE review requests disabled.")
     elif choice.runner == "magoo":
@@ -143,12 +150,14 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
         if not report:
             if not choice.optional or pr.head in budget.heads:
                 missing.append("Magoo")
-            magoo_available = not _running(budget) and not pr.draft and pr.state == "OPEN"
+            magoo_available = active and not pr.draft and not _running(budget)
         elif report.findings:
             local_blockers = sum(f.blocking for f in report.findings)
-            notes.append(f"Review local findings with wade feedback --pr {pr.key.number}.")
+            if active:
+                notes.append(f"Review local findings with wade feedback --pr {pr.key.number}.")
     elif not choice.bots and not choice.reviewers:
-        notes.append("Open for human review.")
+        if active:
+            notes.append("Open for human review.")
     else:
         for bot, names in ((False, choice.reviewers), (True, choice.bots)):
             sent = {name for r in history if r.bot == bot for name in r.recipients}
@@ -157,6 +166,8 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
                 if result in ("approved", "clean"):
                     continue
                 missing.append(name)
+                if not active:
+                    continue
                 already = name in (health.triggered if bot else health.requested)
                 if already or name in sent or result in ("running", "changes requested"):
                     if name in sent and not already and not result:
@@ -168,15 +179,15 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
                     manual.append(name)
         if manual:
             actions.insert(0, ReviewRequest(head=pr.head, recipients=tuple(manual)))
-    if pr.draft:
+    if active and pr.draft:
         notes.append("Draft. Review requests wait until ready.")
-    if pr.draft or pr.state != "OPEN" or health.truncated:
+    if pr.draft or not active or health.truncated:
         actions.clear()
     return ReviewStatus(
         url=pr.url,
         base=pr.base,
         head=pr.head,
-        state="draft" if pr.draft else pr.state.lower(),
+        state="draft" if active and pr.draft else pr.state.lower(),
         checks=health.checks,
         decision=health.decision,
         open_threads=health.unresolved,
