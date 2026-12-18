@@ -498,3 +498,7 @@ These choices supersede the original one-time hints and terminal-only status app
 **Keep a chat answer with its PR.** Include the PR number in the suggested status command and carry it through the skill and cockpit. Reject a changed PR before applying or dismissing the suggestion. Keep decisions separate across PRs for the same task. Check the actual head, target and eligibility in the normal status path.
 
 **Give current work priority.** Resolve active tracker links before looking up historical PRs so an older checkout cannot take the whole refresh budget. Stop uses attributable history even if a parallel status check recorded a commit first. The activity log still records it once.
+
+**Distinguish new work from repeated signals.** Ready and merged can call for different moves minutes apart. Deduplicate by action as well as PR, even when a tool omits call IDs. When a branch first appears at Stop, check the last local HEAD reflog entry to distinguish a commit made here from an inherited tip. A checkout exclusion always wins, including after branch deletion. Developers can still refresh other eligible work explicitly.
+
+**Keep one local link.** Store the PR identity and start time with the task association so both change under the same lock. Earlier v2 development builds can reject the new fields. Use the current build across tools instead of maintaining a second copy for downgrades.

@@ -138,7 +138,9 @@ def _cwd(event: HookEvent) -> Path | None:
     return None
 
 
-def _pr_number(host: Host, event: HookEvent, place: Location, outcome: bool | None) -> int | None:
+def _pr_action(
+    host: Host, event: HookEvent, place: Location, outcome: bool | None
+) -> tuple[int, str] | None:
     # Only request a refresh. A provider read must still verify the PR and state.
     if event.event not in ("post_tool_use", "afterShellExecution", "afterMCPExecution"):
         return None
@@ -154,6 +156,7 @@ def _pr_number(host: Host, event: HookEvent, place: Location, outcome: bool | No
         args = shlex.split(command)
         if args[:2] != ["gh", "pr"] or len(args) < 3 or args[2] not in {"create", "ready", "merge"}:
             return None
+        action = "draft" if args[2] == "ready" and "--undo" in args else args[2]
         if any(
             a in ("--help", "-h", "--dry-run", "--web", "--auto", "--disable-auto")
             or a.startswith(("-R", "--repo"))
@@ -175,9 +178,12 @@ def _pr_number(host: Host, event: HookEvent, place: Location, outcome: bool | No
         if outcome and args[2] != "create":
             for arg in args[3:]:
                 if arg.isascii() and arg.isdecimal():
-                    return int(arg)
+                    number = int(arg)
+                    return (number, action) if number else None
                 if url := _PR_URL.fullmatch(arg):
-                    return int(url[2]) if url[1].lower() == origin_repository(place.path) else None
+                    if url[1].lower() == origin_repository(place.path):
+                        return int(url[2]), action
+                    return None
                 if arg not in {
                     "--squash",
                     "--merge",
@@ -191,22 +197,25 @@ def _pr_number(host: Host, event: HookEvent, place: Location, outcome: bool | No
                 # Don't use the base branch's task for a selector-free merge.
                 link = None if "--delete-branch" in args else associations.read(place)
                 if link and link.pr and link.pr.repository == origin_repository(place.path):
-                    return link.pr.number
-    elif not re.fullmatch(
-        r"(?:mcp__.+__)?(?:create|update|merge)_pull_request", event.tool_name or ""
-    ) or (
-        (event.tool_name or "").endswith("update_pull_request")
-        and (not isinstance(data, dict) or not isinstance(data.get("draft"), bool))
-    ):
-        return None
+                    return link.pr.number, action
+    else:
+        method = re.fullmatch(
+            r"(?:mcp__.+__)?(create|update|merge)_pull_request", event.tool_name or ""
+        )
+        if not method:
+            return None
+        action = method[1]
+        if action == "update":
+            if not isinstance(data, dict) or not isinstance(data.get("draft"), bool):
+                return None
+            action = "draft" if data["draft"] else "ready"
     # Hosts often return a PR URL instead of a separate shell exit code.
     matches = set()
     for response in _responses(event.raw):
         if isinstance(response, dict):
-            merging = (event.tool_name or "").endswith("merge_pull_request")
-            if merging and response.get("merged") is False:
+            if action == "merge" and response.get("merged") is False:
                 return None
-            if merging and response.get("merged") is True and isinstance(data, dict):
+            if action == "merge" and response.get("merged") is True and isinstance(data, dict):
                 repo = data.get("repository_full_name") or data.get("repo_full_name")
                 if not repo and data.get("owner") and data.get("repo"):
                     repo = f"{data['owner']}/{data['repo']}"
@@ -225,7 +234,7 @@ def _pr_number(host: Host, event: HookEvent, place: Location, outcome: bool | No
     if len(matches) == 1:
         repository, number = matches.pop()
         if repository == origin_repository(place.path):
-            return number
+            return number, action
     return None
 
 
@@ -321,16 +330,18 @@ def observe(host: Host, event: HookEvent) -> str | None:
         return None
     if event.event not in ("session_start", "stop"):
         try:
-            number = _pr_number(host, event, location, outcome)
+            signal = _pr_action(host, event, location, outcome)
         except ValueError:  # Unparseable shell quoting or incomplete host JSON.
             return None
-        if not number:
+        if not signal:
             return None
+        number, action = signal
         source = _pr_source(location, number, rules)
         if not observes(source, rules):
             return None
         if record(
-            Evidence(kind="pr_action", at=now, source=host, location=source, pr=number), call=call
+            Evidence(kind="pr_action", at=now, source=host, location=source, pr=number),
+            call=f"{call}:{action}",
         ):
             link = associations.read(source)
             if link and link.task and (not link.pr or link.pr.number == number):
@@ -340,6 +351,7 @@ def observe(host: Host, event: HookEvent) -> str | None:
                     session,
                     now,
                     pr=number,
+                    action=action,
                     deliver=host == "claude",
                     source_branch=source.branch if source != location else None,
                 )

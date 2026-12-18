@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, Field
 
-from wade.git.activity import locate
+from wade.git.activity import committed_here, locate
 from wade.models.activity import Location, Registration
 from wade.models.daily import Association
 from wade.services import associations, personal, status_hints
@@ -42,6 +42,7 @@ class Branch(BaseModel):
     paths: set[str] = Field(default_factory=set)
     committed: bool = False
     pr: int | None = None
+    action: str | None = None
     pr_at: AwareDatetime | None = None
     source_branch: str | None = None
     reason: Reason | None = None
@@ -195,6 +196,7 @@ def check(
     paths: tuple[str, ...] = (),
     committed: str | None = None,
     pr: int | None = None,
+    action: str | None = None,
     source_branch: str | None = None,
     deliver: bool = True,
 ) -> str | None:
@@ -211,10 +213,11 @@ def check(
         if place.head:
             state.initial_head = place.head
         baseline = state.initial_head or (link and link.checkout.head)
-        if committed and baseline and committed != baseline:
-            state.committed = True
-            state.first_edit = state.first_edit or now
         if committed:
+            # A branch entered mid-session can have no SessionStart or link.
+            if committed != baseline and (baseline or committed_here(place.path, committed)):
+                state.committed = True
+                state.first_edit = state.first_edit or now
             state.initial_head = committed
         if paths:
             state.first_edit = state.first_edit or now
@@ -223,8 +226,9 @@ def check(
                     break
                 state.paths.add(hashlib.sha256(path.encode()).hexdigest())
         if pr:
-            if state.pr != pr:
+            if (state.pr, state.action) != (pr, action):
                 state.reset()
+            state.action = action
             state.pr, state.pr_at, state.source_branch = pr, now, source_branch
         started_at = link.started_at if link else None
         notice = _refresh(state, project, place, link, now)

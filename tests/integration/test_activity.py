@@ -1018,6 +1018,57 @@ def test_pr_reminder_in_the_installed_tool(
     assert "No pending" in cli("reminders")
 
 
+@pytest.mark.parametrize("with_call_id", [True, False])
+def test_merge_after_ready_gets_a_new_reminder(
+    home: Path, monkeypatch: pytest.MonkeyPatch, with_call_id: bool
+) -> None:
+    from tests.integration.test_daily import ORIGIN, clickup, connect, github, pull
+
+    root = Path.cwd()
+    git(root, "remote", "add", "origin", ORIGIN)
+    git(root, "switch", "-qc", "fix/retry")
+    clickup(monkeypatch, status="In Progress")
+    github(monkeypatch, [pull(isDraft=True)])
+    connect()
+    cli("start", "PAY-142")
+
+    def action(name: str) -> str | None:
+        return fire(
+            "claude",
+            "PostToolUse",
+            tool_name="Bash",
+            tool_input={"command": f"gh pr {name} 107"},
+            tool_use_id=name if with_call_id else None,
+            tool_response={"exit_code": 0},
+        )
+
+    assert "PR #107" in (action("ready") or "")
+    assert not action("ready")
+    assert "PR #107" in (action("merge") or "")
+    assert not action("merge")
+    assert not fire("claude", "Stop")
+    assert [e.pr for e in events() if e.pr] == [107, 107]
+
+
+def test_first_commit_after_a_mid_session_switch_counts_but_a_checkout_does_not(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.integration.test_daily import clickup, connect
+
+    root = Path.cwd()
+    clickup(monkeypatch)
+    connect()
+    assert not fire("codex", "SessionStart")
+    git(root, "switch", "-qc", "inherited")
+    assert not fire("codex", "Stop")
+    git(root, "switch", "-qc", "working")
+    (root / "one").touch()
+    git(root, "add", "one")
+    git(root, "commit", "-qm", "fix: remember the first commit")
+    assert "without a linked task" in (fire("codex", "Stop") or "")
+    assert not fire("codex", "Stop")
+
+
 def test_first_stop_skips_inherited_history_and_a_new_commit_counts(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
