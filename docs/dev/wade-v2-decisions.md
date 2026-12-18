@@ -461,6 +461,6 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Make the lookup explicit.** JSON selects an output format. A PR lookup can still refresh and save a verified association. Show `--offline` for a local inspection. Suggest a fast-forward only for a matching local branch at a different commit in the same repository. Updating the checkout and replacing the handoff remain developer choices.
 
-**Respect the final PR state.** GitHub can retain the draft flag after closure. Use the closed or merged state for review and merge guidance. Preserve review history and missing results for inspection, but stop suggesting adoption, feedback or further review once those actions are unavailable.
+**Respect the final PR state.** GitHub can retain the draft flag after closure. Use the closed or merged state for review and merge guidance. Keep missing results visible in text and JSON as historical facts. Stop suggesting adoption, feedback or further review once those actions are unavailable.
 
 **Use the PR number for history.** Branch names can be reused. Keep automatic lookup limited to one open PR. For a skipped optional review, link to live status so the launcher never needs a new network request just to decide whether to offer a review.

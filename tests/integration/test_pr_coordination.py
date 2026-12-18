@@ -507,6 +507,8 @@ def test_finished_pr_shows_review_history_without_open_pr_advice(
         output = invoke(*REVIEW)
         assert "Adopt this PR" not in output and "Waiting for" not in output
         assert "wait until ready" not in output
+        if checkout == run.root:
+            assert "No passing result for this revision   codex" in output
         preview = invoke(*MERGE, "--preview", code=int(checkout == other))
         assert state.lower() in preview and "Adopt this PR" not in preview
         assert "Waiting for" not in preview

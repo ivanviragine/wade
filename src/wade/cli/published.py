@@ -36,8 +36,13 @@ def _show(status: ReviewStatus) -> None:
         typer.echo(literal(f"  {review.name} · {review.head[:10]} · {review.result}"))
     if status.requested or status.triggered:
         typer.echo(literal("Requested   " + ", ".join((*status.requested, *status.triggered))))
-    if status.missing and status.state in ("open", "draft"):
-        typer.echo(literal("Waiting for current review   " + ", ".join(status.missing)))
+    if status.missing:
+        label = (
+            "Waiting for current review"
+            if status.state in ("open", "draft")
+            else "No passing result for this revision"
+        )
+        typer.echo(literal(label + "   " + ", ".join(status.missing)))
     for note in status.notes:
         typer.echo(literal(note))
 
