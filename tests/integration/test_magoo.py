@@ -71,6 +71,7 @@ def test_branch_and_pr_use_distinct_targets_and_budgets(site: GitHub, panel: Pat
     assert "Close the writer" not in out
     replay = json.loads(invoke("resume", "--pr", "107", "--json"))["reply"]
     assert "Ready for review" in replay["message"]
+    assert "wade review pr --pr 107" in replay["message"]
     assert "pending" not in replay["message"].lower()
     assert "Close the writer" not in replay["message"]
     assert f"magoo report 51 in {dev.root}" in out
@@ -176,6 +177,8 @@ def test_pr_only_does_not_grant_review_on_bad_or_refused_result(
     out = invoke("implement", "42", "--recipe", "pr-only")
     assert "Ready for review" in out and "Review pending" in out, out
     assert out.lower().count("review pending") == 1
+    replay = json.loads(invoke("resume", "--pr", "107", "--json"))["reply"]
+    assert "wade review pr --pr 107" in replay["message"]
     assert dev.saved().phase == "published" and not site.requests
     assert not records.pr_budget(PR, None).reports
     assert json.loads(invoke(*MERGE, "--json"))["blockers"]

@@ -37,7 +37,7 @@ def progress(run: Run) -> Reply:
             and records.alive(run.writer)
             and records.alive(run.controller)
         ):
-            note = " Close the writer to continue with the Magoo PR review."
+            note = "\nClose the writer to continue with the Magoo PR review."
             return run.reply.model_copy(update={"message": run.reply.message + note})
         return run.reply
     if not records.alive(run.controller) or run.phase == "parked":
