@@ -111,7 +111,7 @@ def inspect(
             raise DeliveryError("An existing PR keeps its base. Check the requested destination.")
         base = pull.base
         for saved in records.history(place.common_dir):
-            if saved.pr == pull.key:
+            if saved.matches_pr(pull):
                 raise DeliveryError(
                     f"This PR already has a delivery. Use wade resume --pr {pull.key.number}."
                 )

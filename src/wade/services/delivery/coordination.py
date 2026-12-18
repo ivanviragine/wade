@@ -31,30 +31,33 @@ def lookup(path: Path, number: int | None) -> tuple[PullHealth, Run | None]:
         if not repository:
             raise DeliveryError("Select a checkout with a GitHub origin.")
         key = PullRequestKey(repository=repository, number=number)
-    run = next((r for r in records.history(common) if r.pr == key), None)
-    return published.inspect(key), run
+    health = published.inspect(key)
+    run = next((r for r in records.history(common) if r.matches_pr(health.pr)), None)
+    return health, run
+
+
+def _matches_delivery(run: Run, health: PullHealth) -> bool:
+    """Use the same live comparison for suggestions and actual requests."""
+    pr = health.pr
+    pub = run.publication
+    return (
+        run.matches_pr(pr)
+        and pub.delivered is not None
+        and pub.repository_id == health.repository_id
+        and run.repository == pr.key.repository
+        and run.destination_branch == pr.branch
+        and run.preview.target.base == pr.base
+        and pub.confirmed is not None
+        and pub.confirmed.head == run.head == pr.head
+    )
 
 
 def verify(run: Run, health: PullHealth) -> None:
     """Check delivery independently of review results and approvals."""
     candidate.verify_source(run)
-    pr = health.pr
-    pub = run.publication
-    if (
-        not pub.confirmed
-        or not pub.delivered
-        or pub.repository_id != health.repository_id
-        or run.repository != pr.key.repository
-        or run.pr != pr.key
-        or pub.confirmed.key != pr.key
-        or pub.confirmed.node_id != pr.node_id
-        or run.destination_branch != pr.branch
-        or run.preview.target.base != pr.base
-        or pub.confirmed.head != pr.head
-        or run.head != pr.head
-    ):
+    if not _matches_delivery(run, health):
         raise DeliveryError("The PR differs from the confirmed delivery. Check the head and base.")
-    latest = next((r for r in records.history(run.common) if r.pr == pr.key), None)
+    latest = next((r for r in records.history(run.common) if r.matches_pr(health.pr)), None)
     if not latest or latest.id != run.id or run.phase != "published" or records.conflict(run):
         raise DeliveryError("Finish or resume the current delivery first.")
 
@@ -185,6 +188,12 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
                     manual.append(name)
         if manual:
             actions.insert(0, ReviewRequest(head=pr.head, recipients=tuple(manual)))
+    if active and run and not _matches_delivery(run, health):
+        notes.append(
+            "The PR changed since delivery. Check its head and base before requesting review."
+        )
+        actions.clear()
+        magoo_available = False
     if active and pr.draft:
         notes.append("Draft. Review requests wait until ready.")
     if pr.draft or not active or health.truncated:

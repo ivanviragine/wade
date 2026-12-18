@@ -571,6 +571,81 @@ def test_another_pr_at_the_same_address_cannot_inherit_local_review_history(
     assert json.loads(invoke(*REVIEW, "--json"))["rounds"] == 1
 
 
+def test_replacement_pr_cannot_reuse_the_original_delivery(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    host = site.host
+    original = records.saved_budget(run)
+    host.prompt.reset_mock()
+    # Keep the URL, branch, and commit identical. Only the PR identity changes.
+    host.pull["id"] = "replacement"
+    site.comments.clear()
+    view = json.loads(invoke(*REVIEW, "--json"))
+    assert not view["required"] and not view["actions"] and not view["missing"]
+    assert "No linked delivery" in invoke(*REVIEW)
+    assert "confirmed delivery" in invoke(*REVIEW, "--request", code=1)
+    assert "No linked delivery" in invoke(*MERGE, "--preview", code=1)
+    for args in ((), ("--json",), ("--work", "Add another case")):
+        error = invoke("resume", "--pr", "107", *args, code=1)
+        assert "different PR" in error and "rounds left" not in error
+    assert "107" in invoke("adopt", "42", "--pr", "107", "--preview")
+    assert host.saved().id == run.id and len(site.requests) == 1
+    host.prompt.assert_not_called()
+    assert records.saved_budget(run) == original
+    offline = json.loads(invoke("resume", "--pr", "107", "--offline", "--json"))
+    assert offline["id"] == run.id and offline["pr_review"]["heads"] == [run.head]
+
+
+def test_review_without_a_pr_id_cannot_supply_or_spend_a_live_allowance(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    previous = ReviewChoice(runner="github", reviewers=("pat",), max_rounds=1)
+    old = records.pr_budget(PR, previous, spend_on="old")
+    assert old.node_id is None
+    run = deliver(site, monkeypatch)
+    assert records.pr_budget(PR, None) == old
+    current = records.saved_budget(run)
+    assert current and current.node_id == site.host.pull["id"]
+    assert current.heads == (run.head,) and current.bots == ("codex",)
+    assert len(site.requests) == 1
+
+
+def test_external_push_withholds_review_request_but_keeps_history(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    host = site.host
+    teammate = host.root.parent / "teammate"
+    git(
+        host.root,
+        "clone",
+        "-b",
+        run.destination_branch,
+        str(host.root.parent / "origin.git"),
+        str(teammate),
+    )
+    git(
+        teammate,
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Teammate update",
+    )
+    git(teammate, "push", "origin", "HEAD")
+    view = json.loads(invoke(*REVIEW, "--json"))
+    assert view["head"] != run.head and view["rounds"] == 1 and view["required"]
+    assert not view["actions"] and view["missing"] == ["codex"]
+    text = invoke(*REVIEW)
+    assert "--request" not in text and "changed since delivery" in text
+    assert "confirmed delivery" in invoke(*REVIEW, "--request", code=1)
+    assert len(site.requests) == 1
+
+
 def test_external_merge_keeps_checkpoint_and_dirty_files(
     site: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:

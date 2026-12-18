@@ -138,7 +138,10 @@ planning, writing, checks and the three review stages.
   checks the candidate against the approved verifier.
 - `publication.py`, `feedback.py`, `coordination.py` and `merging.py`
   separate publishing a head, correcting it, requesting PR reviews and
-  verifying merge or cleanup. Review spend and recipients follow the PR.
+  verifying merge or cleanup. Use `Run.matches_pr` to match the stored GitHub
+  node ID before joining a live PR to a delivery. A changed head keeps the
+  PR's review history. A different node at the same address starts separately.
+  Review suggestions and requests compare the same delivered head and target.
 - `services/project_views.py` lists actual Git worktrees. Git subprocesses
   use `git/repo.py`’s `git_environment()` to drop inherited checkout variables
   that can point to a different repository. Navigation never

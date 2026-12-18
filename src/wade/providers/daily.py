@@ -216,6 +216,10 @@ def _pull(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> 
     )
 
 
+class PullNotFoundError(ValueError):
+    """The requested PR was unavailable in an otherwise accessible repository."""
+
+
 def github(repository: str, deadline: float, *, requested: int | None = None) -> Feed:
     host, owner, name = repository.split("/")
     # A parked PR can fall outside the recent page. Keep both in the same
@@ -238,10 +242,16 @@ def github(repository: str, deadline: float, *, requested: int | None = None) ->
         timeout=remaining(deadline),
         check=False,
     )
-    if response.returncode:
-        raise ValueError("GitHub read failed.")
     result = json.loads(response.stdout)
-    if result.get("errors"):
+    if response.returncode or result.get("errors"):
+        # gh exits nonzero even for one unknown number. Never use a partial
+        # page to link work or treat a wider provider failure as a missing PR.
+        match result:
+            case {
+                "data": {"repository": {"requested": None}},
+                "errors": [{"type": "NOT_FOUND", "path": ["repository", "requested"]}],
+            } if requested:
+                raise PullNotFoundError
         raise ValueError("GitHub returned an incomplete response.")
     data = result["data"]
     repo = data["repository"]

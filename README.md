@@ -383,6 +383,12 @@ round count. If a repository is recreated at the same address, its PRs
 start with their own review rounds. Request reviews or merge from the
 clone managing the delivery.
 
+If a teammate pushes a new head or retargets the PR, WADE still shows review
+history and explains why requests are unavailable for that delivery. If the
+number now refers to a different PR, inspect the saved delivery with
+`wade resume --pr 107 --offline`. Use `wade adopt 42 --pr 107 --preview` to
+inspect the new PR before choosing whether to manage it.
+
 Run `merge` from the primary checkout if you want to remove the task worktree.
 If it's already merged, use `wade worktree remove 42` from the primary
 checkout to request just the local cleanup. If a task has several checkouts,

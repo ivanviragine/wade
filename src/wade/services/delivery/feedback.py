@@ -66,7 +66,7 @@ def _reports(pr: Pull) -> tuple[FeedbackItem, ...]:
 
 def inspect(path: Path, pr: Pull) -> Inbox:
     _, common = checkout_locations(path)
-    runs = [r for r in records.history(common) if r.pr == pr.key]
+    runs = [r for r in records.history(common) if r.matches_pr(pr)]
     active = next((r for r in runs if r.phase != "published" or records.busy(r)), None)
     previous = []
     revisit = set()

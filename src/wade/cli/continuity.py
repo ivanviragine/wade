@@ -119,6 +119,9 @@ def resume_cmd(
             else None
         )
         if run:
+            current = (
+                flow.current_pr(run) if pr and not offline and run.publication.confirmed else None
+            )
             budget = records.saved_budget(run)
             if as_json:
                 snapshot = run.model_dump(
@@ -169,7 +172,7 @@ def resume_cmd(
                     )
                 )
             else:
-                display_reply(flow.resume(run, ask=ask))
+                display_reply(flow.resume(run, ask=ask, current=current))
             return
         if ask is not None:
             raise continuity.ContinuityError("No managed writer with a parked question here.")

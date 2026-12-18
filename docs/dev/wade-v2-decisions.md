@@ -470,3 +470,7 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Keep the shared record specific to its PR.** Save GitHub's PR node ID and whether a Magoo result was expected when the allowance was created. A second clone can explain a missing result even when no round ran. If GitHub reuses a repository address and PR number, a different node must neither display nor spend the original PR's allowance.
 
 **Let the new PR publish independently.** Rejecting a reused address left the writer parked after GitHub marked the new PR ready. Keep the original record intact and use a separate record for the new PR under the same lock. Resume, daily views, Magoo and statistics use the PR identity saved at publication so offline reads find the same history.
+
+**Check identity before reusing a delivery.** A replacement PR can have the same number, branch and commit. Compare the saved GitHub node ID before linking feedback, offering a follow-up or updating an existing PR. Keep older review records without an ID untouched. Guessing their owner could share findings or spend the wrong allowance. Offline inspection still shows the saved delivery.
+
+**Offer only reviews the current delivery can request.** A teammate's push or a change of target keeps the history useful. Compare the delivered head and target with the existing status response before suggesting a GitHub or Magoo request. Recheck them before acting. For a mistyped PR number, recognize GitHub's specific missing-field error and leave the parked checkout and cached observations alone.

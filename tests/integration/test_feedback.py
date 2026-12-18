@@ -75,7 +75,7 @@ class Conversations:
                 stdout=json.dumps({"data": {"resolveReviewThread": {"thread": {"id": key}}}})
             )
         if "reviewThreads(" in query:
-            assert data["id"] == "pr"
+            assert data["id"] == self.host.pull["id"]
             more = self.paginate and not data["after"]
             rows = self.items[:1] if more else self.items[1:] if self.paginate else self.items
             node = {
@@ -109,6 +109,16 @@ def reviews(host: Host, monkeypatch: pytest.MonkeyPatch) -> Conversations:
     host.review.reset_mock()
     host.prompt.reset_mock()
     return result
+
+
+def test_feedback_on_a_replacement_pr_does_not_use_the_previous_writer(
+    host: Host, reviews: Conversations
+) -> None:
+    host.pull["id"] = "replacement"
+    text = invoke(*ARGS, "--preview")
+    assert "No managed checkout" in text and "Correction recipe" not in text
+    assert not reviews.writes
+    host.prompt.assert_not_called()
 
 
 def test_selected_feedback_round_trip_and_report_preserve_budget(

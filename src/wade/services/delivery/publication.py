@@ -148,6 +148,7 @@ def _match(run: Run, pull: Pull, head: str, result: Verdict) -> None:
     if (
         pull.key.repository != run.repository
         or (run.pr and pull.key != run.pr)
+        or (run.publication.confirmed and not run.matches_pr(pull))
         or pull.state != "OPEN"
         or pull.branch != run.destination_branch
         or pull.base != run.preview.target.base

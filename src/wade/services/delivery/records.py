@@ -213,9 +213,9 @@ def pr_budget(
     key = hashlib.sha256(pr.model_dump_json().encode()).hexdigest() + ".json"
     with file_lock(home / ".wade" / Path(*_REVIEWS) / key, create_parent=False):
         budget = _read_budget(home, key)
-        if budget and budget.pr == pr and node_id and budget.node_id not in (node_id, None):
-            # A recreated repository can reuse this address. Keep the original record
-            # intact and serialize all claims at this address under the same lock.
+        if budget and budget.pr == pr and node_id and budget.node_id != node_id:
+            # A reused address or an old record without an ID cannot identify this PR.
+            # Preserve that record and serialize both files under the address lock.
             key = hashlib.sha256(f"{key}:{node_id}".encode()).hexdigest() + ".json"
             budget = _read_budget(home, key)
         if budget is None:
@@ -229,7 +229,7 @@ def pr_budget(
                 magoo_profile=choice.profile if choice and choice.runner == "magoo" else None,
                 magoo_expected=bool(choice and choice.runner == "magoo" and not choice.optional),
             )
-        if budget.pr != pr or (node_id and budget.node_id not in (node_id, None)):
+        if budget.pr != pr or (node_id and budget.node_id != node_id):
             raise DeliveryError("The review record belongs to another PR.")
         if reading:
             return budget  # A lookup cannot establish the initial allowance.
