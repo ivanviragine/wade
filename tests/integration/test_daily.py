@@ -658,14 +658,15 @@ def test_resume_miss_does_not_claim_a_different_pr_or_overwrite_a_link(
     git("remote", "add", "origin", ORIGIN)
     cli("repo", "add")
     cli("park")
-    for row in (
-        pull(108),
-        pull(headRepository={"nameWithOwner": "someone/fork"}),
-        pull(headRefOid="a" * 40),
-        pull(headRefName="unrelated"),
+    for rows in (
+        [pull(108)],
+        [pull(headRepository={"nameWithOwner": "someone/fork"})],
+        [pull(headRefName="unrelated")],
+        [pull(), pull(108)],
     ):
-        github(monkeypatch, [row])
-        cli("resume", "--pr", "107", ok=False)
+        github(monkeypatch, rows)
+        error = cli("resume", "--pr", "107", ok=False)
+        assert "wade park" not in error
         assert result("resume")["checkpoint"]["links"]["pr"] is None
     request = github(monkeypatch, [pull()])
     request.return_value.returncode = 1

@@ -214,21 +214,24 @@ def _ready_review(run: Run) -> ReviewChoice | None:
     return choice
 
 
-def selected_review(run: Run) -> ReviewChoice | None:
+def _requestable_review(run: Run) -> ReviewChoice | None:
+    """Automatic GitHub bots have review status but need no launch request."""
     choice = _ready_review(run)
+    if choice and choice.runner == "github" and not recipients(choice):
+        return None
+    return choice
+
+
+def review_on_exit(run: Run) -> ReviewChoice | None:
+    choice = _requestable_review(run)
     if choice and choice.optional and not run.request_review:
         return None
     return choice
 
 
-def needs_request(choice: ReviewChoice) -> bool:
-    """Automatic GitHub bots have review status but need no launch request."""
-    return choice.runner == "magoo" or bool(recipients(choice))
-
-
 def review_status_hint(run: Run) -> str:
-    choice = selected_review(run)
-    if not choice:
+    choice = _ready_review(run)
+    if not choice or (choice.optional and not run.request_review and not choice.automatic):
         return ""
     name = "Magoo" if choice.runner == "magoo" else "GitHub"
     return f"\n{name} review status · {_command(run, request=False)}"
@@ -341,8 +344,8 @@ def request(run: Run, health: PullHealth, *, launch: bool = False) -> str:
 
 def after_launch(run: Run, reply: Reply) -> Reply:
     """Ask in the launching terminal only after the writer has its PR link and exits."""
-    choice = _ready_review(run)
-    if reply.kind != "published" or not choice or not run.pr or not needs_request(choice):
+    choice = _requestable_review(run)
+    if reply.kind != "published" or not choice or not run.pr:
         return reply
     try:
         if choice.optional and not run.request_review:

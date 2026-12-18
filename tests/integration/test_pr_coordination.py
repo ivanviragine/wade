@@ -246,10 +246,18 @@ def test_group_once_and_automatic_bot_observed_without_a_trigger(
     assert host.mutations == ["createPullRequest"]
 
 
+@pytest.mark.parametrize("quick", [False, True])
 def test_automatic_bot_has_a_status_command_without_a_request(
-    site: GitHub, monkeypatch: pytest.MonkeyPatch
+    site: GitHub, monkeypatch: pytest.MonkeyPatch, quick: bool
 ) -> None:
-    run = deliver(site, monkeypatch, reviewers="bots: [coderabbit]", automatic=True)
+    run = deliver(
+        site,
+        monkeypatch,
+        reviewers="bots: [coderabbit]",
+        automatic=True,
+        required=not quick,
+        quick=quick,
+    )
     handoff = json.loads((site.host.root.parent / "first").read_text())["message"]
     assert "GitHub review status" in handoff and "Close the writer" not in handoff
     assert run.reply and run.reply.message == handoff
