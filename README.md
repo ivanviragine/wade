@@ -999,8 +999,11 @@ Neither command infers links from branch names. If you opened a PR in the
 browser after parking in a registered repository, run `wade resume --pr 107`
 directly. WADE checks local links first. On a miss it refreshes that project
 and verifies the repository, branch and parked commit before remembering a
-unique match. If you committed more work before opening the PR, park again
-at its tip. Use `wade resume --pr 107 --offline` to inspect a saved run or
+unique match. If you committed more work before opening the PR, run
+`wade park` at its tip to replace the earlier handoff, then retry.
+When you park new work on a previously delivered branch, Today and Status
+keep the original PR's review progress separate from the new handoff.
+Use `wade resume --pr 107 --offline` to inspect a saved run or
 checkpoint without refreshing or continuing a writer. Planning drafts
 need an online lookup to verify task visibility. Use `--json`
 with either `park` or `resume` for structured output.

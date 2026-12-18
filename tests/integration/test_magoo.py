@@ -210,6 +210,10 @@ def test_dispute_only_handoff_does_not_offer_a_new_review(
     fake_writer(dev.root, monkeypatch, f"{SUBMIT} --dispute '1=covered by tests' > ../answer\n")
     out = invoke("feedback", "--pr", "107", "--recipe", "quick-fix")
     assert "Disputes recorded locally" in out
+    saved = dev.saved()
+    choice = saved.preview.recipe.pr_review
+    assert choice and choice.required and not choice.optional
+    assert saved.publication.pushed is None
     assert "Close the writer" not in (dev.root.parent / "answer").read_text()
     assert len(reviews(panel)) == 1
 

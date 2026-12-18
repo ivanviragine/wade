@@ -748,7 +748,8 @@ def test_a_new_live_head_cannot_link_an_older_checkpoint(
     cli("park", "--next", "Review original work")
     git("commit", "--allow-empty", "-qm", "Reuse the branch")
     github(monkeypatch, [pull()])
-    cli("resume", "--pr", "107", ok=False)
+    error = cli("resume", "--pr", "107", ok=False)
+    assert "parked commit" in error and "wade park" in error and "PR #107" in error
     cli("status")
     old = result("resume")["checkpoint"]
     assert old["links"]["pr"] is None and old["next_action"] == "Review original work"
