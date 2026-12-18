@@ -209,14 +209,12 @@ def resume_cmd(
                 return
             from wade.services import daily
 
-            if (
-                not pr
-                or offline
-                or not path.is_dir()
-                or not daily.discover_pr(path, pr, branch, exact=exact)
-            ):
+            if not pr or offline or not path.is_dir():
                 raise
-            result = continuity.resume(path, pr=pr, branch=branch, exact_checkout=exact)
+            discovered = daily.discover_pr(path, pr, branch, exact=exact)
+            if discovered is None:
+                raise
+            result = discovered
     except SETUP_ERRORS as exc:
         _error(exc)
         raise typer.Exit(1) from None

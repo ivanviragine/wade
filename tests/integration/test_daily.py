@@ -630,10 +630,13 @@ def test_resume_external_pr_on_first_try_then_stay_local(
     data = json.loads(request.return_value.stdout)
     data["data"]["repository"]["requested"] = pull(isDraft=True)
     request.return_value.stdout = json.dumps(data)
+    reconcile = Mock(wraps=activity.reconcile)
+    monkeypatch.setattr(activity, "reconcile", reconcile)
     cli("resume", "--pr", "107", "--offline", ok=False)
     cli("resume", "107", ok=False)
     cli("resume", "--pr", "107", "--branch", "elsewhere", ok=False)
     request.assert_not_called()
+    reconcile.assert_not_called()
     monkeypatch.chdir(project.parent)
     found = result("resume", "--repo", "client", "--pr", "107")
     assert found["checkpoint"]["links"]["pr"] == {"repository": REPO, "number": 107}
@@ -1046,7 +1049,9 @@ def test_conflicting_github_links_cannot_attach_a_browser_pr(
     reference = {"number": 43, "repository": {"nameWithOwner": "Acme/Client"}}
     github(monkeypatch, [pull(closingIssuesReferences={"nodes": [reference]})])
     assert "ambiguous" in cli("status")
-    cli("resume", "--pr", "107", ok=False)
+    error = cli("resume", "--pr", "107", ok=False)
+    assert "wade status" in error and "wade park" not in error
+    assert result("resume")["checkpoint"]["links"]["pr"] is None
 
 
 def test_standalone_clickup_approval_readback_and_retry(

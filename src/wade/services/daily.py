@@ -12,7 +12,7 @@ from wade.git.checkout import checkout_locations, snapshot
 from wade.git.repo import GitError
 from wade.models.activity import Evidence, Location, Registration, Registry
 from wade.models.config import ProviderID
-from wade.models.continuity import Checkout, PullRequestKey, Snapshot, TaskKey
+from wade.models.continuity import Checkout, PullRequestKey, Recovery, Snapshot, TaskKey
 from wade.models.daily import (
     Association,
     Coverage,
@@ -240,44 +240,56 @@ def _fresh(facts: ProjectFacts, source: ProviderID) -> bool:
     return any(c.source == source and c.state == "current" for c in facts.sources)
 
 
-def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> bool:
+def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> Recovery | None:
     """Refresh one registered project on a PR miss, only for unlinked handoffs."""
     root, common = checkout_locations(path)
     project = personal.registration(common)
     if not project:
-        return False
+        return None
+    # Most misses have no eligible handoff. Avoid collecting the entire
+    # project and reconciling activity just to report an empty lookup.
+    places = (s.snapshot.checkout for s in continuity.checkpoints(common) if not s.links.pr)
+    candidates = {
+        associations.filename(place)
+        for place in places
+        if place.branch
+        and (branch is None or place.branch == branch)
+        and (not exact or place.path == root)
+    }
+    if not candidates:
+        return None
     day = date.today()
     facts = _local(project, day)
     repository = facts.primary.repository
     if not repository or not repository.startswith("github.com/"):
-        return False
-    candidates = {
+        return None
+    candidates.intersection_update(
         name
         for name, row in facts.local.items()
         if row.checkpoint
         and not row.delivery
         and not row.checkpoint.links.pr
         and row.checkpoint.snapshot.checkout.repository == repository
-        and row.location.branch
-        and (branch is None or row.location.branch == branch)
-        and (not exact or row.location.path == root)
-    }
+    )
     if not candidates:
-        return False
+        return None
     deadline = time.monotonic() + daily_sources.DEFAULT_SECONDS
     try:
         page = provider.github(repository, deadline, requested=number)
     except daily_sources.PROVIDER_ERRORS:
         raise continuity.ContinuityError(
-            f"Could not verify PR #{number} on GitHub. Check access or resume by branch."
+            f"Could not verify PR #{number} on GitHub. Check the number and access, "
+            "or resume by branch."
         ) from None
     facts = _providers(facts, {repository: page}, day=day, offline=False, deadline=deadline)
     if not _fresh(facts, ProviderID.GITHUB):
-        return False
+        raise continuity.ContinuityError("Could not refresh GitHub. Resume by branch.")
     key = PullRequestKey(repository=repository, number=number)
     pull = facts.pulls.get(key)
     if not pull:
-        return False
+        raise continuity.ContinuityError(
+            f"PR #{number} is unavailable in this project. Check the number or resume by branch."
+        )
     # Reuse the same ambiguity, tracker and exclusion checks as status. Never
     # assign another PR or update an unrelated checkout while resolving a miss.
     facts.local = {
@@ -293,7 +305,15 @@ def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> 
             "commit. Use wade status to inspect the links."
         )
     _combine(facts, {})
-    return True
+    # Status can withhold a conflicting link or encounter a local write
+    # failure. Only a successful reread proves the handoff can be recovered.
+    try:
+        return continuity.resume(path, pr=number, branch=branch, exact_checkout=exact)
+    except continuity.NoCheckpointError:
+        raise continuity.ContinuityError(
+            f"Could not link PR #{number} to the parked checkout. "
+            "Use wade status to inspect the links or resume by branch."
+        ) from None
 
 
 def _remember(
