@@ -101,7 +101,10 @@ class TestCompleteModelsWithExplicitTool:
 class TestCompleteModelsWithoutTool:
     """With no ``--ai``, completion spans the whole deduplicated catalog."""
 
-    def test_returns_every_catalog_entry_deduplicated(self) -> None:
+    def test_returns_every_catalog_entry_deduplicated(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("wade.services.ai_resolution.model_ids", lambda _tool: [])
         expected = _catalog()
         result = complete_models(_ctx(), "")
         assert result == expected
