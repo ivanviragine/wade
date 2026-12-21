@@ -1171,9 +1171,17 @@ def test_matching_github_issue_and_browser_pr_are_one_choice_ahead_of_blocked_wo
     assert "prerequisites unknown" in cli("status")
 
 
+@pytest.mark.parametrize("other_clone", [False, True])
 def test_old_closing_reference_does_not_mask_the_pr_for_a_reopened_issue(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path, monkeypatch: pytest.MonkeyPatch, other_clone: bool
 ) -> None:
+    if other_clone:
+        # An earlier registration can observe both PRs without the task link.
+        other = str(project.parent / "other")
+        git("clone", "-q", "--local", str(project), other)
+        git("-C", other, "remote", "set-url", "origin", ORIGIN)
+        git("-C", other, "switch", "-qc", "unrelated")
+        cli("repo", "add", other, "--as", "other")
     issue = link_github_issue(monkeypatch)
     refs = {"nodes": [{"number": 42, "repository": {"nameWithOwner": "Acme/Client"}}]}
     yesterday = (datetime.now(UTC) - timedelta(days=1)).isoformat()
@@ -1187,6 +1195,11 @@ def test_old_closing_reference_does_not_mask_the_pr_for_a_reopened_issue(
     github(monkeypatch, [current, old], [issue])
     [task] = [row for row in result("status")["work"] if row["task"]]
     assert task["suggestion"] == "closed" and "--pr 108" in task["command"]
+    # Earlier work on another branch may be part of a multi-PR delivery.
+    old["headRefName"] = "part-one"
+    github(monkeypatch, [current, old], [issue])
+    [task] = [row for row in result("status")["work"] if row["task"]]
+    assert len(task["pulls"]) == 2 and not task["suggestion"]
 
 
 def test_conflicting_github_links_cannot_attach_a_browser_pr(

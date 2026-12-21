@@ -271,9 +271,12 @@ def test_decline_in_chat_and_keep_binary_tasks_open(
     assert tasks.read_text().endswith("## #001 Investigate a retry\n")
 
 
-@pytest.mark.parametrize("history", ["merged", "closed", "both", "pinned"])
+@pytest.mark.parametrize(
+    ("history", "new_commit"),
+    [("merged", True), ("closed", True), ("both", True), ("pinned", True), ("pinned", False)],
+)
 def test_finished_pr_does_not_own_a_new_task(
-    project: Path, monkeypatch: pytest.MonkeyPatch, history: str
+    project: Path, monkeypatch: pytest.MonkeyPatch, history: str, new_commit: bool
 ) -> None:
     git("remote", "add", "origin", ORIGIN)
     git("switch", "-qc", "retry")
@@ -295,7 +298,8 @@ def test_finished_pr_does_not_own_a_new_task(
         previous.append(pull(106, createdAt=yesterday, state="MERGED", mergedAt=yesterday))
     github(monkeypatch, previous)
     assert result("start", "PAY-142")["suggestion"] == "In Progress"
-    git("commit", "--allow-empty", "-qm", "fix: retry")
+    if new_commit:
+        git("commit", "--allow-empty", "-qm", "fix: retry")
     view = result("status")
     [work] = [row for row in view["work"] if row["task"]]
     assert work["suggestion"] == "In Progress" and not work["pulls"]
@@ -306,7 +310,11 @@ def test_finished_pr_does_not_own_a_new_task(
     replacement = pull(108)
     if history == "pinned":
         replacement.update(state="MERGED", mergedAt=datetime.now(UTC).isoformat())
-    github(monkeypatch, [*previous, replacement])
+    # A known historical PR can fall off the recent page.
+    github(
+        monkeypatch,
+        [replacement] if history == "pinned" and new_commit else [*previous, replacement],
+    )
     [updated] = [row for row in result("status")["work"] if row["task"]]
     assert updated["suggestion"] == ("Done" if history == "pinned" else "In Review")
     assert "--pr 108" in updated["command"]
@@ -329,6 +337,12 @@ def test_resume_by_pr_can_find_a_handoff_from_before_the_task_link(
     assert saved["next_action"] == "Check retries"
     assert result("resume", "--pr", "107", "--offline")["checkpoint"] == saved
     assert result("start", "PAY-142")["suggestion"] == "In Progress"
+    # A requested PR can be outside the normal recent page.
+    git("commit", "--allow-empty", "-qm", "fix: retry")
+    github(monkeypatch, [pull(108)])
+    [current] = [w for w in result("status")["work"] if w["task"]]
+    assert current["suggestion"] == "In Review" and "--pr 108" in current["command"]
+    assert result("resume", "--pr", "107", "--offline")["checkpoint"] == saved
 
 
 def test_closed_during_this_task_is_not_history(
@@ -341,6 +355,40 @@ def test_closed_during_this_task_is_not_history(
     opened = pull()
     cli("start", "PAY-142")
     github(monkeypatch, [dict(opened, state="CLOSED", closedAt=datetime.now(UTC).isoformat())])
+    [work] = [row for row in result("status")["work"] if row["task"]]
+    assert work["pulls"][0]["state"] == "closed" and not work["suggestion"]
+
+
+def test_merge_in_the_link_second_stays_visible(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    clickup(monkeypatch)
+    connect()
+    github(monkeypatch, [])
+    started = result("start", "PAY-142")
+    linked = datetime.fromisoformat(started["local"][0]["linked_at"])
+    merged = linked.replace(microsecond=0).isoformat()
+    github(monkeypatch, [pull(state="MERGED", mergedAt=merged)])
+    [work] = [row for row in result("status")["work"] if row["task"]]
+    assert work["pulls"][0]["state"] == "merged"
+    assert work["suggestion"] != "In Progress"
+
+
+def test_cached_pr_with_no_close_time_cannot_establish_earlier_work(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    clickup(monkeypatch)
+    connect()
+    github(monkeypatch, [])
+    opened = pull()
+    cli("start", "PAY-142")
+    git("switch", "-qc", "other")
+    request = github(monkeypatch, [dict(opened, state="CLOSED")])
+    cli("status")
+    git("switch", "-q", "-")
+    request.side_effect = TimeoutError("offline")
     [work] = [row for row in result("status")["work"] if row["task"]]
     assert work["pulls"][0]["state"] == "closed" and not work["suggestion"]
 

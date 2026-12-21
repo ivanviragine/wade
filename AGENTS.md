@@ -261,6 +261,9 @@ observations. Keep deadlines, filtering and caching in `daily_sources.py`
 and grouping and attribution out of CLI commands. Connections and branch
 links in `~/.wade/personal/` grant no delivery or tracker authority. Apply
 the same exclusions before saving facts and when reading offline.
+Keep the PR used to resume a parked handoff separate from the current
+task's delivery evidence. Check a personal PR against the saved link when
+offering completion and refresh the evidence before applying it.
 
 Use `services/time_planning.py` to fit existing daily priorities into free
 blocks. Keep user-granted Google Calendar settings private in
