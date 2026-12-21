@@ -535,9 +535,9 @@ methods:
   implementation_review: project:review
 ```
 
-For this example, commit `team/methods/build/SKILL.md` and
-`.agents/skills/review/SKILL.md` on the target branch. A `path:` points to
-the directory. A `project:` name looks in the project's supported skill
+For this example, land the edited `.wade.yml`, `team/methods/build/SKILL.md`
+and `.agents/skills/review/SKILL.md` together on `origin/feature/checkout`.
+A `path:` points to the directory. A `project:` name looks in the project's supported skill
 folders. [Method lookup](docs/dev/skills-system.md#recipe-methods) describes
 how WADE handles multiple matches.
 
@@ -546,8 +546,10 @@ wade skills list
 wade skills check --base feature/checkout
 ```
 
-`list` shows the primary project's configured references. `check` verifies
-all four roles against the selected target. A run saves the instructions for
+`list` shows the primary checkout's committed or approved settings. `check`
+verifies all four roles on the selected target. Check that the output names
+`path:team/methods/build` and `project:review`. Otherwise you may have
+verified an older configuration. A run saves the instructions for
 the roles it uses. Comitia and Magoo manage their own reviews. To check
 the personal commands installed in your coding tool, use `wade repo list`.
 
@@ -1026,8 +1028,10 @@ In a tool, the WADE skill
 uses `--apply` for the exact move you requested, accepted in chat or asked
 it to make when a specific event happens in this conversation. The flag
 also works directly from a shell. **An agent with shell access can apply
-an eligible status change, including task closure.** WADE verifies the
-task and evidence again and reads back the result. The flag grants no
+an eligible status change, including task closure.** `--pr` selects the PR
+by number. If you answer later, the skill checks for changes to the task,
+head and destination before applying the move. WADE verifies the current
+evidence again during the command and reads back the result. The flag grants no
 permission for other edits, launching a writer, publishing or merging a PR.
 
 To answer without a prompt, `task update --status` accepts one of `--apply`,
@@ -1136,7 +1140,11 @@ No file contents are backed up. Keep the worktree until you have saved your edit
 
 For a local checkpoint, resume shows the handoff and Git state without
 switching branches, modifying files or starting a writer. A managed run
-can continue delivery. Use `wade resume --json` to inspect it first.
+can continue delivery. Use `wade resume --json` to inspect it first. This
+shows whether the recorded writer and controller processes appear active.
+For managed work, the personal `checkpoint.next_action` from `park --next`
+is separate from the run's `next_action`. A new handoff note leaves the
+writer's instructions and pending decisions in place.
 If several worktrees match, choose a path with
 `--repo` or a branch with `--branch`. For detached work, use the full saved
 commit ID with `--branch`. When a checkpoint has a verified link,

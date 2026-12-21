@@ -76,7 +76,9 @@ ones unused by the current recipe.
 - `project:NAME` searches for `NAME/SKILL.md` under Crossby's project
   skill directories at that commit. These currently include `.agents/skills`,
   `.claude/skills`, `.cursor/skills`, `.github/skills` and `.grok/skills`.
-  Identical copies are fine. Missing or conflicting content fails validation.
+  The lookup ignores zero-byte copies and accepts identical copies. There
+  must be one distinct nonempty result. `check` also rejects whitespace-only
+  instructions.
 
 WADE freezes the text for the roles it runs. A delegated Comitia or Magoo
 review uses that tool's own instructions. A writer's

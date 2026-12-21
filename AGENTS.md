@@ -256,6 +256,8 @@ The personal WADE skill and four read-only shortcuts are rendered from
 Keep them independent of session methodology and hook collection. Run
 their pinned command from the developer's checkout, including in tests.
 Use `resume --json` to inspect a handoff without continuing a managed run.
+Keep a personal checkpoint tied to its delivery ID and separate from the
+controller's next action. Read process liveness independently of phase.
 Preserve the PR number for a PR-backed status suggestion.
 
 Use `services/daily.py` for the common view of local work and provider

@@ -27,6 +27,7 @@ from crossby.models.ai import (
     PlanSessionRequest,
 )
 
+from wade.models.plan_bundle import BUNDLE_MARKER
 from wade.models.recipe import Participant, ResolvedRecipe
 from wade.models.run import Attempt, PlanInput, PlanRun
 from wade.services import requirements
@@ -109,6 +110,7 @@ def instructions(plan: PlanRun) -> str:
         brief=requirements.material(requirements.planning_brief(plan), plan.requirements),
         method=plan.methods["planner"],
         base=plan.target.base,
+        bundle_marker=BUNDLE_MARKER,
         scope=scope,
         prior=(previous + "\n" + plan.feedback).strip() or "None",
         submit=shlex.join([sys.executable, "-I", "-m", "wade", "submit"]),

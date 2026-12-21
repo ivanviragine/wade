@@ -28,9 +28,11 @@ wade knowledge tag add ENTRY retries
 wade knowledge tag remove ENTRY retries
 ```
 
-Use `wade knowledge reconcile --apply` only to record exact-duplicate links
-after reviewing the report and committing any pending knowledge changes.
-The links preserve the original notes. They do not establish correctness.
+To record exact-duplicate links, use the same developer terminal in the
+owning parked checkout. Commit pending knowledge changes first, then review
+`wade knowledge reconcile --check` at the current `HEAD` before running
+`wade knowledge reconcile --apply`. The links preserve the original notes
+and leave their correctness unverified.
 
 ## Authority and tree identity
 

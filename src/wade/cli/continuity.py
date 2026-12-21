@@ -147,6 +147,14 @@ def resume_cmd(
                         "preview": {"key": True, "recipe": True, "target": {"base"}},
                     },
                 )
+                checkpoint = continuity.managed_checkpoint(run)
+                snapshot["checkpoint"] = (
+                    checkpoint.model_dump(mode="json", include={"saved_at", "next_action"})
+                    if checkpoint
+                    else None
+                )
+                snapshot["writer_active"] = records.alive(run.writer)
+                snapshot["controller_active"] = records.alive(run.controller)
                 snapshot["pr_review"] = (
                     budget.model_dump(mode="json", exclude={"reports", "attempts"})
                     if budget

@@ -23,7 +23,7 @@ from wade.models.config import ProviderID
 from wade.models.continuity import PullRequestKey
 from wade.models.run import Assessment, Finding, Pull, Reply, Run, Verdict
 from wade.providers import delivery as github
-from wade.services import approval, delivery_preview
+from wade.services import approval, continuity, delivery_preview
 from wade.services.delivery import (
     assessment,
     controller,
@@ -321,6 +321,37 @@ printf repaired > fix.py
     assert "Check retries." in prompt and expected in prompt
     assert host.saved().id == paused.id and host.saved().attempts[-1].focused
     assert host.prompt.call_count == 1 + int(operator_edit)
+
+
+def test_resume_json_shows_the_latest_personal_note_without_advancing_a_run(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"""
+echo first > fix.py
+{CLI} resume 42 --json > ../live
+{CLI} park --next 'Initial handoff' --json > ../parked
+""",
+    )
+    assert "parked" in invoke("implement", "42")
+    live = json.loads((host.root.parent / "live").read_text())
+    assert live["writer_active"] and live["controller_active"] and live["checkpoint"] is None
+    run = host.saved()
+    assert run.next_action == "Initial handoff"
+    monkeypatch.chdir(run.checkout)
+    note = json.loads(invoke("park", "--next", "Check the new retry test", "--json"))
+    state = json.loads(invoke("resume", "42", "--offline", "--json"))
+    assert state["checkpoint"] == {
+        "saved_at": note["saved_at"],
+        "next_action": "Check the new retry test",
+    }
+    assert not state["writer_active"] and not state["controller_active"]
+    assert state["next_action"] == run.next_action
+    assert host.saved() == run and not host.mutations
+    later = run.model_copy(update={"id": "a" * 32})
+    assert continuity.managed_checkpoint(later) is None
 
 
 def change_base(host: Host, name: str, text: str) -> None:

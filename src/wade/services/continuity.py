@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
@@ -11,6 +12,7 @@ from wade.config.loader import CONFIG_FILENAME, ConfigError, is_delivery_file
 from wade.config.recipes import parse_settings
 from wade.git.checkout import checkpoint_root, primary_checkout, snapshot
 from wade.git.repo import GitError
+from wade.models.activity import Location
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import (
     Checkout,
@@ -24,6 +26,9 @@ from wade.services import associations, personal
 from wade.services.associations import filename as _filename
 from wade.utils import safe_state
 from wade.utils.task_identity import TaskIdentityError, validate_task_id
+
+if TYPE_CHECKING:
+    from wade.models.run import Run
 
 
 class ContinuityError(ValueError):
@@ -160,6 +165,24 @@ def has_checkpoint(checkout: Checkout) -> bool:
     return saved.snapshot.checkout.repository == checkout.repository
 
 
+def managed_checkpoint(run: Run) -> Checkpoint | None:
+    """A personal note belongs to one delivery, even if a later run reuses its branch."""
+    place = Location(common_dir=run.common, path=run.checkout, branch=run.branch)
+    try:
+        saved = _read(run.common, _filename(place))
+        if (
+            saved.delivery_id != run.id
+            or saved.links.task != run.preview.key
+            or saved.snapshot.checkout.repository != run.repository
+            or (saved.links.pr is not None and saved.links.pr != run.pr)
+        ):
+            return None
+        return saved.model_copy(update={"snapshot": _visible(saved.snapshot)})
+    except ContinuityError:
+        # The run can still be inspected when its personal note is absent or excluded.
+        return None
+
+
 def _names(directory: tuple[str, ...]) -> tuple[str, ...]:
     try:
         return safe_state.list_state_files_strict(Path.home(), directory)
@@ -222,6 +245,7 @@ def park(
     *,
     next_action: str | None = None,
     links: WorkLinks | None = None,
+    delivery_id: str | None = None,
     last_check: str | None = None,
 ) -> Checkpoint:
     """Replace only this branch's checkpoint. Verified links come from WADE services."""
@@ -248,6 +272,7 @@ def park(
     saved = Checkpoint(
         snapshot=state,
         links=links,
+        delivery_id=delivery_id,
         saved_at=datetime.now(UTC),
         next_action=next_action,
         last_check=last_check,

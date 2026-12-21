@@ -65,17 +65,27 @@ values or an independent implementation for assertions.
 
 Run `./scripts/test.sh tests/integration/test_activity.py tests/integration/test_companion.py`
 and `./scripts/check-package.sh` after changing the personal templates.
-For a host check, use disposable profiles and a test repository. Register it
-with `wade repo add . --no-hooks`, inspect `wade repo list` and reload the
-tools. Compare their inventories with the [shortcut names](../../README.md#use-wade-inside-your-coding-tool).
-Append `status --repo . --offline --json` to the main skill's command and
-`--repo . --offline --json` to each shortcut's command. Verify all five
-use the registering interpreter and leave the checkout unchanged.
+For a host check, use a test repository and a disposable `HOME`. Point
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME` inside it or unset both. Check that
+all skill destinations in the preview are temporary before confirming
+`wade repo add . --no-hooks`. Inspect `wade repo list` and reload the tools.
+Compare their inventories with the [shortcut names](../../README.md#use-wade-inside-your-coding-tool).
+
+Register a second fixture with work to report. Use the main skill for `status`
+and run each shortcut with `--offline --json`. Compare each view with the
+same CLI invocation across projects. Repeat with `--repo .` for “here” and
+check that work from the other checkout stays out. All five must use the
+registering interpreter and leave the checkout unchanged.
+
+In a managed checkout, close the writer, park a new note and ask only to
+inspect the handoff. Verify `resume --json` reports the note and leaves the
+writer stopped. For a status offer in the tracker fixture, check that apply,
+dismiss and one-day snooze preserve `--pr`. Only `--apply` should write.
 
 For [custom methods](skills-system.md#recipe-methods), use a disposable Git
 remote. Verify the committed examples with `wade skills check --base BRANCH`.
-Check that local edits leave the result unchanged and two different committed
-copies of a named method produce a clear error.
+Check that local edits leave the result unchanged and two distinct nonempty
+copies of a named method on the target produce a clear error.
 
 ## Validate the release candidate
 
