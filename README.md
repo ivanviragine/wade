@@ -193,6 +193,10 @@ acceptance criteria and a `## Complexity` section containing `easy`,
 `medium`, `complex` or `very_complex`. The optional `## Depends On`
 section lists prerequisite filenames, one per line. Use `## Base Branch`
 to specify another existing remote branch for a member of a split plan.
+Before review, check each destination’s v3 `.wade.yml`. Publication requires
+the same tracker and scope, including the ClickUp list, and a reviewed
+recipe if any target requires plan review. Only the branch approved at
+`wade init` can use that setup until its settings land.
 
 In an interactive planning checkout, submit the answer with
 `wade submit --plan /path/to/PLAN.md` or pipe one Markdown document to
@@ -1127,6 +1131,7 @@ from an ordinary editor or terminal, without setup, hooks or a running model.
 
 ```bash
 wade park --next "Try two workers and check the timeout"
+wade resume --repo . --json
 wade resume
 wade resume --repo ../payments
 wade resume --repo payments --branch fix/timeout
@@ -1134,19 +1139,26 @@ wade resume --repo payments --branch fix/timeout
 
 Parking saves the branch, commit, changed paths, staging state, optional note and
 any known work links under `~/.wade/personal/checkpoints/`. Each branch of each
-worktree has its own checkpoint. Repeating `park` updates that checkpoint.
+worktree has its own checkpoint. Repeating `park` for the same work refreshes
+the Git details and keeps an explicit note. Use `--next` to replace it.
 For very large changes WADE saves a partial path list and reports the omitted count.
 No file contents are backed up. Keep the worktree until you have saved your edits.
 
 For a local checkpoint, resume shows the handoff and Git state without
 switching branches, modifying files or starting a writer. A managed run
-can continue delivery. Use `wade resume --json` to inspect it first. This
-shows whether the recorded writer and controller processes appear active.
-For managed work, the personal `checkpoint.next_action` from `park --next`
-is separate from the run's `next_action`. A new handoff note leaves the
-writer's instructions and pending decisions in place.
-If several worktrees match, choose a path with
-`--repo` or a branch with `--branch`. For detached work, use the full saved
+can continue delivery. Use `wade resume --repo . --json` to inspect just
+this checkout. Without the path, WADE can select a managed run in another
+worktree, even when you have a local checkpoint here.
+
+For managed work, JSON shows whether the recorded writer and controller
+processes appear active. The run's `next_action` and pending decisions
+stay separate from the saved handoff. If `checkpoint.automatic_step` is
+true, WADE suggested `checkpoint.next_action` when you parked. Otherwise
+it came from the supplied note or question. Check `checkpoint.head`,
+`checkpoint.saved_at` and any `notices` before relying on it.
+
+Choose a path with `--repo` or a branch with `--branch` to narrow a search.
+For detached work, use the full saved
 commit ID with `--branch`. When a checkpoint has a verified link,
 `wade resume 107` looks for a task and `wade resume --pr 107` looks for a PR.
 Neither command infers links from branch names. If you opened a PR in the

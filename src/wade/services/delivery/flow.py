@@ -306,9 +306,8 @@ def park(path: Path, *, next_action: str | None, question: str | None = None) ->
     last = run.checks[-1] if run.checks else None
     return continuity.park(
         path,
-        next_action=next_action
-        or run.next_action
-        or (run.reply.message if run.reply else run.phase),
+        next_action=next_action or (run.next_action if question else None),
+        fallback_action=run.next_action or (run.reply.message if run.reply else run.phase),
         links=WorkLinks(task=run.preview.key, pr=run.pr),
         delivery_id=run.id,
         last_check=f"{last.command} · {'passed' if last.passed else 'failed'}" if last else None,

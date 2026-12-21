@@ -194,13 +194,13 @@ Keep run records and evidence under the Git common directory so they survive wor
 
 ### Park and resume
 
-`wade park` saves the checkout, branch, commit, changed paths, last check and next action. Keep the verified task and PR links when known. Use the pending step or finding by default. A note such as `--next "Try two workers"` is optional. Parking never commits, stashes or discards edits.
+`wade park` saves the checkout, branch, commit, changed paths, last check and next action. Keep the verified task and PR links when known. Start with the pending step or finding. A second park on the same work keeps an explicit note unless the developer supplies a new one, for example `--next "Try two workers"`. Parking never commits, stashes or discards edits.
 
 - **Standalone work.** Save a checkpoint even without a task or agent session. A later `wade resume` shows where to continue, what changed and how to get there.
 - **Managed work.** Park from the active session at a safe stopping point. Show progress and the owning session to a second caller. Resume verified work without another launch approval or spending a repair on the interruption.
-- **Changing projects or tools.** Park here, then use `wade resume --repo payments 42` elsewhere. With one checkpoint in the checkout, `wade resume` is enough. Ask only if the target is ambiguous. Never switch a dirty checkout's branch implicitly.
+- **Changing projects or tools.** Park here, then use `wade resume --repo payments 42` elsewhere. Use `wade resume --repo .` to select just this checkout. Ask only if the target is ambiguous. Never switch a dirty checkout's branch implicitly.
 
-The checkpoint works across tools even when the old session has expired. Ask the new tool to inspect `wade resume --json` in the checkout. For a managed run, the approved writer stays in place. Continuing with a different writer would require checking the new tool’s capabilities and obtaining fresh approval. A transcript is never required to recover a checkpoint.
+The checkpoint works across tools even when the old session has expired. Ask the new tool to inspect `wade resume --repo . --json` in the checkout. Show the saved step in the context of its commit and time. Keep the current run’s instructions separate. For a managed run, the approved writer stays in place. Continuing with a different writer would require checking the new tool’s capabilities and obtaining fresh approval. A transcript is never required to recover a checkpoint.
 
 ### Resume by PR number
 

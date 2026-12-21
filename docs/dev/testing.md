@@ -77,9 +77,12 @@ same CLI invocation across projects. Repeat with `--repo .` for “here” and
 check that work from the other checkout stays out. All five must use the
 registering interpreter and leave the checkout unchanged.
 
-In a managed checkout, close the writer, park a new note and ask only to
-inspect the handoff. Verify `resume --json` reports the note and leaves the
-writer stopped. For a status offer in the tracker fixture, check that apply,
+In a managed checkout, close the writer, park a new note, then park again
+without `--next`. Verify `resume --repo . --json` reports the saved step and
+commit and leaves the writer stopped. Repeat the lookup in a sibling checkout
+with a separate local handoff. Each should show only its own work.
+
+For a status offer in the tracker fixture, check that apply,
 dismiss and one-day snooze preserve `--pr`. Only `--apply` should write.
 
 For [custom methods](skills-system.md#recipe-methods), use a disposable Git

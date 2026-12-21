@@ -374,6 +374,13 @@ def test_collected_plan_uses_the_same_validation_and_reports_usage(
     attempt = job.attempts[0]
     assert attempt.stage == "planner" and attempt.usage and attempt.usage.input_tokens == 122
     assert host.review.call_count == 1 and not host.mutations
+    if split:
+        assert "Published" in invoke("plan", "--resume", job.id, "--publish")
+        accepted = saved(host).accepted
+        assert accepted["PLAN-a.md"].base_branch == "integration"
+        assert accepted["PLAN-b.md"].base_branch == "trunk"
+        assert "Report retries" in (host.root / "ISSUES.md").read_text()
+        host.review.assert_called_once()
 
 
 def test_real_plan_fields_win_over_examples_and_heading_whitespace(host: Host) -> None:

@@ -255,7 +255,8 @@ The personal WADE skill and four read-only shortcuts are rendered from
 `templates/personal/` by `services/personal_skills.py` at registration.
 Keep them independent of session methodology and hook collection. Run
 their pinned command from the developer's checkout, including in tests.
-Use `resume --json` to inspect a handoff without continuing a managed run.
+Use `resume --repo . --json` to inspect just this checkout without
+continuing a managed run. Preserve any notices for the developer.
 Keep a personal checkpoint tied to its delivery ID and separate from the
 controller's next action. Read process liveness independently of phase.
 Preserve the PR number for a PR-backed status suggestion.

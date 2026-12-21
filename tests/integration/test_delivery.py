@@ -304,6 +304,7 @@ printf working >> fix.py
     saved = json.loads((host.root.parent / "parked").read_text())
     expected = "Check the original call." if operator_edit else "Check retries."
     assert expected in saved["next_action"] and saved["links"]["task"]["task_id"] == "42"
+    assert saved["automatic_step"] is (not operator_edit)
     assert "passed" in saved["last_check"]
     if operator_edit:
         (paused.checkout / "fix.py").write_text("operator edit")
@@ -326,6 +327,7 @@ printf repaired > fix.py
 def test_resume_json_shows_the_latest_personal_note_without_advancing_a_run(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    invoke("park", "--next", "Primary checkout")
     fake_writer(
         host.root,
         monkeypatch,
@@ -339,12 +341,17 @@ echo first > fix.py
     live = json.loads((host.root.parent / "live").read_text())
     assert live["writer_active"] and live["controller_active"] and live["checkpoint"] is None
     run = host.saved()
-    assert run.next_action == "Initial handoff"
+    assert run.next_action == "Initial handoff" and not live["notices"]
+    local = json.loads(invoke("resume", "--repo", ".", "--json"))
+    assert local["checkpoint"]["next_action"] == "Primary checkout"
     monkeypatch.chdir(run.checkout)
-    note = json.loads(invoke("park", "--next", "Check the new retry test", "--json"))
+    invoke("park", "--next", "Check the new retry test")
+    note = json.loads(invoke("park", "--json"))
     state = json.loads(invoke("resume", "42", "--offline", "--json"))
     assert state["checkpoint"] == {
         "saved_at": note["saved_at"],
+        "head": note["snapshot"]["checkout"]["head"],
+        "automatic_step": False,
         "next_action": "Check the new retry test",
     }
     assert not state["writer_active"] and not state["controller_active"]
@@ -352,6 +359,18 @@ echo first > fix.py
     assert host.saved() == run and not host.mutations
     later = run.model_copy(update={"id": "a" * 32})
     assert continuity.managed_checkpoint(later) is None
+
+    files = (Path.home() / ".wade/personal/checkpoints").glob("*/*.json")
+    [file] = [p for p in files if json.loads(p.read_text()).get("delivery_id") == run.id]
+    unbound = json.loads(file.read_text())
+    del unbound["delivery_id"]
+    file.write_text(json.dumps(unbound))
+    unknown = json.loads(invoke("resume", "42", "--offline", "--json"))
+    assert unknown["checkpoint"] is None and "verified link" in unknown["notices"][0]
+    file.write_text("{broken")
+    damaged = json.loads(invoke("resume", "42", "--offline", "--json"))
+    assert damaged["checkpoint"] is None and "preserved" in damaged["notices"][0]
+    assert file.read_text() == "{broken" and host.saved() == run
 
 
 def change_base(host: Host, name: str, text: str) -> None:

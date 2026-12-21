@@ -31,8 +31,9 @@ keeps the skill offer. A project needs its own settings for managed delivery.
 The general skill distinguishes starting work in place (`start`), recording
 an association (`link`) and launching a recipe (`implement`). It translates
 chat replies into explicit status actions and local reminder controls.
-For a handoff, inspect `resume --json` before relaying a terminal command
-that could continue delivery. Preserve any PR selector on a status response.
+For “here”, inspect `resume --repo . --json` before relaying a terminal
+command that could continue delivery. A project alias includes sibling
+worktrees. Preserve any PR selector on a status response.
 The four shortcuts stay read-only. Test the rendered commands with the
 interpreter recorded during registration, including paths containing spaces.
 

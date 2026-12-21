@@ -51,7 +51,7 @@ Before settling how R1–R3 launch a writer, try attaching a separate local clie
 | D3 | Connect providers and read tasks, PRs, reviews, threads and CI | F1, F2 | Use project settings or connect ClickUp for a registration using the [existing credential reference](../../README.md#clickup-provider). Respect exclusions. Refresh finds a browser change without a hook. A failed command proves no transition. Label offline sources. |
 | D4 | Link or unlink a branch and combine the evidence | D2, D3, D5 | Park without a task. After refresh verifies a PR opened in the browser, resume that checkpoint by PR number. Without `wade init`, `wade link PAY-142` groups the evidence once without starting a writer or changing ClickUp. Ambiguous work stays visible. A verified mismatch yields a suggestion. |
 | D7 | Expose `status`, `today`, `next` and `standup` | D4 | `next` explains the first actionable item in `today`. A day with zero managed runs still produces a standup with evidence, limitations and explicit plans. |
-| D9 | Package one skill and four read-only shortcuts | D7 | In ordinary Claude Code, Codex and Cursor sessions, use `start` to get a suggestion in place, apply it conversationally and snooze another reminder. Park in one tool and inspect the handoff in another with `resume --json` without continuing a writer. The shortcuts invoke the same CLI views. |
+| D9 | Package one skill and four read-only shortcuts | D7 | In ordinary Claude Code, Codex and Cursor sessions, use `start` to get a suggestion in place, apply it conversationally and snooze another reminder. Park in one tool and inspect the same checkout in another with `resume --repo . --json` without continuing a writer. The shortcuts invoke the same CLI views. |
 
 ## 2B. First PR
 

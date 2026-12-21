@@ -98,7 +98,9 @@ Use historical branch links for privacy checks without issuing a request for eve
 
 Use one personal skill across ordinary and managed worktrees. Each shortcut supplies one read-only CLI intent and refers back to the same instructions. Render the registering interpreter with `-I -m wade` so a different shell PATH or a checkout's Python module cannot redirect the request. The three hosts hand new permissions to a developer terminal, with the [verified status exception](#d10--delivery-and-task-status).
 
-**Inspect before continuing.** The skill uses `resume --json` for a handoff because plain `resume` can advance a managed run. A user can read a parked note in another tool without changing writers. A developer may update the note after the controller exits. Store the run ID with that personal checkpoint so another delivery on the same branch cannot inherit it. Show the note and the recorded process liveness separately from the run's next action. Reading the handoff does not modify delivery state. A new PR can supply evidence for a status change without moving that note to another commit. Only park again when the developer wants to replace it.
+**Inspect before continuing.** Use `resume --repo . --json` for “here”. Without the path a sibling worktree’s managed run can take priority. Without JSON a managed run can continue. Report the recorded process liveness and preserve any warnings when reading a handoff. A damaged note still permits inspection of the run.
+
+**Keep the parked step in context.** A developer can update it after the controller exits, or WADE can supply a default. Show when and where it was saved, separately from the current run’s action. Mark automatic suggestions so another `park` can refresh them while preserving explicit notes. Store the run ID only on managed checkpoints so another delivery on the branch cannot inherit the note. Leave unverified handoffs unattached. Use the same v2 build across tools because earlier builds can reject the additional fields.
 
 Keep the three personal locations independent of hook settings. Use the [Claude Code profile](https://code.claude.com/docs/en/skills), the [Codex user directory](https://learn.chatgpt.com/docs/build-skills) under `~/.agents/skills` and the [Cursor profile](skills-system.md#personal-commands) under `~/.cursor/skills`. Hyphenated directory names work on all three. Claude Code's command inventory and Codex's skill list accept `wade:today` in frontmatter. Cursor's discovery reports `wade-today`. Check these inventories in disposable profiles without submitting a model prompt.
 
@@ -200,6 +202,8 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 
 ## P2 · Publish a reviewed plan
+
+**Check split destinations before proposing them.** Ask the planner to check each alternate branch’s settings, tracker and review requirements before spending a review round. Local plans can still describe work in progress on another branch. Publication checks every target against the actual tracker and current settings before it can write.
 
 **Give publication its own decision.** Keep the default local. Show the actual tracker and each member's target, estimate, prerequisites and resulting recipe together. Editing an estimate changes a plan field and goes through the same review. For unattended runs, include a task limit, destination, base and optional draft permission in the original confirmation. If the proposal exceeds that scope, show it for a separate decision. A plain resume continues a preapproved planner. Explicit `--publish` chooses tasks only before the first write. Once publication starts, retries follow the saved decision so half a bundle cannot be silently redefined.
 

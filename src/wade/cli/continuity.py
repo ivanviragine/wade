@@ -147,9 +147,16 @@ def resume_cmd(
                         "preview": {"key": True, "recipe": True, "target": {"base"}},
                     },
                 )
-                checkpoint = continuity.managed_checkpoint(run)
+                notices: list[str] = []
+                checkpoint = continuity.managed_checkpoint(run, notices=notices)
+                snapshot["notices"] = notices
                 snapshot["checkpoint"] = (
-                    checkpoint.model_dump(mode="json", include={"saved_at", "next_action"})
+                    {
+                        **checkpoint.model_dump(
+                            mode="json", include={"saved_at", "next_action", "automatic_step"}
+                        ),
+                        "head": checkpoint.snapshot.checkout.head,
+                    }
                     if checkpoint
                     else None
                 )
