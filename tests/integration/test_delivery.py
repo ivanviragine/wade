@@ -323,6 +323,32 @@ printf repaired > fix.py
     assert host.saved().id == paused.id and host.saved().attempts[-1].focused
     assert host.prompt.call_count == 1 + int(operator_edit)
 
+    monkeypatch.chdir(paused.checkout)
+    parked = json.loads(invoke("park", "--json"))
+    assert parked["next_action"] == (expected if operator_edit else None)
+    assert parked["links"]["pr"]["number"] == 107 and parked["last_check"] is None
+
+
+def test_park_after_delivery_tracks_the_published_tip_until_the_branch_moves(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_writer(host.root, monkeypatch, f"echo change > fix.py\n{SUBMIT} > ../first\n")
+    assert "Ready for review" in invoke("implement", "42")
+    run = host.saved()
+    monkeypatch.chdir(run.checkout)
+    invoke("park", "--next", "Check the review")
+    state = json.loads(invoke("resume", "--pr", "107", "--json", "--offline"))
+    assert state["checkpoint"]["next_action"] == "Check the review"
+    assert state["checkpoint"]["head"] == run.head
+
+    git(run.checkout, "commit", "--allow-empty", "-m", "Start independent work")
+    local = json.loads(invoke("park", "--json"))
+    assert local["delivery_id"] is None and local["next_action"] is None
+    assert local["links"] == {"task": None, "pr": None}
+    history = json.loads(invoke("resume", "--pr", "107", "--json", "--offline"))
+    assert history["id"] == run.id and history["checkpoint"] is None
+    assert host.saved() == run
+
 
 def test_resume_json_shows_the_latest_personal_note_without_advancing_a_run(
     host: Host, monkeypatch: pytest.MonkeyPatch

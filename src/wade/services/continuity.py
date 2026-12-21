@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from wade.config.loader import CONFIG_FILENAME, ConfigError, is_delivery_file
 from wade.config.recipes import parse_settings
+from wade.git import candidate
 from wade.git.checkout import checkpoint_root, primary_checkout, snapshot
 from wade.git.repo import GitError
 from wade.models.activity import Location
@@ -264,18 +265,40 @@ def import_checkpoint(saved: Checkpoint) -> None:
         raise ContinuityError("Cannot add this checkpoint. Existing work is unchanged.")
 
 
+def _published_here(run: Run, checkout: Checkout) -> bool:
+    """A reused branch or a different personal task starts a separate handoff."""
+    if not run.pr or not run.publication.delivered or run.head != checkout.head:
+        return False
+    try:
+        if candidate.inspect(run).checkout != checkout:
+            return False
+    except GitError:
+        return False
+    link = associations.current(checkout)
+    return not link or (
+        (not link.task or link.task.key == run.preview.key) and (not link.pr or link.pr == run.pr)
+    )
+
+
 def park(
     path: Path,
     *,
     next_action: str | None = None,
     links: WorkLinks | None = None,
-    delivery_id: str | None = None,
-    fallback_action: str | None = None,
+    delivery: Run | None = None,
     last_check: str | None = None,
 ) -> Checkpoint:
     """Replace only this branch's checkpoint. Verified links come from WADE services."""
     state = _visible(_snapshot(path))
     checkout = state.checkout
+    delivery_id = fallback_action = None
+    if delivery and (delivery.phase != "published" or _published_here(delivery, checkout)):
+        delivery_id = delivery.id
+        links = WorkLinks(task=delivery.preview.key, pr=delivery.pr)
+        if delivery.phase != "published":
+            fallback_action = delivery.next_action or (
+                delivery.reply.message if delivery.reply else delivery.phase
+            )
     directory = _directory(checkout.common_dir)
     name = _filename(checkout)
     if name in _names(directory):

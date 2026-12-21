@@ -1152,14 +1152,16 @@ worktree, even when you have a local checkpoint here.
 
 For managed work, JSON shows whether the recorded writer and controller
 processes appear active. The run's `next_action` and pending decisions
-stay separate from the saved handoff. If `checkpoint.automatic_step` is
-true, WADE suggested `checkpoint.next_action` when you parked. Otherwise
-it came from the supplied note or question. Check `checkpoint.head`,
-`checkpoint.saved_at` and any `notices` before relying on it.
+stay separate from the saved handoff. When a checkpoint is available,
+`checkpoint.next_action` shows the saved note or question. If WADE supplied
+a suggestion instead, `checkpoint.automatic_step` is true. Check the saved
+commit in `checkpoint.head`, the time in `checkpoint.saved_at` and any
+`notices`. For a standalone handoff, compare
+`checkpoint.snapshot.checkout` with `current.checkout` when available.
 
 Choose a path with `--repo` or a branch with `--branch` to narrow a search.
-For detached work, use the full saved
-commit ID with `--branch`. When a checkpoint has a verified link,
+For detached work, use the full saved commit ID with `--branch`.
+When a checkpoint has a verified link,
 `wade resume 107` looks for a task and `wade resume --pr 107` looks for a PR.
 Neither command infers links from branch names. If you opened a PR in the
 browser after parking in a registered repository, run `wade resume --pr 107`
@@ -1168,8 +1170,14 @@ and verifies the repository, branch and parked commit before remembering a
 unique match. If you committed more work before opening the PR, run
 `wade park` at its tip to replace the earlier handoff, then retry. If a
 teammate advanced the PR, update your checkout to that commit first.
-When you park new work on a previously delivered branch, Today and Status
-keep the original PR's review progress separate from the new handoff.
+
+After WADE publishes a PR, you can still save a note in its worktree with
+`wade park --next "Check the review"`. Inspect it with
+`wade resume --pr 107 --json`. WADE checks that the worktree, branch and
+commit still match the delivery and that any local task or PR link agrees.
+Parking a different commit on a reused branch keeps the original PR's
+review progress separate from the new handoff.
+
 Use `wade resume --pr 107 --offline` to inspect a saved run or
 checkpoint without refreshing or continuing a writer. Planning drafts
 need an online lookup to verify task visibility. Use `--json`

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from wade.git import candidate, delivery_work
-from wade.models.continuity import Checkpoint, WorkLinks
+from wade.models.continuity import Checkpoint
 from wade.models.recipe import Preview
 from wade.models.run import Feedback, Pull, Reply, Run, StatusAction
 from wade.providers import delivery as github
@@ -279,13 +279,13 @@ def continue_pr(
 
 
 def park(path: Path, *, next_action: str | None, question: str | None = None) -> Checkpoint:
-    run = controller.select(path, exact_checkout=True)
-    if not run:
+    run = controller.for_park(path)
+    if not run or run.phase == "published":
         if question is not None:
             raise DeliveryError(
                 "Use --question in a managed writer checkout or --next for a local note."
             )
-        return continuity.park(path, next_action=next_action)
+        return continuity.park(path, next_action=next_action, delivery=run)
     candidate.inspect(run)
     if records.busy(run) and run.phase in {"writing", "closing"}:
         response = handoff.submit(path, park=True, explanation=next_action or "", question=question)
@@ -307,9 +307,7 @@ def park(path: Path, *, next_action: str | None, question: str | None = None) ->
     return continuity.park(
         path,
         next_action=next_action or (run.next_action if question else None),
-        fallback_action=run.next_action or (run.reply.message if run.reply else run.phase),
-        links=WorkLinks(task=run.preview.key, pr=run.pr),
-        delivery_id=run.id,
+        delivery=run,
         last_check=f"{last.command} · {'passed' if last.passed else 'failed'}" if last else None,
     )
 

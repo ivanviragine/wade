@@ -124,7 +124,8 @@ JSON keeps inspection separate from continuing a managed run. The managed
 view reports writer and controller liveness separately. It shows a parked
 step only for a matching delivery, checkout and task. The saved commit and
 time distinguish that step from the controller's next action. A failed
-checkpoint read adds a notice without hiding the run. `--offline` also
+checkpoint read adds a notice without hiding the run. After publication,
+a matching checkout at the delivered commit can still save a PR handoff. `--offline` also
 suppresses discovery on a PR miss. The service in
 `services/continuity.py` matches the checkout and verified task or PR, then
 compares saved and current facts. `git/checkout.py` reads Git's NUL-delimited

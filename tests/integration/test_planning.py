@@ -369,7 +369,7 @@ def test_collected_plan_uses_the_same_validation_and_reports_usage(
     job = saved(host)
     assert job.bundle and job.bundle.plans[0].markdown == PLAN
     if split:
-        assert BUNDLE_MARKER in adapter.run_plan_session.call_args.args[0].prompt
+        assert BUNDLE_MARKER in adapter.run_plan_session.call_args.args[0].prompt.splitlines()
         assert job.tasks[1].base == "trunk" and job.tasks[1].depends_on == ("PLAN-a.md",)
     attempt = job.attempts[0]
     assert attempt.stage == "planner" and attempt.usage and attempt.usage.input_tokens == 122

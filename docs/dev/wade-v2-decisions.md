@@ -461,6 +461,8 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 ## A new handoff on a delivered branch
 
+**Keep the note at the delivered commit.** After the writer exits, a developer may park a reminder for the PR. Check the latest delivery in that checkout, the worktree identity, branch, commit and personal link before carrying the task and PR into the checkpoint. Preserve an explicit next step and let a completed run’s automatic suggestion expire. Parking leaves publication and review state untouched.
+
 **Keep both observations.** A developer can commit and park a possible follow-up before deciding whether it belongs to an open PR. The branch alone cannot answer that question. Show the parked checkout independently and keep the published run under its own identity so pending reviews remain visible. The provider read happens after local collection. This also works from the offline cache without a second lookup.
 
 **Explain when a new park helps.** If the live checkout matches a PR but its saved handoff describes a different commit, preserve the old handoff and explain how to replace it. Ambiguous matches need inspection before choosing a checkout.

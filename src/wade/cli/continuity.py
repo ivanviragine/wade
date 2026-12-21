@@ -34,7 +34,8 @@ def _describe(saved: Checkpoint) -> None:
     if saved.last_check:
         typer.echo(f"Check   {_literal(saved.last_check)} (at park)")
     if saved.next_action:
-        typer.echo(f"Next    {_literal(saved.next_action)}")
+        label = "Suggested" if saved.automatic_step else "Next"
+        typer.echo(f"{label:<7} {_literal(saved.next_action)}")
 
 
 def _changes(state: Snapshot) -> None:

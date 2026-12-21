@@ -20,4 +20,8 @@ For terminal planning, send the finished proposal via the following command from
 
 {submit} --plan /path/to/PLAN.md
 
-For a collected session return one finished Markdown plan directly. For an allowed split, return `{bundle_marker}` on its own line followed by a single fenced `json` block. The object must have a `plans` array. Each item has a unique `filename` and a `markdown` string containing that member's complete plan. Return nothing else.
+For a collected session return one finished Markdown plan directly. For an allowed split, start with this exact line, without quotes or backticks:
+
+{bundle_marker}
+
+Follow it with a single fenced `json` block. The object must have a `plans` array. Each item has a unique `filename` and a `markdown` string containing that member's complete plan. Return nothing else.
