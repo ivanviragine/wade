@@ -55,6 +55,7 @@ class PullFact(_Fact):
     state: Literal["draft", "ready", "closed", "merged"]
     created_at: AwareDatetime
     merged_at: AwareDatetime | None = None
+    closed_at: AwareDatetime | None = None
     author: bool
     requested: bool
     checks: str | None
@@ -78,6 +79,13 @@ class CachedFeed(_Fact):
     feed: Feed
 
 
+class EarlierHandoff(_Fact):
+    """The PR, if any, of a checkpoint predating the verified checkout tip."""
+
+    saved_at: AwareDatetime
+    pr: PullRequestKey | None
+
+
 class Association(_Fact):
     """An explicit branch link or a PR verified during refresh."""
 
@@ -89,6 +97,19 @@ class Association(_Fact):
     pr_node_id: str | None = None
     pr_head: str | None = None
     pr_base: str | None = None
+    earlier_handoff: EarlierHandoff | None = None
+
+    def matches_pr(self, pull: PullFact) -> bool:
+        """Use the same local PR evidence when offering and applying completion."""
+        return (
+            self.checkout.repository == pull.key.repository
+            and self.checkout.branch == pull.branch
+            and self.pr == pull.key
+            and self.pr_node_id is not None
+            and self.pr_node_id == pull.node_id
+            and self.pr_head == pull.head
+            and self.pr_base == pull.base
+        )
 
 
 class Coverage(_Fact):

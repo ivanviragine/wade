@@ -1006,6 +1006,13 @@ For work done outside a run, link the task before merging. Let `wade status`
 see the PR while the branch is checked out, especially if you plan to delete
 the branch on merge. WADE checks the linked PR, head and destination again
 before closing. Confirm only when this PR delivers the whole task.
+
+You can keep committing after `wade park`. A matching PR at the new commit
+can finish the task without replacing the earlier handoff. Run `wade park`
+again when you want to resume the newer work by PR number. On a reused
+branch, a PR already merged or closed before you linked the new task stays
+in history and leaves the new task's status alone.
+
 If the PR changes base, verify the new destination, then run `wade unlink`
 and `wade link TASK` again before merging. Use the PR number when merging
 with branch deletion. If the tool reports no PR identity, `wade status`

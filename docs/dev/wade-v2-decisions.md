@@ -495,6 +495,10 @@ These choices supersede the original one-time hints and terminal-only status app
 
 **Remember the actual PR before the branch goes away.** An explicit task link and an observed matching PR can outlive the checkout. Confirm the PR identity, head, destination, merge on that branch and current task before applying completion. Ask whether the PR covers all the work because a personal session has no managed coverage receipt. Keep partial deliveries, ambiguous links and unfinished parents open. A merge into an integration branch only delivers there.
 
+**Let the task advance without moving the handoff.** A developer can park at one commit and push the next. Record the verified live PR on the task link and preserve the earlier checkpoint's PR, including when it had none. Parking again replaces that handoff. If saving the evidence fails, withhold the completion action and explain how to retry. The actual update still verifies the PR independently.
+
+**Keep finished work on a reused branch in history.** A PR can share the starting commit of a new task. Compare its merge or close time with the original task link before deciding status. GitHub supplies both times in the existing refresh. A missing pinned PR or a changed active PR still calls for verification.
+
 **Recover without guessing.** A changed PR destination suspends moves until the developer checks the new base and explicitly unlinks and relinks the task before merging. Preserve the PR identity for resume and reverify the head and destination for the new link. A hook without a confirmed branch association may ask for a refresh once. Only a verified relationship warrants repeated reminders. A missing PR number after branch deletion is a reason to refresh, never a reason to pick the base branch's task.
 
 **Keep a chat answer with its PR.** Include the PR number in the suggested status command and carry it through the skill and cockpit. Reject a changed PR before applying or dismissing the suggestion. Keep decisions separate across PRs for the same task. Check the actual head, target and eligibility in the normal status path.

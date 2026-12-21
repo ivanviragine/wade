@@ -206,12 +206,7 @@ def _personal_merge(project: Registration, tracker: Tracker, work: Work) -> str:
         not link
         or not link.task
         or link.task.key != work.task.key
-        or link.checkout.repository != pull.key.repository
-        or link.checkout.branch != pull.branch
-        or link.pr != pull.key
-        or link.pr_node_id != pull.node_id
-        or link.pr_head != pull.head
-        or link.pr_base != pull.base
+        or not link.matches_pr(pull)
         or link.linked_at != row.linked_at
     ):
         raise ValueError("Cannot verify the original task and PR link.")

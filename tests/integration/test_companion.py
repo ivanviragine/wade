@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -25,7 +25,7 @@ from tests.integration.test_daily import (
 from wade.cli.main import app
 from wade.models.continuity import PullRequestKey
 from wade.models.run import Pull
-from wade.services import approval, daily, task_status
+from wade.services import approval, associations, daily, task_status
 from wade.services.observer import observe
 from wade.utils.http import HTTPClient
 
@@ -271,8 +271,80 @@ def test_decline_in_chat_and_keep_binary_tasks_open(
     assert tasks.read_text().endswith("## #001 Investigate a retry\n")
 
 
-def test_finish_personal_pr_on_its_integration_branch(
+@pytest.mark.parametrize("history", ["merged", "closed", "both", "pinned"])
+def test_finished_pr_does_not_own_a_new_task(
+    project: Path, monkeypatch: pytest.MonkeyPatch, history: str
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    git("switch", "-qc", "retry")
+    clickup(monkeypatch)
+    connect()
+    yesterday = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    old = pull(createdAt=yesterday)
+    if history == "pinned":
+        cli("park")
+        github(monkeypatch, [old])
+        cli("status")
+        assert result("resume", "--offline")["checkpoint"]["links"]["pr"]["number"] == 107
+    previous = []
+    if history in ("closed", "pinned", "both"):
+        previous.append(
+            dict(old, state="CLOSED", closedAt=None if history == "both" else yesterday)
+        )
+    if history in ("merged", "both"):
+        previous.append(pull(106, createdAt=yesterday, state="MERGED", mergedAt=yesterday))
+    github(monkeypatch, previous)
+    assert result("start", "PAY-142")["suggestion"] == "In Progress"
+    git("commit", "--allow-empty", "-qm", "fix: retry")
+    view = result("status")
+    [work] = [row for row in view["work"] if row["task"]]
+    assert work["suggestion"] == "In Progress" and not work["pulls"]
+    assert {p["key"]["number"] for row in view["work"] for p in row["pulls"]} == {
+        p["number"] for p in previous
+    }
+    github(monkeypatch, [*previous, pull(108)])
+    [updated] = [row for row in result("status")["work"] if row["task"]]
+    assert updated["suggestion"] == "In Review" and "--pr 108" in updated["command"]
+    if history == "pinned":
+        saved = result("resume", "--pr", "107", "--offline")["checkpoint"]
+        assert saved["links"]["pr"]["number"] == 107
+        assert result("park")["links"]["pr"]["number"] == 108
+
+
+def test_closed_during_this_task_is_not_history(
     project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    clickup(monkeypatch)
+    connect()
+    github(monkeypatch, [])
+    opened = pull()
+    cli("start", "PAY-142")
+    github(monkeypatch, [dict(opened, state="CLOSED", closedAt=datetime.now(UTC).isoformat())])
+    [work] = [row for row in result("status")["work"] if row["task"]]
+    assert work["pulls"][0]["state"] == "closed" and not work["suggestion"]
+
+
+def test_cannot_offer_completion_without_saving_the_pr_link(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    clickup(monkeypatch)
+    connect()
+    github(monkeypatch, [])
+    cli("start", "PAY-142")
+    github(monkeypatch, [pull(state="MERGED", mergedAt=datetime.now(UTC).isoformat())])
+    with monkeypatch.context() as patch:
+        patch.setattr(associations, "replace", Mock(side_effect=OSError("unwritable")))
+        view = result("status")
+        assert not any(row["suggestion"] for row in view["work"])
+        assert "could not remember" in json.dumps(view)
+    assert result("status")["work"][0]["suggestion"] == "Done"
+
+
+@pytest.mark.parametrize("handoff", ["none", "before_pr", "with_pr"])
+def test_finish_personal_pr_on_its_integration_branch(
+    project: Path, monkeypatch: pytest.MonkeyPatch, handoff: str
 ) -> None:
     git("remote", "add", "origin", ORIGIN)
     tasks = project / "team.md"
@@ -291,12 +363,23 @@ def test_finish_personal_pr_on_its_integration_branch(
     cli("repo", "add", "--as", "client", "--provider", "markdown", "--tasks-file", "team.md")
     github(monkeypatch, [])
     cli("start", "001")
+    if handoff == "with_pr":
+        github(monkeypatch, [pull()])
+        cli("status")
+    saved = None
+    if handoff != "none":
+        saved = result("park", "--next", "Test retries")
+        assert result("resume", "001")["checkpoint"] == saved
     (project / "fixed.py").write_text("pass\n")
     git("add", "fixed.py")
     git("commit", "-qm", "fix: retry")
     opened = pull()
     github(monkeypatch, [opened])
     assert not result("status")["work"][0]["suggestion"]
+    if saved:
+        assert result("resume", "001", "--offline")["checkpoint"] == saved
+        if handoff == "before_pr":
+            assert "parked commit" in cli("resume", "--pr", "107", ok=False)
     merged = dict(opened, state="MERGED", mergedAt=datetime.now(UTC).isoformat())
     head = opened["headRefOid"]
     remote = Pull(

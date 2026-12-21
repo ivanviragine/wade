@@ -140,7 +140,7 @@ def _read(common_dir: Path, name: str) -> Checkpoint:
 def _with_links(saved: Checkpoint) -> Checkpoint:
     """Overlay personal links for display without freezing them into a checkpoint."""
     try:
-        links = associations.links(saved.snapshot.checkout, saved.links)
+        links = associations.links(saved.snapshot.checkout, saved.links, saved_at=saved.saved_at)
     except associations.AssociationError as exc:
         raise ContinuityError(str(exc)) from exc
     return saved.model_copy(update={"links": links})

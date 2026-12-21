@@ -100,6 +100,10 @@ installation and command layer.
 `start` records intent on the same local association as `link`. It returns
 the matching daily work item and never launches a delivery. A fresh observation
 can pin the PR identity, head and base before the checkout switches branches.
+Use the task link time to separate earlier merges and closures on a reused
+branch. If the live tip advances beyond a parked checkpoint, the association
+retains that checkpoint's save time and previous PR for resume. A new park
+uses the current link. Refreshing status never rewrites the checkpoint.
 Only a verified, unambiguous link predating a complete merge can support
 personal closure. A managed run still requires its own coverage proof.
 
