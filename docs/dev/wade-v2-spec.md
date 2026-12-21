@@ -2,6 +2,8 @@
 
 **Product and workflow specification · Revision 11 · 15 December 2026 · [Implementation decisions](wade-v2-decisions.md)**
 
+> This is the design baseline. For runnable examples and current setup, see the [v2 guide](../../README.md) and [implementation decisions](wade-v2-decisions.md).
+
 A developer should be able to start a fix, get interrupted and return to a reviewable PR without reconstructing the session. WADE keeps track of the work and runs the project’s checks. The developer decides what to build and what to publish.
 
 **The ordinary path is `wade implement 42`.** WADE selects a [recipe](#5-recipes) from the task’s complexity. One preview shows the planned work, who reviews the plan and implementation, and what happens on the published PR. The developer can change the selection before starting. A routine fix can reach ready for review without another WADE prompt.
@@ -109,7 +111,7 @@ flowchart LR
 | [Magoo](https://github.com/ivanviragine/magoo-pr) | Adversarial code review with a blind baseline, challenges and method receipts | A review of the exact change, with completion evidence and located findings |
 | [DALE](https://github.com/ivanviragine/dale) | Reference behavior and migration source for personal workflows | Bring in-tool commands, activity tracking, status suggestions, interruption recovery, planning and reporting into WADE. No running DALE process is required. |
 
-The December baseline is WADE 1.9.1, Crossby 0.87.1, Comitia 0.6.0, Magoo 0.20.0 and DALE 0.11.1. The three Python consumers accept Crossby 0.87.1. Crossby remains a direct, tested dependency. Keep Comitia and Magoo optional behind their own CLIs so their plans, approvals, versioning and histories stay under their control.
+The design baseline used WADE 1.9.1, Crossby 0.87.1, Comitia 0.6.0, Magoo 0.20.0 and DALE 0.11.1. For the current Crossby requirement and tested build, see [pyproject.toml](../../pyproject.toml) and [uv.lock](../../uv.lock). Crossby remains a direct, tested dependency. Keep Comitia and Magoo optional behind their own CLIs so their plans, approvals, versioning and histories stay under their control.
 
 ### What a launch means
 
@@ -131,7 +133,7 @@ Skipping an optional action never holds up a ready PR. Ask again for new recipie
 
 ### Who can approve
 
-Reading, parking, explicitly linking work locally and continuing unchanged, authorized work need no extra approval. Apart from the status exception below, for new permission, prompt in the developer's interactive terminal when [Crossby's `under_agent()`](https://github.com/ivanviragine/crossby/blob/main/docs/python-api.md) finds no agent. Inside a tool, accept only an action-specific confirmation the host can attribute to the developer. A general host allowance or automatic approval of a shell command is insufficient.
+Reading, parking, explicitly linking work locally and continuing unchanged, authorized work need no extra approval. Apart from the status exception below, for new permission, prompt in the developer's interactive terminal when [Crossby's `under_agent()`](https://github.com/ivanviragine/crossby/blob/main/docs/python-api.md) finds no agent. The current tools hand these decisions to a separate terminal. Any future in-tool confirmation must be specific to the action and attributable to the developer. A general host allowance or automatic approval of a shell command is insufficient.
 
 Otherwise return the preview and a command to run in a separate terminal. Before launch, show the same `wade implement 42` command with any selected recipe override. During a run, `wade resume 42` shows the pending decision and records the answer for the waiting writer without starting another one. Recheck the target and authority before acting.
 
@@ -176,7 +178,7 @@ Final integration PR              feature/checkout   → main
 
 For new work, resolve the base in order. An explicit `--base` wins, followed by the base recorded in the accepted plan, then `project.base_branch`. If none is set, use the repository's detected default. Read the project preference from the primary checkout's committed config or the [approved initial setup](#start-fresh). Show the branch and reason in the preview, verify it on the remote and load the rules from that base. If the selected branch is missing, stop and show how to correct the target.
 
-`wade plan` records the selected base for each resulting task, even without draft PRs. Use `wade plan --base feature/checkout` to choose it for one plan. Implementation and adoption branch from the chosen base, sync with it, review against it and target it on the PR. Existing runs and PRs keep their verified target through feedback and resume, even when the project preference changes. Retargeting requires an explicit decision and fresh checks and review.
+`wade plan` records the selected base for each resulting task, even without draft PRs. Use `wade plan --issue 42 --base feature/checkout` to choose it for one plan. Implementation and adoption branch from the chosen base, sync with it, review against it and target it on the PR. Existing runs and PRs keep their verified target through feedback and resume, even when the project preference changes. Retargeting requires an explicit decision and fresh checks and review.
 
 **Individual tasks finish on their agreed branch.** Once #42 is fully delivered to `feature/checkout`, WADE can [close #42 with approval](#keeping-task-status-current). The parent redesign issue stays open until the final PR delivers the whole feature to `main`. That PR gets its own checks, review and merge approval. Remove a temporary `base_branch` setting in the final PR so future tasks use the repository default again.
 
@@ -192,13 +194,13 @@ Keep run records and evidence under the Git common directory so they survive wor
 
 ### Park and resume
 
-`wade park` saves the checkout, branch, commit, changed paths, last check and next action. Keep the verified task and PR links when known. Use the pending step or finding by default. A note such as `--next "Try two workers"` is optional. Parking never commits, stashes or discards edits.
+`wade park` saves the checkout, branch, commit, changed paths, last check and next action. Keep the verified task and PR links when known. Start with the pending step or finding. A second park on the same work keeps an explicit note unless the developer supplies a new one, for example `--next "Try two workers"`. Parking never commits, stashes or discards edits.
 
 - **Standalone work.** Save a checkpoint even without a task or agent session. A later `wade resume` shows where to continue, what changed and how to get there.
 - **Managed work.** Park from the active session at a safe stopping point. Show progress and the owning session to a second caller. Resume verified work without another launch approval or spending a repair on the interruption.
-- **Changing projects or tools.** Park here, then use `wade resume --repo payments 42` elsewhere. With one checkpoint in the checkout, `wade resume` is enough. Ask only if the target is ambiguous. Never switch a dirty checkout's branch implicitly.
+- **Changing projects or tools.** Park here, then use `wade resume --repo payments 42` elsewhere. Use `wade resume --repo .` to select just this checkout. Ask only if the target is ambiguous. Never switch a dirty checkout's branch implicitly.
 
-The checkpoint works across tools even when the old session has expired. On `wade resume --tool`, check the new tool's capabilities and approval before sending it the task and outstanding work. Use Crossby’s supported handoff when requested. A transcript is never required to recover a checkpoint.
+The checkpoint works across tools even when the old session has expired. Ask the new tool to inspect `wade resume --repo . --json` in the checkout. Show the saved step in the context of its commit and time. Keep the current run’s instructions separate. For a managed run, the approved writer stays in place. Continuing with a different writer would require checking the new tool’s capabilities and obtaining fresh approval. A transcript is never required to recover a checkpoint.
 
 ### Resume by PR number
 
@@ -252,7 +254,7 @@ Ship one WADE skill for Claude Code, Codex and Cursor. It works in ordinary sess
 
 | Request | CLI | Claude Code | Codex | Cursor |
 | --- | --- | --- | --- | --- |
-| What am I working on here? | `wade status` | `/wade:status` | `$wade:status` | `/wade-status` |
+| What am I working on here? | `wade status --repo .` | `/wade:status` | `$wade:status` | `/wade-status` |
 | What needs attention today? | `wade today` | `/wade:today` | `$wade:today` | `/wade-today` |
 | What should I do next? | `wade next` | `/wade:next` | `$wade:next` | `/wade-next` |
 | Prepare my standup | `wade standup` | `/wade:standup` | `$wade:standup` | `/wade-standup` |
@@ -260,7 +262,7 @@ Ship one WADE skill for Claude Code, Codex and Cursor. It works in ordinary sess
 Verify shortcut names on each host and show the installed forms at setup. If unavailable, use the general skill or CLI.
 
 - **Read.** Call the CLI from the developer's checkout. Preserve the scope, sources and limitations in its answer. No extra model call is needed. A standup stays in the conversation.
-- **Act.** “Park this” saves the current work. “Resume PR 107” calls [`wade resume --pr 107`](#resume-by-pr-number). “Link this to PAY-142” records a local association. “Start issue 42” uses `wade start 42` in this checkout. For an explicit managed run or recipe, show the [approval preview](#who-can-approve) and the matching terminal command. If a writer is active, show where to continue.
+- **Act.** “Park this” saves the current work. “Resume PR 107” first inspects [`wade resume --pr 107 --json`](#resume-by-pr-number). Relay any managed continuation to the developer’s terminal. “Link this to PAY-142” records a local association. “Start issue 42” uses `wade start 42` in this checkout. For an explicit managed run or recipe, show the [approval preview](#who-can-approve) and the matching terminal command. If a writer is active, show where to continue.
 
 ### Work outside a run
 
@@ -608,7 +610,7 @@ Keep the browser local, restrict access to the developer and treat provider cont
 
 **The first run can start immediately.** `wade init` writes `.wade.yml` locally and leaves committing and publishing it to the developer. Until the file reaches the target base branch, `wade plan` and `wade implement` can use the exact setup the developer approved at init for this repository. Local edits need fresh confirmation before use. Once the base contains a config, that version takes precedence and the temporary local approval ends. A writer's worktree cannot supply its own rules.
 
-Offer personal registration during setup or directly with `wade repo add`. When the developer registers a checkout, enable activity hooks by default on supported tools. Preview the [WADE skill and shortcuts](#inside-a-coding-tool), local metadata, what each tool can see and any required host permissions. Show what works, when to reload and how to opt out. No separate settings file, external reviewer, calendar connection, browser or DALE import is required.
+Register separately with `wade repo add`. When the developer registers a checkout, enable activity hooks by default on supported tools. Preview the [WADE skill and shortcuts](#inside-a-coding-tool), local metadata, what each tool can see and any required host permissions. Show what works, when to reload and how to opt out. No separate settings file, external reviewer, calendar connection, browser or DALE import is required.
 
 Keep the personal skill available outside managed worktrees and separate from replaceable methodology. Preserve existing skills, hooks and user edits on install, update and removal. Repeating setup cannot double-register handlers. Removing a repository or disabling collection stops observations there, including through shared hooks. Support a per-repository opt-out and a machine-wide off switch. Explicit commands remain usable with hooks off.
 

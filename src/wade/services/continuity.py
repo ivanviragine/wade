@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
 from wade.config.loader import CONFIG_FILENAME, ConfigError, is_delivery_file
 from wade.config.recipes import parse_settings
+from wade.git import candidate
 from wade.git.checkout import checkpoint_root, primary_checkout, snapshot
 from wade.git.repo import GitError
+from wade.models.activity import Location
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import (
     Checkout,
@@ -24,6 +27,9 @@ from wade.services import associations, personal
 from wade.services.associations import filename as _filename
 from wade.utils import safe_state
 from wade.utils.task_identity import TaskIdentityError, validate_task_id
+
+if TYPE_CHECKING:
+    from wade.models.run import Run
 
 
 class ContinuityError(ValueError):
@@ -146,7 +152,7 @@ def _with_links(saved: Checkpoint) -> Checkpoint:
     return saved.model_copy(update={"links": links})
 
 
-def checkpoint_present(checkout: Checkout) -> bool:
+def checkpoint_present(checkout: Checkout | Location) -> bool:
     """Cleanup protects even a damaged or excluded checkpoint at this location."""
     return _filename(checkout) in _names(_directory(checkout.common_dir))
 
@@ -158,6 +164,40 @@ def has_checkpoint(checkout: Checkout) -> bool:
     except ContinuityError:
         return False
     return saved.snapshot.checkout.repository == checkout.repository
+
+
+def _matches_work(saved: Checkpoint, repository: str | None, links: WorkLinks) -> bool:
+    # The run can acquire its first PR after parking.
+    return (
+        saved.snapshot.checkout.repository == repository
+        and saved.links.task == links.task
+        and (saved.links.pr is None or saved.links.pr == links.pr)
+    )
+
+
+def managed_checkpoint(run: Run, *, notices: list[str] | None = None) -> Checkpoint | None:
+    """A personal note belongs to one delivery, even if a later run reuses its branch."""
+    place = Location(common_dir=run.common, path=run.checkout, branch=run.branch)
+    try:
+        if not checkpoint_present(place):
+            return None
+        saved = _read(run.common, _filename(place))
+        links = WorkLinks(task=run.preview.key, pr=run.pr)
+        if not _matches_work(saved, run.repository, links):
+            return None
+        visible = _visible(saved.snapshot)
+        if saved.delivery_id != run.id:
+            if saved.delivery_id is None and notices is not None:
+                notices.append("A local checkpoint exists without a verified link to this run.")
+            return None
+        return saved.model_copy(update={"snapshot": visible})
+    except _ExcludedBranchError:
+        return None
+    except ContinuityError as exc:
+        # A damaged personal checkpoint must not block inspection of the run.
+        if notices is not None:
+            notices.append(str(exc))
+        return None
 
 
 def _names(directory: tuple[str, ...]) -> tuple[str, ...]:
@@ -198,17 +238,25 @@ def has_work_link(checkout: Checkout) -> bool:
     )
 
 
+def _checkpoint_json(saved: Checkpoint) -> str:
+    # Keep ordinary and imported handoffs independent of delivery metadata.
+    omitted = {"delivery_id", "automatic_step"} if saved.delivery_id is None else None
+    return saved.model_dump_json(exclude=omitted)
+
+
 def import_checkpoint(saved: Checkpoint) -> None:
     """Add an observation without replacing a local handoff or creating links."""
     checkout = saved.snapshot.checkout
     if (
         saved.imported_from != "dale"
+        or saved.delivery_id is not None
+        or saved.automatic_step
         or saved.links != WorkLinks()
         or saved.last_check
         or has_work_link(checkout)
     ):
         raise ContinuityError("An imported checkpoint cannot set task, PR or check evidence.")
-    text = saved.model_dump_json()
+    text = _checkpoint_json(saved)
     if len(
         text.encode()
     ) > safe_state.MAX_STATE_FILE_BYTES or not safe_state.exclusive_write_state_file(
@@ -217,23 +265,51 @@ def import_checkpoint(saved: Checkpoint) -> None:
         raise ContinuityError("Cannot add this checkpoint. Existing work is unchanged.")
 
 
+def _published_here(run: Run, checkout: Checkout) -> bool:
+    """A reused branch or a different personal task starts a separate handoff."""
+    if not run.pr or not run.publication.delivered or run.head != checkout.head:
+        return False
+    try:
+        if candidate.inspect(run).checkout != checkout:
+            return False
+    except GitError:
+        return False
+    link = associations.current(checkout)
+    return not link or (
+        (not link.task or link.task.key == run.preview.key) and (not link.pr or link.pr == run.pr)
+    )
+
+
 def park(
     path: Path,
     *,
     next_action: str | None = None,
     links: WorkLinks | None = None,
+    delivery: Run | None = None,
     last_check: str | None = None,
 ) -> Checkpoint:
     """Replace only this branch's checkpoint. Verified links come from WADE services."""
     state = _visible(_snapshot(path))
     checkout = state.checkout
+    delivery_id = fallback_action = None
+    if delivery and (delivery.phase != "published" or _published_here(delivery, checkout)):
+        delivery_id = delivery.id
+        links = WorkLinks(task=delivery.preview.key, pr=delivery.pr)
+        if delivery.phase != "published":
+            fallback_action = delivery.next_action or (
+                delivery.reply.message if delivery.reply else delivery.phase
+            )
     directory = _directory(checkout.common_dir)
     name = _filename(checkout)
     if name in _names(directory):
         previous = _read(checkout.common_dir, name)
-        if next_action is None:
+        same_work = previous.delivery_id == delivery_id and (
+            delivery_id is None
+            or (links is not None and _matches_work(previous, checkout.repository, links))
+        )
+        if next_action is None and same_work and not previous.automatic_step:
             next_action = previous.next_action
-        if previous.snapshot.checkout.repository == checkout.repository:
+        if same_work and previous.snapshot.checkout.repository == checkout.repository:
             if links is None:
                 links = previous.links
             # Git path/status pairs cannot establish that two dirty files match.
@@ -248,13 +324,15 @@ def park(
     saved = Checkpoint(
         snapshot=state,
         links=links,
+        delivery_id=delivery_id,
+        automatic_step=next_action is None and fallback_action is not None,
         saved_at=datetime.now(UTC),
-        next_action=next_action,
+        next_action=next_action if next_action is not None else fallback_action,
         last_check=last_check,
     )
     # Generated output can dwarf the handoff. Preserve the note and path count
     # even when listing every dirty path would exceed the private store limit.
-    data = saved.model_dump_json().encode()
+    data = _checkpoint_json(saved).encode()
     while len(data) > safe_state.MAX_STATE_FILE_BYTES and saved.snapshot.changes:
         keep = len(saved.snapshot.changes) // 2
         partial = Snapshot(
@@ -263,7 +341,7 @@ def park(
             omitted_paths=len(state.changes) - keep,
         )
         saved = saved.model_copy(update={"snapshot": partial})
-        data = saved.model_dump_json().encode()
+        data = _checkpoint_json(saved).encode()
     resolved = _with_links(saved)
     if not safe_state.atomic_write_state_file(Path.home(), directory, name, data):
         raise ContinuityError("Could not save the private checkpoint. Your edits are intact.")

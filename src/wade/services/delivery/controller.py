@@ -47,6 +47,24 @@ def select(
     return run
 
 
+def _active(matches: list[Run], prefer: Path | None = None) -> Run | None:
+    active = [r for r in matches if r.phase != "published" or records.busy(r)]
+    if prefer is not None:
+        active = [r for r in active if r.checkout == prefer] or active
+    if len(active) > 1:
+        raise DeliveryError(
+            "Several sessions match. Select --branch from " + ", ".join(r.branch for r in active)
+        )
+    return active[0] if active else None
+
+
+def for_park(path: Path) -> Run | None:
+    """Prefer the active owner. Check the last publication against Git when saving."""
+    checkout, common = checkout_locations(path)
+    local = [r for r in records.history(common) if r.checkout == checkout]
+    return _active(local) or (local[0] if local else None)
+
+
 def select_for_resume(
     path: Path,
     *,
@@ -82,15 +100,9 @@ def select_for_resume(
                 f"PR #{pr} is a different PR from the saved delivery. "
                 "Inspect the saved work with --offline or adopt the current PR."
             )
-    active = [r for r in matches if r.phase != "published" or records.busy(r)]
-    if task_id is None and pr is None and branch is None:
-        active = [r for r in active if r.checkout == checkout] or active
-    if len(active) > 1:
-        raise DeliveryError(
-            "Several sessions match. Select --branch from " + ", ".join(r.branch for r in active)
-        )
-    if active:
-        return active[0], current
+    prefer = checkout if task_id is None and pr is None and branch is None else None
+    if active := _active(matches, prefer):
+        return active, current
     if matches and (pr is not None or task_id is not None):
         return matches[0], current
     return None, None

@@ -23,7 +23,7 @@ from wade.models.config import ProviderID
 from wade.models.continuity import PullRequestKey
 from wade.models.run import Assessment, Finding, Pull, Reply, Run, Verdict
 from wade.providers import delivery as github
-from wade.services import approval, delivery_preview
+from wade.services import approval, continuity, delivery_preview
 from wade.services.delivery import (
     assessment,
     controller,
@@ -304,6 +304,7 @@ printf working >> fix.py
     saved = json.loads((host.root.parent / "parked").read_text())
     expected = "Check the original call." if operator_edit else "Check retries."
     assert expected in saved["next_action"] and saved["links"]["task"]["task_id"] == "42"
+    assert saved["automatic_step"] is (not operator_edit)
     assert "passed" in saved["last_check"]
     if operator_edit:
         (paused.checkout / "fix.py").write_text("operator edit")
@@ -321,6 +322,81 @@ printf repaired > fix.py
     assert "Check retries." in prompt and expected in prompt
     assert host.saved().id == paused.id and host.saved().attempts[-1].focused
     assert host.prompt.call_count == 1 + int(operator_edit)
+
+    monkeypatch.chdir(paused.checkout)
+    parked = json.loads(invoke("park", "--json"))
+    assert parked["next_action"] == (expected if operator_edit else None)
+    assert parked["links"]["pr"]["number"] == 107 and parked["last_check"] is None
+
+
+def test_park_after_delivery_tracks_the_published_tip_until_the_branch_moves(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_writer(host.root, monkeypatch, f"echo change > fix.py\n{SUBMIT} > ../first\n")
+    assert "Ready for review" in invoke("implement", "42")
+    run = host.saved()
+    monkeypatch.chdir(run.checkout)
+    invoke("park", "--next", "Check the review")
+    state = json.loads(invoke("resume", "--pr", "107", "--json", "--offline"))
+    assert state["checkpoint"]["next_action"] == "Check the review"
+    assert state["checkpoint"]["head"] == run.head
+
+    git(run.checkout, "commit", "--allow-empty", "-m", "Start independent work")
+    local = json.loads(invoke("park", "--json"))
+    assert local["delivery_id"] is None and local["next_action"] is None
+    assert local["links"] == {"task": None, "pr": None}
+    history = json.loads(invoke("resume", "--pr", "107", "--json", "--offline"))
+    assert history["id"] == run.id and history["checkpoint"] is None
+    assert host.saved() == run
+
+
+def test_resume_json_shows_the_latest_personal_note_without_advancing_a_run(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    invoke("park", "--next", "Primary checkout")
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f"""
+echo first > fix.py
+{CLI} resume 42 --json > ../live
+{CLI} park --next 'Initial handoff' --json > ../parked
+""",
+    )
+    assert "parked" in invoke("implement", "42")
+    live = json.loads((host.root.parent / "live").read_text())
+    assert live["writer_active"] and live["controller_active"] and live["checkpoint"] is None
+    run = host.saved()
+    assert run.next_action == "Initial handoff" and not live["notices"]
+    local = json.loads(invoke("resume", "--repo", ".", "--json"))
+    assert local["checkpoint"]["next_action"] == "Primary checkout"
+    monkeypatch.chdir(run.checkout)
+    invoke("park", "--next", "Check the new retry test")
+    note = json.loads(invoke("park", "--json"))
+    state = json.loads(invoke("resume", "42", "--offline", "--json"))
+    assert state["checkpoint"] == {
+        "saved_at": note["saved_at"],
+        "head": note["snapshot"]["checkout"]["head"],
+        "automatic_step": False,
+        "next_action": "Check the new retry test",
+    }
+    assert not state["writer_active"] and not state["controller_active"]
+    assert state["next_action"] == run.next_action
+    assert host.saved() == run and not host.mutations
+    later = run.model_copy(update={"id": "a" * 32})
+    assert continuity.managed_checkpoint(later) is None
+
+    files = (Path.home() / ".wade/personal/checkpoints").glob("*/*.json")
+    [file] = [p for p in files if json.loads(p.read_text()).get("delivery_id") == run.id]
+    unbound = json.loads(file.read_text())
+    del unbound["delivery_id"]
+    file.write_text(json.dumps(unbound))
+    unknown = json.loads(invoke("resume", "42", "--offline", "--json"))
+    assert unknown["checkpoint"] is None and "verified link" in unknown["notices"][0]
+    file.write_text("{broken")
+    damaged = json.loads(invoke("resume", "42", "--offline", "--json"))
+    assert damaged["checkpoint"] is None and "preserved" in damaged["notices"][0]
+    assert file.read_text() == "{broken" and host.saved() == run
 
 
 def change_base(host: Host, name: str, text: str) -> None:

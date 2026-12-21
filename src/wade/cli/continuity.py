@@ -34,7 +34,8 @@ def _describe(saved: Checkpoint) -> None:
     if saved.last_check:
         typer.echo(f"Check   {_literal(saved.last_check)} (at park)")
     if saved.next_action:
-        typer.echo(f"Next    {_literal(saved.next_action)}")
+        label = "Suggested" if saved.automatic_step else "Next"
+        typer.echo(f"{label:<7} {_literal(saved.next_action)}")
 
 
 def _changes(state: Snapshot) -> None:
@@ -147,6 +148,21 @@ def resume_cmd(
                         "preview": {"key": True, "recipe": True, "target": {"base"}},
                     },
                 )
+                notices: list[str] = []
+                checkpoint = continuity.managed_checkpoint(run, notices=notices)
+                snapshot["notices"] = notices
+                snapshot["checkpoint"] = (
+                    {
+                        **checkpoint.model_dump(
+                            mode="json", include={"saved_at", "next_action", "automatic_step"}
+                        ),
+                        "head": checkpoint.snapshot.checkout.head,
+                    }
+                    if checkpoint
+                    else None
+                )
+                snapshot["writer_active"] = records.alive(run.writer)
+                snapshot["controller_active"] = records.alive(run.controller)
                 snapshot["pr_review"] = (
                     budget.model_dump(mode="json", exclude={"reports", "attempts"})
                     if budget

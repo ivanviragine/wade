@@ -47,7 +47,7 @@ Tests in this table are under `tests/integration/`. Use the setup in
 | Workflow | Start with |
 | --- | --- |
 | Setup approval, recipes and targets | `test_delivery_preview.py`, `test_project_tasks.py` and `tests/unit/test_config/test_recipes.py` |
-| Claude Code, Codex and Cursor | `test_activity.py`, `test_daily.py`, `test_continuity.py` |
+| Claude Code, Codex and Cursor | `test_activity.py`, `test_companion.py`, `test_daily.py`, `test_continuity.py` |
 | Planning, documents and publication | `test_planning.py`, `test_requirements.py`, `test_plan_publication.py`, `test_comitia.py` |
 | Controller, writer and review | `test_controller.py`, `test_delivery.py`, `test_magoo.py`, `test_feedback.py` |
 | PR requests, cleanup and status | `test_pr_coordination.py`, `test_delivery_status.py` |
@@ -60,6 +60,35 @@ When checking an interrupted step, assert what remains on disk and at the
 provider. Count writer launches, checks, requests and review spend after
 retry. For `--json`, parse the entire stdout stream. Use concrete expected
 values or an independent implementation for assertions.
+
+## Verify the installed skills
+
+Run `./scripts/test.sh tests/integration/test_activity.py tests/integration/test_companion.py`
+and `./scripts/check-package.sh` after changing the personal templates.
+For a host check, use a test repository and a disposable `HOME`. Point
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME` inside it or unset both. Check that
+all skill destinations in the preview are temporary before confirming
+`wade repo add . --no-hooks`. Inspect `wade repo list` and reload the tools.
+Compare their inventories with the [shortcut names](../../README.md#use-wade-inside-your-coding-tool).
+
+Register a second fixture with work to report. Use the main skill for `status`
+and run each shortcut with `--offline --json`. Compare each view with the
+same CLI invocation across projects. Repeat with `--repo .` for “here” and
+check that work from the other checkout stays out. All five must use the
+registering interpreter and leave the checkout unchanged.
+
+In a managed checkout, close the writer, park a new note, then park again
+without `--next`. Verify `resume --repo . --json` reports the saved step and
+commit and leaves the writer stopped. Repeat the lookup in a sibling checkout
+with a separate local handoff. Each should show only its own work.
+
+For a status offer in the tracker fixture, check that apply,
+dismiss and one-day snooze preserve `--pr`. Only `--apply` should write.
+
+For [custom methods](skills-system.md#recipe-methods), use a disposable Git
+remote. Verify the committed examples with `wade skills check --base BRANCH`.
+Check that local edits leave the result unchanged and two distinct nonempty
+copies of a named method on the target produce a clear error.
 
 ## Validate the release candidate
 

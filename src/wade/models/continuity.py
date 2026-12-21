@@ -57,6 +57,8 @@ class Snapshot(_Record):
 class Checkpoint(_Record):
     version: Literal[1] = 1
     saved_at: AwareDatetime
+    delivery_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    automatic_step: bool = False
     imported_from: Literal["dale"] | None = None
     snapshot: Snapshot
     links: WorkLinks = WorkLinks()

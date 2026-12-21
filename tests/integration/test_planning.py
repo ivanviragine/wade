@@ -13,6 +13,7 @@ from crossby.models.ai import AIToolID, TokenUsage
 from tests.integration import test_delivery
 from tests.integration.delivery_project import PASS, PR, fake_writer, git
 from tests.integration.test_delivery import SUBMIT, Host, invoke, response
+from wade.models.plan_bundle import BUNDLE_MARKER
 from wade.models.run import Finding, PlanRun
 from wade.services import approval
 from wade.services.delivery import plan_input, plan_runtime, records
@@ -340,25 +341,46 @@ def test_deferred_native_startup_delivers_prompt_once(
     assert host.review.call_count == int(completed)
 
 
+@pytest.mark.parametrize("split", [False, True])
 def test_collected_plan_uses_the_same_validation_and_reports_usage(
-    host: Host, monkeypatch: pytest.MonkeyPatch
+    host: Host, monkeypatch: pytest.MonkeyPatch, split: bool
 ) -> None:
     native = AbstractAITool.get(AIToolID.CLAUDE)
     adapter = Mock()
     adapter.capabilities.return_value = Mock(
         plan_mode=native.capabilities().plan_mode, supports_plan_mode=False
     )
+    answer = PLAN
+    if split:
+        second = PLAN.replace("Bound retries", "Report retries")
+        second += "\n## Depends On\nPLAN-a.md\n\n## Base Branch\ntrunk\n"
+        members = [
+            {"filename": "PLAN-a.md", "markdown": PLAN},
+            {"filename": "PLAN-b.md", "markdown": second},
+        ]
+        payload = json.dumps({"plans": members})
+        answer = f"{BUNDLE_MARKER}\n```json\n{payload}\n```"
     adapter.run_plan_session.return_value = Mock(
-        tool=AIToolID.CLAUDE, plan=PLAN, exit_code=0, usage=TokenUsage(input_tokens=122)
+        tool=AIToolID.CLAUDE, plan=answer, exit_code=0, usage=TokenUsage(input_tokens=122)
     )
     monkeypatch.setattr(AbstractAITool, "get", lambda _: adapter)
     monkeypatch.setattr(plan_runtime, "preflight_plan_session", Mock())
     assert "reviewed" in invoke("plan", "Robust retries")
     job = saved(host)
     assert job.bundle and job.bundle.plans[0].markdown == PLAN
+    if split:
+        assert BUNDLE_MARKER in adapter.run_plan_session.call_args.args[0].prompt.splitlines()
+        assert job.tasks[1].base == "trunk" and job.tasks[1].depends_on == ("PLAN-a.md",)
     attempt = job.attempts[0]
     assert attempt.stage == "planner" and attempt.usage and attempt.usage.input_tokens == 122
     assert host.review.call_count == 1 and not host.mutations
+    if split:
+        assert "Published" in invoke("plan", "--resume", job.id, "--publish")
+        accepted = saved(host).accepted
+        assert accepted["PLAN-a.md"].base_branch == "integration"
+        assert accepted["PLAN-b.md"].base_branch == "trunk"
+        assert "Report retries" in (host.root / "ISSUES.md").read_text()
+        host.review.assert_called_once()
 
 
 def test_real_plan_fields_win_over_examples_and_heading_whitespace(host: Host) -> None:

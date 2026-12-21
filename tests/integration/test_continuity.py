@@ -59,6 +59,7 @@ def test_cross_tool_checkpoint_preserves_dirty_work(
     ]
     [file] = (home / ".wade/personal/checkpoints").glob("*/*.json")
     assert "secret" not in file.read_text()
+    assert "delivery_id" not in json.loads(file.read_text())
     assert file.stat().st_mode & 0o777 == 0o600
     assert not (root / ".wade").exists()
 

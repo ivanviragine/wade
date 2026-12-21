@@ -13,7 +13,10 @@ the [architecture](architecture.md) for shared state. Paths below are under
 2. If a plan is needed, `planning.py` and `plan_runtime.py` start the planner.
    `plan_input.py` reads only submitted artifacts. A discussion contributes
    the approach selected by the developer. Review the actual proposed plan
-   before accepting it. `plan_publication.py` handles a separate request to
+   before accepting it. A single collected plan is Markdown. For a split,
+   `plan_runtime.py` supplies the `BUNDLE_MARKER` from `models/plan_bundle.py`
+   so the collected answer can name each file and preserve dependencies.
+   `plan_publication.py` handles a separate request to
    publish tasks and optional drafts.
 3. `preparation.py` materializes the approved checkout and methods. The
    controller claims the run before launch. `writer.py` supplies the

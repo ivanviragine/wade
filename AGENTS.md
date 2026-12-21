@@ -40,7 +40,7 @@ Project setup, personal registration and delivery are separate operations.
 | `./scripts/check.sh --lint` | Lint + format check only |
 | `./scripts/check.sh --types` | Type check (strict mypy) only |
 | `./scripts/fmt.sh` | Auto-format source in-place |
-| `./scripts/check-all.sh` | Full checklist (test + check) |
+| `./scripts/check-all.sh` | Release metadata, non-live tests, lint, format and strict types |
 | `./scripts/check-package.sh` | Build, inspect source/template assets, and clean-install both distributions |
 | `./scripts/test-concurrency.sh` | Real Git and state contention tests |
 
@@ -255,6 +255,11 @@ The personal WADE skill and four read-only shortcuts are rendered from
 `templates/personal/` by `services/personal_skills.py` at registration.
 Keep them independent of session methodology and hook collection. Run
 their pinned command from the developer's checkout, including in tests.
+Use `resume --repo . --json` to inspect just this checkout without
+continuing a managed run. Preserve any notices for the developer.
+Keep a personal checkpoint tied to its delivery ID and separate from the
+controller's next action. Read process liveness independently of phase.
+Preserve the PR number for a PR-backed status suggestion.
 
 Use `services/daily.py` for the common view of local work and provider
 observations. Keep deadlines, filtering and caching in `daily_sources.py`
