@@ -94,6 +94,11 @@ class TestParseGhTask:
         task = _parse_gh_task(raw)
         assert task.complexity == Complexity.EASY
 
+    def test_complexity_comes_from_the_template_answer(self) -> None:
+        body = "~~~md\n## Complexity\neasy\n~~~\n\n## Complexity\n<!-- Choose -->\ncomplex"
+        task = _parse_gh_task({"number": 10, "title": "Add feature", "body": body})
+        assert task.complexity == Complexity.COMPLEX
+
     def test_no_complexity_in_body(self) -> None:
         raw = {"number": 10, "title": "Simple", "body": "No sections here."}
         task = _parse_gh_task(raw)

@@ -5,8 +5,11 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from enum import StrEnum
+from itertools import pairwise
 from pathlib import Path
 
+from markdown_it import MarkdownIt
+from markdown_it.tree import SyntaxTreeNode
 from pydantic import BaseModel, Field, model_validator
 
 
@@ -121,26 +124,32 @@ class Task(BaseModel):
         return self.has_open_children or self.blocked
 
 
-def parse_complexity_from_body(body: str) -> Complexity | None:
-    """Parse a ``## Complexity`` section from markdown body text.
+# Only block structure and the original field text matter for task metadata.
+_TASK_BLOCKS = MarkdownIt("commonmark").disable("inline")
 
-    Scans the body for a ``## Complexity`` heading and matches the first word
-    against known complexity levels (easy, medium, complex, very_complex).
-    """
-    in_section = False
-    for line in body.split("\n"):
-        stripped = line.strip()
-        if stripped.lower().startswith("## complexity"):
-            in_section = True
+
+def parse_complexity_from_body(body: str) -> Complexity | None:
+    """Read the first word under a top-level ## Complexity heading."""
+    if "complexity" not in body.lower():
+        return None
+    blocks = SyntaxTreeNode(_TASK_BLOCKS.parse(body)).children
+    # A GitHub issue template can leave hidden instructions above the answer.
+    visible = (
+        block
+        for block in blocks
+        if not (block.type == "html_block" and block.content.lstrip().startswith("<!--"))
+    )
+    for heading, value in pairwise(visible):
+        if (
+            heading.type != "heading"
+            or heading.markup != "##"
+            or heading.children[0].content.lower() != "complexity"
+            or value.type != "paragraph"
+        ):
             continue
-        if in_section:
-            if stripped.startswith("## "):
-                break  # Next section
-            text = stripped.lower()
-            if text:
-                match = re.match(r"(easy|medium|complex|very_complex)", text)
-                if match:
-                    return Complexity(match.group(1))
+        match = re.match(r"(easy|medium|complex|very_complex)\b", value.children[0].content.lower())
+        if match:
+            return Complexity(match[1])
     return None
 
 

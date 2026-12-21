@@ -21,7 +21,7 @@ a task, preview the plan, tools, review rounds and target branch before it start
 
 This branch contains WADE v2 in development. Use a separate checkout and
 environment. The published `wade-cli` installation still runs v1. Find its
-[documentation on the release tag](https://github.com/ivanviragine/wade/blob/v1.9.1/README.md).
+[documentation on the release tag](https://github.com/ivanviragine/wade/blob/v1.10.0/README.md).
 Keep v1 projects and unfinished sessions on their original installation.
 
 Use Python 3.11 or newer, Git and [uv](https://docs.astral.sh/uv/).
@@ -465,6 +465,12 @@ rules still apply. To share comments, inspect and approve them separately in Mag
 | Easy | `quick-fix` | Skip planning | One round |
 | Medium or unspecified | `feature` | One round | Up to two rounds |
 | Complex or very complex | `rigorous` | Up to three rounds | Up to three rounds |
+
+Use a label or tag such as `complexity:complex`, or put `easy`, `medium`,
+`complex` or `very_complex` at the start of the paragraph under a top-level
+`## Complexity` heading. A recognized label or tag takes precedence.
+Examples in code blocks do not affect the recipe. Check the choice with
+`wade implement 42 --preview` or override it with `--recipe`.
 
 Use `--use-brief` when the requirements are already clear. Implementation
 review stays at the chosen depth. Use `--recipe pr-only` to explicitly
