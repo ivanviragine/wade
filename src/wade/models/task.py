@@ -124,22 +124,32 @@ class Task(BaseModel):
         return self.has_open_children or self.blocked
 
 
+# Only block structure and the original field text matter for task metadata.
+_TASK_BLOCKS = MarkdownIt("commonmark").disable("inline")
+
+
 def parse_complexity_from_body(body: str) -> Complexity | None:
     """Read the first word under a top-level ## Complexity heading."""
     if "complexity" not in body.lower():
         return None
-    blocks = SyntaxTreeNode(MarkdownIt("commonmark").parse(body)).children
-    for heading, value in pairwise(blocks):
+    blocks = SyntaxTreeNode(_TASK_BLOCKS.parse(body)).children
+    # A GitHub issue template can leave hidden instructions above the answer.
+    visible = (
+        block
+        for block in blocks
+        if not (block.type == "html_block" and block.content.lstrip().startswith("<!--"))
+    )
+    for heading, value in pairwise(visible):
         if (
             heading.type != "heading"
             or heading.markup != "##"
             or heading.children[0].content.lower() != "complexity"
+            or value.type != "paragraph"
         ):
             continue
-        if value.type != "paragraph":
-            return None
         match = re.match(r"(easy|medium|complex|very_complex)\b", value.children[0].content.lower())
-        return Complexity(match[1]) if match else None
+        if match:
+            return Complexity(match[1])
     return None
 
 

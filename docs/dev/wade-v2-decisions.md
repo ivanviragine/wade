@@ -42,7 +42,7 @@ Keep a handoff useful in a large checkout. If a generated directory would push t
 
 ## F2–F4 · Project setup and delivery preview
 
-**Read complexity from the task itself.** A pasted example marked easy could skip planning and reduce review on a complex task. All three trackers and recipe selection share the same CommonMark field reader. Only the paragraph directly under a top-level `## Complexity` heading supplies a tier. Use its first whole word so the author can explain the estimate. Keep the existing precedence for labels and explicit recipe choices.
+**Read complexity from the task itself.** A pasted example marked easy could skip planning and reduce review on a complex task. All three trackers and recipe selection share the same CommonMark field reader. Read the paragraph directly under a top-level `## Complexity` heading, ignoring hidden template comments. Use its first whole word so the author can explain the estimate. Keep the existing precedence for labels and explicit recipe choices.
 
 **One setup, two ways to review it.** Interactive `wade init` shows the actual YAML for approval. A script can prepare a draft with `--yes`. Rerunning setup preserves an existing valid file, including comments. Edit it directly when the defaults need changing. This gives teams a way to review settings before they become effective without another wizard or a migration path.
 

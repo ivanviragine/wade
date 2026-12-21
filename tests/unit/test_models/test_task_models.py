@@ -158,6 +158,14 @@ class TestParseComplexityFromBody:
         body = "##  Complexity  ##\r\n\r\nVery_Complex — coordinated migration\r\n"
         assert parse_complexity_from_body(body) == Complexity.VERY_COMPLEX
 
+    def test_issue_template_instructions_do_not_mask_the_answer(self) -> None:
+        body = "## Complexity\n<!-- Example\neasy\n-->\ncomplex\n"
+        assert parse_complexity_from_body(body) == Complexity.COMPLEX
+
+    def test_empty_template_field_does_not_hide_a_completed_field(self) -> None:
+        body = "## Complexity\n\n## Notes\nmedium\n\n## Complexity\ncomplex"
+        assert parse_complexity_from_body(body) == Complexity.COMPLEX
+
 
 class TestParseBaseBranchFromBody:
     def test_simple_value(self) -> None:
