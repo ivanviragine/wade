@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -131,13 +132,15 @@ def current(place: Checkout) -> Association | None:
     return None
 
 
-def links(place: Checkout, existing: WorkLinks) -> WorkLinks:
+def links(place: Checkout, existing: WorkLinks, *, saved_at: datetime | None = None) -> WorkLinks:
     value = current(place)
     if not value:
         return existing
     task = value.task.key if value.task else None
+    prior = value.earlier_handoff
+    pr = prior.pr if prior and prior.saved_at == saved_at else value.pr
     if existing.task and task and existing.task != task:
         return existing
-    if existing.pr and value.pr and existing.pr != value.pr:
+    if existing.pr and pr and existing.pr != pr:
         return existing
-    return WorkLinks(task=existing.task or task, pr=existing.pr or value.pr)
+    return WorkLinks(task=existing.task or task, pr=existing.pr or pr)

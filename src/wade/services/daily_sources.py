@@ -189,7 +189,13 @@ def link(
             else:
                 # Preserve identity for resume, but verify the current head
                 # and destination again for this new task association.
-                after = after.model_copy(update={"pr": before.pr, "pr_node_id": before.pr_node_id})
+                after = after.model_copy(
+                    update={
+                        "pr": before.pr,
+                        "pr_node_id": before.pr_node_id,
+                        "earlier_handoff": before.earlier_handoff,
+                    }
+                )
         if start and not after.started_at:
             after = after.model_copy(update={"started_at": datetime.now(UTC)})
         if (

@@ -19,7 +19,8 @@ from wade.utils.process import run
 # One request per repository. Surface truncation rather than presenting a
 # partial or inaccessible review history as complete.
 _PULL_FIELDS = """fragment DailyPull on PullRequest {
-        id number url headRefName headRefOid baseRefName baseRefOid state isDraft createdAt mergedAt
+        id number url headRefName headRefOid baseRefName baseRefOid state isDraft
+        createdAt mergedAt closedAt
         viewerDidAuthor headRepository { nameWithOwner }
         closingIssuesReferences(first:5) {
           pageInfo{hasNextPage} nodes {number repository{nameWithOwner}}
@@ -199,6 +200,7 @@ def _pull(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> 
         head_repository=f"{host}/{head_repo}".lower() if head_repo else None,
         created_at=row["createdAt"],
         merged_at=row.get("mergedAt"),
+        closed_at=row.get("closedAt"),
         state=state,
         author=row["viewerDidAuthor"],
         requested=any(

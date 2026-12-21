@@ -1124,9 +1124,7 @@ def test_project_status_names_blocks_and_suggestions_require_actual_work(
     assert "Blocked" in cli("today")
 
 
-def test_matching_github_issue_and_browser_pr_are_one_choice_ahead_of_blocked_work(
-    project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def link_github_issue(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     git("remote", "add", "origin", ORIGIN)
     cli("repo", "add")
     raw = {"number": 42, "title": "Fix payment", "html_url": f"{ORIGIN}/issues/42"}
@@ -1134,16 +1132,22 @@ def test_matching_github_issue_and_browser_pr_are_one_choice_ahead_of_blocked_wo
     monkeypatch.setattr("wade.providers.github.run", get)
     cli("link", "42")
     assert get.call_args.args[0][-1] == "repos/acme/client/issues/42"
-    cli("park")
-    issue = {
+    return {
         "number": 42,
-        "title": "Fix payment",
+        "title": raw["title"],
         "url": raw["html_url"],
         "state": "OPEN",
         "labels": {"nodes": []},
         "assignees": {"nodes": [{"login": "dev"}]},
         "blockedBy": {"nodes": []},
     }
+
+
+def test_matching_github_issue_and_browser_pr_are_one_choice_ahead_of_blocked_work(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue = link_github_issue(monkeypatch)
+    cli("park")
     blocked = {**issue, "number": 43, "title": "Wait", "blockedBy": {"nodes": [{"state": "OPEN"}]}}
     reference = {"number": 42, "repository": {"nameWithOwner": "Acme/Client"}}
     pr = pull(closingIssuesReferences={"nodes": [reference]}, reviewThreads=None)
@@ -1167,17 +1171,41 @@ def test_matching_github_issue_and_browser_pr_are_one_choice_ahead_of_blocked_wo
     assert "prerequisites unknown" in cli("status")
 
 
+@pytest.mark.parametrize("other_clone", [False, True])
+def test_old_closing_reference_does_not_mask_the_pr_for_a_reopened_issue(
+    project: Path, monkeypatch: pytest.MonkeyPatch, other_clone: bool
+) -> None:
+    if other_clone:
+        # An earlier registration can observe both PRs without the task link.
+        other = str(project.parent / "other")
+        git("clone", "-q", "--local", str(project), other)
+        git("-C", other, "remote", "set-url", "origin", ORIGIN)
+        git("-C", other, "switch", "-qc", "unrelated")
+        cli("repo", "add", other, "--as", "other")
+    issue = link_github_issue(monkeypatch)
+    refs = {"nodes": [{"number": 42, "repository": {"nameWithOwner": "Acme/Client"}}]}
+    yesterday = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    old = pull(
+        state="CLOSED", createdAt=yesterday, closedAt=yesterday, closingIssuesReferences=refs
+    )
+    git("commit", "--allow-empty", "-qm", "fix: retry")
+    current = pull(
+        108, state="MERGED", mergedAt=datetime.now(UTC).isoformat(), closingIssuesReferences=refs
+    )
+    github(monkeypatch, [current, old], [issue])
+    [task] = [row for row in result("status")["work"] if row["task"]]
+    assert task["suggestion"] == "closed" and "--pr 108" in task["command"]
+    # Earlier work on another branch may be part of a multi-PR delivery.
+    old["headRefName"] = "part-one"
+    github(monkeypatch, [current, old], [issue])
+    [task] = [row for row in result("status")["work"] if row["task"]]
+    assert len(task["pulls"]) == 2 and not task["suggestion"]
+
+
 def test_conflicting_github_links_cannot_attach_a_browser_pr(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    git("remote", "add", "origin", ORIGIN)
-    cli("repo", "add")
-    raw = {"number": 42, "title": "Fix payment", "html_url": f"{ORIGIN}/issues/42"}
-    monkeypatch.setattr(
-        "wade.providers.github.run",
-        Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(raw))),
-    )
-    cli("link", "42")
+    link_github_issue(monkeypatch)
     cli("park")
     reference = {"number": 43, "repository": {"nameWithOwner": "Acme/Client"}}
     github(monkeypatch, [pull(closingIssuesReferences={"nodes": [reference]})])
