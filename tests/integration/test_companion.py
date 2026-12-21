@@ -302,13 +302,33 @@ def test_finished_pr_does_not_own_a_new_task(
     assert {p["key"]["number"] for row in view["work"] for p in row["pulls"]} == {
         p["number"] for p in previous
     }
-    github(monkeypatch, [*previous, pull(108)])
+    # The first refresh on the new PR can come after the merge.
+    replacement = pull(108)
+    if history == "pinned":
+        replacement.update(state="MERGED", mergedAt=datetime.now(UTC).isoformat())
+    github(monkeypatch, [*previous, replacement])
     [updated] = [row for row in result("status")["work"] if row["task"]]
-    assert updated["suggestion"] == "In Review" and "--pr 108" in updated["command"]
+    assert updated["suggestion"] == ("Done" if history == "pinned" else "In Review")
+    assert "--pr 108" in updated["command"]
     if history == "pinned":
         saved = result("resume", "--pr", "107", "--offline")["checkpoint"]
         assert saved["links"]["pr"]["number"] == 107
         assert result("park")["links"]["pr"]["number"] == 108
+
+
+def test_resume_by_pr_can_find_a_handoff_from_before_the_task_link(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    clickup(monkeypatch)
+    connect()
+    cli("park", "--next", "Check retries")
+    github(monkeypatch, [pull(state="MERGED", mergedAt=datetime.now(UTC).isoformat())])
+    cli("link", "PAY-142")
+    saved = result("resume", "--pr", "107")["checkpoint"]
+    assert saved["next_action"] == "Check retries"
+    assert result("resume", "--pr", "107", "--offline")["checkpoint"] == saved
+    assert result("start", "PAY-142")["suggestion"] == "In Progress"
 
 
 def test_closed_during_this_task_is_not_history(

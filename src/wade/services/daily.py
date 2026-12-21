@@ -230,7 +230,10 @@ def _providers(
     return facts
 
 
-def _match(facts: ProjectFacts, local: LocalWork, pinned: PullRequestKey | None) -> list[PullFact]:
+def _match(
+    facts: ProjectFacts, local: LocalWork, link: Association | None = None
+) -> list[PullFact]:
+    pinned = link.pr if link else None
     previous = facts.pulls.get(pinned) if pinned else None
     if previous and (
         previous.branch != local.location.branch
@@ -255,10 +258,13 @@ def _match(facts: ProjectFacts, local: LocalWork, pinned: PullRequestKey | None)
     ]
     active = [p for p in matches if p.state in ("draft", "ready")]
     if pinned:
-        # A missing page does not prove closure. Only an observed terminal PR
-        # and a fresh, exact active match can replace a personal association.
-        if previous and active and _fresh(facts, ProviderID.GITHUB):
-            return active
+        # A missing page cannot prove closure. A verified earlier task's PR
+        # must not hide a new exact match first seen after it merged.
+        if previous and _fresh(facts, ProviderID.GITHUB):
+            if active:
+                return active
+            if matches and _past_work(previous, local, link):
+                return matches
         return [previous] if previous else []
     return active or matches
 
@@ -335,7 +341,7 @@ def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> 
     matches = {
         name: row
         for name, row in facts.local.items()
-        if name in candidates and _match(facts, row, None) == [pull]
+        if name in candidates and _match(facts, row) == [pull]
     }
     if len(matches) > 1:
         raise continuity.ContinuityError("Several checkpoints match. Choose one with --repo PATH.")
@@ -367,7 +373,7 @@ def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> 
             "To replace the handoff, run wade park at the PR tip and retry. "
             "Otherwise resume by branch."
         )
-    _combine(facts, {})
+    _combine(facts, {}, requested=key)
     # Status can withhold a conflicting link or encounter a local write
     # failure. Only a successful reread proves the handoff can be recovered.
     try:
@@ -458,7 +464,12 @@ def _in_scope(facts: ProjectFacts, key: TaskKey) -> bool:
         return False
 
 
-def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, Work]) -> None:
+def _combine(
+    facts: ProjectFacts,
+    groups: dict[TaskKey | PullRequestKey | str, Work],
+    *,
+    requested: PullRequestKey | None = None,
+) -> None:
     alias = facts.project.alias
     used: set[PullRequestKey] = set()
     for name, local in facts.local.items():
@@ -485,9 +496,11 @@ def _combine(facts: ProjectFacts, groups: dict[TaskKey | PullRequestKey | str, W
             tracked = facts.pulls.get(run.pr)
             matches = [tracked] if tracked and run.matches_pr(tracked) else []
         else:
-            matches = _match(facts, local, link.pr if link else None)
+            matches = _match(facts, local, link)
         missing_pr = bool(link and link.pr and not matches)
-        matches = [p for p in matches if not _past_work(p, local, link)]
+        # An explicit resume can recover a matching handoff from before the
+        # task link. That PR remains history on the next status refresh.
+        matches = [p for p in matches if p.key == requested or not _past_work(p, local, link)]
         pull = matches[0] if len(matches) == 1 else None
         ambiguous = len(matches) > 1 or name in facts.conflicts
         if pull:
