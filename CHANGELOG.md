@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [1.10.0](https://github.com/ivanviragine/wade/compare/v1.9.1...v1.10.0) (2026-12-19)
+
+
+### Features
+
+* adopt Crossby 0.89.0 model catalogs ([#629](https://github.com/ivanviragine/wade/issues/629)) ([b9612da](https://github.com/ivanviragine/wade/commit/b9612dad032a580d2e59e853022551fdceba9980))
+
 ## [1.9.1](https://github.com/ivanviragine/wade/compare/v1.9.0...v1.9.1) (2026-12-12)
 
 
