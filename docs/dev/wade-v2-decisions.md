@@ -42,6 +42,8 @@ Keep a handoff useful in a large checkout. If a generated directory would push t
 
 ## F2–F4 · Project setup and delivery preview
 
+**Read complexity from the task itself.** A pasted example marked easy could skip planning and reduce review on a complex task. All three trackers and recipe selection share the same CommonMark field reader. Only the paragraph directly under a top-level `## Complexity` heading supplies a tier. Use its first whole word so the author can explain the estimate. Keep the existing precedence for labels and explicit recipe choices.
+
 **One setup, two ways to review it.** Interactive `wade init` shows the actual YAML for approval. A script can prepare a draft with `--yes`. Rerunning setup preserves an existing valid file, including comments. Edit it directly when the defaults need changing. This gives teams a way to review settings before they become effective without another wizard or a migration path.
 
 **Keep the destination even if the draft changes.** Store the approved branch preference, a digest of the exact bytes and a fingerprint of the origin in the common Git directory. When a local edit invalidates the digest, WADE can still look for the team's file on the intended branch. Only an exact match can supply local rules. Retire this approval when a configuration reaches the target, including an unsupported version. An explicit override or accepted plan can target a different branch. Never follow a second branch preference from the destination.

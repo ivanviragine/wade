@@ -138,6 +138,26 @@ class TestParseComplexityFromBody:
     def test_case_insensitive_heading(self) -> None:
         assert parse_complexity_from_body("## COMPLEXITY\neasy\n") == Complexity.EASY
 
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "~~~md\n## Complexity\neasy\n~~~",
+            "Example\n\n    ## Complexity\n    easy",
+            "- Example\n\n  ## Complexity\n  easy",
+            "## Complexity analysis\ncomplex",
+            "## Complexity\nComplexity is linear.",
+            "## Complexity\n\n    easy",
+            "## Complexity\n\n~~~\neasy\n~~~",
+            "## Complexity\n\n### Notes\neasy",
+        ],
+    )
+    def test_examples_and_prose_do_not_set_complexity(self, body: str) -> None:
+        assert parse_complexity_from_body(body) is None
+
+    def test_complexity_can_have_an_explanation(self) -> None:
+        body = "##  Complexity  ##\r\n\r\nVery_Complex — coordinated migration\r\n"
+        assert parse_complexity_from_body(body) == Complexity.VERY_COMPLEX
+
 
 class TestParseBaseBranchFromBody:
     def test_simple_value(self) -> None:

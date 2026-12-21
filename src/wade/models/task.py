@@ -5,8 +5,11 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from enum import StrEnum
+from itertools import pairwise
 from pathlib import Path
 
+from markdown_it import MarkdownIt
+from markdown_it.tree import SyntaxTreeNode
 from pydantic import BaseModel, Field, model_validator
 
 
@@ -122,25 +125,21 @@ class Task(BaseModel):
 
 
 def parse_complexity_from_body(body: str) -> Complexity | None:
-    """Parse a ``## Complexity`` section from markdown body text.
-
-    Scans the body for a ``## Complexity`` heading and matches the first word
-    against known complexity levels (easy, medium, complex, very_complex).
-    """
-    in_section = False
-    for line in body.split("\n"):
-        stripped = line.strip()
-        if stripped.lower().startswith("## complexity"):
-            in_section = True
+    """Read the first word under a top-level ## Complexity heading."""
+    if "complexity" not in body.lower():
+        return None
+    blocks = SyntaxTreeNode(MarkdownIt("commonmark").parse(body)).children
+    for heading, value in pairwise(blocks):
+        if (
+            heading.type != "heading"
+            or heading.markup != "##"
+            or heading.children[0].content.lower() != "complexity"
+        ):
             continue
-        if in_section:
-            if stripped.startswith("## "):
-                break  # Next section
-            text = stripped.lower()
-            if text:
-                match = re.match(r"(easy|medium|complex|very_complex)", text)
-                if match:
-                    return Complexity(match.group(1))
+        if value.type != "paragraph":
+            return None
+        match = re.match(r"(easy|medium|complex|very_complex)\b", value.children[0].content.lower())
+        return Complexity(match[1]) if match else None
     return None
 
 

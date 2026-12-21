@@ -159,6 +159,20 @@ def test_fresh_setup_and_both_cli_views(project: Path, monkeypatch: pytest.Monke
     assert runner.invoke(app, ["check-config"]).exit_code == 0
 
 
+def test_task_example_cannot_shorten_the_recipe(project: Path) -> None:
+    publish_config(project, RULES)
+    task = project / "ISSUES.md"
+    example = "## #42 Write the guide\n\n~~~md\n## Complexity\neasy\n~~~\n"
+    task.write_text(example)
+    assert preview(project, "42").recipe.name == "feature"
+    task.write_text(example + "\n## Complexity\ncomplex\n")
+    result = preview(project, "42")
+    assert result.recipe.name == "rigorous" and result.recipe.planning == "new"
+    assert result.recipe.plan_review and result.recipe.plan_review.max_rounds == 3
+    review = result.recipe.implementation_review
+    assert review and review.max_rounds == 3
+
+
 def test_interactive_setup_requires_a_developer(monkeypatch: pytest.MonkeyPatch) -> None:
     for stream in (sys.stdin, sys.stdout):
         monkeypatch.setattr(stream, "isatty", lambda: True)
