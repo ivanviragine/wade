@@ -12,7 +12,7 @@ a task, preview the plan, tools, review rounds and target branch before it start
 
 - [Set up the v2 development build](#installation)
 - [Track work across Claude Code, Codex and Cursor](#track-everyday-work-across-tools)
-- [Configure a project](#set-up-and-preview-a-v2-task) and [choose a recipe](#choose-a-v2-recipe)
+- [Configure a project](#set-up-and-preview-a-v2-task), [choose a recipe](#choose-a-v2-recipe) and [set project methods](#choose-project-methods)
 - [Deliver a change](#deliver-a-change-with-v2) or [adopt a branch](#deliver-work-you-already-started)
 - [Inspect a PR and merge](#review-and-merge-a-published-pr)
 - [Open the cockpit](#open-the-local-cockpit), [plan your day](#fit-work-into-your-day) and [see outcomes](#compare-delivery-outcomes)
@@ -36,11 +36,15 @@ uv sync --locked --all-extras
 .venv/bin/wade check-config
 source .venv/bin/activate
 wade --help
+wade start --help
 ```
 
 Keep that environment active as you change directories. Hooks and skills
 record the installation you used when registering a checkout. Review the
-paths in the registration preview before confirming.
+paths in the registration preview before confirming. Until v2 is released,
+the development build can still report a v1 version. If `wade start --help`
+is missing, check `command -v wade` and activate the v2 environment again.
+The installer for the published package still installs v1.
 
 ## Commands
 
@@ -51,14 +55,14 @@ paths in the registration preview before confirming.
 | Track a project you work on by hand | `wade repo add . --as payments` then `wade today` |
 | Connect existing work to a task | `wade link PAY-142` |
 | Start working in this conversation and checkout | `wade start PAY-142` |
-| Pick up yesterday's work | `wade status` or `wade resume --pr 107` |
+| Inspect yesterday's work | `wade status` or `wade resume --pr 107 --json` |
 | Prepare a standup | `wade standup` |
 | Start with a small issue | `wade implement 42 --preview` then `wade 42` |
 | Investigate first | `wade plan --issue 42` |
 | Choose tools or adjust reviews | `wade implement 42 --edit` |
 | Find work in a different checkout | `wade worktree list` then `wade cd 42` |
 | Check progress without a network request | `wade today --offline` |
-| Inspect project methods | `wade skills list` then `wade skills check` |
+| [Inspect project methods](#choose-project-methods) | `wade skills list` then `wade skills check` |
 | Check PR reviews | `wade review pr --pr 107` |
 
 Use `--help` on a command for its options. A bare number starts a task
@@ -87,7 +91,7 @@ wade init --base feature/checkout --ai codex --check ./scripts/check.sh
 wade check-config
 wade implement 42 --preview
 wade implement 42 --preview --recipe rigorous --use-brief
-wade implement 42 --preview --base main --json
+wade implement 42 --preview --json
 ```
 
 Review the proposed file in your terminal. WADE saves `.wade.yml` locally
@@ -95,13 +99,16 @@ and leaves the commit to you. `wade init --yes` creates a draft only. To
 change an existing file, edit it directly and run `wade init` to confirm it.
 WADE refuses confirmation from detected agents and piped input. Choose `--provider markdown` for
 `ISSUES.md` or `--provider clickup --team-id TEAM --list-id LIST` for ClickUp.
-Keep the ClickUp token in `CLICKUP_API_TOKEN`.
+Keep the ClickUp token in `CLICKUP_API_TOKEN`. To also track work outside
+managed runs, [register the checkout](#track-everyday-work-across-tools)
+separately with `wade repo add .`.
 
 Until the target branch has its own config, WADE uses the exact settings you
 approved for that branch, even if a local commit contains an older draft.
 If the draft changes, WADE uses the primary checkout’s committed preference.
-A different `--base` needs its own committed settings. Once the file lands on
-the approved branch, WADE remembers the branch but uses its committed rules.
+A different target such as `--base main` needs its own committed v3 settings.
+Once the file lands on the approved branch, WADE remembers the branch but
+uses its committed rules.
 Removing that file cannot reactivate the draft. An invalid or older file there
 stops delivery. Keep the old file separately if you need it. WADE v2 requires
 `version: 3` and does no automatic migration.
@@ -128,6 +135,8 @@ the regular checks and review. Acceptance alone leaves the claim unverified.
 Use `wade knowledge check ENTRY current --file src/retry.py --note 'Read the limit' --proposal ID`
 to record evidence separately. To add a note of your own in the parked checkout,
 use `wade knowledge add --session implementation --text 'Retry only once.'`.
+See [maintaining project notes](docs/dev/knowledge.md#maintaining-project-notes)
+for tags, older entries, proposal decisions and duplicate checks.
 
 ### Plan a change with v2
 
@@ -512,6 +521,36 @@ review for every change. Adding `plan_review` requires a reviewed plan even for
 small changes. See [recipe selection](docs/dev/wade-v2-spec.md#5-recipes)
 for the three review stages, optional tools and round limits.
 
+### Choose project methods
+
+Recipes choose who does each job and how many reviews to run. Methods are
+the instructions WADE gives those participants. To customize them, add
+`methods` at the top level of `.wade.yml`. Omitted roles keep their built-ins.
+
+```yaml
+methods:
+  planner: builtin:planning
+  plan_review: builtin:plan-review
+  writer: path:team/methods/build
+  implementation_review: project:review
+```
+
+For this example, commit `team/methods/build/SKILL.md` and
+`.agents/skills/review/SKILL.md` on the target branch. A `path:` points to
+the directory. A `project:` name looks in the project's supported skill
+folders. [Method lookup](docs/dev/skills-system.md#recipe-methods) describes
+how WADE handles multiple matches.
+
+```bash
+wade skills list
+wade skills check --base feature/checkout
+```
+
+`list` shows the primary project's configured references. `check` verifies
+all four roles against the selected target. A run saves the instructions for
+the roles it uses. Comitia and Magoo manage their own reviews. To check
+the personal commands installed in your coding tool, use `wade repo list`.
+
 ### Give a specialist one job
 
 Add either writer to a named recipe. For example, this team wants a
@@ -685,7 +724,9 @@ access separately.
 Confirm the personal setup in `wade repo add`, then reload your tool. Ask
 “use WADE to link this branch to PAY-142” or “park this and remember to
 test the retry”. Later, even in a different tool, ask “resume PAY-142” or
-“resume PR 107”. A bare number selects a task.
+“resume PR 107”. A bare number selects a task. For “show me where I left
+off on PR 107”, the skill uses `wade resume --pr 107 --json` to inspect
+the handoff without continuing a managed run.
 
 | Read-only view | Claude Code | Codex | Cursor |
 | --- | --- | --- | --- |
@@ -696,9 +737,10 @@ test the retry”. Later, even in a different tool, ask “resume PAY-142” or
 
 Use the general `/wade` or `$wade` skill for other requests. For example,
 say “start PAY-142 here”. WADE checks the task and links the current branch.
-If the task is pending, you can answer “yes” to move it to In Progress.
-Keep coding in the same session. When the PR is ready, you can say “move
-PAY-142 to In Review” or “remind me in two hours”.
+For an eligible ClickUp task, you can answer “yes” to move it to In Progress.
+Keep coding in the same session. When the PR is ready, say “move PAY-142 to
+In Review” or “remind me in two hours”. GitHub Issues and Markdown tasks
+support verified closure. Their intermediate statuses stay unchanged.
 
 The skill calls the installation you used for setup. It can apply a
 [verified status change](#keep-a-task-in-sync) in chat. For a managed
@@ -708,8 +750,9 @@ results, including task and PR details.
 
 Personal skills work with hooks off, including with `--no-hooks`. Check
 `wade repo list` for the installed names. If a name is taken, use the CLI.
-Repeat `wade repo add` after changing installations to refresh unchanged
-copies. Removing the last registration removes WADE's unmodified copies.
+Repeat `wade repo add` from the new installation to refresh unchanged
+copies, then reload the tool. Removing the last registration removes WADE's
+unmodified copies.
 
 ### See your day and link existing work
 
@@ -967,6 +1010,8 @@ stays out of later comparisons, even when the evidence changes. Use
 
 ### Keep a task in sync
 
+Use `wade repo add` to register the tracker for standalone status changes.
+Pass its alias with `--repo` or use `--repo .` from the registered checkout.
 `status` and `today` show suggested moves with the command to apply each one.
 They combine managed runs, linked branches and browser PRs. For example,
 when a linked PR becomes ready, you can run this from any directory.
@@ -985,9 +1030,17 @@ an eligible status change, including task closure.** WADE verifies the
 task and evidence again and reads back the result. The flag grants no
 permission for other edits, launching a writer, publishing or merging a PR.
 
+To answer without a prompt, `task update --status` accepts one of `--apply`,
+`--dismiss` or `--snooze`.
 Declining or using `--dismiss` hides that suggestion until the situation
-changes. Append `--snooze` to hide the move for one day. A different move
-can still appear. Reads never update the tracker.
+changes. `--snooze` hides it for one day. A different move can still
+appear. Keep all options before `--` when passing an exact ID.
+
+```bash
+wade task update --repo client --status "In Review" --pr 107 --snooze -- PAY-142
+```
+
+Reads never update the tracker.
 Set `provider.status_aliases.in_review: [QA, In Review]` in your project settings
 to recognize both names and write `QA`. Explicit blocks take precedence.
 
@@ -996,7 +1049,7 @@ or include a named status change in this run's launch approval. A ready PR can
 move the ClickUp task to review. If that optional update fails, the PR stays ready.
 
 A complete merge into the chosen branch can finish the individual task.
-`wade task close 42 --repo client` checks the delivered head, merge commit,
+`wade task close --repo client --pr 107 -- 42` checks the delivered head, merge commit,
 target and current scope before closing a GitHub issue or Markdown task.
 For ClickUp the command uses the project's preferred completion status.
 A merge into a feature branch leaves the parent feature and final release separate.
@@ -1083,7 +1136,8 @@ No file contents are backed up. Keep the worktree until you have saved your edit
 
 For a local checkpoint, resume shows the handoff and Git state without
 switching branches, modifying files or starting a writer. A managed run
-can offer to continue delivery after showing the current state. If several worktrees match, choose a path with
+can continue delivery. Use `wade resume --json` to inspect it first.
+If several worktrees match, choose a path with
 `--repo` or a branch with `--branch`. For detached work, use the full saved
 commit ID with `--branch`. When a checkpoint has a verified link,
 `wade resume 107` looks for a task and `wade resume --pr 107` looks for a PR.
@@ -1105,7 +1159,8 @@ with either `park` or `resume` for structured output.
 
 Use the exact spelling reported by the provider. `42` and `0042` are
 different task IDs. A local link associates the task with one checkout and
-branch. Use `wade unlink` before changing it. GitHub PR numbers identify
+branch. Linking a different task asks for confirmation. Use `wade unlink`
+to remove the association. GitHub PR numbers identify
 PRs in the repository on `origin`, including for external tasks.
 
 ### ClickUp provider

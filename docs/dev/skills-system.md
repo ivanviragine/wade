@@ -25,14 +25,28 @@ describes discovery and ownership.
 `services/personal_skills.py` renders the skill and shortcuts with the
 selected installation. Keep command names and shell quoting correct for a
 Python path with spaces. Preserve user edits on updates and removal.
-Installation needs a separate operator confirmation. Registering a project
-does not make its tasks eligible for managed delivery.
+The `repo add` confirmation covers the proposed personal files. `--no-hooks`
+keeps the skill offer. A project needs its own settings for managed delivery.
 
 The general skill distinguishes starting work in place (`start`), recording
 an association (`link`) and launching a recipe (`implement`). It translates
 chat replies into explicit status actions and local reminder controls.
+For a handoff, inspect `resume --json` before relaying a terminal command
+that could continue delivery. Preserve any PR selector on a status response.
 The four shortcuts stay read-only. Test the rendered commands with the
 interpreter recorded during registration, including paths containing spaces.
+
+| Host | Default personal folder | Example shortcut |
+| --- | --- | --- |
+| Claude Code | `~/.claude/skills` (or under `CLAUDE_CONFIG_DIR`) | `/wade:today` |
+| Codex | `~/.agents/skills` | `$wade:today` |
+| Cursor | `~/.cursor/skills` | `/wade-today` |
+
+WADE installs the main skill in `wade/` and each shortcut in a sibling
+folder such as `wade-today/`. The shortcut's relative link resolves after
+installation. The name in the front matter controls the host-facing spelling.
+Use `wade repo list` to inspect installed names. To refresh after changing
+installations, repeat `wade repo add` and reload the tool.
 
 ## Project setup
 
@@ -49,8 +63,23 @@ Use `wade skills list` to see the configured references and
 `models/skill.py` defines the supported references. The built-ins are
 `planning`, `plan-review`, `implementation` and `code-review`.
 
-Resolve method text through `services/delivery/preparation.py` from the
-pinned target, including project-relative and named methods. A writer's
+See the [configuration example](../../README.md#choose-project-methods).
+The top-level `methods` entries bind `planner`, `plan_review`, `writer` and
+`implementation_review`. `list` reports the primary project's bindings.
+`check` loads the selected base and verifies all four methods, including
+ones unused by the current recipe.
+
+`services/delivery/preparation.py` resolves each method as follows.
+
+- `builtin:NAME` loads the packaged `templates/skills/NAME/SKILL.md`.
+- `path:DIR` loads `DIR/SKILL.md` at the pinned base commit.
+- `project:NAME` searches for `NAME/SKILL.md` under Crossby's project
+  skill directories at that commit. These currently include `.agents/skills`,
+  `.claude/skills`, `.cursor/skills`, `.github/skills` and `.grok/skills`.
+  Identical copies are fine. Missing or conflicting content fails validation.
+
+WADE freezes the text for the roles it runs. A delegated Comitia or Magoo
+review uses that tool's own instructions. A writer's
 local edits must not silently replace a verifier or a reviewer's instructions.
 Keep reusable methods focused on how to do the work. Use the
 [workflow services](workflows-and-skills.md) for ordering, retries,

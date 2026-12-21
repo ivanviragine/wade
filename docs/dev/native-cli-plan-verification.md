@@ -103,7 +103,7 @@ A fresh Python 3.14.2 environment was synchronized with `uv sync --all-extras
 environment's `site-packages`, reported 0.43.2, and had no `direct_url.json`.
 `UV_PROJECT` selected the WADE checkout for child commands; neither
 `UV_NO_SYNC`, an editable Crossby install nor a source-path override supplied
-adoption evidence. See [the reproducible procedure](testing.md#native-planning-dependency-validation).
+adoption evidence. See [the v1 verification procedure](https://github.com/ivanviragine/wade/blob/db3d1e37ea95a83865c8f74a3ed3a87c93c3ccf5/docs/dev/testing.md#native-planning-dependency-validation).
 
 Validation against that wheel:
 

@@ -6,6 +6,32 @@ JSONL votes remain historical usefulness only. Reads do not migrate them. First
 owned append performs the existing deterministic YAML seed migration. Neither
 negative usefulness nor legacy stale counts hide claims by default.
 
+## Maintaining project notes
+
+With `knowledge.enabled: true`, start with the read-only views in the project.
+
+```bash
+wade knowledge get --raw
+wade knowledge tag list
+wade knowledge tag list ENTRY
+wade knowledge reconcile --check --json
+```
+
+Use the entry ID for `ENTRY`. For a historical note without an ID,
+`wade knowledge identify 1` assigns one to the **first** entry in the raw
+file. Confirm the position first. Identifying and tagging notes edit the
+tracked file. Run these edits in a separate terminal in the owning parked
+delivery checkout after the writer exits.
+
+```bash
+wade knowledge tag add ENTRY retries
+wade knowledge tag remove ENTRY retries
+```
+
+Use `wade knowledge reconcile --apply` only to record exact-duplicate links
+after reviewing the report and committing any pending knowledge changes.
+The links preserve the original notes. They do not establish correctness.
+
 ## Authority and tree identity
 
 Assessment (`unverified`, `checked-current`, `contradicted`, `needs-recheck`),
@@ -38,7 +64,9 @@ branch impact only; it never grants publication. Missing main produces unavailab
 without a fetch or guessed integration. Uncommitted knowledge is reported apart
 from committed state. If displayed prose differs from the committed claim body,
 `knowledge get` withholds its publication and reports prior assessments only as
-historical evidence for different content. Check leaves HEAD, index and all working bytes unchanged.
+historical evidence for different content. `knowledge reconcile --check` leaves
+HEAD, the index and working files unchanged. `knowledge check` appends a
+separate assessment receipt.
 
 For version 3 projects, use the cached remote default branch for publication.
 A clone checked out on an integration branch may have only `origin/main`.
@@ -91,6 +119,8 @@ Run `wade knowledge proposals accept ID` and confirm the displayed observation
 and path. WADE verifies the original committed claim and its current content.
 The original task, repository and selected plan must still match. A resumed
 writer, changed claim or declined confirmation leaves the proposal pending.
+To keep the observation pending with a reason, use
+`wade knowledge proposals retain ID --note 'Recheck after the migration'`.
 To dismiss it, run `wade knowledge proposals discard ID --note REASON` in
 a developer terminal. Confirming removes it from the pending count and
 prevents acceptance. The original observation stays in the local history.

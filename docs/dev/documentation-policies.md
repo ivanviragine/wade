@@ -54,7 +54,7 @@ Always **offer** — don't create issues or edit docs without the user's confirm
 When the user corrects you — changes your approach, points out a wrong assumption, or redirects your reasoning — that correction reveals a gap in the documentation. **Do not just fix the immediate task.** Also, **in the same response where you acknowledge the correction**:
 
 1. **Identify the root cause** — What documentation was missing, ambiguous, or misleading that led to the wrong approach? If a rule already existed but you rationalized around it, the rule's wording is the gap. Ask: was the existing wording precise enough to prevent the rationalization? If not, that is a documentation failure, not just an adherence failure.
-2. **Propose a documentation update** — Suggest adding or tightening the rule in the appropriate file (`AGENTS.md`, a `docs/dev/` file, a skill, or `templates/agents-pointer.md`). Do this in the same response as the acknowledgement — not as a follow-up, not after the user asks.
+2. **Propose a documentation update** — Suggest adding or tightening the rule in the appropriate file (`AGENTS.md`, a `docs/dev/` file, a reusable method in `templates/skills/`, in-tool guidance in `templates/personal/`, or a handoff in `templates/prompts/`). Do this in the same response as the acknowledgement — not as a follow-up, not after the user asks.
 3. **Apply the update** — If the user agrees, add the rule immediately as part of the current task. Documentation updates from corrections are not follow-ups.
 
 The goal: every correction should happen **at most once**. If a future agent would make the same mistake, the documentation has failed.

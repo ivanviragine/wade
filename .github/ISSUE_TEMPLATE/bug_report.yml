@@ -5,7 +5,7 @@ body:
     id: version
     attributes:
       label: Installed version
-      description: Use `wade --version` for a tool install.
+      description: Use `wade --version` for a tool install. For a development build also include `git rev-parse --short HEAD` from the WADE source checkout.
     validations:
       required: true
   - type: input

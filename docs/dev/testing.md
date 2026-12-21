@@ -47,7 +47,7 @@ Tests in this table are under `tests/integration/`. Use the setup in
 | Workflow | Start with |
 | --- | --- |
 | Setup approval, recipes and targets | `test_delivery_preview.py`, `test_project_tasks.py` and `tests/unit/test_config/test_recipes.py` |
-| Claude Code, Codex and Cursor | `test_activity.py`, `test_daily.py`, `test_continuity.py` |
+| Claude Code, Codex and Cursor | `test_activity.py`, `test_companion.py`, `test_daily.py`, `test_continuity.py` |
 | Planning, documents and publication | `test_planning.py`, `test_requirements.py`, `test_plan_publication.py`, `test_comitia.py` |
 | Controller, writer and review | `test_controller.py`, `test_delivery.py`, `test_magoo.py`, `test_feedback.py` |
 | PR requests, cleanup and status | `test_pr_coordination.py`, `test_delivery_status.py` |
@@ -60,6 +60,22 @@ When checking an interrupted step, assert what remains on disk and at the
 provider. Count writer launches, checks, requests and review spend after
 retry. For `--json`, parse the entire stdout stream. Use concrete expected
 values or an independent implementation for assertions.
+
+## Verify the installed skills
+
+Run `./scripts/test.sh tests/integration/test_activity.py tests/integration/test_companion.py`
+and `./scripts/check-package.sh` after changing the personal templates.
+For a host check, use disposable profiles and a test repository. Register it
+with `wade repo add . --no-hooks`, inspect `wade repo list` and reload the
+tools. Compare their inventories with the [shortcut names](../../README.md#use-wade-inside-your-coding-tool).
+Append `status --repo . --offline --json` to the main skill's command and
+`--repo . --offline --json` to each shortcut's command. Verify all five
+use the registering interpreter and leave the checkout unchanged.
+
+For [custom methods](skills-system.md#recipe-methods), use a disposable Git
+remote. Verify the committed examples with `wade skills check --base BRANCH`.
+Check that local edits leave the result unchanged and two different committed
+copies of a named method produce a clear error.
 
 ## Validate the release candidate
 

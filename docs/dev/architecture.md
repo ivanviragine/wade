@@ -112,13 +112,15 @@ personal closure. A managed run still requires its own coverage proof.
 declines. `services/reminders.py` keeps branch counters and session cooldowns
 locally. Crossby formats immediate context or one Stop follow-up. The skill
 refreshes the evidence and handles the conversation. The hooks never call a
-provider. Only the status command accepts `--apply` as a conversational
-decision. It uses the same refreshed evidence, write lock and readback as
-the terminal path. Other approvals stay in `services/approval.py`.
+provider. Only `task update --status` and `task close` accept `--apply` as a
+conversational decision. Both use the same refreshed evidence, write lock
+and readback as the terminal path. Other approvals stay in `services/approval.py`.
 
 ### Local continuity
 
-`cli/continuity.py` exposes `park` and `resume`. The service in
+`cli/continuity.py` exposes `park` and `resume`. The skill inspects a
+handoff with `resume --json` so a managed run cannot advance during the
+lookup. `--offline` also suppresses discovery on a PR miss. The service in
 `services/continuity.py` matches the checkout and verified task or PR, then
 compares saved and current facts. `git/checkout.py` reads Git's NUL-delimited
 porcelain output with optional index writes disabled. A changed path is evidence

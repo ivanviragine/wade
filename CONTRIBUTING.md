@@ -26,10 +26,11 @@ use `uv sync --all-extras` to verify the installed release without a local overr
 | `./scripts/test.sh` | Run all tests (excludes live) |
 | `./scripts/test.sh tests/unit/` | Unit tests only |
 | `./scripts/check.sh` | Lint + type-check |
-| `./scripts/check.sh --lint` | Lint only |
+| `./scripts/check.sh --lint` | Lint and format checks |
 | `./scripts/check.sh --types` | mypy strict only |
 | `./scripts/fmt.sh [paths...]` | Auto-format selected paths (default: `src/`) |
-| `./scripts/check-all.sh` | Full suite (tests + lint + types) |
+| `./scripts/check-all.sh` | Release metadata, non-live tests, lint, format and types |
+| `./scripts/check-package.sh` | Check the packaged assets and install both distributions |
 
 ## Architecture
 
@@ -59,15 +60,16 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 ## Releasing
 
 The [release guide](docs/dev/releases.md) describes the shared release-PR flow,
-version policy, App setup, verification, recovery and cost controls. Normal PR
-merges maintain one pending release PR. Merge that reviewed PR after required
+version policy, App setup, verification, recovery and cost controls. Merging a PR
+into `wade-v2` leaves the release process alone. Merges to `main` maintain
+one pending release PR. Merge that reviewed PR after required
 CI and review are clear to approve shipping. The App tags the reviewed merge;
 `publish.yml` tests and builds once, uploads through Trusted Publishing, verifies
 public hashes and a clean install, then publishes the draft GitHub notes.
 
 The legacy manual bump, local publisher and repository version-hook entry
-points are retired. This does not affect WADE's worktree quality or tool guard
-hooks. Keep the existing `pypi` environment and registered `publish.yml` filename.
+points are retired. Personal activity hooks are configured separately with
+`wade repo add`. Keep the existing `pypi` environment and registered `publish.yml` filename.
 
 ## Detailed Reference
 
