@@ -684,7 +684,7 @@ accepts: `tool`, `model`, `effort`, `mode`, `permission_mode` / `yolo`,
 ai:
   review_pr_comments:
     tool: claude
-    model: claude-sonnet-5
+    model: claude-sonnet-5.6
     effort: high
     permission_mode: yolo   # auto-launched review runs unattended
 ```
@@ -1509,8 +1509,12 @@ Copilot, and OpenCode, GPT-6.3 Astra for Codex, Copilot, and OpenCode, Claude Fa
 Gemini 4 Neon, Hydrogen, and Carbon (with `xhigh` effort on Antigravity CLI for
 Neon and Hydrogen), and current Cursor/OpenCode variants. Gemini 4 Argon left
 the catalog ahead of its December 15, 2026 shutdown; use `gemini-4-carbon`. These are available in model selection and
-autocomplete. Existing default models remain unchanged; choose models like
-`--model gpt-6.2-sol` or `--model gemini-4-neon` explicitly.
+autocomplete.
+
+For Claude Code, `wade init` selects Sonnet 5.6 for medium and complex tasks
+and Opus 5.6 for very complex tasks. Use [Claude Code 2.1.354 or later](https://code.claude.com/docs/en/model-config).
+Existing projects keep their configured models. To override one run, pass
+`--ai claude --model claude-sonnet-5.6` or `--ai claude --model claude-opus-5.6`.
 
 | Tool | Binary |
 |------|--------|
