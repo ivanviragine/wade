@@ -98,6 +98,7 @@ class Association(_Fact):
     pr_head: str | None = None
     pr_base: str | None = None
     earlier_handoff: EarlierHandoff | None = None
+    closed_pr_ids_at_start: tuple[str, ...] = ()
 
     def matches_pr(self, pull: PullFact) -> bool:
         """Use the same local PR evidence when offering and applying completion."""

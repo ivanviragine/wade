@@ -230,7 +230,17 @@ def _providers(
     return facts
 
 
-def _match(facts: ProjectFacts, local: LocalWork, pinned: PullRequestKey | None) -> list[PullFact]:
+def _match(
+    facts: ProjectFacts,
+    local: LocalWork,
+    pinned: PullRequestKey | None,
+    requested: PullFact | None = None,
+) -> list[PullFact]:
+    if requested and _past_work(requested, local):
+        # Explicit history lookup belongs to the parked commit. The live
+        # checkout and any PR pinned to it belong to the newer task.
+        local = local.model_copy(update={"snapshot": None})
+        pinned = None
     previous = facts.pulls.get(pinned) if pinned else None
     if previous and (
         previous.branch != local.location.branch
@@ -335,7 +345,7 @@ def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> 
     matches = {
         name: row
         for name, row in facts.local.items()
-        if name in candidates and _match(facts, row, None) == [pull]
+        if name in candidates and _match(facts, row, None, pull) == [pull]
     }
     if len(matches) > 1:
         raise continuity.ContinuityError("Several checkpoints match. Choose one with --repo PATH.")
@@ -367,7 +377,7 @@ def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> 
             "To replace the handoff, run wade park at the PR tip and retry. "
             "Otherwise resume by branch."
         )
-    _combine(facts, {}, requested=key)
+    _combine(facts, {}, requested=pull)
     # Status can withhold a conflicting link or encounter a local write
     # failure. Only a successful reread proves the handoff can be recovered.
     try:
@@ -389,14 +399,23 @@ def _remember(
     saved = local.checkpoint
     if link and link.matches_pr(pull):
         return matched
-    if local.snapshot and local.snapshot.checkout.head != pull.head:
+    historical = _past_work(pull, local, link)
+    if not historical and local.snapshot and local.snapshot.checkout.head != pull.head:
         return local
-    prior = None
+    prior = link.earlier_handoff if link else None
+    if prior and (not saved or prior.saved_at != saved.saved_at):
+        prior = None
     if saved and (
         saved.snapshot.checkout.head != pull.head
         or (link and link.task and saved.links.pr and saved.links.pr != pull.key)
     ):
-        if not (local.snapshot and link and link.task):
+        if not link or not link.task:
+            return local
+        # After a branch switch the task link and the parked checkout
+        # must independently agree on the exact replacement commit.
+        if not local.snapshot and not (
+            saved.snapshot.checkout.head == pull.head == link.checkout.head
+        ):
             return local
         # A replacement PR can reuse the exact commit. The existing handoff
         # keeps its PR until the developer parks the current work.
@@ -411,7 +430,7 @@ def _remember(
         value = Association(checkout=saved.snapshot.checkout)
     else:
         return matched
-    if saved and _past_work(pull, local, link):
+    if saved and historical:
         # An explicit lookup can reach outside the recent PR page. Keep
         # that historical PR available for resume without pinning the task.
         handoff = EarlierHandoff(saved_at=saved.saved_at, pr=pull.key)
@@ -437,20 +456,18 @@ def _remember(
     return matched.model_copy(update={"checkpoint": updated})
 
 
-def _past_work(pull: PullFact, row: LocalWork, fresh_link: Association | None = None) -> bool:
+def _past_work(pull: PullFact, row: LocalWork, link: Association | None = None) -> bool:
     """Keep earlier work on a reused branch out of this task's status."""
     if row.delivery or not row.linked_at or pull.state not in ("merged", "closed"):
         return False
     if pull.branch != row.location.branch or pull.head_repository != pull.key.repository:
         return False
     if pull.state == "closed" and not pull.closed_at:
-        # Never infer a closure from cached creation time. A fresh, unmerged
-        # PR already closed at a new start cannot have delivered the task.
+        # Creation time alone cannot establish when an older PR closed.
         return bool(
-            fresh_link
-            and row.started_at
-            and pull.created_at < row.linked_at
-            and not (pull.key == fresh_link.pr and fresh_link.pr_head)
+            link
+            and pull.node_id in link.closed_pr_ids_at_start
+            and not (link.pr == pull.key and link.pr_head)
         )
     end = pull.merged_at if pull.state == "merged" else pull.closed_at
     if not end:
@@ -460,30 +477,50 @@ def _past_work(pull: PullFact, row: LocalWork, fresh_link: Association | None = 
     return end < start
 
 
-def _current_link(facts: ProjectFacts, row: LocalWork, link: Association) -> Association:
+def _current_link(
+    facts: ProjectFacts, row: LocalWork, link: Association, *, starting: bool
+) -> Association:
     """Retire a carried PR only while GitHub can still confirm its identity and end."""
+    if not _fresh(facts, ProviderID.GITHUB):
+        return link
+    current = link
+    if starting and link.linked_at:
+        # Only the initial start request can observe a PR already closed
+        # without a close timestamp. Remember its identity for later status.
+        closed = tuple(
+            p.node_id
+            for p in _match(facts, row, None)
+            if p.node_id
+            and p.state == "closed"
+            and not p.closed_at
+            and p.head == link.checkout.head
+            and p.created_at < link.linked_at
+        )
+        if closed:
+            current = link.model_copy(update={"closed_pr_ids_at_start": closed})
     old = facts.pulls.get(link.pr) if link.pr else None
-    if not (
+    if (
         old
-        and _fresh(facts, ProviderID.GITHUB)
         and old.node_id
         and old.node_id == link.pr_node_id
         and old.branch == link.checkout.branch
         and old.head_repository == link.checkout.repository
-        and _past_work(old, row, link)
+        and _past_work(old, row, current)
     ):
+        # A later refresh might see only the replacement PR, already merged.
+        saved = row.checkpoint
+        current = Association(
+            checkout=link.checkout,
+            task=link.task,
+            linked_at=link.linked_at,
+            started_at=link.started_at,
+            closed_pr_ids_at_start=current.closed_pr_ids_at_start,
+            earlier_handoff=EarlierHandoff(saved_at=saved.saved_at, pr=saved.links.pr)
+            if saved
+            else None,
+        )
+    if current is link:
         return link
-    # A later refresh might see only the replacement PR, already merged.
-    saved = row.checkpoint
-    current = Association(
-        checkout=link.checkout,
-        task=link.task,
-        linked_at=link.linked_at,
-        started_at=link.started_at,
-        earlier_handoff=EarlierHandoff(saved_at=saved.saved_at, pr=saved.links.pr)
-        if saved
-        else None,
-    )
     try:
         associations.replace(link, current)
     except (OSError, ValueError):
@@ -511,7 +548,8 @@ def _combine(
     facts: ProjectFacts,
     groups: dict[TaskKey | PullRequestKey | str, Work],
     *,
-    requested: PullRequestKey | None = None,
+    requested: PullFact | None = None,
+    starting: Association | None = None,
 ) -> None:
     alias = facts.project.alias
     used: set[PullRequestKey] = set()
@@ -540,12 +578,11 @@ def _combine(
             matches = [tracked] if tracked and run.matches_pr(tracked) else []
         else:
             if link and task and not run:
-                link = _current_link(facts, local, link)
-            matches = _match(facts, local, link.pr if link else None)
+                link = _current_link(facts, local, link, starting=link == starting)
+            matches = _match(facts, local, link.pr if link else None, requested)
         # An explicit resume can recover a matching handoff from before the
         # task link. That PR remains history on the next status refresh.
-        fresh_link = link if _fresh(facts, ProviderID.GITHUB) else None
-        matches = [p for p in matches if p.key == requested or not _past_work(p, local, fresh_link)]
+        matches = [p for p in matches if p == requested or not _past_work(p, local, link)]
         pull = matches[0] if len(matches) == 1 else None
         ambiguous = len(matches) > 1 or name in facts.conflicts
         if pull:
@@ -763,11 +800,13 @@ def selection(alias: str, state: Registry | None = None) -> Registration:
 
 def start(path: Path, task_id: str) -> Work:
     """Stay in this checkout and use the same status evidence as the daily views."""
+    before = datetime.now(UTC)
     link = daily_sources.link(path, task_id, start=True)
     assert link.task
     project = personal.registration(link.checkout.common_dir)
     if project:
-        for work in collect(project.alias).work:
+        starting = link if link.linked_at and link.linked_at >= before else None
+        for work in collect(project.alias, starting=starting).work:
             if (
                 work.task
                 and work.task.key == link.task.key
@@ -785,6 +824,7 @@ def collect(
     alias: str | None = None,
     *,
     offline: bool = False,
+    starting: Association | None = None,
     day: date | None = None,
     seconds: float = daily_sources.DEFAULT_SECONDS,
     include_declined: bool = False,
@@ -815,7 +855,7 @@ def collect(
             facts, pages, day=day, offline=offline, deadline=_share(deadline, len(valid) - index)
         )
         valid[index] = facts
-        _combine(facts, groups)
+        _combine(facts, groups, starting=starting)
         if not state.enabled or not facts.project.hooks or not state.installed:
             facts.gaps.append("no hook coverage")
         coverage.append(
