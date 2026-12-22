@@ -130,6 +130,10 @@ def test_fresh_setup_and_both_cli_views(project: Path, monkeypatch: pytest.Monke
     assert data["version"] == 3 and data["provider"]["name"] == "markdown"
     assert data["checks"]["code"] == ["./scripts/check.sh"]
     assert data["project"]["base_branch"] == "feature/checkout"
+    claude = data["models"]["claude"]
+    assert claude["medium"]["model"] == "claude-sonnet-5.6"
+    assert claude["complex"]["model"] == "claude-sonnet-5.6"
+    assert claude["very_complex"]["model"] == "claude-opus-5.6"
     with pytest.raises(ConfigError, match="no matching setup approval"):
         preview(root, "42")
     assert runner.invoke(app, ["check-config"]).exit_code == 0
