@@ -1360,9 +1360,9 @@ ai:
 models:                      # values below are crossby's claude defaults, not wade constants
   claude:
     easy: claude-haiku-4.5
-    medium: claude-sonnet-5
-    complex: claude-sonnet-5
-    very_complex: claude-opus-5.5
+    medium: claude-sonnet-5.6
+    complex: claude-sonnet-5.6
+    very_complex: claude-opus-5.6
 provider:
   name: github
 hooks:

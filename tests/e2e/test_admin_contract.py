@@ -43,14 +43,17 @@ class TestInitCommand:
         assert config["ai"]["default_tool"] == "claude"
         assert config["models"]["claude"]["easy"] == {"model": "claude-haiku-4.5", "effort": None}
         assert config["models"]["claude"]["medium"] == {
-            "model": "claude-sonnet-5",
+            "model": "claude-sonnet-5.6",
             "effort": None,
         }
         assert config["models"]["claude"]["complex"] == {
-            "model": "claude-sonnet-5",
+            "model": "claude-sonnet-5.6",
             "effort": None,
         }
-        assert config["models"]["claude"]["medium"] != config["models"]["claude"]["easy"]
+        assert config["models"]["claude"]["very_complex"] == {
+            "model": "claude-opus-5.6",
+            "effort": None,
+        }
         assert "permissions" not in config
         assert (repo / ".wade" / ".wade-managed").is_file()
         # AGENTS.md pointer is no longer written to main during init — only to worktrees

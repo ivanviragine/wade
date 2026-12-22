@@ -1,9 +1,7 @@
 """Model autocompletion reads Crossby's catalog at runtime, never a wade copy.
 
-Every expectation here is derived from ``crossby.data.MODELS`` rather than
-hardcoded, so a Crossby version bump that changes the catalog cannot make these
-tests stale — it can only make them fail if ``complete_models`` stops tracking
-the catalog. Re-run on every Crossby dependency change.
+Completion behavior is checked against ``crossby.data.MODELS``. Separate version
+checks cover the model IDs users expect after a Crossby upgrade.
 
 Two assertions are deliberate *vacuity guards* rather than assertions about
 ``complete_models``: they check that the live catalog still has the shape a test
@@ -44,6 +42,14 @@ def _ctx(ai: str | list[str] | None = None) -> typer.Context:
     if ai is not None:
         ctx.params["ai"] = ai
     return ctx
+
+
+def test_crossby_0_90_completes_claude_56_for_each_tool() -> None:
+    for family in ("sonnet", "opus"):
+        native = f"claude-{family}-5.6"
+        hosted = f"anthropic/claude-{family}-5-6"
+        assert native in complete_models(_ctx(_CLAUDE), "claude-")
+        assert hosted in complete_models(_ctx(AIToolID.OPENCODE.value), "anthropic/")
 
 
 def _catalog(*tools: str) -> list[str]:
