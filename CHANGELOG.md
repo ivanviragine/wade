@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [1.11.0](https://github.com/ivanviragine/wade/compare/v1.10.0...v1.11.0) (2026-12-22)
+
+
+### Features
+
+* **models:** adopt Crossby 0.90 for Claude 5.6 defaults and OpenCode completions ([#635](https://github.com/ivanviragine/wade/issues/635)) ([fe63935](https://github.com/ivanviragine/wade/commit/fe63935ebd9e21e915cd8b2c15830639abc76959))
+
 ## [1.10.0](https://github.com/ivanviragine/wade/compare/v1.9.1...v1.10.0) (2026-12-19)
 
 

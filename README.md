@@ -21,7 +21,7 @@ a task, preview the plan, tools, review rounds and target branch before it start
 
 This branch contains WADE v2 in development. Use a separate checkout and
 environment. The published `wade-cli` installation still runs v1. Find its
-[documentation on the release tag](https://github.com/ivanviragine/wade/blob/v1.10.0/README.md).
+[documentation on the release tag](https://github.com/ivanviragine/wade/blob/v1.11.0/README.md).
 Keep v1 projects and unfinished sessions on their original installation.
 
 Use Python 3.11 or newer, Git and [uv](https://docs.astral.sh/uv/).
@@ -93,6 +93,11 @@ wade implement 42 --preview
 wade implement 42 --preview --recipe rigorous --use-brief
 wade implement 42 --preview --json
 ```
+
+For a new Claude Code project, use `wade init --ai claude` with
+[Claude Code 2.1.354 or later](https://code.claude.com/docs/en/model-config).
+Crossby defaults to Sonnet 5.6 for medium and complex tasks and Opus 5.6
+for very complex tasks. Existing projects keep their configured models.
 
 Review the proposed file in your terminal. WADE saves `.wade.yml` locally
 and leaves the commit to you. `wade init --yes` creates a draft only. To
