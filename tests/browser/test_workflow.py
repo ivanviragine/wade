@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
 from playwright.sync_api import expect
 
+from tests.integration import test_daily
 from tests.integration.delivery_project import fake_writer
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_delivery import SUBMIT, Host
+from tests.integration.test_jobs import _CHILD as CHILD
 from tests.integration.test_jobs import Page as Api
 from tests.integration.test_jobs import deliver, reload, until
 from wade.models.job import Job
-from wade.services import jobs
+from wade.services import jobs, personal
 from wade.services.cockpit_server import CockpitServer
+
+project = test_daily.project
 
 
 def test_start_type_and_finish_a_task_without_leaving_the_page(
@@ -98,3 +104,37 @@ def test_two_tasks_run_while_one_waits_and_the_other_is_stopped(
         expect(web.locator("#job-head")).to_contain_text("Stopped")
         expect(web.locator("#job-screen")).to_be_hidden()
     assert reload(busy).state == "stopped"
+
+
+def test_set_up_a_new_checkout_in_settings(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        jobs,
+        "_command",
+        lambda job: [sys.executable, str(CHILD), str(job.common), job.id, "real", ""],
+    )
+    with CockpitServer(None, offline=True, quota=None) as ui, browser(ui):
+        ui.attended = ui.hosts = True
+        with tab(ui) as web:
+            web.get_by_role("button", name="Set up a project").click()
+            web.get_by_label("Base branch").fill("integration")
+            web.get_by_role("button", name="Review changes").click()
+            web.get_by_role("button", name="Continue").click()
+            panel = web.locator("#job")
+            expect(panel.locator("dl")).to_contain_text("base_branch: integration")
+            panel.get_by_role("button", name="No", exact=True).click()
+            expect(panel).to_contain_text("Local settings unchanged")
+            panel.get_by_role("button", name="Back to work").click()
+            # A declined approval keeps the draft.
+            web.get_by_role("button", name="Continue").click()
+            panel.get_by_role("button", name="Yes").click()
+            expect(panel).to_be_hidden()
+            expect(web.locator(".settings-feedback")).to_contain_text("Settings confirmed")
+            assert "integration" in (project / ".wade.yml").read_text()
+            web.get_by_label("Project alias").fill("demo")
+            web.get_by_role("button", name="Register project").click()
+            expect(panel.locator("dl")).to_contain_text("demo")
+            panel.get_by_role("button", name="Apply").click()
+            expect(web.locator(".settings-feedback")).to_contain_text("Personal setup saved")
+    assert personal.by_alias("demo").root == project

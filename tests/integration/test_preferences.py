@@ -222,3 +222,16 @@ def test_discovery_uses_only_approved_credentials(
     project.write_text(project.read_text() + "# new file\n")
     assert "CLICKUP_API_TOKEN" in cli("clickup", code=1)
     read.assert_called_once()
+
+
+def test_status_mapping_rejects_overlapping_stages_before_choosing_rules(root: Path) -> None:
+    provider = {
+        "name": "clickup",
+        "settings": {"team_id": "123", "list_id": "007"},
+        "status_aliases": {"in_progress": ["Building"], "blocked": ["Waiting", "BUILDING"]},
+    }
+    result = cli("propose", json.dumps({"provider": provider}), code=1)
+    assert "Ambiguous status" in result and "in_progress" in result and "blocked" in result
+    assert not (root / ".wade.yml").exists()
+    provider["status_aliases"] = {"in_progress": ["Building", "building"], "blocked": ["Waiting"]}
+    assert propose(json.dumps({"provider": provider}))

@@ -52,6 +52,7 @@ The installer for the published package still installs v1.
 
 | Goal | Start here |
 | --- | --- |
+| Configure a repository, tracker, models and reviews | `wade ui` → **Settings** |
 | Track a project you work on by hand | `wade repo add . --as payments` then `wade today` |
 | Connect existing work to a task | `wade link PAY-142` |
 | Start working in this conversation and checkout | `wade start PAY-142` |
@@ -142,6 +143,38 @@ to record evidence separately. To add a note of your own in the parked checkout,
 use `wade knowledge add --session implementation --text 'Retry only once.'`.
 See [maintaining project notes](docs/dev/knowledge.md#maintaining-project-notes)
 for tags, older entries, proposal decisions and duplicate checks.
+
+### Configure a project in Settings
+
+Run `wade ui` in a checkout and open **Settings**. This works before
+registration. Choose the repository at the left. The editor uses its
+primary checkout, including when you launched from a linked worktree.
+
+1. In **Project**, set the base branch, checks and required reviews.
+2. In **Task tracker**, choose GitHub Issues, ClickUp or Markdown. You can
+   connect an optional GitHub project board. For ClickUp, export
+   `CLICKUP_API_TOKEN` before launching WADE. Browse the workspace,
+   space and list or enter IDs. Keep the token out of the browser.
+3. Use **Task statuses** → **Load statuses** to see the actual column
+   or list choices. Map stages and set [status rules](#choose-when-to-move-tasks).
+   For example, map **In review** to **Peer review** and set **PR merged**
+   to **Ready for QA** if QA still needs to sign off in ClickUp.
+4. In **AI & models**, choose a default tool and set a model and effort
+   by complexity. **Use Crossby defaults** fills the selected tool's
+   rows. Under **Recipes**, map complexity to a named recipe, choose its
+   writers and set plan, implementation and PR reviews separately.
+5. Review the diff and approve the file in the panel that opens.
+   Commit `.wade.yml` when ready to share it. On another computer you
+   can review and confirm the existing settings without rewriting them.
+6. Open **Activity & skill** to register this computer or refresh an
+   installation. Hooks default to on for new registrations. You can
+   install the skill with hooks off. Reload your coding tools afterward.
+
+Project settings and personal setup have separate confirmations. A personal
+tracker overrides the project for daily work. To use the project connection
+again, clear that override in **Activity & skill** or run
+`wade repo add . --use-project-tracker`. Use `--hooks` or `--no-hooks`
+on `repo add` to change the current choice. Omitting both keeps it.
 
 ### Configure a project from a terminal or coding tool
 
@@ -911,8 +944,13 @@ a new reading. Run history and token counts update with the main **Refresh**
 button. Start with `--quota TOOL/MODEL` for a model-specific capacity preview.
 `--offline` keeps local history available and skips account and capacity checks.
 
+In **Today**, open a task to apply, snooze or dismiss a status suggestion.
+Use **Change status** to correct an open task on ClickUp or a GitHub project
+board. Choosing a destination previews it. **Move** writes it after WADE
+rechecks the task. Opening a page or refreshing never moves a task.
+
 Open a checkout to **Link task** by ID or recover its parked notes. **Start**
-or **Resume** a task, or act on a suggested status, straight from the page.
+or **Resume** a task, save settings or set up activity straight from the page.
 WADE shows what will happen and asks there before anything starts. It also
 brings later questions to the page, such as another review round. Closing
 the panel leaves a question open, and **No** declines it. If two tabs answer,

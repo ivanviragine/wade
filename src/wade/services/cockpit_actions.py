@@ -7,6 +7,8 @@ from pathlib import Path
 
 from wade.git.checkout import checkout_locations
 from wade.models.cockpit import Click, Control, Operation, Outcome, Overview
+from wade.models.cockpit_settings import StatusRequest
+from wade.models.config import ProviderID
 from wade.models.continuity import WorkLinks
 from wade.models.daily import LocalWork, Work
 from wade.models.job import Job, JobRequest
@@ -85,6 +87,15 @@ def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
             choices.append(Control(project=project, row=index, kind="link", label="Link task"))
 
     if work.task and not offline and not work.uncertain:
+        if (
+            not work.task.closed
+            and len(work.projects) == 1
+            and (
+                work.task.key.provider == ProviderID.CLICKUP
+                or (work.task.board and work.task.board.writable)
+            )
+        ):
+            choices.append(Control(project=work.project, kind="move", label="Change status"))
         if work.suggestion and work.suggestion_project:
             choices.append(
                 Control(
@@ -112,6 +123,44 @@ def select(view: Overview, click: Click) -> Operation:
                     raise ValueError("Only a new link accepts a task ID.")
                 return Operation(control=choice, work=card.work, task_id=click.task_id)
     raise ValueError(_CHANGED)
+
+
+def status(view: Overview, request: StatusRequest) -> Outcome:
+    """One explicit status click, bound to a server-issued control in this view."""
+    op = select(view, Click(id=request.id))
+    action = request.action
+    direct = action in ("move", "choices")
+    if (
+        view.offline
+        or op.control.kind != ("move" if direct else "status")
+        or (action == "move") != (request.status is not None)
+    ):
+        raise ValueError(_CHANGED)
+    _root(op)
+    task, alias = op.work.task, op.control.project
+    assert task
+    if action == "choices":
+        return Outcome(message="Open statuses", options=task_status.choices(alias))
+    number = task.key.task_id
+    if action == "move":
+        assert request.status
+        message = task_status.move(alias, number, request.status, apply=True, expected=task)
+    elif action == "apply" and op.work.status_mode == "automatic":
+        message = task_status.sync(alias, number, pr=op.work.pr_number, expected_work=op.work)
+    else:
+        assert op.work.suggestion
+        message = task_status.update(
+            alias,
+            number,
+            op.work.suggestion,
+            expected=task.key,
+            expected_pr=op.work.pr_number,
+            apply=action == "apply",
+            snooze=action == "snooze",
+            dismiss=action == "dismiss",
+            expected_work=op.work,
+        )
+    return Outcome(message=message, refresh=True)
 
 
 def _local(op: Operation) -> LocalWork:
@@ -224,9 +273,6 @@ def continuation(op: Operation) -> str:
     root = _root(op)
     task = op.work.task
     alias = op.control.project
-    if op.control.kind == "status":
-        assert task and op.work.suggestion
-        return daily_views.command(alias, task, op.work.suggestion, op.work.pr_number)
     if op.control.kind == "start":
         assert task
         return (
@@ -247,21 +293,10 @@ def continuation(op: Operation) -> str:
 
 
 def request(op: Operation) -> JobRequest:
-    """Bind a click to its registration and exact task, run or status before a job starts."""
+    """Bind a click to its registration and exact task or run before a job starts."""
     root = _root(op)
     task = op.work.task
     project = op.work.registrations[op.control.project]
-    if op.control.kind == "status":
-        assert task and op.work.suggestion
-        return JobRequest(
-            kind="status",
-            registration=project,
-            task=task.key,
-            custom_id=task.custom_id,
-            list_id=task.list_id,
-            status=op.work.suggestion,
-            pr=op.work.pr_number,
-        )
     if op.control.kind == "start":
         assert task
         return JobRequest(
@@ -283,16 +318,7 @@ def request(op: Operation) -> JobRequest:
 
 
 def launch(op: Operation) -> Job:
-    """A second click on the same work joins the action that already owns it."""
-    target = request(op)
-    common = target.registration.common_dir
-    with jobs.launching(common):
-        for job in jobs.history([common]):
-            if jobs.live(job) and (
-                job.request == target or (target.run_id and job.run_id == target.run_id)
-            ):
-                return job
-        return jobs.start(target, label=op.control.label, subject=daily_views.subject(op.work))
+    return jobs.launch(request(op), label=op.control.label, subject=daily_views.subject(op.work))
 
 
 def _saved_run(target: JobRequest) -> Run:
@@ -318,15 +344,6 @@ def perform(target: JobRequest) -> str:
         project.common_dir,
     ):
         raise ValueError(_CHANGED)
-    if target.kind == "status":
-        assert target.task and target.status
-        return task_status.update(
-            project.alias,
-            target.task.task_id,
-            target.status,
-            expected=target.task,
-            expected_pr=target.pr,
-        )
     if target.kind == "start":
         assert target.task
         preview = delivery_preview.preview(project.root, target.task.task_id)

@@ -8,21 +8,28 @@ from pathlib import Path
 import typer
 from crossby.api import under_agent
 
+from wade.models.cockpit_settings import SetupOperation
 from wade.models.job import Job
-from wade.services import cockpit_actions, jobs
+from wade.services import cockpit_actions, cockpit_settings, jobs
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui import prompts
 
 
 def perform(job: Job) -> None:
     try:
-        job.message = cockpit_actions.perform(job.request)
+        if isinstance(job.request, SetupOperation):
+            job.message = cockpit_settings.perform(job.request)
+        else:
+            job.message = cockpit_actions.perform(job.request)
         job.state = "done"
     except KeyboardInterrupt:
         job.message = "Stopped. Work preserved."
         job.state = "stopped"
     except (typer.Exit, typer.Abort, EOFError):
         job.message = "Cancelled. Work preserved."
+        job.state = "stopped"
+    except jobs.DeclinedError as exc:
+        job.message = str(exc)
         job.state = "stopped"
     except SETUP_ERRORS as exc:
         job.message = str(exc)

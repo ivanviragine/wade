@@ -10,18 +10,29 @@ from typing import ClassVar
 
 from crossby import api
 
+from wade.config.loader import ConfigError
 from wade.models.cockpit import Click, JobAnswer, JobCommand, Outcome, Overview, ReportRequest
-from wade.services import approval, cockpit, cockpit_actions, job_views, registration
+from wade.models.cockpit_settings import SetupOperation, StatusRequest
+from wade.services import (
+    approval,
+    cockpit,
+    cockpit_actions,
+    cockpit_settings,
+    job_views,
+    registration,
+)
 from wade.services.delivery.records import DeliveryError
 from wade.services.jobs import JobError
+from wade.services.personal import PersonalError
 from wade.utils.templates import get_templates_dir
 
 _ASSETS = {
     "/": ("templates/cockpit/index.html", "text/html"),
     "/app.css": ("templates/cockpit/app.css", "text/css"),
+    "/settings.css": ("templates/cockpit/settings.css", "text/css"),
     **{
         f"/{name}.js": (f"templates/cockpit/{name}.js", "text/javascript")
-        for name in ("app", "api", "dom", "jobs", "terminal")
+        for name in ("app", "api", "dom", "jobs", "settings", "terminal")
     },
     "/wade.png": ("assets/wade.png", "image/png"),
 }
@@ -36,6 +47,8 @@ _LIMITS = {
     "/api/jobs": 4096,
     "/api/job": 4096,
     "/api/answer": 256 * 1024,  # A long written answer, escaped.
+    "/api/settings": 64 * 1024,
+    "/api/status": 4096,
 }
 
 
@@ -52,7 +65,8 @@ class CockpitServer(ThreadingHTTPServer):
         self.account_lock = threading.Lock()
         # A developer opened this server in a terminal, so its page can approve work.
         self.attended = approval.can_confirm()
-        self.launches = not offline and self.attended and api.pty_supported()
+        self.hosts = self.attended and api.pty_supported()
+        self.launches = self.hosts and not offline
         self.started: dict[str, str] = {}
         root = get_templates_dir().parent
         self.assets = {
@@ -68,6 +82,8 @@ class CockpitServer(ThreadingHTTPServer):
         """Called under the view lock. Work runs in its own process, never in this one."""
         assert self.view is not None
         op = cockpit_actions.select(self.view, click)
+        if op.control.kind in ("move", "status"):
+            raise ValueError("Use the task's status controls.")
         if local := cockpit_actions.local_action(op):
             return local
         if not self.launches:
@@ -78,6 +94,15 @@ class CockpitServer(ThreadingHTTPServer):
         if click.id not in self.started:
             self.started[click.id] = cockpit_actions.launch(op).id
         return Outcome(message=op.control.label, job=self.started[click.id])
+
+    def setup(self, op: SetupOperation) -> Outcome:
+        """Local settings need no network, so an offline page can still change them."""
+        if not self.hosts:
+            return Outcome(
+                message="Continue in a separate interactive terminal.",
+                command=cockpit_settings.continuation(op),
+            )
+        return Outcome(message="Review these changes.", job=cockpit_settings.launch(op).id)
 
 
 def _control(ui: CockpitServer, path: str, body: bytes) -> Outcome:
@@ -183,11 +208,31 @@ class _Request(BaseHTTPRequestHandler):
                     payload = _control(ui, self.path, body).model_dump_json()
                 elif ui.view is None:
                     return self._reply(409)
+                elif self.path == "/api/settings":
+                    result = cockpit_settings.respond(ui.repo, body, offline=ui.offline)
+                    if isinstance(result, SetupOperation):
+                        payload = ui.setup(result).model_dump_json()
+                    else:
+                        payload = result.model_dump_json(exclude_none=True)
+                elif self.path == "/api/status":
+                    status = cockpit_actions.status(
+                        ui.view, StatusRequest.model_validate_json(body)
+                    )
+                    if status.refresh:
+                        ui.view = None
+                    payload = status.model_dump_json()
                 elif self.path == "/api/action":
                     payload = ui.act(Click.model_validate_json(body)).model_dump_json()
                 else:
                     project = ReportRequest.model_validate_json(body).project
                     payload = cockpit.report(ui.view, project).model_dump_json()
+            except (ConfigError, PersonalError) as exc:
+                if self.path == "/api/settings" or (
+                    self.path == "/api/status" and isinstance(exc, PersonalError)
+                ):
+                    error = Outcome(message=str(exc)[:1200]).model_dump_json()
+                    return self._reply(400, error.encode(), "application/json")
+                return self._reply(400)
             except registration.PERSONAL_ERRORS:
                 return self._reply(400)
             except Exception:

@@ -2,7 +2,8 @@ import {linked, request} from "./api.js";
 import {
   $, action, clock, copyButton, countOf, div, el, group, icon, label, link, muted, short, span, subhead, tag, when,
 } from "./dom.js";
-import {jobFor, openJob, watchJobs} from "./jobs.js";
+import {follow, jobFor, openJob, watchJobs} from "./jobs.js";
+import {createSettings} from "./settings.js";
 import {embed} from "./terminal.js";
 
 // Only save the palette for this browser origin.
@@ -64,7 +65,11 @@ $(".brand").onclick = () => {
 };
 $(".search").prepend(icon("search"));
 $("#refresh").prepend(icon("refresh"));
-$("#refresh").onclick = refresh;
+const editor = createSettings({el, div, span, tag, muted, action, icon, copyButton, request, follow});
+$("#refresh").onclick = () => {
+  if (page === "settings" && !editor.reset()) return;
+  refresh();
+};
 $("#close").replaceChildren(icon("close"));
 $("#close").onclick = () => detail.close();
 $("#repo").onchange = $("#search").oninput = () => render();
@@ -129,7 +134,9 @@ function render() {
     } else item.removeAttribute("aria-current");
   }
   $("#filters").hidden = page !== "today";
-  view.replaceChildren({today, standup, usage, sources: coverage}[page]());
+  $("#date").hidden = page === "settings";
+  view.replaceChildren({today, standup, usage, sources: coverage,
+    settings: () => editor.render(data.offline)}[page]());
   syncAccounts();
 }
 
@@ -210,7 +217,8 @@ function queue() {
 
 function today() {
   if (!projects().length) return div("panel panel-body", subhead("branch","Connect your first repository"),
-    muted("Run this in a checkout, then refresh to see work from your tools, Git and tracker."),
+    muted("Open WADE in a checkout to choose a tracker, models and recipes. Register it to see your work here."),
+    action("primary", () => navigate("settings"), icon("settings"), "Set up a project"),
     el("code", "", "wade repo add ."));
   const rail = el("aside", "rail", digest(), capacity());
   const gaps = issues().length;
@@ -565,6 +573,64 @@ function controls(options) {
   return div("commands", buttons, feedback);
 }
 
+function taskControls(work, options) {
+  const offer = options.find(c => c.kind === "status");
+  const manual = options.find(c => c.kind === "move");
+  if (!offer && !manual) return null;
+  const buttons = el("fieldset","actions");
+  const feedback = div("muted");
+  feedback.setAttribute("role","status");
+  const box = div("task-controls", el("strong","","Task status"),
+    offer && muted(work.status_reason), buttons, feedback);
+  async function choose(control, kind, status) {
+    if (kind === "apply" && work.status_event === "merged" &&
+        !window.confirm("Does this PR deliver the whole task? Confirm the move to " + work.suggestion + ".")) return;
+    buttons.disabled = true;
+    feedback.className = "muted";
+    feedback.textContent = kind === "choices" ? "Reading available statuses…" : "Verifying task…";
+    try {
+      const response = await request("status", {id:control.id, action:kind, status});
+      if (kind === "choices") {
+        const list = el("select");
+        list.setAttribute("aria-label","Move to status");
+        for (const name of response.options) list.add(new Option(name, name));
+        if (!list.length) {
+          feedback.textContent = "No open statuses available.";
+          return;
+        }
+        const current = work.task.key.provider === "github" ? work.task.board_status : work.task.status;
+        const placeholder = new Option("Choose status","");
+        placeholder.disabled = true;
+        list.prepend(placeholder);
+        list.value = response.options.find(item => item.toLowerCase() === current?.toLowerCase()) || "";
+        const move = action("primary", () => choose(manual, "move", list.value), "Move");
+        list.onchange = () => {move.disabled = !list.value || list.value.toLowerCase() === current?.toLowerCase();};
+        list.onchange();
+        buttons.replaceChildren(list, move,
+          action("secondary", () => box.replaceWith(taskControls(work, options)), "Cancel"));
+        feedback.textContent = "Choose an open status for this task.";
+        return;
+      }
+      detail.close();
+      await refresh();
+      if (data) notice.textContent = response.message;
+    } catch (error) {
+      feedback.className = "gap";
+      feedback.textContent = error.cause === "workflow" ? error.message :
+        "Could not verify this status. Check the tracker and refresh before retrying.";
+    } finally {
+      buttons.disabled = false;
+    }
+  }
+  if (offer) buttons.append(
+    action("primary", () => choose(offer,"apply"), icon("check"), offer.label),
+    action("secondary", () => choose(offer,"snooze"), "Snooze 1 day"),
+    action("secondary", () => choose(offer,"dismiss"), "Dismiss"),
+  );
+  if (manual) buttons.append(action("text-button", () => choose(manual,"choices"), manual.label));
+  return box;
+}
+
 function localDetails(row, options) {
   const location = row.location;
   const block = group(row.project + " · " + (location.branch || "detached"), muted(location.path));
@@ -630,7 +696,9 @@ function openWork(card) {
     if (t.due) body.append(muted("Due " + t.due));
     if (t.blocked !== false) body.append(muted(t.blocked ? "Blocked" : "Prerequisites unknown"));
   }
-  const commands = card.controls.filter(c => c.row == null);
+  const status = taskControls(work, card.controls);
+  if (status) body.append(status);
+  const commands = card.controls.filter(c => c.row == null && !["status","move"].includes(c.kind));
   if (commands.length) {
     body.append(controls(commands), muted("You review and approve each step before it happens."));
   }

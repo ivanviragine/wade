@@ -16,7 +16,8 @@ const states = {
   failed: "Failed", stopped: "Stopped", interrupted: "Interrupted",
 };
 // Most WADE questions open with what happens next. Name the button after it.
-const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|Close|Create|Adopt|Update)\b/;
+const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|Close|Create|Adopt|Update|Apply|Save)\b/;
+const followers = new Map();
 let jobs = [];
 let current = null;
 let settled = () => {};
@@ -201,6 +202,10 @@ export async function poll() {
     failures = 0;
     showPanel();
     if (ended) settled();
+    for (const [id, resolve] of followers) {
+      const job = jobs.find(item => item.id === id && !item.live);
+      if (job && followers.delete(id)) resolve(job);
+    }
   } catch {
     failures += 1;
   }
@@ -218,6 +223,15 @@ export async function openJob(id) {
   if (!dialog.open) dialog.showModal();
   showPanel();
   await poll();
+}
+
+// Resolve with the finished action, whether or not its panel stays open.
+export async function follow(id) {
+  const ended = new Promise(resolve => followers.set(id, resolve));
+  await openJob(id);
+  const job = await ended;
+  if (job.state === "done" && current === id) leave();
+  return job;
 }
 
 // The page refreshes its evidence once an action ends, never on every tick.

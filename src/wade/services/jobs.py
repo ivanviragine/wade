@@ -20,6 +20,8 @@ from typing import Literal
 
 from pydantic import ValidationError
 
+from wade.models.activity import Registration
+from wade.models.cockpit_settings import SetupOperation
 from wade.models.job import Answer, Fact, Job, JobRequest, JobTerminal, Question
 from wade.models.run import PlanRun, Run
 from wade.utils import safe_state
@@ -36,6 +38,10 @@ Receipt = Literal["accepted", "answered", "stale"]
 
 class JobError(ValueError):
     """The action could not be started or recorded."""
+
+
+class DeclinedError(JobError):
+    """The developer said no, so nothing changed."""
 
 
 class Stopped(KeyboardInterrupt):
@@ -107,9 +113,20 @@ def _command(job: Job) -> list[str]:
     return [sys.executable, "-I", "-m", "wade.services.job_worker", str(job.common), job.id]
 
 
-def launching(common: Path) -> AbstractContextManager[None]:
-    """Look for a running action and start a new one as a single step, across servers."""
-    return safe_state.hold_state_file(common, _JOBS, "launch.lock")
+def _place(request: JobRequest | SetupOperation) -> Registration | SetupOperation:
+    return request.registration if isinstance(request, JobRequest) else request
+
+
+def launch(request: JobRequest | SetupOperation, *, label: str, subject: str) -> Job:
+    """A second click on the same work joins the action that already owns it."""
+    common = _place(request).common_dir
+    run = request.run_id if isinstance(request, JobRequest) else None
+    # Two servers look and start as a single step.
+    with safe_state.hold_state_file(common, _JOBS, "launch.lock"):
+        for job in history([common]):
+            if live(job) and (job.request == request or (run and job.run_id == run)):
+                return job
+        return start(request, label=label, subject=subject)
 
 
 def _reap(child: subprocess.Popen[bytes], job: Job) -> None:
@@ -123,14 +140,14 @@ def _reap(child: subprocess.Popen[bytes], job: Job) -> None:
             save(latest)
 
 
-def start(request: JobRequest, *, label: str, subject: str) -> Job:
+def start(request: JobRequest | SetupOperation, *, label: str, subject: str) -> Job:
     """The caller has checked the selection and that a developer started the server."""
-    project = request.registration
+    project = _place(request)
     for old in history([project.common_dir]):
         if not live(old) and datetime.now(UTC) - old.updated > _KEEP:
             _discard(old)
     job = Job(
-        project=project.alias,
+        project=project.alias or project.root.name,
         label=label,
         subject=subject,
         common=project.common_dir,

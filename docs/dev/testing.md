@@ -54,7 +54,7 @@ Tests in this table are under `tests/integration/`. Use the setup in
 | Specialist edits, two approaches and adoption | `test_specialists.py`, `test_alternatives.py`, `test_adopt.py` |
 | Evidence and resumable work | `test_knowledge_evidence.py`, `test_knowledge_delivery.py`, `test_scope_check.py`, `test_scope_recovery.py` |
 | Time, usage and existing DALE work | `test_calendar.py`, `test_time_planning.py`, `test_stats.py`, `test_dale_import.py` |
-| Browser and remote questions | `test_cockpit.py`, `test_cockpit_actions.py`, `test_jobs.py`, `test_terminal.py`, `test_questions.py` |
+| Browser and remote questions | `test_cockpit.py`, `test_cockpit_actions.py`, `test_cockpit_settings.py`, `test_jobs.py`, `test_terminal.py`, `test_questions.py` |
 
 When checking an interrupted step, assert what remains on disk and at the
 provider. Count writer launches, checks, requests and review spend after
@@ -137,9 +137,16 @@ you select **System**. With browser storage blocked the picker still works
 for the open page. Switching themes should leave the filter, selection
 and loaded data in place without a request to the server.
 
-Check Today, the detail panel, Standup, Usage and Sources on a narrow phone
+Check Today, the detail panel, Standup, Usage, Sources and Settings on a narrow phone
 and a desktop. Read the status labels, focus ring and search field in both
 themes. No controls should overlap or require horizontal scrolling.
+
+In a fresh temporary checkout, open Settings before registration. Change
+the tool and one review stage. Compare the exact preview and cancel. No
+project file or registration should appear. Using fixture data, browse a
+ClickUp list, map its statuses and ensure a handoff stays separate from
+Done. In Today, check that choosing an open destination waits for **Move**
+and that a changed PR invalidates a suggestion.
 
 With a fixture for Crossby's account reader, confirm that **Today** makes no
 account request. Open **Usage** and check for one immediate request and one

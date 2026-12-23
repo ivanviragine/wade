@@ -14,7 +14,7 @@ Keep dependencies pointed toward those lower layers. Put prompts and
 browser assets in the packaged `templates/` tree.
 
 - Use synchronous service methods. A controller owns its run across calls
-  from its writer. The UI passes actions to its foreground operator.
+  from its writer. The UI starts one process per action and asks in the page.
 - Keep raw Git invocations in `git/`. Provider operations go through
   `providers/`. The task provider owns tracker operations. For every tracker,
   `providers/delivery.py` handles GitHub delivery and `providers/published.py`
@@ -208,8 +208,21 @@ planning, writing, checks and the three review stages.
 `services/cockpit_server.py` serves the packaged files in `templates/cockpit/`
 and the shared `assets/wade.png` logo. The header and tab icon work offline.
 Use `services/cockpit_actions.py` to validate choices in the current view,
-then start a job. Keep private links, user content and full responses out
-of logs.
+then start a job. For an explicit status action, pass the displayed task and
+evidence to `task_status`. Reread the current tracker and PR before a move.
+Expire the view after a change. Keep private links, user content and full
+responses out of logs.
+
+`services/cockpit_settings.py` resolves the project server-side from the
+requested scope. An unscoped launch also offers the primary checkout of
+the current directory. `templates/cockpit/settings.js` keeps a draft in
+the tab and sends a revision and a merge patch through `preferences`.
+Only an explicit lookup can read tracker choices. Offline mode skips
+lookups. The browser cannot choose a credential for a lookup. Settings and
+registration changes run as jobs too, even offline or before a checkout is
+registered. The job rechecks the checkout and shows the exact change beside
+its question. An unattended server offers a command pinned to the
+installation and path.
 
 A job is one browser action in its own process, so it outlives the page and
 the server. `services/jobs.py` holds both sides.

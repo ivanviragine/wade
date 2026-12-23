@@ -23,7 +23,7 @@ class Control(Settings):
     """The server chooses a target. This ID selects it, without conveying approval."""
 
     id: str = Field(default_factory=lambda: uuid4().hex)
-    kind: Literal["start", "link", "task", "pr", "resume", "status", "terminal"]
+    kind: Literal["start", "link", "task", "pr", "resume", "status", "terminal", "move"]
     label: str
     project: Alias
     row: int | None = None
@@ -42,6 +42,8 @@ class Operation(Settings):
 
 class Outcome(Settings):
     message: str
+    options: tuple[str, ...] = ()
+    refresh: bool = False
     command: str | None = None
     recovery: Recovery | None = None
     job: str | None = None
@@ -56,7 +58,7 @@ class JobView(Settings):
     """
 
     id: str
-    project: Alias
+    project: str
     label: str
     subject: str
     created: AwareDatetime

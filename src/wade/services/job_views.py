@@ -4,24 +4,33 @@ from __future__ import annotations
 
 import hashlib
 from fnmatch import fnmatchcase
+from pathlib import Path
 
 from wade.models.activity import Exclusions, Registration
 from wade.models.cockpit import JobAnswer, JobCommand, JobList, JobView, Outcome
+from wade.models.cockpit_settings import SetupOperation
 from wade.models.job import Job, Question
 from wade.models.run import Run
-from wade.services import associations, daily, jobs, personal
+from wade.services import associations, cockpit_settings, daily, jobs, personal
 from wade.services.delivery import handoff, plan_input, records
 from wade.services.delivery.records import DeliveryError
 
 _SHOWN = 20  # Older results stay in the delivery history.
 
 
-def _projects(repo: str | None) -> tuple[Registration, ...]:
-    """Only registered repositories, whatever ID the browser sends."""
-    return (daily.selection(repo),) if repo else tuple(personal.registry().projects)
+def _projects(repo: str | None) -> list[tuple[Path, Registration | None]]:
+    """Registered repositories, plus the checkout being set up, whatever ID the browser sends."""
+    selected = (daily.selection(repo),) if repo else personal.registry().projects
+    places: list[tuple[Path, Registration | None]] = [(p.common_dir, p) for p in selected]
+    here = None if repo else cockpit_settings.opened()
+    if here and all(common != here[1] for common, _ in places):
+        places.append((here[1], None))
+    return places
 
 
-def _rules(project: Registration) -> Exclusions | None:
+def _rules(project: Registration | None) -> Exclusions | None:
+    if not project:
+        return None
     try:
         return personal.exclusions(project)
     except personal.PersonalError:
@@ -31,6 +40,8 @@ def _rules(project: Registration) -> Exclusions | None:
 def _withheld(job: Job, rules: Exclusions | None) -> bool:
     """An exclusion added while an action runs applies to it at once."""
     target = job.request
+    if isinstance(target, SetupOperation):
+        return False  # Settings name no work.
     if rules is None or any(fnmatchcase(job.branch or "", glob) for glob in rules.branches):
         return True
     return target.task is not None and not associations.allowed(
@@ -134,9 +145,9 @@ def _view(job: Job) -> JobView:
 
 def recent(repo: str | None) -> JobList:
     running, ended = [], []
-    for project in _projects(repo):
+    for common, project in _projects(repo):
         rules = _rules(project)
-        for job in jobs.history([project.common_dir]):
+        for job in jobs.history([common]):
             withheld = _withheld(job, rules)
             if jobs.live(job):
                 running.append(_hidden(job) if withheld else _view(job))
@@ -157,8 +168,8 @@ def find(repo: str | None, job_id: str, *, stopping: bool = False) -> Job:
     """Accept the short ID that `wade jobs` prints when only one action matches."""
     matches = [
         (job, project)
-        for project in _projects(repo)
-        for job in jobs.history([project.common_dir])
+        for common, project in _projects(repo)
+        for job in jobs.history([common])
         if job.id.startswith(job_id)
     ]
     if len(matches) != 1:

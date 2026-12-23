@@ -411,6 +411,8 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Finish is a normal exit.** Closing a tool that already submitted lets WADE take the last request and carry on. Closing it earlier parks the work. Comitia offers only a stop, because an interrupted discussion has no usable report. Each request names the session on screen. A second tab can still show the planner after the writer opened, and its click must not close the writer.
 
+**Save settings the same way.** The settings editor first handed its confirmation to the terminal behind `wade ui`. Run it as an action instead, so there is one place to answer and nothing depends on that terminal. It needs no network and no registration, so it also works offline and in a new checkout. The approval repeats the full file, the diff or the personal setup as the CLI prints it, since the page's preview could be stale. A suggested status needs no action. The click already names one task and one destination, and `task_status` checks both again.
+
 **Apply exclusions to running work.** An exclusion can arrive after an action starts. Hide what the action is about, its question and its terminal at once, and keep only the stop. Refuse to unregister a repository while its actions run, since nothing could then find them.
 
 
@@ -652,3 +654,26 @@ column label for offline display, leaving card IDs and write access out
 of the cache. A board timeout cannot contradict a known issue state or
 erase a dismissed reminder. Honor a blocked column in recommendations
 while allowing a developer to move a cleared task by hand.
+
+**One editor for first setup and everyday changes.** The personal skill,
+CLI and Settings share inspection, validation and the exact approval
+preview. In a fresh project a browser edit starts with the models already
+shown on the screen. Changing the writer alone preserves those rows.
+A change to the detected starter settings requires another preview.
+Check edited aliases for conflicting stages even without an event rule.
+The terminal confirms settings because they can introduce executable
+commands. Committed delivery rules keep their precedence.
+
+**Keep registration personal.** Activity and skill installation are separate
+from project changes. Show any personal tracker override and require an
+explicit choice to clear it. This lets someone configure a different
+computer without rewriting the team's recipe or reinstalling hooks for
+every edit.
+
+**A status click applies to the displayed task.** One explicit click may
+apply or defer a verified suggestion or move one open task to a live
+destination. Recheck the displayed task, choice and applicable PR evidence
+through the same services as the skill. A routine edit to a file can leave
+a suggestion current. A different PR head invalidates it. Compare the full
+live snapshots immediately before a write and return actionable local
+errors without exposing provider responses.
