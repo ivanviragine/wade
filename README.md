@@ -960,8 +960,8 @@ resolves it. It is the same as `wade resume --pr 107 --update`.
 
 When a PR has open feedback, its page lists every open thread and saved
 finding. Choose the ones to work on and the threads WADE may resolve after
-a verified fix, then select **Address selected**. If a reply arrives before
-you approve, WADE stops and asks you to read it first. **Ask for more
+a verified fix, then select **Address selected**. The question lists what you
+chose. If a reply arrives before you approve, WADE stops and asks you to read it first. **Ask for more
 changes** continues the PR with your own description. The page keeps what
 you chose or typed while other tasks update it. A thread or reply that
 arrives after your first look is marked and left unselected. One run takes
