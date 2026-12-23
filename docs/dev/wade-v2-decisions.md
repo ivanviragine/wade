@@ -680,3 +680,9 @@ personal connection so an answer from a different folder still matches
 Today. Keep the delivery preview on the approved project tracker and
 verify the task before handing off. The cockpit uses the existing operator
 queue so the browser never needs a separate chat session or launch authority.
+
+**Return the terminal on interrupt.** A disposable terminal test reproduced
+Ctrl+C closing the entire cockpit while an assistant was running. Use
+Crossby's owned launch to give the child the foreground and restore it
+afterwards. Other cockpit actions that need the busy terminal can still
+offer their normal copyable commands.

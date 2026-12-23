@@ -5,10 +5,10 @@ description: Use WADE Oracle to choose what to work on, compare priorities, trac
 
 # WADE Oracle
 
-Answer here using the current assistant. Use this installed command for WADE reads.
+Answer here using the current assistant. Use this WADE installation. An in-tool shortcut includes the briefing arguments below. In a standalone workspace use the exact briefing command supplied at launch.
 
 ```sh
-{briefing}
+{command}
 ```
 
 Start with that briefing for prioritization. For a specific question go directly to the relevant read. Keep any requested `--repo ALIAS` on every read. In a project use `--repo .` for “here”. Otherwise the briefing spans registered projects. If there is no coverage, explain how to register a checkout with `wade repo add .`. Never launch another Oracle.

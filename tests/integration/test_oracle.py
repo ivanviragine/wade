@@ -83,7 +83,7 @@ def test_crossby_launch_from_private_home_and_in_place_reads(
     assert "opus" in args and "high" in args and question in args
     assert "oracle --json --repo ui" in args and "New alert" not in args
     skill = (root / ".agents/skills/wade-oracle/SKILL.md").read_text()
-    assert skill.replace("oracle --json", "oracle --json --repo ui") in args
+    assert skill in args and "oracle --json\n" not in args
     assert question not in skill and "--repo ui" not in skill
     assert shlex.join([sys.executable, "-I", "-m", "wade"]) in skill
     assert cli("config", "oracle", "--json") == before

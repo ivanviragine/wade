@@ -191,7 +191,12 @@ def foreground(
             f"Open Oracle with {oracle.describe(op.choice)} for {target}?", continuation(op)
         ):
             return Outcome(message="Cancelled. No Oracle session started.")
-        code = oracle.launch(op.choice, op.repo)
+        try:
+            code = oracle.launch(op.choice, op.repo)
+        except KeyboardInterrupt:
+            code = 130
+        if code in (-2, 130):
+            return Outcome(message="Oracle interrupted. The cockpit is still running.")
         return Outcome(
             message=f"Oracle exited with code {code}." if code else "Oracle session ended."
         )

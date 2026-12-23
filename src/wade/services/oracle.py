@@ -154,8 +154,12 @@ def launch(choice: OracleChoice, repo: str | None, question: str | None = None) 
         home, ("oracle", ".agents", "skills", "wade-oracle"), "SKILL.md", skill.encode()
     ):
         raise personal.PersonalError("Cannot prepare the Oracle workspace at ~/.wade/oracle.")
+    args = [sys.executable, "-I", "-m", "wade", "oracle", "--json"]
+    if alias:
+        args += ["--repo", alias]
     prompt = load_prompt_template("oracle.md").format(
-        skill=personal_skills.oracle_skill(repo=alias) if alias else skill,
+        skill=skill,
+        briefing=shlex.join(args),
         scope=f"Keep all reads scoped to --repo {alias}." if alias else "Use registered projects.",
         question=question or "What should I do next and why?",
     )
@@ -164,4 +168,5 @@ def launch(choice: OracleChoice, repo: str | None, question: str | None = None) 
         prompt=prompt,
         model=choice.model,
         effort=runtime.effort(choice),
+        owned_process=True,
     )
