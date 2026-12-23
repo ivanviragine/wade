@@ -161,3 +161,64 @@ def test_discover_clickup_without_fetching_tasks_or_logging_tokens(
     assert "Cannot read ClickUp" in err and "do-not-display" not in err
     monkeypatch.delenv("CLICKUP_API_TOKEN")
     assert "CLICKUP_API_TOKEN" in cli("clickup", code=1)
+
+
+def test_stable_sequences_unicode_and_aliases(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = root / ".wade.yml"
+    path.write_bytes(b"version: 3\r\nchecks:\r\n  code:\r\n    - npm test\r\n")
+    path.chmod(0o640)
+    monkeypatch.setattr(project_setup, "confirm_action", lambda *args: True)
+    key = propose(
+        '{"provider":{"name":"clickup","settings":{"team_id":"1","list_id":"2"},'
+        '"status_aliases":{"in_review":["🔎 Review"]}}}'
+    )
+    result = cli("apply", key)
+    assert "+++ .wade.yml" in result and "🔎 Review" in result
+    assert (path.stat().st_mode & 0o777) == 0o640
+    assert b"  code:\r\n    - npm test\r\n" in path.read_bytes()
+    assert project_setup.check_local(root).provider.status_aliases["in_review"] == ("🔎 Review",)
+    path.write_text(
+        "version: 3\nmodels:\n  codex:\n    easy: &same {model: one}\n    medium: *same\n"
+    )
+    error = cli("propose", '{"models":{"codex":{"medium":{"model":"two"}}}}', code=1)
+    assert "other settings" in error
+    assert "two" not in path.read_text()
+
+
+def test_failed_receipt_keeps_existing_settings(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = root / ".wade.yml"
+    original = "version: 3\n"
+    path.write_text(original)
+    key = propose('{"checks":{"code":["npm test"]}}')
+    monkeypatch.setattr(project_setup, "confirm_action", lambda *args: True)
+    monkeypatch.setattr(project_setup, "_save_approval", Mock(side_effect=OSError))
+    assert "restored" in cli("apply", key, code=1)
+    assert path.read_text() == original
+
+
+def test_discovery_uses_only_approved_credentials(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OTHER_CLICKUP", "fixture")
+    monkeypatch.delenv("CLICKUP_API_TOKEN", raising=False)
+    read = Mock(return_value={"teams": []})
+    monkeypatch.setattr(HTTPClient, "get", read)
+    project = root / ".wade.yml"
+    project.write_text(
+        "version: 3\nprovider:\n  name: clickup\n"
+        "  settings: {team_id: '1', list_id: '2'}\n  api_token_env: OTHER_CLICKUP\n"
+    )
+    assert "CLICKUP_API_TOKEN" in cli("clickup", code=1)
+    read.assert_not_called()
+    monkeypatch.setattr(project_setup, "confirm_action", lambda *args: True)
+    project_setup.save_setup(project_setup.propose(root), draft_only=False)
+    assert "workspaces" in cli("clickup")
+    read.assert_called_once()
+    value = "pk_123_example"
+    error = cli("propose", json.dumps({"provider": {"api_token_env": value}}), code=1)
+    assert value not in error
+    project.write_text(project.read_text() + "# new file\n")
+    assert "CLICKUP_API_TOKEN" in cli("clickup", code=1)
+    read.assert_called_once()

@@ -180,9 +180,10 @@ wade config clickup --list LIST_ID
 ```
 
 The space view includes lists inside folders and at the top level. The list
-view shows the available status names. Use `--json` for scripts or
-`--token-env NAME` for a different credential variable. Keep the token
-itself out of chat, patches and files.
+view shows the available status names. Use `--json` for scripts.
+Discovery takes a custom token variable from your confirmed personal
+connection or approved project file. Otherwise it uses `CLICKUP_API_TOKEN`.
+Keep the token itself out of chat, patches and files.
 
 ### Plan a change with v2
 

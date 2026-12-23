@@ -62,13 +62,26 @@ def discover(query: DirectoryQuery, *, token_env: str = "CLICKUP_API_TOKEN") -> 
         raise ValueError("Supply a token variable name, never its value.")
     token = os.environ.get(token_env)
     if not token:
-        raise MissingClickUpTokenError(f"Set {token_env} before browsing ClickUp.")
+        message = (
+            "Set CLICKUP_API_TOKEN"
+            if token_env == "CLICKUP_API_TOKEN"
+            else "Set the approved ClickUp token variable"
+        )
+        raise MissingClickUpTokenError(message + " before browsing ClickUp.")
     try:
         with HTTPClient(
             base_url="https://api.clickup.com", headers={"Authorization": token}, timeout=10
         ) as client:
             return _read(client, query)
-    except (APIError, httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
+    except APIError as exc:
+        hint = {
+            401: "Check your token.",
+            403: "Check your workspace permissions.",
+            404: "Check the selected item.",
+            429: "Rate limited. Retry later.",
+        }.get(exc.status_code, "Retry later.")
+        raise ValueError(f"Cannot read ClickUp ({exc.status_code}). {hint}") from None
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
         raise ValueError(
             "Cannot read ClickUp. Check your access and selection, then retry."
         ) from None

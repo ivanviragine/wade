@@ -59,15 +59,12 @@ def clickup(
     ),
     space: str | None = typer.Option(None, "--space", help="Show lists in this space."),
     list_id: str | None = typer.Option(None, "--list", help="Show statuses on this list."),
-    token_env: str = typer.Option(
-        "CLICKUP_API_TOKEN", "--token-env", help="Name of the token variable."
-    ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """List accessible workspaces or browse a selected parent by its exact ID."""
     with _errors():
         response = preferences.discover(
-            DirectoryQuery(workspace=workspace, space=space, list_id=list_id), token_env=token_env
+            DirectoryQuery(workspace=workspace, space=space, list_id=list_id), path=Path.cwd()
         )
         if as_json:
             typer.echo(response.model_dump_json(exclude_none=True))

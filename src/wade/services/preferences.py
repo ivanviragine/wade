@@ -5,6 +5,9 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import re
+import shlex
+import sys
 from collections.abc import Callable
 from io import StringIO
 from pathlib import Path
@@ -20,6 +23,8 @@ from wade.config.loader import CONFIG_FILENAME, ConfigError
 from wade.config.recipes import parse_settings
 from wade.git.checkout import checkout_locations, primary_checkout
 from wade.git.delivery import local_default, origin_fingerprint
+from wade.git.repo import GitError
+from wade.models.config import ProviderID
 from wade.models.preferences import (
     Comparison,
     Configuration,
@@ -31,7 +36,7 @@ from wade.models.preferences import (
 )
 from wade.models.recipe import Setup
 from wade.providers import clickup_directory
-from wade.services import project_setup
+from wade.services import personal, project_setup
 from wade.utils import safe_state
 
 _FOLDER = ("setup",)
@@ -39,7 +44,21 @@ _PREVIEW = "preview.json"
 _STALE = "Settings, checkout or proposal changed. Preview your changes again."
 
 
-def discover(query: DirectoryQuery, *, token_env: str = "CLICKUP_API_TOKEN") -> Directory:
+def discover(query: DirectoryQuery, *, path: Path) -> Directory:
+    """Never use an environment key supplied by a browser, an agent or an unapproved file."""
+    token_env = "CLICKUP_API_TOKEN"
+    try:
+        root = primary_checkout(path)
+    except GitError:
+        pass
+    else:
+        _, common = checkout_locations(root)
+        project = personal.registration(common)
+        tracker = (project.provider if project else None) or project_setup.confirmed_tracker(
+            root, common
+        )
+        if tracker and tracker.name == ProviderID.CLICKUP and tracker.api_token_env:
+            token_env = tracker.api_token_env
     return clickup_directory.discover(query, token_env=token_env)
 
 
@@ -102,21 +121,32 @@ def _merge(data: dict[str, JsonValue], patch: dict[str, JsonValue]) -> None:
 
 def _render(source: bytes, patch: dict[str, JsonValue]) -> bytes:
     # Check the intended change independently of YAML comments, aliases and formatting.
-    expected = yaml.safe_load(source)
+    original = yaml.safe_load(source)
+    # Shared YAML anchors must not propagate an edit to unrelated model tiers.
+    try:
+        expected = json.loads(json.dumps(original))
+    except (TypeError, ValueError):
+        raise ConfigError("Use ordinary YAML values or edit .wade.yml directly.") from None
     _merge(expected, patch)
-    config = parse_settings(json.dumps(expected).encode())
-    if expected == yaml.safe_load(source):
+    config = parse_settings(json.dumps(expected, ensure_ascii=False).encode())
+    if expected == original:
         return source
     editor = YAML(typ="rt")
     editor.preserve_quotes = True
     editor.version = (1, 1)
-    editor.width = 100
+    text = source.decode()
+    editor.width = max(100, *(len(line) for line in text.splitlines()))
+    if re.search(r"^( *)[\w_-]+:[^\S\n]*(?:#[^\n]*)?\r?\n\1  - ", text, re.M):
+        editor.indent(mapping=2, sequence=4, offset=2)
     try:
-        tree = editor.load(source.decode())
+        tree = editor.load(text)
         _merge(tree, patch)
         stream = StringIO()
         editor.dump(tree, stream)
-        result = stream.getvalue().removeprefix("%YAML 1.1\n---\n").encode()
+        rendered = stream.getvalue().removeprefix("%YAML 1.1\n---\n")
+        if "\r\n" in text:
+            rendered = rendered.replace("\n", "\r\n")
+        result = rendered.encode()
     except (YAMLError, TypeError, ValueError):
         raise ConfigError("Cannot preserve this YAML. Edit .wade.yml directly.") from None
     if parse_settings(result) != config:
@@ -126,6 +156,10 @@ def _render(source: bytes, patch: dict[str, JsonValue]) -> bytes:
 
 def _id(proposal: Proposal) -> str:
     return hashlib.sha256(proposal.model_dump_json().encode()).hexdigest()[:20]
+
+
+def _command(key: str) -> str:
+    return shlex.join([sys.executable, "-I", "-m", "wade", "config", "apply", key])
 
 
 def propose(path: Path, edit: Edit) -> Comparison:
@@ -154,7 +188,11 @@ def propose(path: Path, edit: Edit) -> Comparison:
     ):
         raise ConfigError("Cannot store this settings preview. Check the size and Git directory.")
     key = _id(proposal)
-    diff = "\n".join(
+    return Comparison(id=key, diff=_diff(current, proposal), command=_command(key))
+
+
+def _diff(current: bytes | None, proposal: Proposal) -> str:
+    return "\n".join(
         difflib.unified_diff(
             (current or b"").decode().splitlines(),
             proposal.content.splitlines(),
@@ -163,7 +201,6 @@ def propose(path: Path, edit: Edit) -> Comparison:
             lineterm="",
         )
     )
-    return Comparison(id=key, diff=diff, command=f"wade config apply {key}")
 
 
 def apply(path: Path, key: str, show: Callable[[str], None]) -> bool:
@@ -189,6 +226,8 @@ def apply(path: Path, key: str, show: Callable[[str], None]) -> bool:
         hints=(),
     )
     show(f"Local settings · {root / CONFIG_FILENAME}\n{proposal.content}")
+    if current is not None:
+        show(_diff(current, proposal))
     return project_setup.save_setup(
-        setup, draft_only=False, replace=current, continuation=f"wade config apply {key}"
+        setup, draft_only=False, replace=current, continuation=_command(key)
     )

@@ -198,22 +198,36 @@ def _save_approval(common: Path, content: bytes, *, previous: bytes | None = Non
             and safe_state.read_state_file(common, _APPROVAL, _RECORD) != previous
         ):
             return
+        if previous is None:
+            # Editing settings cannot undo the switch to a published base.
+            new = SetupApproval.model_validate_json(content)
+            original = _parse_approval(safe_state.read_state_file(common, _APPROVAL, _RECORD))
+            if (
+                original
+                and original.base_configured
+                and original.origin == new.origin
+                and original.base_branch == new.base_branch
+            ):
+                content = (
+                    new.model_copy(update={"base_configured": True}).model_dump_json().encode()
+                )
         if not safe_state.atomic_write_state_file(common, _APPROVAL, _RECORD, content):
             raise ConfigError("Cannot save setup. Check the shared Git directory and retry.")
 
 
-def _replace(root: Path, common: Path, before: bytes, after: bytes) -> None:
+def _replace(root: Path, before: bytes, after: bytes) -> None:
     path = root / CONFIG_FILENAME
-    with file_lock(common / ".wade/preferences", create_parent=False):
+    tmp = None
+    try:
         with tempfile.NamedTemporaryFile(dir=root, delete=False) as stream:
             tmp = Path(stream.name)
             stream.write(after)
-        try:
-            tmp.chmod(stat.S_IMODE(path.lstat().st_mode) & 0o777)
-            if local_content(root) != before:
-                raise ConfigError("The file changed. Preview the settings again.")
-            tmp.replace(path)
-        finally:
+        tmp.chmod(stat.S_IMODE(path.lstat().st_mode) & 0o777)
+        if local_content(root) != before:
+            raise ConfigError("The file changed. Preview the settings again.")
+        tmp.replace(path)
+    finally:
+        if tmp is not None:
             tmp.unlink(missing_ok=True)
 
 
@@ -235,8 +249,15 @@ def save_setup(
     root, common = checkout_locations(setup.root)
     if root != primary_checkout(root) or origin_fingerprint(root) != setup.origin:
         raise ConfigError("Repository changed. Run wade init again.")
+    with file_lock(common / ".wade/preferences", create_parent=False):
+        _store(setup, common, draft_only=draft_only, replace=replace)
+    return True
+
+
+def _store(setup: Setup, common: Path, *, draft_only: bool, replace: bytes | None) -> None:
+    root = setup.root
     if replace is not None:
-        _replace(root, common, replace, setup.content)
+        _replace(root, replace, setup.content)
     if not setup.existing:
         try:
             with (root / CONFIG_FILENAME).open("xb") as output:
@@ -253,8 +274,13 @@ def save_setup(
     if local_content(root) != setup.content:
         raise ConfigError("The file changed. Review it again with wade init.")
     if not draft_only:
-        _save_approval(common, _approval(setup.content, setup.origin))
-    return True
+        try:
+            _save_approval(common, _approval(setup.content, setup.origin))
+        except (OSError, ConfigError) as exc:
+            if replace is not None:
+                _replace(root, setup.content, replace)
+                raise ConfigError("Approval failed. The original settings were restored.") from exc
+            raise ConfigError("The local file is saved. Approval failed. Retry wade init.") from exc
 
 
 def committed_settings(root: Path) -> DeliveryConfig | None:
@@ -264,19 +290,30 @@ def committed_settings(root: Path) -> DeliveryConfig | None:
     return parse_settings(content) if content is not None else None
 
 
-def _receipt(root: Path, data: bytes | None) -> SetupApproval | None:
+def _parse_approval(data: bytes | None) -> SetupApproval | None:
     if not data:
         return None
     try:
-        receipt = SetupApproval.model_validate_json(data)
+        return SetupApproval.model_validate_json(data)
     except ValidationError:
         return None
-    return receipt if receipt.origin == origin_fingerprint(root) else None
+
+
+def _receipt(root: Path, data: bytes | None) -> SetupApproval | None:
+    receipt = _parse_approval(data)
+    return receipt if receipt and receipt.origin == origin_fingerprint(root) else None
 
 
 def _matching_file(root: Path, receipt: SetupApproval) -> bytes | None:
     local = local_content(root)
     return local if local and hashlib.sha256(local).hexdigest() == receipt.digest else None
+
+
+def confirmed_tracker(root: Path, common: Path) -> Tracker | None:
+    """For personal actions only. Confirmation never replaces remote delivery rules."""
+    receipt = _receipt(root, safe_state.read_state_file(common, _APPROVAL, _RECORD))
+    content = _matching_file(root, receipt) if receipt else None
+    return parse_settings(content).provider if content else None
 
 
 def _approved_file(root: Path, receipt: SetupApproval) -> bytes | None:

@@ -555,3 +555,17 @@ authority.
 then the chosen space's lists and the chosen list's statuses. This keeps
 setup independent of task volume and avoids fetching work from unrelated
 teams. Keep credential values out of the discovery result.
+
+**Check the actual diff in the terminal.** Review found that a YAML
+anchor could propagate a model change across tiers, and a status with
+an emoji could fail a safe edit. Compare the rendered file to a patch
+applied to independent values. Reject wider changes. Show the diff with
+the complete file at confirmation. If recording approval fails after
+replacement, restore the original only while the reviewed file is intact.
+Changing settings for an already configured base cannot revive the
+first-run exception.
+
+**Bind custom credentials to confirmed setup.** The discovery command and
+cockpit reuse a previously confirmed credential name or the standard
+ClickUp variable. An arbitrary name on a discovery request would let a
+caller forward an unrelated environment variable to ClickUp.

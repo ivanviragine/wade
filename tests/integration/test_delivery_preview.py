@@ -378,6 +378,9 @@ def test_remote_rules_win_and_expire_initial_approval(
     assert result.target.source == "base" and result.recipe.writer.tool == "claude"
     assert (project / ".wade.yml").read_text() == RULES
     assert project_setup.preferred_settings(project, project / ".git") is None
+    updated = propose(project).model_copy(update={"content": (RULES + "# New settings\n").encode()})
+    assert save_setup(updated, draft_only=False, replace=RULES.encode())
+    assert project_setup.preferred_settings(project, project / ".git") is None
     with pytest.raises(ConfigError, match="no matching"):
         resolve_target(project, explicit="feature/checkout")
 

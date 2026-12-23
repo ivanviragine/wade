@@ -35,8 +35,9 @@ class Tracker(ProviderConfig, frozen=True, extra="forbid"):
 
     @model_validator(mode="after")
     def validate_scope(self) -> Tracker:
-        if self.api_token_env is not None and not re.fullmatch(
-            r"[A-Za-z_][A-Za-z0-9_]*", self.api_token_env
+        if self.api_token_env is not None and (
+            not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", self.api_token_env)
+            or self.api_token_env.startswith("pk_")
         ):
             raise ValueError("Give an environment variable name, never a token.")
         if any(
