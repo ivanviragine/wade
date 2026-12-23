@@ -261,6 +261,12 @@ cannot hold up another tab. It reuses `coordination.lookup`, `verify` and
 stays in the merge job. The page repeats this read every 45 seconds while it
 is visible and something is pending.
 
+`/api/feedback` reads one PR's threads and saved findings the same way. A
+click sends the head and each finding's revision, never its text. The job
+reads the PR again and refuses if any of them changed. `Click.follow_up` is
+the only free text or selection the page can send with an action. `select`
+checks that it fits the control.
+
 `Run.update_only` marks a run that only merges its base. It skips the writer,
 goes straight to closing and refuses a draft PR. A conflict or a failed check
 parks it, and the next resume asks before opening the writer.

@@ -63,8 +63,9 @@ _LIMITS = {
     "/api/today": 4096,
     "/api/report": 4096,
     "/api/guide": 4096,
+    "/api/feedback": 4096,
     "/api/accounts": 4096,
-    "/api/action": 4096,
+    "/api/action": 256 * 1024,  # A long description of more work, escaped.
     "/api/jobs": 4096,
     "/api/job": 4096,
     "/api/answer": 256 * 1024,  # A long written answer, escaped.
@@ -213,14 +214,15 @@ class _Request(BaseHTTPRequestHandler):
             finally:
                 ui.account_lock.release()
             return self._reply(200, payload.encode(), "application/json")
-        if self.path == "/api/guide":
+        if self.path in ("/api/guide", "/api/feedback"):
             # Waiting for GitHub must not hold up a refresh, an action or another tab.
             view = ui.view
             if view is None:
                 return self._reply(409)
             try:
                 selected = GuideRequest.model_validate_json(body)
-                payload = cockpit.guide(view, selected).model_dump_json()
+                read = cockpit.guide if self.path == "/api/guide" else cockpit.findings
+                payload = read(view, selected).model_dump_json()
             except registration.PERSONAL_ERRORS:
                 return self._reply(400)
             except Exception:

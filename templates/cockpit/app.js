@@ -140,9 +140,17 @@ async function refresh() {
 }
 state.refresh = refresh;
 
+// An action ended somewhere. Wait with the new reading while someone is typing here.
+function settled() {
+  const field = document.activeElement;
+  if (view.contains(field) && field.matches("textarea, input:not([type=checkbox])")) {
+    field.addEventListener("blur", refresh, {once: true});
+  } else refresh();
+}
+
 async function boot() {
   await refresh();
-  await watchJobs({ended: refresh, changed: jobsChanged});
+  await watchJobs({ended: settled, changed: jobsChanged});
   await restoreTerminal();
 }
 

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Callable
+from unittest.mock import Mock
 
 import pytest
 
@@ -10,24 +12,29 @@ from tests.integration import test_delivery, test_delivery_status, test_pr_coord
 from tests.integration.delivery_project import fake_writer, git
 from tests.integration.test_cockpit_actions import browser, execute, refresh, select
 from tests.integration.test_delivery import SUBMIT, change_base, invoke, response
+from tests.integration.test_feedback import Conversations, comment, point
 from tests.integration.test_pr_coordination import GitHub, deliver
-from wade.models.cockpit import Guide, GuideRequest, Offer
+from wade.models.cockpit import Guide, GuideRequest
+from wade.models.job import Choice, FollowUp
+from wade.providers import delivery as github
 from wade.services import cockpit, cockpit_actions, jobs
 from wade.services.cockpit_server import CockpitServer
 from wade.services.delivery import coordination
 
 host = test_delivery.host
 site = test_pr_coordination.site
+Act = Callable[..., str]
 
 
 @pytest.fixture
-def act(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> Callable[[Offer | str], str]:
+def act(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> Act:
     test_delivery_status.register(monkeypatch)
     test_delivery_status.github_view(site.host, monkeypatch)
 
-    def run(kind: str) -> str:
+    def run(kind: str, follow_up: FollowUp | None = None) -> str:
         view = cockpit.overview("client", offline=False, quota=None)
-        return execute(cockpit_actions.select(view, select(view, kind)))
+        click = select(view, kind).model_copy(update={"follow_up": follow_up})
+        return execute(cockpit_actions.select(view, click))
 
     return run
 
@@ -42,7 +49,7 @@ def states(guide: Guide) -> dict[str, str]:
 
 
 def test_guide_follows_the_pr_to_its_merge_and_cleanup(
-    site: GitHub, act: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+    site: GitHub, act: Act, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run = deliver(site, monkeypatch)
     site.ci = "PENDING"
@@ -53,7 +60,7 @@ def test_guide_follows_the_pr_to_its_merge_and_cleanup(
     found = states(guide)
     assert found["Pull request"] == "done" and found["CI"] == "active"
     assert found["PR review"] == "waiting" and found["Merge"] == "waiting"
-    assert guide.pending and not guide.offers
+    assert guide.pending and guide.offers == ("work",)
     [merge] = [step for step in guide.steps if step.label == "Merge"]
     assert "CI is PENDING." in merge.lines
     assert "Not ready to merge" in act("merge") and site.host.pull["state"] == "OPEN"
@@ -61,7 +68,7 @@ def test_guide_follows_the_pr_to_its_merge_and_cleanup(
     site.ci = "SUCCESS"
     site.codex(site.head)
     guide = read(site)
-    assert guide.offers == ("merge",) and not guide.pending
+    assert guide.offers == ("merge", "work") and not guide.pending
     assert states(guide)["PR review"] == "done"
     assert "Clean up only after the merge" in act("cleanup")
     site.host.prompt.reset_mock()
@@ -78,13 +85,13 @@ def test_guide_follows_the_pr_to_its_merge_and_cleanup(
 
 
 def test_review_request_is_offered_only_while_one_is_outstanding(
-    site: GitHub, act: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+    site: GitHub, act: Act, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     site.host.prompt.side_effect = lambda text, _: not text.startswith("Request")
     deliver(site, monkeypatch)
     assert not site.requests
     guide = read(site)
-    assert guide.offers == ("review",)
+    assert guide.offers == ("review", "work")
     site.host.prompt.side_effect = None
     assert "Requested codex" in act("review")
     assert len(site.requests) == 1
@@ -92,7 +99,7 @@ def test_review_request_is_offered_only_while_one_is_outstanding(
 
 
 def test_update_merges_the_base_and_rechecks_without_a_writer(
-    site: GitHub, act: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+    site: GitHub, act: Act, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first = deliver(site, monkeypatch)
     assert "update" not in read(site).offers
@@ -113,7 +120,7 @@ def test_update_merges_the_base_and_rechecks_without_a_writer(
 
 
 def test_a_conflicting_base_waits_for_the_developer_before_a_writer(
-    site: GitHub, act: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+    site: GitHub, act: Act, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     deliver(site, monkeypatch)
     delivered = site.head
@@ -138,7 +145,7 @@ def test_a_conflicting_base_waits_for_the_developer_before_a_writer(
 
 
 def test_an_update_never_marks_a_draft_ready(
-    site: GitHub, act: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+    site: GitHub, act: Act, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first = deliver(site, monkeypatch)
     change_base(site.host, "other.py", "from a teammate")
@@ -174,7 +181,7 @@ def test_cli_offers_the_same_update(site: GitHub, monkeypatch: pytest.MonkeyPatc
 
 
 def test_steps_follow_a_repair_and_a_parked_run(
-    site: GitHub, act: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+    site: GitHub, act: Act, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     failing = test_delivery.CONFIG.replace(test_delivery.CHECK, "test -e missing.py")
     change_base(site.host, ".wade.yml", failing)
@@ -188,7 +195,7 @@ def test_steps_follow_a_repair_and_a_parked_run(
 
 
 def test_guide_reads_only_visible_runs_and_survives_a_silent_github(
-    site: GitHub, act: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+    site: GitHub, act: Act, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run = deliver(site, monkeypatch)
     selected = {"project": "client", "run": run.id}
@@ -227,3 +234,111 @@ def test_guide_reads_only_visible_runs_and_survives_a_silent_github(
         [job] = tab.post("/api/jobs").json()["jobs"]
         assert job["work"] == card.key and "/" not in card.key
     assert read(site, offline=True).state is None
+
+
+@pytest.fixture
+def talk(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> Conversations:
+    """A delivered PR with three open threads from a reviewer."""
+    deliver(site, monkeypatch)
+    talk = Conversations(site.host)
+    talk.items = [point(1), point(2), point(3)]
+    site.threads = talk.items
+
+    def answer(args: list[str], *, input_text: str, timeout: int) -> Mock:
+        full = "commentsAfter" in input_text or "resolveReviewThread(" in input_text
+        source = talk.request if full else site
+        return source(args, input_text=input_text, timeout=timeout)
+
+    monkeypatch.setattr(github, "run", answer)
+    site.host.prompt.reset_mock()
+    return talk
+
+
+def test_chosen_feedback_reaches_the_writer_and_resolves_only_allowed_threads(
+    site: GitHub, talk: Conversations, act: Act, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = site.host.saved()
+    selected = GuideRequest(project="client", run=first.id)
+    view = cockpit.overview("client", offline=False, quota=None)
+    assert cockpit.guide(view, selected).offers[-2:] == ("feedback", "work")
+    found = cockpit.findings(view, selected)
+    assert [item.id for item in found.items] == ["T1", "T2", "T3"]
+    assert not found.remaining and not found.reviewers  # The one round is spent.
+    assert "saved" not in found.model_dump_json()
+    one, two, _ = found.items
+    chosen = (
+        Choice(id=one.id, revision=one.revision, resolve=True),
+        Choice(id=two.id, revision=two.revision),
+    )
+    follow = FollowUp(head=found.head, findings=chosen)
+
+    # The job repeats the check. A reply that arrived meanwhile needs reading first.
+    talk.items[1]["comments"]["nodes"].append(comment(9))
+    assert "Read the new replies first" in act("feedback", follow)
+    talk.items[1]["comments"]["nodes"].pop()
+    assert "PR changed" in act("feedback", follow.model_copy(update={"head": "0" * 40}))
+    site.host.prompt.assert_not_called()
+
+    fake_writer(
+        site.host.root,
+        monkeypatch,
+        f"""
+printf '%s' "$*" > ../prompt
+echo corrected > fix.py
+{SUBMIT} --fixed '1=covered' --fixed '2=covered' > ../answer
+""",
+    )
+    message = act("feedback", follow)
+    asked = site.host.prompt.call_args_list[0].args[0]
+    assert "Investigate 2 selected findings" in asked and "threads 1." in asked
+    prompt = (site.host.root.parent / "prompt").read_text()
+    assert "Check case 1" in prompt and "Check case 3" not in prompt
+    run = site.host.saved()
+    assert run.id != first.id and run.phase == "published" and run.head == site.head
+    assert talk.writes == ["T1"] and "resolved" in message
+    assert run.feedback and run.feedback.outcomes == {"T1": "resolved", "T2": "open"}
+
+
+def test_more_work_continues_the_pr_in_the_developers_words(
+    site: GitHub, act: Act, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = deliver(site, monkeypatch)
+    fake_writer(
+        site.host.root,
+        monkeypatch,
+        f"printf '%s' \"$*\" > ../prompt\necho more >> fix.py\n{SUBMIT} > ../answer\n",
+    )
+    assert "/pull/107" in act("work", FollowUp(text="Cover the empty case"))
+    run = site.host.saved()
+    assert run.id != first.id and run.pr == first.pr and run.head == site.head != first.head
+    assert "Cover the empty case" in (site.host.root.parent / "prompt").read_text()
+
+
+def test_follow_ups_need_their_own_choice(
+    site: GitHub, talk: Conversations, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(site.host, monkeypatch)
+    finding = {"id": "T1", "revision": "x"}
+    with CockpitServer("client", offline=False, quota=None) as ui, browser(ui) as tab:
+        kinds = refresh(tab)
+        for kind, extra in (
+            ("feedback", None),
+            ("feedback", {"text": "Something else"}),
+            ("feedback", {"findings": []}),
+            ("work", {"findings": [finding]}),
+            ("work", {"text": ""}),
+            ("merge", {"text": "And merge"}),
+            ("work", {"text": "Go", "approved": True}),
+        ):
+            click = {"id": kinds[kind], "follow_up": extra}
+            assert tab.post("/api/action", json=click).status_code == 400, (kind, extra)
+        long = "Explain this. " * 2000
+        ui.launches = False
+        click = {"id": kinds["work"], "follow_up": {"text": long}}
+        shown = tab.post("/api/action", json=click).json()
+        assert shlex.split(shown["command"])[:4] == ["wade", "resume", "--work", long]
+        selected = {"project": "client", "run": site.host.saved().id}
+        page = tab.post("/api/feedback", json=selected).json()
+        assert len(page["items"]) == 3 and page["head"] == site.head
+        assert tab.post("/api/feedback", json={**selected, "run": "0" * 32}).status_code == 400

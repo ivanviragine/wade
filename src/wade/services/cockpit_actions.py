@@ -13,7 +13,7 @@ from wade.models.config import ProviderID
 from wade.models.continuity import WorkLinks
 from wade.models.daily import LocalWork, Work
 from wade.models.job import Job, JobRequest
-from wade.models.run import Reply, Run
+from wade.models.run import Pull, Reply, Run
 from wade.services import (
     associations,
     continuity,
@@ -27,6 +27,7 @@ from wade.services import (
 from wade.services.delivery import (
     controller,
     coordination,
+    feedback,
     flow,
     merging,
     records,
@@ -40,6 +41,8 @@ _PUBLISHED: dict[Offer, str] = {
     "review": "Request review",
     "update": "Update and recheck",
     "cleanup": "Clean up",
+    "feedback": "Address selected",
+    "work": "Start this work",
 }
 
 
@@ -157,7 +160,16 @@ def select(view: Overview, click: Click) -> Operation:
             if choice.id == click.id:
                 if (choice.kind == "link") != (click.task_id is not None):
                     raise ValueError("Only a new link accepts a task ID.")
-                return Operation(control=choice, work=card.work, task_id=click.task_id)
+                more = click.follow_up
+                if (
+                    (more is not None) != (choice.kind in ("feedback", "work"))
+                    or (more and bool(more.findings) != (choice.kind == "feedback"))
+                    or (more and bool(more.text) != (choice.kind == "work"))
+                ):
+                    raise ValueError("Choose findings or describe the work.")
+                return Operation(
+                    control=choice, work=card.work, task_id=click.task_id, follow_up=more
+                )
     raise ValueError(_CHANGED)
 
 
@@ -324,6 +336,8 @@ def continuation(op: Operation) -> str:
             "cleanup": ("merge", "--cleanup"),
             "review": ("review", "pr", "--request"),
             "update": ("resume", "--update"),
+            "feedback": ("feedback", "--edit"),
+            "work": ("resume", "--work", (op.follow_up and op.follow_up.text) or ""),
         }[op.control.kind]
         return shlex.join(["wade", *verb, "--repo", alias, "--pr", str(pr)])
     args = ["wade", "resume", "--repo", alias]
@@ -358,6 +372,7 @@ def request(op: Operation) -> JobRequest:
         task=run.preview.key,
         custom_id=run.preview.custom_id,
         list_id=run.preview.list_id,
+        follow_up=op.follow_up,
     )
 
 
@@ -385,6 +400,34 @@ def _saved_run(target: JobRequest) -> Run:
     return run
 
 
+def _correct(run: Run, pr: Pull, target: JobRequest) -> Reply:
+    """Send only the findings the developer read, in the words they read."""
+    more, root = target.follow_up, target.registration.root
+    inbox = feedback.inspect(root, pr)
+    if not more or inbox.head != more.head or not inbox.saved or inbox.saved.id != run.id:
+        raise records.DeliveryError("This PR changed. Read its feedback again before choosing.")
+    chosen = {choice.id: choice for choice in more.findings}
+    items = tuple(
+        item
+        for item in inbox.items
+        if item.id in chosen and item.revision == chosen[item.id].revision
+    )
+    if len(items) != len(more.findings):
+        raise records.DeliveryError("The selected feedback changed. Read the new replies first.")
+    selection = feedback.choose(
+        inbox, items, tuple(item.id for item in items if chosen[item.id].resolve)
+    )
+    return flow.continue_pr(
+        run,
+        feedback.instructions(selection),
+        shlex.join(["wade", "feedback", "--repo", str(root), "--pr", str(pr.key.number), "--edit"]),
+        show=lambda preview: jobs.show(summary.facts(preview, reuse=True)),
+        selection=selection,
+        reviewed=inbox.head,
+        request_review=more.request_review,
+    )
+
+
 def _published(target: JobRequest) -> Reply:
     """Act on the delivered PR with the CLI's own checks and questions."""
     run = _saved_run(target)
@@ -394,16 +437,20 @@ def _published(target: JobRequest) -> Reply:
     health, latest = coordination.lookup(root, run.pr.number)
     if not latest or latest.id != run.id:
         raise ValueError(_CHANGED)
+    number = str(run.pr.number)
     if target.kind == "review":
         message = coordination.request(run, health)
-    elif target.kind == "update":
-        command = ["wade", "resume", "--repo", str(root), "--pr", str(run.pr.number), "--update"]
+    elif target.kind in ("update", "work"):
+        text = target.follow_up.text if target.follow_up else None
+        args = ["--work", text] if text else ["--update"]
         return flow.continue_pr(
             run,
-            None,
-            shlex.join(command),
+            text,
+            shlex.join(["wade", "resume", "--repo", str(root), "--pr", number, *args]),
             show=lambda preview: jobs.show(summary.facts(preview, reuse=True)),
         )
+    elif target.kind == "feedback":
+        return _correct(run, health.pr, target)
     else:
         if target.kind == "cleanup" and health.pr.state != "MERGED":
             raise records.DeliveryError("Clean up only after the merge. Refresh to see the PR.")

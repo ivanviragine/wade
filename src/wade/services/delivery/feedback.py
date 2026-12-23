@@ -10,6 +10,7 @@ from pydantic import Field
 
 from wade.git.checkout import checkout_locations, origin_repository, snapshot
 from wade.models.continuity import PullRequestKey
+from wade.models.published import PullHealth
 from wade.models.recipe import Settings
 from wade.models.run import Feedback, FeedbackItem, FeedbackResponse, Pull, Reply, Run
 from wade.providers import delivery as github
@@ -63,6 +64,11 @@ def _reports(pr: Pull) -> tuple[FeedbackItem, ...]:
                 )
             )
     return tuple(items)
+
+
+def outstanding(health: PullHealth) -> bool:
+    """Whether a look at the full conversations is worthwhile."""
+    return bool(health.unresolved or health.truncated or _reports(health.pr))
 
 
 def inspect(path: Path, pr: Pull) -> Inbox:

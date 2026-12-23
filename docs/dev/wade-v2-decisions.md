@@ -426,6 +426,10 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Update without a writer.** A PR behind its base needs a merge and fresh checks, not a new session. Save that intent on the run, so a resume after an interruption does the same thing. Refuse drafts, because their work is unfinished. We first planned to send a conflict straight to the writer. A second opinion pointed out that this starts paid work nobody approved. Every delivery now pauses on a merge conflict, names the files and asks on resume.
 
+**Choose feedback in the page, verify it in the job.** The CLI asks for a selection with two menus of shortened titles. A page can show the whole conversation beside each choice, so select there and send only identities. A revision covers every comment in a thread. If a reply arrives between reading and approval, the job stops instead of sending the writer an outdated request. New work in the developer's words uses the same path as `wade resume --work`.
+
+**Keep half-made choices.** Several tasks run at once, and any of them can finish while the developer is typing about another. Keep the draft in the tab, and wait to redraw until the field loses focus.
+
 **Give each task an address.** Back, reload and a second tab should work as on any site. The server makes a stable key from the task, PR or checkout. The private link stays out of the address and the history.
 
 **Leave out what the recipe already decides.** We considered a button to submit unfinished work and one to end a stuck tool by force. The first would skip the writer's own handoff. For the second, Stop already closes the whole process group.

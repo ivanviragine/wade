@@ -34,12 +34,11 @@ function showOutcome(node, result) {
   }
 }
 
-async function runControl(control, input, output, button) {
-  const payload = {id: control.id};
-  if (input) {
-    if (!input.reportValidity()) return;
-    payload.task_id = input.value;
-  }
+// `collect` returns what the developer entered, or nothing while it is incomplete.
+async function runControl(control, collect, output, button) {
+  const extra = collect ? collect() : {};
+  if (!extra) return;
+  const payload = {id: control.id, ...extra};
   const group = button.parentElement;
   group.disabled = true;
   button.disabled = true;
@@ -55,7 +54,7 @@ async function runControl(control, input, output, button) {
   } catch {
     button.disabled = false;
     output.className = "gap";
-    output.textContent = input ? "Check the task ID and branch. Refresh if the link changed."
+    output.textContent = payload.task_id ? "Check the task ID and branch. Refresh if the link changed."
       : "Could not confirm this action. Refresh before retrying.";
   } finally {
     group.disabled = false;
@@ -69,7 +68,7 @@ function controls(options, lead) {
   for (const control of options) {
     const input = control.kind === "link" ? el("input","task-id") : null;
     const button = action(control === lead ? "primary" : "secondary",
-      () => runControl(control, input, feedback, button),
+      () => runControl(control, input && (() => input.reportValidity() && {task_id: input.value}), feedback, button),
       icon(input ? "link" : "arrow"), control.label);
     if (input) {
       input.placeholder = "Task ID";
@@ -105,18 +104,112 @@ function jobBox(card) {
   return box;
 }
 
+// Keep a half-made choice when the page is drawn again.
+const drafts = new Map();
+const draft = run => drafts.get(run) || drafts.set(run, {skip: new Set(), keep: new Set(), text: "", ask: false}).get(run);
+
+function check(on, change, ...content) {
+  const input = el("input");
+  input.type = "checkbox";
+  input.checked = on;
+  input.onchange = () => change(input.checked);
+  return el("label", "option", input, span("", ...content));
+}
+const toggle = (set, id, on) => on ? set.add(id) : set.delete(id);
+
+function finding(item, kept) {
+  const [first, ...rest] = item.text.trim().split("\n");
+  const where = [item.source === "report" ? "WADE review" : "GitHub", ...item.paths].join(" · ");
+  const text = rest.join("\n").trim();
+  return el("li", "finding",
+    check(!kept.skip.has(item.id), on => toggle(kept.skip, item.id, !on), first),
+    span("meta", muted(where), item.outdated && tag("Outdated"), item.resolved && tag("Resolved, look again", "amber"),
+      item.url && link("Open thread", item.url)),
+    text && el("details", "", el("summary", "", "Full text"), el("pre", "note", text)),
+    item.can_resolve && !item.resolved && check(!kept.keep.has(item.id), on => toggle(kept.keep, item.id, !on),
+      "Resolve the thread after a verified fix"));
+}
+
+// What reviewers left open. The job reads it again and stops if a reply has arrived since.
+function corrections(row, control) {
+  const run = row.delivery.run_id;
+  const kept = draft(run);
+  const body = div("", muted("Reading the open feedback…"));
+  async function read() {
+    try {
+      const found = await request("feedback", {project: row.project, run});
+      const output = muted("");
+      output.setAttribute("role", "status");
+      const button = action("primary", () => runControl(control, () => {
+        const findings = found.items.filter(item => !kept.skip.has(item.id)).map(({id, revision, can_resolve, resolved}) =>
+          ({id, revision, resolve: can_resolve && !resolved && !kept.keep.has(id)}));
+        if (!findings.length) {
+          output.textContent = "Choose at least one finding.";
+          return null;
+        }
+        return {follow_up: {head: found.head, findings, request_review: Boolean(found.reviewers) && kept.ask}};
+      }, output, button), icon("arrow"), control.label);
+      body.replaceChildren(
+        ...found.previous.map(text => el("p", "gap", text)),
+        found.items.length ? el("ul", "findings", ...found.items.map(item => finding(item, kept)))
+          : muted("No open feedback on this commit."),
+        found.reviewers && found.items.length ? check(kept.ask, on => { kept.ask = on; },
+          "Ask " + found.reviewers + " to review the result · " + countOf(found.remaining, "round") + " left") : "",
+        div("actions", found.items.length ? button : "", action("secondary", read, "Read again")), output);
+    } catch {
+      body.replaceChildren(muted("Could not read the feedback."), action("text-button", read, "Try again"));
+    }
+  }
+  read();
+  return el("section", "follow-up", el("h3", "", "Feedback"), body);
+}
+
+function moreWork(row, control) {
+  const kept = draft(row.delivery.run_id);
+  const input = el("textarea");
+  input.rows = 4;
+  input.maxLength = 32000;
+  input.required = true;
+  input.value = kept.text;
+  input.setAttribute("aria-label", "What should change?");
+  input.oninput = () => { kept.text = input.value; };
+  const output = muted("");
+  output.setAttribute("role", "status");
+  const button = action("primary", () => runControl(control,
+    () => {
+      input.value = input.value.trim();
+      return input.reportValidity() && {follow_up: {text: input.value}};
+    }, output, button), icon("arrow"), control.label);
+  const box = el("details", "follow-up", el("summary", "", "Ask for more changes"),
+    muted("Describe what to add or change. WADE continues this PR and checks the result again."), input,
+    div("actions", button), output);
+  box.open = Boolean(kept.text);
+  return box;
+}
+
 const busy = card => jobsFor(card.key).some(job => job.live);
 
 function guide(card, row, options) {
   const run = row.delivery.run_id;
   const body = div("", muted("Reading the current stage…"));
+  const extra = div("");
+  const forms = {feedback: corrections, work: moreWork};
+  let shown = "";
   let timer;
   let latest;
   function draw() {
     if (!latest) return;
     // A running action shows its own stages above. Offer nothing else until it ends.
     const idle = !busy(card);
-    const offers = latest.offers.map(kind => options.find(c => c.kind === kind)).filter(Boolean);
+    const offered = latest.offers.map(kind => options.find(c => c.kind === kind)).filter(Boolean);
+    const offers = offered.filter(c => !forms[c.kind]);
+    // These hold the developer's own choices, so only draw them again when they come or go.
+    const follow = idle ? offered.filter(c => forms[c.kind]) : [];
+    const key = follow.map(c => c.id).join();
+    if (key !== shown) {
+      shown = key;
+      extra.replaceChildren(...follow.map(c => forms[c.kind](row, c)));
+    }
     const rest = options.filter(c => ["task", "pr", "resume"].includes(c.kind));
     const all = [...offers, ...rest];
     body.replaceChildren(stepList(latest.steps),
@@ -156,7 +249,7 @@ function guide(card, row, options) {
     draw();
   });
   read();
-  return body;
+  return div("", body, extra);
 }
 
 function delivery(card, row, options) {

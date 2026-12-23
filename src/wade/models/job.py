@@ -56,15 +56,33 @@ class Fact(Settings):
     value: str
 
 
+class Choice(Settings):
+    """One finding in the wording the developer read. A new reply changes its revision."""
+
+    id: str = Field(min_length=1)
+    revision: str = Field(min_length=1)
+    resolve: bool = False  # WADE may close this thread after a verified fix.
+
+
+class FollowUp(Settings):
+    """More work on a delivered PR, from its feedback or in the developer's own words."""
+
+    head: str | None = None  # The commit on screen when these findings were chosen.
+    findings: tuple[Choice, ...] = Field((), max_length=200)
+    text: str | None = Field(None, min_length=1, max_length=32_000)
+    request_review: bool = False
+
+
 class JobRequest(Settings):
     """Exact targets the server resolved from a button. Never paths from the browser."""
 
-    kind: Literal["start", "resume", "review", "update", "merge", "cleanup"]
+    kind: Literal["start", "resume", "review", "update", "merge", "cleanup", "feedback", "work"]
     registration: Registration
     task: TaskKey | None = None
     custom_id: str | None = None
     list_id: str | None = None
     run_id: str | None = None
+    follow_up: FollowUp | None = None
 
 
 class JobTerminal(Settings):

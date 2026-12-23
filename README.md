@@ -557,7 +557,7 @@ Findings stay local. For a branch review, run the displayed `magoo report`
 command from the original checkout. A disputed draft describes the need
 for human review without copying the conversation into the PR body.
 Use `wade review pr --pr 107` to check the published PR review,
-then `wade feedback --pr 107 --edit` to work through them alongside any
+then `wade feedback --pr 107 --edit` or the PR's page to work through them alongside any
 GitHub threads. WADE treats open P0, P1 and explicit Blocker findings as
 blocking. A required Magoo review needs a complete result for the current
 head and base with those findings resolved. When the shared base advances,
@@ -956,6 +956,13 @@ so the browser's back button and a reload keep your place.
 **Update and recheck** merges the latest base into the PR, then runs the
 checks and review again. WADE asks before it opens the writer for a repair,
 including a merge conflict. It is the same as `wade resume --pr 107 --update`.
+
+When a PR has open feedback, its page lists every open thread and saved
+finding. Choose the ones to work on and the threads WADE may resolve after
+a verified fix, then select **Address selected**. If a reply arrives before
+you approve, WADE stops and asks you to read it first. **Ask for more
+changes** continues the PR with your own description. The page keeps what
+you chose or typed while other tasks update it.
 
 On a task's page you can apply, snooze or dismiss a status suggestion.
 Use **Change status** to correct an open task on ClickUp or a GitHub project

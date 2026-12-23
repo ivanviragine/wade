@@ -41,7 +41,7 @@ def blockers(health: PullHealth, review: ReviewStatus) -> list[str]:
             if review.missing:
                 blocked.append("Waiting for the current head from " + ", ".join(review.missing))
             if review.local_blockers:
-                blocked.append("Address blocking Magoo findings with wade feedback.")
+                blocked.append("Address the blocking Magoo findings in this PR's feedback.")
             if health.unresolved or health.truncated:
                 blocked.append("Inspect outstanding conversations and review feedback.")
         if any(
@@ -49,7 +49,7 @@ def blockers(health: PullHealth, review: ReviewStatus) -> list[str]:
             for r in health.reviews
             if r.head == pr.head
         ):
-            blocked.append("Address the requested changes with wade feedback.")
+            blocked.append("Address the requested changes in this PR's feedback.")
     return blocked
 
 

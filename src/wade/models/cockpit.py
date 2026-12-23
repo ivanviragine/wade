@@ -14,12 +14,13 @@ from wade.models.activity import Alias
 from wade.models.availability import Availability, Quota
 from wade.models.continuity import Recovery
 from wade.models.daily import Action, Standup, Work
-from wade.models.job import Answer, Fact, JobState, Question
+from wade.models.job import Answer, Fact, FollowUp, JobState, Question
 from wade.models.outcomes import Counts, Review
 from wade.models.recipe import Settings
+from wade.models.run import FeedbackItem
 from wade.models.steps import Step
 
-Offer = Literal["merge", "review", "update", "cleanup"]
+Offer = Literal["merge", "review", "update", "cleanup", "feedback", "work"]
 
 
 class Control(Settings):
@@ -35,12 +36,14 @@ class Control(Settings):
 class Click(Settings):
     id: str
     task_id: str | None = Field(None, min_length=1)
+    follow_up: FollowUp | None = None
 
 
 class Operation(Settings):
     control: Control
     work: Work
     task_id: str | None
+    follow_up: FollowUp | None = None
 
 
 class Outcome(Settings):
@@ -135,6 +138,16 @@ class Guide(Settings):
     state: str | None = None  # GitHub's current PR state, when it could be read.
     pending: bool = False  # CI or a reviewer can still change this by itself.
     checked: AwareDatetime
+
+
+class Findings(Settings):
+    """Open feedback on one PR, as the developer reads it before choosing."""
+
+    head: str
+    items: tuple[FeedbackItem, ...]
+    previous: tuple[str, ...]  # Earlier answers that need another look.
+    reviewers: str  # Who one more review round would ask, or empty.
+    remaining: int
 
 
 class AccountWindow(Settings):
