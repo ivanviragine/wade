@@ -181,6 +181,25 @@ code {display:block; padding:10px 13px; margin-top:11px; font:12px/1.6 var(--mon
 .metrics {display:flex; flex-wrap:wrap; gap:20px 34px; margin:22px 0 18px}
 .metric {display:grid; gap:2px; color:var(--sub); font-size:13px}
 .metric strong {font-size:24px; font-weight:600; color:var(--ink); font-variant-numeric:tabular-nums}
+.usage-breakdown {container-type:inline-size}
+.tokens {display:grid; grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:1px; background:var(--line); border:1px solid var(--line); border-radius:10px; overflow:hidden; margin:14px 0}
+.token {display:grid; align-content:start; gap:3px; padding:12px; background:var(--hover);
+  color:var(--sub); font-size:12px; font-variant-numeric:tabular-nums}
+.token strong {font-size:19px; font-weight:600; color:var(--teal)}
+@container (max-width:520px) { .tokens {grid-template-columns:repeat(2,minmax(0,1fr))} }
+.usage-entry {border-top:1px solid var(--section-line); margin-top:12px; padding-top:12px}
+.usage-entry .between {margin-top:0; text-transform:capitalize}
+.usage-entry .repo {margin-top:4px; font-size:13px}
+.usage-entry .muted {margin-top:3px; font-size:13px}
+.account-window {font-size:13px; margin-top:14px}
+.account-window .between {flex-wrap:wrap}
+.account-window .muted {font-size:13px; margin-top:3px}
+.account-window progress {appearance:none; display:block; width:100%; height:6px; margin:7px 0;
+  border:0; border-radius:4px; overflow:hidden; background:var(--line)}
+.account-window progress::-webkit-progress-bar {background:var(--line)}
+.account-window progress::-webkit-progress-value {background:var(--teal); border-radius:4px}
+.account-window progress::-moz-progress-bar {background:var(--teal); border-radius:4px}
 body:has(dialog[open]) {overflow:hidden}
 dialog {background:var(--panel); color:var(--ink); width:min(510px,100%); height:100dvh; max-height:none; max-width:none;
   margin:0 0 0 auto; border:0; padding:0; box-shadow:-16px 0 68px var(--sheet-shadow); overscroll-behavior:contain}
@@ -225,6 +244,8 @@ summary {font-weight:550; color:var(--teal); padding:3px}
 }
 @media(max-width:800px){
   .layout {grid-template-columns:minmax(0,1fr)}
+  .usage-layout .rail {display:contents}
+  .usage-layout .accounts:has(button) {grid-row:1}
   .bar {flex-wrap:wrap; height:auto; gap:4px; padding-top:13px}
   nav {order:3; flex-basis:100%; justify-content:space-between; height:48px}
   .heading {flex-wrap:wrap; margin:24px 0 18px; gap:16px}

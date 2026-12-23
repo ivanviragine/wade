@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
 
+from crossby.models.usage import UsageStatus
 from pydantic import AwareDatetime, Field
 
 from wade.models.activity import Alias
@@ -68,9 +70,73 @@ class ReportRequest(Settings):
     project: Alias
 
 
+class AccountWindow(Settings):
+    """Display fields only. Never forward provider account, pool or window IDs."""
+
+    name: str
+    period: str | None
+    window_minutes: int | None
+    plan: str | None
+    used_percent: float | None
+    used: int | Decimal | None
+    limit: int | Decimal | None
+    unit: str | None
+    unlimited: bool
+    resets_at: AwareDatetime | None
+    reset_label: str | None
+
+
+class AccountReading(Settings):
+    tool: str
+    status: UsageStatus
+    observed_at: AwareDatetime | None
+    plan: str | None
+    windows: tuple[AccountWindow, ...]
+    paid_cents: int | None
+
+
+class Accounts(Settings):
+    readings: tuple[AccountReading, ...]
+
+
+class UsageEntry(Settings):
+    """One reconciled WADE attempt, without internal IDs or provider payloads."""
+
+    stage: str
+    actor: str
+    started: AwareDatetime
+    outcome: str
+    source: Literal["crossby", "local", "missing"]
+    scope: Literal["invocation", "session"] | None
+    input_tokens: int | None
+    output_tokens: int | None
+    cached_tokens: int | None
+    total_tokens: int | None
+    premium_requests: int | None
+    tool_steps: int | None
+    reported_usd: float | None
+
+
+class TokenCount(Settings):
+    tokens: int | None
+    reported: int
+
+
+class Usage(Settings):
+    entries: tuple[UsageEntry, ...]
+    invocations: int
+    sessions: int
+    input: TokenCount
+    output: TokenCount
+    cached: TokenCount
+    total: TokenCount
+
+
 class Report(Settings):
     project: Alias
     at: AwareDatetime
     totals: Counts
+    usage: Usage
+    run_usage: dict[str, Usage]
     reviews: dict[str, tuple[Review, ...]]
     gaps: tuple[str, ...]
