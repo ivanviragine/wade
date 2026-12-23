@@ -1,0 +1,233 @@
+"""One local project settings preview for the CLI, personal skill and cockpit."""
+
+from __future__ import annotations
+
+import difflib
+import hashlib
+import json
+import re
+import shlex
+import sys
+from collections.abc import Callable
+from io import StringIO
+from pathlib import Path
+
+import yaml
+from crossby.ai_tools import AbstractAITool
+from crossby.models.ai import AIToolID
+from pydantic import JsonValue
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
+
+from wade.config.loader import CONFIG_FILENAME, ConfigError
+from wade.config.recipes import parse_settings
+from wade.git.checkout import checkout_locations, primary_checkout
+from wade.git.delivery import local_default, origin_fingerprint
+from wade.git.repo import GitError
+from wade.models.config import ProviderID
+from wade.models.preferences import (
+    Comparison,
+    Configuration,
+    Directory,
+    DirectoryQuery,
+    Edit,
+    Proposal,
+    ToolDefaults,
+)
+from wade.models.recipe import Setup
+from wade.providers import clickup_directory
+from wade.services import personal, project_setup
+from wade.utils import safe_state
+
+_FOLDER = ("setup",)
+_PREVIEW = "preview.json"
+_STALE = "Settings, checkout or proposal changed. Preview your changes again."
+
+
+def discover(query: DirectoryQuery, *, path: Path) -> Directory:
+    """Never use an environment key supplied by a browser, an agent or an unapproved file."""
+    token_env = "CLICKUP_API_TOKEN"
+    try:
+        root = primary_checkout(path)
+    except GitError:
+        pass
+    else:
+        _, common = checkout_locations(root)
+        project = personal.registration(common)
+        tracker = (project.provider if project else None) or project_setup.confirmed_tracker(
+            root, common
+        )
+        if tracker and tracker.name == ProviderID.CLICKUP and tracker.api_token_env:
+            token_env = tracker.api_token_env
+    return clickup_directory.discover(query, token_env=token_env)
+
+
+def _current(path: Path) -> tuple[Path, Path, bytes | None, str, str]:
+    root, common = checkout_locations(path)
+    if primary_checkout(root) != root:
+        raise ConfigError(f"Configure the primary checkout at {primary_checkout(root)}.")
+    content = project_setup.local_content(root)
+    if content is not None:
+        parse_settings(content)
+    origin = origin_fingerprint(root)
+    source = json.dumps([str(root), origin, content.decode() if content is not None else None])
+    return root, common, content, origin, hashlib.sha256(source.encode()).hexdigest()
+
+
+def _initial(root: Path, tool: AIToolID | None) -> bytes:
+    # Reuse init's detection, checks and recipe mapping even on a host without a writer.
+    setup = project_setup.propose(root, ai=tool or AIToolID.CODEX)
+    if setup.existing:
+        raise ConfigError(_STALE)
+    if tool:
+        return setup.content
+    settings = yaml.safe_load(setup.content)
+    del settings["ai"], settings["models"]
+    return yaml.safe_dump(settings, sort_keys=False).encode()
+
+
+def inspect(path: Path) -> Configuration:
+    root, _, content, _, revision = _current(path)
+    installed = AbstractAITool.detect_installed()
+    source = content or _initial(root, project_setup.recommended_tool(installed))
+    return Configuration(
+        root=root,
+        revision=revision,
+        existing=content is not None,
+        default_branch=local_default(root),
+        settings=yaml.safe_load(source),
+        tools=tuple(
+            ToolDefaults(
+                tool=tool, installed=tool in installed, models=project_setup.model_defaults(tool)
+            )
+            for tool in AIToolID
+        ),
+    )
+
+
+def _merge(data: dict[str, JsonValue], patch: dict[str, JsonValue]) -> None:
+    for key, value in patch.items():
+        if value is None:
+            data.pop(key, None)
+        elif isinstance(value, dict):
+            old = data.get(key)
+            if not isinstance(old, dict):
+                old = {}
+                data[key] = old
+            _merge(old, value)
+        else:
+            data[key] = value
+
+
+def _render(source: bytes, patch: dict[str, JsonValue]) -> bytes:
+    # Check the intended change independently of YAML comments, aliases and formatting.
+    original = yaml.safe_load(source)
+    # Shared YAML anchors must not propagate an edit to unrelated model tiers.
+    try:
+        expected = json.loads(json.dumps(original))
+    except (TypeError, ValueError):
+        raise ConfigError("Use ordinary YAML values or edit .wade.yml directly.") from None
+    _merge(expected, patch)
+    config = parse_settings(json.dumps(expected, ensure_ascii=False).encode())
+    if expected == original:
+        return source
+    editor = YAML(typ="rt")
+    editor.preserve_quotes = True
+    editor.version = (1, 1)
+    text = source.decode()
+    editor.width = max(100, *(len(line) for line in text.splitlines()))
+    if re.search(r"^( *)[\w_-]+:[^\S\n]*(?:#[^\n]*)?\r?\n\1  - ", text, re.M):
+        editor.indent(mapping=2, sequence=4, offset=2)
+    try:
+        tree = editor.load(text)
+        _merge(tree, patch)
+        stream = StringIO()
+        editor.dump(tree, stream)
+        rendered = stream.getvalue().removeprefix("%YAML 1.1\n---\n")
+        if "\r\n" in text:
+            rendered = rendered.replace("\n", "\r\n")
+        result = rendered.encode()
+    except (YAMLError, TypeError, ValueError):
+        raise ConfigError("Cannot preserve this YAML. Edit .wade.yml directly.") from None
+    if parse_settings(result) != config:
+        raise ConfigError("Editing this YAML would change other settings. Edit .wade.yml directly.")
+    return result
+
+
+def _id(proposal: Proposal) -> str:
+    return hashlib.sha256(proposal.model_dump_json().encode()).hexdigest()[:20]
+
+
+def _command(key: str) -> str:
+    return shlex.join([sys.executable, "-I", "-m", "wade", "config", "apply", key])
+
+
+def propose(path: Path, edit: Edit) -> Comparison:
+    """Store only the latest preview in this clone. No command runs or files are approved."""
+    root, common, current, _, revision = _current(path)
+    if edit.revision is not None and edit.revision != revision:
+        raise ConfigError(_STALE)
+    if current is None:
+        ai = edit.patch.get("ai")
+        name = ai.get("default_tool") if isinstance(ai, dict) else None
+        tool = (
+            AIToolID(name)
+            if isinstance(name, str)
+            else project_setup.recommended_tool(AbstractAITool.detect_installed())
+        )
+        source = _initial(root, tool)
+    else:
+        source = current
+    result = _render(source, edit.patch)
+    if current == result:
+        raise ConfigError("No settings changed.")
+    proposal = Proposal(revision=revision, content=result.decode())
+    raw = proposal.model_dump_json().encode()
+    if len(raw) > safe_state.MAX_STATE_FILE_BYTES or not safe_state.atomic_write_state_file(
+        common, _FOLDER, _PREVIEW, raw
+    ):
+        raise ConfigError("Cannot store this settings preview. Check the size and Git directory.")
+    key = _id(proposal)
+    return Comparison(id=key, diff=_diff(current, proposal), command=_command(key))
+
+
+def _diff(current: bytes | None, proposal: Proposal) -> str:
+    return "\n".join(
+        difflib.unified_diff(
+            (current or b"").decode().splitlines(),
+            proposal.content.splitlines(),
+            fromfile=CONFIG_FILENAME if current else "/dev/null",
+            tofile=CONFIG_FILENAME,
+            lineterm="",
+        )
+    )
+
+
+def apply(path: Path, key: str, show: Callable[[str], None]) -> bool:
+    """Only a foreground operator can accept the complete reviewed file."""
+    root, common, current, origin, revision = _current(path)
+    raw = safe_state.read_state_file(common, _FOLDER, _PREVIEW)
+    if not raw:
+        raise ConfigError(_STALE)
+    try:
+        proposal = Proposal.model_validate_json(raw)
+    except ValueError:
+        raise ConfigError(_STALE) from None
+    if _id(proposal) != key or proposal.revision != revision:
+        raise ConfigError(_STALE)
+    content = proposal.content.encode()
+    parse_settings(content)
+    setup = Setup(
+        root=root,
+        existing=current is not None,
+        content=content,
+        origin=origin,
+        default_branch=local_default(root),
+        hints=(),
+    )
+    show(f"Local settings · {root / CONFIG_FILENAME}\n{proposal.content}")
+    if current is not None:
+        show(_diff(current, proposal))
+    return project_setup.save_setup(
+        setup, draft_only=False, replace=current, continuation=_command(key)
+    )

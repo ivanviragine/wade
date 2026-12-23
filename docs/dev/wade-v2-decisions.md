@@ -539,3 +539,33 @@ the relevant context and permissions. A second writer would add cost and could
 invalidate checks or alter a submitted plan. Freeze these methods with the
 original instructions, leave older runs without them and keep independent
 review tied to the actual submitted material.
+
+## Shared configuration and discovery
+
+**Keep one reviewable file.** An editor and a conversation can propose
+the same small changes. JSON merge patches preserve unmentioned project
+options. Round-trip YAML keeps the team's comments. Validate the resulting
+document against the requested settings before offering the diff. Keep
+one current proposal per clone so an old chat response cannot accidentally
+replace a later edit. Confirmation uses the same terminal and setup rules
+as init. A model or browser submitting a proposal cannot grant execution
+authority.
+
+**Browse only what the developer selects.** Read workspaces, then spaces,
+then the chosen space's lists and the chosen list's statuses. This keeps
+setup independent of task volume and avoids fetching work from unrelated
+teams. Keep credential values out of the discovery result.
+
+**Check the actual diff in the terminal.** Review found that a YAML
+anchor could propagate a model change across tiers, and a status with
+an emoji could fail a safe edit. Compare the rendered file to a patch
+applied to independent values. Reject wider changes. Show the diff with
+the complete file at confirmation. If recording approval fails after
+replacement, restore the original only while the reviewed file is intact.
+Changing settings for an already configured base cannot revive the
+first-run exception.
+
+**Bind custom credentials to confirmed setup.** The discovery command and
+cockpit reuse a previously confirmed credential name or the standard
+ClickUp variable. An arbitrary name on a discovery request would let a
+caller forward an unrelated environment variable to ClickUp.

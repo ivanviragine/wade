@@ -133,6 +133,10 @@ The WADE v2 development build uses `version: 3` for fresh project setup.
 Use `services/project_setup.py` to verify the target branch and load the
 approved settings, then `services/delivery_preview.py` to select work.
 Keep `config/recipes.py` free of network and filesystem access.
+Route configuration reads, previews and confirmations through
+`services/preferences.py`. Only `project_setup` writes the approved file.
+Use `providers/clickup_directory.py` for explicit, read-only discovery and
+keep raw provider responses and tokens out of settings and agent output.
 
 Keep optional specialist jobs in `services/delivery/specialists.py`.
 Test and docs writers propose structured edits through Crossby's read-only
