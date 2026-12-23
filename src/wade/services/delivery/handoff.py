@@ -194,7 +194,10 @@ def decide(run: Run, approved: bool) -> Reply:
         if latest.reply != run.reply or latest.ticket != run.ticket or latest.phase != "decision":
             return progress(latest)
         if candidate.fingerprint(latest) != latest.fingerprint:
-            raise DeliveryError("Work changed during confirmation. Recheck before deciding.")
+            raise DeliveryError(
+                "Work changed while this was waiting. Stop the running action, "
+                "then resume it to recheck the edits."
+            )
         response = Decision(question=question, approved=approved)
         if raw := _pending(run.common, _ANSWER, run.ticket):
             earlier = Decision.model_validate_json(raw)

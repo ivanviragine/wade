@@ -16,7 +16,8 @@ const states = {
   failed: "Failed", stopped: "Stopped", interrupted: "Interrupted",
 };
 // Most WADE questions open with what happens next. Name the button after it.
-const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|Close|Create|Adopt|Update)\b/;
+const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|Close|Create|Adopt|Update|Apply|Save)\b/;
+const followers = new Map();
 let jobs = [];
 let current = null;
 let settled = () => {};
@@ -132,7 +133,7 @@ function commands(job) {
   const area = el("fieldset", "actions");
   const output = muted("");
   output.setAttribute("role", "status");
-  const run = name => send("job", {job: job.id, action: name}, area, output);
+  const run = name => send("job", {job: job.id, action: name, terminal: job.terminal}, area, output);
   const stop = action("secondary", () => {
     area.replaceChildren(span("ask", "Stop this action and close its tool? Your files stay in place."),
       action("danger", () => run("stop"), "Stop"),
@@ -157,7 +158,7 @@ async function showTerminal(job) {
     action("secondary", () => { drawn.terminal = null; showPanel(); }, "Reconnect"));
   screenPane.replaceChildren(el("p", "", "Connecting to the terminal…"));
   try {
-    const result = await request("job", {job: job.id, action: "terminal"});
+    const result = await request("job", {job: job.id, action: "terminal", terminal: id});
     if (drawn.terminal !== id) return;
     const frame = result.terminal_url && embed(result.terminal_url, "Terminal for " + job.subject,
       () => { if (drawn.terminal === id) screenPane.replaceChildren(message("The session closed. WADE is continuing…")); });
@@ -181,7 +182,7 @@ function showPanel() {
     job.message && el("p", "callout prose", job.message),
     !job.live && action("primary", leave, "Back to work"),
   ]);
-  redraw("commands", JSON.stringify([job.live, job.can_finish, job.ready]), $("#job-commands"),
+  redraw("commands", JSON.stringify([job.live, job.terminal, job.can_finish, job.ready]), $("#job-commands"),
     () => [job.live && commands(job)]);
   redraw("steps", JSON.stringify(job.steps), $("#job-steps"), () => [job.steps.length > 0 && stepList(job.steps)]);
   redraw("facts", JSON.stringify([job.facts, Boolean(job.question)]), $("#job-facts"), () => {
@@ -206,6 +207,10 @@ export async function poll() {
     showPanel();
     changed();
     if (ended) settled();
+    for (const [id, resolve] of followers) {
+      const job = jobs.find(item => item.id === id && !item.live);
+      if (job && followers.delete(id)) resolve(job);
+    }
   } catch {
     failures += 1;
   }
@@ -223,6 +228,15 @@ export async function openJob(id) {
   if (!dialog.open) dialog.showModal();
   showPanel();
   await poll();
+}
+
+// Resolve with the finished action, whether or not its panel stays open.
+export async function follow(id) {
+  const ended = new Promise(resolve => followers.set(id, resolve));
+  await openJob(id);
+  const job = await ended;
+  if (job.state === "done" && current === id) leave();
+  return job;
 }
 
 // The page refreshes its evidence once an action ends, never on every tick.

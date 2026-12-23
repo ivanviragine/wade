@@ -219,6 +219,7 @@ def test_guide_reads_only_visible_runs_and_survives_a_silent_github(
         # A second action on this PR joins the first instead of racing it.
         ui.launches = True
         monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
+        monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
         one = tab.post("/api/action", json={"id": kinds["review"]}).json()["job"]
         assert tab.post("/api/action", json={"id": kinds["merge"]}).json()["job"] == one
         assert ui.view

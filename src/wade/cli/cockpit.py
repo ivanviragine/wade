@@ -26,7 +26,7 @@ def ui_cmd(
     quota: str | None = typer.Option(None, "--quota", help="Include capacity for TOOL/MODEL."),
     no_open: bool = typer.Option(False, "--no-open", help="Print the private URL only."),
 ) -> None:
-    """Open today's work, standup, Crossby usage and evidence in the local browser."""
+    """Open today's work, project settings, standup and Crossby usage in the local browser."""
     with personal_errors():
         if repo is not None:
             daily.selection(repo)

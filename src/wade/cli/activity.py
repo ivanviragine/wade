@@ -33,50 +33,12 @@ def personal_errors() -> Iterator[None]:
         raise typer.Exit(1) from None
 
 
-def _apply(change: PersonalChange, command: list[str], *, confirm: bool = False) -> None:
+def apply_registration(
+    change: PersonalChange, command: list[str], *, confirm: bool = False
+) -> None:
     if confirm:
-        typer.echo("Personal setup · applies to all linked worktrees of each registered checkout.")
-        for project in change.after.projects:
-            mode = "hooks on" if change.after.enabled and project.hooks else "hooks off"
-            typer.echo(literal(f"  {project.alias} · {project.root} · {mode}"))
-            if project.exclude.paths:
-                typer.echo(literal("  Excluding " + ", ".join(project.exclude.paths)))
-            try:
-                provider = tracker(project) if project.root.is_dir() else project.provider
-            except registration.PERSONAL_ERRORS:
-                typer.echo("  Daily provider unavailable. Check .wade.yml.")
-                provider = None
-            if provider:
-                scope = " ".join(f"{k}={v}" for k, v in provider.settings.items())
-                ref = provider.api_token_env or ""
-                typer.echo(literal(f"  Daily reads · {provider.name} {scope} {ref}".rstrip()))
-            if project.exclude.tasks or project.exclude.lists:
-                typer.echo(
-                    literal(
-                        f"  Exclude tasks {project.exclude.tasks} · lists {project.exclude.lists}"
-                    )
-                )
-        if change.skill_targets is not None:
-            requested = {s.directory for s in change.skill_targets}
-            for old in change.before.skills:
-                if old.directory not in requested:
-                    typer.echo(literal(f"Remove unchanged WADE skills from {old.directory}"))
-        if change.skill_targets:
-            typer.echo("Personal WADE skill · status, today, next and standup across projects.")
-            for target in change.skill_targets:
-                typer.echo(literal(f"  {target.host} · {target.directory}"))
-            typer.echo("Works with hooks off. The tool sees requested task and PR details.")
-        if change.refresh_hosts and change.after.installed:
-            typer.echo("Tools send local events to WADE. Only registered work is recorded.")
-            typer.echo(
-                "~/.wade/personal stores times, Git identity, paths, task and PR metadata. "
-                "No file contents or commands."
-            )
-            for item in change.after.installed:
-                typer.echo(literal(f"  {item.host} · {item.file}"))
-            typer.echo(
-                "Reload your tools and check host permissions. Use wade activity off to stop."
-            )
+        for line in registration.describe(change):
+            typer.echo(literal(line))
     notices = registration.apply(change, command=command, confirm=confirm)
     for notice in notices:
         typer.echo("Coverage · " + literal(notice), err=True)
@@ -86,8 +48,11 @@ def _apply(change: PersonalChange, command: list[str], *, confirm: bool = False)
 def add(
     path: Annotated[Path, typer.Argument(help="Any checkout in the repository.")] = Path("."),
     alias: str | None = typer.Option(None, "--as", help="Short personal name."),
-    no_hooks: bool = typer.Option(
-        False, "--no-hooks", help="Register without collecting hook events."
+    hooks: bool | None = typer.Option(
+        None, "--hooks/--no-hooks", help="Enable or disable activity hooks for this repository."
+    ),
+    use_project_tracker: bool = typer.Option(
+        False, "--use-project-tracker", help="Clear the personal tracker override."
     ),
     exclude: Annotated[
         list[str] | None,
@@ -114,7 +79,8 @@ def add(
         change = registration.add(
             path,
             alias=alias,
-            hooks=False if no_hooks else None,
+            hooks=hooks,
+            use_project_tracker=use_project_tracker,
             exclude=tuple(exclude or ()),
             provider=registration.connection(provider, team_id, list_id, token_env, tasks_file),
             exclude_tasks=tuple(exclude_task or ()),
@@ -122,8 +88,10 @@ def add(
         )
         project = change.after.projects[-1]
         command = ["repo", "add", str(project.root), "--as", project.alias]
-        if no_hooks:
-            command.append("--no-hooks")
+        if hooks is not None:
+            command.append("--hooks" if hooks else "--no-hooks")
+        if use_project_tracker:
+            command.append("--use-project-tracker")
         for flag, value in (
             ("--provider", provider),
             ("--team-id", team_id),
@@ -140,7 +108,7 @@ def add(
         ):
             for pattern in values or []:
                 command.extend([flag, pattern])
-        _apply(change, command, confirm=True)
+        apply_registration(change, command, confirm=True)
         if change.skill_targets:
             skills = registry().skills
             if skills:
@@ -184,7 +152,7 @@ def list_repos(as_json: bool = typer.Option(False, "--json")) -> None:
 def remove(alias: str = typer.Argument(...)) -> None:
     """Stop observation and retain the original history and work."""
     with personal_errors():
-        _apply(registration.remove(alias), ["repo", "remove", alias])
+        apply_registration(registration.remove(alias), ["repo", "remove", alias])
         typer.echo(f"Removed {alias}. Local history preserved.")
 
 
@@ -192,7 +160,7 @@ def remove(alias: str = typer.Argument(...)) -> None:
 def off(repo: str | None = typer.Option(None, "--repo")) -> None:
     """Disable hook collection everywhere or for one alias."""
     with personal_errors():
-        _apply(registration.toggle(False, repo), ["activity", "off"])
+        apply_registration(registration.toggle(False, repo), ["activity", "off"])
         typer.echo("Hooks off for " + (repo or "all repositories") + ".")
 
 
@@ -201,7 +169,7 @@ def on(repo: str | None = typer.Option(None, "--repo")) -> None:
     """Enable the global switch or opt a repository back in."""
     with personal_errors():
         command = ["activity", "on"] + (["--repo", repo] if repo is not None else [])
-        _apply(registration.toggle(True, repo), command, confirm=True)
+        apply_registration(registration.toggle(True, repo), command, confirm=True)
         typer.echo("Updated collection. Run wade repo list for coverage.")
 
 

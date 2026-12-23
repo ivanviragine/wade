@@ -9,7 +9,8 @@ from uuid import uuid4
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from wade.models.activity import Alias, Registration
+from wade.models.activity import Registration
+from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import TaskKey
 from wade.models.recipe import Settings
 
@@ -58,13 +59,12 @@ class Fact(Settings):
 class JobRequest(Settings):
     """Exact targets the server resolved from a button. Never paths from the browser."""
 
-    kind: Literal["start", "resume", "status", "review", "update", "merge", "cleanup"]
+    kind: Literal["start", "resume", "review", "update", "merge", "cleanup"]
     registration: Registration
     task: TaskKey | None = None
+    custom_id: str | None = None
     list_id: str | None = None
     run_id: str | None = None
-    status: str | None = None
-    pr: int | None = None
 
 
 class JobTerminal(Settings):
@@ -87,12 +87,12 @@ class Job(BaseModel):
     id: str = Field(default_factory=lambda: uuid4().hex, pattern=r"^[a-f0-9]{32}$")
     created: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
     updated: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
-    project: Alias
+    project: str  # A new checkout has no alias yet. It uses its folder name.
     label: str
     subject: str
     work: str = ""  # The page that shows this work.
     common: Path
-    request: JobRequest
+    request: JobRequest | SetupOperation
     owner: int | None = Field(default=None, gt=0)
     state: JobState = "starting"
     question: Question | None = None
@@ -100,6 +100,7 @@ class Job(BaseModel):
     terminal: JobTerminal | None = None
     run_id: str | None = None
     plan_id: str | None = None
+    branch: str | None = None
     message: str = ""
 
     @property

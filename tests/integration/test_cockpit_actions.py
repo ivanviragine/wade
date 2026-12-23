@@ -18,8 +18,9 @@ from tests.integration.delivery_project import fake_writer
 from tests.integration.test_daily import cli, git, result
 from tests.integration.test_delivery import SUBMIT, Host
 from wade.models.cockpit import Click, Operation, Overview
+from wade.models.cockpit_settings import StatusRequest
 from wade.models.job import Job
-from wade.services import approval, cockpit, cockpit_actions, job_worker, jobs, personal
+from wade.services import cockpit, cockpit_actions, job_worker, jobs, personal
 from wade.services.cockpit_server import CockpitServer
 from wade.utils.http import HTTPClient
 
@@ -111,47 +112,33 @@ def test_browser_links_only_the_offered_branch_and_recovers_the_same_checkpoint(
             assert data["message"] == "Try a second worker"
             assert data["recovery"] == expected and data["recovery"]["notices"]
             assert shlex.split(data["command"]) == ["cd", "--", str(project)]
-        for kind, command in (
-            ("start", f"cd -- {shlex.quote(str(project))} && wade implement -- 86Ab"),
-            ("status", "wade task update PAY-142 --repo client --status 'In Review' --pr 107"),
-        ):
-            response = tab.post("/api/action", json={"id": current[kind]}).json()
-            assert response["command"] == command and not response["job"]
+        response = tab.post("/api/action", json={"id": current["start"]}).json()
+        command = f"cd -- {shlex.quote(str(project))} && wade implement -- 86Ab"
+        assert response["command"] == command and not response["job"]
+        # A suggested status has its own request, bound to the evidence on the page.
+        assert tab.post("/api/action", json={"id": current["status"]}).status_code == 400
         assert not ui.started
 
     with CockpitServer("client", offline=True, quota=None) as ui, browser(ui) as tab:
         assert set(refresh(tab)) == {"task", "pr"}
 
 
-def test_status_uses_one_job_and_fresh_evidence(
+def test_a_repeated_start_joins_the_running_action(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    raw = client(project, monkeypatch)("/api/v2/task/86Ab", timeout=1)
+    client(project, monkeypatch)
     cli("link", "PAY-142")
-    approve = Mock(return_value=True)
-    monkeypatch.setattr(approval, "confirm_action", approve)
-    write = Mock(side_effect=lambda path, *, json: raw["status"].update(json))
-    monkeypatch.setattr(HTTPClient, "put", write)
     with CockpitServer("client", offline=False, quota=None) as ui, browser(ui) as tab:
         ui.launches = True
         spawn = Mock(return_value=["true"])
         monkeypatch.setattr(jobs, "_command", spawn)
-        controls = refresh(tab)
-        request = {"id": controls["status"]}
+        monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
+        request = {"id": refresh(tab)["start"]}
         [first] = {tab.post("/api/action", json=request).json()["job"] for _ in range(2)}
         # Another tab refreshed. The same work joins the action that already owns it.
-        controls = refresh(tab)
-        assert tab.post("/api/action", json={"id": controls["status"]}).json()["job"] == first
+        request = {"id": refresh(tab)["start"]}
+        assert tab.post("/api/action", json=request).json()["job"] == first
         spawn.assert_called_once()
-        assert tab.post("/api/action", json={"id": controls["start"]}).json()["job"] != first
-        approve.assert_not_called()
-        write.assert_not_called()
-        assert ui.view
-        op = cockpit_actions.select(ui.view, Click(id=controls["status"]))
-        assert "Verified PAY-142" in execute(op)
-        approve.assert_called_once()
-        write.assert_called_once_with("/api/v2/task/86Ab", json={"status": "In Review"})
-        assert "status" not in refresh(tab)
 
 
 def test_start_and_resume_reuse_one_controller_until_delivery(
@@ -200,10 +187,11 @@ def test_stale_suggestion_cannot_move_a_different_task(
     op.work.task = op.work.task.model_copy(
         update={"key": op.work.task.key.model_copy(update={"scope": "another workspace"})}
     )
-    approve = Mock(return_value=True)
-    monkeypatch.setattr(approval, "confirm_action", approve)
-    assert "Refresh" in execute(op)
-    approve.assert_not_called()
+    write = Mock()
+    monkeypatch.setattr(HTTPClient, "put", write)
+    with pytest.raises(ValueError, match="Refresh"):
+        cockpit_actions.status(view, StatusRequest(id=op.control.id, action="apply"))
+    write.assert_not_called()
 
 
 def test_stale_run_card_never_selects_a_replacement_writer(

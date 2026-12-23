@@ -70,7 +70,7 @@ function controls(options, lead) {
     const input = control.kind === "link" ? el("input","task-id") : null;
     const button = action(control === lead ? "primary" : "secondary",
       () => runControl(control, input, feedback, button),
-      icon(input ? "link" : control.kind === "status" ? "check" : "arrow"), control.label);
+      icon(input ? "link" : "arrow"), control.label);
     if (input) {
       input.placeholder = "Task ID";
       input.required = true;
@@ -217,7 +217,7 @@ function pullDetails(p) {
 
 function start(card) {
   const {work, action: choice} = card;
-  const options = card.controls.filter(c => c.row == null);
+  const options = card.controls.filter(c => c.kind === "start");
   const notes = [
     ...(work.task?.due ? [muted("Due " + work.task.due)] : []),
     ...(work.task && work.task.blocked !== false
@@ -242,11 +242,66 @@ function start(card) {
   return panel;
 }
 
+// A move happens on its own button and nowhere else. WADE checks the task again first.
+function taskStatus(work, options) {
+  const offer = options.find(c => c.kind === "status");
+  const manual = options.find(c => c.kind === "move");
+  if (!offer && !manual) return null;
+  const buttons = el("fieldset", "actions");
+  const feedback = div("muted");
+  feedback.setAttribute("role", "status");
+  const panel = el("section", "panel panel-body task-controls", subhead("stages", "Task status"),
+    offer && muted(work.status_reason), buttons, feedback);
+  async function choose(control, kind, status) {
+    if (kind === "apply" && work.status_event === "merged" &&
+        !window.confirm("Does this PR deliver the whole task? Confirm the move to " + work.suggestion + ".")) return;
+    buttons.disabled = true;
+    feedback.className = "muted";
+    feedback.textContent = kind === "choices" ? "Reading available statuses…" : "Verifying task…";
+    try {
+      const response = await request("status", {id: control.id, action: kind, status});
+      if (kind === "choices") return pick(response.options);
+      await state.refresh();
+      if (state.data) $("#notice").textContent = response.message;
+    } catch (error) {
+      feedback.className = "gap";
+      feedback.textContent = error.cause === "workflow" ? error.message :
+        "Could not verify this status. Check the tracker and refresh before retrying.";
+    } finally {
+      buttons.disabled = false;
+    }
+  }
+  function pick(names) {
+    if (!names.length) {
+      feedback.textContent = "No open statuses available.";
+      return;
+    }
+    const current = (work.task.key.provider === "github" ? work.task.board_status : work.task.status)?.toLowerCase();
+    const placeholder = new Option("Choose status", "");
+    placeholder.disabled = true;
+    const list = el("select", "", placeholder, ...names.map(name => new Option(name, name)));
+    list.setAttribute("aria-label", "Move to status");
+    list.value = names.find(name => name.toLowerCase() === current) || "";
+    const move = action("primary", () => choose(manual, "move", list.value), "Move");
+    list.onchange = () => { move.disabled = !list.value || list.value.toLowerCase() === current; };
+    list.onchange();
+    buttons.replaceChildren(list, move,
+      action("secondary", () => panel.replaceWith(taskStatus(work, options)), "Cancel"));
+    feedback.textContent = "Choose an open status for this task.";
+  }
+  if (offer) buttons.append(
+    action("primary", () => choose(offer, "apply"), icon("check"), offer.label),
+    action("secondary", () => choose(offer, "snooze"), "Snooze 1 day"),
+    action("secondary", () => choose(offer, "dismiss"), "Dismiss"));
+  if (manual) buttons.append(action("text-button", () => choose(manual, "choices"), manual.label));
+  return panel;
+}
+
 export function workPage(card) {
   updates = [];
   const {work} = card;
   const main = div("stack");
-  const rail = el("aside", "rail", ...work.pulls.map(pullDetails));
+  const rail = el("aside", "rail", taskStatus(work, card.controls), ...work.pulls.map(pullDetails));
   const refs = work.task && div("refs",
     link(work.task.key.provider + " · " + work.task.key.task_id, work.task.url), span("", when(work.task.observed_at)));
   main.append(jobBox(card), start(card));

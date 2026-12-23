@@ -16,6 +16,9 @@ export async function request(route, params) {
     body: JSON.stringify(params || {}), credentials: "omit", redirect: "error",
   });
   if (res.status === 403) throw new Error("link");
+  if (res.status === 400 && res.headers.get("content-type")?.includes("json")) {
+    throw new Error((await res.json()).message, {cause:"workflow"});
+  }
   if (!res.ok) throw new Error("unavailable");
   return res.json();
 }

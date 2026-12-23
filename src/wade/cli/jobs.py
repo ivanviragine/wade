@@ -35,5 +35,5 @@ def jobs_cmd(ctx: typer.Context, repo: Repo = None) -> None:
 def stop_cmd(job_id: str = typer.Argument(help="ID from wade jobs."), repo: Repo = None) -> None:
     """Stop one action and its tool. Saved work stays in place."""
     with personal_errors():
-        job = job_views.find(repo, job_id)
+        job = job_views.find(repo, job_id, stopping=True)
         typer.echo(job_views.command(repo, JobCommand(job=job.id, action="stop")).message)

@@ -89,7 +89,8 @@ function queue() {
 
 export function today() {
   if (!projects().length) return div("panel panel-body", subhead("branch","Connect your first repository"),
-    muted("Run this in a checkout, then refresh to see work from your tools, Git and tracker."),
+    muted("Open WADE in a checkout to choose a tracker, models and recipes. Register it to see your work here."),
+    action("primary", () => go("settings"), icon("settings"), "Set up a project"),
     el("code", "", "wade repo add ."));
   const rail = el("aside", "rail", digest(), capacity());
   const gaps = issues().length;

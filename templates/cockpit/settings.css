@@ -1,0 +1,134 @@
+/* Settings */
+
+/* The editor shares Today’s palette, controls and breakpoints. */
+.settings {display:grid; grid-template-columns:234px minmax(0,1fr); align-items:start; gap:38px}
+.settings-side {position:sticky; top:20px; min-width:0; padding-top:3px}
+.settings-tabs {display:grid; gap:4px; margin:22px 0}
+.settings-tab {padding:10px 13px; border-radius:9px; font-size:14px; gap:12px;
+  justify-content:flex-start; color:var(--sub)}
+.settings-tab:hover {background:var(--chip-hover)}
+.settings-tab[aria-current] {color:var(--teal); background:var(--leaf); font-weight:650}
+.settings-tab .icon {width:17px; height:17px}
+.location {padding:17px 12px; border-top:1px solid var(--line)}
+.location p {font:12px/1.55 var(--mono); margin-top:6px; color:var(--muted)}
+.settings-body,.settings-content,.form-panel,.form-stack,.review-stage {
+  display:grid; gap:18px; grid-template-columns:minmax(0,1fr); min-width:0}
+.settings-bar,.stage-head,.model-bar,.editor-buttons,.file-state,.native-tags,.check-row,.check-line,.new-recipe {
+  display:flex; align-items:center; gap:12px; flex-wrap:wrap}
+.settings-bar,.stage-head {justify-content:space-between}
+.settings-bar {position:sticky; top:0; z-index:1; background:var(--canvas); padding:6px 0; margin:-6px 0}
+.file-state {gap:14px}
+.file-state strong {font:600 14px var(--mono)}
+.editor-state {display:flex; align-items:center; gap:6px; font-size:13px; color:var(--muted)}
+.editor-state::before {content:""; height:7px; width:7px; border-radius:50%; background:var(--bullet)}
+.editor-state.edited {color:var(--amber)}
+.edited::before {background:var(--sun)}
+.settings button:disabled,.task-controls button:disabled {cursor:default}
+.settings button:disabled:hover {background:var(--panel)}
+.settings .primary:disabled:hover {background:var(--teal)}
+.settings .text-button,.task-controls .text-button {margin:0}
+.settings-feedback,.form-note {border-radius:11px; font-size:14px; background:var(--leaf);
+  color:var(--teal); padding:13px 17px; overflow-wrap:anywhere; white-space:pre-wrap}
+.settings-feedback:empty {display:none}
+.settings-feedback.problem {background:var(--red-bg); color:var(--red)}
+.form-note {background:var(--notice); color:var(--notice-text)}
+.form-note .text-button {display:inline}
+.settings-feedback .command {display:block; margin:10px 0}
+.form-panel {padding:24px 27px; scroll-margin-top:68px}
+.form-heading h2 {font-size:18px; letter-spacing:-.4px; margin:0}
+.form-heading .muted {font-size:14px; line-height:1.5; margin:4px 0 0; color:var(--sub)}
+.form-hint {color:var(--muted); font-size:13px; margin:0}
+.form-pair,.tier-grid {display:grid; gap:15px 20px; grid-template-columns:repeat(2,minmax(0,1fr))}
+.tier-grid {grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px}
+.form-field,.field-info {display:flex; min-width:0; flex-direction:column; gap:6px}
+.field-info {font-size:14px; color:var(--sub)}
+.field-name,.check-line {font-size:14px; color:var(--ink); font-weight:560; overflow-wrap:anywhere}
+.settings input:not([type=checkbox]),.settings textarea,.settings select {
+  min-width:0; width:100%; max-width:100%; height:40px; padding:0 11px;
+  border:1px solid var(--control); border-radius:9px; line-height:1.5;
+  font-family:inherit; font-size:14px; font-weight:440; background:var(--panel); color:var(--ink)}
+.settings input:not([type=checkbox]):hover,.settings textarea:hover {border-color:var(--control-hover)}
+.settings textarea {font:13px/1.6 var(--mono); height:auto; resize:vertical; padding:9px 12px}
+.settings textarea:focus-visible {outline:3px solid var(--focus); outline-offset:3px}
+.settings textarea::placeholder,.settings input::placeholder {opacity:1; color:var(--muted)}
+.settings select:disabled,.settings input:disabled {background:var(--hover); opacity:1; cursor:default}
+.settings-side select:disabled {background:var(--panel); font-weight:600}
+.check-row {gap:12px 24px}
+.check-line {gap:9px; cursor:pointer; flex-wrap:nowrap}
+.check-line input {accent-color:var(--teal); margin:0; flex:none; width:16px; height:16px}
+.advanced summary {color:var(--teal); font-size:14px; font-weight:580}
+.advanced[open] summary {margin-bottom:15px}
+.settings-diff {margin:0; background:var(--code); color:var(--code-text); border-radius:10px; padding:16px;
+  white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.65 var(--mono)}
+.settings-diff .plus {background:var(--teal-bg); color:var(--teal)}
+.settings-diff .minus {background:var(--red-bg); color:var(--red)}
+.model-bar {align-items:end; gap:12px}
+.model-bar .form-field {flex:1 1 200px}
+.native-tags {gap:6px}
+.form-grid {display:grid; grid-template-columns:minmax(0,1fr); gap:10px}
+.form-row {display:grid; grid-template-columns:minmax(118px,1fr) minmax(0,1.9fr) minmax(0,1.65fr);
+  align-items:center; gap:15px}
+.row-title {font-size:12px; font-weight:580; color:var(--muted); margin-bottom:1px}
+.review-stage {border-top:1px solid var(--line); padding-top:19px; gap:13px}
+.stage-head h3 {margin:0; font-size:16px; letter-spacing:-.25px; color:var(--ink); text-transform:none}
+.new-recipe {flex-wrap:nowrap}
+.new-recipe button {flex:none}
+.task-controls select {max-width:100%}
+
+@media(max-width:1100px){
+  .bar {gap:21px}
+  nav {gap:16px}
+  .settings {grid-template-columns:205px minmax(0,1fr); gap:24px}
+  .tier-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .form-panel {padding:21px}
+}
+@media(min-width:801px) and (max-width:965px){
+  .bar {gap:10px}
+  nav {gap:12px}
+  nav button {gap:5px}
+  nav .icon {display:none}
+  #fresh {display:none}
+}
+@media(max-width:880px){
+  .settings {grid-template-columns:minmax(0,1fr); gap:18px}
+  .settings-side {position:static; padding:0}
+  .settings-tabs {display:flex; margin:13px 0 0; flex-wrap:wrap}
+  .settings-tab {gap:7px; padding:8px 10px}
+  .location {display:none}
+  .settings-side .form-field {flex-direction:row; align-items:center; gap:14px}
+  .settings-side .field-name {flex:none}
+  .settings-side select {max-width:280px}
+}
+@media(max-width:620px){
+  .settings-body,.settings-content,.form-stack,.form-panel {gap:14px}
+  .settings-tabs {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px}
+  .settings-tab {font-size:13px; padding:8px; gap:6px}
+  .settings-bar {gap:8px 16px; padding:8px 0}
+  .file-state {gap:10px}
+  .editor-buttons {gap:8px}
+  .form-panel {padding:17px; scroll-margin-top:100px}
+  .form-pair {grid-template-columns:minmax(0,1fr)}
+  .form-row {grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px}
+  .form-row .field-name {grid-column:span 2}
+  .row-title {display:none}
+  .settings input:not([type=checkbox]),.settings select {font-size:16px; padding:0 8px}
+  .check-row {flex-direction:column; align-items:flex-start}
+  .settings-side select {max-width:100%}
+  .settings select {text-overflow:ellipsis}
+  .form-grid {gap:15px}
+}
+@media(max-width:400px){
+  .settings-tab {padding:8px 4px}
+  nav {gap:3px}
+  nav button {font-size:12px}
+  .form-row {grid-template-columns:minmax(0,1fr)}
+  .form-row .field-name {grid-column:auto}
+  .tier-grid {grid-template-columns:minmax(0,1fr)}
+}
+
+.field-cell {min-width:0}
+.mobile-caption {display:none}
+@media(max-width:620px){
+  .mobile-caption {display:block; font-size:12px; color:var(--muted); margin-bottom:4px}
+  .settings .form-row {align-items:start}
+}

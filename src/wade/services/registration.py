@@ -12,7 +12,7 @@ from wade.git.checkout import checkout_locations, primary_checkout
 from wade.git.repo import GitError
 from wade.models.activity import Exclusions, HostInstall, PersonalChange, Registration, Registry
 from wade.models.config import ProviderID, Tracker
-from wade.services import personal_hooks, personal_skills
+from wade.services import jobs, personal_hooks, personal_skills
 from wade.services.approval import confirm_action
 from wade.services.personal import (
     REGISTRY,
@@ -22,6 +22,7 @@ from wade.services.personal import (
     registration,
     registry,
     save_registry,
+    tracker,
 )
 from wade.utils.filelock import file_lock
 
@@ -87,7 +88,10 @@ def add(
     provider: Tracker | None = None,
     exclude_tasks: tuple[str, ...] = (),
     exclude_lists: tuple[str, ...] = (),
+    use_project_tracker: bool = False,
 ) -> PersonalChange:
+    if use_project_tracker and provider:
+        raise PersonalError("Choose either --provider or --use-project-tracker.")
     state = registry()
     checkout, common = checkout_locations(path)
     previous = registration(common, state)
@@ -115,7 +119,8 @@ def add(
             common_dir=common,
             alias=name,
             exclude=filters,
-            provider=provider or (previous.provider if previous else None),
+            provider=provider
+            or (previous.provider if previous and not use_project_tracker else None),
             hooks=hooks if hooks is not None else previous.hooks if previous else True,
         )
     except ValidationError:
@@ -139,6 +144,9 @@ def add(
 def remove(alias: str) -> PersonalChange:
     state = registry()
     target = by_alias(alias, state)
+    if any(jobs.live(job) for job in jobs.history([target.common_dir])):
+        # Afterwards neither the page nor `wade jobs` could find them to stop.
+        raise PersonalError("Browser actions are still running here. Stop them with wade jobs.")
     return _change(
         state,
         state.model_copy(update={"projects": tuple(p for p in state.projects if p != target)}),
@@ -154,6 +162,47 @@ def toggle(enabled: bool, alias: str | None) -> PersonalChange:
         p.model_copy(update={"hooks": enabled}) if p == target else p for p in state.projects
     )
     return _change(state, state.model_copy(update={"projects": projects}), discover=enabled)
+
+
+def describe(change: PersonalChange) -> list[str]:
+    """Everything one approval covers, for a terminal or the browser."""
+    lines = ["Personal setup · applies to all linked worktrees of each registered checkout."]
+    for project in change.after.projects:
+        mode = "hooks on" if change.after.enabled and project.hooks else "hooks off"
+        lines.append(f"  {project.alias} · {project.root} · {mode}")
+        if project.exclude.paths:
+            lines.append("  Excluding " + ", ".join(project.exclude.paths))
+        try:
+            provider = tracker(project) if project.root.is_dir() else project.provider
+        except PERSONAL_ERRORS:
+            lines.append("  Daily provider unavailable. Check .wade.yml.")
+            provider = None
+        if provider:
+            scope = " ".join(f"{k}={v}" for k, v in provider.settings.items())
+            ref = provider.api_token_env or ""
+            lines.append(f"  Daily reads · {provider.name} {scope} {ref}".rstrip())
+        if project.exclude.tasks or project.exclude.lists:
+            lines.append(f"  Exclude tasks {project.exclude.tasks} · lists {project.exclude.lists}")
+    if change.skill_targets is not None:
+        requested = {s.directory for s in change.skill_targets}
+        lines += [
+            f"Remove unchanged WADE skills from {old.directory}"
+            for old in change.before.skills
+            if old.directory not in requested
+        ]
+    if change.skill_targets:
+        lines.append("Personal WADE skill · status, today, next and standup across projects.")
+        lines += [f"  {target.host} · {target.directory}" for target in change.skill_targets]
+        lines.append("Works with hooks off. The tool sees requested task and PR details.")
+    if change.refresh_hosts and change.after.installed:
+        lines += [
+            "Tools send local events to WADE. Only registered work is recorded.",
+            "~/.wade/personal stores times, Git identity, paths, task and PR metadata. "
+            "No file contents or commands.",
+            *(f"  {item.host} · {item.file}" for item in change.after.installed),
+            "Reload your tools and check host permissions. Use wade activity off to stop.",
+        ]
+    return lines
 
 
 def apply(change: PersonalChange, *, command: list[str], confirm: bool) -> tuple[str, ...]:

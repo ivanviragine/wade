@@ -52,6 +52,7 @@ The installer for the published package still installs v1.
 
 | Goal | Start here |
 | --- | --- |
+| Configure a repository, tracker, models and reviews | `wade ui` → **Settings** |
 | Track a project you work on by hand | `wade repo add . --as payments` then `wade today` |
 | Connect existing work to a task | `wade link PAY-142` |
 | Start working in this conversation and checkout | `wade start PAY-142` |
@@ -142,6 +143,38 @@ to record evidence separately. To add a note of your own in the parked checkout,
 use `wade knowledge add --session implementation --text 'Retry only once.'`.
 See [maintaining project notes](docs/dev/knowledge.md#maintaining-project-notes)
 for tags, older entries, proposal decisions and duplicate checks.
+
+### Configure a project in Settings
+
+Run `wade ui` in a checkout and open **Settings**. This works before
+registration. Choose the repository at the left. The editor uses its
+primary checkout, including when you launched from a linked worktree.
+
+1. In **Project**, set the base branch, checks and required reviews.
+2. In **Task tracker**, choose GitHub Issues, ClickUp or Markdown. You can
+   connect an optional GitHub project board. For ClickUp, export
+   `CLICKUP_API_TOKEN` before launching WADE. Browse the workspace,
+   space and list or enter IDs. Keep the token out of the browser.
+3. Use **Task statuses** → **Load statuses** to see the actual column
+   or list choices. Map stages and set [status rules](#choose-when-to-move-tasks).
+   For example, map **In review** to **Peer review** and set **PR merged**
+   to **Ready for QA** if QA still needs to sign off in ClickUp.
+4. In **AI & models**, choose a default tool and set a model and effort
+   by complexity. **Use Crossby defaults** fills the selected tool's
+   rows. Under **Recipes**, map complexity to a named recipe, choose its
+   writers and set plan, implementation and PR reviews separately.
+5. Review the diff and approve the file in the panel that opens.
+   Commit `.wade.yml` when ready to share it. On another computer you
+   can review and confirm the existing settings without rewriting them.
+6. Open **Activity & skill** to register this computer or refresh an
+   installation. Hooks default to on for new registrations. You can
+   install the skill with hooks off. Reload your coding tools afterward.
+
+Project settings and personal setup have separate confirmations. A personal
+tracker overrides the project for daily work. To use the project connection
+again, clear that override in **Activity & skill** or run
+`wade repo add . --use-project-tracker`. Use `--hooks` or `--no-hooks`
+on `repo add` to change the current choice. Omitting both keeps it.
 
 ### Configure a project from a terminal or coding tool
 
@@ -386,6 +419,7 @@ wade resume --pr 107                        # same session by PR
 wade resume --pr 107 --json                 # may refresh and save a verified PR link
 wade resume --pr 107 --offline --json       # inspect only what is saved locally
 wade resume --pr 107 --work 'Add a test'    # new work on a delivered PR
+wade resume --pr 107 --update               # merge the latest base and recheck
 ```
 
 Close the parked writer before resuming in another terminal. If it is still
@@ -889,8 +923,8 @@ Select the WADE logo to return to **Today** and clear the filters.
 
 Open **Today** for the same queue as `wade today`, including changes made
 outside a WADE run. Filter by repository, search with `/`, or select a row to
-inspect the checkout, parked notes, PR checks, status suggestion and review
-results. **Standup** shows the evidence for each observation. Copying an
+open its page with the checkout, parked notes, PR checks, status suggestion
+and review results. **Standup** shows the evidence for each observation. Copying an
 update only puts text on your clipboard.
 
 **Sources** lists timestamps, gaps and cached observations. Use **Refresh**
@@ -911,8 +945,25 @@ a new reading. Run history and token counts update with the main **Refresh**
 button. Start with `--quota TOOL/MODEL` for a model-specific capacity preview.
 `--offline` keeps local history available and skips account and capacity checks.
 
+A task's page lists the stages of its recipe, from the plan to cleanup, with
+the checks, findings and reviewers that each one waits for. The page offers
+only what fits the current stage. On a published PR that can be
+**Request review**, **Merge**, **Update and recheck** or **Clean up**. The
+stages after the PR come from GitHub. While the page is open and something
+is pending, it checks again every 45 seconds. Each task has its own address,
+so the browser's back button and a reload keep your place.
+
+**Update and recheck** merges the latest base into the PR, then runs the
+checks and review again. WADE asks before it opens the writer for a repair,
+including a merge conflict. It is the same as `wade resume --pr 107 --update`.
+
+On a task's page you can apply, snooze or dismiss a status suggestion.
+Use **Change status** to correct an open task on ClickUp or a GitHub project
+board. Choosing a destination previews it. **Move** writes it after WADE
+rechecks the task. Opening a page or refreshing never moves a task.
+
 Open a checkout to **Link task** by ID or recover its parked notes. **Start**
-or **Resume** a task, or act on a suggested status, straight from the page.
+or **Resume** a task, save settings or set up activity straight from the page.
 WADE shows what will happen and asks there before anything starts. It also
 brings later questions to the page, such as another review round. Closing
 the panel leaves a question open, and **No** declines it. If two tabs answer,
@@ -936,7 +987,9 @@ writer exits, **View checkpoint** opens the saved work.
 
 Running work from the page needs macOS or Linux and a server that you started
 in your own terminal. A server started by an agent, with redirected input or
-with `--offline` shows commands to copy instead.
+with `--offline` shows commands to copy instead. One started by an agent also
+cannot answer a waiting question. `wade repo remove` asks you to stop running
+actions first.
 
 Keep the private terminal link to yourself. Use `--no-open` to print it
 without launching the browser. Press Ctrl+C to

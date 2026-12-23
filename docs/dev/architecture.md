@@ -14,7 +14,7 @@ Keep dependencies pointed toward those lower layers. Put prompts and
 browser assets in the packaged `templates/` tree.
 
 - Use synchronous service methods. A controller owns its run across calls
-  from its writer. The UI passes actions to its foreground operator.
+  from its writer. The UI starts one process per action and asks in the page.
 - Keep raw Git invocations in `git/`. Provider operations go through
   `providers/`. The task provider owns tracker operations. For every tracker,
   `providers/delivery.py` handles GitHub delivery and `providers/published.py`
@@ -208,8 +208,21 @@ planning, writing, checks and the three review stages.
 `services/cockpit_server.py` serves the packaged files in `templates/cockpit/`
 and the shared `assets/wade.png` logo. The header and tab icon work offline.
 Use `services/cockpit_actions.py` to validate choices in the current view,
-then start a job. Keep private links, user content and full responses out
-of logs.
+then start a job. For an explicit status action, pass the displayed task and
+evidence to `task_status`. Reread the current tracker and PR before a move.
+Expire the view after a change. Keep private links, user content and full
+responses out of logs.
+
+`services/cockpit_settings.py` resolves the project server-side from the
+requested scope. An unscoped launch also offers the primary checkout of
+the current directory. `templates/cockpit/settings.js` keeps a draft in
+the tab and sends a revision and a merge patch through `preferences`.
+Only an explicit lookup can read tracker choices. Offline mode skips
+lookups. The browser cannot choose a credential for a lookup. Settings and
+registration changes run as jobs too, even offline or before a checkout is
+registered. The job rechecks the checkout and shows the exact change beside
+its question. An unattended server offers a command pinned to the
+installation and path.
 
 A job is one browser action in its own process, so it outlives the page and
 the server. `services/jobs.py` holds both sides.
@@ -222,8 +235,15 @@ the server. `services/jobs.py` holds both sides.
 Files live in the Git common directory under `.wade/delivery/jobs`,
 `job-requests` and `job-terminals`. The next start deletes jobs that ended
 over a week ago. A lock beside the record marks a live job. The kernel
-releases it on any exit, and a read-only sandbox can check it. Short locks
-stay in the temp folder because a sandboxed `wade submit` can write there.
+releases it on any exit, and a read-only sandbox can check it. Launches and
+answers lock there too, since two servers can use different temp folders.
+Other short locks stay in the temp folder because a sandboxed `wade submit`
+can write there.
+
+`job_views.py` applies current exclusions on every read. An excluded action
+shows only that it runs and how to stop it. A server without a developer at
+its terminal can do no more than that for any action. Finish and terminal
+requests carry the session ID from the page.
 
 `Run.job` and `PlanRun.job` link delivery work to the job that owns it.
 `records.controller_alive` needs a live PID and, for a job, its lock.
@@ -233,9 +253,24 @@ Other prompts wait in the job. An explicit stop raises `jobs.Stopped`, which
 unwinds like Ctrl+C and marks the open attempt cancelled. A killed job shows
 as interrupted, and its work resumes from the saved run.
 
+A task page shows `delivery/steps.py`, which turns a run, its PR and the open
+blockers into stages. A check or review counts only for the current commit
+and base. `/api/guide` reads one PR outside the view lock, so a slow GitHub
+cannot hold up another tab. It reuses `coordination.lookup`, `verify` and
+`merging.blockers`. The full merge preview also fetches the target, so it
+stays in the merge job. The page repeats this read every 45 seconds while it
+is visible and something is pending.
+
+`Run.update_only` marks a run that only merges its base. It skips the writer,
+goes straight to closing and refuses a draft PR. A conflict or a failed check
+parks it, and the next resume asks before opening the writer.
+
 The page uses ES modules without a build step. `dom.js` builds plain-text
-nodes, `api.js` holds the key, `jobs.js` watches running actions and
-`terminal.js` embeds a Crossby terminal. Polling reads local files only.
+nodes, `api.js` holds the key and `state.js` the last reading. `app.js`
+follows the address, such as `#/work/KEY`. The server makes the keys, and the
+page drops any other fragment. `today.js`, `work.js`, `evidence.js`,
+`usage.js` and `settings.js` draw one page each. `jobs.js` watches running
+actions from local files, and `terminal.js` embeds a Crossby terminal.
 
 `services/cockpit.py` projects attempt metadata from the same filtered
 `outcomes.collect` result as the review reports. Only current cards receive

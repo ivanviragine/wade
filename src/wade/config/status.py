@@ -10,6 +10,13 @@ EVENT_STAGE: dict[StatusEvent, str] = {
     "draft": "in_progress",
     "merged": "done",
 }
+DEFAULT_NAMES = {
+    "todo": ("To Do", "Open", "Backlog"),
+    "in_progress": ("In Progress",),
+    "in_review": ("In Review",),
+    "blocked": ("Blocked",),
+    "done": ("Done", "Closed"),
+}
 
 
 def status_names(tracker: Tracker) -> dict[str, tuple[str, ...]]:
@@ -17,13 +24,7 @@ def status_names(tracker: Tracker) -> dict[str, tuple[str, ...]]:
         return {"todo": ("open",), "in_progress": ("in_progress",), "done": ("closed",)}
     if tracker.name != ProviderID.CLICKUP and not tracker.status_board:
         return {"todo": ("open",), "done": ("closed",)}
-    names: dict[str, tuple[str, ...]] = {
-        "todo": ("To Do", "Open", "Backlog"),
-        "in_progress": ("In Progress",),
-        "in_review": ("In Review",),
-        "blocked": ("Blocked",),
-        "done": ("Done", "Closed"),
-    }
+    names: dict[str, tuple[str, ...]] = DEFAULT_NAMES.copy()
     if tracker.status_board:
         names["todo"] = ("Todo", *names["todo"])
     names.update(tracker.status_aliases.items())
@@ -48,6 +49,16 @@ def meaning(tracker: Tracker, status: str) -> str | None:
             f"Ambiguous status {status!r} maps to {', '.join(states)}. Check status_aliases."
         )
     return states[0] if states else None
+
+
+def validate_mapping(tracker: Tracker) -> None:
+    """Catch ambiguous edits even when no event rule refers to the conflicting name."""
+    assigned: dict[str, str] = {}
+    for stage, names in status_names(tracker).items():
+        for name in names:
+            previous = assigned.setdefault(name.casefold(), stage)
+            if previous != stage:
+                raise ValueError(f"Ambiguous status {name!r} maps to {previous} and {stage}.")
 
 
 def destination(tracker: Tracker, event: StatusEvent) -> str | None:

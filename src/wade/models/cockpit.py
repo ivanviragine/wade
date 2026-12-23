@@ -26,7 +26,7 @@ class Control(Settings):
     """The server chooses a target. This ID selects it, without conveying approval."""
 
     id: str = Field(default_factory=lambda: uuid4().hex)
-    kind: Literal["start", "link", "task", "pr", "resume", "status", "terminal"] | Offer
+    kind: Literal["start", "link", "task", "pr", "resume", "status", "terminal", "move"] | Offer
     label: str
     project: Alias
     row: int | None = None
@@ -45,6 +45,8 @@ class Operation(Settings):
 
 class Outcome(Settings):
     message: str
+    options: tuple[str, ...] = ()
+    refresh: bool = False
     command: str | None = None
     recovery: Recovery | None = None
     job: str | None = None
@@ -53,10 +55,13 @@ class Outcome(Settings):
 
 
 class JobView(Settings):
-    """One browser action. Its checkout path, process and ticket stay on the server."""
+    """One browser action. Its process and terminal ticket stay on the server.
+
+    The message can include a failed setup command's output, as the terminal would show.
+    """
 
     id: str
-    project: Alias
+    project: str
     label: str
     subject: str
     work: str
@@ -89,6 +94,7 @@ class JobAnswer(Settings):
 class JobCommand(Settings):
     job: str = Field(pattern=r"^[a-f0-9]{32}$")
     action: Literal["stop", "finish", "terminal"]
+    terminal: str | None = None  # The session on screen. The next tool never inherits a click.
 
 
 class Card(Settings):

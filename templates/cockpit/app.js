@@ -1,7 +1,8 @@
 import {linked, request} from "./api.js";
-import {$, clock, el, icon, muted} from "./dom.js";
+import {$, action, clock, copyButton, div, el, icon, muted, span, tag} from "./dom.js";
 import {coverage, standup} from "./evidence.js";
-import {watchJobs} from "./jobs.js";
+import {follow, watchJobs} from "./jobs.js";
+import {createSettings} from "./settings.js";
 import {go, projects, state} from "./state.js";
 import {resetToday, today} from "./today.js";
 import {syncAccounts, usage} from "./usage.js";
@@ -35,7 +36,8 @@ theme.onchange = () => {
 const view = $("#view");
 const notice = $("#notice");
 const title = $("#title");
-const pages = {today, standup, usage, sources: coverage};
+const editor = createSettings({el, div, span, tag, muted, action, icon, copyButton, request, follow});
+const pages = {today, standup, usage, sources: coverage, settings: () => editor.render(state.data.offline)};
 
 // Back, forward and reload all follow the address. Anything else in it is dropped.
 function address() {
@@ -57,7 +59,7 @@ function render() {
   }
   if (page === "work") title.textContent = card ? card.subject : "Work not found";
   $("#back").hidden = page !== "work";
-  $("#date").hidden = page === "work";
+  $("#date").hidden = page === "work" || page === "settings";
   $("#filters").hidden = page !== "today";
   document.title = (document.title.match(/^\(\d+\) /) || [""])[0] + title.textContent + " · WADE";
   view.replaceChildren(card ? workPage(card) : page === "work"
@@ -82,7 +84,10 @@ $(".brand").onclick = () => {
 $("#back").prepend(icon("back"));
 $(".search").prepend(icon("search"));
 $("#refresh").prepend(icon("refresh"));
-$("#refresh").onclick = refresh;
+$("#refresh").onclick = () => {
+  if (state.page === "settings" && !editor.reset()) return;
+  refresh();
+};
 $("#repo").onchange = $("#search").oninput = render;
 document.addEventListener("keydown", e => {
   if (e.key === "/" && state.page === "today" && !document.querySelector("dialog[open]") &&
