@@ -439,6 +439,23 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Leave out what the recipe already decides.** We considered a button to submit unfinished work and one to end a stuck tool by force. The first would skip the writer's own handoff. For the second, Stop already closes the whole process group.
 
 
+## U8 · Plan from the page
+
+**Share the rules, not the command line.** The page could have built a `wade plan` command and run it. Its flags carry rules about what a resume may change and when a saved permission applies. Those rules moved out of the CLI into `plan_session.py`, and both callers use the same summary. The CLI keeps its output and stays a thin layer.
+
+**Edit the text, keep the structure.** A plan is Markdown that reviewers read, so edit it as Markdown. One field per task keeps its file name and place in the bundle. Adding, removing or renaming a task changes the split itself. Leave that to the planner or to files. A prerequisite list in the text wins over the saved one.
+
+**Bind an edit to its version.** Two tabs can hold the same plan, and an action can change it meanwhile. The request and its job both compare the version. The page then shows the older text beside the new plan, because nobody should have to write it twice. An edit also waits while another action works on that plan.
+
+**Ask again before publishing.** `--publish-up-to` approves tasks before they exist, for runs without anyone watching. Someone at the page is watching. Show the exact tasks and ask, whatever permission the plan carries. An offer that was already approved and interrupted continues without a second question.
+
+**Skip publication when the task exists.** A reviewed plan for one existing task can be implemented at once. Say so in the page, since a publish button alone suggested an extra step.
+
+**Say no more than the filters allow.** A plan can name several tasks on different bases. Exclusions apply to the whole plan and to every action on it. When only the tracker knows whether a ClickUp task is excluded, the list shows the plan without its title.
+
+**Keep large text out of the record.** The page reads every action's record on each poll. A pasted plan can reach 2 MB. Save it once in a private file and check its digest before use.
+
+
 ## P5 · Keep the handoff usable
 
 **Keep operator edits in the task checkout.** The installed CLI could collect an observation, but only the old runner could establish authorship. Use the existing parked delivery and the operator's terminal. Confirm the proposal, recheck ownership under the same lock as resume and leave the receipt in the working tree. This keeps one path through edit reconciliation, commit, checks and review. The tracker and the primary checkout stay untouched.

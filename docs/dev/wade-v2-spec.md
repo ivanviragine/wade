@@ -598,6 +598,7 @@ Open `wade ui` for the same daily view across registered repositories. Put curre
 Start implementation with a read-only view. Complete the following interactions for the same release.
 
 - Link work, start a task, resume from a task or PR and act on a suggested status through the same services and confirmations as the CLI. Ask for each decision in the page. Several actions can run at once. Closing the tab or the server cannot cancel them.
+- Write or paste a plan, read its findings, edit it, publish its tasks and start them. Refuse an edit of an older version and keep the developer's text.
 - Run the planner, writer and Comitia in terminals inside the page. Let the developer finish a session or stop an action. List and stop running actions from the CLI too.
 - Attach to the verified live terminal for a managed session through a supported Crossby interface. Reconnect to that session without starting another writer. If the session ended, offer the checkpoint. Include upstream support in the work if needed.
 

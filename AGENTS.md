@@ -321,6 +321,11 @@ IDs and tickets out of it, except in the facts an approval must show.
 the task page and the job panel. It is for display. Never read it as evidence
 for a gate. Offer only the actions `services/cockpit.py` returns for the
 current stage, and let the job repeat every check before it asks.
+Keep the rules for starting, resuming and publishing a plan in
+`services/delivery/plan_session.py`, shared by `wade plan` and the page.
+`services/cockpit_plans.py` turns a browser request into its `PlanOrder`.
+Check exclusions with `delivery_preview.plan_visible`, which covers every
+task in the plan. Refuse a change made on an older version of a plan.
 For interactive writers use Crossby's public terminal API through
 `services/delivery/terminal.py` on PTY hosts. A job always gives its tool a
 browser terminal and fails if it can't. The CLI uses the ordinary subprocess

@@ -964,6 +964,20 @@ you approve, WADE stops and asks you to read it first. **Ask for more
 changes** continues the PR with your own description. The page keeps what
 you chose or typed while other tasks update it.
 
+**Plans** lists the plans saved on this computer. Select **New plan** to
+describe a change, or **Plan first** on a task. You can paste a plan you
+already have, choose the base and recipe, or name approaches for Comitia to
+compare. The planner opens in a terminal inside the page. A plan's page shows
+the findings, each proposed task and what comes next. **Edit this plan**
+changes the text and estimates and sends the new version to the reviewers.
+**Create tasks** asks before anything reaches your tracker. If that is
+interrupted, **Resume publication** adds only what is missing. A plan for a
+task that already exists is ready for **Start implementation** once reviewed.
+
+If another tab changed a plan while you were editing it, WADE refuses the
+older version and shows your text beside the current one. The page doesn't
+offer `--publish-up-to`, which approves tasks before they exist.
+
 On a task's page you can apply, snooze or dismiss a status suggestion.
 Use **Change status** to correct an open task on ClickUp or a GitHub project
 board. Choosing a destination previews it. **Move** writes it after WADE
