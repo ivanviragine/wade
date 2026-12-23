@@ -27,6 +27,10 @@ selected installation. Keep command names and shell quoting correct for a
 Python path with spaces. Preserve user edits on updates and removal.
 The `repo add` confirmation covers the proposed personal files. `--no-hooks`
 keeps the skill offer. A project needs its own settings for managed delivery.
+The cockpit's **Activity & skill** panel uses the same registration and
+installation services. Keep the CLI and skill on the same preview contract
+as **Settings**. To remove a personal tracker override explicitly, use
+`repo add . --use-project-tracker`. Refreshing the skill alone preserves it.
 
 The general skill distinguishes starting work in place (`start`), recording
 an association (`link`) and launching a recipe (`implement`). It translates

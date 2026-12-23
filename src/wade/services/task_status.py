@@ -283,7 +283,13 @@ def _proof(work: Work, scope: str = "") -> str:
 
 
 def _proposal(
-    alias: str, task_id: str, requested: str | None, *, hiding: bool = False, auto: bool = False
+    alias: str,
+    task_id: str,
+    requested: str | None,
+    *,
+    hiding: bool = False,
+    auto: bool = False,
+    expected_work: Work | None = None,
 ) -> Change | str:
     project = _project(alias)
     tracker = personal.tracker(project)
@@ -347,6 +353,18 @@ def _proposal(
             raise ValueError(
                 "No matching verified suggestion. Refresh wade status and check the link."
             )
+    if expected_work and (
+        not expected_work.task
+        or expected_work.task.key != task.key
+        or expected_work.task.status != task.status
+        or expected_work.task.board != task.board
+        or expected_work.task.list_id != task.list_id
+        or expected_work.suggestion != work.suggestion
+        or expected_work.status_event != work.status_event
+        or expected_work.status_mode != work.status_mode
+        or _proof(expected_work) != _proof(work)
+    ):
+        raise ValueError("The task, PR or suggestion changed. Refresh the cockpit.")
     reason = work.status_reason or "verified work in the linked checkout"
     if work.pulls:
         pull = work.pulls[0]
@@ -617,9 +635,11 @@ def _commit(
         return _apply(after, run_id=after.run_id, auto=auto and not after.run_id)
 
 
-def sync(alias: str, task_id: str, *, pr: int | None = None) -> str:
+def sync(
+    alias: str, task_id: str, *, pr: int | None = None, expected_work: Work | None = None
+) -> str:
     """Apply one already approved automatic rule. Never override a hidden suggestion."""
-    before = _proposal(alias, task_id, None, auto=True)
+    before = _proposal(alias, task_id, None, auto=True, expected_work=expected_work)
     if isinstance(before, str):
         return before
     if before.pr is not None and pr is None:
@@ -670,11 +690,14 @@ def update(
     dismiss: bool = False,
     expected: TaskKey | None = None,
     expected_pr: int | None = None,
+    expected_work: Work | None = None,
 ) -> str:
     """Standalone status actions never inherit a run's permission."""
     if sum((snooze, apply, dismiss)) > 1:
         raise ValueError("Choose one of --apply, --dismiss or --snooze.")
-    before = _proposal(alias, task_id, requested, hiding=snooze or dismiss)
+    before = _proposal(
+        alias, task_id, requested, hiding=snooze or dismiss, expected_work=expected_work
+    )
     if isinstance(before, str):
         return before
     task, project = before.task, before.project

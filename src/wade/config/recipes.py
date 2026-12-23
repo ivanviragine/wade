@@ -16,6 +16,7 @@ from wade.models.recipe import (
     ModelChoice,
     Participant,
     Recipe,
+    Recipes,
     ResolvedRecipe,
     Review,
     ReviewChoice,
@@ -147,6 +148,11 @@ def _review(config: DeliveryConfig, name: str, stage: Stage) -> Review | None:
     if review.profile and review.runner not in ("comitia", "magoo"):
         raise ConfigError(f"{name}.{stage} profiles belong to Comitia or Magoo.")
     return review
+
+
+def recipe_defaults() -> Recipes:
+    """Built-in choices for the editor, before any project overrides."""
+    return Recipes(by_complexity=DEFAULTS, definitions=_BUILTINS)
 
 
 def recipe_names(config: DeliveryConfig) -> tuple[str, ...]:

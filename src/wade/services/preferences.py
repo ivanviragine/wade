@@ -167,13 +167,20 @@ def _command(key: str) -> str:
     return shlex.join([sys.executable, "-I", "-m", "wade", "config", "apply", key])
 
 
-def propose(path: Path, edit: Edit) -> Comparison:
+def validate_revision(path: Path, revision: str) -> None:
+    if _current(path)[-1] != revision:
+        raise ConfigError(_STALE)
+
+
+def propose(path: Path, edit: Edit, *, from_editor: bool = False) -> Comparison:
     """Store only the latest preview in this clone. No command runs or files are approved."""
     root, common, current, _, revision = _current(path)
     if edit.revision is not None and edit.revision != revision:
         raise ConfigError(_STALE)
     if current is None:
-        ai = edit.patch.get("ai")
+        # Browser edits are relative to the already displayed first setup.
+        # A CLI proposal may ask to seed a different tool's defaults.
+        ai = None if from_editor else edit.patch.get("ai")
         name = ai.get("default_tool") if isinstance(ai, dict) else None
         tool = (
             AIToolID(name)
@@ -184,7 +191,7 @@ def propose(path: Path, edit: Edit) -> Comparison:
     else:
         source = current
     result = _render(source, edit.patch)
-    if current == result:
+    if current == result and not from_editor:
         raise ConfigError("No settings changed.")
     proposal = Proposal(revision=revision, content=result.decode())
     raw = proposal.model_dump_json().encode()
@@ -193,7 +200,9 @@ def propose(path: Path, edit: Edit) -> Comparison:
     ):
         raise ConfigError("Cannot store this settings preview. Check the size and Git directory.")
     key = _id(proposal)
-    return Comparison(id=key, diff=_diff(current, proposal), command=_command(key))
+    return Comparison(
+        id=key, diff=_diff(current, proposal) or proposal.content, command=_command(key)
+    )
 
 
 def _diff(current: bytes | None, proposal: Proposal) -> str:
@@ -231,8 +240,11 @@ def apply(path: Path, key: str, show: Callable[[str], None]) -> bool:
         hints=(),
     )
     show(f"Local settings · {root / CONFIG_FILENAME}\n{proposal.content}")
-    if current is not None:
+    if current is not None and content != current:
         show(_diff(current, proposal))
     return project_setup.save_setup(
-        setup, draft_only=False, replace=current, continuation=_command(key)
+        setup,
+        draft_only=False,
+        replace=current if current != content else None,
+        continuation=_command(key),
     )

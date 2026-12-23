@@ -86,8 +86,11 @@ def _apply(change: PersonalChange, command: list[str], *, confirm: bool = False)
 def add(
     path: Annotated[Path, typer.Argument(help="Any checkout in the repository.")] = Path("."),
     alias: str | None = typer.Option(None, "--as", help="Short personal name."),
-    no_hooks: bool = typer.Option(
-        False, "--no-hooks", help="Register without collecting hook events."
+    hooks: bool | None = typer.Option(
+        None, "--hooks/--no-hooks", help="Enable or disable activity hooks for this repository."
+    ),
+    use_project_tracker: bool = typer.Option(
+        False, "--use-project-tracker", help="Clear the personal tracker override."
     ),
     exclude: Annotated[
         list[str] | None,
@@ -114,7 +117,8 @@ def add(
         change = registration.add(
             path,
             alias=alias,
-            hooks=False if no_hooks else None,
+            hooks=hooks,
+            use_project_tracker=use_project_tracker,
             exclude=tuple(exclude or ()),
             provider=registration.connection(provider, team_id, list_id, token_env, tasks_file),
             exclude_tasks=tuple(exclude_task or ()),
@@ -122,8 +126,10 @@ def add(
         )
         project = change.after.projects[-1]
         command = ["repo", "add", str(project.root), "--as", project.alias]
-        if no_hooks:
-            command.append("--no-hooks")
+        if hooks is not None:
+            command.append("--hooks" if hooks else "--no-hooks")
+        if use_project_tracker:
+            command.append("--use-project-tracker")
         for flag, value in (
             ("--provider", provider),
             ("--team-id", team_id),

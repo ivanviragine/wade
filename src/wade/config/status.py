@@ -10,6 +10,13 @@ EVENT_STAGE: dict[StatusEvent, str] = {
     "draft": "in_progress",
     "merged": "done",
 }
+DEFAULT_NAMES = {
+    "todo": ("To Do", "Open", "Backlog"),
+    "in_progress": ("In Progress",),
+    "in_review": ("In Review",),
+    "blocked": ("Blocked",),
+    "done": ("Done", "Closed"),
+}
 
 
 def status_names(tracker: Tracker) -> dict[str, tuple[str, ...]]:
@@ -17,13 +24,7 @@ def status_names(tracker: Tracker) -> dict[str, tuple[str, ...]]:
         return {"todo": ("open",), "in_progress": ("in_progress",), "done": ("closed",)}
     if tracker.name != ProviderID.CLICKUP and not tracker.status_board:
         return {"todo": ("open",), "done": ("closed",)}
-    names: dict[str, tuple[str, ...]] = {
-        "todo": ("To Do", "Open", "Backlog"),
-        "in_progress": ("In Progress",),
-        "in_review": ("In Review",),
-        "blocked": ("Blocked",),
-        "done": ("Done", "Closed"),
-    }
+    names: dict[str, tuple[str, ...]] = DEFAULT_NAMES.copy()
     if tracker.status_board:
         names["todo"] = ("Todo", *names["todo"])
     names.update(tracker.status_aliases.items())

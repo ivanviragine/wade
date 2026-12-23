@@ -1,4 +1,4 @@
-"""Resolve only actions offered on a row. Keep approval in the foreground terminal."""
+"""Resolve only actions offered on a row. Keep launches in the foreground terminal."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ from pathlib import Path
 
 from wade.git.checkout import checkout_locations
 from wade.models.cockpit import Click, Control, Operation, Outcome, Overview
+from wade.models.cockpit_settings import StatusRequest
+from wade.models.config import ProviderID
 from wade.models.continuity import WorkLinks
 from wade.models.daily import LocalWork, Work
 from wade.models.recipe import Preview
@@ -85,6 +87,15 @@ def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
             choices.append(Control(project=project, row=index, kind="link", label="Link task"))
 
     if work.task and not offline and not work.uncertain:
+        if (
+            not work.task.closed
+            and len(work.projects) == 1
+            and (
+                work.task.key.provider == ProviderID.CLICKUP
+                or (work.task.board and work.task.board.writable)
+            )
+        ):
+            choices.append(Control(project=work.project, kind="move", label="Change status"))
         if work.suggestion and work.suggestion_project:
             choices.append(
                 Control(
@@ -112,6 +123,44 @@ def select(view: Overview, click: Click) -> Operation:
                     raise ValueError("Only a new link accepts a task ID.")
                 return Operation(control=choice, work=card.work, task_id=click.task_id)
     raise ValueError(_CHANGED)
+
+
+def status(view: Overview, request: StatusRequest) -> Outcome:
+    """One explicit status click, bound to a server-issued control in this view."""
+    op = select(view, Click(id=request.id))
+    action = request.action
+    direct = action in ("move", "choices")
+    if (
+        view.offline
+        or op.control.kind != ("move" if direct else "status")
+        or (action == "move") != (request.status is not None)
+    ):
+        raise ValueError(_CHANGED)
+    _root(op)
+    task, alias = op.work.task, op.control.project
+    assert task
+    if action == "choices":
+        return Outcome(message="Open statuses", options=task_status.choices(alias))
+    number = task.key.task_id
+    if action == "move":
+        assert request.status
+        message = task_status.move(alias, number, request.status, apply=True, expected=task)
+    elif action == "apply" and op.work.status_mode == "automatic":
+        message = task_status.sync(alias, number, pr=op.work.pr_number, expected_work=op.work)
+    else:
+        assert op.work.suggestion
+        message = task_status.update(
+            alias,
+            number,
+            op.work.suggestion,
+            expected=task.key,
+            expected_pr=op.work.pr_number,
+            apply=action == "apply",
+            snooze=action == "snooze",
+            dismiss=action == "dismiss",
+            expected_work=op.work,
+        )
+    return Outcome(message=message, refresh=True)
 
 
 def _local(op: Operation) -> LocalWork:
@@ -258,6 +307,7 @@ def foreground(op: Operation, show: Callable[[Preview], None]) -> Outcome:
             op.work.suggestion,
             expected=task.key,
             expected_pr=op.work.pr_number,
+            expected_work=op.work,
         )
         return Outcome(message=message)
     if op.control.kind == "start":

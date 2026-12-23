@@ -207,10 +207,22 @@ planning, writing, checks and the three review stages.
 
 `services/cockpit_server.py` serves the packaged files in `templates/cockpit/`
 and the shared `assets/wade.png` logo. The header and tab icon work offline.
-Use `services/cockpit_actions.py` to validate choices in the current view,
-then hand the action to the foreground terminal. The browser cannot supply
-a terminal decision. Keep private links, user content and full responses out
-of logs.
+Use `services/cockpit_actions.py` to validate choices in the current view.
+For an explicit status action, pass the displayed task and evidence to
+`task_status`. Reread the current tracker and PR before a move. Expire the
+view after a change. Launch and managed resume still use the foreground
+terminal. Keep private links, user content and full responses out of logs.
+
+`services/cockpit_settings.py` resolves the project server-side from the
+requested scope. An unscoped launch also offers the primary checkout of
+the current directory. `templates/cockpit/settings.js` keeps a draft in
+the tab and sends a revision and a merge patch through `preferences`.
+Only an explicit lookup can read tracker choices. Offline mode skips
+lookups. The browser cannot choose a credential for a lookup. Route
+settings and registration proposals through the same operator queue
+as launches. The foreground rechecks the checkout and displays the
+actual confirmation. A ticket only retrieves progress. Without an
+available operator, offer a command pinned to the installation and path.
 
 `services/cockpit.py` projects attempt metadata from the same filtered
 `outcomes.collect` result as the review reports. Only current cards receive
