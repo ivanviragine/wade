@@ -51,7 +51,8 @@ const status = job => job.question ? "Waiting for you" : job.live && phases[job.
 const tone = job => job.question || job.state === "interrupted" ? "amber" : job.state === "failed" ? "red" : "teal";
 export const describe = job => ({text: status(job), tone: tone(job)});
 // Running first, then the latest result.
-export const jobsFor = work => jobs.filter(job => job.work === work).sort((a, b) => b.live - a.live);
+export const jobsFor = ({key, aliases}) => jobs.filter(job => job.work === key || aliases.includes(job.work))
+  .sort((a, b) => b.live - a.live);
 
 // Keep focus, typed text and the live terminal in place while the rest of the panel changes.
 function redraw(name, key, node, content) {

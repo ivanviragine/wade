@@ -28,7 +28,9 @@ from wade.models.cockpit import (
 from wade.models.outcomes import Execution
 from wade.models.published import PullHealth, ReviewStatus
 from wade.models.run import Run
+from wade.providers import published
 from wade.services import (
+    associations,
     availability,
     cockpit_actions,
     daily,
@@ -38,7 +40,6 @@ from wade.services import (
     time_planning,
 )
 from wade.services.delivery import (
-    alternatives,
     coordination,
     feedback,
     merging,
@@ -58,13 +59,14 @@ def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
     keys: set[str] = set()
     for index in order:
         work = view.work[index]
-        key = cockpit_actions.address(work)
+        key, *others = cockpit_actions.addresses(work)
         while key in keys:  # Two rows can describe the same task or detached checkout.
             key = hashlib.sha256(key.encode()).hexdigest()[:16]
         keys.add(key)
         cards.append(
             Card(
                 key=key,
+                aliases=tuple(others),
                 work=work,
                 subject=daily_views.subject(work),
                 earlier_merge=index in earlier,
@@ -168,11 +170,11 @@ def _project(view: Overview, alias: str) -> Registration:
 
 
 def _offers(
-    run: Run, health: PullHealth, review: ReviewStatus, blockers: list[str]
+    run: Run, health: PullHealth, review: ReviewStatus, blockers: list[str], *, left: bool
 ) -> tuple[Offer, ...]:
     """Best next action first. Each one still asks and checks again in its own job."""
     if health.pr.state == "MERGED":
-        return ("cleanup",) if steps.removable(run) or alternatives.retained(run) else ()
+        return ("cleanup",) if left else ()
     if health.pr.state != "OPEN":
         return ()
     found: list[Offer] = [] if blockers else ["merge"]
@@ -193,13 +195,26 @@ def _offers(
 
 def _selected(view: Overview, selected: GuideRequest) -> tuple[Registration, Run]:
     project = _project(view, selected.project)
-    if not any(
-        row.project == project.alias and row.delivery and row.delivery.run_id == selected.run
-        for card in view.cards
-        for row in card.work.local
+    place = next(
+        (
+            row.location
+            for card in view.cards
+            for row in card.work.local
+            if row.project == project.alias and row.delivery and row.delivery.run_id == selected.run
+        ),
+        None,
+    )
+    run = records.load(project.common_dir, selected.run) if place else None
+    rules = personal.exclusions(project)
+    # An exclusion can be newer than the view on screen.
+    if (
+        not place
+        or not run
+        or not personal.observes(place, rules)
+        or not associations.permitted(run.preview, rules)
     ):
         raise personal.PersonalError("Refresh this work first.")
-    return project, records.load(project.common_dir, selected.run)
+    return project, run
 
 
 def findings(view: Overview, selected: GuideRequest) -> Findings:
@@ -221,35 +236,34 @@ def findings(view: Overview, selected: GuideRequest) -> Findings:
 
 def guide(view: Overview, selected: GuideRequest) -> Guide:
     """Read one delivery's place in its recipe again. Changes nothing here or on GitHub."""
-    project, run = _selected(view, selected)
+    _, run = _selected(view, selected)
     now = datetime.now(UTC)
     if view.offline or run.phase != "published" or not run.pr:
         stopped = run.phase == "parked" and run.next_action
         return Guide(steps=steps.build(run), notes=(stopped,) if stopped else (), checked=now)
     try:
-        health, _ = coordination.lookup(project.root, run.pr.number)
+        health = published.inspect(run.pr)
         coordination.verify(run, health)
         review = coordination.status(health, run)
         # The merge itself also checks the task and target, which can fetch.
         blockers = merging.blockers(health, review)
-        offers = _offers(run, health, review, blockers)
+        left = health.pr.state == "MERGED" and steps.leftover(run)
+        offers = _offers(run, health, review, blockers, left=left)
     except records.DeliveryError as exc:
         # A teammate can push to the PR. The saved stages remain true for this computer.
         return Guide(steps=steps.build(run), notes=(str(exc),), checked=now)
     except SETUP_ERRORS:
         note = "GitHub did not answer. The stages after the pull request are unknown."
-        return Guide(steps=steps.build(run), notes=(note,), checked=now)
+        return Guide(steps=steps.build(run), notes=(note,), pending=True, checked=now)
     return Guide(
-        steps=steps.build(run, health, review, tuple(blockers)),
+        steps=steps.build(run, health, review, tuple(blockers), left=left),
         offers=offers,
         notes=review.notes,
         state=review.state,
-        pending=health.pr.state == "OPEN"
-        and (
-            health.checks in ("PENDING", "EXPECTED")
-            or bool(review.missing)
-            or "UNKNOWN" in (health.merge_state, health.mergeable)
-        ),
+        checks=review.checks,
+        decision=review.decision,
+        open_threads=review.open_threads,
+        pending=health.pr.state == "OPEN" and bool(blockers or review.missing),
         checked=now,
     )
 
