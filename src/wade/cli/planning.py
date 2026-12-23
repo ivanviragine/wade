@@ -45,6 +45,9 @@ def show(plan: PlanRun) -> None:
         )
     if plan.recipe.planner and not plan.bundle:
         typer.echo("Planner    " + literal(_person(plan.recipe.planner)))
+        if "plan_cleanup" in plan.methods:
+            method = plan.target.config.methods.plan_cleanup
+            typer.echo(f"Plan cleanup   {literal(str(method))} · by planner")
     if plan.options:
         typer.echo("Comitia decision-debate · " + literal(" / ".join(plan.options)))
     if plan.approach:

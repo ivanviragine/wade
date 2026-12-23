@@ -16,7 +16,8 @@ from tests.integration.test_delivery import SUBMIT, Host, invoke, response
 from wade.models.plan_bundle import BUNDLE_MARKER
 from wade.models.run import Finding, PlanRun
 from wade.services import approval
-from wade.services.delivery import plan_input, plan_runtime, records
+from wade.services.delivery import plan_input, plan_runtime, preparation, records, writer
+from wade.services.delivery_preview import preview
 from wade.utils.http import HTTPClient
 
 host = test_delivery.host
@@ -90,8 +91,17 @@ def test_inline_repair_continues_original_task_without_spending_code_round(
     plan = saved(host)
     assert plan.phase == "ready" and done.id == work.id and done.pr == PR
     assert done.preview.plan == plan.accepted["PLAN.md"]
-    assert "Specify rollback" in (host.root.parent / "planning.log").read_text()
-    assert "Revert the cap" in (host.root.parent / "writing.log").read_text()
+    planning = (host.root.parent / "planning.log").read_text()
+    writing = (host.root.parent / "writing.log").read_text()
+    assert "Specify rollback" in planning and "Revert the cap" in writing
+    assert planning.count("## Cleanup before handoff") == 2
+    assert planning.index("# Plan cleanup") < planning.index("## Handoff")
+    assert "# Implementation cleanup" not in planning and "# Plan cleanup" not in writing
+    assert (
+        writing.index("## Work")
+        < writing.index("# Implementation cleanup")
+        < writing.index("## Handoff")
+    )
     assert "Revert the cap" in host.review.call_args.args[0].prompt
     assert [(a.stage, a.round, a.focused) for a in done.attempts] == [
         ("planner", 0, False),
@@ -115,11 +125,39 @@ def test_inline_repair_continues_original_task_without_spending_code_round(
     }
 
 
+def test_cleanup_methods_are_frozen_with_their_author_on_the_selected_base(host: Host) -> None:
+    settings = test_delivery.CONFIG.replace(
+        "methods: {writer:",
+        "methods: {plan_cleanup: 'project:implement-test', "
+        "implementation_cleanup: 'path:tidy', writer:",
+    )
+    (host.root / "tidy").mkdir()
+    test_delivery.change_base(host, "tidy/SKILL.md", "Simplify the retry logic.")
+    test_delivery.change_base(host, ".wade.yml", settings)
+    (host.root / "tidy/SKILL.md").write_text("Unapproved cleanup.")
+    out = invoke(*FEATURE, "--preview")
+    assert out.index("Plan cleanup") < out.index("Plan review")
+    assert out.index("Code cleanup") < out.index("Checks")
+    assert "path:tidy" in out and "project:implement-test" in out
+    run = preparation.propose(host.root, preview(host.root, "42", recipe="feature"))
+    assert run.methods["plan_cleanup"] == "Use precise tests."
+    assert run.methods["implementation_cleanup"] == "Simplify the retry logic."
+    assert "Simplify the retry logic." in writer.instructions(run)
+    assert "Unapproved cleanup." not in writer.instructions(run)
+    # A run approved before the new method existed has no cleanup instructions.
+    del run.methods["implementation_cleanup"]
+    assert "## Cleanup before handoff" not in writer.instructions(run)
+    direct = preparation.propose(host.root, preview(host.root, "42"))
+    assert "plan_cleanup" not in direct.methods
+    assert not host.review.called and not host.mutations
+
+
 def test_explicit_handoff_reuses_the_accepted_plan_without_a_planner(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host.review.side_effect = [response(CLEAN), response(PASS)]
     out = invoke("plan", "--issue", "42", "--from", file(host))
+    assert "Plan cleanup" not in out
     job = saved(host)
     assert "reviewed" in out and job.accepted["PLAN.md"].reviewed
     assert not host.pull and "One retry per call" in host.review.call_args.args[0].prompt
@@ -130,6 +168,8 @@ def test_explicit_handoff_reuses_the_accepted_plan_without_a_planner(
     assert not json.loads(invoke("implement", "43", "--preview", "--json"))["plan"]
     request = json.loads(invoke(*FEATURE, "--preview", "--json"))
     assert request["recipe"]["planning"] == "reuse" and not request["recipe"]["planner"]
+    preview = invoke(*FEATURE, "--preview")
+    assert "Plan cleanup" not in preview and "Code cleanup" in preview
     planner(host, monkeypatch, "exit 22")
     out = invoke(*FEATURE)
     assert "Ready for review" in out, out
@@ -367,6 +407,9 @@ def test_collected_plan_uses_the_same_validation_and_reports_usage(
     monkeypatch.setattr(plan_runtime, "preflight_plan_session", Mock())
     assert "reviewed" in invoke("plan", "Robust retries")
     job = saved(host)
+    prompt = adapter.run_plan_session.call_args.args[0].prompt
+    assert prompt.index("# Plan cleanup") < prompt.index("## Handoff")
+    assert "implementation_cleanup" not in job.methods
     assert job.bundle and job.bundle.plans[0].markdown == PLAN
     if split:
         assert BUNDLE_MARKER in adapter.run_plan_session.call_args.args[0].prompt.splitlines()

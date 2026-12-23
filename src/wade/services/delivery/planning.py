@@ -87,7 +87,8 @@ def prepare(
     plan.methods = {
         name: preparation.method_text(root, plan.target.revision, method)
         for name, method in plan.target.config.methods
-        if name in ("planner", "plan_review") and preparation.needs_method(plan.recipe, name)
+        if name in ("planner", "plan_cleanup", "plan_review")
+        and preparation.needs_method(plan.recipe, name)
     }
     if supplied:
         plan.supplied = True

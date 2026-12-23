@@ -9,12 +9,6 @@ If you need a scope decision before continuing, run the command below with one q
 
 {park} 'What needs clarification?'
 
-When ready, run this command from this checkout and wait for the result.
-
-{submit}
-
-If the call times out or reports progress, repeat that command without editing. For repairs, address the returned list and submit again. To dispute a finding, use the same command with --explain and a quoted reason. If WADE needs a decision, show the developer the separate terminal command, wait and retrieve the result. Do not try to give the answer. Once published or parked, report the result and finish.
-
 ## Selected method
 
 {method}
@@ -26,3 +20,13 @@ If the call times out or reports progress, repeat that command without editing. 
 {plan}
 
 {context}
+
+{cleanup}
+
+## Handoff
+
+When ready, run this command from this checkout and wait for the result.
+
+{submit}
+
+If the call times out or reports progress, repeat that command without editing. For repairs, address the returned list and submit again. To dispute a finding, use the same command with --explain and a quoted reason. If WADE needs a decision, show the developer the separate terminal command, wait and retrieve the result. Do not try to give the answer. Once published or parked, report the result and finish.

@@ -133,6 +133,7 @@ def display_preview(result: Preview, *, reuse: bool = False, draft: bool = False
             else "--use-brief skips new planning"
         )
         typer.echo(f"Plan     {literal(_person(recipe.planner))} · {hint}")
+        typer.echo(f"Plan cleanup   {literal(str(config.methods.plan_cleanup))} · by planner")
         typer.echo(f"Plan review    {literal(_review(recipe.plan_review))}")
     else:
         typer.echo("Plan     " + ("reuse accepted plan" if result.plan else "work from the brief"))
@@ -150,6 +151,8 @@ def display_preview(result: Preview, *, reuse: bool = False, draft: bool = False
         )
     role = "Repair writer" if recipe.alternatives else "Writer"
     typer.echo(f"{role}   {literal(_person(recipe.writer))} · {recipe.max_repairs} repairs max")
+    owner = "by each author" if recipe.alternatives else "by writer"
+    typer.echo(f"Code cleanup   {literal(str(config.methods.implementation_cleanup))} · {owner}")
     if recipe.docs_writer:
         typer.echo(
             f"Documentation writer    {literal(_person(recipe.docs_writer))}"

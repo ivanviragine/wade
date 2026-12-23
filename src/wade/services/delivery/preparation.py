@@ -44,7 +44,9 @@ def method_text(root: Path, revision: str, method: SkillRef) -> str:
 
 
 def needs_method(recipe: ResolvedRecipe, role: str) -> bool:
-    choice = getattr(recipe, role)
+    # Each author completes cleanup in the same session, before handing off.
+    owner = {"plan_cleanup": "planner", "implementation_cleanup": "writer"}.get(role, role)
+    choice = getattr(recipe, owner)
     return bool(choice) and (not isinstance(choice, ReviewChoice) or choice.runner == "wade")
 
 
