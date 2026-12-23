@@ -61,6 +61,7 @@ packages = ["src/wade"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "templates" = "wade/templates"
+"assets/wade.png" = "wade/assets/wade.png"
 
 [tool.ruff]
 target-version = "py311"

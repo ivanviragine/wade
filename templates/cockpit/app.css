@@ -69,6 +69,7 @@ header {background:var(--panel); border-bottom:1px solid var(--line)}
 .bar {justify-content:space-between; height:72px; gap:42px}
 .brand {color:var(--teal);font-weight:780; letter-spacing:1.7px; font-size:19px; gap:10px}
 .brand:hover {text-decoration:none}
+.brand img {width:auto; height:44px; border-radius:9px}
 nav {display:flex; height:100%; gap:26px; flex:1}
 nav button {height:100%; border-bottom:3px solid transparent; padding-top:3px;
   color:var(--sub); font-size:14px}
@@ -239,7 +240,7 @@ summary {font-weight:550; color:var(--teal); padding:3px}
   nav button {font-size:13px; gap:5px}
   nav .icon {display:none}
   .brand {font-size:16px; gap:7px}
-  .brand img {width:29px; height:29px}
+  .brand img {height:34px; border-radius:7px}
   .controls {gap:10px}
   #fresh {font-size:11px}
   .secondary,select,.search {font-size:13px; padding:0 10px}

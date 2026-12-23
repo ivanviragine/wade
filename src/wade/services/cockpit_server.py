@@ -14,10 +14,10 @@ from wade.services import approval, cockpit, cockpit_actions, registration
 from wade.utils.templates import get_templates_dir
 
 _ASSETS = {
-    "/": ("index.html", "text/html"),
-    "/app.css": ("app.css", "text/css"),
-    "/app.js": ("app.js", "text/javascript"),
-    "/mark.svg": ("mark.svg", "image/svg+xml"),
+    "/": ("templates/cockpit/index.html", "text/html"),
+    "/app.css": ("templates/cockpit/app.css", "text/css"),
+    "/app.js": ("templates/cockpit/app.js", "text/javascript"),
+    "/wade.png": ("assets/wade.png", "image/png"),
 }
 
 
@@ -34,9 +34,9 @@ class CockpitServer(ThreadingHTTPServer):
         self.operator: Queue[Operation] | None = None
         self.results: dict[str, Outcome] = {}
         self.result_lock = threading.Lock()
-        folder = get_templates_dir() / "cockpit"
+        root = get_templates_dir().parent
         self.assets = {
-            route: ((folder / name).read_bytes(), mime) for route, (name, mime) in _ASSETS.items()
+            route: ((root / name).read_bytes(), mime) for route, (name, mime) in _ASSETS.items()
         }
         super().__init__(("127.0.0.1", 0), _Request)
         self.host = f"127.0.0.1:{self.server_port}"
@@ -95,7 +95,9 @@ class _Request(BaseHTTPRequestHandler):
 
     def _reply(self, status: int, data: bytes = b"", mime: str = "text/plain") -> None:
         self.send_response(status)
-        self.send_header("Content-Type", mime + "; charset=utf-8")
+        if not mime.startswith("image/"):
+            mime += "; charset=utf-8"
+        self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")

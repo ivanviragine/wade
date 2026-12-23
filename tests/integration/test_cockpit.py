@@ -164,15 +164,22 @@ def test_use_a_private_origin_and_explicit_refresh(
             assert server.server_address[0] == "127.0.0.1"
             assert server.url == f"{server.origin}/#{server.token}"
             with httpx.Client(base_url=server.origin, trust_env=False) as client:
-                for file in ["/", "/app.css", "/app.js", "/mark.svg"]:
+                for file in ["/", "/app.css", "/app.js", "/wade.png"]:
                     res = client.get(file)
                     assert res.status_code == 200 and "no-store" in res.headers["cache-control"]
                     assert "frame-ancestors 'none'" in res.headers["content-security-policy"]
-                    assert server.token not in res.text and "code.py" not in res.text
+                    assert server.token.encode() not in res.content
+                    assert b"code.py" not in res.content
                     if file == "/":
+                        assert 'rel="icon" href="/wade.png"' in res.text
+                        assert '<img src="/wade.png"' in res.text
                         assert 'aria-label="Color theme"' in res.text
                         for choice in ("System", "Light", "Dark"):
                             assert f">{choice}</option>" in res.text
+                    elif file == "/wade.png":
+                        assert res.headers["content-type"] == "image/png"
+                        logo = Path(__file__).resolve().parents[2] / "assets" / "wade.png"
+                        assert res.content == logo.read_bytes()
                 endpoint = "/api/today"
                 assert client.get(endpoint).status_code == 404
                 assert client.get("/.git/config").status_code == 404
