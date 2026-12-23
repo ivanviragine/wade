@@ -213,11 +213,15 @@ def _include_edits(run: Run) -> bool:
     if copying and get_conflicted_files(run.checkout):
         raise DeliveryError(f"Resolve and stage the conflicts in {run.checkout} before resuming.")
     paths = ", ".join(change.path for change in state.changes) or "committed edits"
-    question = Authorization(
-        action="include",
-        evidence=fingerprint,
-        description=f"Work changed at {run.checkout} ({paths}). Include and recheck these edits?",
-    )
+    description = f"Work changed at {run.checkout} ({paths}). Include and recheck these edits?"
+    conflicts = ", ".join(get_conflicted_files(run.checkout))
+    if conflicts:
+        # The merge also stages every clean change from the base. Name only what needs a hand.
+        description = (
+            f"Open the writer at {run.checkout} to resolve the merge conflicts in {conflicts}, "
+            "then recheck everything?"
+        )
+    question = Authorization(action="include", evidence=fingerprint, description=description)
     if not approval.confirm_action(question.description, preparation.resume_command(run)):
         return False
     if candidate.fingerprint(run) != fingerprint:
@@ -236,7 +240,12 @@ def _include_edits(run: Run) -> bool:
         run.next_action = None
     else:
         run.phase = "parked"
-        run.next_action = "Inspect the developer's added edits and recheck them before delivery."
+        run.next_action = (
+            f"Resolve the merge conflicts in {conflicts}. Preserve the intent of both sides, "
+            "stage the files and submit."
+            if conflicts
+            else "Inspect the developer's added edits and recheck them before delivery."
+        )
         if run.submission and run.submission.park and run.submission.explanation:
             run.next_action += "\n" + run.submission.explanation
     records.save(run)
@@ -328,6 +337,11 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
         return handoff.progress(run)
     except SETUP_ERRORS as exc:
         run.next_action = str(exc)
+        if run.phase == "closing":
+            # Nothing is closing it any more. Resume retries from the same candidate.
+            run.phase = "parked"
+            run.retry_closing = True
+            run.reply = None
         raise
     finally:
         run.controller = None

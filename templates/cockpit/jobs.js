@@ -1,6 +1,6 @@
 // Actions run in their own processes. This page only watches, answers and asks them to stop.
 import {linked, request} from "./api.js";
-import {$, action, countOf, div, el, icon, label, link, muted, span, tag} from "./dom.js";
+import {$, action, countOf, div, el, icon, label, link, muted, span, stepList, tag} from "./dom.js";
 import {embed} from "./terminal.js";
 
 const dialog = $("#job");
@@ -20,13 +20,14 @@ const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|C
 // Keep no details from an earlier read. An exclusion may be why it left the list.
 const unlisted = {
   project: "WADE", label: "Action", subject: "No longer listed", live: false, state: "interrupted",
-  question: null, terminal: null, facts: [], branch: null, pr: null,
+  question: null, terminal: null, facts: [], steps: [], work: "", branch: null, pr: null,
   message: "WADE no longer lists this action. Check the task for its current state.",
 };
 const followers = new Map();
 let jobs = [];
 let current = null;
 let settled = () => {};
+let changed = () => {};
 let failures = 0;
 let timer;
 let reading;
@@ -48,7 +49,10 @@ function leave() {
 
 const status = job => job.question ? "Waiting for you" : job.live && phases[job.phase] || states[job.state];
 const tone = job => job.question || job.state === "interrupted" ? "amber" : job.state === "failed" ? "red" : "teal";
-export const jobFor = run => run && jobs.find(job => job.live && job.run_id === run);
+export const describe = job => ({text: status(job), tone: tone(job)});
+// Running first, then the latest result.
+export const jobsFor = ({key, aliases}) => jobs.filter(job => job.work === key || aliases.includes(job.work))
+  .sort((a, b) => b.live - a.live);
 
 // Keep focus, typed text and the live terminal in place while the rest of the panel changes.
 function redraw(name, key, node, content) {
@@ -187,6 +191,7 @@ function showPanel() {
   ]);
   redraw("commands", JSON.stringify([job.live, job.terminal, job.can_finish, job.ready]), $("#job-commands"),
     () => [job.live && commands(job)]);
+  redraw("steps", JSON.stringify(job.steps), $("#job-steps"), () => [job.steps.length > 0 && stepList(job.steps)]);
   redraw("facts", JSON.stringify([job.facts, Boolean(job.question)]), $("#job-facts"), () => {
     if (!job.facts.length) return [];
     const list = el("details", "", el("summary", "", "What this action will do"),
@@ -217,6 +222,7 @@ export async function poll() {
     jobs = next;
     failures = 0;
     showPanel();
+    changed();
     if (ended) settled();
     for (const [id, resolve] of followers) {
       const job = jobs.find(item => item.id === id && !item.live);
@@ -251,8 +257,9 @@ export async function follow(id) {
 }
 
 // The page refreshes its evidence once an action ends, never on every tick.
-export async function watchJobs(done) {
-  settled = done;
+export async function watchJobs(on) {
+  settled = on.ended;
+  changed = on.changed;
   await poll();
   let saved;
   try { saved = sessionStorage.getItem("wade-job"); } catch { /* Storage is optional. */ }

@@ -1,6 +1,7 @@
 // Keep the private link out of history, page links, requests and local storage.
-const fromLink = location.hash.slice(1);
-history.replaceState(null, "", "/");
+const page = location.hash.startsWith("#/");
+const fromLink = page ? "" : location.hash.slice(1);
+if (!page) history.replaceState(null, "", "/");
 let secret = fromLink;
 try {
   if (secret) sessionStorage.setItem("wade", secret);

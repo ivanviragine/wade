@@ -317,6 +317,10 @@ prompt into a saved question. Explain a choice with `prompts.note` instead of
 jobs. Never pass that permission through an environment variable or a tool.
 `services/job_views.py` decides what the page can see. Keep paths, process
 IDs and tickets out of it, except in the facts an approval must show.
+`services/delivery/steps.py` is the one projection of a run into stages, for
+the task page and the job panel. It is for display. Never read it as evidence
+for a gate. Offer only the actions `services/cockpit.py` returns for the
+current stage, and let the job repeat every check before it asks.
 For interactive writers use Crossby's public terminal API through
 `services/delivery/terminal.py` on PTY hosts. A job always gives its tool a
 browser terminal and fails if it can't. The CLI uses the ordinary subprocess

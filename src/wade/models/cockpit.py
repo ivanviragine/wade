@@ -17,13 +17,16 @@ from wade.models.daily import Action, Standup, Work
 from wade.models.job import Answer, Fact, JobState, Question
 from wade.models.outcomes import Counts, Review
 from wade.models.recipe import Settings
+from wade.models.steps import Step
+
+Offer = Literal["merge", "review", "update", "cleanup"]
 
 
 class Control(Settings):
     """The server chooses a target. This ID selects it, without conveying approval."""
 
     id: str = Field(default_factory=lambda: uuid4().hex)
-    kind: Literal["start", "link", "task", "pr", "resume", "status", "terminal", "move"]
+    kind: Literal["start", "link", "task", "pr", "resume", "status", "terminal", "move"] | Offer
     label: str
     project: Alias
     row: int | None = None
@@ -61,12 +64,14 @@ class JobView(Settings):
     project: str
     label: str
     subject: str
+    work: str
     created: AwareDatetime
     updated: AwareDatetime
     live: bool
     state: JobState | Literal["interrupted"]
     question: Question | None
     facts: tuple[Fact, ...]
+    steps: tuple[Step, ...]
     message: str
     run_id: str | None
     phase: str | None
@@ -99,6 +104,8 @@ class JobCommand(Settings):
 
 
 class Card(Settings):
+    key: str  # The page address. It selects nothing on the server.
+    aliases: tuple[str, ...] = ()  # Its address before it gained a task or a PR.
     work: Work
     subject: str
     action: Action | None
@@ -119,6 +126,25 @@ class Overview(Settings):
 
 class ReportRequest(Settings):
     project: Alias
+
+
+class GuideRequest(Settings):
+    project: Alias
+    run: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+class Guide(Settings):
+    """The stages of one delivery, and the actions that make sense now, best first."""
+
+    steps: tuple[Step, ...]
+    offers: tuple[Offer, ...] = ()
+    notes: tuple[str, ...] = ()
+    state: str | None = None  # GitHub's current PR state, when it could be read.
+    checks: str | None = None
+    decision: str | None = None
+    open_threads: int | None = None
+    pending: bool = False  # CI, a reviewer or GitHub can still change this by itself.
+    checked: AwareDatetime
 
 
 class AccountWindow(Settings):

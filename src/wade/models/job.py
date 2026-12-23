@@ -59,7 +59,7 @@ class Fact(Settings):
 class JobRequest(Settings):
     """Exact targets the server resolved from a button. Never paths from the browser."""
 
-    kind: Literal["start", "resume"]
+    kind: Literal["start", "resume", "review", "update", "merge", "cleanup"]
     registration: Registration
     task: TaskKey | None = None
     custom_id: str | None = None
@@ -90,6 +90,7 @@ class Job(BaseModel):
     project: str  # A new checkout has no alias yet. It uses its folder name.
     label: str
     subject: str
+    work: str = ""  # The page that shows this work.
     common: Path
     request: JobRequest | SetupOperation
     owner: int | None = Field(default=None, gt=0)

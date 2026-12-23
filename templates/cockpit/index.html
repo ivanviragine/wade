@@ -37,7 +37,7 @@
   <main class="wrap">
     <section id="running" aria-label="Running actions" hidden></section>
     <div class="heading">
-      <div class="title"><h1 id="title">Today</h1><span id="date"></span></div>
+      <div class="title"><a id="back" href="#/today" hidden>Today</a><h1 id="title" tabindex="-1">Today</h1><span id="date"></span></div>
       <div class="filters" id="filters" hidden>
         <label class="search"><input id="search" type="search" placeholder="Find work" aria-label="Find work"></label>
         <select id="repo" aria-label="Filter work by repository"></select>
@@ -47,10 +47,6 @@
     <div id="view"><p>Reading your work…</p></div>
     <noscript>Enable JavaScript to use the cockpit, or run wade today in the terminal.</noscript>
   </main>
-  <dialog id="detail" aria-labelledby="subject">
-    <div class="sheet-head"><span class="eyebrow">Work details</span><button id="close" class="close" aria-label="Close details" autofocus>Close</button></div>
-    <div id="content"></div>
-  </dialog>
   <dialog id="job" aria-labelledby="job-subject">
     <div class="job-side">
       <div class="sheet-head">
@@ -62,6 +58,7 @@
         <div id="job-question" aria-live="polite"></div>
         <div id="job-message" role="status"></div>
         <div id="job-commands"></div>
+        <div id="job-steps"></div>
         <div id="job-facts"></div>
       </div>
     </div>

@@ -14,6 +14,7 @@ from crossby import api
 from wade.config.loader import ConfigError
 from wade.models.cockpit import (
     Click,
+    GuideRequest,
     JobAnswer,
     JobCommand,
     JobQuery,
@@ -41,7 +42,19 @@ _ASSETS = {
     "/settings.css": ("templates/cockpit/settings.css", "text/css"),
     **{
         f"/{name}.js": (f"templates/cockpit/{name}.js", "text/javascript")
-        for name in ("app", "api", "dom", "jobs", "settings", "terminal")
+        for name in (
+            "api",
+            "app",
+            "dom",
+            "evidence",
+            "jobs",
+            "settings",
+            "state",
+            "terminal",
+            "today",
+            "usage",
+            "work",
+        )
     },
     "/wade.png": ("assets/wade.png", "image/png"),
 }
@@ -51,6 +64,7 @@ _JOBS = ("/api/jobs", "/api/answer", "/api/job")
 _LIMITS = {
     "/api/today": 4096,
     "/api/report": 4096,
+    "/api/guide": 4096,
     "/api/accounts": 4096,
     "/api/action": 4096,
     "/api/jobs": 4096,
@@ -207,6 +221,19 @@ class _Request(BaseHTTPRequestHandler):
                 return self._reply(503)
             finally:
                 ui.account_lock.release()
+            return self._reply(200, payload.encode(), "application/json")
+        if self.path == "/api/guide":
+            # Waiting for GitHub must not hold up a refresh, an action or another tab.
+            view = ui.view
+            if view is None:
+                return self._reply(409)
+            try:
+                selected = GuideRequest.model_validate_json(body)
+                payload = cockpit.guide(view, selected).model_dump_json()
+            except registration.PERSONAL_ERRORS:
+                return self._reply(400)
+            except Exception:
+                return self._reply(500)
             return self._reply(200, payload.encode(), "application/json")
         # A browser can pre-open idle connections. Serve these independently,
         # but run the synchronous local services once per explicit action.

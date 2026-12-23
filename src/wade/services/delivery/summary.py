@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from wade.models.job import Fact
+from wade.models.published import MergePreview
 from wade.models.recipe import Participant, Preview, ReviewChoice
 from wade.services import requirements
 from wade.services.delivery.publication import reference
@@ -108,3 +109,20 @@ def facts(request: Preview, *, reuse: bool = False, draft: bool = False) -> tupl
     add("Before push", review(implementation))
     add("On ready PR", review(recipe.pr_review))
     return tuple(found)
+
+
+def merge_facts(offer: MergePreview) -> tuple[Fact, ...]:
+    """What the merge question covers, beside the exact commits it names."""
+    review = offer.review
+    passed = [f"{r.name} · {r.result}" for r in review.reviews if r.head == review.head]
+    found = (
+        (
+            "Target",
+            f"{review.base} at {offer.base_head[:10]} · {offer.method or 'no merge method'}",
+        ),
+        ("Task", offer.reference),
+        ("CI", review.checks or "No CI checks"),
+        ("Reviews", "\n".join(passed) or "None on this commit"),
+        ("Open threads", str(review.open_threads)),
+    )
+    return tuple(Fact(label=label, value=literal(value)) for label, value in found)

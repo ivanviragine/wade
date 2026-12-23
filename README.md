@@ -419,6 +419,7 @@ wade resume --pr 107                        # same session by PR
 wade resume --pr 107 --json                 # may refresh and save a verified PR link
 wade resume --pr 107 --offline --json       # inspect only what is saved locally
 wade resume --pr 107 --work 'Add a test'    # new work on a delivered PR
+wade resume --pr 107 --update               # merge the latest base and recheck
 ```
 
 Close the parked writer before resuming in another terminal. If it is still
@@ -922,8 +923,8 @@ Select the WADE logo to return to **Today** and clear the filters.
 
 Open **Today** for the same queue as `wade today`, including changes made
 outside a WADE run. Filter by repository, search with `/`, or select a row to
-inspect the checkout, parked notes, PR checks, status suggestion and review
-results. **Standup** shows the evidence for each observation. Copying an
+open its page with the checkout, parked notes, PR checks, status suggestion
+and review results. **Standup** shows the evidence for each observation. Copying an
 update only puts text on your clipboard.
 
 **Sources** lists timestamps, gaps and cached observations. Use **Refresh**
@@ -944,7 +945,20 @@ a new reading. Run history and token counts update with the main **Refresh**
 button. Start with `--quota TOOL/MODEL` for a model-specific capacity preview.
 `--offline` keeps local history available and skips account and capacity checks.
 
-In **Today**, open a task to apply, snooze or dismiss a status suggestion.
+A task's page lists the stages of its recipe, from the plan to cleanup, with
+the checks, findings and reviewers that each one waits for. The page offers
+only what fits the current stage. On a published PR that can be
+**Request review**, **Merge**, **Update and recheck** or **Clean up**. The
+stages after the PR come from GitHub. While the page is open and something
+is pending, it checks again every 45 seconds. Each task has its own address,
+so the browser's back button and a reload keep your place.
+
+**Update and recheck** merges the latest base into the PR, then runs the
+checks and review again. The question at the start also covers a writer for
+repairs. A merge conflict pauses the work, and **Resume** asks before the writer
+resolves it. It is the same as `wade resume --pr 107 --update`.
+
+On a task's page you can apply, snooze or dismiss a status suggestion.
 Use **Change status** to correct an open task on ClickUp or a GitHub project
 board. Choosing a destination previews it. **Move** writes it after WADE
 rechecks the task. Opening a page or refreshing never moves a task.

@@ -380,6 +380,8 @@ class CheckResult(Settings):
     inputs: str
     passed: bool
     detail: str
+    head: str | None = Field(None, exclude_if=unset)
+    base: str | None = Field(None, exclude_if=unset)
     at: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
@@ -479,6 +481,8 @@ class Run(BaseModel):
     instructions: str | None = None
     feedback: Feedback | None = None
     retry_closing: bool = False
+    # Sync the base and recheck. No new work was asked for.
+    update_only: bool = Field(False, exclude_if=unset)
 
     @property
     def destination_branch(self) -> str:

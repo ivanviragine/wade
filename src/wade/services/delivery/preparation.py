@@ -192,6 +192,9 @@ def authorize(run: Run, continuation: str) -> bool:
             extra += f" Update origin/{run.pr_branch}{ready}."
     if run.feedback:
         extra = (extra + " " + feedback.authorization(run.feedback)).strip()
+    if run.update_only:
+        latest = f"Merge the latest {request.target.base} first."
+        extra = f"{latest} Start a writer only for repairs. {extra}".strip()
     if reviews := magoo.preflight(run):
         extra = (reviews + " " + extra).strip()
     question = Authorization(

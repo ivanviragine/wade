@@ -139,14 +139,16 @@ def _joins(job: Job, asked: JobRequest | SetupOperation) -> bool:
     if not isinstance(asked, JobRequest) or not isinstance(job.request, JobRequest):
         return False
     if asked.run_id:
-        return job.run_id == asked.run_id
+        return asked.run_id in (job.run_id, job.request.run_id)
     return asked.task is not None and (asked.kind, asked.task) == (
         job.request.kind,
         job.request.task,
     )
 
 
-def launch(request: JobRequest | SetupOperation, *, label: str, subject: str) -> Job:
+def launch(
+    request: JobRequest | SetupOperation, *, label: str, subject: str, work: str = ""
+) -> Job:
     """A second click on the same work joins the action that already owns it."""
     common = _place(request).common_dir
     with launching(common):
@@ -156,7 +158,7 @@ def launch(request: JobRequest | SetupOperation, *, label: str, subject: str) ->
                     return job
             elif job.state == "starting":
                 _never_started(job)  # A slow process must not run beside its replacement.
-        return start(request, label=label, subject=subject)
+        return start(request, label=label, subject=subject, work=work)
 
 
 def _never_started(job: Job) -> None:
@@ -174,7 +176,7 @@ def _reap(child: subprocess.Popen[bytes], job: Job) -> None:
             _never_started(latest)
 
 
-def start(request: JobRequest | SetupOperation, *, label: str, subject: str) -> Job:
+def start(request: JobRequest | SetupOperation, *, label: str, subject: str, work: str = "") -> Job:
     """The caller has checked the selection and that a developer started the server."""
     project = _place(request)
     for old in history([project.common_dir]):
@@ -184,6 +186,7 @@ def start(request: JobRequest | SetupOperation, *, label: str, subject: str) -> 
         project=project.alias or project.root.name,
         label=label,
         subject=subject,
+        work=work,
         common=project.common_dir,
         request=request,
     )

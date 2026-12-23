@@ -12,7 +12,7 @@ from wade.models.cockpit_settings import SetupOperation
 from wade.models.job import Job, Question
 from wade.models.run import Run
 from wade.services import associations, cockpit_settings, daily, jobs, personal
-from wade.services.delivery import handoff, plan_input, records
+from wade.services.delivery import handoff, plan_input, records, steps
 from wade.services.delivery.records import DeliveryError
 
 _SHOWN = 20  # Older results stay in the delivery history.
@@ -79,6 +79,8 @@ def _hidden(job: Job) -> JobView:
         terminal=None,
         can_finish=False,
         ready=False,
+        work="",
+        steps=(),
     )
 
 
@@ -135,12 +137,14 @@ def _view(job: Job, *, full: bool) -> JobView:
         project=job.project,
         label=job.label,
         subject=job.subject,
+        work=job.work,
         created=job.created,
         updated=job.updated,
         live=live,
         state="waiting" if question else job.state if live or job.ended else "interrupted",
         question=question,
         facts=job.facts if full else (),
+        steps=steps.build(run) if run else (),
         message=message,
         run_id=job.run_id,
         phase=run.phase if run else "planning" if live and job.plan_id else None,

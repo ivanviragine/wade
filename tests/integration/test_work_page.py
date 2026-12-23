@@ -1,0 +1,285 @@
+"""The guided page for one task: its stages, and the actions that follow a published PR."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import pytest
+
+from tests.integration import test_delivery, test_delivery_status, test_pr_coordination
+from tests.integration.delivery_project import fake_writer, git
+from tests.integration.test_cockpit_actions import browser, execute, refresh, select
+from tests.integration.test_delivery import SUBMIT, change_base, invoke, response
+from tests.integration.test_pr_coordination import GitHub, deliver
+from wade.models.activity import Exclusions
+from wade.models.cockpit import Guide, GuideRequest, Offer
+from wade.models.run import Run
+from wade.providers import published
+from wade.services import cockpit, cockpit_actions, jobs, personal
+from wade.services.cockpit_server import CockpitServer
+from wade.services.delivery import publication
+
+host = test_delivery.host
+site = test_pr_coordination.site
+
+
+@pytest.fixture
+def act(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> Callable[[Offer | str], str]:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(site.host, monkeypatch)
+
+    def run(kind: str) -> str:
+        view = cockpit.overview("client", offline=False, quota=None)
+        return execute(cockpit_actions.select(view, select(view, kind)))
+
+    return run
+
+
+def read(site: GitHub, *, offline: bool = False) -> Guide:
+    view = cockpit.overview("client", offline=offline, quota=None)
+    return cockpit.guide(view, GuideRequest(project="client", run=site.host.saved().id))
+
+
+def states(guide: Guide) -> dict[str, str]:
+    return {step.label: step.state for step in guide.steps}
+
+
+def test_guide_follows_the_pr_to_its_merge_and_cleanup(
+    site: GitHub, act: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    site.ci = "PENDING"
+    guide = read(site)
+    assert [step.label for step in guide.steps] == [
+        *("Write", "Checks", "Review", "Pull request", "CI", "PR review", "Merge", "Clean up")
+    ]
+    found = states(guide)
+    assert found["Pull request"] == "done" and found["CI"] == "active"
+    assert found["PR review"] == "waiting" and found["Merge"] == "waiting"
+    assert guide.pending and not guide.offers
+    [merge] = [step for step in guide.steps if step.label == "Merge"]
+    assert "CI is PENDING." in merge.lines
+    assert "Not ready to merge" in act("merge") and site.host.pull["state"] == "OPEN"
+
+    site.ci = "SUCCESS"
+    site.codex(site.head)
+    guide = read(site)
+    assert guide.offers == ("merge",) and not guide.pending
+    assert states(guide)["PR review"] == "done"
+    assert (guide.checks, guide.open_threads) == ("SUCCESS", 0)
+    assert "Clean up only after the merge" in act("cleanup")
+    site.host.prompt.reset_mock()
+    site.host.prompt.side_effect = [True, False]
+    assert "Kept the local checkout" in act("merge")
+    assert site.host.prompt.call_args_list[0].args[0].startswith("Merge https://")
+    guide = read(site)
+    assert guide.state == "merged" and guide.offers == ("cleanup",)
+    found = states(guide)
+    assert found["CI"] == found["PR review"] == found["Merge"] == "done"
+    assert found["Clean up"] == "waiting"
+
+    site.host.prompt.side_effect = None
+    assert "Removed the clean" in act("cleanup")
+    assert not run.checkout.exists()
+
+
+def test_review_request_is_offered_only_while_one_is_outstanding(
+    site: GitHub, act: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site.host.prompt.side_effect = lambda text, _: not text.startswith("Request")
+    deliver(site, monkeypatch)
+    assert not site.requests
+    guide = read(site)
+    assert guide.offers == ("review",)
+    site.host.prompt.side_effect = None
+    assert "Requested codex" in act("review")
+    assert len(site.requests) == 1
+    assert "review" not in read(site).offers
+
+
+def test_a_comment_is_not_an_approval(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(site.host, monkeypatch)
+    rules = test_delivery.CONFIG + "recipes: {defaults: {pr_review: false}}\n"
+    change_base(site.host, ".wade.yml", rules)
+    fake_writer(site.host.root, monkeypatch, f"echo fix > fix.py\n{SUBMIT} > ../first\n")
+    invoke("implement", "42")
+    detail = {step.label: step.detail for step in read(site).steps}
+    assert detail["PR review"] == "Not required"
+    site.review("teammate", site.head, "COMMENTED")
+    detail = {step.label: step.detail for step in read(site).steps}
+    assert detail["PR review"] == "Not required"
+    site.review("teammate", site.head)
+    detail = {step.label: step.detail for step in read(site).steps}
+    assert detail["PR review"] == "Approved"
+
+
+def test_update_merges_the_base_and_rechecks_without_a_writer(
+    site: GitHub, act: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = deliver(site, monkeypatch)
+    assert "update" not in read(site).offers
+    change_base(site.host, "other.py", "from a teammate")
+    assert "update" in read(site).offers
+    fake_writer(site.host.root, monkeypatch, "touch ../unexpected\n")
+    site.host.prompt.reset_mock()
+    assert "/pull/107" in act("update")
+    asked = site.host.prompt.call_args_list[0].args[0]
+    assert "Merge the latest integration first" in asked and "only for repairs" in asked
+    run = site.host.saved()
+    assert run.id != first.id and run.pr == first.pr and run.update_only
+    assert run.phase == "published" and run.head == site.head != first.head
+    assert git(run.checkout, "show", "HEAD:other.py") == "from a teammate"
+    assert run.checks and {check.head for check in run.checks} == {run.head}
+    assert not (run.checkout.parent / "unexpected").exists()
+    assert "update" not in read(site).offers
+
+
+def test_a_conflicting_base_waits_for_the_developer_before_a_writer(
+    site: GitHub, act: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deliver(site, monkeypatch)
+    delivered = site.head
+    change_base(site.host, "fix.py", "another fix")
+    site.state = "DIRTY"
+    assert read(site).offers[0] == "update"
+    assert "conflicts in fix.py" in act("update")
+    run = site.host.saved()
+    assert run.phase == "parked" and site.head == delivered
+    guide = read(site)
+    assert "conflicts in fix.py" in guide.notes[0] and states(guide)["Write"] == "done"
+
+    script = f"echo both > fix.py\ngit add fix.py\n{SUBMIT} > ../second\n"
+    fake_writer(site.host.root, monkeypatch, script)
+    site.host.prompt.reset_mock()
+    assert "/pull/107" in act("task")
+    assert "resolve the merge conflicts in fix.py" in site.host.prompt.call_args_list[0].args[0]
+    run = site.host.saved()
+    assert run.phase == "published" and run.head == site.head
+    assert git(run.checkout, "show", "HEAD:fix.py") == "both"
+    assert len(git(run.checkout, "rev-list", "--parents", "-1", "HEAD").split()) == 3
+
+
+def test_a_failed_check_after_an_update_goes_to_a_writer(
+    site: GitHub, act: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deliver(site, monkeypatch)
+    rules = git(site.host.root, "show", "origin/integration:.wade.yml")
+    checks = rules.replace(test_delivery.CHECK, "test ! -e other.py")
+    change_base(site.host, ".wade.yml", checks)
+    change_base(site.host, "other.py", "from a teammate")
+    script = f"git rm -q other.py\n{SUBMIT} > ../repaired\n"
+    fake_writer(site.host.root, monkeypatch, script)
+    site.host.prompt.reset_mock()
+    message = act("update")
+    asked = [call.args[0] for call in site.host.prompt.call_args_list]
+    assert "Start a writer only for repairs" in asked[0], message
+    run = site.host.saved()
+    assert run.repairs == 1 and run.phase == "published" and run.head == site.head
+    assert not (run.checkout / "other.py").exists()
+
+
+@pytest.mark.parametrize("moment", ["review", "push"])
+def test_an_update_never_marks_a_draft_ready(
+    site: GitHub, act: Callable[[str], str], monkeypatch: pytest.MonkeyPatch, moment: str
+) -> None:
+    first = deliver(site, monkeypatch)
+    change_base(site.host, "other.py", "from a teammate")
+    review, push = site.host.review.side_effect, publication._push
+
+    def draft(*_: object) -> object:
+        site.host.pull["isDraft"] = True
+        return response(test_delivery.PASS)
+
+    def pushed(run: Run, head: str) -> None:
+        push(run, head)
+        site.host.pull["isDraft"] = True
+
+    if moment == "review":
+        site.host.review.side_effect = draft
+    else:
+        monkeypatch.setattr(publication, "_push", pushed)
+    assert "now a draft" in act("update")
+    monkeypatch.setattr(publication, "_push", push)
+    run = site.host.saved()
+    assert run.id != first.id and run.phase == "parked" and run.retry_closing
+    assert site.host.pull["isDraft"] and (site.head == first.head) == (moment == "review")
+
+    site.host.review.side_effect = review
+    site.host.pull["isDraft"] = False
+    assert "/pull/107" in act("task")  # Resume retries the same candidate without a writer.
+    assert site.host.saved().id == run.id and site.head == site.host.saved().head
+    site.host.pull["isDraft"] = True
+    assert "update" not in read(site).offers
+    assert "ready" in invoke("resume", "--pr", "107", "--update", code=1)
+
+
+def test_cli_offers_the_same_update(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    first = deliver(site, monkeypatch)
+    change_base(site.host, "other.py", "from a teammate")
+    for extra in (("--work", "More"), ("--offline",), ("--json",)):
+        invoke("resume", "--pr", "107", "--update", *extra, code=2)
+    invoke("resume", "--update", code=2)
+    assert "/pull/107" in invoke("resume", "--pr", "107", "--update")
+    assert site.host.saved().id != first.id
+
+
+def test_steps_follow_a_repair_and_a_parked_run(
+    site: GitHub, act: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failing = test_delivery.CONFIG.replace(test_delivery.CHECK, "test -e missing.py")
+    change_base(site.host, ".wade.yml", failing)
+    fake_writer(site.host.root, monkeypatch, f"echo fix > fix.py\n{SUBMIT} > ../first || true\n")
+    assert "parked" in invoke("implement", "42")
+    guide = read(site)
+    assert states(guide) | {"Write": "waiting", "Checks": "failed"} == states(guide)
+    [checks] = [step for step in guide.steps if step.label == "Checks"]
+    assert checks.detail == "0 of 1 passed" and "failed" in checks.lines[0]
+    assert guide.notes and not guide.offers and guide.state is None
+
+
+def test_guide_reads_only_visible_runs_and_survives_a_silent_github(
+    site: GitHub, act: Callable[[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = deliver(site, monkeypatch)
+    selected = {"project": "client", "run": run.id}
+    with CockpitServer("client", offline=False, quota=None) as ui, browser(ui) as tab:
+        assert tab.post("/api/guide", json=selected).status_code == 409
+        kinds = refresh(tab)
+        assert {"merge", "review", "update", "cleanup"} <= set(kinds) and "task" not in kinds
+        assert tab.post("/api/guide", json=selected).json()["state"] == "open"
+        for wrong in (
+            {**selected, "run": "0" * 32},
+            {**selected, "project": "other"},
+            {**selected, "path": str(run.checkout)},
+        ):
+            assert tab.post("/api/guide", json=wrong).status_code == 400
+        # Without a developer at a terminal the page hands over the exact command.
+        ui.launches = False
+        shown = tab.post("/api/action", json={"id": kinds["update"]}).json()
+        assert shown["command"] == "wade resume --update --repo client --pr 107"
+        with monkeypatch.context() as context:
+
+            def silent(*_: object) -> None:
+                raise OSError("PRIVATE")
+
+            context.setattr(published, "inspect", silent)
+            guide = tab.post("/api/guide", json=selected).json()
+            assert guide["pending"]  # Keep asking. The next reading can succeed.
+            assert "GitHub did not answer" in guide["notes"][0] and "PRIVATE" not in str(guide)
+            assert guide["steps"][-1]["state"] == "next" and not guide["offers"]
+        with monkeypatch.context() as context:
+            # Newer than the view this page still shows.
+            context.setattr(personal, "exclusions", lambda _: Exclusions(tasks=("42",)))
+            assert tab.post("/api/guide", json=selected).status_code == 400
+        # A second action on this PR joins the first instead of racing it.
+        ui.launches = True
+        monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
+        monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
+        one = tab.post("/api/action", json={"id": kinds["review"]}).json()["job"]
+        assert tab.post("/api/action", json={"id": kinds["merge"]}).json()["job"] == one
+        assert ui.view
+        [card] = [c for c in ui.view.cards if any(row.delivery for row in c.work.local)]
+        [job] = tab.post("/api/jobs", json={}).json()["jobs"]
+        assert job["work"] == card.key and "/" not in card.key
+    assert read(site, offline=True).state is None

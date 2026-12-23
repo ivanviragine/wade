@@ -256,9 +256,31 @@ Other prompts wait in the job. An explicit stop raises `jobs.Stopped`, which
 unwinds like Ctrl+C and marks the open attempt cancelled. A killed job shows
 as interrupted, and its work resumes from the saved run.
 
+A task page shows `delivery/steps.py`, which turns a run, its PR and the open
+blockers into stages. A check or review counts only for the current commit
+and base. `/api/guide` reads one PR outside the view lock, so a slow GitHub
+cannot hold up another tab. It reuses `coordination.lookup`, `verify` and
+`merging.blockers`. The full merge preview also fetches the target, so it
+stays in the merge job. The page repeats this read every 45 seconds while it
+is visible and something still blocks the merge, or GitHub did not answer. Each
+read applies the current exclusions, which can be newer than the view.
+
+A card's `key` comes from its task, then its PR, then its checkout. `aliases`
+keeps the earlier addresses, so a page and its running action survive a new
+link or PR.
+
+`Run.update_only` marks a run that only merges its base. It skips the writer,
+goes straight to closing and refuses a draft PR, including one that changed
+during the review. A conflict parks it, and the next resume asks before opening
+the writer. A failed check or review opens the writer for a repair, as the
+launch question says.
+
 The page uses ES modules without a build step. `dom.js` builds plain-text
-nodes, `api.js` holds the key, `jobs.js` watches running actions and
-`terminal.js` embeds a Crossby terminal. Polling reads local files only.
+nodes, `api.js` holds the key and `state.js` the last reading. `app.js`
+follows the address, such as `#/work/KEY`. The server makes the keys, and the
+page drops any other fragment. `today.js`, `work.js`, `evidence.js`,
+`usage.js` and `settings.js` draw one page each. `jobs.js` watches running
+actions from local files, and `terminal.js` embeds a Crossby terminal.
 
 `services/cockpit.py` projects attempt metadata from the same filtered
 `outcomes.collect` result as the review reports. Only current cards receive

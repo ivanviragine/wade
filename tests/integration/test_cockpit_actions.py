@@ -100,8 +100,14 @@ def test_browser_links_only_the_offered_branch_and_recovers_the_same_checkpoint(
         git("switch", "-q", "feature/checkout")
         assert "Linked to PAY-142" in tab.post("/api/action", json=link).json()["message"]
         assert tab.post("/api/action", json=link).status_code == 400
+        before = ui.view
         # Another tab's refresh leaves these buttons working. Their targets are checked again.
         refresh(tab)
+        # The page for this checkout stays reachable under its task.
+        assert before and ui.view
+        [old] = [c.key for c in before.cards if any(x.kind == "link" for x in c.controls)]
+        [card] = [c for c in ui.view.cards if old in c.aliases]
+        assert card.work.task and card.key != old
         started = tab.post("/api/action", json={"id": current["start"]})
         assert "wade implement -- 86Ab" in started.json()["command"]
         result("park", "--next", "Try a second worker")
@@ -142,7 +148,7 @@ def test_a_repeated_start_joins_the_running_action(
         spawn.assert_called_once()
 
 
-def test_start_and_resume_by_task_and_pr_reuse_one_controller(
+def test_start_and_resume_reuse_one_controller_until_delivery(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     test_delivery_status.register(monkeypatch)
@@ -168,10 +174,12 @@ def test_start_and_resume_by_task_and_pr_reuse_one_controller(
     fake_writer(host.root, monkeypatch, f"{SUBMIT} > ../first\n")
     assert act("task")
     assert host.saved().phase == "published" and host.saved().id == saved.id
-    fake_writer(host.root, monkeypatch, "touch ../unexpected\n")
-    for kind in ("pr", "task"):
-        assert "/pull/107" in act(kind)
-    assert host.saved().id == saved.id and not (saved.checkout.parent / "unexpected").exists()
+    # A delivered PR has its own actions. Resuming it would only repeat its address.
+    view = cockpit.overview("client", offline=False, quota=None)
+    [card] = [c for c in view.cards if any(row.delivery for row in c.work.local)]
+    assert {c.kind for c in card.controls if c.row is not None} == {
+        *("merge", "review", "update", "cleanup")
+    }
 
 
 def test_stale_suggestion_cannot_move_a_different_task(

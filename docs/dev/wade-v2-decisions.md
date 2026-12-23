@@ -417,7 +417,22 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Show what failed.** A setup command's output is often the only clue to a broken launch. Keep it in the result, as the terminal would. The record is private, stays on this machine and goes away after a week.
 
-**Leave ordinary records readable.** Someone trying this version can return to an earlier v2 build. Delivery records refuse unknown fields, so omit a new field at its default and clear the link to an action once it ends. Finish running actions before switching back. A killed action leaves its link in the record, so resume that task once with this version first.
+**Leave ordinary records readable.** Someone trying this version can return to an earlier v2 build. Delivery records refuse unknown fields, so omit a new field at its default and clear the link to an action once it ends. A check now names its commit and base, which an earlier build refuses, also in a finished delivery. Until v2 is released, return to an earlier build only in a clone without deliveries from this one.
+
+
+## U7 · Guide a task through its delivery
+
+**Show stages, offer the next action.** A list of commands leaves the developer to work out which one applies. Show the recipe's own stages with the reason each one waits, and offer only the actions that fit. A published PR gets **Request review**, **Merge**, **Update and recheck** or **Clean up** in place of Resume, which had nothing left to resume. Cleanup waits for a verified merge.
+
+**Project the stages once.** The task page and the job panel both use `delivery/steps.py`. A receipt counts only for the current commit and base, so an earlier pass never looks current. The projection grants nothing. The job repeats the real checks before it asks, because GitHub can change after the page was drawn.
+
+**Keep the page's reading light.** Reuse the lookup, the ownership check and the shared list of blockers. The full merge preview can fetch, so leave it to the merge job. Read again every 45 seconds, only while the page is visible and something still blocks the merge. A push channel would add a second protocol for the same small answer.
+
+**Update without a writer.** A PR behind its base needs a merge and fresh checks, not a new session. Save that intent on the run, so a resume after an interruption does the same thing. Refuse drafts, because their work is unfinished. We first planned to send a conflict straight to the writer. A second opinion pointed out that this starts paid work nobody approved. Every delivery now pauses on a merge conflict, names the files and asks on resume. A failed check is different. The launch question already covers a writer for repairs, within the recipe's limit.
+
+**Give each task an address.** Back, reload and a duplicated tab should work as on any site. The server makes the key from the task, PR or checkout, and keeps the earlier ones as aliases when work gains a task or a PR. The private link stays out of the address and the history, so a copied address alone opens nothing in a fresh tab.
+
+**Leave out what the recipe already decides.** We considered a button to submit unfinished work and one to end a stuck tool by force. The first would skip the writer's own handoff. For the second, Stop already closes the whole process group.
 
 
 ## P5 · Keep the handoff usable

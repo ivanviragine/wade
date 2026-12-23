@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -10,18 +11,21 @@ from typing import Any
 import pytest
 from playwright.sync_api import expect
 
-from tests.integration import test_daily
+from tests.integration import test_daily, test_delivery_status, test_pr_coordination
 from tests.integration.delivery_project import fake_writer
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_delivery import SUBMIT, Host
 from tests.integration.test_jobs import _CHILD as CHILD
 from tests.integration.test_jobs import Page as Api
 from tests.integration.test_jobs import deliver, reload, until
+from tests.integration.test_pr_coordination import GitHub
 from wade.models.job import Job
-from wade.services import jobs, personal
+from wade.services import approval, job_worker, jobs, personal
 from wade.services.cockpit_server import CockpitServer
 
 project = test_daily.project
+site = test_pr_coordination.site
+_CONFIRM = approval.confirm_action
 
 
 def test_start_type_and_finish_a_task_without_leaving_the_page(
@@ -105,6 +109,74 @@ def test_two_tasks_run_while_one_waits_and_the_other_is_stopped(
         expect(web.locator("#job-head")).to_contain_text("Stopped")
         expect(web.locator("#job-screen")).to_be_hidden()
     assert reload(busy).state == "stopped"
+
+
+def test_a_task_page_guides_the_published_pr_to_its_merge(
+    site: GitHub, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(site.host, monkeypatch)
+    test_pr_coordination.deliver(site, monkeypatch)
+    monkeypatch.setattr(approval, "confirm_action", _CONFIRM)
+    monkeypatch.setattr(job_worker, "under_agent", lambda: False)
+    monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
+    monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
+    common = personal.by_alias("client").common_dir
+
+    def visit(ui: CockpitServer) -> None:
+        with tab(ui) as web:
+            web.get_by_role("button", name="Duplicate retries").first.click()
+            expect(web.get_by_role("heading", level=1)).to_contain_text("Duplicate retries")
+            steps = web.locator(".steps > li")
+            expect(steps.filter(has_text="PR review")).to_contain_text("Waiting for codex")
+            expect(steps.filter(has_text="Merge")).to_contain_text("Waiting for the current head")
+            expect(web.get_by_role("button", name="Merge")).to_be_hidden()
+            # The page has its own address. The private link never comes back into it.
+            assert "#/work/" in web.url and ui.token not in web.url
+            web.reload()
+            expect(steps.filter(has_text="Pull request")).to_contain_text("#107")
+            web.get_by_role("link", name="Today").click()
+            expect(web.locator("#filters")).to_be_visible()
+            web.go_back()
+            site.codex(site.head)
+            web.get_by_role("button", name="Check again").click()
+            expect(steps.filter(has_text="Merge")).to_contain_text("Ready to merge")
+            web.get_by_role("button", name="Merge").click()
+            panel = web.locator("#job")
+            expect(panel).to_contain_text("What this action will do")
+            panel.get_by_role("button", name="Merge").click()
+            expect(panel).to_contain_text("Remove clean task checkout")
+            panel.get_by_role("button", name="No").click()
+            expect(panel).to_contain_text("Kept the local checkout")
+            panel.get_by_role("button", name="Back to work").click()
+            # The finished action refreshes the page by itself.
+            expect(steps.filter(has_text="Clean up")).to_have_class("is-waiting")
+            expect(web.get_by_role("button", name="Clean up")).to_be_visible()
+            expect(web.locator("#view")).to_contain_text("Finished")
+
+    problems: list[BaseException] = []
+
+    def visitor(ui: CockpitServer) -> None:
+        try:
+            visit(ui)
+        except BaseException as exc:
+            problems.append(exc)
+            for job in jobs.history([common]):
+                if jobs.live(job):
+                    jobs.request(job, "stop")
+
+    with CockpitServer("client", offline=False, quota=None) as ui, browser(ui):
+        ui.launches = True
+        thread = threading.Thread(target=visitor, args=(ui,))
+        thread.start()
+        # The job needs this thread, where the fixtures apply.
+        until(lambda: problems or jobs.history([common]), 120)
+        if not problems:
+            job_worker.main(str(common), jobs.history([common])[0].id)
+        thread.join()
+        if problems:
+            raise problems[0]
+    assert site.host.pull["state"] == "MERGED" and site.host.saved().checkout.exists()
 
 
 def test_set_up_a_new_checkout_in_settings(
