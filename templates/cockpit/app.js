@@ -149,8 +149,10 @@ function settled() {
 }
 
 async function boot() {
+  // A slow tracker must not hold back an action that waits for an answer.
+  const watching = watchJobs({ended: settled, changed: jobsChanged});
   await refresh();
-  await watchJobs({ended: settled, changed: jobsChanged});
+  await watching;
   await restoreTerminal();
 }
 

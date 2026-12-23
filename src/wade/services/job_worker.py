@@ -24,9 +24,8 @@ def perform(job: Job) -> None:
         else:
             job.message = cockpit_actions.perform(job.request)
         job.state = "done"
-    except KeyboardInterrupt:
-        job.message = "Stopped. Work preserved."
-        job.state = "stopped"
+    except KeyboardInterrupt as exc:
+        jobs.end(job, exc)
     except (typer.Exit, typer.Abort, EOFError):
         job.message = "Cancelled. Work preserved."
         job.state = "stopped"

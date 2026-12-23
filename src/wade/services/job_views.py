@@ -95,6 +95,7 @@ def _withheld(job: Job, rules: Exclusions | None) -> bool:
 
 def _hidden(job: Job) -> JobView:
     """Enough to stop it, and nothing about the work."""
+    live = jobs.live(job)
     return JobView(
         id=job.id,
         project=job.project,
@@ -102,11 +103,12 @@ def _hidden(job: Job) -> JobView:
         subject="Excluded work",
         created=job.created,
         updated=job.updated,
-        live=True,
-        state="working",
+        live=live,
+        state="working" if live else "interrupted",
         question=None,
         facts=(),
-        message="This repository now excludes this work. Stop it or change the exclusion.",
+        message="This repository now excludes this work."
+        + (" Stop it or change the exclusion." if live else ""),
         run_id=None,
         plan=None,
         phase=None,
@@ -154,7 +156,7 @@ def _planned(job: Job) -> bool:
         return False
 
 
-def _view(job: Job) -> JobView:
+def _view(job: Job, *, full: bool) -> JobView:
     live = jobs.live(job)
     run = _run(job) if live else None
     question = (job.question or _decision(run)) if live else None
@@ -179,7 +181,7 @@ def _view(job: Job) -> JobView:
         live=live,
         state="waiting" if question else job.state if live or job.ended else "interrupted",
         question=question,
-        facts=job.facts,
+        facts=job.facts if full else (),
         steps=steps.build(run) if run else (),
         message=message,
         run_id=job.run_id,
@@ -194,25 +196,32 @@ def _view(job: Job) -> JobView:
     )
 
 
-def recent(repo: str | None) -> JobList:
+def recent(repo: str | None, opened: tuple[str, ...] = ()) -> JobList:
+    """Running actions, the latest results, and whatever the page still has open."""
     running, ended = [], []
     for common, project in _projects(repo):
         rules = _rules(project)
         for job in jobs.history([common]):
-            withheld = _withheld(job, rules)
-            if jobs.live(job):
-                running.append(_hidden(job) if withheld else _view(job))
-            elif not withheld:
-                ended.append(job)
-    ended.sort(key=lambda job: job.created, reverse=True)
-    # Keep recent results beside any number of running actions. An open panel
-    # needs its own result, and the page notices an ending by reading it here.
-    return JobList(
-        jobs=(
-            *sorted(running, key=lambda view: view.created, reverse=True),
-            *(_view(job) for job in ended[:_SHOWN]),
-        )
-    )
+            if not jobs.live(job):
+                ended.append((job, rules))
+            elif _withheld(job, rules):
+                running.append(_hidden(job))
+            else:
+                running.append(_view(job, full=job.id in opened))
+    running.sort(key=lambda view: view.created, reverse=True)
+    ended.sort(key=lambda item: item[0].created, reverse=True)
+    results: list[JobView] = []
+    room = _SHOWN
+    for job, rules in ended:
+        # Old records cost nothing here. Checking one against the exclusions can read a file.
+        if job.id not in opened and not room:
+            continue
+        if not _withheld(job, rules):
+            results.append(_view(job, full=job.id in opened))
+            room = max(0, room - 1)
+        elif job.id in opened:
+            results.append(_hidden(job))
+    return JobList(jobs=(*running, *results))
 
 
 def find(repo: str | None, job_id: str, *, stopping: bool = False) -> Job:
@@ -221,7 +230,7 @@ def find(repo: str | None, job_id: str, *, stopping: bool = False) -> Job:
         (job, project)
         for common, project in _projects(repo)
         for job in jobs.history([common])
-        if job.id.startswith(job_id)
+        if job_id and job.id.startswith(job_id)
     ]
     if len(matches) != 1:
         raise jobs.JobError("No single action matches this ID. Check wade jobs.")
@@ -231,8 +240,15 @@ def find(repo: str | None, job_id: str, *, stopping: bool = False) -> Job:
     return job
 
 
-def answer(repo: str | None, reply: JobAnswer) -> Outcome:
+def _advances(job: Job, launches: bool) -> None:
+    """A page that cannot start deliveries cannot move a running one forward either."""
+    if not launches and not isinstance(job.request, SetupOperation):
+        raise jobs.JobError("This page cannot continue deliveries. Open wade ui without --offline.")
+
+
+def answer(repo: str | None, reply: JobAnswer, *, launches: bool = True) -> Outcome:
     job = find(repo, reply.job)
+    _advances(job, launches)
     run = _run(job)
     asked = _decision(run)
     if run and asked and asked.id == reply.answer.question:
@@ -250,8 +266,10 @@ def answer(repo: str | None, reply: JobAnswer) -> Outcome:
     )
 
 
-def command(repo: str | None, request: JobCommand) -> Outcome:
+def command(repo: str | None, request: JobCommand, *, launches: bool = True) -> Outcome:
     job = find(repo, request.job, stopping=request.action == "stop")
+    if request.action == "finish":
+        _advances(job, launches)
     if request.action == "terminal":
         # Another tool can have opened since the page drew this one.
         current = job.terminal and job.terminal.id == request.terminal

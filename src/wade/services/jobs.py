@@ -64,7 +64,8 @@ _ended: dict[Path, dict[str, Job]] = {}
 
 # At most one per process, set only by services/job_worker.py.
 _current: Job | None = None
-_finish: str | None = None  # The terminal session the developer asked to close.
+_shielded = False  # A change that spans several files is being written.
+_deferred = False  # A stop arrived meanwhile.
 
 
 def _name(job_id: str) -> str:
@@ -143,14 +144,13 @@ def launching(common: Path) -> AbstractContextManager[None]:
 
 
 def _target(request: Request) -> str | None:
-    """The delivery or plan that only one action may work on."""
+    """The work that only one action may own. A task keeps its key when its list changes."""
     if isinstance(request, SetupOperation):
         return None
-    if isinstance(request, JobRequest):
-        return request.run_id
-    if request.plan_id or not request.task:
-        return request.plan_id
-    return "plan " + request.task.model_dump_json()
+    owned = request.run_id if isinstance(request, JobRequest) else request.plan_id
+    if owned or not request.task:
+        return owned
+    return f"{request.kind} {request.task.model_dump_json()}"
 
 
 def launch(
@@ -162,6 +162,8 @@ def launch(
     with launching(common):
         for job in history([common]):
             if not live(job):
+                if job.state == "starting":
+                    _never_started(job)  # A slow process must not run beside its replacement.
                 continue
             if job.request == request:
                 return job
@@ -172,15 +174,19 @@ def launch(
         return start(request, label=label, subject=subject, work=work, material=material)
 
 
+def _never_started(job: Job) -> None:
+    job.state = "failed"
+    job.message = "WADE could not start this action. Run wade status in a terminal."
+    save(job)
+
+
 def _reap(child: subprocess.Popen[bytes], job: Job) -> None:
     """Collect the exit status. A process that never claimed its job cannot report itself."""
     child.wait()
     with suppress(JobError):
         latest = load(job.common, job.id)
         if latest.owner is None and not latest.ended:
-            latest.state = "failed"
-            latest.message = "WADE could not start this action. Run wade status in a terminal."
-            save(latest)
+            _never_started(latest)
 
 
 def start(
@@ -268,6 +274,11 @@ def answer(common: Path, job_id: str, reply: Answer) -> Receipt:
         return "accepted"
 
 
+def _closing(job_id: str, session: str) -> str:
+    """Each tool has its own request, so a late click cannot replace the next one."""
+    return f"{job_id}-{session}.finish"
+
+
 def request(job: Job, action: Literal["stop", "finish"], session: str | None = None) -> None:
     """The owner carries this out at a safe point. Never signal a PID read from disk."""
     if not live(job):
@@ -276,9 +287,8 @@ def request(job: Job, action: Literal["stop", "finish"], session: str | None = N
         job.terminal and job.terminal.can_finish and job.terminal.id == session
     ):
         raise JobError("This session is no longer open.")
-    if not safe_state.atomic_write_state_file(
-        job.common, _REQUESTS, f"{job.id}.{action}", (session or "").encode()
-    ):
+    name = _closing(job.id, session) if session and action == "finish" else job.id + ".stop"
+    if not safe_state.atomic_write_state_file(job.common, _REQUESTS, name, b""):
         raise JobError("Could not send this request. Try again.")
 
 
@@ -298,12 +308,7 @@ def address(job: Job) -> str | None:
 
 
 def _watch(job: Job) -> None:
-    global _finish
     while _current is job:
-        asked = safe_state.read_state_file(job.common, _REQUESTS, job.id + ".finish")
-        if asked is not None:
-            safe_state.delete_state_file(job.common, _REQUESTS, job.id + ".finish")
-            _finish = asked.decode()
         if safe_state.delete_state_file(job.common, _REQUESTS, job.id + ".stop"):
             os.kill(os.getpid(), signal.SIGTERM)
             return
@@ -313,31 +318,60 @@ def _watch(job: Job) -> None:
 @contextmanager
 def owned(common: Path, job_id: str) -> Iterator[Job]:
     """Hold the job for this process's life and turn a stop into normal cleanup."""
-    global _current
+    global _current, _shielded, _deferred
 
     def stop(number: int, frame: object) -> None:
+        global _deferred
         # A second signal must not interrupt the cleanup already under way.
         # SIG_IGN would also protect the tools this process still has to close.
         signal.signal(signal.SIGTERM, lambda *_: None)
+        if _shielded:
+            _deferred = True
+            return
         raise Stopped
 
     with safe_state.hold_state_file(common, _JOBS, job_id + ".lock"):
-        job = load(common, job_id)
-        if job.owner or job.state != "starting":
-            raise JobError("This action already ran.")
-        previous = signal.signal(signal.SIGTERM, stop)
-        _current = job
-        try:
+        with launching(common):  # A server may be replacing a process that took too long.
+            job = load(common, job_id)
+            if job.owner or job.state != "starting":
+                raise JobError("This action already ran.")
             job.owner = os.getpid()
             job.state = "working"
             save(job)
+        previous = signal.signal(signal.SIGTERM, stop)
+        _current = job
+        try:
             threading.Thread(target=_watch, args=(job,), daemon=True).start()
             yield job
+        except Stopped as exc:
+            end(job, exc)
+            raise
         finally:
             _current = None
+            _shielded = _deferred = False
             job.question = job.terminal = None
             save(job)
             signal.signal(signal.SIGTERM, previous)
+
+
+def end(job: Job, stopped: KeyboardInterrupt) -> None:
+    """A stop can arrive before the work begins, or while its last file is written."""
+    if not job.ended:
+        job.state = "stopped"
+        job.message = str(stopped) or "Stopped. Work preserved."
+
+
+@contextmanager
+def uninterrupted() -> Iterator[None]:
+    """Complete a change that spans several files. A stop takes effect right after it."""
+    global _shielded
+    _shielded = True
+    try:
+        yield
+    finally:
+        _shielded = False
+    if _deferred:
+        raise Stopped("Stopped after this change was saved. Refresh to see it.")
 
 
 def ask(question: Question) -> Answer:
@@ -393,9 +427,12 @@ def attach(record: Run | PlanRun) -> str | None:
 
 
 def finishing() -> bool:
-    """Whether the developer asked to close the open tool. The next tool has another ID."""
-    session = _current.terminal if _current else None
-    return session is not None and session.id == _finish
+    """Whether the developer asked to close the open tool."""
+    job = _current
+    if not job or not job.terminal:
+        return False
+    name = _closing(job.id, job.terminal.id)
+    return safe_state.read_state_file(job.common, _REQUESTS, name) is not None
 
 
 @contextmanager
@@ -409,9 +446,11 @@ def terminal(ticket: str, pid: int, cwd: Path, *, can_finish: bool) -> Iterator[
         raise JobError("Cannot connect the browser terminal. Check the Git directory.")
     job.terminal = JobTerminal(pid=pid, cwd=cwd, can_finish=can_finish)
     save(job)
+    session = job.terminal.id
     try:
         yield
     finally:
         job.terminal = None
         save(job)
         safe_state.delete_state_file(job.common, _TICKETS, _name(job.id))
+        safe_state.delete_state_file(job.common, _REQUESTS, _closing(job.id, session))

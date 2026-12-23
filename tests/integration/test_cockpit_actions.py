@@ -86,10 +86,9 @@ def test_browser_links_only_the_offered_branch_and_recovers_the_same_checkpoint(
 ) -> None:
     client(project, monkeypatch)
     with CockpitServer("client", offline=False, quota=None) as ui, browser(ui) as tab:
-        old = refresh(tab)
         current = refresh(tab)
         for payload in (
-            {"id": old["link"], "task_id": "PAY-142"},
+            {"id": "0" * 32, "task_id": "PAY-142"},
             {"id": current["link"], "task_id": "PAY-142", "path": str(project)},
             {"id": current["start"], "task_id": "other"},
             {"id": current["start"], "approved": True},
@@ -101,7 +100,10 @@ def test_browser_links_only_the_offered_branch_and_recovers_the_same_checkpoint(
         git("switch", "-q", "feature/checkout")
         assert "Linked to PAY-142" in tab.post("/api/action", json=link).json()["message"]
         assert tab.post("/api/action", json=link).status_code == 400
+        # Another tab's refresh leaves these buttons working. Their targets are checked again.
         refresh(tab)
+        started = tab.post("/api/action", json={"id": current["start"]})
+        assert "wade implement -- 86Ab" in started.json()["command"]
         result("park", "--next", "Try a second worker")
         current = refresh(tab)
         (project / "another.py").touch()
@@ -117,7 +119,6 @@ def test_browser_links_only_the_offered_branch_and_recovers_the_same_checkpoint(
         assert response["command"] == command and not response["job"]
         # A suggested status has its own request, bound to the evidence on the page.
         assert tab.post("/api/action", json={"id": current["status"]}).status_code == 400
-        assert not ui.started
 
     with CockpitServer("client", offline=True, quota=None) as ui, browser(ui) as tab:
         assert set(refresh(tab)) == {"task", "pr"}
