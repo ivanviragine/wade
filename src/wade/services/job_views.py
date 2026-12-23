@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime
 from fnmatch import fnmatchcase
+from functools import lru_cache
 from pathlib import Path
 
 from wade.models.activity import Exclusions, Registration
 from wade.models.cockpit import JobAnswer, JobCommand, JobList, JobView, Outcome
 from wade.models.cockpit_settings import SetupOperation
-from wade.models.job import Job, Question
+from wade.models.continuity import TaskKey
+from wade.models.job import Job, PlanOperation, Question
 from wade.models.run import Run
-from wade.services import associations, cockpit_settings, daily, jobs, personal
+from wade.services import (
+    associations,
+    cockpit_settings,
+    daily,
+    delivery_preview,
+    jobs,
+    personal,
+)
 from wade.services.delivery import handoff, plan_input, records, steps
 from wade.services.delivery.records import DeliveryError
 
@@ -37,6 +47,28 @@ def _rules(project: Registration | None) -> Exclusions | None:
         return None  # Unverified filters hide the details, as they do in Today.
 
 
+def _read_tasks(common: Path, plan_id: str) -> dict[TaskKey, str | None]:
+    plan = records.plan(common, plan_id)
+    return delivery_preview.plan_links(plan) if plan else {}
+
+
+@lru_cache(maxsize=128)
+def _final_tasks(common: Path, plan_id: str, ended: datetime) -> dict[TaskKey, str | None]:
+    """A finished action keeps showing what it did then. Do not parse its plan again."""
+    return _read_tasks(common, plan_id)
+
+
+def _planned_tasks(job: Job) -> dict[TaskKey, str | None]:
+    """Every task in the plan, including those created moments ago."""
+    target = job.request
+    plan_id = job.plan_id or (target.plan_id if isinstance(target, PlanOperation) else None)
+    if not plan_id:
+        return {}
+    if job.ended:
+        return _final_tasks(job.common, plan_id, job.updated)
+    return _read_tasks(job.common, plan_id)
+
+
 def _withheld(job: Job, rules: Exclusions | None) -> bool:
     """An exclusion added while an action runs applies to it at once."""
     target = job.request
@@ -44,14 +76,19 @@ def _withheld(job: Job, rules: Exclusions | None) -> bool:
         return False  # Settings name no work.
     if rules is None or any(fnmatchcase(job.branch or "", glob) for glob in rules.branches):
         return True
-    if target.task is None:
-        return False
+    tasks = {target.task: target.custom_id} if target.task else {}
     try:
+        tasks |= _planned_tasks(job)
+        if delivery_preview.tasks_visible(tasks, rules) is False:
+            return True
         # Today can learn that a ClickUp task moved to an excluded list after the launch.
-        moved = (rules.lists or rules.tasks) and associations.withheld(job.common, target.task)
-    except associations.AssociationError:
+        if (rules.lists or rules.tasks) and any(
+            associations.withheld(job.common, key) for key in tasks
+        ):
+            return True
+    except (associations.AssociationError, DeliveryError):
         return True
-    return bool(moved) or not associations.allowed(
+    return target.task is not None and not associations.allowed(
         target.task, target.custom_id, target.list_id, rules
     )
 
@@ -71,6 +108,7 @@ def _hidden(job: Job) -> JobView:
         facts=(),
         message="This repository now excludes this work. Stop it or change the exclusion.",
         run_id=None,
+        plan=None,
         phase=None,
         branch=None,
         pr=None,
@@ -145,6 +183,7 @@ def _view(job: Job) -> JobView:
         steps=steps.build(run) if run else (),
         message=message,
         run_id=job.run_id,
+        plan=job.plan_id if isinstance(job.request, PlanOperation) else None,
         phase=run.phase if run else "planning" if live and job.plan_id else None,
         branch=run.branch if run else None,
         pr=f"https://{run.pr.repository}/pull/{run.pr.number}" if run and run.pr else None,

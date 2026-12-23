@@ -27,7 +27,10 @@ class Control(Settings):
     """The server chooses a target. This ID selects it, without conveying approval."""
 
     id: str = Field(default_factory=lambda: uuid4().hex)
-    kind: Literal["start", "link", "task", "pr", "resume", "status", "terminal", "move"] | Offer
+    kind: (
+        Literal["start", "link", "task", "pr", "resume", "status", "terminal", "move", "plan"]
+        | Offer
+    )
     label: str
     project: Alias
     row: int | None = None
@@ -77,6 +80,7 @@ class JobView(Settings):
     steps: tuple[Step, ...]
     message: str
     run_id: str | None
+    plan: str | None  # The standalone plan this action works on.
     phase: str | None
     branch: str | None
     pr: str | None

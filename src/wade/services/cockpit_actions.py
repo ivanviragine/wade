@@ -7,10 +7,11 @@ import shlex
 from pathlib import Path
 
 from wade.git.checkout import checkout_locations
+from wade.models.activity import Registration
 from wade.models.cockpit import Click, Control, Offer, Operation, Outcome, Overview
 from wade.models.cockpit_settings import StatusRequest
 from wade.models.config import ProviderID
-from wade.models.continuity import WorkLinks
+from wade.models.continuity import TaskKey, WorkLinks
 from wade.models.daily import LocalWork, Work
 from wade.models.job import Job, JobRequest
 from wade.models.run import Pull, Reply, Run
@@ -46,11 +47,15 @@ _PUBLISHED: dict[Offer, str] = {
 }
 
 
+def task_address(key: TaskKey) -> str:
+    return hashlib.sha256(key.model_dump_json().encode()).hexdigest()[:16]
+
+
 def address(work: Work) -> str:
     """The same page after a refresh, without showing a path. Never used to select work."""
     if work.task:
-        identity = work.task.key.model_dump_json()
-    elif work.pulls:
+        return task_address(work.task.key)
+    if work.pulls:
         identity = work.pulls[0].key.model_dump_json()
     elif work.local:
         place = work.local[0].location
@@ -65,6 +70,22 @@ def _links(work: Work, row: LocalWork) -> WorkLinks:
         return WorkLinks(task=work.task.key if work.task else None, pr=row.delivery.pr)
     assert row.checkpoint
     return row.checkpoint.links
+
+
+def _plans(work: Work) -> list[Control]:
+    """Plan before starting, or again when a delivery stopped over changed requirements."""
+    running = [(i, row) for i, row in enumerate(work.local) if row.delivery]
+    if not running:
+        several = len(work.projects) > 1
+        return [
+            Control(project=p, kind="plan", label=f"Plan in {p}" if several else "Plan first")
+            for p in work.projects
+        ]
+    return [
+        Control(project=row.project, row=index, kind="plan", label="Replan this task")
+        for index, row in running
+        if row.delivery and row.delivery.phase in ("parked", "decision")
+    ]
 
 
 def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
@@ -151,6 +172,8 @@ def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
             for alias in work.projects:
                 label = "Start task" if len(work.projects) == 1 else f"Start in {alias}"
                 choices.append(Control(project=alias, kind="start", label=label))
+        if not work.task.closed:
+            choices += _plans(work)
     return tuple(choices)
 
 
@@ -231,6 +254,11 @@ def _root(op: Operation) -> Path:
         if location.common_dir != project.common_dir or not personal.observes(location, rules):
             raise ValueError(_CHANGED)
     return project.root
+
+
+def verify(op: Operation) -> None:
+    """Check a displayed task's registration, filters and checkout again."""
+    _root(op)
 
 
 def _selectors(op: Operation) -> tuple[str | None, int | None]:
@@ -463,14 +491,18 @@ def _published(target: JobRequest) -> Reply:
     return Reply(kind="published", message=message)
 
 
-def perform(target: JobRequest) -> str:
-    """Use the same launch checks, confirmations and controller as the CLI."""
-    project = target.registration
+def verify_registration(project: Registration) -> None:
     if personal.by_alias(project.alias) != project or checkout_locations(project.root) != (
         project.root,
         project.common_dir,
     ):
         raise ValueError(_CHANGED)
+
+
+def perform(target: JobRequest) -> str:
+    """Use the same launch checks, confirmations and controller as the CLI."""
+    project = target.registration
+    verify_registration(project)
     if target.kind == "start":
         assert target.task
         preview = delivery_preview.preview(project.root, target.task.task_id)

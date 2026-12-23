@@ -6,6 +6,7 @@ process writes the record. Everyone else leaves a private request beside it.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import signal
 import subprocess
@@ -22,7 +23,16 @@ from pydantic import ValidationError
 
 from wade.models.activity import Registration
 from wade.models.cockpit_settings import SetupOperation
-from wade.models.job import Answer, Fact, Job, JobRequest, JobTerminal, Question
+from wade.models.job import (
+    Answer,
+    Fact,
+    Job,
+    JobRequest,
+    JobTerminal,
+    PlanOperation,
+    Question,
+    Request,
+)
 from wade.models.run import PlanRun, Run
 from wade.utils import safe_state
 
@@ -30,6 +40,7 @@ _JOBS = ("delivery", "jobs")
 _REQUESTS = ("delivery", "job-requests")
 _TICKETS = ("delivery", "job-terminals")
 _LIMIT = 1024 * 1024
+_MATERIAL = 4_500_000  # Imported plans can be larger than any record.
 _STARTING = timedelta(seconds=20)
 _KEEP = timedelta(days=7)
 
@@ -122,8 +133,8 @@ def _command(job: Job) -> list[str]:
     return [sys.executable, "-I", "-m", "wade.services.job_worker", str(job.common), job.id]
 
 
-def _place(request: JobRequest | SetupOperation) -> Registration | SetupOperation:
-    return request.registration if isinstance(request, JobRequest) else request
+def _place(request: Request) -> Registration | SetupOperation:
+    return request if isinstance(request, SetupOperation) else request.registration
 
 
 def launching(common: Path) -> AbstractContextManager[None]:
@@ -131,23 +142,34 @@ def launching(common: Path) -> AbstractContextManager[None]:
     return safe_state.hold_state_file(common, _JOBS, "launch.lock")
 
 
-def _run(request: JobRequest | SetupOperation) -> str | None:
-    return request.run_id if isinstance(request, JobRequest) else None
+def _target(request: Request) -> str | None:
+    """The delivery or plan that only one action may work on."""
+    if isinstance(request, SetupOperation):
+        return None
+    if isinstance(request, JobRequest):
+        return request.run_id
+    if request.plan_id or not request.task:
+        return request.plan_id
+    return "plan " + request.task.model_dump_json()
 
 
 def launch(
-    request: JobRequest | SetupOperation, *, label: str, subject: str, work: str = ""
+    request: Request, *, label: str, subject: str, work: str = "", material: bytes | None = None
 ) -> Job:
     """A second click on the same work joins the action that already owns it."""
     common = _place(request).common_dir
-    run = _run(request)
+    target = _target(request)
     with launching(common):
         for job in history([common]):
-            if live(job) and (
-                job.request == request or (run and run in (job.run_id, _run(job.request)))
-            ):
+            if not live(job):
+                continue
+            if job.request == request:
                 return job
-        return start(request, label=label, subject=subject, work=work)
+            if target and target in (job.run_id, job.plan_id, _target(job.request)):
+                if isinstance(request, PlanOperation) and request.edited:
+                    raise JobError("Another action is working on this plan. Your text is kept.")
+                return job
+        return start(request, label=label, subject=subject, work=work, material=material)
 
 
 def _reap(child: subprocess.Popen[bytes], job: Job) -> None:
@@ -161,7 +183,9 @@ def _reap(child: subprocess.Popen[bytes], job: Job) -> None:
             save(latest)
 
 
-def start(request: JobRequest | SetupOperation, *, label: str, subject: str, work: str = "") -> Job:
+def start(
+    request: Request, *, label: str, subject: str, work: str = "", material: bytes | None = None
+) -> Job:
     """The caller has checked the selection and that a developer started the server."""
     project = _place(request)
     for old in history([project.common_dir]):
@@ -175,6 +199,10 @@ def start(request: JobRequest | SetupOperation, *, label: str, subject: str, wor
         common=project.common_dir,
         request=request,
     )
+    if material is not None and not safe_state.atomic_write_state_file(
+        job.common, _REQUESTS, _supplied(job.id), material, max_bytes=_MATERIAL
+    ):
+        raise JobError("Cannot save this request. Check the Git directory and disk space.")
     save(job)
     log = job.common / ".wade" / Path(*_JOBS) / (job.id + ".log")
     try:
@@ -192,6 +220,21 @@ def start(request: JobRequest | SetupOperation, *, label: str, subject: str, wor
         raise JobError("Cannot start this action. Check the repository folder.") from None
     threading.Thread(target=_reap, args=(child, job), daemon=True).start()
     return job
+
+
+def _supplied(job_id: str) -> str:
+    return job_id + "-material.json"
+
+
+def material(digest: str) -> bytes:
+    """The request text this process was started with, and nothing written since."""
+    assert _current
+    data = safe_state.read_state_file(
+        _current.common, _REQUESTS, _supplied(_current.id), max_bytes=_MATERIAL
+    )
+    if data is None or hashlib.sha256(data).hexdigest() != digest:
+        raise JobError("Cannot read this request. Send it again from the page.")
+    return data
 
 
 def _answers(common: Path, job_id: str) -> AbstractContextManager[None]:

@@ -114,6 +114,7 @@ def _existing(root: Path, common: Path, request: Preview, run: Run | None = None
         methods=run.methods if run else {},
         task=request.key,
         custom_id=request.custom_id,
+        list_id=request.list_id,
         scope_digest=request.scope_digest,
         requirements=request.requirements,
         brief=f"{request.task.title}\n\n{request.task.body}",

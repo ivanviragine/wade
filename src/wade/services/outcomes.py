@@ -12,7 +12,6 @@ from crossby import api
 from wade.git.checkout import checkout_locations, origin_repository, primary_checkout
 from wade.git.delivery import origin_fingerprint
 from wade.models.activity import Exclusions
-from wade.models.config import ProviderID
 from wade.models.continuity import Checkout, PullRequestKey
 from wade.models.outcomes import Downstream, Execution, Review, Sample, Statistics
 from wade.models.published import BOT_LOGINS, PullHealth
@@ -195,16 +194,10 @@ def _visible(run: Run, rules: Exclusions) -> bool:
 
 
 def _visible_plan(plan: PlanRun, rules: Exclusions, gaps: list[str]) -> bool:
-    if plan.target.config.exclude:
-        rules = personal.combine(rules, plan.target.config.exclude)
-    for key, alias in delivery_preview.plan_links(plan).items():
-        if key.task_id in rules.tasks or alias in rules.tasks:
-            return False
-        if key.provider == ProviderID.CLICKUP and (rules.tasks or rules.lists):
-            # A plan alone cannot confirm the current custom ID or list.
-            gaps.append("ClickUp plan metadata withheld because of active task or list filters.")
-            return False
-    return True
+    visible = delivery_preview.plan_visible(plan, rules)
+    if visible is None:
+        gaps.append("ClickUp plan metadata withheld because of active task or list filters.")
+    return bool(visible)
 
 
 def _delivery(run: Run) -> Pull | None:

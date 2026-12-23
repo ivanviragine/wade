@@ -85,6 +85,20 @@ class JobRequest(Settings):
     follow_up: FollowUp | None = None
 
 
+class PlanOperation(Settings):
+    """Start, continue or publish one plan. Its text waits in a private file beside the job."""
+
+    kind: Literal["plan"] = "plan"
+    registration: Registration
+    order: str = Field(pattern=r"^[a-f0-9]{64}$")  # The digest of that file.
+    edited: bool = False  # Carries the developer's own changes, so it never joins another click.
+    task: TaskKey | None = None
+    custom_id: str | None = None
+    list_id: str | None = None
+    plan_id: str | None = None
+    updated: AwareDatetime | None = None  # The version of the plan on screen.
+
+
 class JobTerminal(Settings):
     """The live child behind a private ticket, kept apart from this record."""
 
@@ -94,6 +108,7 @@ class JobTerminal(Settings):
     can_finish: bool  # Whether closing it early still leaves a usable result.
 
 
+Request = JobRequest | PlanOperation | SetupOperation
 JobState = Literal["starting", "working", "waiting", "done", "failed", "stopped"]
 
 
@@ -110,7 +125,7 @@ class Job(BaseModel):
     subject: str
     work: str = ""  # The page that shows this work.
     common: Path
-    request: JobRequest | SetupOperation
+    request: Request
     owner: int | None = Field(default=None, gt=0)
     state: JobState = "starting"
     question: Question | None = None

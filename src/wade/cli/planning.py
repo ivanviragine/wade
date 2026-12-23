@@ -8,9 +8,18 @@ from pathlib import Path
 
 import typer
 
+from wade.models.job import Fact
+from wade.models.planning import PlanOrder, PlanSession
 from wade.models.run import PlanInput, PlanOffer, PlanRun
-from wade.services import approval, delivery_preview, requirements
-from wade.services.delivery import plan_input, plan_publication, planning, summary
+from wade.services import approval
+from wade.services.delivery import (
+    comitia,
+    plan_input,
+    plan_publication,
+    plan_session,
+    planning,
+    summary,
+)
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui import prompts
 from wade.ui.console import literal
@@ -24,15 +33,13 @@ def read_input(files: list[Path], explanation: str = "") -> PlanInput:
     return plan_input.read(files, explanation=explanation)
 
 
+def _print(facts: tuple[Fact, ...]) -> None:
+    for fact in facts:
+        typer.echo(f"{fact.label}    {fact.value}")
+
+
 def show(plan: PlanRun) -> None:
-    typer.echo(
-        literal(
-            f"{plan.recipe.name} · {plan.recipe.reason} · {plan.target.base} "
-            f"at {plan.target.revision[:10]}"
-        )
-    )
-    for document in plan.requirements:
-        typer.echo("Requirements    " + literal(requirements.summary(document)))
+    _print(summary.plan_facts(plan))
     if plan.permission and plan.phase != "ready":
         limit = plan.permission
         action = "with draft PRs" if limit.drafts else "without drafts"
@@ -42,54 +49,9 @@ def show(plan: PlanRun) -> None:
                 f"on {limit.base} {action} after review."
             )
         )
-    if plan.recipe.planner and not plan.bundle:
-        typer.echo("Planner    " + literal(summary.person(plan.recipe.planner)))
-        if "plan_cleanup" in plan.methods:
-            method = plan.target.config.methods.plan_cleanup
-            typer.echo(f"Plan cleanup   {literal(str(method))} · by planner")
-    if plan.options:
-        typer.echo("Comitia decision-debate · " + literal(" / ".join(plan.options)))
-    if plan.approach:
-        typer.echo("Selected approach    " + literal(plan.approach))
-    typer.echo("Plan review    " + literal(summary.review(plan.recipe.plan_review)))
     for attempt in plan.attempts:
-        panel = attempt.comitia
-        if panel and panel.run_id:
-            typer.echo(
-                literal(
-                    f"Comitia {panel.recipe} · {attempt.outcome} · "
-                    f"comitia report {panel.run_id} in {plan.checkout}"
-                )
-            )
-            for difference in panel.disagreements:
-                typer.echo("Disagreement    " + literal(difference.describe()))
-    for item in plan.tasks:
-        for document in item.requirements:
-            typer.echo(literal(f"{item.filename} · {requirements.summary(document)}"))
-        deps = " after " + ", ".join(item.depends_on) if item.depends_on else ""
-        typer.echo(
-            literal(f"{item.filename} · {item.title} · {item.complexity} → {item.base}{deps}")
-        )
-
-
-def _publication(plan: PlanRun, request: PlanOffer) -> None:
-    typer.echo(literal("Destination    " + request.destination))
-    if request.parent:
-        typer.echo(literal(f"Parent    {request.parent.task_id} stays open for {plan.target.base}"))
-    for item in request.tasks:
-        action = (
-            f"Reuse {item.existing.task_id} with current estimate" if item.existing else "Create"
-        )
-        deps = " after " + ", ".join(item.depends_on) if item.depends_on else ""
-        typer.echo(
-            literal(
-                f"{action} {item.filename} · {item.title} · {item.complexity} "
-                f"· {item.recipe} → {item.base}{deps}"
-            )
-        )
-    typer.echo(
-        "Empty drafts only. No PR review requests." if request.drafts else "No branches or PRs."
-    )
+        for line in comitia.describe(attempt, plan.checkout):
+            typer.echo(literal(line))
 
 
 def _progress(plan: PlanRun) -> None:
@@ -124,78 +86,34 @@ def plan_v2(
     preview: bool,
     as_json: bool,
 ) -> None:
-    plan: PlanRun | None = None
+    session: PlanSession | None = None
     try:
-        args = ["wade", "plan"]
-        if limit is not None and resume:
-            raise ValueError(
-                "Use --publish-up-to at the start of planning, or --publish on resume."
-            )
-        if limit is not None:
-            args.extend(["--publish-up-to", str(limit)])
-        elif publish:
-            args.append("--publish")
-        if drafts:
-            args.append("--drafts")
-        for option in options:
-            args.extend(["--discuss", option])
-        for change in estimates:
-            args.extend(["--estimate", change])
         supplied = read_input(files) if files else None
-        if estimates and supplied:
-            supplied = plan_input.estimates(supplied, estimates)
-        if resume:
-            if brief or issue or base or recipe or options:
-                raise ValueError("Resume the saved target and recipe. Use --from to revise it.")
-            saved = planning.existing(Path.cwd(), resume)
-            delivery_preview.check_visibility(saved)
-            plan = saved
-            args.extend(["--resume", resume])
-            if estimates and not supplied:
-                if not plan.bundle:
-                    raise ValueError("Supply a plan before adjusting estimates.")
-                supplied = plan_input.estimates(PlanInput(bundle=plan.bundle), estimates)
-            if publish and plan.publication and supplied and supplied.bundle == plan.bundle:
-                supplied = None  # Retrying the same publication, not editing a saved plan.
-            if (
-                plan.permission
-                and not (publish or supplied or preview or as_json)
-                and plan.phase != "ready"
-            ):
-                # Continue an unfinished preapproved planner. An explicit --publish
-                # selects tasks only unless --drafts was also supplied.
-                publish = True
-                drafts = plan.permission.drafts
-        else:
-            if estimates and not supplied:
-                raise ValueError("Use --estimate with --from or --resume.")
-            if not issue and not brief and not files and approval.can_confirm() and not as_json:
-                brief = prompts.input_prompt("What should this plan accomplish?")
-            plan = planning.prepare(
-                Path.cwd(),
-                issue=issue,
-                brief=brief,
-                base=base,
-                recipe=recipe,
-                supplied=supplied,
-                options=options,
-            )
-            if limit is not None:
-                plan.permission = plan_publication.permission(plan, limit, drafts)
-            for flag, value in (("--issue", issue), ("--base", base), ("--recipe", recipe)):
-                if value is not None:
-                    args.extend([flag, value])
-        for file in files:
-            args.extend(["--from", str(file)])
-        if brief:
-            args.extend(["--", brief])
-        display = plan
-        if resume and supplied:
-            display = plan.model_copy(deep=True)
-            plan_input.assign(display, supplied)
+        if (
+            not (resume or issue or brief or files or estimates)
+            and approval.can_confirm()
+            and not as_json
+        ):
+            brief = prompts.input_prompt("What should this plan accomplish?")
+        order = PlanOrder(
+            brief=brief,
+            issue=issue,
+            base=base,
+            recipe=recipe,
+            options=options,
+            supplied=supplied,
+            estimates=tuple(estimates),
+            resume=resume,
+            publish=publish,
+            drafts=drafts,
+            limit=limit,
+            inspect=preview or as_json,
+        )
+        session = plan_session.prepare(Path.cwd(), order)
+        plan, display = session.plan, session.display
         request = (
-            plan_publication.offer(display, drafts)
-            if (preview or as_json) and publish and display.tasks
+            plan_publication.offer(display, session.drafts)
+            if (preview or as_json) and session.publish and display.tasks
             else None
         )
         if as_json:
@@ -213,31 +131,37 @@ def plan_v2(
         show(display)
         if preview:
             if request:
-                _publication(display, request)
+                _print(summary.offer_facts(display, request))
             _progress(display)
             typer.echo("Preview only. No planner, review or tracker write.")
             return
         if not resume:
-            if not publish:
+            if not session.publish:
                 typer.echo("Local planning only. No tracker writes, pushes or PRs.")
             elif not plan.permission:
                 typer.echo("Publication requires a separate confirmation after review.")
             typer.echo(f"After starting, resume with wade plan --resume {plan.id}")
-        plan = planning.run_local(
-            plan, shlex.join(args), resume=resume is not None, supplied=supplied if resume else None
+
+        def reviewed(plan: PlanRun) -> None:
+            typer.echo(f"Plan {plan.id} · {plan.phase}")
+            if plan.phase == "ready":
+                done = "Plan reviewed." if plan.recipe.plan_review else None
+                typer.echo(done or "Plan review skipped by recipe.")
+
+        def present(plan: PlanRun, offer: PlanOffer) -> None:
+            reviewed(plan)
+            _print(summary.offer_facts(plan, offer))
+
+        plan = plan_session.execute(
+            session, plan_session.command(order, tuple(map(str, files))), present
         )
-        typer.echo(f"Plan {plan.id} · {plan.phase}")
+        if plan.phase == "ready" and session.publish:
+            if session.declined:
+                typer.echo("Publication declined. The plan stays local.")
+            _progress(plan)
+            return
+        reviewed(plan)
         if plan.phase == "ready":
-            typer.echo(
-                "Plan reviewed." if plan.recipe.plan_review else "Plan review skipped by recipe."
-            )
-            if publish:
-                request = plan_publication.offer(plan, drafts)
-                _publication(plan, request)
-                if not plan_publication.publish(plan, request):
-                    typer.echo("Publication declined. The plan stays local.")
-                _progress(plan)
-                return
             show(plan)
             _progress(plan)
             if not plan.publication:
@@ -254,7 +178,7 @@ def plan_v2(
                 typer.echo(literal(line))
             typer.echo(f"Continue with {planning.continuation(plan)}")
     except SETUP_ERRORS as exc:
-        if plan:
-            _progress(plan)
+        if session:
+            _progress(session.plan)
         typer.echo(literal(str(exc)), err=True)
         raise typer.Exit(1) from None

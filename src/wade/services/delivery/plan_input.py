@@ -6,6 +6,7 @@ import json
 import os
 import re
 import stat
+from collections.abc import Sequence
 from pathlib import Path
 from uuid import uuid4
 
@@ -117,6 +118,11 @@ def _members(bundle: PlanBundle) -> PlanBundle:
             member = member.model_copy(update={"depends_on": deps})
         members.append(member)
     return PlanBundle(plans=tuple(members), knowledge_proposals=bundle.knowledge_proposals)
+
+
+def normalize(value: PlanInput) -> PlanInput:
+    """Check every member's own fields before anyone relies on the bundle."""
+    return value.model_copy(update={"bundle": _members(value.bundle)})
 
 
 def read(files: list[Path], *, stdin: str | None = None, explanation: str = "") -> PlanInput:
@@ -258,7 +264,7 @@ def assign(plan: PlanRun, submission: PlanInput) -> None:
     plan.accepted.clear()
 
 
-def estimates(source: PlanInput, changes: list[str]) -> PlanInput:
+def estimates(source: PlanInput, changes: Sequence[str]) -> PlanInput:
     """Edit the actual complexity field. Submit the result to the usual plan review."""
     members = {m.filename: m for m in source.bundle.plans}
     seen: set[str] = set()
