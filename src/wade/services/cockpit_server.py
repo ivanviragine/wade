@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 import threading
+from collections import deque
 from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
@@ -16,6 +17,7 @@ from wade.models.cockpit import (
     GuideRequest,
     JobAnswer,
     JobCommand,
+    JobQuery,
     Outcome,
     Overview,
     ReportRequest,
@@ -89,7 +91,8 @@ class CockpitServer(ThreadingHTTPServer):
         self.attended = approval.can_confirm()
         self.hosts = self.attended and api.pty_supported()
         self.launches = self.hosts and not offline
-        self.started: dict[str, str] = {}
+        # Another tab's refresh must not disable the buttons this one still shows.
+        self.earlier: deque[Overview] = deque(maxlen=8)
         root = get_templates_dir().parent
         self.assets = {
             route: ((root / name).read_bytes(), mime) for route, (name, mime) in _ASSETS.items()
@@ -100,10 +103,18 @@ class CockpitServer(ThreadingHTTPServer):
         # URL fragments stay in the browser. The page removes it from history.
         self.url = f"{self.origin}/#{self.token}"
 
+    def refresh(self) -> Overview:
+        if self.view:
+            self.earlier.append(self.view)
+        self.view = None
+        self.view = cockpit.overview(self.repo, offline=self.offline, quota=self.quota)
+        return self.view
+
     def act(self, click: Click) -> Outcome:
         """Called under the view lock. Work runs in its own process, never in this one."""
         assert self.view is not None
-        op = cockpit_actions.select(self.view, click)
+        # Every action checks its exact target again, whichever view offered it.
+        op = cockpit_actions.select(self.view, click, self.earlier)
         if op.control.kind in ("move", "status"):
             raise ValueError("Use the task's status controls.")
         if local := cockpit_actions.local_action(op):
@@ -113,9 +124,7 @@ class CockpitServer(ThreadingHTTPServer):
                 message="Continue in a separate interactive terminal.",
                 command=cockpit_actions.continuation(op),
             )
-        if click.id not in self.started:
-            self.started[click.id] = cockpit_actions.launch(op).id
-        return Outcome(message=op.control.label, job=self.started[click.id])
+        return Outcome(message=op.control.label, job=cockpit_actions.launch(op).id)
 
     def setup(self, op: SetupOperation) -> Outcome:
         """Local settings need no network, so an offline page can still change them."""
@@ -135,9 +144,9 @@ def _control(ui: CockpitServer, path: str, body: bytes) -> Outcome:
         return Outcome(message="Run wade ui in your own terminal to continue this.", refused=True)
     try:
         if reply:
-            return job_views.answer(ui.repo, reply)
+            return job_views.answer(ui.repo, reply, launches=ui.launches)
         assert request
-        return job_views.command(ui.repo, request)
+        return job_views.command(ui.repo, request, launches=ui.launches)
     except (JobError, DeliveryError) as exc:
         # These checks are local, so the wording is WADE's and never a provider's.
         return Outcome(message=str(exc), refused=True)
@@ -234,12 +243,10 @@ class _Request(BaseHTTPRequestHandler):
         with nullcontext() if self.path in _JOBS else ui.lock:
             try:
                 if self.path == "/api/today":
-                    ui.view = None
-                    ui.started.clear()
-                    ui.view = cockpit.overview(ui.repo, offline=ui.offline, quota=ui.quota)
-                    payload = ui.view.model_dump_json()
+                    payload = ui.refresh().model_dump_json()
                 elif self.path == "/api/jobs":
-                    payload = job_views.recent(ui.repo).model_dump_json()
+                    query = JobQuery.model_validate_json(body)
+                    payload = job_views.recent(ui.repo, query.open).model_dump_json()
                 elif self.path in _JOBS:
                     payload = _control(ui, self.path, body).model_dump_json()
                 elif ui.view is None:
