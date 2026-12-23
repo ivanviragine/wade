@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TypeVar
@@ -199,8 +200,10 @@ def _run(
             # Do not pipe, answer or replace Comitia's native approval. Its CLI
             # checks this exact plan ID again and renders the full review live.
             command = [binary, "run", *args, "--plan", check.plan_id]
+            # A closing terminal must also end the reviewers Comitia launched.
+            shield = [sys.executable, "-I", "-m", "wade.utils.hangup", *command]
             code = (
-                terminal.converse(command, root, can_finish=False)
+                terminal.converse(shield, root, can_finish=False)
                 if jobs.current()
                 else subprocess.run(command, cwd=root).returncode
             )

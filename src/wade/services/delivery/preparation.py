@@ -17,7 +17,7 @@ from wade.models.run import Authorization, Run
 from wade.models.skill import SkillRef, SkillSource
 from wade.models.task import Task, TaskState, parse_dependency_refs
 from wade.providers import delivery as github
-from wade.services import approval, delivery_preview, personal, requirements, task_status
+from wade.services import approval, delivery_preview, jobs, personal, requirements, task_status
 from wade.services.continuity import task_key
 from wade.services.delivery import feedback, magoo, records, runtime
 from wade.services.delivery.records import DeliveryError
@@ -214,6 +214,7 @@ def authorize(run: Run, continuation: str) -> bool:
             + (" " + extra if extra else "")
         ),
     )
+    jobs.on_branch(run.branch)
     if not approval.confirm_action(question.description, continuation):
         return False
     target = resolve_target(run.root, explicit=request.target.base)

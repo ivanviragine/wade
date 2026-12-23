@@ -48,9 +48,12 @@ class Stopped(KeyboardInterrupt):
     """The developer stopped this job. Unwinds like Ctrl+C in a terminal."""
 
 
+# Nobody rewrites an ended record, so open pages needn't read it again.
+_ended: dict[Path, dict[str, Job]] = {}
+
 # At most one per process, set only by services/job_worker.py.
 _current: Job | None = None
-_finish = threading.Event()
+_finish: str | None = None  # The terminal session the developer asked to close.
 
 
 def _name(job_id: str) -> str:
@@ -79,12 +82,18 @@ def load(common: Path, job_id: str) -> Job:
 def history(commons: Iterable[Path]) -> list[Job]:
     found = []
     for common in commons:
+        kept = _ended.get(common, {})
+        ended = {}
         for name in safe_state.list_state_files(common, _JOBS) or ():
             if name.endswith(".json"):
                 try:
-                    found.append(load(common, name[:-5]))
+                    job = kept.get(name) or load(common, name[:-5])
                 except JobError:
                     continue  # A damaged record cannot hide the readable ones.
+                found.append(job)
+                if job.ended:
+                    ended[name] = job
+        _ended[common] = ended
     return sorted(found, key=lambda job: job.created, reverse=True)
 
 
@@ -117,6 +126,11 @@ def _place(request: JobRequest | SetupOperation) -> Registration | SetupOperatio
     return request.registration if isinstance(request, JobRequest) else request
 
 
+def launching(common: Path) -> AbstractContextManager[None]:
+    """Two servers look and start as a single step."""
+    return safe_state.hold_state_file(common, _JOBS, "launch.lock")
+
+
 def _run(request: JobRequest | SetupOperation) -> str | None:
     return request.run_id if isinstance(request, JobRequest) else None
 
@@ -127,8 +141,7 @@ def launch(
     """A second click on the same work joins the action that already owns it."""
     common = _place(request).common_dir
     run = _run(request)
-    # Two servers look and start as a single step.
-    with safe_state.hold_state_file(common, _JOBS, "launch.lock"):
+    with launching(common):
         for job in history([common]):
             if live(job) and (
                 job.request == request or (run and run in (job.run_id, _run(job.request)))
@@ -242,14 +255,12 @@ def address(job: Job) -> str | None:
 
 
 def _watch(job: Job) -> None:
+    global _finish
     while _current is job:
         asked = safe_state.read_state_file(job.common, _REQUESTS, job.id + ".finish")
         if asked is not None:
             safe_state.delete_state_file(job.common, _REQUESTS, job.id + ".finish")
-            # Read the terminal once. Another tool can open at any moment.
-            open_now = job.terminal
-            if open_now and asked.decode() == open_now.id:
-                _finish.set()
+            _finish = asked.decode()
         if safe_state.delete_state_file(job.common, _REQUESTS, job.id + ".stop"):
             os.kill(os.getpid(), signal.SIGTERM)
             return
@@ -281,7 +292,6 @@ def owned(common: Path, job_id: str) -> Iterator[Job]:
             yield job
         finally:
             _current = None
-            _finish.clear()
             job.question = job.terminal = None
             save(job)
             signal.signal(signal.SIGTERM, previous)
@@ -319,6 +329,13 @@ def show(facts: tuple[Fact, ...]) -> None:
         save(_current)
 
 
+def on_branch(name: str) -> None:
+    """An approval can name a branch before its run exists. Exclusions apply already."""
+    if _current:
+        _current.branch = name
+        save(_current)
+
+
 def attach(record: Run | PlanRun) -> str | None:
     """Link delivery work to this job. A CLI takeover clears the link."""
     if not _current:
@@ -333,11 +350,9 @@ def attach(record: Run | PlanRun) -> str | None:
 
 
 def finishing() -> bool:
-    """True once after the developer asks to close the open tool."""
-    if not _finish.is_set():
-        return False
-    _finish.clear()
-    return True
+    """Whether the developer asked to close the open tool. The next tool has another ID."""
+    session = _current.terminal if _current else None
+    return session is not None and session.id == _finish
 
 
 @contextmanager
@@ -349,7 +364,6 @@ def terminal(ticket: str, pid: int, cwd: Path, *, can_finish: bool) -> Iterator[
         job.common, _TICKETS, _name(job.id), ticket.encode(), max_bytes=4096
     ):
         raise JobError("Cannot connect the browser terminal. Check the Git directory.")
-    _finish.clear()
     job.terminal = JobTerminal(pid=pid, cwd=cwd, can_finish=can_finish)
     save(job)
     try:

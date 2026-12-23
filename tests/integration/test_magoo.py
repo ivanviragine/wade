@@ -18,6 +18,7 @@ from wade.models.magoo import MagooReview
 from wade.models.run import Attempt, FeedbackItem, Finding
 from wade.providers import delivery as github
 from wade.providers import published
+from wade.services import jobs
 from wade.services.delivery import coordination, magoo, records
 from wade.ui import prompts
 
@@ -203,6 +204,27 @@ def test_pr_only_does_not_grant_review_on_bad_or_refused_result(
     assert "Local Magoo review" in invoke(*REVIEW, "--request")
     assert not json.loads(invoke(*MERGE, "--json"))["blockers"]
     assert dev.mutations == ["createPullRequest"]
+
+
+@pytest.mark.parametrize("where", ["branch", "pr"])
+def test_stopping_the_browser_action_spends_no_round(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    settings(site.host, **{where: 1})
+    run = magoo._invoke
+
+    def stop(root: Path, *args: str, timeout: int = 120) -> object:
+        if "--plan" in args:
+            raise jobs.Stopped
+        return run(root, *args, timeout=timeout)
+
+    monkeypatch.setattr(magoo, "_invoke", stop)
+    invoke("implement", "42", code=130)
+    if where == "branch":
+        assert site.host.saved().attempts[-1].outcome == "cancelled"
+    else:
+        budget = records.pr_budget(PR, None)
+        assert not budget.heads and budget.attempts[-1].outcome == "cancelled"
 
 
 def test_dispute_only_handoff_does_not_offer_a_new_review(
