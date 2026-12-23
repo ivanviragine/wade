@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import shlex
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -141,12 +143,16 @@ def add(
     )
 
 
+def _check_idle(common: Path) -> None:
+    if any(jobs.live(job) for job in jobs.history([common])):
+        # Afterwards neither the page nor `wade jobs` could find them to stop.
+        raise PersonalError("Browser actions are still running here. Stop them with wade jobs.")
+
+
 def remove(alias: str) -> PersonalChange:
     state = registry()
     target = by_alias(alias, state)
-    if any(jobs.live(job) for job in jobs.history([target.common_dir])):
-        # Afterwards neither the page nor `wade jobs` could find them to stop.
-        raise PersonalError("Browser actions are still running here. Stop them with wade jobs.")
+    _check_idle(target.common_dir)
     return _change(
         state,
         state.model_copy(update={"projects": tuple(p for p in state.projects if p != target)}),
@@ -164,10 +170,12 @@ def toggle(enabled: bool, alias: str | None) -> PersonalChange:
     return _change(state, state.model_copy(update={"projects": projects}), discover=enabled)
 
 
-def describe(change: PersonalChange) -> list[str]:
-    """Everything one approval covers, for a terminal or the browser."""
+def describe(change: PersonalChange, *, only: Path | None = None) -> list[str]:
+    """Everything one approval covers. A page for one repository names no others."""
     lines = ["Personal setup · applies to all linked worktrees of each registered checkout."]
     for project in change.after.projects:
+        if only and project.common_dir != only:
+            continue
         mode = "hooks on" if change.after.enabled and project.hooks else "hooks off"
         lines.append(f"  {project.alias} · {project.root} · {mode}")
         if project.exclude.paths:
@@ -205,11 +213,25 @@ def describe(change: PersonalChange) -> list[str]:
     return lines
 
 
+@contextmanager
+def _idle(change: PersonalChange) -> Iterator[None]:
+    """No browser action can start while its repository leaves the registry."""
+    kept = {p.common_dir for p in change.after.projects}
+    gone = sorted({p.common_dir for p in change.before.projects} - kept)
+    with ExitStack() as held:
+        for common in gone:
+            if common.is_dir():
+                held.enter_context(jobs.launching(common))
+                _check_idle(common)
+        yield
+
+
 def apply(change: PersonalChange, *, command: list[str], confirm: bool) -> tuple[str, ...]:
     if confirm and not confirm_action("Apply this personal setup?", shlex.join(["wade", *command])):
         raise PersonalError("No changes made.")
     notices = list(change.notices)
-    with file_lock(Path.home() / ".wade/personal" / REGISTRY, create_parent=False):
+    registered = Path.home() / ".wade/personal" / REGISTRY
+    with _idle(change), file_lock(registered, create_parent=False):
         if change.before != registry():
             raise PersonalError("Registration changed. Repeat the command.")
         before = {row.file: row for row in change.before.installed}

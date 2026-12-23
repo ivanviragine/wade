@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import subprocess
@@ -29,12 +30,14 @@ from wade.models.continuity import TaskKey
 from wade.models.job import Answer, Job, JobRequest, JobState, Question
 from wade.services import (
     approval,
+    associations,
     cockpit,
     cockpit_actions,
     job_views,
     job_worker,
     jobs,
     personal,
+    registration,
 )
 from wade.services.cockpit_server import CockpitServer
 from wade.services.delivery import handoff, records
@@ -141,6 +144,11 @@ def test_browser_approves_a_task_and_finishes_its_writer(
     def act(job_id: str) -> None:
         asked = page.question(job_id)
         assert asked["kind"] == "confirm" and "wade/42" in asked["text"]
+        config = host.root / ".wade.yml"
+        rules = config.read_text()
+        config.write_text(rules + "\nexclude: {branches: ['wade/42']}\n")
+        assert page.job(job_id)["subject"] == "Excluded work" and not page.job(job_id)["question"]
+        config.write_text(rules)
         facts = {fact["label"]: fact["value"] for fact in page.job(job_id)["facts"]}
         assert "claude" in facts["Writer"]
         assert not host.mutations
@@ -157,6 +165,9 @@ def test_browser_approves_a_task_and_finishes_its_writer(
             assert str(host.root.parent) + "/tools" not in text and "session" not in text
         address = page.command(job_id, "terminal")["terminal_url"]
         assert address.startswith("http://127.0.0.1:")
+        # Only the job offers this terminal. Its checks also cover an unattended page.
+        cards = page.tab.post("/api/today").json()["cards"]
+        assert not any(c["kind"] == "terminal" for card in cards for c in card["controls"])
         page.command(job_id, "finish")
 
     job = deliver(page, monkeypatch, act)
@@ -165,6 +176,9 @@ def test_browser_approves_a_task_and_finishes_its_writer(
     [writer] = [a for a in run.attempts if a.stage == "writer"]
     assert run.phase == "published" and writer.outcome == "succeeded"
     assert run.writer is None and run.controller is None
+    # An earlier v2 build rejects fields it does not know.
+    [record] = (job.common / ".wade/delivery/runs").glob("*.json")
+    assert "job" not in json.loads(record.read_text())
     assert not page.job(job.id)["live"]
     assert "No browser actions" in CliRunner().invoke(app, ["jobs"]).output
 
@@ -279,11 +293,12 @@ def test_concurrent_answers_have_one_winner(start: Callable[[str], Job], host: H
     assert len(text) == 32_000 and len(set(text)) == 1
 
 
+@pytest.mark.parametrize("tool", ["stubborn", "panel"])
 @pytest.mark.parametrize("how", ["stop", "kill"])
 def test_a_tool_that_ignores_hangups_never_outlives_its_job(
-    start: Callable[[str], Job], host: Host, how: str
+    start: Callable[[str], Job], host: Host, how: str, tool: str
 ) -> None:
-    job = start("stubborn")
+    job = start(tool)
     record = host.root.parent / "pid"
     until(lambda: record.exists() and record.read_text().strip())
     pid = int(record.read_text())
@@ -352,6 +367,7 @@ def test_a_new_exclusion_hides_a_running_action_but_never_its_stop(
     [view] = job_views.recent("client").jobs
     shown = view.model_dump_json()
     assert view.live and "Excluded work" in shown and not view.question
+    assert job.label not in shown  # A resume label can name the task or PR.
     assert "Example" not in shown and question.text not in shown
     reply = JobAnswer(job=job.id, answer=Answer(question=question.id, approved=True, text="x"))
     with pytest.raises(jobs.JobError, match="only stop it"):
@@ -361,6 +377,10 @@ def test_a_new_exclusion_hides_a_running_action_but_never_its_stop(
     assert not job_views.recent("client").jobs
     config.write_text(rules)
     assert job_views.recent("client").jobs[0].subject == "Example"
+    assert isinstance(job.request, JobRequest) and job.request.task
+    associations.withheld(job.common, job.request.task, update=True)  # Its list moved.
+    config.write_text(rules + "\nexclude: {tasks: ['7']}\n")
+    assert not job_views.recent("client").jobs
 
 
 def test_an_action_that_never_started_says_so(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -402,9 +422,34 @@ def test_two_servers_start_the_same_task_once(host: Host, monkeypatch: pytest.Mo
     assert len(started) == 2 and len(set(started)) == 1
 
 
-def test_unregistering_waits_for_running_actions(start: Callable[[str], Job]) -> None:
+def test_a_late_finish_never_closes_the_next_tool(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    project = personal.by_alias("client")
+    request = JobRequest(kind="start", registration=project)
+    job = Job(project="client", label="", subject="", common=project.common_dir, request=request)
+    monkeypatch.setattr(jobs, "_current", job)
+    with jobs.terminal("first", 1, host.root, can_finish=True):
+        assert job.terminal
+        monkeypatch.setattr(jobs, "_finish", job.terminal.id)
+        assert jobs.finishing()
+    with jobs.terminal("second", 2, host.root, can_finish=True):
+        assert not jobs.finishing()
+
+
+def test_unregistering_waits_for_running_actions(
+    start: Callable[[str], Job], host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    change = registration.remove("client")
+    both = change.model_copy(update={"after": change.before})
+    assert "client" in "".join(registration.describe(both))
+    assert "client" not in "".join(registration.describe(both, only=host.root))
     job = start("ask")
     until(lambda: reload(job).question)
+    with pytest.raises(personal.PersonalError, match="still running"):
+        registration.apply(change, command=[], confirm=False)
     invoke("repo", "remove", "client", code=1)
     assert personal.by_alias("client")
     jobs.request(reload(job), "stop")

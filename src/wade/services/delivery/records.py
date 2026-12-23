@@ -130,6 +130,8 @@ def _encode(run: Run | PlanRun) -> bytes:
 
 def save(run: Run | PlanRun) -> None:
     run.updated = datetime.now(UTC)
+    if run.controller is None:
+        run.job = None
     if not safe_state.atomic_write_state_file(
         run.common,
         _PLANS if isinstance(run, PlanRun) else _RUNS,

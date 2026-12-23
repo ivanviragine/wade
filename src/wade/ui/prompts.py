@@ -170,7 +170,8 @@ def input_prompt(label: str, default: str = "", allow_empty: bool = False) -> st
     When allow_empty is True, pressing Enter without input returns "".
     """
     if _responder:
-        asked = Asked(kind="text", text=label, optional=allow_empty or bool(default))
+        text = f"{label} Leave blank to use {default}." if default else label
+        asked = Asked(kind="text", text=text, optional=allow_empty or bool(default))
         return _ask(asked).text or default
     if not is_tty():
         return default
@@ -203,12 +204,6 @@ def select(
         default: Default 0-based index.
         hints: Optional right-aligned hints per item (e.g. command names).
     """
-    if _responder:
-        asked = Asked(kind="choose", text=title, options=tuple(items), selected=(default,))
-        return _ask(asked).picks[0]
-    if not is_tty():
-        return default
-
     # Build display labels (with hints) — these are the plain string choices
     choices: list[str] = []
     for i, item in enumerate(items):
@@ -216,6 +211,11 @@ def select(
             choices.append(f"{item}  ({hints[i]})")
         else:
             choices.append(item)
+    if _responder:
+        asked = Asked(kind="choose", text=title, options=tuple(choices), selected=(default,))
+        return _ask(asked).picks[0]
+    if not is_tty():
+        return default
 
     # Build the questionary choice list.
     q_choices: list[str] = list(choices)

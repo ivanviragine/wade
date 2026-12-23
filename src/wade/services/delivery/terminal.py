@@ -71,7 +71,8 @@ def launch(run: Run) -> Iterator[Writer]:
         else api.open_terminal(command, cwd=run.checkout)
     ) as child:
         name = f"{run.id}-{child.pid}.json"
-        stored = safe_state.atomic_write_state_file(
+        # The job offers its own terminal, only to a page that can approve work.
+        stored = not browser and safe_state.atomic_write_state_file(
             run.common, _TICKETS, name, child.ticket.encode(), max_bytes=4096
         )
         try:

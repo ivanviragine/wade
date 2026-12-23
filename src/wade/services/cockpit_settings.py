@@ -183,7 +183,9 @@ def perform(op: SetupOperation) -> str:
             raise jobs.DeclinedError("Cancelled. Local settings unchanged.")
         return "Settings confirmed. Commit .wade.yml to share it with the team."
     change = _registering(op.root, op.request)
-    jobs.show((Fact(label="Setup", value="\n".join(registration.describe(change))),))
+    jobs.show(
+        (Fact(label="Setup", value="\n".join(registration.describe(change, only=op.common_dir))),)
+    )
     command = _arguments(op.request)
     if not approval.confirm_action("Apply this personal setup?", shlex.join(["wade", *command])):
         raise jobs.DeclinedError("Cancelled. Personal setup unchanged.")
