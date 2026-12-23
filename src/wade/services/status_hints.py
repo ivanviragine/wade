@@ -71,7 +71,7 @@ class Notice(BaseModel):
 def _digest(task: TaskFact, target: str | None, pr: int | None) -> str | None:
     if not target:
         return None
-    return hashlib.sha256(repr((task.status, target, pr)).encode()).hexdigest()
+    return hashlib.sha256(repr((task.current_status, target, pr)).encode()).hexdigest()
 
 
 def _notice(common: Path, key: TaskKey) -> tuple[tuple[str, ...], str]:
@@ -131,7 +131,7 @@ def observe(
     pr: int | None = None,
 ) -> bool:
     """A later offline edit can make a clean pending checkout actionable."""
-    stage = meaning(tracker, task.status)
+    stage = meaning(tracker, task.current_status)
     if not status and allow_edits and stage == "todo":
         status = transition(task, tracker, "started")
     if task.closed or task.blocked is not False:

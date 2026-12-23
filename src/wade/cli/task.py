@@ -125,13 +125,13 @@ def read(
 @task_app.command("move")
 def move_status(
     number: str = typer.Argument(..., help="Exact task ID."),
-    status: str = typer.Argument(..., help="A non-completing status on the configured list."),
+    status: str = typer.Argument(..., help="An open status on the configured list or board."),
     repo: str = typer.Option(".", "--repo", help="Registered alias or . for this checkout."),
     apply: bool = typer.Option(
         False, "--apply", help="Apply this status without a terminal prompt."
     ),
 ) -> None:
-    """Change an open ClickUp task directly, even without a WADE run or suggestion."""
+    """Move an open ClickUp task or GitHub issue card, even without a WADE run."""
     from wade.cli.activity import personal_errors
     from wade.services import task_status
 

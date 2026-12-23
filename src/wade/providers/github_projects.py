@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
 import time
 from collections.abc import Callable
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from wade.models.project import (
+    BoardPosition,
     ProjectDescriptor,
     ProjectError,
     ProjectField,
@@ -70,7 +72,7 @@ def _text(value: Any, context: str) -> str:
 
 
 class GitHubProjectsProvider:
-    """Read complete visible snapshots and update one numeric field at a time."""
+    """Read project fields and issue cards. Mutations always target one existing item."""
 
     def __init__(
         self,
@@ -81,6 +83,7 @@ class GitHubProjectsProvider:
         max_pages: int = 100,
         max_requests: int = 2000,
         max_nodes: int = 100000,
+        deadline: float | None = None,
     ) -> None:
         self.cwd = cwd
         self.hostname = hostname
@@ -88,6 +91,7 @@ class GitHubProjectsProvider:
         self.max_pages = max_pages
         self.max_requests = max_requests
         self.max_nodes = max_nodes
+        self.deadline = deadline
         self._requests = 0
         self._nodes = 0
         self._multi_select = False
@@ -95,17 +99,21 @@ class GitHubProjectsProvider:
     def _graphql(
         self, query: str, variables: dict[str, Any], *, write: bool = False
     ) -> dict[str, Any]:
-        for attempt in range(2 if not write else 1):
+        retry = not write and self.deadline is None
+        for attempt in range(2 if retry else 1):
             self._requests += 1
             if self._requests > self.max_requests:
                 raise ProjectError(
                     "Projects request budget exhausted; no complete result is available."
                 )
+            timeout = 30.0 if self.deadline is None else min(30.0, self.deadline - time.monotonic())
+            if timeout <= 0:
+                raise ProjectError("Projects status read timed out.")
             try:
                 response = run(
                     ["gh", "api", "graphql", "--hostname", self.hostname, "--input", "-"],
                     cwd=self.cwd,
-                    timeout=30,
+                    timeout=timeout,
                     check=False,
                     retries=0,
                     input_text=json.dumps(
@@ -113,7 +121,7 @@ class GitHubProjectsProvider:
                     ),
                 )
             except subprocess.TimeoutExpired as exc:
-                if not write and attempt == 0:
+                if retry and attempt == 0:
                     self.pause(1)
                     continue
                 raise ProjectError(
@@ -141,7 +149,7 @@ class GitHubProjectsProvider:
                         "connection refused",
                     )
                 )
-                if transient and not write and attempt == 0:
+                if transient and retry and attempt == 0:
                     self.pause(1)
                     continue
                 denied = any(
@@ -600,6 +608,106 @@ class GitHubProjectsProvider:
             raise ProjectError("Project item no longer exists or is inaccessible.")
         return self._parse_item(node, project_id, required, labels, assignees)
 
+    def positions(
+        self,
+        repository: str,
+        tasks: tuple[str, ...],
+        project: ProjectDescriptor,
+        field: ProjectField,
+    ) -> dict[str, BoardPosition]:
+        """Read just the visible issues. Never scan the whole project per task."""
+        host, owner, name = repository.split("/")
+        if host != self.hostname or project.hostname != host:
+            raise ProjectError("The status board must be on the issue's GitHub host.")
+        if any(not re.fullmatch(r"[1-9][0-9]*", task) for task in tasks):
+            raise ProjectError("A GitHub board requires an exact issue number.")
+        found: dict[str, BoardPosition] = {}
+        for start in range(0, len(tasks), 25):
+            page = tasks[start : start + 25]
+            issues = " ".join(
+                f"i{i}:issue(number:{task}){{...CardIssue}}" for i, task in enumerate(page)
+            )
+            data = self._graphql(
+                """query($owner:String!, $name:String!, $field:String!) {
+                  repository(owner:$owner, name:$name) { nameWithOwner """
+                + issues
+                + """ }
+                }
+                fragment CardIssue on Issue {
+                  id number state
+                  projectItems(first:100,includeArchived:false) {
+                    pageInfo { hasNextPage }
+                    nodes {
+                      id isArchived project { id }
+                      value:fieldValueByName(name:$field) {
+                        ... on ProjectV2ItemFieldSingleSelectValue {
+                          optionId field { ... on ProjectV2FieldCommon { id } }
+                        }
+                      }
+                    }
+                  }
+                }""",
+                {"name": name, "owner": owner, "field": field.name},
+            )
+            repo = _object(data.get("repository"), "issue repository")
+            if _text(repo.get("nameWithOwner"), "repository name").lower() != f"{owner}/{name}":
+                raise ProjectError("GitHub returned a different issue repository.")
+            for i, task in enumerate(page):
+                issue = _object(repo.get(f"i{i}"), "issue")
+                if type(issue.get("number")) is not int or str(issue["number"]) != task:
+                    raise ProjectError("GitHub returned a different issue.")
+                if issue.get("state") != "OPEN":
+                    continue
+                connection = _object(issue.get("projectItems"), "issue cards")
+                rows = connection.get("nodes")
+                info = _object(connection.get("pageInfo"), "card page")
+                if not isinstance(rows, list) or info.get("hasNextPage") is not False:
+                    raise ProjectError("Incomplete issue card selection.")
+                for row in rows:
+                    card = _object(row, "issue card")
+                    if _object(card.get("project"), "card project").get("id") != project.id:
+                        continue
+                    if card.get("isArchived") is not False or task in found or "value" not in card:
+                        raise ProjectError("Cannot identify one active issue card.")
+                    selected = None
+                    if card["value"] is not None:
+                        value = _object(card["value"], "card status")
+                        selected = _text(value.get("optionId"), "selected option")
+                        if _object(value.get("field"), "card field").get(
+                            "id"
+                        ) != field.id or not any(o.id == selected for o in field.options):
+                            raise ProjectError("The card field or its choices changed.")
+                    found[task] = BoardPosition(
+                        project_id=project.id,
+                        issue_id=_text(issue.get("id"), "issue id"),
+                        item_id=_text(card.get("id"), "card id"),
+                        field_id=field.id,
+                        option_id=selected,
+                        options=tuple(field.options),
+                        writable=project.viewer_can_update,
+                    )
+        return found
+
+    def update_status(self, card: BoardPosition, option_id: str) -> None:
+        if not card.writable or not any(o.id == option_id for o in card.options):
+            raise ProjectError("Choose an existing status on a writable project.")
+        data = self._graphql(
+            """mutation($project:ID!,$item:ID!,$field:ID!,$option:String!) {
+               updateProjectV2ItemFieldValue(input:{
+                 projectId:$project,itemId:$item,fieldId:$field,
+                 value:{singleSelectOptionId:$option}
+               }) { projectV2Item { id } }
+            }""",
+            {
+                "project": card.project_id,
+                "item": card.item_id,
+                "field": card.field_id,
+                "option": option_id,
+            },
+            write=True,
+        )
+        self._verify_update(data, card.item_id)
+
     def update_number(self, project_id: str, item_id: str, field_id: str, number: float) -> None:
         if isinstance(number, bool) or not math.isfinite(number):
             raise ProjectError("Numeric Projects mutation requires a finite number.")
@@ -613,6 +721,10 @@ class GitHubProjectsProvider:
             {"project": project_id, "item": item_id, "field": field_id, "number": number},
             write=True,
         )
+        self._verify_update(data, item_id)
+
+    @staticmethod
+    def _verify_update(data: dict[str, Any], item_id: str) -> None:
         mutation = data.get("updateProjectV2ItemFieldValue")
         if (
             not isinstance(mutation, dict)

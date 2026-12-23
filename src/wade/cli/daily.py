@@ -41,7 +41,9 @@ def start_cmd(
             typer.echo(work.model_dump_json())
             return
         assert work.task
-        typer.echo(literal(f"Working here on {daily_views.subject(work)} · {work.task.status}"))
+        typer.echo(
+            literal(f"Working here on {daily_views.subject(work)} · {work.task.current_status}")
+        )
         if work.status_result:
             typer.echo(literal(work.status_result))
         if work.uncertain:
@@ -116,7 +118,7 @@ def status_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = Fals
         for item in data.work:
             title = f"{', '.join(item.projects)} · {daily_views.subject(item)}"
             if item.task:
-                title += f" · {item.task.status}"
+                title += f" · {item.task.current_status}"
                 if item.task.blocked is None:
                     title += " · prerequisites unknown"
                 elif item.task.blocked:

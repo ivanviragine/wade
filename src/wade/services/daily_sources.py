@@ -27,7 +27,7 @@ from wade.providers import daily as sources
 from wade.providers.clickup import ClickUpProvider, MissingClickUpTokenError
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
-from wade.services import associations, personal, status_hints
+from wade.services import associations, board_status, personal, status_hints
 from wade.services.approval import confirm_action
 from wade.services.continuity import task_key
 from wade.utils import safe_state
@@ -220,8 +220,16 @@ def link(
     # start refreshes the full view. Repeating a link alone must not replace
     # a PR decision with an incomplete, task-only observation.
     if tracker and after.task and not start and not after.pr:
-        with suppress(ValueError, OSError):
-            status_hints.observe(project.common_dir, after.task, tracker, None, allow_edits=True)
+        with suppress(ValueError, OSError, GitError):
+            linked = after.task
+            if tracker.status_board:
+                (linked,) = board_status.attach(
+                    project.root,
+                    tracker.status_board,
+                    (linked,),
+                    time.monotonic() + DEFAULT_SECONDS,
+                )
+            status_hints.observe(project.common_dir, linked, tracker, None, allow_edits=True)
     return after
 
 

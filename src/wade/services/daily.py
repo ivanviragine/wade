@@ -30,6 +30,7 @@ from wade.providers import daily as provider
 from wade.services import (
     activity,
     associations,
+    board_status,
     continuity,
     daily_delivery,
     daily_sources,
@@ -244,6 +245,14 @@ def _providers(
         if feed is not None:
             if source == ProviderID.GITHUB and coverage.state == "current":
                 facts.handoff_base = facts.handoff_base or feed.default_branch
+                if tracker and tracker.status_board and not offline:
+                    try:
+                        enriched = board_status.attach(
+                            facts.project.root, tracker.status_board, feed.tasks, deadline
+                        )
+                        feed = feed.model_copy(update={"tasks": enriched})
+                    except (GitError, ValueError, OSError):
+                        facts.gaps.append("project status unavailable")
             facts.tasks.update((task.key, task) for task in feed.tasks)
             facts.pulls.update((pull.key, pull) for pull in feed.pulls)
         if source == ProviderID.CLICKUP:
@@ -655,7 +664,7 @@ def _combine(
             group.task = task
         group.local.append(local)
         if task and group.task:
-            if task.status != group.task.status:
+            if task.status != group.task.status or task.board != group.task.board:
                 group.uncertain = True
                 facts.gaps.append("conflicting task status across projects")
             if task.observed_at > group.task.observed_at:
@@ -940,6 +949,7 @@ def collect(
             f.tracker
             and f.tracker.status_aliases == tracker.status_aliases
             and f.tracker.status_rules == tracker.status_rules
+            and f.tracker.status_board == tracker.status_board
             and _fresh(f, task.key.provider)
             for f in sources
         ):

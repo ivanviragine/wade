@@ -242,6 +242,16 @@ numeric write-back. `models/project.py` contains typed settings and operation re
 `config/recipes.py` to parse the optional section. Omission of a WIP limit
 must survive saving and reloading a run.
 
+For a project-owned single-select column, `provider.status_board` opts a
+GitHub tracker into `services/board_status.py`. Resolve that field on the
+origin host. Look up non-archived cards through the visible issues in
+batches within the daily deadline. Keep the issue's native state and
+board label separate. Never cache write authority. A missing card or
+choice disables the move. Recheck the project, issue, card, field and
+option IDs on readback, including after a timeout. Use the shared
+`task_status` path for authorization and receipts. Only the merged
+action can use issue closure.
+
 `providers/github_projects.py` is separate from AbstractTaskProvider and is
 constructed directly by the service. It owns explicit cwd/hostname gh transport,
 JSON stdin variables, bounded independent fields/items/fieldValues/content

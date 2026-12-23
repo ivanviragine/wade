@@ -69,6 +69,12 @@ class ProjectTarget(ProjectModel):
         return value.lower() if value else value
 
 
+class StatusBoard(ProjectTarget, frozen=True):
+    """A single project-owned field. Independent of ranking and numeric sync."""
+
+    field: str = Field(default="Status", min_length=1, pattern=r"\S")
+
+
 class ProjectOptionRef(ProjectModel):
     id: str | None = Field(default=None, min_length=1)
     name: str | None = Field(default=None, min_length=1)
@@ -244,6 +250,22 @@ class GitHubProjectsConfig(ProjectModel):
 class ProjectOption(ProjectModel):
     id: str
     name: str
+
+
+class BoardPosition(ProjectModel, frozen=True):
+    """All identities needed to recheck an existing issue card and its selection."""
+
+    project_id: str
+    issue_id: str
+    item_id: str
+    field_id: str
+    option_id: str | None
+    options: tuple[ProjectOption, ...]
+    writable: bool
+
+    def option(self, name: str) -> ProjectOption | None:
+        matches = [v for v in self.options if v.name.casefold() == name.casefold()]
+        return matches[0] if len(matches) == 1 else None
 
 
 class ProjectField(ProjectModel):

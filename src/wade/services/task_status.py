@@ -32,6 +32,7 @@ from wade.providers.markdown import MarkdownIssueProvider
 from wade.services import (
     approval,
     associations,
+    board_status,
     daily,
     daily_sources,
     daily_views,
@@ -108,6 +109,10 @@ def describe(preview: Preview, action: StatusAction) -> str:
         "merged": f"after full merge into {preview.target.base} with WADE",
     }[action.when]
     label = preview.custom_id or preview.key.task_id
+    board = preview.target.config.provider.status_board
+    if board and action.when != "merged":
+        where = f"{board.owner} project #{board.number} ({board.field})"
+        return f"Move issue #{label} on {where} to {action.status!r} {when}"
     return f"Move {preview.key.provider} task {label!r} to {action.status!r} {when}"
 
 
@@ -132,17 +137,23 @@ def _read(
     place = snapshot(project.root).checkout
     if place.common_dir != project.common_dir:
         raise ValueError("The registered checkout changed. Inspect the project first.")
+    deadline = time.monotonic() + DEFAULT_SECONDS
     task = daily_sources.read_one(
         project,
         tracker,
         place,
         task_id,
         rules,
-        time.monotonic() + DEFAULT_SECONDS,
+        deadline,
         resolve_dependencies=resolve_dependencies,
     )
     if not associations.permitted(task, rules):
         raise ValueError("This task or list is excluded.")
+    if tracker.status_board:
+        # A board outage disables intermediate moves. Issue reads and closure
+        # remain independent and never interpret a missing card as a write.
+        with suppress(ValueError, OSError, GitError):
+            (task,) = board_status.attach(project.root, tracker.status_board, (task,), deadline)
     return task
 
 
@@ -287,12 +298,22 @@ def _proposal(
     )
     if not target and not explicit:
         raise ValueError("Unknown status. Choose the suggested status from wade today.")
+    if (
+        tracker.status_board
+        and target == "done"
+        and requested is not None
+        and requested.casefold() != "closed"
+    ):
+        raise ValueError(
+            "Use task close for a verified issue closure. Board choices never close issues."
+        )
+    current = task.status if tracker.status_board and target == "done" else task.current_status
     if not auto and (
-        (requested is not None and requested.casefold() == task.status.casefold())
-        or (not explicit and target == meaning(tracker, task.status))
+        (requested is not None and requested.casefold() == current.casefold())
+        or (not explicit and target == meaning(tracker, current))
         or (task.closed and target == "done")
     ):
-        return f"Already {task.status}. No change."
+        return f"Already {current}. No change."
     view = daily.collect(project.alias, include_declined=not auto)
     work = next((w for w in view.work if w.task and w.task.key == task.key), None)
     if auto and (not work or work.status_mode != "automatic"):
@@ -301,6 +322,7 @@ def _proposal(
         not work
         or not work.task
         or work.task.status != task.status
+        or work.task.board != task.board
         or work.task.closed != task.closed
         or task.blocked is not False
         or (tracker.name == ProviderID.CLICKUP and not task.list_id)
@@ -401,9 +423,11 @@ def _intermediate(tracker: Tracker, item: DirectoryItem) -> bool:
 def _manual_scope(alias: str) -> tuple[Registration, Tracker, Exclusions]:
     project = _project(alias)
     tracker = personal.tracker(project)
-    if not tracker or tracker.name != ProviderID.CLICKUP:
-        raise ValueError("Choose a registered ClickUp project.")
+    if not tracker or (tracker.name != ProviderID.CLICKUP and not tracker.status_board):
+        raise ValueError("Choose a registered ClickUp list or GitHub status board.")
     rules = personal.exclusions(project)
+    if tracker.status_board:
+        return project, tracker, rules
     if tracker.settings["list_id"] in rules.lists:
         raise ValueError("This list is excluded.")
     if not project.provider and tracker.api_token_env not in (None, "CLICKUP_API_TOKEN"):
@@ -415,8 +439,11 @@ def _manual_scope(alias: str) -> tuple[Registration, Tracker, Exclusions]:
 
 
 def choices(alias: str) -> tuple[str, ...]:
-    """Offer only native, non-completing choices on the registered list."""
-    _, tracker, _ = _manual_scope(alias)
+    """Offer only native, non-completing choices on the registered list or board."""
+    project, tracker, _ = _manual_scope(alias)
+    if tracker.status_board:
+        options = board_status.discover(project.root, tracker.status_board)
+        return tuple(row.name for row in options.items if meaning(tracker, row.name) != "done")
     return tuple(
         row.name for row in daily_sources.list_statuses(tracker) if _intermediate(tracker, row)
     )
@@ -425,14 +452,15 @@ def choices(alias: str) -> tuple[str, ...]:
 def _manual(alias: str, task_id: str, status: str) -> Change | str:
     project, tracker, rules = _manual_scope(alias)
     task = _read(project, tracker, rules, task_id, resolve_dependencies=True)
-    if (
-        task.closed
-        or task.list_id != tracker.settings["list_id"]
-        or meaning(tracker, task.status) == "done"
-    ):
+    if task.closed or meaning(tracker, task.current_status) == "done":
+        raise ValueError("Choose an open task.")
+    if tracker.status_board:
+        if not task.board or not task.board.writable:
+            raise ValueError("Choose an existing writable issue card.")
+    elif task.list_id != tracker.settings["list_id"]:
         raise ValueError("Choose an open task on the configured list.")
-    if task.status.casefold() == status.casefold():
-        return f"Already {task.status}. No change."
+    if task.current_status.casefold() == status.casefold():
+        return f"Already {task.current_status}. No change."
     if task.blocked is not False and meaning(tracker, status) != "blocked":
         raise ValueError("Check unresolved prerequisites before moving this task.")
     return Change(
@@ -459,11 +487,18 @@ def move(
         expected.key != task.key
         or expected.status != task.status
         or expected.list_id != task.list_id
+        or expected.board != task.board
     ):
         raise ValueError("The task or status changed. Refresh before moving it.")
+    board = before.tracker.status_board
+    scope = (
+        f"{board.owner} project #{board.number} ({board.field})"
+        if board
+        else f"list {task.list_id!r}"
+    )
     question = (
-        f"Move {daily_views.task_name(task)!r} ({task.title!r}) on list {task.list_id!r} "
-        f"from {task.status!r} to {status!r}?"
+        f"Move {daily_views.task_name(task)!r} ({task.title!r}) on {scope} "
+        f"from {task.current_status!r} to {status!r}?"
     )
     command = shlex.join(
         ["wade", "task", "move", "--repo", before.project.alias, "--", task_id, status]
@@ -479,6 +514,16 @@ def move(
 def _check_destination(change: Change, *, automatic: bool) -> None:
     """Validate project rules against the actual list immediately before a write."""
     tracker = change.tracker
+    if tracker.status_board and change.event != "merged":
+        card = change.task.board
+        if (
+            not card
+            or not card.writable
+            or not card.option(change.target)
+            or meaning(tracker, change.target) == "done"
+        ):
+            raise ValueError("Select an open status on an existing writable issue card.")
+        return
     if tracker.name != ProviderID.CLICKUP or (
         not tracker.status_rules and change.event != "manual"
     ):
@@ -501,16 +546,17 @@ def _check_destination(change: Change, *, automatic: bool) -> None:
 
 
 def _verified(task: TaskFact) -> str:
-    return f"Verified {daily_views.task_name(task)} · {task.status}."
+    return f"Verified {daily_views.task_name(task)} · {task.current_status}."
 
 
 def _apply(change: Change, *, run_id: str | None = None, auto: bool = False) -> TaskFact:
     task, project, tracker = change.task, change.project, change.tracker
     key = task.key
     _check_destination(change, automatic=auto)
+    board = tracker.status_board if change.event != "merged" else None
     receipt = Receipt(
         key=key,
-        current=task.status,
+        current=task.current_status,
         target=change.target,
         evidence=change.evidence,
         run_id=run_id,
@@ -520,7 +566,9 @@ def _apply(change: Change, *, run_id: str | None = None, auto: bool = False) -> 
     _save(receipt)
     # Always inspect the result, even when the provider lost the response.
     with suppress(*PROVIDER_ERRORS):
-        if key.provider == ProviderID.CLICKUP:
+        if board:
+            board_status.update(project.root, board, task, change.target)
+        elif key.provider == ProviderID.CLICKUP:
             with closing(ClickUpProvider(tracker)) as client:
                 client.move(key.task_id, change.target)
         elif key.provider == ProviderID.GITHUB:
@@ -536,7 +584,8 @@ def _apply(change: Change, *, run_id: str | None = None, auto: bool = False) -> 
     if (
         observed.key != key
         or task.list_id != observed.list_id
-        or observed.status.casefold() != change.target.casefold()
+        or (board and not board_status.verified(task, observed, change.target))
+        or (not board and observed.status.casefold() != change.target.casefold())
     ):
         raise ValueError("The tracker did not confirm this change. Refresh wade status.")
     receipt.confirmed = True
@@ -635,7 +684,7 @@ def update(
     question = (
         f"{before.reason}. Move {task.key.provider} {task.key.scope!r} task "
         f"{daily_views.task_name(task)!r} ({task.title!r}) "
-        f"from {task.status!r} to {before.target!r}?"
+        f"from {task.current_status!r} to {before.target!r}?"
     )
     command = daily_views.command(project.alias, task, before.target, before.pr)
     try:
