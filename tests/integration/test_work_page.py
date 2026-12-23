@@ -224,6 +224,6 @@ def test_guide_reads_only_visible_runs_and_survives_a_silent_github(
         assert tab.post("/api/action", json={"id": kinds["merge"]}).json()["job"] == one
         assert ui.view
         [card] = [c for c in ui.view.cards if any(row.delivery for row in c.work.local)]
-        [job] = tab.post("/api/jobs").json()["jobs"]
+        [job] = tab.post("/api/jobs", json={}).json()["jobs"]
         assert job["work"] == card.key and "/" not in card.key
     assert read(site, offline=True).state is None
