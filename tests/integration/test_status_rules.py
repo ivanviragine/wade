@@ -80,10 +80,15 @@ def prepare(
     return task, read, write
 
 
+@pytest.mark.parametrize("uses_default", [False, True])
 def test_personal_start_review_draft_and_qa_handoff(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path, monkeypatch: pytest.MonkeyPatch, uses_default: bool
 ) -> None:
-    task, read, write = prepare(project, monkeypatch)
+    config = (
+        CONFIG.replace("project: {base_branch: feature/payments}\n", "") if uses_default else CONFIG
+    )
+    task, read, write = prepare(project, monkeypatch, config=config)
+    assert not (project / ".git/refs/remotes/origin/HEAD").exists()
     work = result("start", "PAY-142")
     assert work["status_event"] == "started"
     assert work["status_mode"] == "automatic"
@@ -112,7 +117,7 @@ def test_personal_start_review_draft_and_qa_handoff(
         "task", "update", "86Ab", "--status", "Ready for QA", "--apply", ok=False
     )
     merged = dict(opened, state="MERGED", mergedAt=datetime.now(UTC).isoformat())
-    github(monkeypatch, [merged])
+    github(monkeypatch, [merged], default_branch="feature/payments" if uses_default else "main")
     head = opened["headRefOid"]
     remote = Pull(
         key=PullRequestKey(repository=REPO, number=107),
@@ -129,14 +134,14 @@ def test_personal_start_review_draft_and_qa_handoff(
     )
     monkeypatch.setattr(task_status.github, "read", Mock(return_value=remote))
 
-    def target(root: Path, requested: str) -> tuple[str, str, str]:
-        assert root == project and requested == "feature/payments"
-        return "main", requested, head
+    def target(root: Path, requested: str | None) -> tuple[str, str, str]:
+        assert root == project and requested == (None if uses_default else "feature/payments")
+        return "feature/payments" if uses_default else "main", remote.base, head
 
     monkeypatch.setattr(task_status, "remote_target", target)
     assert "No matching" in cli("task", "close", "86Ab", "--apply", ok=False)
     task["subtasks"] = [{"status": {"status": "Open", "type": "open"}}]
-    assert "child tasks" in cli("task", "sync", "86Ab", ok=False)
+    assert "child tasks" in cli("task", "sync", "86Ab", "--pr", "107", ok=False)
     task["subtasks"] = []
     assert "Verified" in cli("task", "sync", "86Ab", "--pr", "107")
     done = result("today")["work"][0]

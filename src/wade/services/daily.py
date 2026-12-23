@@ -11,7 +11,6 @@ from pathlib import Path
 from wade.config.status import meaning
 from wade.git.activity import worktree_paths
 from wade.git.checkout import checkout_locations, origin_repository, snapshot
-from wade.git.delivery import local_default
 from wade.git.repo import GitError
 from wade.models.activity import Evidence, Location, Registration, Registry
 from wade.models.config import ProviderID
@@ -76,7 +75,7 @@ def _local(project: Registration, day: date) -> ProjectFacts:
             confirmed = project_setup.confirmed_settings(project.root, project.common_dir)
             if confirmed and confirmed.provider == facts.tracker:
                 facts.automatic_status = True
-                facts.handoff_base = confirmed.project.base_branch or local_default(project.root)
+                facts.handoff_base = confirmed.project.base_branch
     since = datetime.combine(day, datetime.min.time()).astimezone()
     today = day == date.today()
     until = datetime.combine(day + timedelta(days=1), datetime.min.time()).astimezone() - timedelta(
@@ -243,6 +242,8 @@ def _providers(
                     facts = current
         facts.sources.append(coverage)
         if feed is not None:
+            if source == ProviderID.GITHUB and coverage.state == "current":
+                facts.handoff_base = facts.handoff_base or feed.default_branch
             facts.tasks.update((task.key, task) for task in feed.tasks)
             facts.pulls.update((pull.key, pull) for pull in feed.pulls)
         if source == ProviderID.CLICKUP:

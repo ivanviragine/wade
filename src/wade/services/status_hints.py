@@ -22,9 +22,8 @@ RECEIPTS = ("status", "writes")
 
 
 def action_file(owner: str, event: str, target: str) -> str:
-    # Keep the original receipt names for ready and merged. A draft and
-    # start can have the same destination, but are separate permissions.
-    name = f"{event}:{target}" if event in ("started", "draft") else target
+    # Two approved events may intentionally share a destination.
+    name = f"{event}:{target}"
     return owner + "-" + hashlib.sha256(name.encode()).hexdigest() + ".json"
 
 

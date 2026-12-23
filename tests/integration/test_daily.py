@@ -87,9 +87,12 @@ def github(
     monkeypatch: pytest.MonkeyPatch,
     prs: list[dict[str, Any]],
     issues: list[dict[str, Any]] | None = None,
+    *,
+    default_branch: str = "main",
 ) -> Mock:
     repo = {
         "nameWithOwner": "acme/client",
+        "defaultBranchRef": {"name": default_branch},
         "pullRequests": {"nodes": prs},
         "issues": {"nodes": issues or []},
     }

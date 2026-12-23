@@ -69,6 +69,7 @@ class PullFact(_Fact):
 
 class Feed(_Fact):
     observed_at: AwareDatetime
+    default_branch: str | None = None
     tasks: tuple[TaskFact, ...] = ()
     pulls: tuple[PullFact, ...] = ()
     gaps: tuple[str, ...] = ()

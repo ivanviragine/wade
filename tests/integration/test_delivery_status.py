@@ -357,6 +357,7 @@ def test_git_auto_closure_or_late_retarget_keeps_status_read_only(
         "off_page",
         "automatic",
         "deselect",
+        "same_status",
     ],
 )
 def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
@@ -371,7 +372,7 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
     )
     if mode == "ambiguous":
         config = config.replace("[QA, In Review]", "[QA, In Review], blocked: [QA]")
-    if mode in ("automatic", "deselect"):
+    if mode in ("automatic", "deselect", "same_status"):
         config = config.replace(
             "  status_aliases:",
             """  status_rules:
@@ -381,6 +382,8 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
     merged: {mode: automatic, status: Ready for QA}
   status_aliases:""",
         )
+    handoff = "Peer review" if mode == "same_status" else "Ready for QA"
+    config = config.replace("Ready for QA", handoff)
     change_base(host, ".wade.yml", config)
     register(monkeypatch)
     github_view(host, monkeypatch)
@@ -395,7 +398,7 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
         "tags": [{"name": "complexity:easy"}],
     }
     writes = []
-    if mode in ("automatic", "deselect"):
+    if mode in ("automatic", "deselect", "same_status"):
         issue["status"]["status"] = "To Do"
     if mode in ("ready", "waiting"):
         issue["dependencies"] = [{"task_id": "42", "depends_on": "prereq"}]
@@ -453,7 +456,7 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
 
         monkeypatch.setattr("wade.ui.prompts.multi_select", decline)
     fake_writer(host.root, monkeypatch, f"echo one > fix.py\n{SUBMIT} > ../first\n")
-    options = () if mode in ("standard", "off_page", "automatic") else ("--edit",)
+    options = () if mode in ("standard", "off_page", "automatic", "same_status") else ("--edit",)
     output = invoke("implement", "PAY-142", *options)
     assert "published" in output and "PRIVATE TOKEN" not in output
     host.prompt.assert_called_once()
@@ -462,10 +465,10 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
     assert saved.phase == "published" and saved.pr == PR
     assert saved.preview.key.task_id == "42" and saved.preview.custom_id == "PAY-142"
     assert json.loads(invoke("resume", "PAY-142", "--json"))["id"] == saved.id
-    if mode == "automatic":
+    if mode in ("automatic", "same_status"):
         assert {a.when for a in saved.status_actions} == {"ready", "merged", "started", "draft"}
         assert "when the approved checkout is prepared" in question
-        assert "Peer review" in question and "Ready for QA" in question
+        assert "Peer review" in question and handoff in question
         assert writes == ["In Progress", "Peer review"]
         # The operator marked the published PR a draft in the browser.
         host.pull["isDraft"] = True
@@ -476,7 +479,7 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
         assert "No automatic" in invoke("task", "sync", "PAY-142", "--pr", str(PR.number))
         merge(host)
         assert "Verified" in task_status.preapproved(saved, "merged")
-        assert writes == ["In Progress", "Peer review", "In Progress", "Ready for QA"]
+        assert writes == ["In Progress", "Peer review", "In Progress", handoff]
         assert "Verified" not in invoke("task", "sync", "PAY-142")
     elif mode == "deselect":
         assert not saved.status_actions and not writes

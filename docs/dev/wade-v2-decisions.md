@@ -613,3 +613,9 @@ an unavailable status list leaves a suggestion. A branch link cannot prove
 the PR covered every requirement. Only the developer can confirm that
 ordinary work finished the task. A managed delivery uses its recorded
 coverage and approved destination.
+
+**Key each approval by its event and its destination.** A ready PR
+and a merged PR may both hand off to QA with a draft in between. Each
+move has its own receipt. For the default target, read GitHub's
+`defaultBranchRef` in the existing PR query. Some checkouts have no
+local `origin/HEAD`. The final write still verifies the live Git target.
