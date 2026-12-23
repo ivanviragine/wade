@@ -15,7 +15,7 @@ from tests.integration.test_daily import ORIGIN, cli, git, github, pull, result
 from wade.config.loader import ConfigError
 from wade.config.recipes import parse_settings
 from wade.models.project import StatusBoard
-from wade.services import preferences, project_setup, task_status
+from wade.services import cockpit, preferences, project_setup, task_status
 
 project = test_daily.project
 host = test_delivery_status.host
@@ -191,6 +191,10 @@ def test_board_start_ready_draft_manual_and_discovery(
     offline = result("status", "--offline")["work"][0]
     assert not offline["suggestion"]
     assert offline["task"]["board_status"] == "Building"
+    view = cockpit.overview("client", offline=True, quota=None).model_dump(mode="json")
+    shown = view["cards"][0]["work"]["task"]
+    assert shown["board_status"] == "Building" and shown["status"] == "open"
+    assert "board" not in shown
     assert board.calls == calls and board.writes == ["build"]
     assert "Verified" in cli("task", "sync", "42", "--pr", "107")
     github(monkeypatch, [dict(opened, isDraft=True)], [ISSUE])
