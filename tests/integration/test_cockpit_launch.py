@@ -96,7 +96,7 @@ def test_find_read_and_start_a_task_that_today_does_not_show(host: Host, tab: Ta
     assert tab.ask("launch", action="start", target=found["target"])["job"] == begun["job"]
     changed = {"recipe": "quick-fix"}
     busy = tab.ask("launch", action="start", target=found["target"], choice=changed)
-    assert "already starting" in busy["message"]
+    assert "Finish it first" in busy["message"]
     tracker(host).close_task(other.id)
     assert tab.task(other.id)["target"] is None
     assert tab.task("9999")["message"]

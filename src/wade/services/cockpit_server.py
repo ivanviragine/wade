@@ -136,8 +136,13 @@ class CockpitServer(ThreadingHTTPServer):
         if local := cockpit_actions.local_action(op):
             return local
         if not self.launches:
+            message = "Continue in a separate interactive terminal."
+            if op.control.kind == "feedback":
+                message += (
+                    " Choose the findings, threads to resolve and review request again there."
+                )
             return Outcome(
-                message="Continue in a separate interactive terminal.",
+                message=message,
                 command=cockpit_actions.continuation(op),
             )
         try:

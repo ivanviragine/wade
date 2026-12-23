@@ -14,8 +14,8 @@ from wade.models.cockpit_settings import StatusRequest
 from wade.models.config import ProviderID
 from wade.models.continuity import TaskKey, WorkLinks
 from wade.models.daily import LocalWork, Work
-from wade.models.job import Job, JobRequest
-from wade.models.run import Pull, Reply, Run
+from wade.models.job import Fact, Job, JobRequest
+from wade.models.run import Feedback, Pull, Reply, Run
 from wade.services import (
     associations,
     continuity,
@@ -35,6 +35,7 @@ from wade.services.delivery import (
     summary,
     terminal,
 )
+from wade.ui.console import literal
 
 _CHANGED = "Work changed. Refresh the cockpit before continuing."
 _PUBLISHED: dict[Offer, str] = {
@@ -471,6 +472,18 @@ def _saved_run(target: JobRequest) -> Run:
     return run
 
 
+def _numbered(selection: Feedback) -> str:
+    """The same numbers as the question and the writer's own list."""
+    lines = []
+    for number, item in enumerate(selection.items, 1):
+        first = item.text.strip().partition("\n")[0]
+        parts = [f"{number}. {first[:200]}", *item.paths]
+        if item.id in selection.resolve:
+            parts.append("resolve the thread after a verified fix")
+        lines.append(literal(" · ".join(parts)))
+    return "\n".join(lines)
+
+
 def _correct(run: Run, pr: Pull, target: JobRequest) -> Reply:
     """Send only the findings the developer read, in the words they read."""
     more, root = target.follow_up, target.registration.root
@@ -492,7 +505,12 @@ def _correct(run: Run, pr: Pull, target: JobRequest) -> Reply:
         run,
         feedback.instructions(selection),
         shlex.join(["wade", "feedback", "--repo", str(root), "--pr", str(pr.key.number), "--edit"]),
-        show=lambda preview: jobs.show(summary.facts(preview, reuse=True, draft=inbox.draft)),
+        show=lambda preview: jobs.show(
+            (
+                Fact(label="Findings", value=_numbered(selection)),
+                *summary.facts(preview, reuse=True, draft=inbox.draft),
+            )
+        ),
         selection=selection,
         reviewed=inbox.head,
         request_review=more.request_review,
@@ -514,11 +532,13 @@ def _published(target: JobRequest) -> Reply:
     elif target.kind in ("update", "work"):
         text = target.follow_up.text if target.follow_up else None
         args = ["--work", text] if text else ["--update"]
+        lines = "\n".join(literal(line) for line in (text or "").splitlines())
+        asked = (Fact(label="Your request", value=lines),) if text else ()
         return flow.continue_pr(
             run,
             text,
             shlex.join(["wade", "resume", "--repo", str(root), "--pr", number, *args]),
-            show=lambda preview: jobs.show(summary.facts(preview, reuse=True)),
+            show=lambda preview: jobs.show((*asked, *summary.facts(preview, reuse=True))),
         )
     elif target.kind == "feedback":
         return _correct(run, health.pr, target)
