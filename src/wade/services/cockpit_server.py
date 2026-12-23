@@ -9,14 +9,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from queue import Queue
 from typing import ClassVar
 
+from wade.config.loader import ConfigError
 from wade.models.cockpit import Click, Operation, Outcome, Overview, ReportRequest
-from wade.services import approval, cockpit, cockpit_actions, registration
+from wade.models.cockpit_settings import SetupOperation, StatusRequest
+from wade.services import approval, cockpit, cockpit_actions, cockpit_settings, registration
+from wade.services.personal import PersonalError
 from wade.utils.templates import get_templates_dir
 
 _ASSETS = {
     "/": ("templates/cockpit/index.html", "text/html"),
     "/app.css": ("templates/cockpit/app.css", "text/css"),
     "/app.js": ("templates/cockpit/app.js", "text/javascript"),
+    "/settings.js": ("templates/cockpit/settings.js", "text/javascript"),
+    "/settings.css": ("templates/cockpit/settings.css", "text/css"),
     "/wade.png": ("assets/wade.png", "image/png"),
 }
 
@@ -32,7 +37,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.view: Overview | None = None
         self.lock = threading.Lock()
         self.account_lock = threading.Lock()
-        self.operator: Queue[Operation] | None = None
+        self.operator: Queue[Operation | SetupOperation] | None = None
         self.results: dict[str, Outcome] = {}
         self.result_lock = threading.Lock()
         root = get_templates_dir().parent
@@ -45,9 +50,9 @@ class CockpitServer(ThreadingHTTPServer):
         # URL fragments stay in the browser. The page removes it from history.
         self.url = f"{self.origin}/#{self.token}"
 
-    def run(self, execute: Callable[[Operation], Outcome]) -> None:
+    def run(self, execute: Callable[[Operation | SetupOperation], Outcome]) -> None:
         """One foreground operator owns the terminal, independently of the HTTP connection."""
-        if self.offline or not approval.can_confirm():
+        if not approval.can_confirm():
             return self.serve_forever()
         self.operator = Queue(maxsize=1)
         thread = threading.Thread(target=self.serve_forever, daemon=True)
@@ -57,7 +62,9 @@ class CockpitServer(ThreadingHTTPServer):
                 request = self.operator.get()
                 result = execute(request)
                 with self.result_lock:
-                    self.results[request.control.id] = result
+                    self.results[
+                        request.id if isinstance(request, SetupOperation) else request.control.id
+                    ] = result
         finally:
             self.shutdown()
             thread.join()
@@ -66,24 +73,33 @@ class CockpitServer(ThreadingHTTPServer):
         """Called under the view lock. Do not queue a second terminal owner."""
         assert self.view is not None
         op = cockpit_actions.select(self.view, click)
+        if op.control.kind == "move":
+            raise ValueError("Use the task's status controls.")
         if local := cockpit_actions.local_action(op):
             return local
+        return self.submit(op)
+
+    def submit(self, op: Operation | SetupOperation) -> Outcome:
+        key = op.id if isinstance(op, SetupOperation) else op.control.id
         with self.result_lock:
-            if click.id in self.results:
-                return self.results[click.id]
+            if key in self.results:
+                return self.results[key]
             if self.operator is not None and not any(r.running for r in self.results.values()):
                 # A second action may finish before another tab has read its result.
                 if len(self.results) >= 16:
                     del self.results[next(iter(self.results))]
-                self.results[click.id] = Outcome(
+                self.results[key] = Outcome(
                     message="Continue in the wade ui terminal. You can close this tab.",
                     running=True,
+                    ticket=key,
                 )
                 self.operator.put_nowait(op)
-                return self.results[click.id]
+                return self.results[key]
         return Outcome(
             message="Continue in a separate interactive terminal.",
-            command=cockpit_actions.continuation(op),
+            command=cockpit_settings.continuation(op)
+            if isinstance(op, SetupOperation)
+            else cockpit_actions.continuation(op),
         )
 
 
@@ -141,13 +157,16 @@ class _Request(BaseHTTPRequestHandler):
             "/api/accounts",
             "/api/action",
             "/api/progress",
+            "/api/settings",
+            "/api/status",
         ):
             return self._reply(404)
         try:
             length = int(self.headers.get("Content-Length", "-1"))
         except ValueError:
             return self._reply(400)
-        if not 0 <= length <= 4096 or self.headers.get("Transfer-Encoding"):
+        limit = 65536 if self.path == "/api/settings" else 4096
+        if not 0 <= length <= limit or self.headers.get("Transfer-Encoding"):
             return self._reply(400)
         body = self.rfile.read(length)
         if self.path == "/api/accounts":
@@ -180,11 +199,31 @@ class _Request(BaseHTTPRequestHandler):
                     payload = outcome.model_dump_json()
                 elif ui.view is None:
                     return self._reply(409)
+                elif self.path == "/api/settings":
+                    result = cockpit_settings.respond(ui.repo, body, offline=ui.offline)
+                    if isinstance(result, SetupOperation):
+                        payload = ui.submit(result).model_dump_json()
+                    else:
+                        payload = result.model_dump_json(exclude_none=True)
+                elif self.path == "/api/status":
+                    status = cockpit_actions.status(
+                        ui.view, StatusRequest.model_validate_json(body)
+                    )
+                    if status.refresh:
+                        ui.view = None
+                    payload = status.model_dump_json()
                 elif self.path == "/api/action":
                     payload = ui.act(Click.model_validate_json(body)).model_dump_json()
                 else:
                     project = ReportRequest.model_validate_json(body).project
                     payload = cockpit.report(ui.view, project).model_dump_json()
+            except (ConfigError, PersonalError) as exc:
+                if self.path == "/api/settings" or (
+                    self.path == "/api/status" and isinstance(exc, PersonalError)
+                ):
+                    error = Outcome(message=str(exc)[:1200]).model_dump_json()
+                    return self._reply(400, error.encode(), "application/json")
+                return self._reply(400)
             except registration.PERSONAL_ERRORS:
                 return self._reply(400)
             except Exception:

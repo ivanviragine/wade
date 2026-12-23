@@ -8,11 +8,13 @@ from contextlib import suppress
 
 import typer
 
-from wade.cli.activity import personal_errors
+from wade.cli.activity import apply_registration, personal_errors
 from wade.cli.daily import Offline, Repo
 from wade.cli.delivery import display_preview
+from wade.cli.preferences import show_settings
 from wade.models.cockpit import Operation, Outcome
-from wade.services import cockpit_actions, daily, time_planning
+from wade.models.cockpit_settings import SetupOperation
+from wade.services import cockpit_actions, cockpit_settings, daily, time_planning
 from wade.services.cockpit_server import CockpitServer
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui.console import literal
@@ -24,10 +26,18 @@ def _open(url: str) -> None:
         webbrowser.open(url)
 
 
-def _execute(op: Operation) -> Outcome:
-    typer.echo(literal(f"{op.control.project} · {op.control.label}"))
+def _execute(op: Operation | SetupOperation) -> Outcome:
     try:
-        outcome = cockpit_actions.foreground(op, display_preview)
+        if isinstance(op, SetupOperation):
+            typer.echo(literal(f"Settings · {op.project.root}"))
+            outcome = cockpit_settings.foreground(
+                op,
+                show_settings,
+                lambda change, args: apply_registration(change, args, confirm=True),
+            )
+        else:
+            typer.echo(literal(f"{op.control.project} · {op.control.label}"))
+            outcome = cockpit_actions.foreground(op, display_preview)
     except (typer.Exit, typer.Abort, EOFError):
         outcome = Outcome(message="Prompt cancelled. Refresh to see the current work.")
     except SETUP_ERRORS as exc:
@@ -48,7 +58,7 @@ def ui_cmd(
     quota: str | None = typer.Option(None, "--quota", help="Include capacity for TOOL/MODEL."),
     no_open: bool = typer.Option(False, "--no-open", help="Print the private URL only."),
 ) -> None:
-    """Open today's work, standup, Crossby usage and evidence in the local browser."""
+    """Open today's work, project settings, standup and Crossby usage in the local browser."""
     with personal_errors():
         if repo is not None:
             daily.selection(repo)

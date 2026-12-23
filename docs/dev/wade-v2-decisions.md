@@ -635,3 +635,26 @@ column label for offline display, leaving card IDs and write access out
 of the cache. A board timeout cannot contradict a known issue state or
 erase a dismissed reminder. Honor a blocked column in recommendations
 while allowing a developer to move a cleared task by hand.
+
+**One editor for first setup and everyday changes.** The personal skill,
+CLI and Settings share inspection, validation and the exact approval
+preview. In a fresh project a browser edit starts with the models already
+shown on the screen. Changing the writer alone preserves those rows.
+A change to the detected starter settings requires another preview.
+Check edited aliases for conflicting stages even without an event rule.
+The terminal confirms settings because they can introduce executable
+commands. Committed delivery rules keep their precedence.
+
+**Keep registration personal.** Activity and skill installation are separate
+from project changes. Show any personal tracker override and require an
+explicit choice to clear it. This lets someone configure a different
+computer without rewriting the team's recipe or reinstalling hooks for
+every edit.
+
+**A status click applies to the displayed task.** One explicit click may
+apply or defer a verified suggestion or move one open task to a live
+destination. Recheck the displayed task, choice and applicable PR evidence
+through the same services as the skill. A routine edit to a file can leave
+a suggestion current. A different PR head invalidates it. Compare the full
+live snapshots immediately before a write and return actionable local
+errors without exposing provider responses.

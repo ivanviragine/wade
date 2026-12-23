@@ -87,7 +87,10 @@ def add(
     provider: Tracker | None = None,
     exclude_tasks: tuple[str, ...] = (),
     exclude_lists: tuple[str, ...] = (),
+    use_project_tracker: bool = False,
 ) -> PersonalChange:
+    if use_project_tracker and provider:
+        raise PersonalError("Choose either --provider or --use-project-tracker.")
     state = registry()
     checkout, common = checkout_locations(path)
     previous = registration(common, state)
@@ -115,7 +118,8 @@ def add(
             common_dir=common,
             alias=name,
             exclude=filters,
-            provider=provider or (previous.provider if previous else None),
+            provider=provider
+            or (previous.provider if previous and not use_project_tracker else None),
             hooks=hooks if hooks is not None else previous.hooks if previous else True,
         )
     except ValidationError:

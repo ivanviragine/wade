@@ -300,9 +300,12 @@ Keep cumulative session snapshots separate. Poll Crossby account quotas
 only while the online Usage view is visible. Never return account or pool
 identifiers.
 Resolve browser selections against the current view in
-`services/cockpit_actions.py`. Reuse the CLI services and foreground terminal
-for launches, managed resumes and status decisions. A request thread must
-never grant approval or own a writer. For interactive writers use Crossby's
+`services/cockpit_actions.py`. A single status action uses `task_status`
+with the displayed evidence. Use `services/cockpit_settings.py` to resolve
+registered or current primary checkouts within the requested scope. Reuse
+the CLI preview services and foreground terminal for settings, registration,
+launches and managed resumes. A request thread must never answer those
+prompts or own a writer. For interactive writers use Crossby's
 public terminal API through `services/delivery/terminal.py` on PTY hosts.
 Use the ordinary subprocess for redirected streams or hosts without PTYs.
 Keep the short-lived ticket in private Git state and expose a URL only
