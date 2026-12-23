@@ -154,7 +154,7 @@ def test_status_uses_one_job_and_fresh_evidence(
         assert "status" not in refresh(tab)
 
 
-def test_start_and_resume_by_task_and_pr_reuse_one_controller(
+def test_start_and_resume_reuse_one_controller_until_delivery(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     test_delivery_status.register(monkeypatch)
@@ -180,10 +180,12 @@ def test_start_and_resume_by_task_and_pr_reuse_one_controller(
     fake_writer(host.root, monkeypatch, f"{SUBMIT} > ../first\n")
     assert act("task")
     assert host.saved().phase == "published" and host.saved().id == saved.id
-    fake_writer(host.root, monkeypatch, "touch ../unexpected\n")
-    for kind in ("pr", "task"):
-        assert "/pull/107" in act(kind)
-    assert host.saved().id == saved.id and not (saved.checkout.parent / "unexpected").exists()
+    # A delivered PR has its own actions. Resuming it would only repeat its address.
+    view = cockpit.overview("client", offline=False, quota=None)
+    [card] = [c for c in view.cards if any(row.delivery for row in c.work.local)]
+    assert {c.kind for c in card.controls if c.row is not None} == {
+        *("merge", "review", "update", "cleanup")
+    }
 
 
 def test_stale_suggestion_cannot_move_a_different_task(

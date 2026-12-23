@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
 from crossby.ai_tools import account_usage
 
 from wade.git.checkout import checkout_locations
+from wade.models.activity import Registration
 from wade.models.cockpit import (
     AccountReading,
     Accounts,
     AccountWindow,
     Card,
+    Guide,
+    GuideRequest,
+    Offer,
     Overview,
     Report,
     TokenCount,
@@ -20,6 +25,8 @@ from wade.models.cockpit import (
     UsageEntry,
 )
 from wade.models.outcomes import Execution
+from wade.models.published import PullHealth, ReviewStatus
+from wade.models.run import Run
 from wade.services import (
     availability,
     cockpit_actions,
@@ -29,6 +36,8 @@ from wade.services import (
     personal,
     time_planning,
 )
+from wade.services.delivery import alternatives, coordination, merging, records, steps
+from wade.services.project_setup import SETUP_ERRORS
 
 
 def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
@@ -38,10 +47,16 @@ def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
     # Include observed work without an immediate action after the ranked rows.
     order = dict.fromkeys([*ranked, *range(len(view.work))])
     cards = []
+    keys: set[str] = set()
     for index in order:
         work = view.work[index]
+        key = cockpit_actions.address(work)
+        while key in keys:  # Two rows can describe the same task or detached checkout.
+            key = hashlib.sha256(key.encode()).hexdigest()[:16]
+        keys.add(key)
         cards.append(
             Card(
+                key=key,
                 work=work,
                 subject=daily_views.subject(work),
                 earlier_merge=index in earlier,
@@ -131,8 +146,8 @@ def _usage(attempts: Iterable[Execution]) -> Usage:
     )
 
 
-def report(view: Overview, alias: str) -> Report:
-    """Scope the history to a registered source in the current view, never a browser path."""
+def _project(view: Overview, alias: str) -> Registration:
+    """Only a registered source in the current view, never a browser path."""
     if not any(
         source.project == alias and source.source == "local" and source.state == "current"
         for source in view.standup.coverage
@@ -141,6 +156,76 @@ def report(view: Overview, alias: str) -> Report:
     project = personal.by_alias(alias)
     if checkout_locations(project.root) != (project.root, project.common_dir):
         raise personal.PersonalError("Repository moved. Check its registration.")
+    return project
+
+
+def _offers(
+    run: Run, health: PullHealth, review: ReviewStatus, blockers: list[str]
+) -> tuple[Offer, ...]:
+    """Best next action first. Each one still asks and checks again in its own job."""
+    if health.pr.state == "MERGED":
+        return ("cleanup",) if steps.removable(run) or alternatives.retained(run) else ()
+    if health.pr.state != "OPEN":
+        return ()
+    found: list[Offer] = [] if blockers else ["merge"]
+    if review.actions or review.magoo_available:
+        found.append("review")
+    if health.pr.draft:
+        return tuple(found)
+    delivered = (run.trusted or run.preview.target).revision
+    stuck = health.merge_state in ("BEHIND", "DIRTY") or health.mergeable == "CONFLICTING"
+    if stuck:
+        found.insert(0, "update")
+    elif health.base_head != delivered:
+        found.append("update")
+    return tuple(found)
+
+
+def guide(view: Overview, selected: GuideRequest) -> Guide:
+    """Read one delivery's place in its recipe again. Changes nothing here or on GitHub."""
+    project = _project(view, selected.project)
+    if not any(
+        row.project == project.alias and row.delivery and row.delivery.run_id == selected.run
+        for card in view.cards
+        for row in card.work.local
+    ):
+        raise personal.PersonalError("Refresh this work first.")
+    run = records.load(project.common_dir, selected.run)
+    now = datetime.now(UTC)
+    if view.offline or run.phase != "published" or not run.pr:
+        stopped = run.phase == "parked" and run.next_action
+        return Guide(steps=steps.build(run), notes=(stopped,) if stopped else (), checked=now)
+    try:
+        health, _ = coordination.lookup(project.root, run.pr.number)
+        coordination.verify(run, health)
+        review = coordination.status(health, run)
+        # The merge itself also checks the task and target, which can fetch.
+        blockers = merging.blockers(health, review)
+        offers = _offers(run, health, review, blockers)
+    except records.DeliveryError as exc:
+        # A teammate can push to the PR. The saved stages remain true for this computer.
+        return Guide(steps=steps.build(run), notes=(str(exc),), checked=now)
+    except SETUP_ERRORS:
+        note = "GitHub did not answer. The stages after the pull request are unknown."
+        return Guide(steps=steps.build(run), notes=(note,), checked=now)
+    return Guide(
+        steps=steps.build(run, health, review, tuple(blockers)),
+        offers=offers,
+        notes=review.notes,
+        state=review.state,
+        pending=health.pr.state == "OPEN"
+        and (
+            health.checks in ("PENDING", "EXPECTED")
+            or bool(review.missing)
+            or "UNKNOWN" in (health.merge_state, health.mergeable)
+        ),
+        checked=now,
+    )
+
+
+def report(view: Overview, alias: str) -> Report:
+    """Scope the history to what the current view shows."""
+    project = _project(view, alias)
     data = outcomes.collect(str(project.root), offline=view.offline)
     visible = {
         row.delivery.run_id

@@ -247,6 +247,9 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
         expected = candidate.branch_tip(run.root, run.destination_branch)
         if not expected:
             raise DeliveryError("The PR branch disappeared. Check its owner.")
+        if run.update_only and existing.draft:
+            # A teammate chose this after the approval. Rechecking must not undo it.
+            raise DeliveryError("The PR is now a draft. Mark it ready before resuming the update.")
         if run.feedback and existing.draft != run.feedback.draft:
             state = "draft" if existing.draft else "ready"
             if decision := gates.decide(

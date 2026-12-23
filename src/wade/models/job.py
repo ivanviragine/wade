@@ -58,7 +58,7 @@ class Fact(Settings):
 class JobRequest(Settings):
     """Exact targets the server resolved from a button. Never paths from the browser."""
 
-    kind: Literal["start", "resume", "status"]
+    kind: Literal["start", "resume", "status", "review", "update", "merge", "cleanup"]
     registration: Registration
     task: TaskKey | None = None
     list_id: str | None = None
@@ -90,6 +90,7 @@ class Job(BaseModel):
     project: Alias
     label: str
     subject: str
+    work: str = ""  # The page that shows this work.
     common: Path
     request: JobRequest
     owner: int | None = Field(default=None, gt=0)

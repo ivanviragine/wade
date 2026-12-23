@@ -375,6 +375,8 @@ class CheckResult(Settings):
     inputs: str
     passed: bool
     detail: str
+    head: str | None = None
+    base: str | None = None
     at: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
@@ -473,6 +475,7 @@ class Run(BaseModel):
     instructions: str | None = None
     feedback: Feedback | None = None
     retry_closing: bool = False
+    update_only: bool = False  # Sync the base and recheck. No new work was asked for.
 
     @property
     def destination_branch(self) -> str:

@@ -10,7 +10,7 @@ from wade.git import branch, candidate, delivery_work, worktree
 from wade.git.checkout import commit_oid
 from wade.git.delivery import remote_target
 from wade.git.repo import GitError
-from wade.models.published import MergePreview, PullHealth
+from wade.models.published import MergePreview, PullHealth, ReviewStatus
 from wade.models.run import Run
 from wade.providers import delivery as github
 from wade.providers import published
@@ -22,11 +22,9 @@ from wade.utils.filelock import file_lock
 from wade.utils.safe_state import state_file_present
 
 
-def preview(run: Run, health: PullHealth) -> MergePreview:
-    coordination.verify(run, health)
-    review = coordination.status(health, run)
+def blockers(health: PullHealth, review: ReviewStatus) -> list[str]:
+    """What GitHub and the reviews still hold back. The task and target need `preview`."""
     pr = health.pr
-    ref = publication.reference(run.preview, partial=not run.publication.covers_task)
     blocked = []
     if pr.state == "CLOSED":
         blocked.append("This PR is closed.")
@@ -52,18 +50,27 @@ def preview(run: Run, health: PullHealth) -> MergePreview:
             if r.head == pr.head
         ):
             blocked.append("Address the requested changes with wade feedback.")
-        if not blocked:
-            target = resolve_target(run.root, explicit=pr.base)
-            if (
-                target.default_branch != run.preview.target.default_branch
-                or target.revision != health.base_head
-            ):
-                raise DeliveryError("The target branch changed. Refresh before merging.")
-            preparation.check_required_reviews(run, target)
-            preparation.check_scope(run, target)
-            publication.verify_closure(run, ref, pr.body, pr.closing)
-            if ref not in pr.body.splitlines():
-                raise DeliveryError("The PR's task reference changed. Check closure intent.")
+    return blocked
+
+
+def preview(run: Run, health: PullHealth) -> MergePreview:
+    coordination.verify(run, health)
+    review = coordination.status(health, run)
+    pr = health.pr
+    ref = publication.reference(run.preview, partial=not run.publication.covers_task)
+    blocked = blockers(health, review)
+    if pr.state == "OPEN" and not blocked:
+        target = resolve_target(run.root, explicit=pr.base)
+        if (
+            target.default_branch != run.preview.target.default_branch
+            or target.revision != health.base_head
+        ):
+            raise DeliveryError("The target branch changed. Refresh before merging.")
+        preparation.check_required_reviews(run, target)
+        preparation.check_scope(run, target)
+        publication.verify_closure(run, ref, pr.body, pr.closing)
+        if ref not in pr.body.splitlines():
+            raise DeliveryError("The PR's task reference changed. Check closure intent.")
     return MergePreview(
         review=review,
         base_head=health.base_head,

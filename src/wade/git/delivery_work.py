@@ -9,6 +9,7 @@ from pathlib import Path
 from wade.git import candidate
 from wade.git.checkout import _read, _read_bytes, parse_origin_repository
 from wade.git.repo import GitError, git_environment
+from wade.git.sync import get_conflicted_files
 from wade.models.run import Run
 
 
@@ -226,6 +227,11 @@ def sync(run: Run, base: str) -> str:
         try:
             _git(root, "merge", "--no-edit", "-m", "chore: sync the delivery base", base)
         except GitError as exc:
+            if conflicts := get_conflicted_files(root):
+                raise GitError(
+                    f"The updated base conflicts in {', '.join(conflicts)}. "
+                    f"Resume to resolve this in {root}."
+                ) from exc
             raise GitError(
                 f"Could not sync the base. Inspect and resolve in {root}. {exc}"
             ) from exc

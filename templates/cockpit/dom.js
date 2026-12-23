@@ -14,6 +14,7 @@ const paths = {
   search: "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0M15 15l5 5",
   arrow: "M4 12h15m-6-6 6 6-6 6",
   right: "m9 6 6 6-6 6",
+  back: "m15 6-6 6 6 6",
   open: "M14 4h6v6m0-6L10 14m0-9H5v14h14v-5",
   branch: "M6 3v12m0 0a3 3 0 1 1-.1 0M6 14q12 0 12-5m0 0a3 3 0 1 1 .1 0",
   pr: "M6 9a3 3 0 1 1 .1 0M6 9v6m0 0a3 3 0 1 1-.1 0M14 6h1q3 0 3 3v6m0 0a3 3 0 1 1-.1 0M16 3l-3 3 3 3",
@@ -77,6 +78,20 @@ export function link(text, url) {
     }
   } catch { /* Local evidence can be a path or commit ID. */ }
   return span("reference", text);
+}
+
+const marks = {done: "check", failed: "fail", active: "refresh", waiting: "time"};
+const words = {done: "Done", failed: "Needs attention", active: "In progress", waiting: "Waiting", next: "Not started"};
+
+export function stepList(steps) {
+  return el("ol", "steps", ...steps.map(({label: name, state, detail, lines}) => {
+    const item = el("li", "is-" + state, span("mark", marks[state] && icon(marks[state])),
+      div("", el("strong", "", name), span("sr", ". " + words[state] + "."), detail && span("detail", detail),
+        !["done", "next"].includes(state) && lines.length > 0 &&
+          el("ul", "", ...lines.map(line => el("li", "", line)))));
+    if (state === "active" || state === "waiting") item.setAttribute("aria-current", "step");
+    return item;
+  }));
 }
 
 export function copyButton(value, text) {

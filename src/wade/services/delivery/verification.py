@@ -304,7 +304,14 @@ def execute(run: Run, command: str, *, baseline: bool = False) -> CheckResult:
     except process.CommandError:
         passed, detail = False, "Check could not start. Check its environment."
     ensure_current(run)
-    receipt = CheckResult(command=command, inputs=key, passed=passed, detail=detail)
+    receipt = CheckResult(
+        command=command,
+        inputs=key,
+        passed=passed,
+        detail=detail,
+        head=run.head,
+        base=target.revision,
+    )
     if not baseline:
         run.checks.append(receipt)
         records.save(run)

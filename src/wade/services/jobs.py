@@ -112,7 +112,7 @@ def _command(job: Job) -> list[str]:
     return [sys.executable, "-I", "-m", "wade.services.job_worker", str(job.common), job.id]
 
 
-def start(request: JobRequest, *, label: str, subject: str) -> Job:
+def start(request: JobRequest, *, label: str, subject: str, work: str = "") -> Job:
     """The caller has checked the selection and that a developer started the server."""
     project = request.registration
     for old in history([project.common_dir]):
@@ -122,6 +122,7 @@ def start(request: JobRequest, *, label: str, subject: str) -> Job:
         project=project.alias,
         label=label,
         subject=subject,
+        work=work,
         common=project.common_dir,
         request=request,
     )

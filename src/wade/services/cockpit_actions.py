@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import shlex
 from pathlib import Path
 
 from wade.git.checkout import checkout_locations
-from wade.models.cockpit import Click, Control, Operation, Outcome, Overview
+from wade.models.cockpit import Click, Control, Offer, Operation, Outcome, Overview
 from wade.models.continuity import WorkLinks
 from wade.models.daily import LocalWork, Work
 from wade.models.job import Job, JobRequest
-from wade.models.run import Run
+from wade.models.run import Reply, Run
 from wade.services import (
     associations,
     continuity,
@@ -21,9 +22,37 @@ from wade.services import (
     personal,
     task_status,
 )
-from wade.services.delivery import controller, flow, records, summary, terminal
+from wade.services.delivery import (
+    controller,
+    coordination,
+    flow,
+    merging,
+    records,
+    summary,
+    terminal,
+)
 
 _CHANGED = "Work changed. Refresh the cockpit before continuing."
+_PUBLISHED: dict[Offer, str] = {
+    "merge": "Merge",
+    "review": "Request review",
+    "update": "Update and recheck",
+    "cleanup": "Clean up",
+}
+
+
+def address(work: Work) -> str:
+    """The same page after a refresh, without showing a path. Never used to select work."""
+    if work.task:
+        identity = work.task.key.model_dump_json()
+    elif work.pulls:
+        identity = work.pulls[0].key.model_dump_json()
+    elif work.local:
+        place = work.local[0].location
+        identity = f"{place.common_dir}\n{place.path}\n{place.branch}"
+    else:
+        identity = f"{work.project}\n{work.commits[0].location.branch if work.commits else ''}"
+    return hashlib.sha256(identity.encode()).hexdigest()[:16]
 
 
 def _links(work: Work, row: LocalWork) -> WorkLinks:
@@ -53,6 +82,13 @@ def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
                 if row.delivery.phase != "decision":
                     continue
             if offline:
+                continue
+            if row.delivery.phase == "published" and row.delivery.pr:
+                # The page shows those that fit the PR's state when it reads GitHub again.
+                choices += [
+                    Control(project=project, row=index, kind=kind, label=label)
+                    for kind, label in _PUBLISHED.items()
+                ]
                 continue
         if row.delivery or row.checkpoint:
             links = _links(work, row)
@@ -143,7 +179,7 @@ def _selectors(op: Operation) -> tuple[str | None, int | None]:
         if not key:
             raise ValueError(_CHANGED)
         return key.task_id, None
-    if op.control.kind == "pr":
+    if op.control.kind == "pr" or op.control.kind in _PUBLISHED:
         if not pr:
             raise ValueError(_CHANGED)
         return None, pr.number
@@ -236,6 +272,14 @@ def continuation(op: Operation) -> str:
         )
     row = _local(op)
     key, pr = _selectors(op)
+    if op.control.kind in _PUBLISHED:
+        verb = {
+            "merge": ("merge",),
+            "cleanup": ("merge", "--cleanup"),
+            "review": ("review", "pr", "--request"),
+            "update": ("resume", "--update"),
+        }[op.control.kind]
+        return shlex.join(["wade", *verb, "--repo", alias, "--pr", str(pr)])
     args = ["wade", "resume", "--repo", alias]
     if row.location.branch:
         args.extend(["--branch", row.location.branch])
@@ -263,7 +307,8 @@ def request(op: Operation) -> JobRequest:
     if op.control.kind == "start":
         assert task
         return JobRequest(kind="start", registration=project, task=task.key, list_id=task.list_id)
-    return JobRequest(kind="resume", registration=project, run_id=_managed(op, root).id)
+    kind = op.control.kind if op.control.kind in _PUBLISHED else "resume"
+    return JobRequest(kind=kind, registration=project, run_id=_managed(op, root).id)
 
 
 def launch(op: Operation) -> Job:
@@ -271,10 +316,16 @@ def launch(op: Operation) -> Job:
     target = request(op)
     for job in jobs.history([target.registration.common_dir]):
         if jobs.live(job) and (
-            job.request == target or (target.run_id and job.run_id == target.run_id)
+            job.request == target
+            or (target.run_id and target.run_id in (job.run_id, job.request.run_id))
         ):
             return job
-    return jobs.start(target, label=op.control.label, subject=daily_views.subject(op.work))
+    return jobs.start(
+        target,
+        label=op.control.label,
+        subject=daily_views.subject(op.work),
+        work=address(op.work),
+    )
 
 
 def _saved_run(target: JobRequest) -> Run:
@@ -290,6 +341,37 @@ def _saved_run(target: JobRequest) -> Run:
     ):
         raise ValueError(_CHANGED)
     return run
+
+
+def _published(target: JobRequest) -> Reply:
+    """Act on the delivered PR with the CLI's own checks and questions."""
+    run = _saved_run(target)
+    root = target.registration.root
+    if not run.pr:
+        raise ValueError(_CHANGED)
+    health, latest = coordination.lookup(root, run.pr.number)
+    if not latest or latest.id != run.id:
+        raise ValueError(_CHANGED)
+    if target.kind == "review":
+        message = coordination.request(run, health)
+    elif target.kind == "update":
+        command = ["wade", "resume", "--repo", str(root), "--pr", str(run.pr.number), "--update"]
+        return flow.continue_pr(
+            run,
+            None,
+            shlex.join(command),
+            show=lambda preview: jobs.show(summary.facts(preview, reuse=True)),
+        )
+    else:
+        if target.kind == "cleanup" and health.pr.state != "MERGED":
+            raise records.DeliveryError("Clean up only after the merge. Refresh to see the PR.")
+        offer = merging.preview(run, health)
+        if offer.blockers:
+            raise records.DeliveryError("Not ready to merge.\n" + "\n".join(offer.blockers))
+        jobs.show(summary.merge_facts(offer))
+        # Offer to remove the checkout once the merge is confirmed. Keeping it is fine.
+        message = merging.merge(run, health, offer, cleanup=True)
+    return Reply(kind="published", message=message)
 
 
 def perform(target: JobRequest) -> str:
@@ -321,8 +403,10 @@ def perform(target: JobRequest) -> str:
         reply = flow.start(
             project.root, preview, continuation=shlex.join(["wade", "implement", "--", task_id])
         )
-    else:
+    elif target.kind == "resume":
         reply = flow.resume(_saved_run(target))
+    else:
+        reply = _published(target)
     # The tool can close while a decision is open. Keep the same question waiting
     # here instead of ending the job and asking the developer to resume by hand.
     job = jobs.current()
