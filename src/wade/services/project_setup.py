@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import stat
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -46,7 +48,7 @@ _RECORD = "approved.json"
 SETUP_ERRORS = (ConfigError, GitError, OSError, ValueError)
 
 
-def _local_file(root: Path) -> bytes | None:
+def local_content(root: Path) -> bytes | None:
     file = root / CONFIG_FILENAME
     if file.is_symlink() or (file.exists() and not file.is_file()):
         raise ConfigError(
@@ -58,7 +60,7 @@ def _local_file(root: Path) -> bytes | None:
 def check_local(root: Path) -> DeliveryConfig:
     """Read local edits for inspection only. Delivery uses the approved target."""
     try:
-        data = _local_file(root)
+        data = local_content(root)
     except OSError as exc:
         raise ConfigError(f"Cannot read {root / CONFIG_FILENAME}. Check file permissions.") from exc
     if data is None:
@@ -80,6 +82,26 @@ def _documented_checks(root: Path) -> tuple[str, ...]:
     return matches[:1] if matches and "check-all" in matches[0] else matches
 
 
+def recommended_tool(installed: list[AIToolID]) -> AIToolID | None:
+    return next(
+        (
+            item
+            for item in installed
+            if AbstractAITool.get(item).capabilities().headless.supports_response_schema
+        ),
+        None,
+    )
+
+
+def model_defaults(tool: AIToolID) -> dict[Complexity, ModelChoice]:
+    models = get_defaults(tool)
+    return {
+        tier: ModelChoice(model=getattr(models, tier), effort=getattr(models, f"{tier}_effort"))
+        for tier in Complexity
+        if getattr(models, tier)
+    }
+
+
 def propose(
     path: Path,
     *,
@@ -93,7 +115,7 @@ def propose(
     root, _ = checkout_locations(path)
     if root != primary_checkout(root):
         raise ConfigError(f"Run wade init from the primary checkout at {primary_checkout(root)}.")
-    content = _local_file(root)
+    content = local_content(root)
     existing = content is not None
     hints: list[str] = []
     if content is not None:
@@ -105,25 +127,13 @@ def propose(
         hints.append("Reviewing the existing local file. WADE will preserve it exactly.")
     else:
         installed = AbstractAITool.detect_installed() if ai is None else []
-        tool = ai or next(
-            (
-                item
-                for item in installed
-                if AbstractAITool.get(item).capabilities().headless.supports_response_schema
-            ),
-            None,
-        )
+        tool = ai or recommended_tool(installed)
         if not tool:
             raise ConfigError("No supported tool detected. Choose one with wade init --ai TOOL.")
         hints.append(
             f"Tool from {'--ai' if ai else 'Crossby detection'} and model defaults from Crossby."
         )
-        models = get_defaults(tool)
-        mapping = {
-            tier: ModelChoice(model=getattr(models, tier), effort=getattr(models, f"{tier}_effort"))
-            for tier in Complexity
-            if getattr(models, tier)
-        }
+        mapping = model_defaults(tool)
         tracker = provider or (
             ProviderID.MARKDOWN if (root / "ISSUES.md").is_file() else ProviderID.GITHUB
         )
@@ -192,15 +202,41 @@ def _save_approval(common: Path, content: bytes, *, previous: bytes | None = Non
             raise ConfigError("Cannot save setup. Check the shared Git directory and retry.")
 
 
-def save_setup(setup: Setup, *, draft_only: bool, continuation: str = "wade init") -> bool:
+def _replace(root: Path, common: Path, before: bytes, after: bytes) -> None:
+    path = root / CONFIG_FILENAME
+    with file_lock(common / ".wade/preferences", create_parent=False):
+        with tempfile.NamedTemporaryFile(dir=root, delete=False) as stream:
+            tmp = Path(stream.name)
+            stream.write(after)
+        try:
+            tmp.chmod(stat.S_IMODE(path.lstat().st_mode) & 0o777)
+            if local_content(root) != before:
+                raise ConfigError("The file changed. Preview the settings again.")
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def save_setup(
+    setup: Setup,
+    *,
+    draft_only: bool,
+    continuation: str = "wade init",
+    replace: bytes | None = None,
+) -> bool:
     """A flag may create a draft. Only an interactive confirmation conveys trust."""
-    if not draft_only and not confirm_action(
-        "Use these exact settings until the target branch has a .wade.yml?", continuation
-    ):
+    if replace is not None and (draft_only or not setup.existing):
+        raise ConfigError("Existing settings require confirmation.")
+    question = "Use these exact settings until the target branch has a .wade.yml?"
+    if replace is not None:
+        question = "Save .wade.yml for first use? Committed base settings take precedence."
+    if not draft_only and not confirm_action(question, continuation):
         return False
     root, common = checkout_locations(setup.root)
     if root != primary_checkout(root) or origin_fingerprint(root) != setup.origin:
         raise ConfigError("Repository changed. Run wade init again.")
+    if replace is not None:
+        _replace(root, common, replace, setup.content)
     if not setup.existing:
         try:
             with (root / CONFIG_FILENAME).open("xb") as output:
@@ -214,7 +250,7 @@ def save_setup(setup: Setup, *, draft_only: bool, continuation: str = "wade init
                 raise ConfigError(
                     f"Could not initialize .wade/{name}. The configuration was preserved."
                 )
-    if _local_file(root) != setup.content:
+    if local_content(root) != setup.content:
         raise ConfigError("The file changed. Review it again with wade init.")
     if not draft_only:
         _save_approval(common, _approval(setup.content, setup.origin))
@@ -239,7 +275,7 @@ def _receipt(root: Path, data: bytes | None) -> SetupApproval | None:
 
 
 def _matching_file(root: Path, receipt: SetupApproval) -> bytes | None:
-    local = _local_file(root)
+    local = local_content(root)
     return local if local and hashlib.sha256(local).hexdigest() == receipt.digest else None
 
 

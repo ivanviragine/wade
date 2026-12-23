@@ -74,6 +74,8 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
             assert name == directory.replace("-", sep)
             if not intent:
                 assert "start --json -- PAY-142" in body
+                assert "config propose -" in body and "config clickup --json" in body
+                assert "config apply ID" in body and "provider.status_aliases" in body
                 assert "reminders snooze" in body and "--pr 107 --apply -- PAY-142" in body
             assert prefix + name in output and prefix + name in inventory
             command = shlex.split(body.split("```sh\n")[1].split("\n")[0])

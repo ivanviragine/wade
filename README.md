@@ -143,6 +143,47 @@ use `wade knowledge add --session implementation --text 'Retry only once.'`.
 See [maintaining project notes](docs/dev/knowledge.md#maintaining-project-notes)
 for tags, older entries, proposal decisions and duplicate checks.
 
+### Configure a project from a terminal or coding tool
+
+In the primary checkout, ask the WADE skill to “show the models we use for
+complex work” or “switch this project to ClickUp and use Code Review when
+a PR is ready”. The skill can discover choices, explain a diff and give you
+one command to confirm in a regular terminal. Run `wade repo add .` and
+reload your tool to install or refresh the skill.
+
+```bash
+wade config show
+wade config show --json
+wade config propose '{"models":{"codex":{"complex":{"model":"gpt-6.2-sol","effort":"high"}}}}'
+wade config apply PREVIEW_ID
+```
+
+Use the ID returned by `propose`. The JSON patch changes only named fields,
+replaces a list in full and removes a key with `null`. Use `-` for JSON on
+stdin. An optional `--revision` from `show --json` catches edits since you
+opened the settings. For a fresh checkout, `show` suggests the initial file
+and reports the tools Crossby found. You can also start with `wade init`.
+
+The latest preview in each clone replaces the previous one. Only
+`apply` with interactive confirmation saves the file and approves it for
+first use. WADE leaves your index and commits alone. Once a target branch
+contains settings, publish changes there for new deliveries to use them.
+
+To look up ClickUp IDs, set `CLICKUP_API_TOKEN` outside the project. Use one
+selection per command. A workspace is ClickUp's team ID.
+
+```bash
+wade config clickup
+wade config clickup --workspace WORKSPACE_ID
+wade config clickup --space SPACE_ID
+wade config clickup --list LIST_ID
+```
+
+The space view includes lists inside folders and at the top level. The list
+view shows the available status names. Use `--json` for scripts or
+`--token-env NAME` for a different credential variable. Keep the token
+itself out of chat, patches and files.
+
 ### Plan a change with v2
 
 For a well-defined fix start with `wade implement 42`. The `feature` and

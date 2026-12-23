@@ -49,6 +49,15 @@ no permission to run it. `services/project_setup.py` handles setup approval
 and base selection. `services/delivery_preview.py` joins the task, target,
 requirements, recipe and tool capabilities before launch.
 
+The CLI and personal skill use `services/preferences.py` to propose a
+JSON merge patch against the local file. The private preview in Git's
+common directory binds the origin, checkout and file revision to the
+complete proposed YAML. Preserve comments through a round-trip edit,
+verify the result with the normal parser, and show the full file again
+for terminal approval. Also check for conflicting edits after the prompt.
+ClickUp discovery reads the selected hierarchy level on demand and
+returns only names, scoped identifiers and status types.
+
 The primary checkout's committed preference and the approved initial setup
 can select a branch. `git/delivery.py` verifies the advertised branch and
 reads the config blob at its pinned commit. Only an absent file can use

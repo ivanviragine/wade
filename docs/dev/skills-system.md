@@ -57,6 +57,11 @@ not inject an AGENTS block, write host settings or install Git hooks.
 `wade check-config` validates local edits without approving them.
 See [configuration and selection](architecture.md#configuration-and-selection).
 
+For conversational changes, the general skill calls `config show`,
+`config clickup` and `config propose` through its registering interpreter.
+Ask the developer to run `config apply ID` in that same installation.
+The terminal shows the complete file before it can replace local settings.
+
 ## Recipe methods
 
 Use `wade skills list` to see the configured references and
