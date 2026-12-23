@@ -300,7 +300,8 @@ public terminal API through `services/delivery/terminal.py` on PTY hosts.
 Use the ordinary subprocess for redirected streams or hosts without PTYs.
 Keep the short-lived ticket in private Git state and expose a URL only
 after checking the original launch, checkout and active child again.
-Ship the browser assets under `templates/cockpit/`. Use plain text for provider
+Keep cockpit templates in `templates/cockpit/` and reuse the packaged logo
+from `assets/wade.png`. Use plain text for provider
 data and never put a private link or a run payload in an HTTP log.
 
 Project only run metadata into daily work through `services/daily_delivery.py`.

@@ -842,6 +842,7 @@ wade ui --quota claude/claude-opus-5.5
 The cockpit follows your device's light or dark appearance. Use the theme
 icon next to **Refresh** to pick **Light**, **Dark** or **System**. If your
 browser allows storage, your choice survives reloads at that local address.
+Select the WADE logo to return to **Today** and clear the filters.
 
 Open **Today** for the same queue as `wade today`, including changes made
 outside a WADE run. Filter by repository, search with `/`, or select a row to

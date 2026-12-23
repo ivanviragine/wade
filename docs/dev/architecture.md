@@ -182,7 +182,8 @@ planning, writing, checks and the three review stages.
 
 ## Local cockpit
 
-`services/cockpit_server.py` serves the packaged files in `templates/cockpit/`.
+`services/cockpit_server.py` serves the packaged files in `templates/cockpit/`
+and the shared `assets/wade.png` logo. The header and tab icon work offline.
 Use `services/cockpit_actions.py` to validate choices in the current view,
 then hand the action to the foreground terminal. The browser cannot supply
 a terminal decision. Keep private links, user content and full responses out
