@@ -302,7 +302,7 @@ function nextStep(plan, kept, offers, target) {
   const buttons = el("fieldset", "actions");
   const lines = [];
   if (offers.has("continue")) {
-    lines.push(muted("The planner continues from the saved plan and the open findings."));
+    lines.push(muted("The planner continues from the saved plan and the open findings, with the tools you approved."));
     buttons.append(action("primary", () => launch({action: "continue", ...target}, buttons, output),
       icon("arrow"), "Continue planning"));
   }
@@ -371,6 +371,7 @@ function revision(plan, kept, target, editing, redraw) {
   }, icon("check"), pasted ? "Use this plan" : "Review these changes");
   const form = el("fieldset", "plan-fields", field(pasted ? "Use a plan you already have" : "Note for the reviewers", input,
     pasted ? "" : "Explain why a finding does not apply, or leave it empty."),
+  muted("The reviewers you approved read the new version. WADE asks before an extra round."),
   div("actions", send, !pasted && action("secondary", () => {
     Object.assign(kept, {open: false, members: {}, levels: {}, note: ""});
     redraw();

@@ -13,17 +13,21 @@ from playwright.sync_api import expect
 
 from tests.integration import (
     test_daily,
+    test_delivery,
     test_delivery_status,
+    test_planning,
     test_pr_coordination,
     test_work_page,
 )
-from tests.integration.delivery_project import fake_writer
+from tests.integration.delivery_project import PASS, fake_writer
 from tests.integration.test_cockpit_actions import browser
-from tests.integration.test_delivery import SUBMIT, Host
+from tests.integration.test_cockpit_plans import PAIR
+from tests.integration.test_delivery import SUBMIT, Host, response
 from tests.integration.test_feedback import Conversations
 from tests.integration.test_jobs import _CHILD as CHILD
 from tests.integration.test_jobs import Page as Api
 from tests.integration.test_jobs import deliver, reload, until
+from tests.integration.test_plan_publication import tracker
 from tests.integration.test_pr_coordination import GitHub
 from wade.models.job import Job
 from wade.services import approval, job_worker, jobs, personal
@@ -119,7 +123,7 @@ def test_two_tasks_run_while_one_waits_and_the_other_is_stopped(
 
 
 def work_through(monkeypatch: pytest.MonkeyPatch, visit: Callable[[CockpitServer], None]) -> None:
-    """One visit on another thread. Its job needs this one, where the fixtures apply."""
+    """One visit on another thread. Its actions need this one, where the fixtures apply."""
     monkeypatch.setattr(approval, "confirm_action", _CONFIRM)
     monkeypatch.setattr(job_worker, "under_agent", lambda: False)
     monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
@@ -140,10 +144,11 @@ def work_through(monkeypatch: pytest.MonkeyPatch, visit: Callable[[CockpitServer
         ui.launches = True
         thread = threading.Thread(target=visitor, args=(ui,))
         thread.start()
-        until(lambda: problems or jobs.history([common]), 120)
-        if not problems:
-            job_worker.main(str(common), jobs.history([common])[0].id)
-        thread.join()
+        while thread.is_alive():
+            for job in jobs.history([common]):
+                if job.state == "starting":
+                    job_worker.main(str(common), job.id)
+            thread.join(0.1)
         if problems:
             raise problems[0]
 
@@ -188,6 +193,106 @@ def test_a_task_page_guides_the_published_pr_to_its_merge(
 
     work_through(monkeypatch, visit)
     assert site.host.pull["state"] == "MERGED" and site.host.saved().checkout.exists()
+
+
+def test_plan_a_task_then_build_and_merge_it(
+    site: GitHub, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = site.host
+    review = "\nrecipes:\n  defaults:\n    pr_review: {runner: github, bots: [codex]}\n"
+    test_delivery.change_base(host, ".wade.yml", test_delivery.CONFIG + review)
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(host, monkeypatch)
+    host.review.side_effect = [response(test_planning.CLEAN), response(PASS)]
+    source = test_planning.file(host)
+    submit = f'{SUBMIT} --plan - < "{source}"\nexec sleep 60'
+    test_planning.planner(host, monkeypatch, submit)
+
+    def visit(ui: CockpitServer) -> None:
+        with tab(ui) as web:
+            panel = web.locator("#job")
+            title = web.get_by_role("heading", level=1)
+            web.get_by_role("button", name="Duplicate retries").first.click()
+            web.get_by_role("button", name="Plan first").click()
+            expect(title).to_have_text("New plan")
+            expect(web.locator(".plan-form")).to_contain_text("Duplicate retries")
+            web.get_by_role("button", name="Plan", exact=True).click()
+            panel.get_by_role("button", name="Plan", exact=True).click()
+            expect(web.locator("#job-screen iframe")).to_be_visible()
+            panel.get_by_role("button", name="Finish session").click()
+            expect(panel).to_contain_text("Plan reviewed.")
+            panel.get_by_role("button", name="Open plan").click()
+            assert "#/plan/client/" in web.url
+            # The task already exists, so nothing needs to be published first.
+            expect(web.locator("#view")).to_contain_text("#107" if host.pull else "Ready")
+            web.get_by_role("button", name="Start implementation").click()
+            panel.get_by_role("button", name="Start", exact=True).click()
+            expect(panel).to_contain_text("Ready for review")
+            panel.get_by_role("button", name="Back to work").click()
+            web.get_by_role("button", name="Today").click()
+            web.get_by_role("button", name="Duplicate retries").first.click()
+            site.codex(site.head)
+            steps = web.locator(".steps > li")
+            web.get_by_role("button", name="Check again").click()
+            expect(steps.filter(has_text="Merge")).to_contain_text("Ready to merge")
+            web.get_by_role("button", name="Merge").click()
+            panel.get_by_role("button", name="Merge").click()
+            panel.get_by_role("button", name="Remove").click()
+            expect(panel).to_contain_text("Finished")
+
+    work_through(monkeypatch, visit)
+    assert host.pull["state"] == "MERGED"
+
+
+def test_write_edit_and_publish_a_plan(
+    host: Host, page: Api, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def visit(ui: CockpitServer) -> None:
+        with tab(ui) as web:
+            panel = web.locator("#job")
+            web.get_by_role("button", name="Plans", exact=True).click()
+            expect(web.locator("#view")).to_contain_text("No plans yet")
+            web.get_by_role("button", name="New plan").click()
+            web.get_by_label("What should this accomplish?").fill("Safer retries")
+            web.get_by_text("Use a plan you already have").click()
+            web.get_by_label("Plan", exact=False).last.fill(PAIR)
+            web.get_by_role("button", name="Refresh", exact=True).click()
+            expect(web.locator("#notice")).to_be_empty()
+            expect(web.get_by_label("What should this accomplish?")).to_have_value("Safer retries")
+            web.get_by_role("button", name="Plan", exact=True).click()
+            panel.get_by_role("button", name="Plan", exact=True).click()
+            expect(panel).to_contain_text("Plan reviewed.")
+            panel.get_by_role("button", name="Open plan").click()
+            expect(web.get_by_role("heading", level=1)).to_have_text("Safer retries")
+            other = web.context.new_page()  # A second tab edits the same version.
+            other.goto(ui.url)
+            other.get_by_role("button", name="Plans", exact=True).click()
+            other.get_by_role("button", name="Safer retries").click()
+            for shown, note in ((web, "Checked twice"), (other, "Written elsewhere")):
+                shown.get_by_role("button", name="Edit this plan").click()
+                shown.get_by_label("Note for the reviewers").fill(note)
+            field = web.get_by_label("Plan for Bound retries")
+            field.fill(field.input_value().replace("a cap", "a strict cap"))
+            web.get_by_role("button", name="Review these changes").click()
+            panel.get_by_role("button", name="Yes").click()  # The recipe has only one round.
+            expect(panel).to_contain_text("Plan reviewed.")
+            panel.get_by_role("button", name="Open plan").click()
+            web.get_by_text("Full plan").first.click()
+            expect(web.locator(".plan-text").first).to_contain_text("a strict cap")
+            other.get_by_role("button", name="Refresh", exact=True).click()
+            expect(other.locator("#view")).to_contain_text("changed while you were editing")
+            other.get_by_text("Note", exact=True).click()
+            expect(other.locator("#view")).to_contain_text("Written elsewhere")
+            other.close()
+            web.get_by_role("button", name="Create tasks").click()
+            panel.get_by_role("button", name="Create").click()
+            expect(panel).to_contain_text("Tasks created")
+            panel.get_by_role("button", name="Open plan").click()
+            expect(web.locator("#view")).to_contain_text("Start after")
+            expect(web.get_by_role("button", name="Start implementation")).to_have_count(2)
+
+    work_through(monkeypatch, visit)
+    assert len(tracker(host).list_tasks()) == 4
 
 
 def test_set_up_a_new_checkout_in_settings(
