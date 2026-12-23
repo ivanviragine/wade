@@ -169,6 +169,10 @@ delivery. `plan_runtime.py` owns Crossby startup. `plan_input.py` accepts
 only submitted material. Keep the bundle and review history outside the
 checkout. A plan correction never spends an implementation review round.
 Use the approved task, base and scope for reuse across worktrees.
+Freeze `plan_cleanup` and `implementation_cleanup` alongside the corresponding
+author methods. Supply cleanup instructions before handoff within the planner,
+writer or read-only alternative. Keep independent reviews, repair limits and
+post-merge worktree cleanup separate.
 Optional Comitia discussions and plan reviews share `delivery/comitia.py`.
 Keep its native CLI attached to the operator for approval. Check the
 exact material and profile, then verify the structured report for that
@@ -284,6 +288,9 @@ conditions. Usage and observed PR state never certify a review or a merge.
 
 The local `wade ui` server lives in `services/cockpit_server.py`. Keep
 daily data and registered-project report selection in `services/cockpit.py`.
+Project usage from filtered outcomes. Only sum explicit invocation counters.
+Keep cumulative session snapshots separate. Check Crossby account quotas
+only on an explicit online request. Never return account or pool identifiers.
 Resolve browser selections against the current view in
 `services/cockpit_actions.py`. Reuse the CLI services and foreground terminal
 for launches, managed resumes and status decisions. A request thread must

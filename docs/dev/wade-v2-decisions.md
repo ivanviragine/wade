@@ -520,3 +520,19 @@ These choices supersede the original one-time hints and terminal-only status app
 **Distinguish new work from repeated signals.** Ready and merged can call for different moves minutes apart. Deduplicate by action as well as PR, even when a tool omits call IDs. When a branch first appears at Stop, check the last local HEAD reflog entry to distinguish a commit made here from an inherited tip. A checkout exclusion always wins, including after branch deletion. Developers can still refresh other eligible work explicitly.
 
 **Keep one local link.** Store the PR identity and start time with the task association so both change under the same lock. Earlier v2 development builds can reject the new fields. Use the current build across tools instead of maintaining a second copy for downgrades.
+
+## Crossby usage and cleanup before handoff
+
+**Keep the level of measurement visible.** Use the same filtered, deduplicated
+attempts as `wade stats`. Each counter can be missing independently. Show its
+coverage and keep session snapshots out of invocation sums because snapshots
+can overlap. Leave external panel subtotals in the existing delivery totals.
+An account window can include other projects and tools. Read it separately on
+request so opening a report never probes installed clients.
+
+**Keep cleanup with the author.** Give each planner and implementation author
+a replaceable cleanup method before handoff. The existing session already has
+the relevant context and permissions. A second writer would add cost and could
+invalidate checks or alter a submitted plan. Freeze these methods with the
+original instructions, leave older runs without them and keep independent
+review tied to the actual submitted material.
