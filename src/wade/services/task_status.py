@@ -452,7 +452,7 @@ def choices(alias: str) -> tuple[str, ...]:
 def _manual(alias: str, task_id: str, status: str) -> Change | str:
     project, tracker, rules = _manual_scope(alias)
     task = _read(project, tracker, rules, task_id, resolve_dependencies=True)
-    if task.closed or meaning(tracker, task.current_status) == "done":
+    if task.closed or (not tracker.status_board and meaning(tracker, task.status) == "done"):
         raise ValueError("Choose an open task.")
     if tracker.status_board:
         if not task.board or not task.board.writable:

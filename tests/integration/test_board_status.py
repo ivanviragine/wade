@@ -254,6 +254,22 @@ def test_bad_card_on_another_issue_does_not_disable_the_whole_board(
     assert board.calls == 1 and not board.writes
 
 
+def test_correct_a_done_card_only_while_the_issue_is_open(
+    board: Board, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    board.card["value"]["optionId"] = "done"
+    assert "Verified" in cli("task", "move", "42", "Building", "--apply")
+    assert board.writes == ["build"]
+    cli("task", "move", "42", "Done", "--apply", ok=False)
+    closed = dict(ISSUE, state="closed", labels=[], html_url=ISSUE["url"])
+    monkeypatch.setattr(
+        "wade.providers.github.run",
+        Mock(return_value=Mock(returncode=0, stdout=json.dumps(closed))),
+    )
+    assert "open task" in cli("task", "move", "42", "Reviewing", "--apply", ok=False)
+    assert board.writes == ["build"]
+
+
 def test_board_block_is_visible_but_can_be_corrected_by_hand(board: Board) -> None:
     board.card["value"]["optionId"] = "hold"
     assert result("start", "42")["task"]["blocked"]

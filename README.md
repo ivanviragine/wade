@@ -1186,10 +1186,12 @@ provider:
 
 With this setup, starting issue 42 can move its existing card to Building.
 A ready PR prompts you to move it to Peer review. To correct a card by
-hand, run `wade task move 42 "Building"`. WADE never creates cards or
-changes other fields. If the card is missing or inaccessible, you can
-still work on the issue. The JSON task keeps `status` for the issue's
-open or closed state and reports the column in `board_status`.
+hand, run `wade task move 42 "Building"`. This also works if someone
+accidentally moved the card to Done while the issue is still open.
+WADE never creates cards or changes other fields. If the card is missing
+or inaccessible, you can still work on the issue. The JSON task keeps
+`status` for the issue's open or closed state and reports the column
+in `board_status`.
 
 The merged rule governs issue closure. Leave its destination blank and
 use the board's own automation to move closed issues to Done. These settings
