@@ -387,23 +387,24 @@ def test_more_work_never_marks_a_draft_ready_unasked(
         f"echo more >> fix.py\n{SUBMIT} > ../answer\n",
     )
     site.host.pull["isDraft"] = before
-    asked: list[str] = []
 
-    def reply(text: str, _: str) -> bool:
-        asked.append(text)
-        site.host.pull["isDraft"] = True  # A teammate can change it at any moment.
-        return "is now a draft" not in text
+    def review(*_: object) -> object:
+        site.host.pull["isDraft"] = True  # A teammate can pause the PR while WADE works.
+        return response(test_delivery.PASS)
 
-    site.host.prompt.side_effect = reply
+    site.host.review.side_effect = review
+    site.host.prompt.reset_mock()
     message = act("work", FollowUp(text="Cover the empty case"))
-    assert ("Mark the PR ready after checks" in asked[0]) == before
+    [asked] = [call.args[0] for call in site.host.prompt.call_args_list]
+    assert ("Mark the PR ready after checks" in asked) == before
     if before:
         assert "/pull/107" in message and not site.host.pull["isDraft"]
         return
-    assert "is now a draft. Mark it ready" in asked[1]
-    assert site.host.pull["isDraft"] and site.host.saved().phase in ("decision", "parked")
-    site.host.prompt.side_effect = None
+    # The browser job keeps this question open. Until it is answered, the PR stays a draft.
+    assert "is now a draft. Mark it ready" in message
+    assert site.host.pull["isDraft"] and site.host.saved().phase == "decision"
     assert "/pull/107" in act("task")
+    assert "is now a draft" in site.host.prompt.call_args.args[0]
     assert site.host.saved().phase == "published" and not site.host.pull["isDraft"]
 
 
