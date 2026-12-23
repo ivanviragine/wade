@@ -100,6 +100,7 @@
   .settings-tab {gap:7px; padding:8px 10px}
   .location {display:none}
   .settings-side .form-field {flex-direction:row; align-items:center; gap:14px}
+  .settings-side .field-name {flex:none}
   .settings-side select {max-width:280px}
 }
 @media(max-width:620px){

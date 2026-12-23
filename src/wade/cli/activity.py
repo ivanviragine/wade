@@ -33,7 +33,9 @@ def personal_errors() -> Iterator[None]:
         raise typer.Exit(1) from None
 
 
-def _apply(change: PersonalChange, command: list[str], *, confirm: bool = False) -> None:
+def apply_registration(
+    change: PersonalChange, command: list[str], *, confirm: bool = False
+) -> None:
     if confirm:
         typer.echo("Personal setup · applies to all linked worktrees of each registered checkout.")
         for project in change.after.projects:
@@ -146,7 +148,7 @@ def add(
         ):
             for pattern in values or []:
                 command.extend([flag, pattern])
-        _apply(change, command, confirm=True)
+        apply_registration(change, command, confirm=True)
         if change.skill_targets:
             skills = registry().skills
             if skills:
@@ -190,7 +192,7 @@ def list_repos(as_json: bool = typer.Option(False, "--json")) -> None:
 def remove(alias: str = typer.Argument(...)) -> None:
     """Stop observation and retain the original history and work."""
     with personal_errors():
-        _apply(registration.remove(alias), ["repo", "remove", alias])
+        apply_registration(registration.remove(alias), ["repo", "remove", alias])
         typer.echo(f"Removed {alias}. Local history preserved.")
 
 
@@ -198,7 +200,7 @@ def remove(alias: str = typer.Argument(...)) -> None:
 def off(repo: str | None = typer.Option(None, "--repo")) -> None:
     """Disable hook collection everywhere or for one alias."""
     with personal_errors():
-        _apply(registration.toggle(False, repo), ["activity", "off"])
+        apply_registration(registration.toggle(False, repo), ["activity", "off"])
         typer.echo("Hooks off for " + (repo or "all repositories") + ".")
 
 
@@ -207,7 +209,7 @@ def on(repo: str | None = typer.Option(None, "--repo")) -> None:
     """Enable the global switch or opt a repository back in."""
     with personal_errors():
         command = ["activity", "on"] + (["--repo", repo] if repo is not None else [])
-        _apply(registration.toggle(True, repo), command, confirm=True)
+        apply_registration(registration.toggle(True, repo), command, confirm=True)
         typer.echo("Updated collection. Run wade repo list for coverage.")
 
 

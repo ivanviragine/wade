@@ -21,6 +21,7 @@ from ruamel.yaml.error import YAMLError
 
 from wade.config.loader import CONFIG_FILENAME, ConfigError
 from wade.config.recipes import parse_settings
+from wade.config.status import validate_mapping
 from wade.git.checkout import checkout_locations, primary_checkout
 from wade.git.delivery import local_default, origin_fingerprint
 from wade.git.repo import GitError
@@ -91,10 +92,22 @@ def _initial(root: Path, tool: AIToolID | None) -> bytes:
     return yaml.safe_dump(settings, sort_keys=False).encode()
 
 
+def _displayed(
+    root: Path, content: bytes | None, revision: str, installed: list[AIToolID] | None = None
+) -> tuple[bytes, str]:
+    """A fresh draft depends on detected tools, documented checks and the task file."""
+    if content is not None:
+        return content, revision
+    if installed is None:
+        installed = AbstractAITool.detect_installed()
+    source = _initial(root, project_setup.recommended_tool(installed))
+    return source, hashlib.sha256(revision.encode() + source).hexdigest()
+
+
 def inspect(path: Path) -> Configuration:
     root, _, content, _, revision = _current(path)
     installed = AbstractAITool.detect_installed()
-    source = content or _initial(root, project_setup.recommended_tool(installed))
+    source, revision = _displayed(root, content, revision, installed)
     return Configuration(
         root=root,
         revision=revision,
@@ -136,6 +149,12 @@ def _render(source: bytes, patch: dict[str, JsonValue]) -> bytes:
     config = parse_settings(json.dumps(expected, ensure_ascii=False).encode())
     if expected == original:
         return source
+    provider = patch.get("provider")
+    if isinstance(provider, dict) and "status_aliases" in provider:
+        try:
+            validate_mapping(config.provider)
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from None
     editor = YAML(typ="rt")
     editor.preserve_quotes = True
     editor.version = (1, 1)
@@ -168,28 +187,23 @@ def _command(key: str) -> str:
 
 
 def validate_revision(path: Path, revision: str) -> None:
-    if _current(path)[-1] != revision:
+    root, _, current, _, actual = _current(path)
+    if _displayed(root, current, actual)[1] != revision:
         raise ConfigError(_STALE)
 
 
 def propose(path: Path, edit: Edit, *, from_editor: bool = False) -> Comparison:
     """Store only the latest preview in this clone. No command runs or files are approved."""
     root, common, current, _, revision = _current(path)
-    if edit.revision is not None and edit.revision != revision:
+    source, displayed = _displayed(root, current, revision)
+    if edit.revision is not None and edit.revision != displayed:
         raise ConfigError(_STALE)
-    if current is None:
-        # Browser edits are relative to the already displayed first setup.
-        # A CLI proposal may ask to seed a different tool's defaults.
-        ai = None if from_editor else edit.patch.get("ai")
+    if current is None and not from_editor:
+        # CLI proposals can explicitly request a different starter tool.
+        ai = edit.patch.get("ai")
         name = ai.get("default_tool") if isinstance(ai, dict) else None
-        tool = (
-            AIToolID(name)
-            if isinstance(name, str)
-            else project_setup.recommended_tool(AbstractAITool.detect_installed())
-        )
-        source = _initial(root, tool)
-    else:
-        source = current
+        if isinstance(name, str):
+            source = _initial(root, AIToolID(name))
     result = _render(source, edit.patch)
     if current == result and not from_editor:
         raise ConfigError("No settings changed.")

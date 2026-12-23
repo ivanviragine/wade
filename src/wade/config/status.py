@@ -51,6 +51,16 @@ def meaning(tracker: Tracker, status: str) -> str | None:
     return states[0] if states else None
 
 
+def validate_mapping(tracker: Tracker) -> None:
+    """Catch ambiguous edits even when no event rule refers to the conflicting name."""
+    assigned: dict[str, str] = {}
+    for stage, names in status_names(tracker).items():
+        for name in names:
+            previous = assigned.setdefault(name.casefold(), stage)
+            if previous != stage:
+                raise ValueError(f"Ambiguous status {name!r} maps to {previous} and {stage}.")
+
+
 def destination(tracker: Tracker, event: StatusEvent) -> str | None:
     rule = tracker.rule(event)
     if rule.mode == "off":

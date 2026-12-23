@@ -105,6 +105,25 @@ def test_new_checkout_from_preview_to_personal_registration(
         assert not git("diff", "--cached", "--name-only")
 
 
+def test_fresh_preview_rechecks_the_setup_shown_in_settings(project: Path) -> None:
+    with CockpitServer(None, offline=True, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        editor = settings(tab, "inspect")["config"]
+        assert editor["settings"]["provider"]["name"] == "github"
+        (project / "ISSUES.md").write_text("# Issues")
+        response = tab.post(
+            "/api/settings",
+            json={
+                "action": "preview",
+                "project": ".",
+                "revision": editor["revision"],
+                "patch": {"project": {"base_branch": "integration"}},
+            },
+        )
+        assert response.status_code == 400 and "changed" in response.json()["message"]
+        assert not (project / ".wade.yml").exists()
+
+
 def test_existing_file_and_bounded_repository_selection(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -114,6 +133,24 @@ def test_existing_file_and_bounded_repository_selection(
     other = project.parent / "different"
     git("clone", "-q", "--local", str(project), str(other))
     monkeypatch.chdir(other)
+    with CockpitServer(None, offline=True, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        initial = settings(tab, "inspect")["config"]
+        request = dict(
+            action="register",
+            project=".",
+            alias="allowed",
+            revision=initial["revision"],
+            hooks=True,
+        )
+        rejected = tab.post("/api/settings", json=request)
+        assert rejected.status_code == 400 and "alias belongs" in rejected.text
+        with monkeypatch.context() as fake:
+            fake.setattr(
+                "wade.services.registration.add", Mock(side_effect=ValueError("PRIVATE PAYLOAD"))
+            )
+            reply = tab.post("/api/settings", json=request)
+            assert reply.status_code == 400 and "PRIVATE" not in reply.text
     cli("repo", "add", "--as", "other")
     with CockpitServer("allowed", offline=True, quota=None) as ui, browser(ui) as tab:
         for asset in ("/settings.js", "/settings.css"):
@@ -225,9 +262,15 @@ def test_discover_and_correct_existing_github_cards(board: test_board_status.Boa
         assert tab.post("/api/action", json={"id": items["move"]}).status_code == 400
         options = tab.post("/api/status", json=click).json()["options"]
         assert "Building" in options and "Done" not in options and not board.writes
+        assert (
+            tab.post("/api/status", json=dict(click, action="move", status="Done")).status_code
+            == 400
+        )
+        assert not board.writes
         move = dict(click, action="move", status="Building")
         board.card["value"]["optionId"] = "review"
-        assert tab.post("/api/status", json=move).status_code == 400
+        refused = tab.post("/api/status", json=move)
+        assert refused.status_code == 400 and "Refresh before moving" in refused.text
         assert not board.writes
         move["id"] = refresh(tab)["move"]
         assert tab.post("/api/status", json=move).json()["refresh"]
@@ -253,6 +296,7 @@ def test_suggested_status_in_the_same_view(
         click = {"id": ids["status"], "action": action}
         assert tab.post("/api/status", json=dict(click, status="Done")).status_code == 400
         assert tab.post("/api/status", json=dict(click, id=ids["start"])).status_code == 400
+        (project / "new-file.md").write_text("Work continued while Today was open")
         response = tab.post("/api/status", json=click)
         assert response.status_code == 200 and response.json()["refresh"]
         assert write.call_count == (1 if action == "apply" else 0)
@@ -272,9 +316,16 @@ def test_apply_an_approved_move_consumes_the_event_and_rechecks_the_pr(
         github(monkeypatch, [pull(108)])
         click = {"id": old, "action": "apply"}
         rejected = tab.post("/api/status", json=click)
-        assert rejected.status_code == 400 or not rejected.json()["message"].startswith("Verified")
+        assert rejected.status_code == 200
+        assert rejected.json()["message"].startswith("No automatic move pending")
         write.assert_not_called()
         github(monkeypatch, [pull()])
+        click["id"] = refresh(tab)["status"]
+        git("commit", "--allow-empty", "-qm", "Update the same PR")
+        github(monkeypatch, [pull()])
+        stale = tab.post("/api/status", json=click)
+        assert stale.status_code == 400, stale.text
+        write.assert_not_called()
         click["id"] = refresh(tab)["status"]
         assert "Verified" in tab.post("/api/status", json=click).json()["message"]
         write.assert_called_once()

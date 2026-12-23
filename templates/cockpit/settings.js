@@ -311,13 +311,17 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   }
 
   function activityPage() {
-    const name = project.alias || project.root.split("/").at(-1).replace(/[^a-zA-Z0-9_.-]+/g,"-").replace(/^[_.-]+/,"");
+    const name = project.alias || project.root.split("/").at(-1).replace(/[^a-zA-Z0-9_.-]+/g,"-").replace(/^[_.-]+/,"") || "project";
     const alias = field(name, "Project alias", () => {});
     alias.disabled = Boolean(project.alias);
     let hooks = project.hooks, clear = false;
-    const save = action("primary", () => handoff("register", {
-      alias:alias.value.trim(), hooks, use_project_tracker:clear, revision:info.config.revision,
-    }), icon("terminal"),project.alias ? "Update personal setup" : "Register project");
+    alias.required = true;
+    alias.pattern = "[a-zA-Z0-9][a-zA-Z0-9_.\\-]*";
+    alias.title = "Start with a letter or digit. Dashes, dots and underscores are allowed.";
+    const save = action("primary", () => {
+      if (!alias.reportValidity()) return;
+      handoff("register", {alias:alias.value, hooks, use_project_tracker:clear, revision:info.config.revision});
+    }, icon("terminal"),project.alias ? "Update personal setup" : "Register project");
     save.disabled = dirty();
     const hosts = items => items.length ? items.map(id => tools[id] || id).join(", ") : "None installed";
     return [

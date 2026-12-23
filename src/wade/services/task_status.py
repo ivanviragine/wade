@@ -43,6 +43,7 @@ from wade.services import (
 )
 from wade.services.daily_sources import DEFAULT_SECONDS, PROVIDER_ERRORS
 from wade.services.delivery import records
+from wade.services.personal import PersonalError
 from wade.services.project_setup import confirmed_settings, confirmed_tracker, resolve_target
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
@@ -122,7 +123,7 @@ def _project(alias: str) -> Registration:
     _, common = checkout_locations(Path.cwd())
     project = personal.registration(common)
     if not project:
-        raise ValueError("Register this checkout with wade repo add . or select --repo ALIAS.")
+        raise PersonalError("Register this checkout with wade repo add . or select --repo ALIAS.")
     return project
 
 
@@ -136,7 +137,7 @@ def _read(
 ) -> TaskFact:
     place = snapshot(project.root).checkout
     if place.common_dir != project.common_dir:
-        raise ValueError("The registered checkout changed. Inspect the project first.")
+        raise PersonalError("The registered checkout changed. Inspect the project first.")
     deadline = time.monotonic() + DEFAULT_SECONDS
     task = daily_sources.read_one(
         project,
@@ -148,7 +149,7 @@ def _read(
         resolve_dependencies=resolve_dependencies,
     )
     if not associations.permitted(task, rules):
-        raise ValueError("This task or list is excluded.")
+        raise PersonalError("This task or list is excluded.")
     if tracker.status_board:
         # A board outage disables intermediate moves. Issue reads and closure
         # remain independent and never interpret a missing card as a write.
@@ -162,7 +163,7 @@ def _delivered(run: Run, *, merged: bool, draft: bool = False) -> None:
     candidate.verify_source(run)
     pub = run.publication
     if not run.pr or not pub.confirmed or not pub.delivered or not run.head:
-        raise ValueError("This run has no confirmed PR.")
+        raise PersonalError("This run has no confirmed PR.")
     pr = github.read(run.pr)
     if (
         pr.node_id != pub.confirmed.node_id
@@ -175,13 +176,13 @@ def _delivered(run: Run, *, merged: bool, draft: bool = False) -> None:
         or pr.key.repository != run.repository
         or pr.draft != draft
     ):
-        raise ValueError("The published PR changed. Check its destination, head and state.")
+        raise PersonalError("The published PR changed. Check its destination, head and state.")
     if not merged:
         if pr.state != "OPEN":
-            raise ValueError("This PR is no longer ready for review.")
+            raise PersonalError("This PR is no longer ready for review.")
         return
     if not pub.covers_task or pr.state != "MERGED" or not pr.merged_at or not pr.merge_commit:
-        raise ValueError("A complete, verified merge is required before closing this task.")
+        raise PersonalError("A complete, verified merge is required before closing this task.")
     try:
         target = resolve_target(run.root, explicit=pr.base)
         tip = target.revision
@@ -191,7 +192,7 @@ def _delivered(run: Run, *, merged: bool, draft: bool = False) -> None:
     except (GitError, ConfigError):
         present = False
     if not present:
-        raise ValueError("Cannot confirm the merge on the agreed branch.")
+        raise PersonalError("Cannot confirm the merge on the agreed branch.")
     try:
         task = delivery_preview.read_task(
             run.root,
@@ -200,10 +201,10 @@ def _delivered(run: Run, *, merged: bool, draft: bool = False) -> None:
             rules=personal.delivery_rules(run.common, target.config.exclude),
         )
     except ConfigError:
-        raise ValueError("Cannot verify the delivered requirements.") from None
+        raise PersonalError("Cannot verify the delivered requirements.") from None
     agreed = run.preview.requirements
     if task.keep_open or delivery_preview.scope_digest(task, agreed) != run.preview.scope_digest:
-        raise ValueError("Check child tasks or changed requirements before closing this task.")
+        raise PersonalError("Check child tasks or changed requirements before closing this task.")
     if agreed:
         # The reviewed PR can itself update a living spec. Verify the delivered text,
         # including a squash, and stop if the base changed it subsequently.
@@ -218,7 +219,7 @@ def _delivered(run: Run, *, merged: bool, draft: bool = False) -> None:
             or landed != requirements.refresh(run.root, target, agreed)
             or any(now.gap and now != old for old, now in zip(agreed, reviewed, strict=True))
         ):
-            raise ValueError("Check changed requirements before closing this task.")
+            raise PersonalError("Check changed requirements before closing this task.")
 
 
 def _personal_merge(project: Registration, tracker: Tracker, work: Work, *, auto: bool) -> str:
@@ -234,7 +235,7 @@ def _personal_merge(project: Registration, tracker: Tracker, work: Work, *, auto
         or not link.matches_pr(pull)
         or link.linked_at != row.linked_at
     ):
-        raise ValueError("Cannot verify the original task and PR link.")
+        raise PersonalError("Cannot verify the original task and PR link.")
     current = github.read(pull.key)
     if (
         current.key != pull.key
@@ -247,7 +248,7 @@ def _personal_merge(project: Registration, tracker: Tracker, work: Work, *, auto
         or current.base != pull.base
         or current.merged_at != pull.merged_at
     ):
-        raise ValueError("The merged PR changed. Check its head and destination.")
+        raise PersonalError("The merged PR changed. Check its head and destination.")
     requested: str | None = pull.base
     if auto:
         try:
@@ -255,7 +256,7 @@ def _personal_merge(project: Registration, tracker: Tracker, work: Work, *, auto
         except ConfigError:
             setup = None
         if not setup or setup.provider != tracker:
-            raise ValueError("Confirm the current setup before automating a handoff.")
+            raise PersonalError("Confirm the current setup before automating a handoff.")
         requested = setup.project.base_branch
     _, base, tip = remote_target(project.root, requested)
     if (
@@ -263,21 +264,31 @@ def _personal_merge(project: Registration, tracker: Tracker, work: Work, *, auto
         or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", current.merge_commit)
         or not delivery_work.ancestor(project.root, current.merge_commit, tip)
     ):
-        raise ValueError("Cannot confirm the merge on the linked PR's target branch.")
+        raise PersonalError("Cannot confirm the merge on the linked PR's target branch.")
     try:
         task = delivery_preview.read_task(
             project.root, tracker, work.task.key, rules=personal.exclusions(project)
         )
     except ConfigError:
-        raise ValueError("Cannot verify the task requirements.") from None
+        raise PersonalError("Cannot verify the task requirements.") from None
     if task.keep_open or task.title != work.task.title:
-        raise ValueError("Check blockers, child tasks or changed requirements before closing.")
+        raise PersonalError("Check blockers, child tasks or changed requirements before closing.")
     return current.merge_commit + delivery_preview.scope_digest(task)
 
 
-def _proof(work: Work, scope: str = "") -> str:
-    # Ignore changing observation times, CI and unrelated review activity.
-    rows = [(r.location, r.linked_at, r.linked_head, r.snapshot, r.delivery) for r in work.local]
+def _proof(work: Work, scope: str = "", *, displayed: bool = False) -> str:
+    # Editing a file or finishing a review does not retarget a displayed suggestion.
+    # Keep the full snapshot comparison between live checks immediately before a write.
+    rows = [
+        (
+            r.location,
+            r.linked_at,
+            r.linked_head,
+            None if displayed else r.snapshot,
+            r.delivery.run_id if displayed and r.delivery else r.delivery,
+        )
+        for r in work.local
+    ]
     pulls = [(p.key, p.node_id, p.head, p.base, p.state, p.merged_at) for p in work.pulls]
     return hashlib.sha256(repr((rows, pulls, scope)).encode()).hexdigest()
 
@@ -294,7 +305,7 @@ def _proposal(
     project = _project(alias)
     tracker = personal.tracker(project)
     if not tracker:
-        raise ValueError("Select a tracker with wade repo add first.")
+        raise PersonalError("Select a tracker with wade repo add first.")
     rules = personal.exclusions(project)
     task = _read(project, tracker, rules, task_id, resolve_dependencies=True)
     target = meaning(tracker, requested) if requested is not None else "done"
@@ -303,14 +314,14 @@ def _proposal(
         for rule in tracker.status_rules.values()
     )
     if not target and not explicit:
-        raise ValueError("Unknown status. Choose the suggested status from wade today.")
+        raise PersonalError("Unknown status. Choose the suggested status from wade today.")
     if (
         tracker.status_board
         and target == "done"
         and requested is not None
         and requested.casefold() != "closed"
     ):
-        raise ValueError(
+        raise PersonalError(
             "Use task close for a verified issue closure. Board choices never close issues."
         )
     current = task.board_status if tracker.status_board and target != "done" else task.status
@@ -343,14 +354,16 @@ def _proposal(
         or work.suggestion_project != project.alias
         or daily_views.transition(task, tracker, work.status_event) != work.suggestion
     ):
-        raise ValueError("No matching verified suggestion. Refresh wade status and check the link.")
+        raise PersonalError(
+            "No matching verified suggestion. Refresh wade status and check the link."
+        )
     if not auto:
         if requested is not None and (explicit or tracker.rule(work.status_event).status):
             matches = requested.casefold() == work.suggestion.casefold()
         else:
             matches = meaning(tracker, work.suggestion) == target
         if not matches:
-            raise ValueError(
+            raise PersonalError(
                 "No matching verified suggestion. Refresh wade status and check the link."
             )
     if expected_work and (
@@ -362,9 +375,9 @@ def _proposal(
         or expected_work.suggestion != work.suggestion
         or expected_work.status_event != work.status_event
         or expected_work.status_mode != work.status_mode
-        or _proof(expected_work) != _proof(work)
+        or _proof(expected_work, displayed=True) != _proof(work, displayed=True)
     ):
-        raise ValueError("The task, PR or suggestion changed. Refresh the cockpit.")
+        raise PersonalError("The task, PR or suggestion changed. Refresh the cockpit.")
     reason = work.status_reason or "verified work in the linked checkout"
     if work.pulls:
         pull = work.pulls[0]
@@ -374,11 +387,11 @@ def _proposal(
     run_id = None
     if not hiding and (work.status_event == "merged" or (auto and managed)):
         if len(work.pulls) != 1 or len(managed) > 1 or (not managed and len(work.local) != 1):
-            raise ValueError("Cannot verify one complete delivery.")
+            raise PersonalError("Cannot verify one complete delivery.")
         if managed:
             run = records.load(project.common_dir, managed[0].run_id)
             if run.preview.key != task.key or run.pr != work.pulls[0].key:
-                raise ValueError("The delivery link changed.")
+                raise PersonalError("The delivery link changed.")
             if auto:
                 action = StatusAction(when=work.status_event, status=work.suggestion)
                 if (
@@ -389,7 +402,7 @@ def _proposal(
                     or task.list_id != run.preview.list_id
                     or task.custom_id != run.preview.custom_id
                 ):
-                    raise ValueError("The tracker or the approved status action changed.")
+                    raise PersonalError("The tracker or the approved status action changed.")
                 run_id = run.id
             _delivered(
                 run, merged=work.status_event == "merged", draft=work.status_event == "draft"
@@ -428,12 +441,12 @@ def _save(receipt: Receipt) -> None:
             if not safe_state.exclusive_write_state_file(
                 Path.home(), _RECEIPTS, name, receipt.model_dump_json()
             ):
-                raise ValueError("Cannot reserve another write for this action.")
+                raise PersonalError("Cannot reserve another write for this action.")
             return
     if not safe_state.atomic_write_state_file(
         Path.home(), _RECEIPTS, name, receipt.model_dump_json().encode()
     ):
-        raise ValueError("Could not save the status update. Check the tracker before retrying.")
+        raise PersonalError("Could not save the status update. Check the tracker before retrying.")
 
 
 def _intermediate(tracker: Tracker, item: DirectoryItem) -> bool:
@@ -446,17 +459,17 @@ def _manual_scope(alias: str) -> tuple[Registration, Tracker, Exclusions]:
     project = _project(alias)
     tracker = personal.tracker(project)
     if not tracker or (tracker.name != ProviderID.CLICKUP and not tracker.status_board):
-        raise ValueError("Choose a registered ClickUp list or GitHub status board.")
+        raise PersonalError("Choose a registered ClickUp list or GitHub status board.")
     rules = personal.exclusions(project)
     if tracker.status_board:
         return project, tracker, rules
     if tracker.settings["list_id"] in rules.lists:
-        raise ValueError("This list is excluded.")
+        raise PersonalError("This list is excluded.")
     if not project.provider and tracker.api_token_env not in (None, "CLICKUP_API_TOKEN"):
         with suppress(ConfigError):
             if confirmed_tracker(project.root, project.common_dir) == tracker:
                 return project, tracker, rules
-        raise ValueError("Confirm the custom ClickUp connection with wade init first.")
+        raise PersonalError("Confirm the custom ClickUp connection with wade init first.")
     return project, tracker, rules
 
 
@@ -475,16 +488,18 @@ def _manual(alias: str, task_id: str, status: str) -> Change | str:
     project, tracker, rules = _manual_scope(alias)
     task = _read(project, tracker, rules, task_id, resolve_dependencies=True)
     if task.closed or (not tracker.status_board and meaning(tracker, task.status) == "done"):
-        raise ValueError("Choose an open task.")
+        raise PersonalError("Choose an open task.")
     if tracker.status_board:
         if not task.board or not task.board.writable:
-            raise ValueError("Check the issue card, board field and GitHub project write access.")
+            raise PersonalError(
+                "Check the issue card, board field and GitHub project write access."
+            )
     elif task.list_id != tracker.settings["list_id"]:
-        raise ValueError("Choose an open task on the configured list.")
+        raise PersonalError("Choose an open task on the configured list.")
     if task.selected_status and task.selected_status.casefold() == status.casefold():
         return f"Already {task.selected_status}. No change."
     if task.blocked is not False and meaning(tracker, status) != "blocked":
-        raise ValueError("Check unresolved prerequisites before moving this task.")
+        raise PersonalError("Check unresolved prerequisites before moving this task.")
     return Change(
         project=project,
         tracker=tracker,
@@ -511,7 +526,7 @@ def move(
         or expected.list_id != task.list_id
         or expected.board != task.board
     ):
-        raise ValueError("The task or status changed. Refresh before moving it.")
+        raise PersonalError("The task or status changed. Refresh before moving it.")
     board = before.tracker.status_board
     scope = (
         f"{board.owner} project #{board.number} ({board.field})"
@@ -544,25 +559,25 @@ def _check_destination(change: Change, *, automatic: bool) -> None:
             or not card.option(change.target)
             or meaning(tracker, change.target) == "done"
         ):
-            raise ValueError("Select an open status on an existing writable issue card.")
+            raise PersonalError("Select an open status on an existing writable issue card.")
         return
     if tracker.name != ProviderID.CLICKUP or (
         not tracker.status_rules and change.event != "manual"
     ):
         return
     if change.task.list_id != tracker.settings["list_id"]:
-        raise ValueError("The task is outside the list configured for these status rules.")
+        raise PersonalError("The task is outside the list configured for these status rules.")
     matching = [
         row
         for row in daily_sources.list_statuses(tracker)
         if row.name.casefold() == change.target.casefold()
     ]
     if len(matching) != 1 or not matching[0].type:
-        raise ValueError(
+        raise PersonalError(
             "Cannot verify the destination on this ClickUp list. Check the status rules."
         )
     if (change.event != "merged" or automatic) and not _intermediate(tracker, matching[0]):
-        raise ValueError(
+        raise PersonalError(
             "A completion status needs a verified merge and approval for the full task."
         )
 
@@ -600,7 +615,7 @@ def _apply(change: Change, *, run_id: str | None = None, auto: bool = False) -> 
     try:
         observed = _read(project, tracker, change.rules, key.task_id)
     except (ValueError, GitError, OSError):
-        raise ValueError(
+        raise PersonalError(
             "Status update unconfirmed. Refresh the tracker before retrying."
         ) from None
     if (
@@ -609,7 +624,7 @@ def _apply(change: Change, *, run_id: str | None = None, auto: bool = False) -> 
         or (board and not board_status.verified(task, observed, change.target))
         or (not board and observed.status.casefold() != change.target.casefold())
     ):
-        raise ValueError("The tracker did not confirm this change. Refresh wade status.")
+        raise PersonalError("The tracker did not confirm this change. Refresh wade status.")
     receipt.confirmed = True
     _save(receipt)
     with suppress(ValueError, OSError):
@@ -631,7 +646,7 @@ def _commit(
         if after != before.model_copy(
             update={"task": task.model_copy(update={"observed_at": after.task.observed_at})}
         ):
-            raise ValueError("The task, link or evidence changed. Review wade status again.")
+            raise PersonalError("The task, link or evidence changed. Review wade status again.")
         return _apply(after, run_id=after.run_id, auto=auto and not after.run_id)
 
 
@@ -643,9 +658,9 @@ def sync(
     if isinstance(before, str):
         return before
     if before.pr is not None and pr is None:
-        raise ValueError(f"Check the linked PR and include --pr {before.pr} to sync this move.")
+        raise PersonalError(f"Check the linked PR and include --pr {before.pr} to sync this move.")
     if pr != before.pr:
-        raise ValueError("The move now refers to a different PR. Refresh wade status.")
+        raise PersonalError("The move now refers to a different PR. Refresh wade status.")
     observed = _commit(before, task_id, None, auto=True)
     return observed if isinstance(observed, str) else _verified(observed)
 
@@ -667,7 +682,7 @@ def start(path: Path, task_id: str) -> Work:
             or before.target != work.suggestion
             or before.evidence != _proof(work)
         ):
-            raise ValueError("The linked work changed. Review wade status.")
+            raise PersonalError("The linked work changed. Review wade status.")
         observed = _commit(before, task_id, None, auto=True)
         if isinstance(observed, str):
             work.status_result = observed
@@ -694,7 +709,7 @@ def update(
 ) -> str:
     """Standalone status actions never inherit a run's permission."""
     if sum((snooze, apply, dismiss)) > 1:
-        raise ValueError("Choose one of --apply, --dismiss or --snooze.")
+        raise PersonalError("Choose one of --apply, --dismiss or --snooze.")
     before = _proposal(
         alias, task_id, requested, hiding=snooze or dismiss, expected_work=expected_work
     )
@@ -702,9 +717,9 @@ def update(
         return before
     task, project = before.task, before.project
     if expected and task.key != expected:
-        raise ValueError("Tracker or task changed. Refresh before updating.")
+        raise PersonalError("Tracker or task changed. Refresh before updating.")
     if expected_pr is not None and before.pr != expected_pr:
-        raise ValueError("The suggestion now refers to a different PR. Refresh wade status.")
+        raise PersonalError("The suggestion now refers to a different PR. Refresh wade status.")
     if snooze:
         status_hints.snooze(project.common_dir, task, before.target, before.pr)
         return "Snoozed this status suggestion for one day. The tracker is unchanged."
@@ -740,10 +755,10 @@ def preapproved(run: Run, when: StatusEvent) -> str:
         with file_lock(lock_path(key), create_parent=False):
             available, _ = options(run.preview)
             if action not in available or not status_hints.pending(run, action):
-                raise ValueError("The requested action changed.")
+                raise PersonalError("The requested action changed.")
             tracker = run.preview.target.config.provider
             if run.trusted and tracker != run.trusted.config.provider:
-                raise ValueError("The tracker changed.")
+                raise PersonalError("The tracker changed.")
             project = personal.registration(run.common) or Registration(
                 alias="delivery", root=run.root, common_dir=run.common
             )
@@ -755,14 +770,14 @@ def preapproved(run: Run, when: StatusEvent) -> str:
                 or state.changes
                 or state.checkout.head != (run.start if when == "started" else run.head)
             ):
-                raise ValueError("The checkout changed or is excluded.")
+                raise PersonalError("The checkout changed or is excluded.")
             link = associations.current(state.checkout)
             if link and ((link.task and link.task.key != key) or (link.pr and link.pr != run.pr)):
-                raise ValueError("Delivery conflicts with a personal link.")
+                raise PersonalError("Delivery conflicts with a personal link.")
             if when != "started":
                 _delivered(run, merged=when == "merged", draft=when == "draft")
             elif not run.prepared or run.phase != "preparing":
-                raise ValueError("This launch has already advanced.")
+                raise PersonalError("This launch has already advanced.")
             task = _read(project, tracker, rules, key.task_id, resolve_dependencies=True)
             target = daily_views.transition(task, tracker, when)
             if (

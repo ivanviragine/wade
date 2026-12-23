@@ -144,8 +144,8 @@ async function request(route, params) {
     body: JSON.stringify(params || {}), credentials: "omit", redirect: "error",
   });
   if (res.status === 403) throw new Error("link");
-  if (route === "settings" && res.status === 400 && res.headers.get("content-type")?.includes("json")) {
-    throw new Error((await res.json()).message);
+  if (res.status === 400 && res.headers.get("content-type")?.includes("json")) {
+    throw new Error((await res.json()).message, {cause:"workflow"});
   }
   if (!res.ok) throw new Error("unavailable");
   return res.json();
@@ -733,9 +733,10 @@ function taskControls(work, options) {
       detail.close();
       await refresh();
       if (data) notice.textContent = response.message;
-    } catch {
+    } catch (error) {
       feedback.className = "gap";
-      feedback.textContent = "Could not verify this status. Check the tracker and refresh before retrying.";
+      feedback.textContent = error.cause === "workflow" ? error.message :
+        "Could not verify this status. Check the tracker and refresh before retrying.";
     } finally {
       buttons.disabled = false;
     }

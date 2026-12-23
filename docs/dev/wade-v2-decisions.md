@@ -640,6 +640,8 @@ while allowing a developer to move a cleared task by hand.
 CLI and Settings share inspection, validation and the exact approval
 preview. In a fresh project a browser edit starts with the models already
 shown on the screen. Changing the writer alone preserves those rows.
+A change to the detected starter settings requires another preview.
+Check edited aliases for conflicting stages even without an event rule.
 The terminal confirms settings because they can introduce executable
 commands. Committed delivery rules keep their precedence.
 
@@ -652,5 +654,7 @@ every edit.
 **A status click applies to the displayed task.** One explicit click may
 apply or defer a verified suggestion or move one open task to a live
 destination. Recheck the displayed task, choice and applicable PR evidence
-through the same services as the skill. This keeps everyday task management
-inside the cockpit while launch and setup prompts stay in the terminal.
+through the same services as the skill. A routine edit to a file can leave
+a suggestion current. A different PR head invalidates it. Compare the full
+live snapshots immediately before a write and return actionable local
+errors without exposing provider responses.

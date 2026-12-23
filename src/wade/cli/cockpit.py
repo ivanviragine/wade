@@ -8,10 +8,10 @@ from contextlib import suppress
 
 import typer
 
-from wade.cli.activity import _apply, personal_errors
+from wade.cli.activity import apply_registration, personal_errors
 from wade.cli.daily import Offline, Repo
 from wade.cli.delivery import display_preview
-from wade.cli.preferences import _lines
+from wade.cli.preferences import show_settings
 from wade.models.cockpit import Operation, Outcome
 from wade.models.cockpit_settings import SetupOperation
 from wade.services import cockpit_actions, cockpit_settings, daily, time_planning
@@ -32,8 +32,8 @@ def _execute(op: Operation | SetupOperation) -> Outcome:
             typer.echo(literal(f"Settings · {op.project.root}"))
             outcome = cockpit_settings.foreground(
                 op,
-                _lines,
-                lambda change, args: _apply(change, args, confirm=True),
+                show_settings,
+                lambda change, args: apply_registration(change, args, confirm=True),
             )
         else:
             typer.echo(literal(f"{op.control.project} · {op.control.label}"))

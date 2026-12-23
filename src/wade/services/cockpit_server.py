@@ -13,6 +13,7 @@ from wade.config.loader import ConfigError
 from wade.models.cockpit import Click, Operation, Outcome, Overview, ReportRequest
 from wade.models.cockpit_settings import SetupOperation, StatusRequest
 from wade.services import approval, cockpit, cockpit_actions, cockpit_settings, registration
+from wade.services.personal import PersonalError
 from wade.utils.templates import get_templates_dir
 
 _ASSETS = {
@@ -216,8 +217,10 @@ class _Request(BaseHTTPRequestHandler):
                 else:
                     project = ReportRequest.model_validate_json(body).project
                     payload = cockpit.report(ui.view, project).model_dump_json()
-            except ConfigError as exc:
-                if self.path == "/api/settings":
+            except (ConfigError, PersonalError) as exc:
+                if self.path == "/api/settings" or (
+                    self.path == "/api/status" and isinstance(exc, PersonalError)
+                ):
                     error = Outcome(message=str(exc)[:1200]).model_dump_json()
                     return self._reply(400, error.encode(), "application/json")
                 return self._reply(400)

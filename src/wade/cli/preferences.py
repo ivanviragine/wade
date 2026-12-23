@@ -34,7 +34,7 @@ def _errors() -> Iterator[None]:
         raise typer.Exit(1) from None
 
 
-def _lines(text: str) -> None:
+def show_settings(text: str) -> None:
     for line in text.split("\n"):
         typer.echo(literal(line))
 
@@ -50,7 +50,7 @@ def show(as_json: bool = typer.Option(False, "--json")) -> None:
         typer.echo(literal(f"{'Local' if view.existing else 'Suggested'} settings · {view.root}"))
         tools = ", ".join(t.tool for t in view.tools if t.installed)
         typer.echo(f"Detected tools · {tools or 'none'}")
-        _lines(yaml.safe_dump(view.settings, sort_keys=False))
+        show_settings(yaml.safe_dump(view.settings, sort_keys=False))
 
 
 @config_app.command("board")
@@ -122,7 +122,7 @@ def propose(
         if as_json:
             typer.echo(result.model_dump_json())
         else:
-            _lines(result.diff)
+            show_settings(result.diff)
             typer.echo(f"Review and confirm in your terminal · {result.command}")
 
 
@@ -130,7 +130,7 @@ def propose(
 def apply(key: str = typer.Argument(..., help="ID from config propose.")) -> None:
     """Review and approve the exact file in a terminal. Does not stage or commit."""
     with _errors():
-        if not preferences.apply(Path.cwd(), key, _lines):
+        if not preferences.apply(Path.cwd(), key, show_settings):
             typer.echo("Cancelled. Local settings unchanged.")
             raise typer.Exit(1)
         typer.echo("Saved .wade.yml. Committed settings on the target branch take precedence.")
