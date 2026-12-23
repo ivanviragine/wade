@@ -954,8 +954,9 @@ is pending, it checks again every 45 seconds. Each task has its own address,
 so the browser's back button and a reload keep your place.
 
 **Update and recheck** merges the latest base into the PR, then runs the
-checks and review again. WADE asks before it opens the writer for a repair,
-including a merge conflict. It is the same as `wade resume --pr 107 --update`.
+checks and review again. The question at the start also covers a writer for
+repairs. A merge conflict pauses the work, and **Resume** asks before the writer
+resolves it. It is the same as `wade resume --pr 107 --update`.
 
 On a task's page you can apply, snooze or dismiss a status suggestion.
 Use **Change status** to correct an open task on ClickUp or a GitHub project
