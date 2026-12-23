@@ -87,6 +87,11 @@ def after_link(row: LocalWork, commit: Evidence) -> bool:
     )
 
 
+def task_stage(task: TaskFact, tracker: Tracker) -> str | None:
+    selected = task.selected_status
+    return "todo" if selected is None else meaning(tracker, selected)
+
+
 def transition(task: TaskFact, tracker: Tracker, event: StatusEvent) -> str | None:
     if task.closed or task.blocked is not False:
         return None
@@ -97,9 +102,17 @@ def transition(task: TaskFact, tracker: Tracker, event: StatusEvent) -> str | No
     ):
         return None
     status = destination(tracker, event)
-    if not status or task.status.casefold() == status.casefold():
+    if not status:
         return None
-    current = meaning(tracker, task.status)
+    current = task_stage(task, tracker)
+    if tracker.status_board:
+        if event == "merged":
+            # An issue may still be open when somebody finished its board card.
+            return None if current == "blocked" else status
+        if not task.board or not task.board.writable or not task.board.option(status):
+            return None
+    if task.selected_status and task.selected_status.casefold() == status.casefold():
+        return None
     if current in (None, "blocked", "done"):
         return None
     if (event == "started" and current != "todo") or (event == "draft" and current != "in_review"):
@@ -151,9 +164,9 @@ def status_event(work: Work, tracker: Tracker) -> tuple[str, StatusEvent | None]
             return none
         if pull.state == "ready":
             return source, "ready"
-        if pull.state == "draft" and meaning(tracker, task.status) == "in_review":
+        if pull.state == "draft" and task_stage(task, tracker) == "in_review":
             return source, "draft"
-    if meaning(tracker, task.status) == "todo":
+    if task_stage(task, tracker) == "todo":
         for row in work.local:
             if (
                 (row.started_at and not row.delivery and row.snapshot)
@@ -240,7 +253,7 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
             verb = (
                 "Automatic move pending" if work.status_mode == "automatic" else "Consider moving"
             )
-            reasons.append((3, f"{verb} from {task.status} to {work.suggestion}"))
+            reasons.append((3, f"{verb} from {task.current_status} to {work.suggestion}"))
         for row in work.local:
             if row.delivery and row.delivery.phase in ("parked", "decision"):
                 reasons.append((1, f"Resume {row.delivery.recipe} · {row.delivery.phase}"))
@@ -266,7 +279,7 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
             and task
             and not reason.startswith(("Consider moving", "Automatic move"))
         ):
-            reason += f" · {task.status} → {work.suggestion}"
+            reason += f" · {task.current_status} → {work.suggestion}"
         if len(work.pulls) == 1:
             p = work.pulls[0]
             if p.state == "merged":
@@ -378,7 +391,7 @@ def standup(view: Daily, plans: tuple[str, ...]) -> Standup:
             if pull.author and pull.merged_at and pull.merged_at.astimezone().date() == view.date:
                 state = ""
                 if work.task and not work.task.closed:
-                    state = f" · task still {work.task.status}"
+                    state = f" · task still {work.task.current_status}"
                 parts.append(f"PR #{number} merged into {pull.base}{state}")
                 refs.append(pull.url)
             elif pull.author and pull.created_at.astimezone().date() == view.date:

@@ -804,10 +804,10 @@ the handoff without continuing a managed run.
 
 Use the general `/wade` or `$wade` skill for other requests. For example,
 say “start PAY-142 here”. WADE checks the task and links the current branch.
-For an eligible ClickUp task, you can answer “yes” to move it to In Progress.
+For an eligible ClickUp task or GitHub project card, answer “yes” to move it to In Progress.
 Keep coding in the same session. When the PR is ready, say “move PAY-142 to
-In Review” or “remind me in two hours”. GitHub Issues and Markdown tasks
-support verified closure. Their intermediate statuses stay unchanged.
+In Review” or “remind me in two hours”. Plain issues and Markdown tasks
+support verified closure.
 
 The skill calls the installation you used for setup. It can apply a
 [verified status change](#keep-a-task-in-sync) in chat. For a managed
@@ -871,7 +871,8 @@ edits Git or the tracker.
 `wade start PAY-142` also marks work as started locally, so a supported
 status suggestion appears immediately, even before the first edit.
 It leaves your branch and files in place and launches no writer.
-GitHub issues and Markdown tasks have no intermediate tracker move.
+For GitHub issues, [connect a project board](#connect-a-github-project-board)
+to get intermediate moves.
 
 ### Open the local cockpit
 
@@ -1090,7 +1091,7 @@ stays out of later comparisons, even when the evidence changes. Use
 
 ### Choose when to move tasks
 
-ClickUp lists use different names for the same stage. In `provider.status_aliases`,
+Lists and boards use different names for the same stage. In `provider.status_aliases`,
 the first entry is the preferred destination. WADE recognizes all the entries.
 Use `provider.status_rules` to choose when to suggest a move, make it
 automatic, or skip it. In this example, code can land before QA signs off.
@@ -1147,8 +1148,8 @@ can prevent a move.
   Closing a task after an ordinary PR still needs your confirmation that
   the PR delivered everything.
 - **For a direct correction**, use `wade task move PAY-142 "Waiting"`.
-  This works on the configured ClickUp list without a run or a linked
-  branch. Only open, non-completing destinations are eligible. The
+  This works on the configured ClickUp list or GitHub project board without
+  a run or a linked branch. Only open, non-completing destinations are eligible. The
   skill can use `--apply` for a specific status you requested.
 - **For plain GitHub Issues or Markdown**, only the merged rule applies.
   Setting it explicitly makes WADE use `Refs` on a GitHub PR even on
@@ -1158,6 +1159,43 @@ can prevent a move.
 Hooks, `today` and `status` never change a tracker. There is no background
 sync. Use `wade status --json` for the triggering event, explanation,
 effective mode and any suggestion.
+
+### Connect a GitHub project board
+
+Use `wade config board --owner acme --number 7` to see the choices on
+the project's Status field. Add `--kind user` for a personal project or
+`--field "Workflow"` for a different single-select field. Use the same
+GitHub host as the issue repository. Check `gh auth status` if the board
+is unavailable. For a classic token, `read:project` lets you see the
+choices and `project` lets you move cards. You also need access to the
+underlying issues.
+
+```yaml
+provider:
+  name: github
+  status_board: {owner: acme, kind: organization, number: 7, field: Status}
+  status_aliases:
+    todo: [Todo, Backlog]
+    in_progress: [Building]
+    in_review: [Peer review]
+  status_rules:
+    started: {mode: automatic}
+    ready: {mode: suggest}
+    draft: {mode: suggest}
+```
+
+With this setup, starting issue 42 can move its existing card to Building.
+A ready PR prompts you to move it to Peer review. To correct a card by
+hand, run `wade task move 42 "Building"`. This also works if someone
+accidentally moved the card to Done while the issue is still open.
+WADE never creates cards or changes other fields. If the card is missing
+or inaccessible, you can still work on the issue. The JSON task keeps
+`status` for the issue's open or closed state and reports the column
+in `board_status`.
+
+The merged rule governs issue closure. Leave its destination blank and
+use the board's own automation to move closed issues to Done. These settings
+work independently of `github_projects` ranking and numeric sync.
 
 ### Keep a task in sync
 

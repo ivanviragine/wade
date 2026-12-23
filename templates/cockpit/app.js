@@ -238,7 +238,7 @@ function render() {
 
 function workTags(work) {
   const meta = [span("repo", repos(work).join(", "))];
-  if (work.task) meta.push(tag(work.task.status));
+  if (work.task) meta.push(tag(work.task.board_status || work.task.status));
   if (work.uncertain) meta.push(tag("Verify link", "amber"));
   if (parked(work)) meta.push(tag("Parked", "amber"));
   if (work.suggestion) meta.push(tag("Suggested → " + work.suggestion, "teal"));

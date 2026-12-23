@@ -11,6 +11,7 @@ from wade.models.activity import Evidence, Exclusions, Location, Registration
 from wade.models.availability import Availability, Interval, Quota
 from wade.models.config import StatusEvent, StatusMode, Tracker
 from wade.models.continuity import Checkout, Checkpoint, PullRequestKey, Snapshot, TaskKey
+from wade.models.project import BoardPosition
 from wade.models.published import ReviewSignal
 
 
@@ -22,6 +23,8 @@ class TaskFact(_Fact):
     key: TaskKey
     title: str
     status: str
+    board_status: str | None = None
+    board: BoardPosition | None = Field(default=None, exclude=True)
     closed: bool
     observed_at: AwareDatetime
     custom_id: str | None = None
@@ -33,6 +36,15 @@ class TaskFact(_Fact):
     due: date | None = None
     priority: int | None = None
     estimate_minutes: int | None = Field(default=None, gt=0)
+
+    @property
+    def current_status(self) -> str:
+        return self.board_status or self.status
+
+    @property
+    def selected_status(self) -> str | None:
+        """A card without a selection can still belong to an open issue."""
+        return self.board_status if self.board else self.current_status
 
 
 class ReviewFact(_Fact):

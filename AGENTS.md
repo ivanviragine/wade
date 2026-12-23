@@ -126,6 +126,9 @@ before refreshing the baseline and checking each write and readback.
 Standalone task commands use `services/project_tasks.py` and the primary
 checkout's committed or init-approved tracker. Keep declared dependency
 checks read-only. Use `task_status` separately for verified status changes.
+The optional GitHub tracker `status_board` goes through `board_status`.
+Keep its existing single-select card separate from issue closure and
+numeric sync. Verify project, card, issue, field and choice on readback.
 
 ### Delivery and personal workflows
 
@@ -312,7 +315,7 @@ Project only run metadata into daily work through `services/daily_delivery.py`.
 `services/status_hints.py` owns verified task hints. `services/reminders.py`
 owns local timing and muting, independent of activity collection. Keep status
 writes in `services/task_status.py`. A suggested move, a direct non-completing
-ClickUp correction or a verified closure accepts `--apply`. Other permissions
+ClickUp or board correction or a verified closure accepts `--apply`. Other permissions
 still require the foreground operator. Match managed actions to launch
 approval. Personal automation requires the confirmed tracker, a fresh visible
 suggestion and explicit start or sync. Never write from a read or hook.

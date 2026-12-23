@@ -619,3 +619,19 @@ and a merged PR may both hand off to QA with a draft in between. Each
 move has its own receipt. For the default target, read GitHub's
 `defaultBranchRef` in the existing PR query. Some checkouts have no
 local `origin/HEAD`. The final write still verifies the live Git target.
+
+**Separate GitHub's project column from its issue state.** Teams that
+organize issues in a GitHub Project can reuse the same stages as a ClickUp
+list. Only connect a board on request. Read the project's own single-select
+options and the current card on each relevant issue. No project-wide scan,
+card creation or automatic enrollment. Read back the same issue, project,
+card, field and selected option before claiming success. The merged rule
+still controls issue closure. Leave a final column move to the project's
+existing automations so two systems do not compete over Done.
+
+**An unavailable column is unknown.** Read status choices and up to
+25 visible issue cards together under the daily deadline. Cache the
+column label for offline display, leaving card IDs and write access out
+of the cache. A board timeout cannot contradict a known issue state or
+erase a dismissed reminder. Honor a blocked column in recommendations
+while allowing a developer to move a cleared task by hand.

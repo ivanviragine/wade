@@ -655,7 +655,9 @@ def _combine(
             group.task = task
         group.local.append(local)
         if task and group.task:
-            if task.status != group.task.status:
+            if task.status != group.task.status or (
+                task.board and group.task.board and task.board != group.task.board
+            ):
                 group.uncertain = True
                 facts.gaps.append("conflicting task status across projects")
             if task.observed_at > group.task.observed_at:
@@ -940,6 +942,7 @@ def collect(
             f.tracker
             and f.tracker.status_aliases == tracker.status_aliases
             and f.tracker.status_rules == tracker.status_rules
+            and f.tracker.status_board == tracker.status_board
             and _fresh(f, task.key.provider)
             for f in sources
         ):

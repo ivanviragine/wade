@@ -15,7 +15,7 @@ EVENT_STAGE: dict[StatusEvent, str] = {
 def status_names(tracker: Tracker) -> dict[str, tuple[str, ...]]:
     if tracker.name == ProviderID.MARKDOWN:
         return {"todo": ("open",), "in_progress": ("in_progress",), "done": ("closed",)}
-    if tracker.name != ProviderID.CLICKUP:
+    if tracker.name != ProviderID.CLICKUP and not tracker.status_board:
         return {"todo": ("open",), "done": ("closed",)}
     names: dict[str, tuple[str, ...]] = {
         "todo": ("To Do", "Open", "Backlog"),
@@ -24,7 +24,11 @@ def status_names(tracker: Tracker) -> dict[str, tuple[str, ...]]:
         "blocked": ("Blocked",),
         "done": ("Done", "Closed"),
     }
+    if tracker.status_board:
+        names["todo"] = ("Todo", *names["todo"])
     names.update(tracker.status_aliases.items())
+    if tracker.status_board:
+        names["done"] = (*names["done"], "closed")
     for event, rule in tracker.status_rules.items():
         # A merge can hand off to QA. Only the explicit done aliases mean done.
         if event != "merged" and rule.status:
@@ -48,7 +52,11 @@ def meaning(tracker: Tracker, status: str) -> str | None:
 
 def destination(tracker: Tracker, event: StatusEvent) -> str | None:
     rule = tracker.rule(event)
-    if rule.mode == "off" or (tracker.name != ProviderID.CLICKUP and event != "merged"):
+    if rule.mode == "off":
+        return None
+    if tracker.name == ProviderID.GITHUB and event == "merged":
+        return "closed"
+    if tracker.name != ProviderID.CLICKUP and not tracker.status_board and event != "merged":
         return None
     status = rule.status or status_names(tracker)[EVENT_STAGE[event]][0]
     stage = meaning(tracker, status)

@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, field_validator, model_validator
 
+from wade.models.project import StatusBoard
+
 
 class ProviderID(StrEnum):
     """Canonical identifiers for task providers."""
@@ -57,6 +59,7 @@ class Tracker(ProviderConfig, frozen=True, extra="forbid"):
         Literal["todo", "in_progress", "in_review", "blocked", "done"], tuple[str, ...]
     ] = {}
     status_rules: dict[StatusEvent, StatusRule] = {}
+    status_board: StatusBoard | None = None
 
     def rule(self, event: StatusEvent) -> StatusRule:
         return self.status_rules.get(event, StatusRule())
@@ -79,8 +82,14 @@ class Tracker(ProviderConfig, frozen=True, extra="forbid"):
         }
         if self.settings.keys() - allowed[self.name]:
             raise ValueError("Unsupported provider setting. Keep tokens in the environment.")
-        if self.name != ProviderID.CLICKUP and any(
-            event != "merged" or rule.status for event, rule in self.status_rules.items()
+        if self.status_board and self.name != ProviderID.GITHUB:
+            raise ValueError("A status board requires GitHub Issues.")
+        if self.status_board and self.rule("merged").status:
+            raise ValueError("GitHub merge rules control issue closure. Omit the status name.")
+        if (
+            self.name != ProviderID.CLICKUP
+            and not self.status_board
+            and any(event != "merged" or rule.status for event, rule in self.status_rules.items())
         ):
             raise ValueError("This tracker supports only a merged rule with no status override.")
         if self.name == ProviderID.CLICKUP and not all(

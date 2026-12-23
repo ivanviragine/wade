@@ -34,9 +34,10 @@ from wade.models.preferences import (
     Proposal,
     ToolDefaults,
 )
+from wade.models.project import StatusBoard
 from wade.models.recipe import Setup
 from wade.providers import clickup_directory
-from wade.services import personal, project_setup
+from wade.services import board_status, personal, project_setup
 from wade.utils import safe_state
 
 _FOLDER = ("setup",)
@@ -60,6 +61,10 @@ def discover(query: DirectoryQuery, *, path: Path) -> Directory:
         if tracker and tracker.name == ProviderID.CLICKUP and tracker.api_token_env:
             token_env = tracker.api_token_env
     return clickup_directory.discover(query, token_env=token_env)
+
+
+def board_options(path: Path, board: StatusBoard) -> Directory:
+    return board_status.discover(primary_checkout(path), board)
 
 
 def _current(path: Path) -> tuple[Path, Path, bytes | None, str, str]:
