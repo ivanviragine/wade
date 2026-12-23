@@ -22,6 +22,8 @@ from wade.utils.filelock import file_lock
 _REQUEST = ("handoff",)
 _ANSWER = ("delivery", "answers")
 _RUNS = ("delivery", "runs")
+# Room for evidence on every finding that one run accepts.
+_LIMIT = 4 * 1024 * 1024
 
 
 def progress(run: Run) -> Reply:
@@ -48,7 +50,9 @@ def _lock_key(run: Run) -> Path:
 
 def _pending(root: Path, directory: tuple[str, ...], ticket: str) -> bytes | None:
     try:
-        return safe_state.read_state_file_strict(root, directory, ticket + ".json")
+        return safe_state.read_state_file_strict(
+            root, directory, ticket + ".json", max_bytes=_LIMIT
+        )
     except safe_state.StateFileError as exc:
         if isinstance(exc.__cause__, FileNotFoundError):
             return None
@@ -103,7 +107,11 @@ def submit(
                 responses=responses,
             )
             if not safe_state.atomic_write_state_file(
-                root, _REQUEST, run.ticket + ".json", request.model_dump_json().encode()
+                root,
+                _REQUEST,
+                run.ticket + ".json",
+                request.model_dump_json().encode(),
+                max_bytes=_LIMIT,
             ):
                 raise DeliveryError("Could not save the completion request in this checkout.")
     deadline = time.monotonic() + wait

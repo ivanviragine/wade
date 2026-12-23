@@ -152,6 +152,16 @@ def _joins(job: Job, asked: JobRequest | SetupOperation) -> bool:
     )
 
 
+def _covers(job: Job, asked: JobRequest | SetupOperation) -> bool:
+    """Whether approving this action does what was asked, and nothing else."""
+    if not isinstance(asked, JobRequest) or not isinstance(job.request, JobRequest):
+        return True
+    if asked.kind in ("start", "resume"):
+        # A follow-up that started its own delivery is what Resume would continue.
+        return job.request.kind in ("start", "resume") or job.run_id == asked.run_id
+    return (job.request.kind, job.request.follow_up) == (asked.kind, asked.follow_up)
+
+
 def launch(
     request: JobRequest | SetupOperation, *, label: str, subject: str, work: str = ""
 ) -> Job:
@@ -161,12 +171,11 @@ def launch(
         for job in history([common]):
             if live(job):
                 if _joins(job, request):
-                    chosen = isinstance(request, JobRequest) and request.follow_up
-                    if chosen and job.request != request:
-                        # Approving the other one would drop what was chosen here.
+                    if not _covers(job, request):
+                        # Its question is about something else.
                         raise JobError(
-                            "Another action is working on this PR. Finish it first. "
-                            "Your choices are kept."
+                            f"Another action is working on this PR: {job.label}. "
+                            "Finish it first. Your choices are kept."
                         )
                     return job
             elif job.state == "starting":
