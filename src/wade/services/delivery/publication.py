@@ -155,6 +155,8 @@ def draft_body(reference_line: str, content: str) -> str:
 def _readiness(run: Run, pull: Pull, result: Verdict) -> Reply | None:
     """The approval covered a ready PR. A draft since then needs its own decision."""
     if not pull.draft:
+        if not run.feedback:  # An earlier answer was about an earlier draft.
+            run.approvals = [item for item in run.approvals if item.action != "readiness"]
         return None
     if run.update_only:
         raise DeliveryError(_NOW_DRAFT)

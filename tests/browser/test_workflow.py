@@ -356,6 +356,11 @@ def test_choose_feedback_without_losing_what_was_typed(
             expect(findings.nth(3)).to_contain_text("New since you chose")
             expect(findings.nth(3).get_by_label("Check case 4")).not_to_be_checked()
             expect(findings.nth(0).get_by_label("Check case 1")).to_be_checked()
+            # The guide's own reading brings in another one.
+            talk.items.append(point(5))
+            web.get_by_role("button", name="Check again").click()
+            expect(findings).to_have_count(5)
+            expect(findings.nth(4).get_by_label("Check case 5")).not_to_be_checked()
             web.get_by_role("button", name="Address selected").click()
             panel = web.locator("#job")
             expect(panel).to_contain_text("Investigate 2 selected findings")
@@ -365,6 +370,26 @@ def test_choose_feedback_without_losing_what_was_typed(
             # Nothing started, so the same choices are still there.
             expect(more).to_have_value("Cover the empty case")
             expect(findings.nth(1).get_by_label("Check case 2")).not_to_be_checked()
+            assert not talk.writes
 
+            def approve(name: str, detail: str) -> None:
+                web.get_by_role("button", name=name).click()
+                expect(panel.locator("dl")).to_contain_text(detail)
+                panel.get_by_role("button", name="Start").click()
+                expect(panel.locator("#job-head")).to_contain_text("Finished", timeout=60_000)
+                panel.get_by_role("button", name="Back to work").click()
+
+            approve("Address selected", "1. reviewer: Check case 1")
+            assert talk.writes == ["T1"]
+            # A new delivery of the same PR. The other request was never sent.
+            expect(more).to_have_value("Cover the empty case")
+            approve("Start this work", "Cover the empty case")
+            expect(more).to_have_value("")
+
+    fake_writer(
+        site.host.root,
+        monkeypatch,
+        f"echo more >> fix.py\n{SUBMIT} --fixed '1=covered' --fixed '2=covered' > ../reply"
+        f" || {SUBMIT} > ../reply\n",
+    )
     work_through(monkeypatch, visit)
-    assert not talk.writes

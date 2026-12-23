@@ -16,13 +16,13 @@ from tests.integration.test_feedback import Conversations, comment, point
 from tests.integration.test_pr_coordination import GitHub, deliver
 from wade.models.activity import Exclusions
 from wade.models.cockpit import Guide, GuideRequest
-from wade.models.job import Choice, FollowUp
+from wade.models.job import Choice, Fact, FollowUp
 from wade.models.run import Run
 from wade.providers import delivery as github
 from wade.providers import published
 from wade.services import cockpit, cockpit_actions, jobs, personal
 from wade.services.cockpit_server import CockpitServer
-from wade.services.delivery import publication
+from wade.services.delivery import publication, records
 
 host = test_delivery.host
 site = test_pr_coordination.site
@@ -279,12 +279,15 @@ def test_guide_reads_only_visible_runs_and_survives_a_silent_github(
             # Newer than the view this page still shows.
             context.setattr(personal, "exclusions", lambda _: Exclusions(tasks=("42",)))
             assert tab.post("/api/guide", json=selected).status_code == 400
-        # A second action on this PR joins the first instead of racing it.
+        # A second click on the same action joins it. Another action waits for it to end.
         ui.launches = True
         monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
         monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
         one = tab.post("/api/action", json={"id": kinds["review"]}).json()["job"]
-        assert tab.post("/api/action", json={"id": kinds["merge"]}).json()["job"] == one
+        assert tab.post("/api/action", json={"id": kinds["review"]}).json()["job"] == one
+        waits = tab.post("/api/action", json={"id": kinds["merge"]}).json()
+        assert waits["refused"] and "Request review. Finish it first" in waits["message"]
+        assert not waits["job"]
         assert ui.view
         [card] = [c for c in ui.view.cards if any(row.delivery for row in c.work.local)]
         # Its own instructions would be lost, so a follow-up waits instead.
@@ -350,9 +353,16 @@ echo corrected > fix.py
 {SUBMIT} --fixed '1=covered' --fixed '2=covered' > ../answer
 """,
     )
+    shown: list[Fact] = []
+    monkeypatch.setattr(jobs, "show", shown.extend)
     message = act("feedback", follow)
     asked = site.host.prompt.call_args_list[0].args[0]
     assert "Investigate 2 selected findings" in asked and "threads 1." in asked
+    # The question sits beside the numbered findings and nothing that was left out.
+    assert shown[0].label == "Findings" and shown[0].value.splitlines() == [
+        "1. reviewer: Check case 1 · fix.py · resolve the thread after a verified fix",
+        "2. reviewer: Check case 2 · fix.py",
+    ]
     prompt = (site.host.root.parent / "prompt").read_text()
     assert "Check case 1" in prompt and "Check case 3" not in prompt
     run = site.host.saved()
@@ -370,10 +380,59 @@ def test_more_work_continues_the_pr_in_the_developers_words(
         monkeypatch,
         f"printf '%s' \"$*\" > ../prompt\necho more >> fix.py\n{SUBMIT} > ../answer\n",
     )
-    assert "/pull/107" in act("work", FollowUp(text="Cover the empty case"))
+    shown: list[Fact] = []
+    monkeypatch.setattr(jobs, "show", shown.extend)
+    text = "Cover the empty case\nand the last one"
+    assert "/pull/107" in act("work", FollowUp(text=text))
+    assert shown[0] == Fact(label="Your request", value=text)
     run = site.host.saved()
     assert run.id != first.id and run.pr == first.pr and run.head == site.head != first.head
     assert "Cover the empty case" in (site.host.root.parent / "prompt").read_text()
+
+
+def test_a_follow_up_never_passes_for_another_delivery(
+    site: GitHub, act: Act, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = deliver(site, monkeypatch)
+
+    def meanwhile(*_: object) -> bool:
+        # A terminal continues the same PR while this page waits for an answer.
+        other = site.host.saved().model_copy(update={"id": "0" * 32, "phase": "writing"})
+        records.claim(other)
+        return True
+
+    site.host.prompt.side_effect = meanwhile
+    message = act("work", FollowUp(text="Cover the empty case"))
+    assert "Your request was not sent" in message and first.branch in message
+    assert len(records.history(first.common)) == 2
+
+
+def test_an_answer_about_a_draft_ends_with_that_draft(
+    site: GitHub, act: Act, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deliver(site, monkeypatch)
+    fake_writer(site.host.root, monkeypatch, f"echo more >> fix.py\n{SUBMIT} > ../answer\n")
+
+    def review(*_: object) -> object:
+        site.host.pull["isDraft"] = True
+        return response(test_delivery.PASS)
+
+    site.host.review.side_effect = review
+    assert "is now a draft. Mark it ready" in act("work", FollowUp(text="Cover the empty case"))
+    push = publication._push
+
+    def pushed(run: Run, head: str) -> None:
+        push(run, head)
+        site.host.pull["isDraft"] = True  # Paused again after someone marked it ready.
+
+    def ready(*_: object) -> bool:
+        site.host.pull["isDraft"] = False
+        return True
+
+    monkeypatch.setattr(publication, "_push", pushed)
+    site.host.prompt.side_effect = ready
+    assert "is now a draft. Mark it ready" in act("task")
+    assert site.host.pull["isDraft"] and site.host.saved().phase == "decision"
 
 
 @pytest.mark.parametrize("before", [True, False])
@@ -387,23 +446,24 @@ def test_more_work_never_marks_a_draft_ready_unasked(
         f"echo more >> fix.py\n{SUBMIT} > ../answer\n",
     )
     site.host.pull["isDraft"] = before
-    asked: list[str] = []
 
-    def reply(text: str, _: str) -> bool:
-        asked.append(text)
-        site.host.pull["isDraft"] = True  # A teammate can change it at any moment.
-        return "is now a draft" not in text
+    def review(*_: object) -> object:
+        site.host.pull["isDraft"] = True  # A teammate can pause the PR while WADE works.
+        return response(test_delivery.PASS)
 
-    site.host.prompt.side_effect = reply
+    site.host.review.side_effect = review
+    site.host.prompt.reset_mock()
     message = act("work", FollowUp(text="Cover the empty case"))
-    assert ("Mark the PR ready after checks" in asked[0]) == before
+    [asked] = [call.args[0] for call in site.host.prompt.call_args_list]
+    assert ("Mark the PR ready after checks" in asked) == before
     if before:
         assert "/pull/107" in message and not site.host.pull["isDraft"]
         return
-    assert "is now a draft. Mark it ready" in asked[1]
-    assert site.host.pull["isDraft"] and site.host.saved().phase in ("decision", "parked")
-    site.host.prompt.side_effect = None
+    # The browser job keeps this question open. Until it is answered, the PR stays a draft.
+    assert "is now a draft. Mark it ready" in message
+    assert site.host.pull["isDraft"] and site.host.saved().phase == "decision"
     assert "/pull/107" in act("task")
+    assert "is now a draft" in site.host.prompt.call_args.args[0]
     assert site.host.saved().phase == "published" and not site.host.pull["isDraft"]
 
 
@@ -477,6 +537,9 @@ def test_follow_ups_need_their_own_choice(
         click = {"id": kinds["work"], "follow_up": {"text": long}}
         shown = tab.post("/api/action", json=click).json()
         assert shlex.split(shown["command"])[:4] == ["wade", "resume", "--work", long]
+        click = {"id": kinds["feedback"], "follow_up": {"head": site.head, "findings": [finding]}}
+        shown = tab.post("/api/action", json=click).json()
+        assert "review request again there" in shown["message"] and "--edit" in shown["command"]
         selected = {"project": "client", "run": site.host.saved().id}
         page = tab.post("/api/feedback", json=selected).json()
         assert len(page["items"]) == 3 and page["head"] == site.head

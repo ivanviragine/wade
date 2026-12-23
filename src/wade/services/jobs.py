@@ -159,6 +159,18 @@ def _target(request: Request) -> str | None:
     return f"{request.kind} {request.task.model_dump_json()}"
 
 
+def _covers(job: Job, asked: Request) -> bool:
+    """Whether approving this action does what was asked, and nothing else."""
+    if isinstance(asked, PlanOperation):
+        return not asked.edited
+    if not isinstance(asked, JobRequest) or not isinstance(job.request, JobRequest):
+        return True
+    if asked.kind in ("start", "resume"):
+        # A follow-up that started its own delivery is what Resume would continue.
+        return job.request.kind in ("start", "resume") or job.run_id == asked.run_id
+    return (job.request.kind, job.request.follow_up) == (asked.kind, asked.follow_up)
+
+
 def launch(
     request: Request, *, label: str, subject: str, work: str = "", material: bytes | None = None
 ) -> Job:
@@ -174,13 +186,13 @@ def launch(
             if job.request == request:
                 return job
             if target and target in (job.run_id, job.plan_id, _target(job.request)):
-                # Approving the other one would drop what was chosen or typed here.
-                if isinstance(request, PlanOperation) and request.edited:
-                    raise JobError("Another action is working on this plan. Your text is kept.")
-                if isinstance(request, JobRequest) and request.follow_up:
+                if not _covers(job, request):
+                    # Its question is about something else.
+                    plan = isinstance(request, PlanOperation)
                     raise JobError(
-                        "Another action is working on this PR. Finish it first. "
-                        "Your choices are kept."
+                        f"Another action is working on this {'plan' if plan else 'PR'}: "
+                        f"{job.label}. Finish it first. "
+                        f"Your {'text is' if plan else 'choices are'} kept."
                     )
                 return job
         return start(request, label=label, subject=subject, work=work, material=material)
