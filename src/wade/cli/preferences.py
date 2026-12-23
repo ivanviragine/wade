@@ -7,7 +7,6 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Literal
 
 import typer
 import yaml
@@ -58,13 +57,20 @@ def show(as_json: bool = typer.Option(False, "--json")) -> None:
 def board(
     owner: str = typer.Option(..., "--owner"),
     number: int = typer.Option(..., "--number", min=1),
-    kind: Literal["user", "organization"] = typer.Option("organization", "--kind"),
+    kind: str = typer.Option("organization", "--kind", help="organization or user"),
     field: str = typer.Option("Status", "--field"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Read a GitHub project's single-select choices on this repository's host."""
     with _errors():
-        target = StatusBoard(owner=owner, number=number, kind=kind, field=field)
+        try:
+            target = StatusBoard.model_validate(
+                {"owner": owner, "number": number, "kind": kind, "field": field}
+            )
+        except ValidationError:
+            raise typer.BadParameter(
+                "Use a GitHub owner, --kind organization or user, and a nonblank field name."
+            ) from None
         response = preferences.board_options(Path.cwd(), target)
         if as_json:
             typer.echo(response.model_dump_json(exclude_none=True))

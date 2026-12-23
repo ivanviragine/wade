@@ -278,10 +278,6 @@ def _filter(
             or not associations.permitted(task, rules)
         ):
             continue
-        if tracker.name == ProviderID.CLICKUP:
-            blocked = tracker.status_aliases.get("blocked", ("Blocked",))
-            if task.status.casefold() in {name.casefold() for name in blocked}:
-                task = task.model_copy(update={"blocked": True})
         tasks.append(task)
     pulls = tuple(
         p
@@ -459,6 +455,26 @@ def refresh(
                         except (OSError, ValueError):
                             gaps.append("could not save changed exclusions")
             feed = _filter(feed, rules, tracker, hidden)
+            if source == ProviderID.GITHUB and tracker and tracker.status_board:
+                try:
+                    enriched = board_status.attach(
+                        project.root, tracker.status_board, feed.tasks, deadline
+                    )
+                    feed = feed.model_copy(update={"tasks": enriched})
+                except (GitError, ValueError, OSError):
+                    gaps.append("check the board field and GitHub read:project access")
+            if tracker and (tracker.name == ProviderID.CLICKUP or tracker.status_board):
+                # Classify the observed stage for recommendations. A direct
+                # correction still checks actual prerequisites independently.
+                names = tracker.status_aliases.get("blocked", ("Blocked",))
+                blocked = {name.casefold() for name in names}
+                classified = tuple(
+                    t.model_copy(update={"blocked": True})
+                    if t.current_status.casefold() in blocked
+                    else t
+                    for t in feed.tasks
+                )
+                feed = feed.model_copy(update={"tasks": classified})
             if not timed_out and not safe_state.atomic_write_state_file(
                 Path.home(),
                 folder,

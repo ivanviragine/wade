@@ -9,7 +9,7 @@ from pathlib import Path
 from pydantic import AwareDatetime, BaseModel
 
 from wade.config.status import meaning
-from wade.models.config import Tracker
+from wade.models.config import ProviderID, Tracker
 from wade.models.continuity import TaskKey
 from wade.models.daily import TaskFact, Work
 from wade.models.run import Run, StatusAction
@@ -71,7 +71,9 @@ class Notice(BaseModel):
 def _digest(task: TaskFact, target: str | None, pr: int | None) -> str | None:
     if not target:
         return None
-    return hashlib.sha256(repr((task.current_status, target, pr)).encode()).hexdigest()
+    closing = task.key.provider == ProviderID.GITHUB and target == "closed"
+    current = task.status if closing else task.current_status
+    return hashlib.sha256(repr((current, target, pr)).encode()).hexdigest()
 
 
 def _notice(common: Path, key: TaskKey) -> tuple[tuple[str, ...], str]:
@@ -131,6 +133,14 @@ def observe(
     pr: int | None = None,
 ) -> bool:
     """A later offline edit can make a clean pending checkout actionable."""
+    if (
+        tracker.status_board
+        and not task.closed
+        and not status
+        and (not task.board or not task.board.writable)
+    ):
+        # An unavailable board cannot tell us that a dismissed move changed.
+        return False
     stage = meaning(tracker, task.current_status)
     if not status and allow_edits and stage == "todo":
         status = transition(task, tracker, "started")

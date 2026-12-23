@@ -1165,8 +1165,10 @@ effective mode and any suggestion.
 Use `wade config board --owner acme --number 7` to see the choices on
 the project's Status field. Add `--kind user` for a personal project or
 `--field "Workflow"` for a different single-select field. Use the same
-GitHub host as the issue repository. Grant your GitHub CLI account
-read access to view the choices and write access to move cards.
+GitHub host as the issue repository. Check `gh auth status` if the board
+is unavailable. For a classic token, `read:project` lets you see the
+choices and `project` lets you move cards. You also need access to the
+underlying issues.
 
 ```yaml
 provider:

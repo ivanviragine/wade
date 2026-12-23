@@ -456,7 +456,7 @@ def _manual(alias: str, task_id: str, status: str) -> Change | str:
         raise ValueError("Choose an open task.")
     if tracker.status_board:
         if not task.board or not task.board.writable:
-            raise ValueError("Choose an existing writable issue card.")
+            raise ValueError("Check the issue card, board field and GitHub project write access.")
     elif task.list_id != tracker.settings["list_id"]:
         raise ValueError("Choose an open task on the configured list.")
     if task.current_status.casefold() == status.casefold():
@@ -681,10 +681,12 @@ def update(
     if snooze:
         status_hints.snooze(project.common_dir, task, before.target, before.pr)
         return "Snoozed this status suggestion for one day. The tracker is unchanged."
+    board = before.tracker.status_board if before.event != "merged" else None
+    scope = f"on {board.owner} project #{board.number} ({board.field}) " if board else ""
     question = (
         f"{before.reason}. Move {task.key.provider} {task.key.scope!r} task "
-        f"{daily_views.task_name(task)!r} ({task.title!r}) "
-        f"from {task.current_status!r} to {before.target!r}?"
+        f"{daily_views.task_name(task)!r} ({task.title!r}) {scope}"
+        f"from {task.current_status if board else task.status!r} to {before.target!r}?"
     )
     command = daily_views.command(project.alias, task, before.target, before.pr)
     try:

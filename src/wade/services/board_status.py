@@ -9,12 +9,7 @@ from wade.git.checkout import origin_repository
 from wade.models.config import ProviderID
 from wade.models.daily import TaskFact
 from wade.models.preferences import Directory, DirectoryItem
-from wade.models.project import (
-    ProjectDescriptor,
-    ProjectError,
-    ProjectField,
-    StatusBoard,
-)
+from wade.models.project import ProjectError, StatusBoard
 from wade.providers.github_projects import GitHubProjectsProvider
 
 
@@ -27,23 +22,6 @@ def _client(
     return GitHubProjectsProvider(root, host, deadline=deadline)
 
 
-def _field(
-    client: GitHubProjectsProvider, board: StatusBoard
-) -> tuple[ProjectDescriptor, ProjectField]:
-    schema = client.schema(board)
-    fields = [field for field in schema.fields if field.name == board.field]
-    if (
-        len(fields) != 1
-        or fields[0].type != "SINGLE_SELECT"
-        or fields[0].is_issue_field is not False
-    ):
-        raise ValueError("Choose one project-owned single-select field by its exact name.")
-    field = fields[0]
-    if len({o.name.casefold() for o in field.options}) != len(field.options):
-        raise ValueError("Several board choices share a name. Rename them before connecting.")
-    return schema.project, field
-
-
 def discover(root: Path, board: StatusBoard) -> Directory:
     """Resolve selectable names on this origin's host without reading any issues."""
     repository = origin_repository(root)
@@ -51,10 +29,10 @@ def discover(root: Path, board: StatusBoard) -> Directory:
         raise ValueError("Select a project with a GitHub origin.")
     try:
         client = _client(root, board, repository, time.monotonic() + 10)
-        _, field = _field(client, board)
+        field = client.schema(board).status_field(board.field)
     except (ProjectError, KeyError, TypeError) as exc:
         raise ValueError(
-            "Cannot read the project. Check its owner, number and GitHub access."
+            "Cannot read the project. Check its owner, number and GitHub read:project access."
         ) from exc
     return Directory(
         kind="statuses",
@@ -74,8 +52,7 @@ def attach(
         raise ValueError("Choose issues from the registered repository.")
     client = _client(root, board, repo, deadline)
     try:
-        project, field = _field(client, board)
-        positions = client.positions(repo, tuple(t.task_id for t in issues), project, field)
+        positions = client.positions(repo, tuple(t.task_id for t in issues), board)
     except (ProjectError, KeyError, TypeError) as exc:
         raise ValueError(
             "Cannot verify GitHub project status. Check the board and access."

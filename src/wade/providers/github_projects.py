@@ -23,6 +23,7 @@ from wade.models.project import (
     ProjectSnapshot,
     ProjectTarget,
     ProjectValue,
+    StatusBoard,
 )
 from wade.utils.process import CommandError, run
 
@@ -248,19 +249,22 @@ class GitHubProjectsProvider:
 
     def schema(self, target: ProjectTarget, *, multi_select: bool = False) -> ProjectSchema:
         self._multi_select = multi_select
-        fields = _FIELDS
-        if multi_select:
-            fields = fields.replace(
-                "nodes {",
-                "nodes { ... on ProjectV2MultiSelectField { multiSelectOptions { id name } }",
-                1,
-            )
         query = (
             "query($owner:String!,$number:Int!){"
             + target.kind
             + "(login:$owner){projectV2(number:$number){id title url viewerCanUpdate}}}"
         )
         data = self._graphql(query, {"owner": target.owner, "number": target.number})
+        return self._schema(target, data)
+
+    def _schema(self, target: ProjectTarget, data: dict[str, Any]) -> ProjectSchema:
+        fields = _FIELDS
+        if self._multi_select:
+            fields = fields.replace(
+                "nodes {",
+                "nodes { ... on ProjectV2MultiSelectField { multiSelectOptions { id name } }",
+                1,
+            )
         owner = _object(data.get(target.kind), "project owner (verify owner kind/login)")
         project = _object(owner.get("projectV2"), "project (verify number and read permission)")
         if type(project.get("viewerCanUpdate")) is not bool:
@@ -279,6 +283,8 @@ class GitHubProjectsProvider:
         )
 
         def fetch(cursor: str | None) -> Any:
+            if cursor is None and "fields" in project:
+                return project["fields"]
             data = self._graphql(
                 (
                     "query($id:ID!,$after:String){node(id:$id){... on ProjectV2 {id f"
@@ -612,12 +618,11 @@ class GitHubProjectsProvider:
         self,
         repository: str,
         tasks: tuple[str, ...],
-        project: ProjectDescriptor,
-        field: ProjectField,
+        target: StatusBoard,
     ) -> dict[str, BoardPosition]:
         """Read just the visible issues. Never scan the whole project per task."""
         host, owner, name = repository.split("/")
-        if host != self.hostname or project.hostname != host:
+        if host != self.hostname or target.hostname not in (None, host):
             raise ProjectError("The status board must be on the issue's GitHub host.")
         if any(not re.fullmatch(r"[1-9][0-9]*", task) for task in tasks):
             raise ProjectError("A GitHub board requires an exact issue number.")
@@ -627,9 +632,16 @@ class GitHubProjectsProvider:
             issues = " ".join(
                 f"i{i}:issue(number:{task}){{...CardIssue}}" for i, task in enumerate(page)
             )
+            # One round trip for the board, choices and visible issues. Larger
+            # boards continue through the same field pagination as numeric sync.
             data = self._graphql(
-                """query($owner:String!, $name:String!, $field:String!) {
-                  repository(owner:$owner, name:$name) { nameWithOwner """
+                """query($owner:String!, $name:String!, $field:String!,
+                          $login:String!, $number:Int!) { """
+                + target.kind
+                + """(login:$login) {projectV2(number:$number) {
+                    id title url viewerCanUpdate fields(first:100) {"""
+                + _FIELDS
+                + """}}} repository(owner:$owner, name:$name) { nameWithOwner """
                 + issues
                 + """ }
                 }
@@ -647,46 +659,72 @@ class GitHubProjectsProvider:
                     }
                   }
                 }""",
-                {"name": name, "owner": owner, "field": field.name},
+                {
+                    "name": name,
+                    "owner": owner,
+                    "field": target.field,
+                    "login": target.owner,
+                    "number": target.number,
+                },
             )
+            schema = self._schema(target, data)
+            project, field = schema.project, schema.status_field(target.field)
             repo = _object(data.get("repository"), "issue repository")
             if _text(repo.get("nameWithOwner"), "repository name").lower() != f"{owner}/{name}":
                 raise ProjectError("GitHub returned a different issue repository.")
             for i, task in enumerate(page):
-                issue = _object(repo.get(f"i{i}"), "issue")
-                if type(issue.get("number")) is not int or str(issue["number"]) != task:
-                    raise ProjectError("GitHub returned a different issue.")
-                if issue.get("state") != "OPEN":
+                try:
+                    selected = self._position(repo.get(f"i{i}"), task, project, field)
+                except ProjectError:
+                    # A stale card withholds only that issue's position. Transport,
+                    # repository and schema errors still invalidate the whole page.
+                    if len(tasks) == 1:
+                        raise
                     continue
-                connection = _object(issue.get("projectItems"), "issue cards")
-                rows = connection.get("nodes")
-                info = _object(connection.get("pageInfo"), "card page")
-                if not isinstance(rows, list) or info.get("hasNextPage") is not False:
-                    raise ProjectError("Incomplete issue card selection.")
-                for row in rows:
-                    card = _object(row, "issue card")
-                    if _object(card.get("project"), "card project").get("id") != project.id:
-                        continue
-                    if card.get("isArchived") is not False or task in found or "value" not in card:
-                        raise ProjectError("Cannot identify one active issue card.")
-                    selected = None
-                    if card["value"] is not None:
-                        value = _object(card["value"], "card status")
-                        selected = _text(value.get("optionId"), "selected option")
-                        if _object(value.get("field"), "card field").get(
-                            "id"
-                        ) != field.id or not any(o.id == selected for o in field.options):
-                            raise ProjectError("The card field or its choices changed.")
-                    found[task] = BoardPosition(
-                        project_id=project.id,
-                        issue_id=_text(issue.get("id"), "issue id"),
-                        item_id=_text(card.get("id"), "card id"),
-                        field_id=field.id,
-                        option_id=selected,
-                        options=tuple(field.options),
-                        writable=project.viewer_can_update,
-                    )
+                if selected is not None:
+                    found[task] = selected
         return found
+
+    @staticmethod
+    def _position(
+        raw: object, task: str, project: ProjectDescriptor, field: ProjectField
+    ) -> BoardPosition | None:
+        issue = _object(raw, "issue")
+        if type(issue.get("number")) is not int or str(issue["number"]) != task:
+            raise ProjectError("GitHub returned a different issue.")
+        if issue.get("state") != "OPEN":
+            return None
+        connection = _object(issue.get("projectItems"), "issue cards")
+        rows = connection.get("nodes")
+        info = _object(connection.get("pageInfo"), "card page")
+        if not isinstance(rows, list) or info.get("hasNextPage") is not False:
+            raise ProjectError("Incomplete issue card selection.")
+        cards = []
+        for row in rows:
+            card = _object(row, "issue card")
+            if _object(card.get("project"), "card project").get("id") == project.id:
+                cards.append(card)
+        if not cards:
+            return None
+        card = cards[0]
+        if len(cards) != 1 or card.get("isArchived") is not False or "value" not in card:
+            raise ProjectError("Cannot identify one active issue card.")
+        selected = None
+        if card["value"] is not None:
+            value = _object(card["value"], "card status")
+            selected = _text(value.get("optionId"), "selected option")
+            selected_field = _object(value.get("field"), "card field").get("id")
+            if selected_field != field.id or not any(o.id == selected for o in field.options):
+                raise ProjectError("The card field or its choices changed.")
+        return BoardPosition(
+            project_id=project.id,
+            issue_id=_text(issue.get("id"), "issue id"),
+            item_id=_text(card.get("id"), "card id"),
+            field_id=field.id,
+            option_id=selected,
+            options=tuple(field.options),
+            writable=project.viewer_can_update,
+        )
 
     def update_status(self, card: BoardPosition, option_id: str) -> None:
         if not card.writable or not any(o.id == option_id for o in card.options):

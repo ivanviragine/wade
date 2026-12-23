@@ -383,6 +383,19 @@ class ProjectSchema(ProjectModel):
     project: ProjectDescriptor
     fields: list[ProjectField]
 
+    def status_field(self, name: str) -> ProjectField:
+        matches = [field for field in self.fields if field.name == name]
+        if (
+            len(matches) != 1
+            or matches[0].type != "SINGLE_SELECT"
+            or matches[0].is_issue_field is not False
+        ):
+            raise ValueError("Choose one project-owned single-select field by its exact name.")
+        field = matches[0]
+        if len({o.name.casefold() for o in field.options}) != len(field.options):
+            raise ValueError("Several board choices share a name. Rename them before connecting.")
+        return field
+
 
 class ProjectError(Exception):
     """Actionable Projects failure; uncertain writes must never be blindly retried."""

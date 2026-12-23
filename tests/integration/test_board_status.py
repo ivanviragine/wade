@@ -14,7 +14,8 @@ from tests.integration import test_daily, test_delivery_status
 from tests.integration.test_daily import ORIGIN, cli, git, github, pull, result
 from wade.config.loader import ConfigError
 from wade.config.recipes import parse_settings
-from wade.services import project_setup, task_status
+from wade.models.project import StatusBoard
+from wade.services import preferences, project_setup, task_status
 
 project = test_daily.project
 host = test_delivery_status.host
@@ -61,6 +62,7 @@ class Board:
         self.calls = 0
         self.repository = "Acme/Client"
         self.writable = True
+        self.denied = False
         self.field = {
             "id": "field",
             "name": "Status",
@@ -94,28 +96,44 @@ class Board:
         assert args == ["gh", "api", "graphql", "--hostname", "github.com", "--input", "-"]
         assert kwargs["retries"] == 0 and 0 < kwargs["timeout"] <= 10
         self.calls += 1
+        if self.denied:
+            return Mock(returncode=1, stdout="", stderr="FORBIDDEN · permission denied")
         query = json.loads(kwargs["input_text"])
         code, variables = query["query"], query["variables"]
-        if "projectV2(number:" in code:
-            assert variables == {"owner": "acme", "number": 7}
-            data = {
-                "organization": {
-                    "projectV2": {
-                        "id": "p",
-                        "title": "Tasks",
-                        "url": "https://github.com/orgs/acme/projects/7",
-                        "viewerCanUpdate": self.writable,
-                    }
-                }
+        project = {
+            "id": "p",
+            "title": "Tasks",
+            "url": "https://github.com/orgs/acme/projects/7",
+            "viewerCanUpdate": self.writable,
+        }
+        if "fragment CardIssue" in code:
+            assert "i0:issue(number:42)" in code and "includeArchived:false" in code
+            owner, repo = self.repository.lower().split("/")
+            assert variables == {
+                "owner": owner,
+                "name": repo,
+                "field": "Status",
+                "login": "acme",
+                "number": 7,
             }
+            data = {
+                "organization": {"projectV2": dict(project, fields=page(self.field))},
+                "repository": {"nameWithOwner": self.repository, "i0": self.issue},
+            }
+            if "i1:issue(number:43)" in code:
+                data["repository"]["i1"] = dict(
+                    self.issue,
+                    number=43,
+                    id="other-issue",
+                    projectItems=page(self.card, dict(self.card, id="other-card")),
+                )
+        elif "projectV2(number:" in code:
+            assert variables == {"owner": "acme", "number": 7}
+            owner = "user" if "user(login:$owner)" in code else "organization"
+            data = {owner: {"projectV2": project}}
         elif "fields(first:" in code:
             assert variables["id"] == "p"
             data = {"node": {"id": "p", "fields": page(self.field)}}
-        elif "fragment CardIssue" in code:
-            assert "i0:issue(number:42)" in code and "includeArchived:false" in code
-            owner, repo = self.repository.lower().split("/")
-            assert variables == {"owner": owner, "name": repo, "field": "Status"}
-            data = {"repository": {"nameWithOwner": self.repository, "i0": self.issue}}
         else:
             assert "mutation" in code and "singleSelectOptionId:$option" in code
             choice = variables["option"]
@@ -155,17 +173,24 @@ def test_board_start_ready_draft_manual_and_discovery(
     assert [item["name"] for item in view["items"]] == list(OPTIONS.values())
     assert task_status.choices("client") == ("Todo", "Building", "Reviewing", "Blocked")
     assert not board.writes
+    before = board.calls
     work = result("start", "42")
     assert "Verified" in work["status_result"], work
+    # Six independently fresh observations (including readback) and one write.
+    assert board.calls - before <= 7
     assert work["task"]["status"] == "open" and work["task"]["board_status"] == "Building"
     assert "board" not in work["task"]
     assert board.writes == ["build"]
     opened = pull()
     github(monkeypatch, [opened], [ISSUE])
+    before = board.calls
     ready = result("today")["work"][0]
+    assert board.calls == before + 1
     assert ready["suggestion"] == "Reviewing" and ready["status_event"] == "ready"
     calls = board.calls
-    assert not result("status", "--offline")["work"][0]["suggestion"]
+    offline = result("status", "--offline")["work"][0]
+    assert not offline["suggestion"]
+    assert offline["task"]["board_status"] == "Building"
     assert board.calls == calls and board.writes == ["build"]
     assert "Verified" in cli("task", "sync", "42", "--pr", "107")
     github(monkeypatch, [dict(opened, isDraft=True)], [ISSUE])
@@ -176,6 +201,66 @@ def test_board_start_ready_draft_manual_and_discovery(
     cli("task", "move", "42", "Done", "--apply", ok=False)
     cli("task", "update", "42", "--status", "Done", "--apply", ok=False)
     assert board.writes == ["build", "review", "build", "hold"]
+
+
+@pytest.mark.parametrize("answer", ["--dismiss", "--snooze"])
+def test_unavailable_board_preserves_a_previous_answer(
+    board: Board, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    cli("start", "42")
+    github(monkeypatch, [pull()], [ISSUE])
+    cli("task", "update", "42", "--status", "Reviewing", "--pr", "107", answer)
+    assert not result("today")["work"][0]["suggestion"]
+    board.denied = True
+    assert not result("today")["work"][0]["suggestion"]
+    board.denied = False
+    assert not result("today")["work"][0]["suggestion"]
+    assert board.writes == ["build"]
+
+
+def test_missed_project_grant_explains_the_next_step(board: Board) -> None:
+    board.denied = True
+    assert "read:project" in cli("config", "board", "--owner", "acme", "--number", "7", ok=False)
+    assert "project" in cli("task", "move", "42", "Reviewing", "--apply", ok=False)
+    assert not board.writes
+
+
+def test_two_checkouts_do_not_treat_an_unknown_card_as_a_different_one(
+    project: Path, board: Board, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli("link", "42")
+    second = project.parent / "clone"
+    git("clone", "-q", "--local", str(project), str(second))
+    monkeypatch.chdir(second)
+    git("remote", "set-url", "origin", ORIGIN)
+    (second / ".wade.yml").write_text("version: 3\nprovider: {name: github}\n")
+    cli("repo", "add", "--as", "other")
+    cli("link", "42")
+    work = result("status")["work"][0]
+    assert not work["uncertain"] and not work["suggestion"]
+    assert not board.writes
+
+
+def test_bad_card_on_another_issue_does_not_disable_the_whole_board(
+    board: Board, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github(monkeypatch, [], [ISSUE, dict(ISSUE, number=43, url=ORIGIN + "/issues/43")])
+    tasks = {
+        item["task"]["key"]["task_id"]: item["task"]["board_status"]
+        for item in result("status")["work"]
+        if item["task"]
+    }
+    assert tasks == {"42": "Todo", "43": None}
+    assert board.calls == 1 and not board.writes
+
+
+def test_board_block_is_visible_but_can_be_corrected_by_hand(board: Board) -> None:
+    board.card["value"]["optionId"] = "hold"
+    assert result("start", "42")["task"]["blocked"]
+    assert result("next")["action"] is None
+    assert "Blocked" in cli("today", "--offline")
+    assert not board.writes
+    assert "Verified" in cli("task", "move", "42", "Building", "--apply")
 
 
 @pytest.mark.parametrize(
@@ -223,6 +308,19 @@ def test_card_identity_checked_before_and_after_write(
     board.replaced = True
     assert "did not confirm" in cli("task", "move", "42", "Reviewing", "--apply", ok=False)
     assert board.writes == ["build", "review"]
+
+
+def test_choose_a_personal_project_on_the_issues_host(project: Path, board: Board) -> None:
+    target = ("config", "board", "--owner", "acme", "--number", "7")
+    board.field["name"] = "Delivery"
+    assert "Reviewing" in cli(*target, "--kind", "user", "--field", "Delivery")
+    calls = board.calls
+    assert "organization or user" in cli(*target, "--kind", "team", ok=False)
+    with pytest.raises(ValueError, match="GitHub host"):
+        preferences.board_options(
+            project, StatusBoard(owner="acme", number=7, kind="user", hostname="other.invalid")
+        )
+    assert board.calls == calls
 
 
 def test_board_discovery_validates_field_and_aliases(board: Board) -> None:
