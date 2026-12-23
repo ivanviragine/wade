@@ -27,7 +27,7 @@ def chromium() -> str:
 
 
 @contextmanager
-def _open(path: str, ui: CockpitServer) -> Iterator[Page]:
+def _open(path: str, ui: CockpitServer, *, refusals: int = 0) -> Iterator[Page]:
     # Each thread needs its own Playwright. Fail on any script error or blocked resource.
     with sync_playwright() as driver, driver.chromium.launch(executable_path=path) as app:
         tab = app.new_context(viewport={"width": 1360, "height": 900}).new_page()
@@ -45,7 +45,9 @@ def _open(path: str, ui: CockpitServer) -> Iterator[Page]:
         tab.set_default_timeout(20_000)
         tab.goto(ui.url)
         yield tab
-        assert not problems
+        # WADE answers a refusal with its reason. Chromium logs each one as an error too.
+        refused = [text for text in problems if "status of 400" in text]
+        assert len(refused) == refusals and len(problems) == refusals, problems
 
 
 @pytest.fixture

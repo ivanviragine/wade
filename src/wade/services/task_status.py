@@ -760,7 +760,7 @@ def preapproved(run: Run, when: StatusEvent) -> str:
     try:
         key = run.preview.key
         with file_lock(lock_path(key), create_parent=False):
-            available, _ = options(run.preview)
+            available, _ = options(run.preview.target)
             if action not in available or not status_hints.pending(run, action):
                 raise PersonalError("The requested action changed.")
             tracker = run.preview.target.config.provider

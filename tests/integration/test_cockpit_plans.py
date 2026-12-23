@@ -53,6 +53,12 @@ class Plans:
         body: dict[str, Any] = reply.json()
         return body
 
+    def launch(self, action: str, **values: Any) -> dict[str, Any]:
+        reply = self.tab.post("/api/launch", json={"action": action, **values})
+        assert reply.status_code in (200, 400), reply.text
+        body: dict[str, Any] = reply.json()
+        return body
+
     def act(self, action: str, *answers: bool, **values: Any) -> dict[str, Any]:
         started = self.ask(action, **values)
         assert started.get("job"), started
@@ -129,18 +135,16 @@ def test_a_brief_becomes_tasks_and_then_a_delivery(host: Host, plans: Plans) -> 
 
     plan = plans.read()
     assert plan["state"] == "ready" and plan["offers"] == ["publish", "revise"]
-    assert not any(task["startable"] for task in plan["tasks"])
-    refused = plans.ask("implement", plan=plan["id"], filename="PLAN-copy.md")
-    assert "Finish this plan" in refused["message"]
+    assert not any(task["target"] for task in plan["tasks"])
     done = plans.act("publish", True, **change(plan))
     assert done["state"] == "done" and "Tasks created" in done["message"]
     assert host.review.call_count == 1  # Publishing never repeats the review.
     plan = plans.read()
     cap, copy = plan["tasks"]
     assert plan["state"] == "published" and not plan["offers"]
-    assert cap["after"] == [copy["task"]] and cap["startable"] and copy["startable"]
+    assert cap["after"] == [copy["task"]] and cap["target"] and copy["target"]
     assert "past that step" in plans.ask("publish", **change(plan))["message"]
-    begun = plans.ask("implement", plan=plan["id"], filename="PLAN-copy.md")
+    begun = plans.launch("start", target=copy["target"])
     [job] = [
         j for j in jobs.history([personal.by_alias("client").common_dir]) if j.id == begun["job"]
     ]
@@ -177,7 +181,7 @@ def test_edit_a_blocked_plan_and_reject_an_older_version(host: Host, plans: Plan
     assert "a rollback" in only["markdown"] and only["complexity"] == "complex"
     assert plan["note"] == "Added one." and len(plan["history"]) == 2
     # An existing task needs no publication. Its implementation can start at once.
-    assert plan["state"] == "ready" and only["startable"] and only["task"]
+    assert plan["state"] == "ready" and only["target"] and only["task"]
 
 
 def test_an_interrupted_publication_only_adds_what_is_missing(
@@ -198,13 +202,13 @@ def test_an_interrupted_publication_only_adds_what_is_missing(
     assert failed["state"] == "failed" and len(created) == 1
     plan = plans.read()
     assert plan["state"] == "publishing" and plan["offers"] == ["publish"]
-    assert not any(task["startable"] for task in plan["tasks"])
+    assert not any(task["target"] for task in plan["tasks"])
     refused = plans.ask("revise", **change(plan), members=members(plan), note="Too late")
     assert "past that step" in refused["message"]
     # The approved offer continues without asking for the same tasks twice.
     done = plans.act("publish", **change(plan))
     assert done["state"] == "done" and len(created) == 2
-    assert all(task["startable"] for task in plans.read()["tasks"])
+    assert all(task["target"] for task in plans.read()["tasks"])
 
 
 def test_a_large_plan_stays_out_of_the_record_and_its_text_is_checked(
@@ -235,8 +239,9 @@ def test_exclusions_hide_the_whole_plan_and_its_action(host: Host, plans: Plans)
     config.write_text(config.read_text() + f"\nexclude: {{tasks: ['{child}']}}\n")
     assert not plans.ask("list")["plans"]
     assert "excluded" in plans.ask("read", plan=plan["id"])["message"]
-    started = {"plan": plan["id"], "filename": "PLAN-copy.md"}
-    assert "excluded" in plans.ask("implement", **started)["message"]
+    # An exclusion also stops a page that still shows the task.
+    refused = plans.launch("start", target=plan["tasks"][0]["target"])
+    assert "excluded" in refused["message"] and not refused["job"]
     listed = plans.tab.post("/api/jobs", json={"open": [done["id"]]}).json()["jobs"]
     assert [job["subject"] for job in listed] == ["Excluded work"]
 

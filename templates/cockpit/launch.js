@@ -1,0 +1,180 @@
+// Start a task, or deliver work that already exists. A launch asks for approval in its own panel.
+import {request} from "./api.js";
+import {
+  action, check, copyButton, countOf, div, el, factList, field, icon, link, muted, select, short, span, status, subhead,
+  textField,
+} from "./dom.js";
+import {openJob} from "./jobs.js";
+
+const problem = error => error.cause === "workflow" ? error.message
+  : "WADE did not confirm this. Refresh before trying again.";
+
+// WADE checks the request and opens the action, or hands over the command to run yourself.
+export async function begin(route, payload, form, output, kept) {
+  form.disabled = true;
+  output.className = "muted";
+  output.textContent = "Checking…";
+  try {
+    const result = await request(route, payload);
+    if (result.job) {
+      if (kept) kept.job = result.job;
+      output.textContent = "";
+      openJob(result.job);
+    } else {
+      output.className = "callout";
+      output.replaceChildren(el("p", "", result.message), el("code", "", result.command),
+        copyButton(result.command, "Copy command"));
+    }
+  } catch (error) {
+    output.className = "gap";
+    output.textContent = problem(error);
+  } finally {
+    form.disabled = false;
+  }
+}
+
+// Draws what a request returns. A page the developer already left stays as it is.
+export async function load(node, route, payload, draw, reset) {
+  const turn = node.turn = (node.turn || 0) + 1;
+  const current = () => node.isConnected && node.turn === turn;
+  try {
+    const result = await request(route, payload);
+    if (current()) node.replaceChildren(...draw(result).filter(Boolean));
+  } catch (error) {
+    if (!current()) return;
+    node.replaceChildren(el("p", "gap", error.cause === "workflow" ? error.message : "Could not read this."),
+      div("actions", action("text-button", () => load(node, route, payload, draw, reset), "Try again"),
+        reset && error.cause === "workflow" && action("text-button", reset, "Start over")));
+  }
+}
+
+// Half-made choices survive a refresh. The key names the work, never the button that was clicked.
+const drafts = new Map();
+function draft(key) {
+  if (!drafts.has(key)) {
+    drafts.set(key, {open: false, recipe: null, use_brief: false, moves: null, reviewers: "", task: "", title: ""});
+  }
+  return drafts.get(key);
+}
+// A recipe or task that no longer exists must not block the form that would replace it.
+const restart = (kept, read) => () => {
+  Object.assign(kept, {recipe: null, use_brief: false, task: "", title: ""});
+  read();
+};
+const choice = ({recipe, use_brief, moves, reviewers}) => ({recipe, use_brief, moves, reviewers});
+
+// `again` reads the offer for another recipe. Optional actions stay with the launch they belong to.
+function choices(view, kept, again) {
+  const picked = new Set(view.moves.filter(m => kept.moves
+    ? kept.moves.some(old => old.when === m.action.when && old.status === m.action.status) : m.automatic));
+  if (kept.reviewers !== view.reviewers) kept.reviewers = "";
+  if (!view.may_skip_plan) kept.use_brief = false;
+  const optional = [
+    ...view.moves.map(move => check(picked.has(move), on => {
+      if (on) picked.add(move); else picked.delete(move);
+      kept.moves = view.moves.filter(m => picked.has(m)).map(m => m.action);
+    }, move.text)),
+    view.reviewers && check(Boolean(kept.reviewers), on => { kept.reviewers = on ? view.reviewers : ""; },
+      "Request " + view.reviewers + " when the PR is ready"),
+  ].filter(Boolean);
+  return [
+    field("Recipe", select(view.recipes.map(name => [name, name]), view.recipe, value => {
+      Object.assign(kept, {recipe: value, use_brief: false});
+      again();
+    })),
+    view.may_skip_plan && check(view.use_brief, on => { kept.use_brief = on; again(); },
+      "Use the task as it is and skip planning"),
+    ...view.warnings.map(text => el("p", "gap", text)),
+    optional.length > 0 && el("p", "field-name optional", "Optional actions"), ...optional,
+    view.facts.length > 0 && el("details", "", el("summary", "", "What this launch includes"), factList(view.facts)),
+  ].filter(Boolean);
+}
+
+export function launcher(target, key, name, tone = "primary") {
+  const kept = draft(key);
+  const output = status();
+  const body = div("");
+  const read = () => {
+    body.replaceChildren(muted("Reading the recipe and its options…"));
+    load(body, "launch", {action: "options", target, recipe: kept.recipe, use_brief: kept.use_brief},
+      view => choices(view, kept, read), restart(kept, read));
+  };
+  const more = el("details", "launch-options", el("summary", "", "Recipe and optional actions"), body);
+  more.open = kept.open;
+  // Opening it reads the task and its base, so wait until someone asks.
+  more.ontoggle = () => {
+    kept.open = more.open;
+    if (more.open && !body.childElementCount) read();
+  };
+  const form = el("fieldset", "plan-fields", div("actions", action(tone, () => begin("launch",
+    {action: "start", target, choice: choice(kept)}, form, output), icon("arrow"), name)), more);
+  return div("plan-form", form, output);
+}
+
+const lines = (name, found, open) => {
+  if (!found.length) return null;
+  const list = el("details", "", el("summary", "", name), el("pre", "note", found.join("\n")));
+  list.open = open;
+  return list;
+};
+
+// Everything the approval will cover. The job reads it again and stops if any of it changed.
+function offer(target, view, kept, again) {
+  const output = status();
+  const task = textField(kept.task, value => { kept.task = value; }, view.task ? "" : "Existing task ID");
+  const title = textField(kept.title, value => { kept.title = value; }, view.proposed?.title || "");
+  title.maxLength = 200;
+  const other = el("details", "", el("summary", "", "Use another task or title"),
+    field("Existing task", task), field("Title for a new task", title),
+    div("actions", action("secondary", () => {
+      kept.task = kept.task.trim();
+      kept.title = kept.title.trim();
+      if (kept.task && kept.title) {
+        output.className = "gap";
+        output.textContent = "Choose an existing task or a title for a new one.";
+      } else again();
+    }, "Update")));
+  other.open = Boolean(kept.task || kept.title);
+  const form = el("fieldset", "plan-fields",
+    span("meta", span("repo", (view.branch || "Detached") + " → " + view.base), muted(short(view.head)),
+      view.pr && link("PR #" + view.pr.split("/").pop(), view.pr)),
+    muted(view.published_only
+      ? "WADE checks and reviews the published PR. Edits that exist only in this checkout stay out."
+      : "WADE copies the final files to its own checkout, then checks and reviews them. This checkout stays as it is."),
+    view.stat && muted(view.stat),
+    lines(countOf(view.commits.length, "commit"), view.commits, true),
+    lines(countOf(view.paths.length, "changed file"), view.paths, view.paths.length < 15),
+    lines(countOf(view.uncommitted.length, "uncommitted change"), view.uncommitted, true),
+    view.task ? el("p", "callout", view.task) : view.proposed && div("callout",
+      el("strong", "", "New task in " + view.proposed.destination), el("p", "", view.proposed.title),
+      el("details", "", el("summary", "", "Description"), el("pre", "note", view.proposed.body)),
+      muted("WADE asks before it creates this task, then asks again before the delivery.")),
+    other, el("details", "launch-options", el("summary", "", "Recipe and optional actions"),
+      ...choices(view.launch, kept, again)),
+    el("details", "", el("summary", "", "Read the whole patch"), muted("Run this in a terminal."),
+      el("code", "", view.patch), copyButton(view.patch, "Copy command")),
+    div("actions", action("primary", () => begin("launch", {action: "adopt", target, task: kept.task || null,
+      title: kept.title || null, seen: view.seen, choice: choice(kept)}, form, output), icon("arrow"),
+    "Deliver this work")));
+  const options = form.querySelector(".launch-options");
+  options.open = kept.options || false;
+  options.ontoggle = () => { kept.options = options.open; };
+  return [form, output];
+}
+
+export function adoption(target, key) {
+  const kept = draft(key);
+  const box = div("follow-up plan-form");
+  const read = () => {
+    const body = div("", muted("Reading the changes in this work…"));
+    box.replaceChildren(subhead("branch", "Deliver this work"), body);
+    load(body, "launch", {action: "adoption", target, task: kept.task || null, title: kept.title || null,
+      recipe: kept.recipe, use_brief: kept.use_brief}, view => offer(target, view, kept, read), restart(kept, read));
+  };
+  const closed = () => box.replaceChildren(
+    muted("Made these changes outside WADE? It can check, review and open a PR for them."),
+    div("actions", action("secondary", () => { kept.open = true; read(); }, icon("arrow"), "Deliver this work")));
+  if (kept.open) queueMicrotask(read);
+  else closed();
+  return box;
+}

@@ -8,8 +8,9 @@ from typing import Annotated
 
 import typer
 
+from wade.models.launch import LaunchChoice
 from wade.models.recipe import Preview
-from wade.models.run import Reply, StatusAction
+from wade.models.run import Reply
 from wade.services.delivery import summary
 from wade.services.delivery.adoption import Offer, existing_work
 from wade.services.delivery.handoff import submit
@@ -86,8 +87,8 @@ def run_task(
     edit: bool = False,
     adopted: Offer | None = None,
 ) -> None:
-    from wade.services import approval, delivery_preview, task_status
-    from wade.services.delivery import coordination, flow
+    from wade.services import approval, delivery_preview, launch_options, task_status
+    from wade.services.delivery import flow
     from wade.ui import prompts
 
     try:
@@ -104,47 +105,43 @@ def run_task(
             typer.echo(result.model_dump_json(context="preview"))
             return
         display_preview(result)
-        selected: tuple[StatusAction, ...] = task_status.automatic(result)
-        request_review = False
+        offer = launch_options.offered(result.target, result.recipe)
+        choice = LaunchChoice()
         if edit:
-            selected = ()
             if not approval.can_confirm() or not prompts.is_tty():
                 raise ValueError("Edit the preview in a separate interactive terminal.")
             names = delivery_preview.choices(result)
             recipe = names[prompts.select("Recipe for this run", list(names))]
             result = preview(Path.cwd(), task_id, base=base, recipe=recipe, use_brief=use_brief)
-            if (
-                result.recipe.planning == "new"
-                and "plan_review" not in result.target.config.project.required_reviews
-            ):
+            offer = launch_options.offered(result.target, result.recipe)
+            if result.recipe.planning == "new" and offer.may_skip_plan:
                 use_brief = prompts.confirm("Use the brief as-is and skip planning?")
                 if use_brief:
                     result = preview(Path.cwd(), task_id, base=base, recipe=recipe, use_brief=True)
             if adopted:
                 result = existing_work(result)
-            actions, warnings = task_status.options(result)
-            for warning in warnings:
+            for warning in offer.warnings:
                 typer.echo(literal(warning))
-            options = [literal(task_status.describe(result, a)) for a in actions]
-            reviewers = coordination.recipients(result.recipe.pr_review)
-            if reviewers:
-                options.append(literal(f"Request {reviewers} when ready"))
+            options = [literal(task_status.describe(result, move)) for move in offer.moves]
+            if offer.reviewers:
+                options.append(literal(f"Request {offer.reviewers} when ready"))
+            picks: list[int] = []
             if options:
-                defaults = task_status.automatic(result)
-                checked = tuple(i for i, item in enumerate(actions) if item in defaults)
+                checked = tuple(i for i, m in enumerate(offer.moves) if m in offer.automatic)
                 title = "Include optional actions in launch approval"
                 picks = prompts.multi_select(title, options, checked)
-                selected = tuple(actions[i] for i in picks if i < len(actions))
-                request_review = len(actions) in picks
+            choice = LaunchChoice(
+                moves=tuple(move for i, move in enumerate(offer.moves) if i in picks),
+                reviewers=offer.reviewers if len(offer.moves) in picks else "",
+            )
             display_preview(result)
-            if request_review:
-                typer.echo("Included   Request " + literal(reviewers) + " when ready")
         else:
             typer.echo(
                 "Use --edit to change this recipe or include review requests and tracker updates."
             )
-        for action in selected:
-            typer.echo("Included   " + literal(task_status.describe(result, action)))
+        moves = launch_options.accept(offer, choice)
+        for fact in launch_options.included(result, moves, choice.reviewers):
+            typer.echo("Included   " + fact.value)
         if preview_only:
             typer.echo("Preview only. No writer, check or review started.")
             return
@@ -165,9 +162,9 @@ def run_task(
                 Path.cwd(),
                 result,
                 continuation=shlex.join(args),
-                status_actions=selected,
+                status_actions=moves,
                 adopted=adopted,
-                request_review=request_review,
+                request_review=bool(choice.reviewers),
             )
         )
     except SETUP_ERRORS as exc:

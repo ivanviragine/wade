@@ -1,10 +1,11 @@
 // One task, pull request or checkout: where it stands and what comes next.
 import {request} from "./api.js";
 import {
-  $, action, clock, copyButton, countOf, div, el, group, icon, label, link, muted, short, span, stepList, subhead,
+  $, action, check, clock, copyButton, countOf, div, el, icon, label, link, muted, short, span, stepList, subhead,
   tag, when,
 } from "./dom.js";
 import {describe, jobsFor, openJob} from "./jobs.js";
+import {adoption, launcher} from "./launch.js";
 import {failing, go, state} from "./state.js";
 import {embed} from "./terminal.js";
 import {workTags} from "./today.js";
@@ -78,19 +79,24 @@ function plan(control) {
   go("new-plan/" + card.key + "/" + control.project);
 }
 
+// Some actions need one more detail beside the button.
+const entries = {link: ["task_id", "Task ID"], ask: ["recipient", "GitHub username"]};
+
 function controls(options, lead) {
   const buttons = el("fieldset", "actions");
   const feedback = div("");
   feedback.setAttribute("role","status");
   for (const control of options) {
-    const input = control.kind === "link" ? el("input","task-id") : null;
+    const [name, hint] = entries[control.kind] || [];
+    const input = name ? el("input", "task-id") : null;
     const button = action(control === lead ? "primary" : "secondary",
-      () => control.kind === "plan" ? plan(control) : runControl(control, input && (() => input.reportValidity() && {task_id: input.value}), feedback, button),
-      icon(input ? "link" : control.kind === "plan" ? "plans" : "arrow"), control.label);
+      () => control.kind === "plan" ? plan(control)
+        : runControl(control, input && (() => input.reportValidity() && {[name]: input.value.trim()}), feedback, button),
+      icon(control.kind === "link" ? "link" : control.kind === "plan" ? "plans" : "arrow"), control.label);
     if (input) {
-      input.placeholder = "Task ID";
+      input.placeholder = hint;
       input.required = true;
-      input.setAttribute("aria-label", "Task ID");
+      input.setAttribute("aria-label", hint);
       input.onkeydown = e => {if (e.key === "Enter") button.click();};
       buttons.append(input);
     }
@@ -125,13 +131,6 @@ function jobBox(card) {
 const drafts = new Map();
 const draft = run => drafts.get(run) || drafts.set(run, {seen: new Set(), added: new Set(), skip: new Set(), keep: new Set(), text: "", ask: false}).get(run);
 
-function check(on, change, ...content) {
-  const input = el("input");
-  input.type = "checkbox";
-  input.checked = on;
-  input.onchange = () => change(input.checked);
-  return el("label", "option", input, span("", ...content));
-}
 const toggle = (set, id, on) => on ? set.add(id) : set.delete(id);
 
 // The first reading selects what fits in one run. Anything that arrives later waits to be chosen.
@@ -226,6 +225,18 @@ function moreWork(row, control) {
 
 const busy = card => jobsFor(card).some(job => job.live);
 
+// Offer nothing else while an action already works on this card.
+function whenIdle(card, draw) {
+  const node = div("");
+  let idle;
+  updates.push(() => {
+    if (idle === !busy(card)) return;
+    idle = !busy(card);
+    node.replaceChildren(...idle ? [draw()] : []);
+  });
+  return node;
+}
+
 function guide(card, row, options) {
   const run = row.delivery.run_id;
   const body = div("", muted("Reading the current stage…"));
@@ -248,7 +259,7 @@ function guide(card, row, options) {
       shown = key;
       extra.replaceChildren(...follow.map(c => forms[c.kind](row, c)));
     }
-    const rest = options.filter(c => ["task", "pr", "resume", "plan"].includes(c.kind));
+    const rest = options.filter(c => ["task", "pr", "resume", "ask", "plan"].includes(c.kind));
     const all = [...offers, ...rest];
     body.replaceChildren(stepList(latest.steps),
       ...latest.notes.map(note => el("p", "gap", note)),
@@ -332,7 +343,9 @@ function evidence(row) {
   return found;
 }
 
-function checkout(row, options) {
+function checkout(card, row, all) {
+  const options = all.filter(c => c.kind !== "adopt");
+  const deliver = all.find(c => c.kind === "adopt");
   const panel = el("section", "panel panel-body",
     subhead("branch", row.project + " · " + (row.location.branch || "detached")));
   if (row.checkpoint) {
@@ -342,6 +355,7 @@ function checkout(row, options) {
   }
   if (options.length) panel.append(controls(options));
   panel.append(...evidence(row));
+  if (deliver) panel.append(whenIdle(card, () => adoption(deliver.id, card.key + " " + row.location.path)));
   return panel;
 }
 
@@ -358,7 +372,8 @@ function pullDetails(p) {
 
 function start(card) {
   const {work, action: choice} = card;
-  const options = card.controls.filter(c => c.kind === "start" || c.kind === "plan" && c.row == null);
+  const options = card.controls.filter(c => c.kind === "start");
+  const plans = card.controls.filter(c => c.kind === "plan" && c.row == null);
   const notes = [
     ...(work.task?.due ? [muted("Due " + work.task.due)] : []),
     ...(work.task && work.task.blocked !== false
@@ -366,20 +381,14 @@ function start(card) {
     ...card.feedback.map(note => el("p","gap",note)),
     ...(work.waiting_for.length && !choice?.reason.includes("Waiting for") ? [muted("Waiting for " + work.waiting_for.join(", "))] : []),
   ];
-  if (!options.length && !notes.length && !choice) return "";
+  if (!options.length && !plans.length && !notes.length && !choice) return "";
   const panel = el("section", "panel panel-body", choice && el("p", "", choice.reason), ...notes);
-  const launch = options.find(c => c.kind === "start");
-  if (options.length) {
-    const area = div("");
-    let idle;
-    updates.push(() => {
-      if (idle === !busy(card)) return;
-      idle = !busy(card);
-      area.replaceChildren(...idle ? [controls(options, launch)] : []);
-    });
-    panel.append(area);
+  if (options.length || plans.length) {
+    panel.append(whenIdle(card, () => div("", ...options.map((c, i) =>
+      launcher(c.id, card.key + " " + c.project, c.label, i ? "secondary" : "primary")),
+    plans.length ? controls(plans) : "")));
   }
-  if (launch) panel.append(muted("WADE shows the plan, tools and checks first. Nothing starts before you approve it."));
+  if (options.length) panel.append(muted("WADE shows the plan, tools and checks first. Nothing starts before you approve it."));
   return panel;
 }
 
@@ -459,8 +468,14 @@ export function workPage(card) {
   main.append(jobBox(card), start(card));
   work.local.forEach((row, i) => {
     const options = card.controls.filter(c => c.row === i);
-    main.append(row.delivery ? delivery(card, row, options) : checkout(row, options));
+    main.append(row.delivery ? delivery(card, row, options) : checkout(card, row, options));
   });
+  // The developer's own PR, without a checkout of it on this computer.
+  const deliver = card.controls.find(c => c.kind === "adopt" && c.row == null);
+  if (deliver) {
+    main.append(el("section", "panel panel-body", subhead("pr", "Work on GitHub"),
+      whenIdle(card, () => adoption(deliver.id, card.key))));
+  }
   if (work.commits.length) rail.append(el("section", "panel panel-body", subhead("time", "Local commits"),
     ...work.commits.map(e => muted(when(e.at) + " · " + e.source + " · " + short(e.location.head)))));
   for (const note of work.follow_ups) rail.append(el("section", "panel panel-body",

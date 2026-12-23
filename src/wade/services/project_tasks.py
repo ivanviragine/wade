@@ -54,11 +54,14 @@ def settings(path: Path) -> DeliveryConfig:
     return config
 
 
-def project(path: Path) -> Project:
+def project(path: Path, *, extra: Exclusions | None = None) -> Project:
+    """`extra` holds filters that are not committed yet, for a view that already honors them."""
     root = primary_checkout(path)
     checkout = snapshot(root).checkout
     config = settings(root)
     rules = personal.delivery_rules(checkout.common_dir, config.exclude)
+    if extra:
+        rules = personal.combine(extra, rules)
     scope = task_scope(checkout, config.provider)
     if (
         config.provider.name == ProviderID.MARKDOWN
@@ -92,10 +95,10 @@ _REQUEST_ERRORS = (
 
 
 @contextmanager
-def access(path: Path) -> Iterator[Project]:
+def access(path: Path, *, extra: Exclusions | None = None) -> Iterator[Project]:
     """Keep raw provider payloads out of diagnostics, including after uncertain writes."""
     try:
-        yield project(path)
+        yield project(path, extra=extra)
     except MarkdownProviderError as exc:
         raise ValueError(literal(str(exc))) from None
     except _REQUEST_ERRORS as exc:
@@ -140,7 +143,7 @@ def _confirm(source: Project, action: str, args: list[str], *, shown: str = "") 
             f"{question}\nReview and confirm in a separate terminal{retry}."
         )
     if not approval.confirm_action(question, command):
-        raise ValueError("Cancelled. No tracker changes.")
+        raise jobs.DeclinedError("Cancelled. No tracker changes.")
 
 
 def _recheck(source: Project) -> None:

@@ -7,6 +7,7 @@ const paths = {
   dark: "M20.9 13.2A9 9 0 0 1 10.8 3.1 9 9 0 1 0 20.9 13.2Z",
   terminal: "M3 4h18v16H3z M7 9l3 3-3 3m6 0h4",
   today: "M4 5h16v15H4z M8 3v4m8-4v4M4 10h16M8 14h3v2H8z",
+  tasks: "M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6h9m-9 6h9m-9 6h9",
   plans: "M6 3h9l4 4v14H6z M14 3v5h5 M9 12h7m-7 4h5",
   standup: "M5 3h14v18H5z M9 8h6m-6 4h6m-6 4h3",
   usage: "M4 20h16M6 16v-5m6 5V4m6 12V8",
@@ -118,3 +119,48 @@ export function copyButton(value, text) {
   return button;
 }
 
+
+// Form parts. The caller keeps every value, so a redraw loses nothing.
+export function status() {
+  const node = div("muted");
+  node.setAttribute("role", "status");
+  return node;
+}
+
+export function field(name, input, hint) {
+  return el("label", "form-field", span("field-name", name), input, hint && muted(hint));
+}
+
+export function textField(value, change, hint = "") {
+  const input = el("input");
+  input.value = value;
+  input.placeholder = hint;
+  input.oninput = () => change(input.value);
+  return input;
+}
+
+export function area(value, rows, change) {
+  const input = el("textarea");
+  input.rows = rows;
+  input.value = value;
+  input.oninput = () => change(input.value);
+  return input;
+}
+
+export function select(names, value, change) {
+  const input = el("select", "", ...names.map(([key, text]) => new Option(text, key)));
+  input.value = value;
+  input.onchange = () => change(input.value);
+  return input;
+}
+
+export function check(on, change, ...content) {
+  const input = el("input");
+  input.type = "checkbox";
+  input.checked = on;
+  input.onchange = () => change(input.checked);
+  return el("label", "option", input, span("", ...content));
+}
+
+export const factList = facts =>
+  el("dl", "", ...facts.flatMap(fact => [el("dt", "", label(fact.label)), el("dd", "", fact.value)]));

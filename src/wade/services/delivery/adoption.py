@@ -237,11 +237,13 @@ def create(offer: Offer, *, recipe: str | None, use_brief: bool, edit: bool) -> 
             raise DeliveryError("The tracker changed. Refresh the proposal.")
         # Only a lost response warrants a search through the whole tracker.
         receipt = (place.common_dir, _CREATIONS, item.token)
-        prior = (
-            safe_state.read_state_file_strict(*receipt)
-            if safe_state.state_file_present(*receipt)
-            else None
-        )
+        try:
+            prior = safe_state.read_state_file_strict(*receipt)
+        except safe_state.StateFileError as exc:
+            # Earlier deliveries create the parent directory without this one.
+            if not isinstance(exc.__cause__, FileNotFoundError):
+                raise
+            prior = None
         key = None
         if prior is not None and prior != b"pending":
             try:

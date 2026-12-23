@@ -25,10 +25,12 @@ from wade.models.continuity import TaskKey
 from wade.models.job import Fact, TaskOperation
 from wade.models.task import Task, TaskState, format_task_ref, parse_dependency_refs
 from wade.services import (
+    associations,
     cockpit_actions,
     cockpit_targets,
     delivery_preview,
     jobs,
+    personal,
     project_tasks,
 )
 from wade.services.cockpit_targets import Offered
@@ -59,7 +61,7 @@ def _row(source: project_tasks.Project, task: Task, key: TaskKey, custom_id: str
 
 
 def _list(project: Registration, request: ListTasks) -> TaskList:
-    with project_tasks.access(project.root) as source:
+    with project_tasks.access(project.root, extra=personal.exclusions(project)) as source:
         found = project_tasks.tasks(source, request.state, _LIMIT + 1)
         provider = source.config.provider
         rows = [
@@ -79,6 +81,8 @@ def _read(project: Registration, request: ReadTask, offered: Offered) -> TaskPag
         task, key, custom_id, list_id = delivery_preview.resolve_task(
             source.checkout, source.config, request.task.strip()
         )
+        if not associations.allowed(key, custom_id, list_id, personal.exclusions(project)):
+            raise ConfigError("This task is excluded.")
         row = _row(source, task, key, custom_id)
         name = source.config.provider.name
         needs = parse_dependency_refs(task.body, name)["depends_on"]

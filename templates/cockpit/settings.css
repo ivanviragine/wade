@@ -138,3 +138,10 @@
 .plan-form .actions {margin:4px 0}
 .plan-form > h2 + .meta {margin:8px 0 10px}
 .plan-text {max-height:560px; margin-top:8px}
+.task-filters {display:flex; flex-wrap:wrap; align-items:flex-end; gap:14px 20px}
+.task-filters > .form-field {flex:1 1 200px; margin:0}
+.task-filters > div.form-field {flex-direction:row; align-items:flex-end}
+.task-filters > div.form-field .form-field {flex:1}
+.task-filters input,.task-filters select {width:100%}
+.list + .list,.muted + .list {margin-top:12px}
+.optional {margin:0}

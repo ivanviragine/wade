@@ -985,6 +985,23 @@ If another tab changed a plan while you were editing it, WADE refuses the
 older version and shows your text beside the current one. The page doesn't
 offer `--publish-up-to`, which approves tasks before they exist.
 
+**Tasks** lists the open tasks of one repository, straight from its tracker.
+It shows up to 50, and **Open by ID** reads any other. **New task** creates one
+after you confirm it. From a task you can **Start task** or **Plan first**.
+Open **Recipe and optional actions** to pick another recipe, skip planning
+where the project allows it, or include tracker updates and a review request.
+These are the choices of `wade implement --edit`.
+
+For changes you made without WADE, open the checkout or your PR in **Today**
+and select **Deliver this work**. The page lists the commits and files, and the
+task they belong to. You can name another task or have WADE create one. It asks
+about the new task and the delivery separately. The original checkout stays as
+it is. To read the whole patch, copy the `wade adopt --preview --diff` command.
+
+When a writer parks with a question, **Ask on GitHub** posts it to the task's
+issue for one person, after you confirm the comment. **Resume** then checks
+for the reply, or takes your own answer.
+
 On a task's page you can apply, snooze or dismiss a status suggestion.
 Use **Change status** to correct an open task on ClickUp or a GitHub project
 board. Choosing a destination previews it. **Move** writes it after WADE

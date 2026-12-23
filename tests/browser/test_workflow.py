@@ -12,6 +12,7 @@ import pytest
 from playwright.sync_api import expect
 
 from tests.integration import (
+    test_adopt,
     test_daily,
     test_delivery,
     test_delivery_status,
@@ -30,10 +31,12 @@ from tests.integration.test_jobs import deliver, reload, until
 from tests.integration.test_plan_publication import tracker
 from tests.integration.test_pr_coordination import GitHub
 from wade.models.job import Job
+from wade.providers import delivery as github
 from wade.services import approval, job_worker, jobs, personal
 from wade.services.cockpit_server import CockpitServer
 
 project = test_daily.project
+source = test_adopt.source
 site = test_pr_coordination.site
 talk = test_work_page.talk
 _CONFIRM = approval.confirm_action
@@ -293,6 +296,90 @@ def test_write_edit_and_publish_a_plan(
 
     work_through(monkeypatch, visit)
     assert len(tracker(host).list_tasks()) == 4
+
+
+def test_write_a_task_and_choose_how_to_start_it(
+    host: Host, page: Api, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(github, "find", lambda *_: None)
+
+    def visit(ui: CockpitServer) -> None:
+        with tab(ui) as web:
+            panel = web.locator("#job")
+            title = web.get_by_role("heading", level=1)
+            web.get_by_role("button", name="Tasks", exact=True).click()
+            rows = web.locator(".list .work")
+            expect(rows.first).to_be_visible()
+            web.get_by_label("Filter this list").fill("nothing like this")
+            expect(web.locator("#view")).to_contain_text("None of these tasks match")
+            web.get_by_label("Filter this list").fill("")
+            web.get_by_role("button", name="New task").click()
+            web.get_by_label("Title").fill("Explain retries")
+            web.get_by_label("Description").fill("Say why a timeout is tried again.")
+            web.get_by_label("Labels").fill("complexity:easy")
+            web.get_by_role("button", name="Refresh", exact=True).click()
+            expect(web.locator("#notice")).to_be_empty()
+            expect(web.get_by_label("Title")).to_have_value("Explain retries")
+            web.get_by_role("button", name="Create task").click()
+            expect(panel.locator("dl")).to_contain_text("Say why a timeout is tried again.")
+            panel.get_by_role("button", name="Create", exact=True).click()
+            expect(panel).to_contain_text("Created #")
+            panel.get_by_role("button", name="Open task").click()
+            expect(title).to_have_text("Explain retries")
+            assert "#/task/client/" in web.url
+            web.reload()
+            expect(title).to_have_text("Explain retries")
+            web.get_by_text("Recipe and optional actions").click()
+            recipe = web.get_by_label("Recipe")
+            expect(recipe).to_have_value("quick-fix")
+            recipe.select_option("feature")
+            web.get_by_label("Use the task as it is and skip planning").check()
+            expect(recipe).to_have_value("feature")
+            web.get_by_role("button", name="Refresh", exact=True).click()
+            expect(web.locator("#notice")).to_be_empty()
+            expect(web.get_by_label("Use the task as it is")).to_be_checked()
+            web.get_by_role("button", name="Start task").click()
+            expect(panel).to_contain_text("Start feature on wade/")
+            expect(panel.locator("dl")).to_contain_text("work from the brief")
+            panel.get_by_role("button", name="No", exact=True).click()
+            panel.get_by_role("button", name="Back to work").click()
+            web.get_by_role("button", name="Plan first").click()
+            expect(title).to_have_text("New plan")
+            expect(web.locator(".plan-form")).to_contain_text("Explain retries")
+
+    work_through(monkeypatch, visit)
+    assert len(tracker(host).list_tasks()) == 3
+
+
+def test_deliver_work_that_started_outside_wade(
+    source: Host, page: Api, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def visit(ui: CockpitServer) -> None:
+        with tab(ui, refusals=1) as web:
+            panel = web.locator("#job")
+            web.get_by_role("button", name="manual").first.click()
+            web.get_by_role("button", name="Deliver this work").click()
+            form = web.locator(".follow-up")
+            expect(form).to_contain_text("1 changed file")
+            expect(form).to_contain_text("New task in")
+            web.get_by_text("Use another task or title").click()
+            web.get_by_label("Existing task").fill("9999")
+            web.get_by_role("button", name="Update").click()
+            # A wrong ID never blocks the form that would replace it.
+            web.get_by_role("button", name="Start over").click()
+            web.get_by_text("Use another task or title").click()
+            web.get_by_label("Existing task").fill("42")
+            web.get_by_role("button", name="Update").click()
+            expect(form).to_contain_text("Duplicate retries")
+            web.get_by_role("button", name="Deliver this work").click()
+            expect(panel).to_contain_text("Start a writer only for repairs")
+            expect(panel.locator("dl")).to_contain_text("fix.py")
+            panel.get_by_role("button", name="Start", exact=True).click()
+            expect(panel).to_contain_text("Ready for review")
+
+    work_through(monkeypatch, visit)
+    assert (source.root / "fix.py").read_text() == "first\n"
+    assert source.pull["state"] == "OPEN"
 
 
 def test_set_up_a_new_checkout_in_settings(
