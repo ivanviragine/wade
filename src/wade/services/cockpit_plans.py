@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import shlex
+from collections.abc import Callable, Sequence
+from functools import cache
 
 from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
 from wade.config.recipes import recipe_names, resolve_recipe
-from wade.git.checkout import checkout_locations, origin_repository
+from wade.git.checkout import checkout_locations, origin_repository, snapshot
 from wade.git.delivery import origin_fingerprint
-from wade.models.activity import Registration
+from wade.models.activity import Exclusions, Registration
 from wade.models.cockpit import Click, Operation, Overview
 from wade.models.cockpit_plans import (
     REQUEST,
@@ -33,6 +35,7 @@ from wade.models.cockpit_plans import (
     StartMember,
     StartPlan,
 )
+from wade.models.config import ProviderID
 from wade.models.continuity import TaskKey
 from wade.models.job import Fact, Job, JobRequest, PlanOperation
 from wade.models.plan_bundle import PlanMember
@@ -40,7 +43,6 @@ from wade.models.planning import PlanOrder
 from wade.models.run import PlanInput, PlanOffer, PlanRun
 from wade.models.task import format_task_ref
 from wade.services import (
-    associations,
     cockpit_actions,
     daily,
     daily_views,
@@ -57,7 +59,7 @@ from wade.services.delivery import (
     summary,
 )
 from wade.services.delivery.records import DeliveryError
-from wade.services.project_setup import resolve_target
+from wade.services.project_setup import SETUP_ERRORS, resolve_target, target_exclusions
 
 _CHANGED = "This plan changed. Read it again before continuing."
 
@@ -87,6 +89,27 @@ def _state(plan: PlanRun) -> PlanState:
     return plan.phase
 
 
+def _base_rules(project: Registration) -> Callable[[str], Exclusions]:
+    """From the last fetch. An online read of one plan checks the bases again."""
+    return cache(
+        lambda base: target_exclusions(project.root, project.common_dir, base, offline=True)
+    )
+
+
+def _visible(
+    plan: PlanRun, rules: Exclusions, base_rules: Callable[[str], Exclusions]
+) -> bool | None:
+    """What this computer knows. None leaves the answer to the tracker or a newer base."""
+    unknown = False
+    for base in delivery_preview.plan_bases(plan):
+        try:
+            rules = personal.combine(rules, base_rules(base))
+        except SETUP_ERRORS:
+            unknown = True
+    visible = delivery_preview.plan_visible(plan, rules)
+    return None if unknown and visible else visible
+
+
 def rows(repo: str | None) -> PlanList:
     """Local records only. A title waits when just the tracker can check your filters."""
     found, places = [], _places(repo)
@@ -97,10 +120,11 @@ def rows(repo: str | None) -> PlanList:
             plans = records.plans(project.common_dir)
         except (ValueError, OSError):
             continue  # Today reports an unreadable repository or filter.
+        base_rules = _base_rules(project)
         for plan in plans:
             if plan.inline or plan.origin != origin or plan.root != project.root:
                 continue
-            visible = delivery_preview.plan_visible(plan, rules)
+            visible = _visible(plan, rules, base_rules)
             if visible is False:
                 continue
             found.append(
@@ -114,12 +138,12 @@ def rows(repo: str | None) -> PlanList:
                 )
             )
     found.sort(key=lambda row: row.updated, reverse=True)
-    return PlanList(plans=tuple(found[:100]), projects=tuple(p.alias for p in places))
+    return PlanList(plans=tuple(found), projects=tuple(p.alias for p in places))
 
 
 def _saved(project: Registration, plan_id: str, *, offline: bool) -> PlanRun:
     plan = planning.existing(project.root, plan_id)
-    visible = delivery_preview.plan_visible(plan, personal.exclusions(project))
+    visible = _visible(plan, personal.exclusions(project), _base_rules(project))
     if plan.root != project.root or visible is False:
         raise ConfigError("A task in this plan is excluded.")
     if offline:
@@ -221,12 +245,12 @@ def page(repo: str | None, request: ReadPlan, *, offline: bool) -> PlanPage:
     )
 
 
-def _task(view: Overview | None, project: Registration, control: str) -> Operation:
-    """Only a task the server offered in the current view can be planned by a click."""
-    if not view or view.offline:
+def _task(views: Sequence[Overview], project: Registration, control: str) -> Operation:
+    """Only a task the server offered can be planned. Another tab may have refreshed since."""
+    if not views or views[0].offline:
         raise ConfigError("Refresh this task first.")
     try:
-        op = cockpit_actions.select(view, Click(id=control))
+        op = cockpit_actions.select(views[0], Click(id=control), views[1:])
         cockpit_actions.verify(op)
     except ValueError:
         raise ConfigError("Work changed. Refresh this task before planning it.") from None
@@ -235,15 +259,20 @@ def _task(view: Overview | None, project: Registration, control: str) -> Operati
     return op
 
 
-def form(repo: str | None, view: Overview | None, request: ReadForm) -> PlanForm:
+def _delivery_base(op: Operation) -> str | None:
+    """A new plan for work in progress keeps its base unless the developer changes it."""
+    row = op.work.local[op.control.row] if op.control.row is not None else None
+    return row.delivery.base if row and row.delivery else None
+
+
+def form(repo: str | None, views: Sequence[Overview], request: ReadForm) -> PlanForm:
     """The choices this repository offers for a new plan, read from its base branch."""
     project = _place(repo, request.project)
     task = base = None
     if request.task:
-        op = _task(view, project, request.task)
+        op = _task(views, project, request.task)
         task = daily_views.subject(op.work)
-        row = op.work.local[op.control.row] if op.control.row is not None else None
-        base = row.delivery.base if row and row.delivery else None
+        base = _delivery_base(op)
     target = resolve_target(project.root, explicit=base)
     recipes = []
     for name in recipe_names(target.config):
@@ -282,9 +311,9 @@ def _imported(text: str) -> PlanInput:
         raise ConfigError("Check the pasted plan. It is not a plan WADE can read.") from None
 
 
-def _start(repo: str | None, view: Overview | None, request: StartPlan) -> PlanLaunch:
+def _start(repo: str | None, views: Sequence[Overview], request: StartPlan) -> PlanLaunch:
     project = _place(repo, request.project)
-    op = _task(view, project, request.task) if request.task else None
+    op = _task(views, project, request.task) if request.task else None
     task = op.work.task if op else None
     if not task and not request.brief.strip() and not request.text:
         raise ConfigError("Describe what this plan should accomplish.")
@@ -293,7 +322,7 @@ def _start(repo: str | None, view: Overview | None, request: StartPlan) -> PlanL
     order = PlanOrder(
         issue=task.key.task_id if task else None,
         brief="" if task else request.brief.strip(),
-        base=request.base,
+        base=request.base or (_delivery_base(op) if op else None),
         recipe=request.recipe,
         options=options,
         supplied=supplied,
@@ -317,6 +346,14 @@ def _start(repo: str | None, view: Overview | None, request: StartPlan) -> PlanL
     )
 
 
+def _list_id(plan: PlanRun, key: TaskKey) -> str | None:
+    """Where the task is now. A filter added later still applies to its running action."""
+    if key.provider != ProviderID.CLICKUP:
+        return None
+    checkout = snapshot(plan.root).checkout
+    return delivery_preview.resolve_task(checkout, plan.target.config, key.task_id)[3]
+
+
 def _bind(
     project: Registration,
     order: PlanOrder,
@@ -330,14 +367,15 @@ def _bind(
     plan: PlanRun | None = None,
 ) -> PlanLaunch:
     content = order.model_dump_json().encode()
+    command = shlex.join(["cd", "--", str(project.root)]) + " && " + plan_session.command(order)
+    limit = plan.permission if plan and order.publish else None
     return PlanLaunch(
         request=PlanOperation(
             registration=project,
             order=hashlib.sha256(content).hexdigest(),
-            edited=plan is None or order.supplied is not None,
             task=plan.task if plan else task,
             custom_id=plan.custom_id if plan else custom_id,
-            list_id=plan.list_id if plan else list_id,
+            list_id=_list_id(plan, plan.task) if plan and plan.task else list_id,
             plan_id=plan.id if plan else None,
             updated=plan.updated if plan else None,
         ),
@@ -345,7 +383,10 @@ def _bind(
         label=label,
         subject=subject,
         work=work,
-        command=shlex.join(["cd", "--", str(project.root)]) + " && " + plan_session.command(order),
+        command="" if order.supplied else command,
+        note=f"You already approved up to {limit.limit} tasks there, so it may not ask again."
+        if limit
+        else "",
     )
 
 
@@ -408,12 +449,12 @@ def _change(repo: str | None, request: ContinuePlan | RevisePlan | PublishPlan) 
 def _implement(repo: str | None, request: StartMember) -> PlanLaunch:
     project = _place(repo, request.project)
     plan = _saved(project, request.plan, offline=False)
+    if plan.updated != request.updated:
+        raise ConfigError(_CHANGED)
     if not _startable(plan, request.filename):
         raise ConfigError("Finish this plan and its tasks before starting the implementation.")
     accepted = plan.accepted[request.filename]
-    created = plan.publication and request.filename in plan.publication.created
     item = next(t for t in plan.tasks if t.filename == request.filename)
-    settings = plan.target.config.provider.settings
     task = accepted.task
     return PlanLaunch(
         request=JobRequest(
@@ -421,7 +462,8 @@ def _implement(repo: str | None, request: StartMember) -> PlanLaunch:
             registration=project,
             task=task,
             custom_id=accepted.custom_id,
-            list_id=plan.list_id if task == plan.task or not created else settings.get("list_id"),
+            list_id=_list_id(plan, task),
+            accepted=cockpit_actions.plan_digest(accepted),
         ),
         order=None,
         label="Start task",
@@ -434,7 +476,7 @@ def _implement(repo: str | None, request: StartMember) -> PlanLaunch:
 
 
 def respond(
-    repo: str | None, view: Overview | None, body: bytes, *, offline: bool
+    repo: str | None, views: Sequence[Overview], body: bytes, *, offline: bool
 ) -> PlanList | PlanPage | PlanForm | PlanLaunch:
     try:
         request = REQUEST.validate_json(body)
@@ -447,9 +489,9 @@ def respond(
     if offline:
         raise ConfigError("Run wade ui online to plan or start work.")
     if isinstance(request, ReadForm):
-        return form(repo, view, request)
+        return form(repo, views, request)
     if isinstance(request, StartPlan):
-        return _start(repo, view, request)
+        return _start(repo, views, request)
     if isinstance(request, StartMember):
         return _implement(repo, request)
     return _change(repo, request)
@@ -478,10 +520,6 @@ def perform(op: PlanOperation) -> str:
         raise DeliveryError(
             "The project and daily trackers disagree. Check the task before planning."
         )
-    if op.task and not associations.allowed(
-        op.task, plan.custom_id, plan.list_id, personal.exclusions(project)
-    ):
-        raise DeliveryError("This task is excluded.")
     jobs.show(summary.plan_facts(session.display))
 
     def present(plan: PlanRun, offer: PlanOffer) -> None:

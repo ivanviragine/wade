@@ -152,20 +152,17 @@ class CockpitServer(ThreadingHTTPServer):
         """The request was checked outside the view lock, where the tracker can take its time."""
         if self.launches:
             return Outcome(message=ready.label, job=cockpit_plans.launch(ready).id)
-        first = " Save the plan's text in that folder first." if _pasted(ready) else ""
-        return Outcome(
-            message="Continue in a separate interactive terminal." + first, command=ready.command
-        )
-
-
-def _pasted(ready: PlanLaunch) -> bool:
-    return ready.order is not None and ready.order.supplied is not None
+        if not ready.command:
+            raise ConfigError("Run wade ui in your own terminal to send this text. It stays here.")
+        message = "Continue in a separate interactive terminal. " + ready.note
+        return Outcome(message=message.strip(), command=ready.command)
 
 
 def _plans(ui: CockpitServer, body: bytes) -> tuple[int, str]:
     """Every refusal here is WADE's own wording. The page keeps the developer's text."""
     try:
-        result = cockpit_plans.respond(ui.repo, ui.view, body, offline=ui.offline)
+        views = (*((ui.view,) if ui.view else ()), *ui.earlier)
+        result = cockpit_plans.respond(ui.repo, views, body, offline=ui.offline)
         shown = ui.plan(result) if isinstance(result, PlanLaunch) else result
         return 200, shown.model_dump_json()
     except SETUP_ERRORS as exc:

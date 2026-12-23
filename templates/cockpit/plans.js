@@ -18,7 +18,8 @@ const edits = new Map();
 let update = () => {};
 export const planJobsChanged = () => update();
 
-const typed = kept => Boolean(kept.brief || kept.text || kept.note || Object.keys(kept.members || {}).length);
+const typed = kept => Boolean(kept.brief || kept.text || (kept.note || "") !== (kept.saved || "")
+  || Object.keys({...kept.members, ...kept.levels}).length);
 addEventListener("beforeunload", e => {
   if ([...forms.values(), ...edits.values()].some(kept => typed(kept) && !kept.job)) e.preventDefault();
 });
@@ -26,12 +27,16 @@ addEventListener("beforeunload", e => {
 const problem = error => error.cause === "workflow" ? error.message
   : "WADE did not confirm this. Refresh before trying again.";
 
+// Only the latest request may fill an area. Another repository can be chosen before this one answers.
+const latest = new WeakMap();
 async function read(area, payload, draw) {
+  latest.set(area, payload);
+  const late = () => !area.isConnected || latest.get(area) !== payload;
   try {
     const result = await request("plans", payload);
-    if (area.isConnected) area.replaceChildren(...draw(result).filter(Boolean));
+    if (!late()) area.replaceChildren(...draw(result).filter(Boolean));
   } catch (error) {
-    if (!area.isConnected) return;
+    if (late()) return;
     area.replaceChildren(el("p", "gap", error.cause === "workflow" ? error.message : "Could not read this."),
       action("text-button", () => read(area, payload, draw), "Try again"));
   }
@@ -102,9 +107,22 @@ export function plansPage() {
       muted("Register a repository first."),
       action("primary", () => go("settings"), icon("settings"), "Set up a project"));
   }
-  read(list, {action: "list"}, ({plans}) => plans.length ? [div("panel list", ...plans.map(planRow))]
-    : [div("panel panel-body", el("h2", "", "No plans yet"),
-      muted("Describe a change. WADE plans it, reviews the plan and can create its tasks."))]);
+  read(list, {action: "list"}, ({plans}) => {
+    if (!plans.length) {
+      return [div("panel panel-body", el("h2", "", "No plans yet"),
+        muted("Describe a change. WADE plans it, reviews the plan and can create its tasks."))];
+    }
+    const rows = div("panel list");
+    let drawn;
+    update = () => {
+      const now = JSON.stringify(plans.map(plan => planJob(plan.id)).map(job => job && describe(job)));
+      if (now === drawn) return;
+      drawn = now;
+      rows.replaceChildren(...plans.map(planRow));
+    };
+    update();
+    return [rows];
+  });
   return div("stack", div("between", muted("Plan a change before anyone writes code."),
     action("primary", () => go("new-plan"), icon("plans"), "New plan")), list);
 }
@@ -212,12 +230,13 @@ function unsent(plan) {
   let kept = edits.get(plan.id);
   let stale = null;
   if (kept && kept.updated !== plan.updated) {
-    if (!kept.job && typed(kept)) stale = kept;
+    // Only an action that claimed the plan saved this text in it.
+    if (typed(kept) && !jobById(kept.job)?.claimed) stale = kept;
     kept = null;
   }
   if (!kept) {
-    kept = {updated: plan.updated, members: {}, levels: {}, note: "", text: "", open: false, drafts: false, job: null,
-      stale};
+    kept = {updated: plan.updated, members: {}, levels: {}, note: plan.note, saved: plan.note, text: "", open: false,
+      drafts: false, job: null, stale};
     edits.set(plan.id, kept);
   }
   // An action that ended without a new version changed nothing. The text counts as unsent again.
@@ -238,7 +257,7 @@ function drawPlan(plan) {
   const tasks = div("stack");
   const showTasks = () => {
     const editing = canEdit && kept.open && plan.tasks.length > 0;
-    tasks.replaceChildren(...plan.tasks.map(task => planTask(plan, task, kept, editing)),
+    tasks.replaceChildren(...plan.tasks.map(task => planTask(plan, task, kept, editing, target)),
       ...canEdit ? [revision(plan, kept, target, editing, showTasks)] : []);
     lock();
   };
@@ -284,7 +303,9 @@ function drawPlan(plan) {
 function staleText(plan, kept) {
   if (!kept.stale) return [];
   const old = kept.stale;
-  const parts = [["Pasted plan", old.text], ["Note", old.note], ...Object.entries(old.members)].filter(([, text]) => text);
+  const estimates = Object.entries(old.levels).map(([name, level]) => name + " · " + levels[level]).join("\n");
+  const parts = [["Pasted plan", old.text], ["Note", old.note !== old.saved && old.note],
+    ...Object.entries(old.members), ["Estimates", estimates]].filter(([, text]) => text);
   const box = el("section", "panel panel-body asking", el("h2", "", "This plan changed while you were editing"),
     muted("Your earlier text is below. Copy what you still need into the current version."),
     ...parts.map(([name, text]) => el("details", "", el("summary", "", name), el("pre", "note", text),
@@ -326,11 +347,11 @@ function nextStep(plan, kept, offers, target) {
   return el("section", "panel panel-body", ...lines, buttons, output);
 }
 
-function planTask(plan, task, kept, editing) {
+function planTask(plan, task, kept, editing, target) {
   const output = status();
   const start = el("fieldset", "actions");
   if (task.startable && !state.data.offline && !editing) {
-    start.append(action("primary", () => launch({action: "implement", project: plan.project, plan: plan.id,
+    start.append(action("primary", () => launch({action: "implement", ...target,
       filename: task.filename}, start, output), icon("arrow"), "Start implementation"));
   }
   const now = kept.members[task.filename] ?? task.markdown;
@@ -373,7 +394,7 @@ function revision(plan, kept, target, editing, redraw) {
     pasted ? "" : "Explain why a finding does not apply, or leave it empty."),
   muted("The reviewers you approved read the new version. WADE asks before an extra round."),
   div("actions", send, !pasted && action("secondary", () => {
-    Object.assign(kept, {open: false, members: {}, levels: {}, note: ""});
+    Object.assign(kept, {open: false, members: {}, levels: {}, note: plan.note});
     redraw();
   }, "Discard changes")));
   return el("section", "panel panel-body plan-form", form, output);

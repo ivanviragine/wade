@@ -285,7 +285,6 @@ class PlanRun(BaseModel):
     approach: str | None = None
     task: TaskKey | None = None
     custom_id: str | None = None
-    list_id: str | None = Field(None, exclude_if=unset)
     inline: bool = False
     supplied: bool = False
     branch: str | None = None

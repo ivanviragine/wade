@@ -12,12 +12,18 @@ from wade.services import delivery_preview
 from wade.services.delivery import plan_input, plan_publication, planning
 
 
-def _resume(path: Path, order: PlanOrder) -> PlanSession:
-    assert order.resume
+def check(order: PlanOrder) -> None:
+    """Refuse a contradictory request before anyone waits for its plan."""
+    if not order.resume:
+        return
     if order.brief or order.issue or order.base or order.recipe or order.options:
         raise ValueError("Resume the saved target and recipe. Use --from to revise it.")
     if order.limit is not None:
         raise ValueError("Use --publish-up-to at the start of planning, or --publish on resume.")
+
+
+def _resume(path: Path, order: PlanOrder) -> PlanSession:
+    assert order.resume
     plan = planning.existing(path, order.resume)
     delivery_preview.check_visibility(plan)
     supplied, publish, drafts = order.supplied, order.publish, order.drafts
@@ -42,6 +48,7 @@ def _resume(path: Path, order: PlanOrder) -> PlanSession:
 
 def prepare(path: Path, order: PlanOrder) -> PlanSession:
     """Resolve the request without starting a tool or writing anything."""
+    check(order)
     if order.supplied and order.estimates:
         changed = plan_input.estimates(order.supplied, order.estimates)
         order = order.model_copy(update={"supplied": changed, "estimates": ()})
@@ -91,9 +98,6 @@ def command(order: PlanOrder, files: tuple[str, ...] = ()) -> str:
     ):
         if value is not None:
             args.extend([flag, value])
-    if order.supplied and not files:
-        # Text from the page has no file yet.
-        files = tuple(member.filename for member in order.supplied.bundle.plans)
     for file in files:
         args.extend(["--from", file])
     if order.brief:

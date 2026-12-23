@@ -81,6 +81,7 @@ class JobView(Settings):
     message: str
     run_id: str | None
     plan: str | None  # The standalone plan this action works on.
+    claimed: bool  # Whether that plan now holds what the developer sent.
     phase: str | None
     branch: str | None
     pr: str | None

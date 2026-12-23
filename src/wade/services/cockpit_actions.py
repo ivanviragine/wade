@@ -15,6 +15,7 @@ from wade.models.config import ProviderID
 from wade.models.continuity import TaskKey, WorkLinks
 from wade.models.daily import LocalWork, Work
 from wade.models.job import Fact, Job, JobRequest
+from wade.models.recipe import AcceptedPlan
 from wade.models.run import Feedback, Pull, Reply, Run
 from wade.services import (
     associations,
@@ -531,6 +532,11 @@ def verify_registration(project: Registration) -> None:
         raise ValueError(_CHANGED)
 
 
+def plan_digest(plan: AcceptedPlan | None) -> str | None:
+    """One accepted version. Reviewing the plan again replaces it."""
+    return hashlib.sha256(plan.model_dump_json().encode()).hexdigest() if plan else None
+
+
 def perform(target: JobRequest) -> str:
     """Use the same launch checks, confirmations and controller as the CLI."""
     project = target.registration
@@ -542,6 +548,8 @@ def perform(target: JobRequest) -> str:
             raise ValueError(
                 "The project and daily trackers disagree. Check the task before starting."
             )
+        if target.accepted and target.accepted != plan_digest(preview.plan):
+            raise ValueError("Another plan for this task is newer. Start from that one, or Today.")
         jobs.show(summary.facts(preview))
         task_id = target.task.task_id
         reply = flow.start(

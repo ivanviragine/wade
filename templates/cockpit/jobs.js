@@ -21,7 +21,7 @@ const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|C
 // Keep no details from an earlier read. An exclusion may be why it left the list.
 const unlisted = {
   project: "WADE", label: "Action", subject: "No longer listed", live: false, state: "interrupted",
-  question: null, terminal: null, facts: [], steps: [], work: "", plan: null, branch: null, pr: null,
+  question: null, terminal: null, facts: [], steps: [], work: "", plan: null, claimed: false, branch: null, pr: null,
   message: "WADE no longer lists this action. Check the task for its current state.",
 };
 const followers = new Map();

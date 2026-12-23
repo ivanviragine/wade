@@ -214,9 +214,9 @@ def submit(path: Path, value: PlanInput) -> str:
     return f"Plan received for {plan.id}. Close the planner to continue review."
 
 
-def submitted(plan: PlanRun) -> bool:
+def submitted(common: Path, ticket: str) -> bool:
     """Whether an answer is waiting, without reading a plan of several megabytes."""
-    return plan.ticket + ".json" in (safe_state.list_state_files(plan.common, _INPUT) or ())
+    return ticket + ".json" in (safe_state.list_state_files(common, _INPUT) or ())
 
 
 def pending(plan: PlanRun) -> bytes | None:

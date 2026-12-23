@@ -86,6 +86,7 @@ class JobRequest(Settings):
     list_id: str | None = None
     run_id: str | None = None
     follow_up: FollowUp | None = None
+    accepted: str | None = None  # The digest of the plan on screen, for a start from its page.
 
 
 class PlanOperation(Settings):
@@ -94,7 +95,6 @@ class PlanOperation(Settings):
     kind: Literal["plan"] = "plan"
     registration: Registration
     order: str = Field(pattern=r"^[a-f0-9]{64}$")  # The digest of that file.
-    edited: bool = False  # Carries the developer's own changes, so it never joins another click.
     task: TaskKey | None = None
     custom_id: str | None = None
     list_id: str | None = None

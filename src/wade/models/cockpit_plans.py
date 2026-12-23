@@ -76,12 +76,10 @@ class PublishPlan(Change):
     drafts: StrictBool = False
 
 
-class StartMember(Settings):
+class StartMember(Change):
     """Implement one accepted member of a plan."""
 
     action: Literal["implement"]
-    project: Alias
-    plan: PlanID
     filename: str
 
 
@@ -107,7 +105,8 @@ class PlanLaunch(Settings):
     label: str
     subject: str
     work: str = ""
-    command: str
+    command: str  # Empty when a command cannot carry the developer's text.
+    note: str = ""  # What differs when that command runs.
 
 
 class PlanRow(Settings):

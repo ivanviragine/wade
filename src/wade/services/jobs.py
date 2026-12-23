@@ -162,7 +162,8 @@ def _target(request: Request) -> str | None:
 def _covers(job: Job, asked: Request) -> bool:
     """Whether approving this action does what was asked, and nothing else."""
     if isinstance(asked, PlanOperation):
-        return not asked.edited
+        # The plan's version can move on while the same request runs.
+        return isinstance(job.request, PlanOperation) and job.request.order == asked.order
     if not isinstance(asked, JobRequest) or not isinstance(job.request, JobRequest):
         return True
     if asked.kind in ("start", "resume"):
@@ -229,11 +230,12 @@ def start(
         common=project.common_dir,
         request=request,
     )
+    save(job)  # First, so its text always has a record that cleans it up.
     if material is not None and not safe_state.atomic_write_state_file(
         job.common, _REQUESTS, _supplied(job.id), material, max_bytes=_MATERIAL
     ):
+        _discard(job)
         raise JobError("Cannot save this request. Check the Git directory and disk space.")
-    save(job)
     log = job.common / ".wade" / Path(*_JOBS) / (job.id + ".log")
     try:
         with open(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as output:

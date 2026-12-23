@@ -443,17 +443,19 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 ## U8 · Plan from the page
 
-**Share the rules, not the command line.** The page could have built a `wade plan` command and run it. Its flags carry rules about what a resume may change and when a saved permission applies. Those rules moved out of the CLI into `plan_session.py`, and both callers use the same summary. The CLI keeps its output and stays a thin layer.
+**Share the rules, not the command line.** The page could have built a `wade plan` command and run it. Its flags carry rules about what a resume may change and when a saved permission applies. Those rules moved out of the CLI into `plan_session.py`, and both callers use the same summary. The CLI's text preview gained that summary's labels. Its JSON and its rules are unchanged.
 
 **Edit the text, keep the structure.** A plan is Markdown that reviewers read, so edit it as Markdown. One field per task keeps its file name and place in the bundle. Adding, removing or renaming a task changes the split itself. Leave that to the planner or to files. A prerequisite list in the text wins over the saved one.
 
-**Bind an edit to its version.** Two tabs can hold the same plan, and an action can change it meanwhile. The request and its job both compare the version. The page then shows the older text beside the new plan, because nobody should have to write it twice. An edit also waits while another action works on that plan.
+**Bind an edit to its version.** Two tabs can hold the same plan, and an action can change it meanwhile. The request and its job both compare the version. The page then shows the older text beside the new plan, because nobody should have to write it twice. An edit also waits while another action works on that plan. So does any request that differs from the running one, because one approval would otherwise cover both. Starting the implementation names the accepted plan on screen, and a newer plan for that task stops it.
 
 **Ask again before publishing.** `--publish-up-to` approves tasks before they exist, for runs without anyone watching. Someone at the page is watching. Show the exact tasks and ask, whatever permission the plan carries. An offer that was already approved and interrupted continues without a second question.
 
 **Skip publication when the task exists.** A reviewed plan for one existing task can be implemented at once. Say so in the page, since a publish button alone suggested an extra step.
 
-**Say no more than the filters allow.** A plan can name several tasks on different bases. Exclusions apply to the whole plan and to every action on it. When only the tracker knows whether a ClickUp task is excluded, the list shows the plan without its title.
+**Say no more than the filters allow.** A plan can name several tasks on different bases. Exclusions apply to the whole plan and to every action on it. When only the tracker knows whether a ClickUp task is excluded, the list shows the plan without its title. The same goes for a base whose rules aren't on this computer yet. Look up a ClickUp list when it is needed instead of saving it in the plan, so an older build can still read the record.
+
+**Never hand over half a request.** Without a terminal the page answers with a command. A command cannot carry an edited bundle and the note to its reviewers. Refuse it, keep the text and say where to send it.
 
 **Keep large text out of the record.** The page reads every action's record on each poll. A pasted plan can reach 2 MB. Save it once in a private file and check its digest before use.
 
