@@ -307,11 +307,15 @@ def _proposal(
         raise ValueError(
             "Use task close for a verified issue closure. Board choices never close issues."
         )
-    current = task.status if tracker.status_board and target == "done" else task.current_status
-    if not auto and (
-        (requested is not None and requested.casefold() == current.casefold())
-        or (not explicit and target == meaning(tracker, current))
-        or (task.closed and target == "done")
+    current = task.board_status if tracker.status_board and target != "done" else task.status
+    if (
+        not auto
+        and current is not None
+        and (
+            (requested is not None and requested.casefold() == current.casefold())
+            or (not explicit and target == meaning(tracker, current))
+            or (task.closed and target == "done")
+        )
     ):
         return f"Already {current}. No change."
     view = daily.collect(project.alias, include_declined=not auto)
@@ -459,8 +463,8 @@ def _manual(alias: str, task_id: str, status: str) -> Change | str:
             raise ValueError("Check the issue card, board field and GitHub project write access.")
     elif task.list_id != tracker.settings["list_id"]:
         raise ValueError("Choose an open task on the configured list.")
-    if task.current_status.casefold() == status.casefold():
-        return f"Already {task.current_status}. No change."
+    if task.selected_status and task.selected_status.casefold() == status.casefold():
+        return f"Already {task.selected_status}. No change."
     if task.blocked is not False and meaning(tracker, status) != "blocked":
         raise ValueError("Check unresolved prerequisites before moving this task.")
     return Change(
@@ -498,7 +502,7 @@ def move(
     )
     question = (
         f"Move {daily_views.task_name(task)!r} ({task.title!r}) on {scope} "
-        f"from {task.current_status!r} to {status!r}?"
+        f"from {task.selected_status or 'no selection'!r} to {status!r}?"
     )
     command = shlex.join(
         ["wade", "task", "move", "--repo", before.project.alias, "--", task_id, status]
@@ -686,7 +690,8 @@ def update(
     question = (
         f"{before.reason}. Move {task.key.provider} {task.key.scope!r} task "
         f"{daily_views.task_name(task)!r} ({task.title!r}) {scope}"
-        f"from {task.current_status if board else task.status!r} to {before.target!r}?"
+        f"from {(task.selected_status or 'no selection') if board else task.status!r} "
+        f"to {before.target!r}?"
     )
     command = daily_views.command(project.alias, task, before.target, before.pr)
     try:

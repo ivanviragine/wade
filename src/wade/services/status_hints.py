@@ -8,13 +8,12 @@ from pathlib import Path
 
 from pydantic import AwareDatetime, BaseModel
 
-from wade.config.status import meaning
 from wade.models.config import ProviderID, Tracker
 from wade.models.continuity import TaskKey
 from wade.models.daily import TaskFact, Work
 from wade.models.run import Run, StatusAction
 from wade.services import associations
-from wade.services.daily_views import transition
+from wade.services.daily_views import task_stage, transition
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
 
@@ -72,7 +71,7 @@ def _digest(task: TaskFact, target: str | None, pr: int | None) -> str | None:
     if not target:
         return None
     closing = task.key.provider == ProviderID.GITHUB and target == "closed"
-    current = task.status if closing else task.current_status
+    current = task.status if closing else task.selected_status
     return hashlib.sha256(repr((current, target, pr)).encode()).hexdigest()
 
 
@@ -141,7 +140,7 @@ def observe(
     ):
         # An unavailable board cannot tell us that a dismissed move changed.
         return False
-    stage = meaning(tracker, task.current_status)
+    stage = task_stage(task, tracker)
     if not status and allow_edits and stage == "todo":
         status = transition(task, tracker, "started")
     if task.closed or task.blocked is not False:

@@ -41,6 +41,11 @@ class TaskFact(_Fact):
     def current_status(self) -> str:
         return self.board_status or self.status
 
+    @property
+    def selected_status(self) -> str | None:
+        """A card without a selection can still belong to an open issue."""
+        return self.board_status if self.board else self.current_status
+
 
 class ReviewFact(_Fact):
     submitted_at: AwareDatetime

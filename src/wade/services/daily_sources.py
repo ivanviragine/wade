@@ -468,13 +468,13 @@ def refresh(
                 # correction still checks actual prerequisites independently.
                 names = tracker.status_aliases.get("blocked", ("Blocked",))
                 blocked = {name.casefold() for name in names}
-                classified = tuple(
-                    t.model_copy(update={"blocked": True})
-                    if t.current_status.casefold() in blocked
-                    else t
-                    for t in feed.tasks
-                )
-                feed = feed.model_copy(update={"tasks": classified})
+                classified = []
+                for item in feed.tasks:
+                    selected = item.board_status if tracker.status_board else item.status
+                    if selected and selected.casefold() in blocked:
+                        item = item.model_copy(update={"blocked": True})
+                    classified.append(item)
+                feed = feed.model_copy(update={"tasks": tuple(classified)})
             if not timed_out and not safe_state.atomic_write_state_file(
                 Path.home(),
                 folder,

@@ -137,7 +137,7 @@ class Board:
         else:
             assert "mutation" in code and "singleSelectOptionId:$option" in code
             choice = variables["option"]
-            assert choice in OPTIONS and choice != "done"
+            assert choice in {o["id"] for o in self.field["options"]} and choice != "done"
             assert variables == {"item": "card", "field": "field", "project": "p", "option": choice}
             self.writes.append(choice)
             self.card["value"] = {"field": {"id": "field"}, "optionId": choice}
@@ -256,6 +256,28 @@ def test_bad_card_on_another_issue_does_not_disable_the_whole_board(
     }
     assert tasks == {"42": "Todo", "43": None}
     assert board.calls == 1 and not board.writes
+
+
+def test_empty_card_is_distinct_from_the_open_issue_state(board: Board) -> None:
+    board.field["options"].append({"id": "open", "name": "Open"})
+    board.card["value"] = None
+    assert "Verified" in cli("task", "move", "42", "Open", "--apply")
+    assert "Already" in cli("task", "move", "42", "Open", "--apply")
+    assert board.writes == ["open"]
+
+
+def test_an_empty_card_can_start_work_even_if_open_is_the_first_active_column(
+    board: Board, project: Path
+) -> None:
+    config = CONFIG.replace(
+        "    in_progress: [Building, In progress]", "    todo: [Queued]\n    in_progress: [Open]"
+    )
+    (project / ".wade.yml").write_text(config)
+    assert project_setup.save_setup(project_setup.propose(project), draft_only=False)
+    board.field["options"].append({"id": "open", "name": "Open"})
+    board.card["value"] = None
+    assert "Verified" in result("start", "42")["status_result"]
+    assert board.writes == ["open"]
 
 
 def test_correct_a_done_card_only_while_the_issue_is_open(

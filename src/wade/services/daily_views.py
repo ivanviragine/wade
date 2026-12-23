@@ -87,6 +87,11 @@ def after_link(row: LocalWork, commit: Evidence) -> bool:
     )
 
 
+def task_stage(task: TaskFact, tracker: Tracker) -> str | None:
+    selected = task.selected_status
+    return "todo" if selected is None else meaning(tracker, selected)
+
+
 def transition(task: TaskFact, tracker: Tracker, event: StatusEvent) -> str | None:
     if task.closed or task.blocked is not False:
         return None
@@ -99,14 +104,14 @@ def transition(task: TaskFact, tracker: Tracker, event: StatusEvent) -> str | No
     status = destination(tracker, event)
     if not status:
         return None
-    current = meaning(tracker, task.current_status)
+    current = task_stage(task, tracker)
     if tracker.status_board:
         if event == "merged":
             # An issue may still be open when somebody finished its board card.
             return None if current == "blocked" else status
         if not task.board or not task.board.writable or not task.board.option(status):
             return None
-    if task.current_status.casefold() == status.casefold():
+    if task.selected_status and task.selected_status.casefold() == status.casefold():
         return None
     if current in (None, "blocked", "done"):
         return None
@@ -159,9 +164,9 @@ def status_event(work: Work, tracker: Tracker) -> tuple[str, StatusEvent | None]
             return none
         if pull.state == "ready":
             return source, "ready"
-        if pull.state == "draft" and meaning(tracker, task.current_status) == "in_review":
+        if pull.state == "draft" and task_stage(task, tracker) == "in_review":
             return source, "draft"
-    if meaning(tracker, task.current_status) == "todo":
+    if task_stage(task, tracker) == "todo":
         for row in work.local:
             if (
                 (row.started_at and not row.delivery and row.snapshot)

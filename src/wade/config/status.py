@@ -28,7 +28,6 @@ def status_names(tracker: Tracker) -> dict[str, tuple[str, ...]]:
         names["todo"] = ("Todo", *names["todo"])
     names.update(tracker.status_aliases.items())
     if tracker.status_board:
-        names["todo"] = (*names["todo"], "open")
         names["done"] = (*names["done"], "closed")
     for event, rule in tracker.status_rules.items():
         # A merge can hand off to QA. Only the explicit done aliases mean done.
