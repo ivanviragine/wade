@@ -492,7 +492,7 @@ def _correct(run: Run, pr: Pull, target: JobRequest) -> Reply:
         run,
         feedback.instructions(selection),
         shlex.join(["wade", "feedback", "--repo", str(root), "--pr", str(pr.key.number), "--edit"]),
-        show=lambda preview: jobs.show(summary.facts(preview, reuse=True)),
+        show=lambda preview: jobs.show(summary.facts(preview, reuse=True, draft=inbox.draft)),
         selection=selection,
         reviewed=inbox.head,
         request_review=more.request_review,

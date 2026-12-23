@@ -23,7 +23,7 @@ from tests.integration.delivery_project import PASS, fake_writer
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_cockpit_plans import PAIR
 from tests.integration.test_delivery import SUBMIT, Host, response
-from tests.integration.test_feedback import Conversations
+from tests.integration.test_feedback import Conversations, point
 from tests.integration.test_jobs import _CHILD as CHILD
 from tests.integration.test_jobs import Page as Api
 from tests.integration.test_jobs import deliver, reload, until
@@ -349,6 +349,13 @@ def test_choose_feedback_without_losing_what_was_typed(
             expect(web.locator("#notice")).to_be_empty()
             expect(more).to_have_value("Cover the empty case")
             expect(findings.nth(1).get_by_label("Check case 2")).not_to_be_checked()
+            # A thread that opens meanwhile waits for its own choice.
+            talk.items.append(point(4))
+            web.get_by_role("button", name="Read again").click()
+            expect(findings).to_have_count(4)
+            expect(findings.nth(3)).to_contain_text("New since you chose")
+            expect(findings.nth(3).get_by_label("Check case 4")).not_to_be_checked()
+            expect(findings.nth(0).get_by_label("Check case 1")).to_be_checked()
             web.get_by_role("button", name="Address selected").click()
             panel = web.locator("#job")
             expect(panel).to_contain_text("Investigate 2 selected findings")

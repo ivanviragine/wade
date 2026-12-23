@@ -271,9 +271,16 @@ link or PR.
 
 `/api/feedback` reads one PR's threads and saved findings the same way. A
 click sends the head and each finding's revision, never its text. The job
-reads the PR again and refuses if any of them changed. `Click.follow_up` is
+reads the PR again and refuses if any of them changed. The endpoint reads the
+PR saved on the run, never the checkout's current origin. `Click.follow_up` is
 the only free text or selection the page can send with an action. `select`
-checks that it fits the control.
+checks that it fits the control. `jobs.launch` normally joins a second click
+to the action that owns the work. It refuses a different follow-up instead,
+because approving the first would drop the second.
+
+`publication._readiness` compares a draft PR with the state its approval
+covered. A PR that became a draft since then needs a new decision before WADE
+marks it ready. `authorize` names the promotion when the PR was already a draft.
 
 `Run.update_only` marks a run that only merges its base. It skips the writer,
 goes straight to closing and refuses a draft PR, including one that changed
