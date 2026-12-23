@@ -172,7 +172,7 @@ def test_start_and_resume_reuse_one_controller_until_delivery(
     view = cockpit.overview("client", offline=False, quota=None)
     [card] = [c for c in view.cards if any(row.delivery for row in c.work.local)]
     assert {c.kind for c in card.controls if c.row is not None} == {
-        *("merge", "review", "update", "cleanup")
+        *("merge", "review", "update", "cleanup", "feedback", "work")
     }
 
 
