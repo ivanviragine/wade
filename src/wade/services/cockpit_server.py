@@ -124,7 +124,10 @@ class CockpitServer(ThreadingHTTPServer):
                 message="Continue in a separate interactive terminal.",
                 command=cockpit_actions.continuation(op),
             )
-        return Outcome(message=op.control.label, job=cockpit_actions.launch(op).id)
+        try:
+            return Outcome(message=op.control.label, job=cockpit_actions.launch(op).id)
+        except JobError as exc:
+            return Outcome(message=str(exc), refused=True)
 
     def setup(self, op: SetupOperation) -> Outcome:
         """Local settings need no network, so an offline page can still change them."""

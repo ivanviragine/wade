@@ -64,7 +64,13 @@ def _name(job_id: str) -> str:
 def save(job: Job) -> None:
     job.updated = datetime.now(UTC)
     if not safe_state.atomic_write_state_file(
-        job.common, _JOBS, _name(job.id), job.model_dump_json().encode(), max_bytes=_LIMIT
+        job.common,
+        _JOBS,
+        _name(job.id),
+        # An older WADE can still read a record that uses none of the newer fields.
+        # A settings change has a required alias that can be null.
+        job.model_dump_json(exclude_none=isinstance(job.request, JobRequest)).encode(),
+        max_bytes=_LIMIT,
     ):
         raise JobError("Cannot save this action. Check the Git directory and disk space.")
 
@@ -155,6 +161,13 @@ def launch(
         for job in history([common]):
             if live(job):
                 if _joins(job, request):
+                    chosen = isinstance(request, JobRequest) and request.follow_up
+                    if chosen and job.request != request:
+                        # Approving the other one would drop what was chosen here.
+                        raise JobError(
+                            "Another action is working on this PR. Finish it first. "
+                            "Your choices are kept."
+                        )
                     return job
             elif job.state == "starting":
                 _never_started(job)  # A slow process must not run beside its replacement.

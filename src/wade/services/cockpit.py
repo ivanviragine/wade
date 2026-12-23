@@ -28,6 +28,7 @@ from wade.models.cockpit import (
 from wade.models.outcomes import Execution
 from wade.models.published import PullHealth, ReviewStatus
 from wade.models.run import Run
+from wade.providers import delivery as github
 from wade.providers import published
 from wade.services import (
     associations,
@@ -181,7 +182,9 @@ def _offers(
     if review.actions or review.magoo_available:
         found.append("review")
     # New work and feedback come after what can finish this PR.
-    more: tuple[Offer, ...] = ("feedback", "work") if feedback.outstanding(health) else ("work",)
+    more: tuple[Offer, ...] = (
+        ("feedback", "work") if feedback.outstanding(run.common, health) else ("work",)
+    )
     if health.pr.draft:
         return (*found, *more)
     delivered = (run.trusted or run.preview.target).revision
@@ -222,8 +225,13 @@ def findings(view: Overview, selected: GuideRequest) -> Findings:
     project, run = _selected(view, selected)
     if view.offline or run.phase != "published" or not run.pr:
         raise personal.PersonalError("Refresh this work first.")
-    [pr] = feedback.targets(project.root, run.pr.number)
+    # The checkout's origin can change. Read the PR this work delivered, and no other.
+    pr = github.read(run.pr)
+    if pr.state != "OPEN" or not run.matches_pr(pr):
+        raise personal.PersonalError("Refresh this work first.")
     inbox = feedback.inspect(project.root, pr)
+    if not inbox.saved or inbox.saved.id != run.id:
+        raise personal.PersonalError("Refresh this work first.")
     ask = coordination.recipients(run.preview.recipe.pr_review)
     return Findings(
         head=inbox.head,

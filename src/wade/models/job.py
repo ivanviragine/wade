@@ -64,11 +64,14 @@ class Choice(Settings):
     resolve: bool = False  # WADE may close this thread after a verified fix.
 
 
+MOST_FINDINGS = 200
+
+
 class FollowUp(Settings):
     """More work on a delivered PR, from its feedback or in the developer's own words."""
 
     head: str | None = None  # The commit on screen when these findings were chosen.
-    findings: tuple[Choice, ...] = Field((), max_length=200)
+    findings: tuple[Choice, ...] = Field((), max_length=MOST_FINDINGS)
     text: str | None = Field(None, min_length=1, max_length=32_000)
     request_review: bool = False
 

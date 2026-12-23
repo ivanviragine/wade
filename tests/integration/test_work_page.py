@@ -287,8 +287,14 @@ def test_guide_reads_only_visible_runs_and_survives_a_silent_github(
         assert tab.post("/api/action", json={"id": kinds["merge"]}).json()["job"] == one
         assert ui.view
         [card] = [c for c in ui.view.cards if any(row.delivery for row in c.work.local)]
+        # Its own instructions would be lost, so a follow-up waits instead.
+        follow = {"id": kinds["work"], "follow_up": {"text": "Cover the empty case"}}
+        waits = tab.post("/api/action", json=follow).json()
+        assert waits["refused"] and "Another action" in waits["message"] and not waits["job"]
         [job] = tab.post("/api/jobs", json={}).json()["jobs"]
         assert job["work"] == card.key and "/" not in card.key
+        # Records without a newer field stay readable after a downgrade.
+        assert "follow_up" not in (run.common / f".wade/delivery/jobs/{one}.json").read_text()
     assert read(site, offline=True).state is None
 
 
@@ -368,6 +374,83 @@ def test_more_work_continues_the_pr_in_the_developers_words(
     run = site.host.saved()
     assert run.id != first.id and run.pr == first.pr and run.head == site.head != first.head
     assert "Cover the empty case" in (site.host.root.parent / "prompt").read_text()
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_more_work_never_marks_a_draft_ready_unasked(
+    site: GitHub, act: Act, monkeypatch: pytest.MonkeyPatch, before: bool
+) -> None:
+    deliver(site, monkeypatch)
+    fake_writer(
+        site.host.root,
+        monkeypatch,
+        f"echo more >> fix.py\n{SUBMIT} > ../answer\n",
+    )
+    site.host.pull["isDraft"] = before
+    asked: list[str] = []
+
+    def reply(text: str, _: str) -> bool:
+        asked.append(text)
+        site.host.pull["isDraft"] = True  # A teammate can change it at any moment.
+        return "is now a draft" not in text
+
+    site.host.prompt.side_effect = reply
+    message = act("work", FollowUp(text="Cover the empty case"))
+    assert ("Mark the PR ready after checks" in asked[0]) == before
+    if before:
+        assert "/pull/107" in message and not site.host.pull["isDraft"]
+        return
+    assert "is now a draft. Mark it ready" in asked[1]
+    assert site.host.pull["isDraft"] and site.host.saved().phase in ("decision", "parked")
+    site.host.prompt.side_effect = None
+    assert "/pull/107" in act("task")
+    assert site.host.saved().phase == "published" and not site.host.pull["isDraft"]
+
+
+def test_feedback_belongs_to_the_delivered_pr(
+    site: GitHub, talk: Conversations, act: Act, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = site.host.saved()
+    selected = GuideRequest(project="client", run=run.id)
+    view = cockpit.overview("client", offline=False, quota=None)
+    assert cockpit.findings(view, selected).items
+    # Another PR can answer to the same number after the remote changes.
+    original = site.host.pull["id"]
+    site.host.pull["id"] = "replacement"
+    with pytest.raises(personal.PersonalError, match="Refresh"):
+        cockpit.findings(view, selected)
+    site.host.pull["id"] = original
+
+    # A reply during the resolution leaves a closed thread that needs another look.
+    [item, *_] = cockpit.findings(view, selected).items
+    fake_writer(
+        site.host.root,
+        monkeypatch,
+        f"echo corrected > fix.py\n{SUBMIT} --fixed '1=covered' > ../answer\n",
+    )
+    talk.race = "during"
+    chosen = (Choice(id=item.id, revision=item.revision, resolve=True),)
+    head = site.head
+    assert "changed" in act("feedback", FollowUp(head=head, findings=chosen))
+    for thread in talk.items:
+        thread["isResolved"] = True
+    talk.race = ""
+    assert "feedback" in read(site).offers
+    view = cockpit.overview("client", offline=False, quota=None)
+    latest = GuideRequest(project="client", run=site.host.saved().id)
+    [again] = cockpit.findings(view, latest).items
+    assert again.id == item.id and again.resolved
+
+
+def test_a_review_summary_can_request_changes_without_a_thread(
+    site: GitHub, act: Act, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deliver(site, monkeypatch)
+    site.review("teammate", site.head, "CHANGES_REQUESTED")
+    guide = read(site)
+    [merge] = [step for step in guide.steps if step.label == "Merge"]
+    assert "Read the review on GitHub" in " ".join(merge.lines)
+    assert "feedback" not in guide.offers and "work" in guide.offers
 
 
 def test_follow_ups_need_their_own_choice(

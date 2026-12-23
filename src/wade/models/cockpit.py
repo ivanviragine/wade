@@ -14,7 +14,7 @@ from wade.models.activity import Alias
 from wade.models.availability import Availability, Quota
 from wade.models.continuity import Recovery
 from wade.models.daily import Action, Standup, Work
-from wade.models.job import Answer, Fact, FollowUp, JobState, Question
+from wade.models.job import MOST_FINDINGS, Answer, Fact, FollowUp, JobState, Question
 from wade.models.outcomes import Counts, Review
 from wade.models.recipe import Settings
 from wade.models.run import FeedbackItem
@@ -158,6 +158,7 @@ class Findings(Settings):
     previous: tuple[str, ...]  # Earlier answers that need another look.
     reviewers: str  # Who one more review round would ask, or empty.
     remaining: int
+    most: int = MOST_FINDINGS  # For one run.
 
 
 class AccountWindow(Settings):

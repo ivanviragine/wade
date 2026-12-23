@@ -152,6 +152,23 @@ def draft_body(reference_line: str, content: str) -> str:
     )
 
 
+def _readiness(run: Run, pull: Pull, result: Verdict) -> Reply | None:
+    """The approval covered a ready PR. A draft since then needs its own decision."""
+    if not pull.draft:
+        return None
+    if run.update_only:
+        raise DeliveryError(_NOW_DRAFT)
+    agreed = run.publication.confirmed
+    if result.draft or run.feedback or not agreed or agreed.draft:
+        return None
+    return gates.decide(
+        run,
+        "readiness",
+        gates.digest(run.id, pull.node_id),
+        f"PR #{pull.key.number} is now a draft. Mark it ready once this work is pushed?",
+    )
+
+
 def _match(run: Run, pull: Pull, head: str, result: Verdict) -> None:
     if (
         pull.key.repository != run.repository
@@ -250,8 +267,8 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
         expected = candidate.branch_tip(run.root, run.destination_branch)
         if not expected:
             raise DeliveryError("The PR branch disappeared. Check its owner.")
-        if run.update_only and existing.draft:
-            raise DeliveryError(_NOW_DRAFT)
+        if question := _readiness(run, existing, result):
+            return question
         if run.feedback and existing.draft != run.feedback.draft:
             state = "draft" if existing.draft else "ready"
             if decision := gates.decide(
@@ -335,8 +352,8 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
     operation.editing = None
     keep_draft = result.draft or bool(run.feedback and run.feedback.draft)
     if current.draft and not keep_draft:
-        if run.update_only:
-            raise DeliveryError(_NOW_DRAFT)
+        if question := _readiness(run, current, result):
+            return question
         _target(run)
         operation.promoting = True
         records.save(run)
