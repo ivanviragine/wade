@@ -9,7 +9,7 @@ from wade.models.config import ProviderID
 from wade.models.continuity import Checkout
 from wade.models.daily import Association, DeliveryFact, LocalWork, ProjectFacts, TaskFact, Work
 from wade.models.run import Run
-from wade.services import associations, personal
+from wade.services import associations, personal, status_hints
 from wade.services.delivery import coordination, records, terminal
 
 
@@ -69,6 +69,11 @@ def progress(run: Run) -> DeliveryFact:
         else:
             question_action = "Answer the parked question"
     return DeliveryFact(
+        pending_moves={
+            a.when: a.status
+            for a in run.status_actions
+            if run.phase == "published" and status_hints.pending(run, a)
+        },
         question_action=question_action,
         run_id=run.id,
         terminal=terminal.identity(run),

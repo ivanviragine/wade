@@ -8,8 +8,10 @@ from contextlib import suppress
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+from wade.config.status import meaning
 from wade.git.activity import worktree_paths
 from wade.git.checkout import checkout_locations, origin_repository, snapshot
+from wade.git.delivery import local_default
 from wade.git.repo import GitError
 from wade.models.activity import Evidence, Location, Registration, Registry
 from wade.models.config import ProviderID
@@ -41,7 +43,6 @@ from wade.services.daily_views import (
     actions,
     after_link,
     command,
-    meaning,
     status_event,
     status_reason,
     transition,
@@ -72,9 +73,10 @@ def _local(project: Registration, day: date) -> ProjectFacts:
         and any(r.mode == "automatic" for r in facts.tracker.status_rules.values())
     ):
         with suppress(*project_setup.SETUP_ERRORS):
-            facts.automatic_status = (
-                project_setup.confirmed_tracker(project.root, project.common_dir) == facts.tracker
-            )
+            confirmed = project_setup.confirmed_settings(project.root, project.common_dir)
+            if confirmed and confirmed.provider == facts.tracker:
+                facts.automatic_status = True
+                facts.handoff_base = confirmed.project.base_branch or local_default(project.root)
     since = datetime.combine(day, datetime.min.time()).astimezone()
     today = day == date.today()
     until = datetime.combine(day + timedelta(days=1), datetime.min.time()).astimezone() - timedelta(
@@ -838,6 +840,24 @@ def start(path: Path, task_id: str) -> Work:
     raise personal.PersonalError("Task linked. Check the current checkout with wade status.")
 
 
+def _handoff(facts: ProjectFacts, base: str, status: str, deadline: float) -> bool:
+    """An ordinary PR may automate an open handoff only on the agreed branch."""
+    tracker = facts.tracker
+    if not tracker or tracker.name != ProviderID.CLICKUP or facts.handoff_base != base:
+        return False
+    if meaning(tracker, status) == "done":
+        return False
+    with suppress(ValueError, TimeoutError):
+        rows = daily_sources.list_statuses(tracker, timeout=provider.remaining(deadline))
+        choices = [row for row in rows if row.name.casefold() == status.casefold()]
+        return len(choices) == 1 and (choices[0].type or "").casefold() in (
+            "custom",
+            "open",
+            "active",
+        )
+    return False
+
+
 def collect(
     alias: str | None = None,
     *,
@@ -950,14 +970,21 @@ def collect(
                 item.status_event = event
                 item.status_reason = status_reason(item, event)
                 item.status_mode = tracker.rule(event).mode
-                # Managed writes belong to launch approval. An ordinary merged PR
-                # needs a person to say it covered the full task before closure.
-                if item.status_mode == "automatic" and (
-                    not by_alias[alias].automatic_status
-                    or any(row.delivery for row in item.local)
-                    or (event == "merged" and meaning(tracker, target) == "done")
-                ):
-                    item.status_mode = "suggest"
+                if item.status_mode == "automatic":
+                    managed = [row.delivery for row in item.local if row.delivery]
+                    if managed:
+                        if len(managed) != 1 or managed[0].pending_moves.get(event) != target:
+                            item.status_mode = "suggest"
+                    elif (
+                        not by_alias[alias].automatic_status
+                        or status_hints.used(item, event, target)
+                        or (
+                            event == "merged"
+                            and not _handoff(by_alias[alias], item.pulls[0].base, target, deadline)
+                        )
+                    ):
+                        # A link alone cannot establish full task coverage.
+                        item.status_mode = "suggest"
                 item.command = command(alias, task, target, item.pr_number)
         except (ValueError, OSError) as exc:
             coverage.append(

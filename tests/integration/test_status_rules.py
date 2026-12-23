@@ -21,6 +21,7 @@ from wade.utils.http import HTTPClient
 project = test_daily.project
 
 CONFIG = """version: 3
+project: {base_branch: feature/payments}
 provider:
   name: clickup
   api_token_env: CLIENT_CLICKUP
@@ -97,6 +98,8 @@ def test_personal_start_review_draft_and_qa_handoff(
         assert ready["suggestion"] == "Peer review" and ready["status_event"] == "ready"
         assert "PR #107" in ready["status_reason"]
     assert write.call_count == 1
+    assert sum(c.args[0] == "/api/v2/list/list" for c in read.call_args_list) == 1
+    assert "--pr 107" in cli("task", "sync", "86Ab", ok=False)
     assert "different PR" in cli("task", "sync", "86Ab", "--pr", "108", ok=False)
     assert "Verified" in cli("task", "sync", "PAY-142", "--pr", "107")
     assert "No automatic" in cli("task", "sync", "PAY-142")
@@ -125,7 +128,12 @@ def test_personal_start_review_draft_and_qa_handoff(
         merge_commit=head,
     )
     monkeypatch.setattr(task_status.github, "read", Mock(return_value=remote))
-    monkeypatch.setattr(task_status, "remote_target", lambda *args: ("main", remote.base, head))
+
+    def target(root: Path, requested: str) -> tuple[str, str, str]:
+        assert root == project and requested == "feature/payments"
+        return "main", requested, head
+
+    monkeypatch.setattr(task_status, "remote_target", target)
     assert "No matching" in cli("task", "close", "86Ab", "--apply", ok=False)
     task["subtasks"] = [{"status": {"status": "Open", "type": "open"}}]
     assert "child tasks" in cli("task", "sync", "86Ab", ok=False)
@@ -139,7 +147,6 @@ def test_personal_start_review_draft_and_qa_handoff(
         "Revising",
         "Ready for QA",
     ]
-    assert sum(c.args[0] == "/api/v2/list/list" for c in read.call_args_list) == 4
 
 
 @pytest.mark.parametrize(
@@ -247,4 +254,75 @@ def test_automation_is_canceled_if_the_project_changes_during_a_sync(
 
     monkeypatch.setattr(task_status, "_commit", replace_setup)
     assert "No automatic" in cli("task", "sync", "PAY-142")
+    write.assert_not_called()
+
+
+def test_disabled_destination_still_describes_the_stage(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = CONFIG.replace("mode: suggest, status: Revising", "mode: off, status: Revising")
+    task, _, write = prepare(project, monkeypatch, config=config)
+    task["status"]["status"] = "Revising"
+    cli("link", "PAY-142")
+    github(monkeypatch, [pull()])
+    assert result("status")["work"][0]["suggestion"] == "Peer review"
+    write.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "original,bad",
+    [("Peer review", "Waiting"), ("Peer review", "Building"), ("Ready for QA", "To Do")],
+)
+def test_conflicting_rules_are_caught_before_apply(original: str, bad: str) -> None:
+    source = CONFIG.replace("    in_progress:", "    blocked: [Waiting]\n    in_progress:")
+    with pytest.raises(ConfigError, match="status_rules"):
+        parse_settings(source.replace(original, bad).encode())
+
+
+def test_sync_respects_a_human_reversal_and_equivalent_names(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, _, write = prepare(project, monkeypatch)
+    cli("start", "86Ab")
+    task["status"]["status"] = "To Do"
+    (project / "change.txt").write_text("more work on the same link")
+    assert "No automatic" in cli("task", "sync", "86Ab")
+    assert result("today")["work"][0]["status_mode"] == "suggest"
+    assert write.call_count == 1
+    git("add", "change.txt")
+    git("commit", "-qm", "Work ready")
+    github(monkeypatch, [pull()])
+    task["status"]["status"] = "In Review"
+    assert result("today")["work"][0]["suggestion"] is None
+    task["status"]["status"] = "Building"
+    args = ("task", "sync", "PAY-142", "--pr", "107")
+    assert "Verified" in cli(*args)
+    task["status"]["status"] = "Building"
+    assert "No automatic" in cli(*args)
+    assert task["status"]["status"] == "Building" and write.call_count == 2
+    git("commit", "--allow-empty", "-qm", "New head")
+    github(monkeypatch, [pull()])
+    assert "Verified" in cli(*args)
+    assert write.call_count == 3
+
+
+@pytest.mark.parametrize("reason", ["wrong_base", "would_close", "offline"])
+def test_unproven_handoff_requires_a_decision(
+    project: Path, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    config = CONFIG.replace("Ready for QA", "Released") if reason == "would_close" else CONFIG
+    task, _, write = prepare(project, monkeypatch, config=config)
+    task["status"]["status"] = "Peer review"
+    cli("link", "PAY-142")
+    opened = pull(baseRefName="another" if reason == "wrong_base" else "feature/payments")
+    github(monkeypatch, [opened])
+    result("status")
+    github(monkeypatch, [dict(opened, state="MERGED", mergedAt=datetime.now(UTC).isoformat())])
+    if reason == "offline":
+        monkeypatch.setattr(
+            task_status.daily_sources, "list_statuses", Mock(side_effect=TimeoutError)
+        )
+    work = result("today")["work"][0]
+    assert work["status_mode"] == "suggest" and work["status_event"] == "merged"
+    assert "No automatic" in cli("task", "sync", "PAY-142", "--pr", "107")
     write.assert_not_called()

@@ -1126,14 +1126,26 @@ can prevent a move.
 
 - **In a delivery**, the launch question includes the automatic moves.
   Use `wade implement PAY-142 --edit` to change them for one run.
+  For a later PR change on GitHub, `wade task sync PAY-142 --pr 107`
+  can still use an approved move once. Deselecting it at launch
+  keeps it manual for that run.
 - **In your own session**, confirm your file through `wade init` or
   `wade config apply` and register the checkout with `wade repo add .`.
   An unconfirmed edit or an independent personal connection cannot enable
   automation. A linked edit or PR event can prompt the skill to run
-  `wade task sync PAY-142 --pr 107`. Omit `--pr` for work without a PR.
+  `wade task sync PAY-142 --pr 107`. Include the PR number for any move
+  based on that PR. Omit `--pr` for work without one.
   Sync applies at most one eligible automatic rule. It respects snooze
-  and dismissal. Closing a task after an ordinary PR still needs your
-  confirmation that the PR delivered everything.
+  and dismissal. After a teammate changes a status back, a later sync
+  leaves it alone for the same task link or PR head. WADE also keeps a
+  status the team already treats as equivalent.
+
+  An ordinary PR can hand off to an open QA status on the configured
+  base branch (or the repository default). Link the task before merge.
+  WADE checks the exact PR, destination, landed commit, blockers, child
+  tasks and current list. A handoff keeps the task open for verification.
+  Closing a task after an ordinary PR still needs your confirmation that
+  the PR delivered everything.
 - **For a direct correction**, use `wade task move PAY-142 "Waiting"`.
   This works on the configured ClickUp list without a run or a linked
   branch. Only open, non-completing destinations are eligible. The

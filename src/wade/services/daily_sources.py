@@ -20,7 +20,9 @@ from wade.models.activity import Exclusions, Registration
 from wade.models.config import ProviderID, Tracker
 from wade.models.continuity import Checkout, TaskKey
 from wade.models.daily import Association, CachedFeed, Coverage, Feed, ProjectFacts, TaskFact
+from wade.models.preferences import DirectoryItem, DirectoryQuery
 from wade.models.task import TaskState
+from wade.providers import clickup_directory
 from wade.providers import daily as sources
 from wade.providers.clickup import ClickUpProvider, MissingClickUpTokenError
 from wade.providers.github import GitHubProvider
@@ -47,6 +49,14 @@ PROVIDER_ERRORS = (
 )
 DEFAULT_SECONDS = 10
 _TIMEOUTS = (TimeoutError, subprocess.TimeoutExpired, httpx.TimeoutException)
+
+
+def list_statuses(tracker: Tracker, *, timeout: float = 10) -> tuple[DirectoryItem, ...]:
+    return clickup_directory.discover(
+        DirectoryQuery(list_id=tracker.settings["list_id"]),
+        token_env=tracker.api_token_env or "CLICKUP_API_TOKEN",
+        timeout=timeout,
+    ).items
 
 
 def read_one(

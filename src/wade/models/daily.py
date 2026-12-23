@@ -138,6 +138,7 @@ class DeliveryFact(_Fact):
     passed: bool | None
     delivered: AwareDatetime | None
     covers_task: bool
+    pending_moves: dict[StatusEvent, str] = Field(default_factory=dict, exclude=True)
     reviewers: tuple[str, ...] = ()
     bots: tuple[str, ...] = ()
     rounds: int = 0
@@ -173,6 +174,7 @@ class ProjectFacts(BaseModel):
     primary: Checkout
     tracker: Tracker | None
     automatic_status: bool = False
+    handoff_base: str | None = None
     local: dict[str, LocalWork] = Field(default_factory=dict)
     links: dict[str, Association] = Field(default_factory=dict)
     tasks: dict[TaskKey, TaskFact] = Field(default_factory=dict)

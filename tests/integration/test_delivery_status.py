@@ -377,7 +377,7 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
             """  status_rules:
     started: {mode: automatic}
     ready: {mode: automatic, status: Peer review}
-    draft: {mode: off}
+    draft: {mode: automatic}
     merged: {mode: automatic, status: Ready for QA}
   status_aliases:""",
         )
@@ -448,7 +448,7 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
     if mode == "deselect":
 
         def decline(_title: str, names: list[str], checked: tuple[int, ...]) -> list[int]:
-            assert len(names) == 3 and set(checked) == {0, 1, 2}
+            assert len(names) == 4 and set(checked) == {0, 1, 2, 3}
             return []
 
         monkeypatch.setattr("wade.ui.prompts.multi_select", decline)
@@ -463,17 +463,25 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
     assert saved.preview.key.task_id == "42" and saved.preview.custom_id == "PAY-142"
     assert json.loads(invoke("resume", "PAY-142", "--json"))["id"] == saved.id
     if mode == "automatic":
-        assert {a.when for a in saved.status_actions} == {"ready", "merged", "started"}
+        assert {a.when for a in saved.status_actions} == {"ready", "merged", "started", "draft"}
         assert "when the approved checkout is prepared" in question
         assert "Peer review" in question and "Ready for QA" in question
         assert writes == ["In Progress", "Peer review"]
+        # The operator marked the published PR a draft in the browser.
+        host.pull["isDraft"] = True
+        assert "Verified" in invoke("task", "sync", "PAY-142", "--pr", str(PR.number))
+        assert writes == ["In Progress", "Peer review", "In Progress"]
+        host.pull["isDraft"] = False
+        # The launch choice for ready was already spent, so offer rather than repeating it.
+        assert "No automatic" in invoke("task", "sync", "PAY-142", "--pr", str(PR.number))
         merge(host)
         assert "Verified" in task_status.preapproved(saved, "merged")
-        assert writes == ["In Progress", "Peer review", "Ready for QA"]
+        assert writes == ["In Progress", "Peer review", "In Progress", "Ready for QA"]
         assert "Verified" not in invoke("task", "sync", "PAY-142")
     elif mode == "deselect":
         assert not saved.status_actions and not writes
         assert "Peer review" not in question
+        assert "No automatic" in invoke("task", "sync", "PAY-142", "--pr", str(PR.number))
     elif mode == "standard":
         assert not saved.status_actions and writes == []
         assert "QA" in invoke("today") and writes == []

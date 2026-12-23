@@ -591,3 +591,25 @@ to Waiting with no branch or PR. Verify a live, open destination and the
 same task, workspace and list under the task lock. Completion still needs
 delivery evidence. A PR linked outside a managed run can prove a merge,
 but the developer still decides whether it finished the entire task.
+
+**Support changes made in the browser.** A PR can return to draft after
+the controller exits. A manual or skill-initiated sync names that PR
+and rechecks the launch, tracker and current PR against the published
+delivery. Share its per-event receipt with the controller so a later
+sync cannot repeat a spent launch permission. An operator can still
+choose another eligible move explicitly.
+
+**Respect a person's later correction.** Reuse the existing write
+receipts for personal automatic moves. Bind a start to the local task
+link and PR events to the task, PR identity, head and base. A failed or
+uncertain write can be checked and retried explicitly. Later edits alone
+cannot repeat a start. Leave equivalent aliases alone.
+
+**An open handoff is separate from completion.** A regular linked PR can
+automate a deliberately configured non-completing handoff on the approved
+project base or repository default. Verify its destination, merge ancestry,
+task link, blockers, children and live status type. Another destination or
+an unavailable status list leaves a suggestion. A branch link cannot prove
+the PR covered every requirement. Only the developer can confirm that
+ordinary work finished the task. A managed delivery uses its recorded
+coverage and approved destination.

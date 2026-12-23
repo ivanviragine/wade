@@ -1,0 +1,66 @@
+"""Map project stages and event destinations without contacting a tracker."""
+
+from __future__ import annotations
+
+from wade.models.config import ProviderID, StatusEvent, Tracker
+
+EVENT_STAGE: dict[StatusEvent, str] = {
+    "started": "in_progress",
+    "ready": "in_review",
+    "draft": "in_progress",
+    "merged": "done",
+}
+
+
+def status_names(tracker: Tracker) -> dict[str, tuple[str, ...]]:
+    if tracker.name == ProviderID.MARKDOWN:
+        return {"todo": ("open",), "in_progress": ("in_progress",), "done": ("closed",)}
+    if tracker.name != ProviderID.CLICKUP:
+        return {"todo": ("open",), "done": ("closed",)}
+    names: dict[str, tuple[str, ...]] = {
+        "todo": ("To Do", "Open", "Backlog"),
+        "in_progress": ("In Progress",),
+        "in_review": ("In Review",),
+        "blocked": ("Blocked",),
+        "done": ("Done", "Closed"),
+    }
+    names.update(tracker.status_aliases.items())
+    for event, rule in tracker.status_rules.items():
+        # A merge can hand off to QA. Only the explicit done aliases mean done.
+        if event != "merged" and rule.status:
+            stage = EVENT_STAGE[event]
+            names[stage] = (*names[stage], rule.status)
+    return names
+
+
+def meaning(tracker: Tracker, status: str) -> str | None:
+    states = [
+        k
+        for k, options in status_names(tracker).items()
+        if status.casefold() in {name.casefold() for name in options}
+    ]
+    if len(states) > 1:
+        raise ValueError(
+            f"Ambiguous status {status!r} maps to {', '.join(states)}. Check status_aliases."
+        )
+    return states[0] if states else None
+
+
+def destination(tracker: Tracker, event: StatusEvent) -> str | None:
+    rule = tracker.rule(event)
+    if rule.mode == "off" or (tracker.name != ProviderID.CLICKUP and event != "merged"):
+        return None
+    status = rule.status or status_names(tracker)[EVENT_STAGE[event]][0]
+    stage = meaning(tracker, status)
+    if event == "merged" and stage in ("todo", "blocked"):
+        raise ValueError("Choose a completion or handoff status for merged work.")
+    return status
+
+
+def validate_rules(tracker: Tracker) -> None:
+    """Flag conflicting event destinations at setup, before any work starts."""
+    if tracker.status_rules:
+        for event, rule in tracker.status_rules.items():
+            if rule.status:
+                meaning(tracker, rule.status)
+            destination(tracker, event)

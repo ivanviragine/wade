@@ -6,6 +6,7 @@ import shlex
 from collections import Counter
 from datetime import date
 
+from wade.config.status import EVENT_STAGE, destination, meaning
 from wade.models.activity import Evidence
 from wade.models.config import ProviderID, StatusEvent, Tracker
 from wade.models.daily import Action, Daily, LocalWork, ReportLine, Standup, TaskFact, Work
@@ -86,59 +87,6 @@ def after_link(row: LocalWork, commit: Evidence) -> bool:
     )
 
 
-_STAGE: dict[StatusEvent, str] = {
-    "started": "in_progress",
-    "ready": "in_review",
-    "draft": "in_progress",
-    "merged": "done",
-}
-
-
-def status_names(tracker: Tracker) -> dict[str, tuple[str, ...]]:
-    if tracker.name == ProviderID.MARKDOWN:
-        return {"todo": ("open",), "in_progress": ("in_progress",), "done": ("closed",)}
-    if tracker.name != ProviderID.CLICKUP:
-        return {"todo": ("open",), "done": ("closed",)}
-    names: dict[str, tuple[str, ...]] = {
-        "todo": ("To Do", "Open", "Backlog"),
-        "in_progress": ("In Progress",),
-        "in_review": ("In Review",),
-        "blocked": ("Blocked",),
-        "done": ("Done", "Closed"),
-    }
-    names.update(tracker.status_aliases.items())
-    for event, rule in tracker.status_rules.items():
-        # A merge can hand off to QA. Only the explicit done aliases mean done.
-        if event != "merged" and rule.mode != "off" and rule.status:
-            stage = _STAGE[event]
-            names[stage] = (*names[stage], rule.status)
-    return names
-
-
-def meaning(tracker: Tracker, status: str) -> str | None:
-    states = [
-        k
-        for k, options in status_names(tracker).items()
-        if status.casefold() in {name.casefold() for name in options}
-    ]
-    if len(states) > 1:
-        raise ValueError(
-            f"Ambiguous status {status!r} maps to {', '.join(states)}. Check status_aliases."
-        )
-    return states[0] if states else None
-
-
-def destination(tracker: Tracker, event: StatusEvent) -> str | None:
-    rule = tracker.rule(event)
-    if rule.mode == "off" or (tracker.name != ProviderID.CLICKUP and event != "merged"):
-        return None
-    status = rule.status or status_names(tracker)[_STAGE[event]][0]
-    stage = meaning(tracker, status)
-    if event == "merged" and stage in ("todo", "blocked"):
-        raise ValueError("Choose a completion or handoff status for merged work.")
-    return status
-
-
 def transition(task: TaskFact, tracker: Tracker, event: StatusEvent) -> str | None:
     if task.closed or task.blocked is not False:
         return None
@@ -156,7 +104,7 @@ def transition(task: TaskFact, tracker: Tracker, event: StatusEvent) -> str | No
         return None
     if (event == "started" and current != "todo") or (event == "draft" and current != "in_review"):
         return None
-    if current == _STAGE[event] and not tracker.rule(event).status:
+    if current == EVENT_STAGE[event]:
         return None
     return status
 

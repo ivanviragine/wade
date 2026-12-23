@@ -210,6 +210,7 @@ def run_task(
         selected: tuple[StatusAction, ...] = task_status.automatic(result)
         request_review = False
         if edit:
+            selected = ()
             if not approval.can_confirm() or not prompts.is_tty():
                 raise ValueError("Edit the preview in a separate interactive terminal.")
             names = delivery_preview.choices(result)
@@ -235,11 +236,7 @@ def run_task(
                 defaults = task_status.automatic(result)
                 checked = tuple(i for i, item in enumerate(actions) if item in defaults)
                 title = "Include optional actions in launch approval"
-                picks = (
-                    prompts.multi_select(title, options, checked)
-                    if checked
-                    else prompts.multi_select(title, options)
-                )
+                picks = prompts.multi_select(title, options, checked)
                 selected = tuple(actions[i] for i in picks if i < len(actions))
                 request_review = len(actions) in picks
             display_preview(result)

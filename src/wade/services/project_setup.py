@@ -309,11 +309,16 @@ def _matching_file(root: Path, receipt: SetupApproval) -> bytes | None:
     return local if local and hashlib.sha256(local).hexdigest() == receipt.digest else None
 
 
-def confirmed_tracker(root: Path, common: Path) -> Tracker | None:
+def confirmed_settings(root: Path, common: Path) -> DeliveryConfig | None:
     """For personal actions only. Confirmation never replaces remote delivery rules."""
     receipt = _receipt(root, safe_state.read_state_file(common, _APPROVAL, _RECORD))
     content = _matching_file(root, receipt) if receipt else None
-    return parse_settings(content).provider if content else None
+    return parse_settings(content) if content else None
+
+
+def confirmed_tracker(root: Path, common: Path) -> Tracker | None:
+    confirmed = confirmed_settings(root, common)
+    return confirmed.provider if confirmed else None
 
 
 def _approved_file(root: Path, receipt: SetupApproval) -> bytes | None:
