@@ -54,7 +54,9 @@ def _read(client: HTTPClient, query: DirectoryQuery) -> Directory:
     return Directory(kind="workspaces", items=tuple(_item(row) for row in _rows(teams, "teams")))
 
 
-def discover(query: DirectoryQuery, *, token_env: str = "CLICKUP_API_TOKEN") -> Directory:
+def discover(
+    query: DirectoryQuery, *, token_env: str = "CLICKUP_API_TOKEN", timeout: float = 10
+) -> Directory:
     """The caller selects one parent at a time. Never scan every list on startup."""
     if sum(bool(item) for item in (query.workspace, query.space, query.list_id)) > 1:
         raise ValueError("Select just one workspace, space or list to browse.")
@@ -70,7 +72,7 @@ def discover(query: DirectoryQuery, *, token_env: str = "CLICKUP_API_TOKEN") -> 
         raise MissingClickUpTokenError(message + " before browsing ClickUp.")
     try:
         with HTTPClient(
-            base_url="https://api.clickup.com", headers={"Authorization": token}, timeout=10
+            base_url="https://api.clickup.com", headers={"Authorization": token}, timeout=timeout
         ) as client:
             return _read(client, query)
     except APIError as exc:

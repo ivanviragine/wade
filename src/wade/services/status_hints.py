@@ -8,13 +8,52 @@ from pathlib import Path
 
 from pydantic import AwareDatetime, BaseModel
 
+from wade.config.status import meaning
 from wade.models.config import Tracker
 from wade.models.continuity import TaskKey
-from wade.models.daily import TaskFact
+from wade.models.daily import TaskFact, Work
+from wade.models.run import Run, StatusAction
 from wade.services import associations
-from wade.services.daily_views import meaning, transition
+from wade.services.daily_views import transition
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
+
+RECEIPTS = ("status", "writes")
+
+
+def action_file(owner: str, event: str, target: str) -> str:
+    # Two approved events may intentionally share a destination.
+    name = f"{event}:{target}"
+    return owner + "-" + hashlib.sha256(name.encode()).hexdigest() + ".json"
+
+
+def personal_event(work: Work) -> str:
+    """An edit or refresh isn't a new start. A new PR head is new work."""
+    assert work.task
+    source: tuple[object, ...]
+    if work.pulls:
+        pull = work.pulls[0]
+        source = (pull.key, pull.node_id, pull.head, pull.base)
+    else:
+        source = tuple((w.location.common_dir, w.location.branch, w.linked_at) for w in work.local)
+    data = repr((work.task.key, source)).encode()
+    return "personal-" + hashlib.sha256(data).hexdigest()
+
+
+def used(work: Work, event: str, target: str) -> bool:
+    name = action_file(personal_event(work), event, target)
+    return safe_state.read_state_file(Path.home(), RECEIPTS, name) is not None
+
+
+def pending(run: Run, action: StatusAction) -> bool:
+    """A late PR event may use an unspent, explicitly approved launch choice."""
+    return (
+        action in run.status_actions
+        and any(a.action == "launch" and action in a.status_actions for a in run.approvals)
+        and not safe_state.read_state_file(
+            Path.home(), RECEIPTS, action_file(run.id, action.when, action.status)
+        )
+    )
 
 
 class Notice(BaseModel):
@@ -94,7 +133,7 @@ def observe(
     """A later offline edit can make a clean pending checkout actionable."""
     stage = meaning(tracker, task.status)
     if not status and allow_edits and stage == "todo":
-        status = transition(task, tracker, "in_progress")
+        status = transition(task, tracker, "started")
     if task.closed or task.blocked is not False:
         stage = None
     return _remember(common, task, status, stage=stage, pr=pr)

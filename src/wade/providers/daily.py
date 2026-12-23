@@ -49,6 +49,7 @@ _GITHUB = """query($owner:String!, $name:String!) {
   viewer { login }
   repository(owner:$owner, name:$name) {
     nameWithOwner
+    defaultBranchRef { name }
     pullRequests(first:25, orderBy:{field:UPDATED_AT, direction:DESC}) {
       pageInfo{hasNextPage}
       nodes { ...DailyPull }
@@ -274,7 +275,13 @@ def github(repository: str, deadline: float, *, requested: int | None = None) ->
             raise ValueError("GitHub returned a different PR.")
         if not any(p.key == specific.key for p in pulls):
             pulls = (*pulls, specific)
-    return Feed(observed_at=datetime.now(UTC), tasks=tasks, pulls=pulls, gaps=tuple(sorted(gaps)))
+    return Feed(
+        observed_at=datetime.now(UTC),
+        default_branch=(repo.get("defaultBranchRef") or {}).get("name"),
+        tasks=tasks,
+        pulls=pulls,
+        gaps=tuple(sorted(gaps)),
+    )
 
 
 def blocked_by(ids: list[str], completed: dict[str, bool] | None) -> bool | None:

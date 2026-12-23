@@ -569,3 +569,53 @@ first-run exception.
 cockpit reuse a previously confirmed credential name or the standard
 ClickUp variable. An arbitrary name on a discovery request would let a
 caller forward an unrelated environment variable to ClickUp.
+
+## Status rules for personal and managed work
+
+**Choose the event independently of the team's name for a status.**
+An open handoff such as Ready for QA may follow a verified merge. Treating
+it as an alias of Done would make an active task look finished. Events
+supply the evidence, aliases describe a stage, and an optional destination
+handles exceptions. Explicit GitHub merge rules require a reference even
+on the default branch to keep GitHub's automatic closure from taking over.
+
+**Give habits a predictable trigger.** The writer launch already shows the
+operator the actions a run may take. Include configured automatic moves in
+that question and allow deselecting them. For ordinary branch work, start
+and sync can use an exact confirmed local setup. A project file that changed
+since confirmation can suggest moves. Managed launches retain their own
+choices. Browsing the day and recording edits have no remote side effects.
+
+**Keep simple corrections simple.** A developer may ask to move a task
+to Waiting with no branch or PR. Verify a live, open destination and the
+same task, workspace and list under the task lock. Completion still needs
+delivery evidence. A PR linked outside a managed run can prove a merge,
+but the developer still decides whether it finished the entire task.
+
+**Support changes made in the browser.** A PR can return to draft after
+the controller exits. A manual or skill-initiated sync names that PR
+and rechecks the launch, tracker and current PR against the published
+delivery. Share its per-event receipt with the controller so a later
+sync cannot repeat a spent launch permission. An operator can still
+choose another eligible move explicitly.
+
+**Respect a person's later correction.** Reuse the existing write
+receipts for personal automatic moves. Bind a start to the local task
+link and PR events to the task, PR identity, head and base. A failed or
+uncertain write can be checked and retried explicitly. Later edits alone
+cannot repeat a start. Leave equivalent aliases alone.
+
+**An open handoff is separate from completion.** A regular linked PR can
+automate a deliberately configured non-completing handoff on the approved
+project base or repository default. Verify its destination, merge ancestry,
+task link, blockers, children and live status type. Another destination or
+an unavailable status list leaves a suggestion. A branch link cannot prove
+the PR covered every requirement. Only the developer can confirm that
+ordinary work finished the task. A managed delivery uses its recorded
+coverage and approved destination.
+
+**Key each approval by its event and its destination.** A ready PR
+and a merged PR may both hand off to QA with a draft in between. Each
+move has its own receipt. For the default target, read GitHub's
+`defaultBranchRef` in the existing PR query. Some checkouts have no
+local `origin/HEAD`. The final write still verifies the live Git target.

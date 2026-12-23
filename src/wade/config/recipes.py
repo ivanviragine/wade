@@ -9,6 +9,7 @@ from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
+from wade.config.status import validate_rules
 from wade.models.published import TRIGGERS
 from wade.models.recipe import (
     DeliveryConfig,
@@ -82,6 +83,10 @@ def parse_settings(content: bytes) -> DeliveryConfig:
         ]
         raise ConfigError("Invalid .wade.yml\n" + "\n".join(problems)) from None
 
+    try:
+        validate_rules(config.provider)
+    except ValueError as exc:
+        raise ConfigError(f"Invalid provider.status_rules. {exc}") from None
     if config.project.base_branch is not None and not is_valid_git_ref(config.project.base_branch):
         raise ConfigError("Invalid project.base_branch. Provide a branch name such as feature/api.")
     recipes = config.recipes

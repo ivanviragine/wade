@@ -6,7 +6,7 @@ import re
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 
 class ProviderID(StrEnum):
@@ -26,12 +26,40 @@ class ProviderConfig(BaseModel):
     settings: dict[str, str] = {}
 
 
+StatusEvent = Literal["started", "ready", "draft", "merged"]
+StatusMode = Literal["suggest", "automatic", "off"]
+
+
+class StatusRule(BaseModel, frozen=True, extra="forbid"):
+    """An event can have its own destination without changing the meaning of completion."""
+
+    mode: StatusMode = "suggest"
+    status: str | None = None
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def yaml_off(cls, value: object) -> object:
+        # PyYAML reads an unquoted off as false.
+        return "off" if value is False else value
+
+    @field_validator("status")
+    @classmethod
+    def native_name(cls, value: str | None) -> str | None:
+        if value is not None and (not value.strip() or value.strip() != value or "\n" in value):
+            raise ValueError("Use a status name without blank lines or surrounding spaces.")
+        return value
+
+
 class Tracker(ProviderConfig, frozen=True, extra="forbid"):
     """Keep credentials out of the project file. Only store their environment name."""
 
     status_aliases: dict[
         Literal["todo", "in_progress", "in_review", "blocked", "done"], tuple[str, ...]
     ] = {}
+    status_rules: dict[StatusEvent, StatusRule] = {}
+
+    def rule(self, event: StatusEvent) -> StatusRule:
+        return self.status_rules.get(event, StatusRule())
 
     @model_validator(mode="after")
     def validate_scope(self) -> Tracker:
@@ -51,6 +79,10 @@ class Tracker(ProviderConfig, frozen=True, extra="forbid"):
         }
         if self.settings.keys() - allowed[self.name]:
             raise ValueError("Unsupported provider setting. Keep tokens in the environment.")
+        if self.name != ProviderID.CLICKUP and any(
+            event != "merged" or rule.status for event, rule in self.status_rules.items()
+        ):
+            raise ValueError("This tracker supports only a merged rule with no status override.")
         if self.name == ProviderID.CLICKUP and not all(
             self.settings.get(key, "").strip() for key in ("team_id", "list_id")
         ):

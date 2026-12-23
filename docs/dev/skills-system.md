@@ -34,6 +34,9 @@ chat replies into explicit status actions and local reminder controls.
 For “here”, inspect `resume --repo . --json` before relaying a terminal
 command that could continue delivery. A project alias includes sibling
 worktrees. Preserve any PR selector on a status response.
+During work, the skill can sync one visible automatic rule or apply a
+directly requested open ClickUp status. It must preserve an event's PR
+and never turn a failed verification into a direct correction.
 The four shortcuts stay read-only. Test the rendered commands with the
 interpreter recorded during registration, including paths containing spaces.
 

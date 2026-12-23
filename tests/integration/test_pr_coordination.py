@@ -212,7 +212,9 @@ def deliver(
     if edit:
         monkeypatch.setattr(prompts, "is_tty", lambda: True)
         monkeypatch.setattr(prompts, "select", lambda *a: 0)
-        monkeypatch.setattr(prompts, "multi_select", lambda _, names: list(range(len(names))))
+        monkeypatch.setattr(
+            prompts, "multi_select", lambda _, names, checked: list(range(len(names)))
+        )
     args = ["--edit"] if edit else []
     if not quick:
         args += ["--recipe", "feature", "--use-brief"]

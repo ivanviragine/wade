@@ -131,7 +131,10 @@ def close(run: Run) -> Reply:
             if reply.kind == "published" and run.feedback:
                 reply = feedback.finish(run, reply)
             if reply.kind == "published" and run.status_actions:
-                note = task_status.preapproved(run, "ready")
+                confirmed = run.publication.confirmed
+                note = task_status.preapproved(
+                    run, "draft" if confirmed and confirmed.draft else "ready"
+                )
                 return reply.model_copy(update={"message": reply.message + note})
             return reply
         except publication.BaseMovedError:
@@ -155,14 +158,16 @@ def start(
     request: Preview,
     *,
     continuation: str,
-    status_actions: tuple[StatusAction, ...] = (),
+    status_actions: tuple[StatusAction, ...] | None = None,
     adopted: adoption.Offer | None = None,
     request_review: bool = False,
 ) -> Reply:
     if adopted:
         request = adoption.existing_work(request)
     run = preparation.propose(path, request)
-    run.status_actions = status_actions
+    run.status_actions = (
+        task_status.automatic(request) if status_actions is None else status_actions
+    )
     if adopted:
         if request.recipe.test_writer:
             raise DeliveryError(

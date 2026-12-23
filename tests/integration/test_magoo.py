@@ -328,7 +328,7 @@ def test_optional_review_selected_at_launch_has_a_status_command(
     settings(dev, pr=1, optional=True)
     monkeypatch.setattr(prompts, "is_tty", lambda: True)
     monkeypatch.setattr(prompts, "select", lambda _, names: names.index("quick-fix"))
-    monkeypatch.setattr(prompts, "multi_select", lambda _, names: [len(names) - 1])
+    monkeypatch.setattr(prompts, "multi_select", lambda _, names, checked: [len(names) - 1])
     assert "Local Magoo review" in invoke("implement", "42", "--edit")
     assert "Close the writer" in (dev.root.parent / "first").read_text()
     assert status_command(dev) in invoke("resume", "--pr", "107")

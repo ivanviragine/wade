@@ -31,7 +31,12 @@ def reference(request: Preview, *, partial: bool = False) -> str:
     ref = TaskReference(provider=request.key.provider, task_id=request.key.task_id)
     if not ref.is_github_issue:
         return "Refs " + ref.label
-    if partial or request.task.keep_open or request.target.base != request.target.default_branch:
+    if (
+        partial
+        or request.task.keep_open
+        or request.target.base != request.target.default_branch
+        or "merged" in request.target.config.provider.status_rules
+    ):
         return f"Refs {ref.label}"
     return ref.reference_line(True)
 

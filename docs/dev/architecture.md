@@ -121,9 +121,23 @@ personal closure. A managed run still requires its own coverage proof.
 declines. `services/reminders.py` keeps branch counters and session cooldowns
 locally. Crossby formats immediate context or one Stop follow-up. The skill
 refreshes the evidence and handles the conversation. The hooks never call a
-provider. Only `task update --status` and `task close` accept `--apply` as a
-conversational decision. Both use the same refreshed evidence, write lock
-and readback as the terminal path. Other approvals stay in `services/approval.py`.
+provider. `task update --status`, `task move` and `task close` accept
+`--apply` as a conversational decision. They share the terminal path's
+revalidation, task lock and readback. Other approvals stay in
+`services/approval.py`.
+
+`daily_views.status_event` identifies observed work. `config/status.py`
+validates the project's event destinations and maps native names.
+`daily_views.transition` checks eligibility. A named
+handoff on merge requires the same head, scope and ancestry checks as
+closure. It can leave the task open. Only a confirmed project file enables
+personal automation, and only through start or one explicit task sync.
+Direct corrections are limited to verified open choices on the task's own
+configured list. A launch approval records each selected event and status
+separately. A later draft or ready event can consume an unspent approval
+through a sync pinned to that PR. It uses the same write receipt as the
+controller. Explicit GitHub merge policies use references so that a closing
+keyword cannot supersede the policy.
 
 ### Local continuity
 
