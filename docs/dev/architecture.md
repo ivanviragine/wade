@@ -208,9 +208,34 @@ planning, writing, checks and the three review stages.
 `services/cockpit_server.py` serves the packaged files in `templates/cockpit/`
 and the shared `assets/wade.png` logo. The header and tab icon work offline.
 Use `services/cockpit_actions.py` to validate choices in the current view,
-then hand the action to the foreground terminal. The browser cannot supply
-a terminal decision. Keep private links, user content and full responses out
+then start a job. Keep private links, user content and full responses out
 of logs.
+
+A job is one browser action in its own process, so it outlives the page and
+the server. `services/jobs.py` holds both sides.
+
+| Side | Writes | Reads |
+| --- | --- | --- |
+| Server and `wade jobs` | The first record. Then an answer, stop or finish request | The record, lock and private terminal ticket |
+| `services/job_worker.py` | The record, its lock, the ticket and a private log | Requests |
+
+Files live in the Git common directory under `.wade/delivery/jobs`,
+`job-requests` and `job-terminals`. The next start deletes jobs that ended
+over a week ago. A lock beside the record marks a live job. The kernel
+releases it on any exit, and a read-only sandbox can check it. Short locks
+stay in the temp folder because a sandboxed `wade submit` can write there.
+
+`Run.job` and `PlanRun.job` link delivery work to the job that owns it.
+`records.controller_alive` needs a live PID and, for a job, its lock.
+A pending delivery decision stays in the run. `services/job_views.py` shows
+it as a question and answers it through `handoff.decide`, like `wade resume`.
+Other prompts wait in the job. An explicit stop raises `jobs.Stopped`, which
+unwinds like Ctrl+C and marks the open attempt cancelled. A killed job shows
+as interrupted, and its work resumes from the saved run.
+
+The page uses ES modules without a build step. `dom.js` builds plain-text
+nodes, `api.js` holds the key, `jobs.js` watches running actions and
+`terminal.js` embeds a Crossby terminal. Polling reads local files only.
 
 `services/cockpit.py` projects attempt metadata from the same filtered
 `outcomes.collect` result as the review reports. Only current cards receive
@@ -228,7 +253,8 @@ discards cached readings. Keep provider identities out of the display models.
 `services/delivery/terminal.py` uses Crossby's public terminal API for
 interactive writers on PTY hosts. Check the live owner and child on each
 attachment. A reload, multiple tabs or a stale link cannot create a second
-writer. For redirected input or output and hosts without PTYs, start the
+writer. In a job, `terminal.converse` also runs the planner and Comitia this
+way, without a console to mirror. In the CLI, for redirected input or output and hosts without PTYs, start the
 ordinary child and offer checkpoint recovery. Choose the launch path once.
 See [browser attachment tests](testing.md#test-browser-attachment).
 

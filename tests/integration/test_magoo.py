@@ -265,7 +265,7 @@ def test_pr_only_feedback_without_comments_does_not_reset_rounds(
     )
     out = invoke("feedback", "--pr", "107", "--recipe", "quick-fix")
     assert "Ready for review" in out and "approve another full round" in out, out
-    assert "launching terminal" in (dev.root.parent / "fixed-reply").read_text()
+    assert "Close the writer so WADE can continue" in (dev.root.parent / "fixed-reply").read_text()
     assert site.head != first and dev.mutations.count("createPullRequest") == 1
     assert not site.requests and len(reviews(panel)) == 1
     assert json.loads(invoke(*MERGE, "--json"))["blockers"]

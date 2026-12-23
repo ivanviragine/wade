@@ -5,9 +5,8 @@ from __future__ import annotations
 import shlex
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
-from queue import Queue
 from unittest.mock import Mock
 
 import httpx
@@ -18,9 +17,9 @@ from tests.integration import test_daily, test_delivery_status
 from tests.integration.delivery_project import fake_writer
 from tests.integration.test_daily import cli, git, result
 from tests.integration.test_delivery import SUBMIT, Host
-from wade.cli.cockpit import _execute
-from wade.models.cockpit import Click, Overview
-from wade.services import approval, cockpit, cockpit_actions, personal
+from wade.models.cockpit import Click, Operation, Overview
+from wade.models.job import Job
+from wade.services import approval, cockpit, cockpit_actions, job_worker, jobs, personal
 from wade.services.cockpit_server import CockpitServer
 from wade.utils.http import HTTPClient
 
@@ -58,6 +57,17 @@ def select(view: Overview, kind: str, task: str = "42") -> Click:
         if control.kind == kind
     ]
     return Click(id=choice.id)
+
+
+def execute(op: Operation) -> str:
+    """Do the work of a browser job here, so in-process fixtures stay in place."""
+    target = cockpit_actions.request(op)
+    common = target.registration.common_dir
+    job = Job(project=op.control.project, label="", subject="", common=common, request=target)
+    with suppress(RuntimeError):
+        job_worker.perform(job)
+    assert job.ended
+    return job.message
 
 
 def client(project: Path, monkeypatch: pytest.MonkeyPatch) -> Mock:
@@ -106,14 +116,14 @@ def test_browser_links_only_the_offered_branch_and_recovers_the_same_checkpoint(
             ("status", "wade task update PAY-142 --repo client --status 'In Review' --pr 107"),
         ):
             response = tab.post("/api/action", json={"id": current[kind]}).json()
-            assert response["command"] == command and not response["running"]
-        assert not ui.results
+            assert response["command"] == command and not response["job"]
+        assert not ui.started
 
     with CockpitServer("client", offline=True, quota=None) as ui, browser(ui) as tab:
         assert set(refresh(tab)) == {"task", "pr"}
 
 
-def test_status_uses_one_foreground_decision_and_fresh_evidence(
+def test_status_uses_one_job_and_fresh_evidence(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     raw = client(project, monkeypatch)("/api/v2/task/86Ab", timeout=1)
@@ -123,28 +133,25 @@ def test_status_uses_one_foreground_decision_and_fresh_evidence(
     write = Mock(side_effect=lambda path, *, json: raw["status"].update(json))
     monkeypatch.setattr(HTTPClient, "put", write)
     with CockpitServer("client", offline=False, quota=None) as ui, browser(ui) as tab:
-        ui.operator = Queue(maxsize=1)
+        ui.launches = True
+        spawn = Mock(return_value=["true"])
+        monkeypatch.setattr(jobs, "_command", spawn)
         controls = refresh(tab)
         request = {"id": controls["status"]}
-        for _ in range(2):
-            assert tab.post("/api/action", json=request).json()["running"]
-        assert ui.operator.qsize() == 1
-        assert tab.post("/api/action", json={"id": controls["start"]}).json()["command"]
-        assert tab.post("/api/progress", json={"id": controls["start"]}).status_code == 409
+        [first] = {tab.post("/api/action", json=request).json()["job"] for _ in range(2)}
+        # Another tab refreshed. The same work joins the action that already owns it.
+        controls = refresh(tab)
+        assert tab.post("/api/action", json={"id": controls["status"]}).json()["job"] == first
+        spawn.assert_called_once()
+        assert tab.post("/api/action", json={"id": controls["start"]}).json()["job"] != first
         approve.assert_not_called()
         write.assert_not_called()
-        # A refresh can replace the cards while the terminal already owns this action.
-        refresh(tab)
-        ui.results[request["id"]] = _execute(ui.operator.get_nowait())
-        observed = tab.post("/api/progress", json=request).json()
-        assert not observed["running"] and "Verified PAY-142" in observed["message"]
+        assert ui.view
+        op = cockpit_actions.select(ui.view, Click(id=controls["status"]))
+        assert "Verified PAY-142" in execute(op)
         approve.assert_called_once()
         write.assert_called_once_with("/api/v2/task/86Ab", json={"status": "In Review"})
-        fresh = refresh(tab)
-        assert "status" not in fresh
-        # A second tab can start work before the first gets its next progress response.
-        assert tab.post("/api/action", json={"id": fresh["start"]}).json()["running"]
-        assert tab.post("/api/progress", json=request).raise_for_status().json() == observed
+        assert "status" not in refresh(tab)
 
 
 def test_start_and_resume_by_task_and_pr_reuse_one_controller(
@@ -153,18 +160,15 @@ def test_start_and_resume_by_task_and_pr_reuse_one_controller(
     test_delivery_status.register(monkeypatch)
     test_delivery_status.github_view(host, monkeypatch)
     fake_writer(host.root, monkeypatch, "echo first > fix.py\n")
-    show = Mock()
     monkeypatch.chdir(host.root.parent)
 
     def act(kind: str) -> str:
         view = cockpit.overview("client", offline=False, quota=None)
         operation = cockpit_actions.select(view, select(view, kind))
         assert cockpit_actions.local_action(operation) is None
-        return cockpit_actions.foreground(operation, show).message
+        return execute(operation)
 
     assert act("start")
-    show.assert_called_once()
-    assert show.call_args.args[0].key.task_id == "42"
     assert host.prompt.called
     saved = host.saved()
     assert saved.phase == "parked" and (saved.checkout / "fix.py").exists()
@@ -180,7 +184,6 @@ def test_start_and_resume_by_task_and_pr_reuse_one_controller(
     for kind in ("pr", "task"):
         assert "/pull/107" in act(kind)
     assert host.saved().id == saved.id and not (saved.checkout.parent / "unexpected").exists()
-    show.assert_called_once()
 
 
 def test_stale_suggestion_cannot_move_a_different_task(
@@ -197,7 +200,7 @@ def test_stale_suggestion_cannot_move_a_different_task(
     )
     approve = Mock(return_value=True)
     monkeypatch.setattr(approval, "confirm_action", approve)
-    assert "refresh" in _execute(op).message
+    assert "Refresh" in execute(op)
     approve.assert_not_called()
 
 
@@ -210,10 +213,10 @@ def test_stale_run_card_never_selects_a_replacement_writer(
     view = cockpit.overview("client", offline=False, quota=None)
     start = cockpit_actions.select(view, select(view, "start"))
     host.prompt.return_value = False
-    assert "declined" in _execute(start).message
+    assert "declined" in execute(start)
     assert not host.mutations
     host.prompt.return_value = True
-    assert _execute(start).message
+    assert execute(start)
     saved = host.saved()
     view = cockpit.overview("client", offline=False, quota=None)
     op = cockpit_actions.select(view, select(view, "task"))
@@ -225,7 +228,8 @@ def test_stale_run_card_never_selects_a_replacement_writer(
         update={"delivery": row.delivery.model_copy(update={"run_id": "superseded"})}
     )
     fake_writer(host.root, monkeypatch, "touch ../unexpected\n")
-    assert "refresh" in _execute(op).message
+    with pytest.raises(ValueError, match="Refresh"):
+        cockpit_actions.request(op)
     assert not (saved.checkout.parent / "unexpected").exists()
     assert host.saved() == saved
 
@@ -239,13 +243,13 @@ def test_cancel_launch_prompt_leaves_cockpit_available(
     view = cockpit.overview("client", offline=False, quota=None)
     op = cockpit_actions.select(view, select(view, "start"))
     host.prompt.side_effect = typer.Exit(1)
-    assert "cancel" in _execute(op).message.lower()
+    assert "Cancelled" in execute(op)
     host.prompt.side_effect = RuntimeError("PRIVATE")
-    interrupted = _execute(op).message
-    assert "interrupted" in interrupted and "PRIVATE" not in interrupted
+    interrupted = execute(op)
+    assert "Interrupted (RuntimeError)" in interrupted and "PRIVATE" not in interrupted
     host.prompt.side_effect = None
     host.prompt.return_value = False
-    assert "declined" in _execute(op).message
+    assert "declined" in execute(op)
     assert not host.mutations
 
 
@@ -259,11 +263,9 @@ def test_new_daily_exclusion_hides_the_old_start_control_before_preview(
     op = cockpit_actions.select(view, select(view, "start"))
     config = host.root / ".wade.yml"
     config.write_text(config.read_text() + "\nexclude: {tasks: ['42']}\n")
-    show = Mock()
     host.prompt.return_value = False
     with pytest.raises(ValueError, match="Refresh"):
-        cockpit_actions.foreground(op, show)
-    show.assert_not_called()
+        cockpit_actions.request(op)
     host.prompt.assert_not_called()
 
 

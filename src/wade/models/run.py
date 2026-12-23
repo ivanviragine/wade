@@ -284,6 +284,7 @@ class PlanRun(BaseModel):
     supplied: bool = False
     branch: str | None = None
     controller: int | None = None
+    job: str | None = None
     phase: Literal["planning", "submitted", "blocked", "ready"] = "planning"
     ticket: str = Field(default_factory=lambda: uuid4().hex)
     bundle: PlanBundle | None = None
@@ -443,6 +444,7 @@ class Run(BaseModel):
     pr: PullRequestKey | None = None
     phase: Phase = "preparing"
     controller: int | None = Field(default=None, gt=0)
+    job: str | None = None  # The browser action that owns this controller, if any.
     writer: int | None = Field(default=None, gt=0)
     prepared: bool = False
     setup_completed: int | None = 0  # None when reusing an already prepared checkout.

@@ -13,7 +13,7 @@ from wade.git.sync import get_conflicted_files
 from wade.models.recipe import Preview
 from wade.models.run import Attempt, Authorization, Pull, Reply, Run
 from wade.providers import delivery as github
-from wade.services import approval, task_status
+from wade.services import approval, jobs, task_status
 from wade.services.delivery import (
     adoption,
     coordination,
@@ -163,6 +163,7 @@ def _serve(run: Run, advance: Advance) -> None:
     run.attempts.append(attempt)
     records.save(run)
     process: terminal.Writer | None = None
+    finished = stopped = False
     try:
         with terminal.launch(run) as process:
             run.writer = process.pid
@@ -172,14 +173,23 @@ def _serve(run: Run, advance: Advance) -> None:
                 _step(run, advance)
                 if done:
                     break
+                if finished := jobs.finishing():
+                    break
                 time.sleep(0.2)
+        if finished:
+            _step(run, advance)  # The tool may have submitted while it was closing.
+    except jobs.Stopped:
+        stopped = True
+        raise
     finally:
         # On interruption a PTY owner stops its child during context exit.
         # An inherited process may still be live and must retain its claim.
         code = process.poll() if process else 1
         if code is not None:
+            if finished:
+                code = 0  # The developer closed it. The tool did not fail.
             run.writer = None
-            attempt.outcome = "succeeded" if code == 0 else "failed"
+            attempt.outcome = "cancelled" if stopped else "succeeded" if code == 0 else "failed"
             runtime.finish(run, attempt)
     if run.phase == "writing":
         run.phase = "parked"
@@ -280,9 +290,13 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
             run.phase = "decision"
             records.save(run)
         was_decision = run.phase == "decision"
-        if was_decision and not handoff.take_answer(run):
-            handoff.answer(run)
-            handoff.take_answer(run)
+        while was_decision and not handoff.take_answer(run):
+            if jobs.current():
+                time.sleep(0.2)  # The page offers this decision beside the work.
+            else:
+                handoff.answer(run)
+                handoff.take_answer(run)
+                break
         if run.phase == "closing":
             result = _advance(run, advance)
             if result.kind != "repair":
@@ -344,7 +358,7 @@ def resume(run: Run, advance: Advance) -> Reply:
     latest = records.load(run.common, run.id)
     if latest.phase == "published":
         return handoff.progress(latest)
-    if records.alive(latest.controller):
+    if records.controller_alive(latest):
         if latest.phase == "decision":
             return handoff.answer(latest)
         return handoff.progress(latest)

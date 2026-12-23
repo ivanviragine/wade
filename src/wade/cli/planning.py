@@ -8,10 +8,9 @@ from pathlib import Path
 
 import typer
 
-from wade.cli.delivery import _person, _review
 from wade.models.run import PlanInput, PlanOffer, PlanRun
 from wade.services import approval, delivery_preview, requirements
-from wade.services.delivery import plan_input, plan_publication, planning
+from wade.services.delivery import plan_input, plan_publication, planning, summary
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui import prompts
 from wade.ui.console import literal
@@ -44,7 +43,7 @@ def show(plan: PlanRun) -> None:
             )
         )
     if plan.recipe.planner and not plan.bundle:
-        typer.echo("Planner    " + literal(_person(plan.recipe.planner)))
+        typer.echo("Planner    " + literal(summary.person(plan.recipe.planner)))
         if "plan_cleanup" in plan.methods:
             method = plan.target.config.methods.plan_cleanup
             typer.echo(f"Plan cleanup   {literal(str(method))} · by planner")
@@ -52,7 +51,7 @@ def show(plan: PlanRun) -> None:
         typer.echo("Comitia decision-debate · " + literal(" / ".join(plan.options)))
     if plan.approach:
         typer.echo("Selected approach    " + literal(plan.approach))
-    typer.echo("Plan review    " + literal(_review(plan.recipe.plan_review)))
+    typer.echo("Plan review    " + literal(summary.review(plan.recipe.plan_review)))
     for attempt in plan.attempts:
         panel = attempt.comitia
         if panel and panel.run_id:

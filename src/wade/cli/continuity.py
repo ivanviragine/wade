@@ -162,7 +162,7 @@ def resume_cmd(
                     else None
                 )
                 snapshot["writer_active"] = records.alive(run.writer)
-                snapshot["controller_active"] = records.alive(run.controller)
+                snapshot["controller_active"] = records.controller_alive(run)
                 snapshot["pr_review"] = (
                     budget.model_dump(mode="json", exclude={"reports", "attempts"})
                     if budget

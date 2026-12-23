@@ -34,6 +34,7 @@ Project setup, personal registration and delivery are separate operations.
 |--------|---------|
 | `./scripts/test.sh` | Run all tests (excludes live) |
 | `./scripts/test.sh tests/unit/` | Unit tests only |
+| `./scripts/test-browser.sh` | Drive `wade ui` in Chromium with stand-in tools |
 | `./scripts/test-e2e.sh` | Deterministic E2E contract tests (host lane) |
 | `./scripts/test-e2e-docker.sh` | Deterministic E2E contract tests in Docker (CI-equivalent) |
 | `./scripts/check.sh` | Lint + type-check (both) |
@@ -300,11 +301,22 @@ Keep cumulative session snapshots separate. Poll Crossby account quotas
 only while the online Usage view is visible. Never return account or pool
 identifiers.
 Resolve browser selections against the current view in
-`services/cockpit_actions.py`. Reuse the CLI services and foreground terminal
-for launches, managed resumes and status decisions. A request thread must
-never grant approval or own a writer. For interactive writers use Crossby's
-public terminal API through `services/delivery/terminal.py` on PTY hosts.
-Use the ordinary subprocess for redirected streams or hosts without PTYs.
+`services/cockpit_actions.py`. It binds each click to a typed `JobRequest`.
+`services/jobs.py` then starts `services/job_worker.py` as a separate process
+that calls the CLI services. A request thread must never grant approval, own
+a writer or write a job record after creating it. Leave answers, stops and
+finishes as private request files for the job to act on. A job owns a file
+lock for its whole life. Check `records.controller_alive`, never a bare PID,
+before treating a run as active. In a job, `ui/prompts.py` turns every prompt
+into a saved question. Explain a choice with `prompts.note` instead of `print`.
+Only an eligible online `wade ui` may start jobs. Never pass that permission
+through an environment variable or a tool. `services/job_views.py` decides
+what the page can see. Keep paths, process IDs and tickets out of it.
+For interactive writers use Crossby's public terminal API through
+`services/delivery/terminal.py` on PTY hosts. A job always gives its tool a
+browser terminal and fails if it can't. The CLI uses the ordinary subprocess
+for redirected streams or hosts without PTYs. Tool wrappers must call
+`leave_on_hangup` so a tool that ignores a closed terminal still ends.
 Keep the short-lived ticket in private Git state and expose a URL only
 after checking the original launch, checkout and active child again.
 Keep cockpit templates in `templates/cockpit/` and reuse the packaged logo

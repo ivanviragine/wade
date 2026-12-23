@@ -911,27 +911,37 @@ a new reading. Run history and token counts update with the main **Refresh**
 button. Start with `--quota TOOL/MODEL` for a model-specific capacity preview.
 `--offline` keeps local history available and skips account and capacity checks.
 
-Open a checkout to **Link task** by ID or recover its parked notes. From a
-task, select **Start task**, resume the existing run by task or PR number,
-or act on a suggested status. Check the preview and answer any prompts in
-the terminal running `wade ui`. If that terminal is busy, noninteractive or
-inside an agent, copy the command into a separate terminal. With `--offline`,
-you can still recover a local checkpoint. Refresh to pick up new work.
+Open a checkout to **Link task** by ID or recover its parked notes. **Start**
+or **Resume** a task, or act on a suggested status, straight from the page.
+WADE shows what will happen and asks there before anything starts. It also
+brings later questions to the page, such as another review round. Closing
+the panel leaves a question open, and **No** declines it. If two tabs answer,
+the first one counts. `wade resume` can answer the same delivery question.
 
-Choose **Open terminal** on a running writer to see the same session as
-the person at the keyboard. You can type in either place. **Detach**, reload
-or close the tab and return later. Keep the original command running. When
-the writer exits, **View checkpoint** opens the saved work.
+Each action runs in its own process. **Running** lists them at the top of
+every page, with the ones waiting for you first. The coding tool opens in a
+terminal inside the panel. You can reload, close the tab or stop `wade ui`
+and carry on later. **Finish session** closes a tool that has delivered its
+work and lets WADE continue. **Stop** ends the action and its tool, keeping
+your files. From a terminal, use:
 
-Terminal sharing comes with the standard install on macOS and Linux.
-Start the writer with interactive input and output. Redirected sessions
-and hosts without pseudo-terminals still support CLI work and checkpoints.
+```bash
+wade jobs
+wade jobs stop 3f2a91c0
+```
+
+For a writer you started from the CLI, choose **Open terminal** to join the
+same session. **Detach**, reload or close the tab and return later. When the
+writer exits, **View checkpoint** opens the saved work.
+
+Running work from the page needs macOS or Linux and a server that you started
+in your own terminal. A server started by an agent, with redirected input or
+with `--offline` shows commands to copy instead.
 
 Keep the private terminal link to yourself. Use `--no-open` to print it
-without launching the browser. You can close the tab during a run and
-reopen the link later. Keep the terminal open while working. Ctrl+C at an
-approval prompt cancels that prompt. Press Ctrl+C in the idle terminal
-to stop the server and expire the link.
+without launching the browser. Press Ctrl+C to
+stop the server and expire the link. Running actions continue. Open `wade ui`
+again to reach them.
 
 ### Fit work into your day
 

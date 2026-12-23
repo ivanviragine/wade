@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import shlex
 from pathlib import Path
 from uuid import uuid4
@@ -376,7 +375,7 @@ def run_local(
     with file_lock(plan.common / ".wade" / plan.id, create_parent=False):
         stored = records.plan(plan.common, plan.id)
         if stored and (
-            not resume or records.alive(stored.controller) or stored.updated != plan.updated
+            not resume or records.controller_alive(stored) or stored.updated != plan.updated
         ):
             raise DeliveryError("Another planner owns this session or its proposal changed.")
         if not stored and resume:
@@ -384,7 +383,7 @@ def run_local(
         if not stored:
             _verify(plan)
             create_detached_worktree(plan.root, plan.checkout, plan.target.revision)
-        plan.controller = os.getpid()
+        records.own(plan)
         records.save(plan)
     try:
         _advance(plan, supplied)
@@ -402,7 +401,7 @@ def for_delivery(run: Run) -> Reply | None:
     run.phase = "planning"
     run.next_action = None
     records.save(run)
-    plan.controller = run.controller
+    records.own(plan)
     records.save(plan)
     try:
         if plan.phase != "ready":

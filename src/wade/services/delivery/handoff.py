@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from contextlib import AbstractContextManager
 from pathlib import Path
 from uuid import uuid4
 
@@ -20,6 +21,7 @@ from wade.utils.filelock import file_lock
 
 _REQUEST = ("handoff",)
 _ANSWER = ("delivery", "answers")
+_RUNS = ("delivery", "runs")
 
 
 def progress(run: Run) -> Reply:
@@ -27,12 +29,12 @@ def progress(run: Run) -> Reply:
         return run.reply
     if run.phase == "published" and run.reply:
         choice = coordination.review_on_exit(run)
-        if choice and records.alive(run.writer) and records.alive(run.controller):
-            target = "Magoo PR review status" if choice.runner == "magoo" else "the GitHub request"
-            note = f"\nClose the writer and check the launching terminal for {target}."
+        if choice and records.alive(run.writer) and records.controller_alive(run):
+            target = "the Magoo PR review" if choice.runner == "magoo" else "the GitHub request"
+            note = f"\nClose the writer so WADE can continue with {target}."
             return run.reply.model_copy(update={"message": run.reply.message + note})
         return run.reply
-    if not records.alive(run.controller) or run.phase == "parked":
+    if not records.controller_alive(run) or run.phase == "parked":
         detail = run.next_action or "Work preserved."
         return Reply(kind="parked", message=f"{detail} Continue with {resume_command(run)}.")
     if run.phase == "writing" and run.reply and run.reply.kind == "repair":
@@ -71,7 +73,7 @@ def submit(
         run = records.load(common, run.id)
         if park and (run.phase != "writing" or _pending(root, _REQUEST, run.ticket)):
             raise DeliveryError("WADE is busy. Wait for the current result before parking.")
-        if run.phase not in ("writing", "closing") or not records.alive(run.controller):
+        if run.phase not in ("writing", "closing") or not records.controller_alive(run):
             return progress(run)
         if run.phase == "writing" and _pending(root, _REQUEST, run.ticket) is None:
             fingerprint = candidate.fingerprint(run)
@@ -111,7 +113,7 @@ def submit(
             run.phase == "closing" or current.ticket != run.ticket or current.phase != "writing"
         ):
             return progress(current)
-        if not records.alive(current.controller):
+        if not records.controller_alive(current):
             return progress(current)
         time.sleep(0.2)
     return Reply(
@@ -174,17 +176,32 @@ def answer(run: Run) -> Reply:
     question = run.reply.question
     if candidate.fingerprint(run) != run.fingerprint:
         raise DeliveryError("Work changed while waiting. Park and recheck it before deciding.")
-    approved = approval.confirm_action(question.description, resume_command(run))
-    with file_lock(_lock_key(run), create_parent=False):
+    return decide(run, approval.confirm_action(question.description, resume_command(run)))
+
+
+def _deciding(run: Run) -> AbstractContextManager[None]:
+    """Hold a lock beside the run. Terminals can disagree about the temp folder."""
+    return safe_state.hold_state_file(run.common, _RUNS, run.id + ".lock")
+
+
+def decide(run: Run, approved: bool) -> Reply:
+    """Relay the developer's decision to the controller. The first answer stands."""
+    if not run.reply or not run.reply.question:
+        return progress(run)
+    question = run.reply.question
+    with _deciding(run):
         latest = records.load(run.common, run.id)
         if latest.reply != run.reply or latest.ticket != run.ticket or latest.phase != "decision":
             return progress(latest)
         if candidate.fingerprint(latest) != latest.fingerprint:
             raise DeliveryError("Work changed during confirmation. Recheck before deciding.")
         response = Decision(question=question, approved=approved)
-        if _pending(
-            run.common, _ANSWER, run.ticket
-        ) is None and not safe_state.atomic_write_state_file(
+        if raw := _pending(run.common, _ANSWER, run.ticket):
+            earlier = Decision.model_validate_json(raw)
+            if earlier != response:
+                answer = "approved" if earlier.approved else "declined"
+                return Reply(kind="progress", message=f"This was already {answer} elsewhere.")
+        elif not safe_state.atomic_write_state_file(
             run.common, _ANSWER, run.ticket + ".json", response.model_dump_json().encode()
         ):
             raise DeliveryError("Could not relay your decision. Try resume again.")
@@ -194,7 +211,7 @@ def answer(run: Run) -> Reply:
 def take_answer(run: Run) -> bool:
     if run.phase != "decision" or not run.reply or not run.reply.question:
         return False
-    with file_lock(_lock_key(run), create_parent=False):
+    with _deciding(run):
         ticket = run.ticket
         raw = _pending(run.common, _ANSWER, ticket)
         if raw is None:

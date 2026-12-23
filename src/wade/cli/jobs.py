@@ -1,0 +1,39 @@
+"""See and stop browser actions, including after the page and server are closed."""
+
+from __future__ import annotations
+
+import typer
+
+from wade.cli.activity import personal_errors
+from wade.cli.daily import Repo
+from wade.models.cockpit import JobCommand
+from wade.services import job_views
+from wade.ui.console import literal
+
+jobs_app = typer.Typer(help="List or stop actions started from wade ui.")
+
+
+@jobs_app.callback(invoke_without_command=True)
+def jobs_cmd(ctx: typer.Context, repo: Repo = None) -> None:
+    """List running actions."""
+    if ctx.invoked_subcommand:
+        return
+    with personal_errors():
+        running = [view for view in job_views.recent(repo).jobs if view.live]
+        for view in running:
+            state = view.phase or view.state
+            if view.question:
+                state = "waiting for you · " + view.question.text
+            typer.echo(
+                literal(f"{view.id[:8]} · {view.project} · {view.label} · {view.subject} · {state}")
+            )
+        if not running:
+            typer.echo("No browser actions are running.")
+
+
+@jobs_app.command("stop")
+def stop_cmd(job_id: str = typer.Argument(help="ID from wade jobs."), repo: Repo = None) -> None:
+    """Stop one action and its tool. Saved work stays in place."""
+    with personal_errors():
+        job = job_views.find(repo, job_id)
+        typer.echo(job_views.command(repo, JobCommand(job=job.id, action="stop")).message)

@@ -14,8 +14,8 @@ from pydantic import BaseModel
 from wade.models.comitia import Answer, ComitiaReview, History, Person, Preview, Report
 from wade.models.review_panel import Refusal
 from wade.models.run import Assessment, Attempt, Finding, PlanRun
-from wade.services import approval, requirements
-from wade.services.delivery import records, runtime
+from wade.services import approval, jobs, requirements
+from wade.services.delivery import records, runtime, terminal
 from wade.services.delivery.records import DeliveryError
 from wade.ui import prompts
 from wade.utils.templates import load_prompt_template
@@ -198,9 +198,12 @@ def _run(
         try:
             # Do not pipe, answer or replace Comitia's native approval. Its CLI
             # checks this exact plan ID again and renders the full review live.
-            code = subprocess.run(
-                [binary, "run", *args, "--plan", check.plan_id], cwd=root
-            ).returncode
+            command = [binary, "run", *args, "--plan", check.plan_id]
+            code = (
+                terminal.converse(command, root, can_finish=False)
+                if jobs.current()
+                else subprocess.run(command, cwd=root).returncode
+            )
             if code in (2, 3):
                 attempt.outcome = "cancelled"
                 raise DeliveryError("Comitia declined or refused the plan. No round spent.")

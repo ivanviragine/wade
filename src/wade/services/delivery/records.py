@@ -23,7 +23,7 @@ from wade.models.run import (
     ReviewRequest,
     Run,
 )
-from wade.services import requirements
+from wade.services import jobs, requirements
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
 
@@ -154,8 +154,19 @@ def alive(pid: int | None) -> bool:
     return True
 
 
+def own(record: Run | PlanRun) -> None:
+    """Make this process the only one that advances the work. Save it afterwards."""
+    record.controller = os.getpid()
+    record.job = jobs.attach(record)
+
+
+def controller_alive(record: Run | PlanRun) -> bool:
+    """A browser job also holds a lock, which a reused PID after a restart cannot."""
+    return alive(record.controller) and (record.job is None or jobs.held(record.common, record.job))
+
+
 def busy(run: Run) -> bool:
-    return alive(run.controller) or alive(run.writer)
+    return controller_alive(run) or alive(run.writer)
 
 
 def _same_pr(left: Run, right: Run) -> bool:
@@ -191,7 +202,7 @@ def claim(run: Run, *, resume: bool = False) -> Run:
             if other is None or other.updated != run.updated:
                 raise DeliveryError("The run changed. Review its latest progress before resuming.")
             run.writer = None
-        run.controller = os.getpid()
+        own(run)
         save(run)
         return run
 

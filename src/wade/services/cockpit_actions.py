@@ -1,16 +1,15 @@
-"""Resolve only actions offered on a row. Keep approval in the foreground terminal."""
+"""Resolve only actions offered on a row. A job asks for every approval separately."""
 
 from __future__ import annotations
 
 import shlex
-from collections.abc import Callable
 from pathlib import Path
 
 from wade.git.checkout import checkout_locations
 from wade.models.cockpit import Click, Control, Operation, Outcome, Overview
 from wade.models.continuity import WorkLinks
 from wade.models.daily import LocalWork, Work
-from wade.models.recipe import Preview
+from wade.models.job import Job, JobRequest
 from wade.models.run import Run
 from wade.services import (
     associations,
@@ -18,10 +17,11 @@ from wade.services import (
     daily_sources,
     daily_views,
     delivery_preview,
+    jobs,
     personal,
     task_status,
 )
-from wade.services.delivery import controller, flow, records, terminal
+from wade.services.delivery import controller, flow, records, summary, terminal
 
 _CHANGED = "Work changed. Refresh the cockpit before continuing."
 
@@ -246,29 +246,86 @@ def continuation(op: Operation) -> str:
     return shlex.join(args)
 
 
-def foreground(op: Operation, show: Callable[[Preview], None]) -> Outcome:
-    """Use the same launch checks, terminal confirmations and controller as the CLI."""
+def request(op: Operation) -> JobRequest:
+    """Bind a click to its registration and exact task, run or status before a job starts."""
     root = _root(op)
     task = op.work.task
+    project = op.work.registrations[op.control.project]
     if op.control.kind == "status":
         assert task and op.work.suggestion
-        message = task_status.update(
-            op.control.project,
-            task.key.task_id,
-            op.work.suggestion,
-            expected=task.key,
-            expected_pr=op.work.pr_number,
+        return JobRequest(
+            kind="status",
+            registration=project,
+            task=task.key,
+            status=op.work.suggestion,
+            pr=op.work.pr_number,
         )
-        return Outcome(message=message)
     if op.control.kind == "start":
         assert task
-        preview = delivery_preview.preview(root, task.key.task_id)
-        if preview.key != task.key or (task.list_id and preview.list_id != task.list_id):
+        return JobRequest(kind="start", registration=project, task=task.key, list_id=task.list_id)
+    return JobRequest(kind="resume", registration=project, run_id=_managed(op, root).id)
+
+
+def launch(op: Operation) -> Job:
+    """A second click on the same work joins the action that already owns it."""
+    target = request(op)
+    for job in jobs.history([target.registration.common_dir]):
+        if jobs.live(job) and (
+            job.request == target or (target.run_id and job.run_id == target.run_id)
+        ):
+            return job
+    return jobs.start(target, label=op.control.label, subject=daily_views.subject(op.work))
+
+
+def _saved_run(target: JobRequest) -> Run:
+    """The selected run must still be the one its branch would resume."""
+    project = target.registration
+    assert target.run_id
+    run = records.load(project.common_dir, target.run_id)
+    current = controller.select(project.root, branch=run.branch)
+    if (
+        run.root != project.root
+        or (current and current.id != run.id)
+        or not associations.permitted(run.preview, personal.exclusions(project))
+    ):
+        raise ValueError(_CHANGED)
+    return run
+
+
+def perform(target: JobRequest) -> str:
+    """Use the same launch checks, confirmations and controller as the CLI."""
+    project = target.registration
+    if personal.by_alias(project.alias) != project or checkout_locations(project.root) != (
+        project.root,
+        project.common_dir,
+    ):
+        raise ValueError(_CHANGED)
+    if target.kind == "status":
+        assert target.task and target.status
+        return task_status.update(
+            project.alias,
+            target.task.task_id,
+            target.status,
+            expected=target.task,
+            expected_pr=target.pr,
+        )
+    if target.kind == "start":
+        assert target.task
+        preview = delivery_preview.preview(project.root, target.task.task_id)
+        if preview.key != target.task or (target.list_id and preview.list_id != target.list_id):
             raise ValueError(
                 "The project and daily trackers disagree. Check the task before starting."
             )
-        show(preview)
-        result = flow.start(root, preview, continuation=continuation(op))
+        jobs.show(summary.facts(preview))
+        task_id = target.task.task_id
+        reply = flow.start(
+            project.root, preview, continuation=shlex.join(["wade", "implement", "--", task_id])
+        )
     else:
-        result = flow.resume(_managed(op, root))
-    return Outcome(message=result.message)
+        reply = flow.resume(_saved_run(target))
+    # The tool can close while a decision is open. Keep the same question waiting
+    # here instead of ending the job and asking the developer to resume by hand.
+    job = jobs.current()
+    while reply.kind == "decision" and job and job.run_id:
+        reply = flow.resume(records.load(project.common_dir, job.run_id))
+    return reply.message

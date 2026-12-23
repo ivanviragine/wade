@@ -10,36 +10,14 @@ import typer
 
 from wade.cli.activity import personal_errors
 from wade.cli.daily import Offline, Repo
-from wade.cli.delivery import display_preview
-from wade.models.cockpit import Operation, Outcome
-from wade.services import cockpit_actions, daily, time_planning
+from wade.services import daily, job_views, time_planning
 from wade.services.cockpit_server import CockpitServer
-from wade.services.project_setup import SETUP_ERRORS
-from wade.ui.console import literal
 
 
 def _open(url: str) -> None:
     # The private link is also printed for hosts without a graphical browser.
     with suppress(webbrowser.Error, OSError):
         webbrowser.open(url)
-
-
-def _execute(op: Operation) -> Outcome:
-    typer.echo(literal(f"{op.control.project} · {op.control.label}"))
-    try:
-        outcome = cockpit_actions.foreground(op, display_preview)
-    except (typer.Exit, typer.Abort, EOFError):
-        outcome = Outcome(message="Prompt cancelled. Refresh to see the current work.")
-    except SETUP_ERRORS as exc:
-        typer.echo(literal(str(exc)), err=True)
-        return Outcome(message="Check the WADE terminal, then refresh before trying again.")
-    except Exception as exc:
-        # Keep a single failed action from tearing down other tabs. A provider
-        # may have applied a change before its response failed.
-        typer.echo(f"Action interrupted ({type(exc).__name__}).", err=True)
-        return Outcome(message="Action interrupted. Refresh to verify the current state.")
-    typer.echo(literal(outcome.message))
-    return outcome
 
 
 def ui_cmd(
@@ -61,4 +39,8 @@ def ui_cmd(
                 # Some launchers wait for a page response or even for the tab to close.
                 threading.Thread(target=_open, args=(ui.url,), daemon=True).start()
             with suppress(KeyboardInterrupt):
-                ui.run(_execute)
+                ui.serve_forever()
+            running = sum(view.live for view in job_views.recent(repo).jobs)
+            if running:
+                noun = "action" if running == 1 else "actions"
+                typer.echo(f"{running} {noun} still running. Open wade ui again or see wade jobs.")

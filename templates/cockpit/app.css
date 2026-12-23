@@ -47,11 +47,11 @@
 * {box-sizing:border-box}
 [hidden] {display:none!important}
 body, h1,h2,h3,p,ul {margin:0}
-button,input,select {font:inherit; color:inherit; background:none; border:0; padding:0}
+button,input,select,textarea {font:inherit; color:inherit; background:none; border:0; padding:0}
 button,select,summary {cursor:pointer}
 button,a {touch-action:manipulation}
 button:disabled {cursor:progress; opacity:.6}
-button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {
+button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible {
   outline:3px solid var(--focus); outline-offset:3px
 }
 button, a, .meta,.controls,.filters,.heading,.between,.title,.tabs,.bar,.search,.slot,.source,.refs,.sheet-head {
@@ -215,16 +215,48 @@ dialog::backdrop {background:#18292747}
 #terminal::backdrop {background:#071d20a1}
 #terminal .sheet-head {padding:10px 18px; gap:14px}
 #terminal-title {min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-#screen {display:grid; place-items:center; min-height:0; background:#101416; color:white}
-#screen iframe {border:0; height:100%; width:100%; min-height:0}
-#screen .session-note {padding:24px; max-width:470px}
-#screen .session-note p {margin:12px 0; color:#b6ccc7}
+.screen {display:grid; place-items:center; min-height:0; background:#101416; color:white}
+.screen iframe {border:0; height:100%; width:100%; min-height:0}
+.screen .session-note {padding:24px; max-width:470px}
+.screen .session-note p {margin:12px 0; color:#b6ccc7}
 @media (max-width:620px) { #terminal {height:100dvh; width:100%; border-radius:0} }
+#job.with-terminal {height:94dvh; width:min(1560px,97%); margin:auto; border-radius:12px; overflow:hidden}
+#job.with-terminal[open] {display:grid; grid-template-columns:minmax(310px,390px) minmax(0,1fr)}
+#job.with-terminal .job-side {overflow:auto; border-right:1px solid var(--line)}
+#job:not(.with-terminal) {width:min(620px,100%)}
+@media (max-width:860px) {
+  #job.with-terminal {height:100dvh; width:100%; border-radius:0}
+  #job.with-terminal[open] {grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,45%) minmax(0,1fr)}
+  #job.with-terminal .job-side {border-right:0; border-bottom:1px solid var(--line)}
+}
+#running {display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:22px; font-size:14px}
+#running .gap {flex-basis:100%; margin:0}
+.running {gap:14px; padding:9px 13px; border:1px solid var(--line); border-radius:11px; background:var(--panel);
+  max-width:100%; font-weight:400}
+.running:hover {background:var(--hover); border-color:var(--control-hover)}
+.running.waiting {border-color:var(--amber)}
+.running strong {display:block; font-weight:620}
+.running .reason {margin:1px 0 0; font-size:12px}
+.running .tag {flex:none}
+.question {border:1px solid var(--amber); border-radius:12px; padding:14px 18px 16px; margin:18px 0 4px; min-width:0}
+.question legend {padding:0 7px; font-size:13px; font-weight:650; color:var(--amber)}
+.ask {white-space:pre-wrap; font-size:15px}
+.note {margin:0 0 10px; font:12px/1.6 var(--mono); white-space:pre-wrap; overflow-wrap:anywhere; color:var(--sub);
+  max-height:260px; overflow:auto}
+.prose {white-space:pre-wrap}
+.question textarea {display:block; width:100%; margin-top:12px; padding:9px 11px; resize:vertical;
+  border:1px solid var(--input-border); border-radius:8px}
+.option {display:flex; align-items:baseline; gap:10px; margin-top:10px; cursor:pointer}
+.option input {width:auto; height:auto; flex:none}
+.danger {border-radius:9px; background:var(--red); color:var(--panel); min-height:39px; padding:0 14px; font-size:14px}
+dl {margin:10px 0 0; font-size:13px}
+dt {color:var(--muted); margin-top:10px}
+dd {margin:1px 0 0; white-space:pre-wrap; overflow-wrap:anywhere}
 .sheet-head {position:sticky; top:0; background:var(--panel); padding:16px 24px; border-bottom:1px solid var(--line)}
-#close {width:34px; height:34px; border-radius:8px}
-#close:hover {background:var(--hover)}
-#content {padding:22px 26px 42px}
-#subject {display:block; font-size:24px; margin-bottom:14px; line-height:1.3}
+.close {width:34px; height:34px; border-radius:8px}
+.close:hover {background:var(--hover)}
+#content,#job-body {padding:22px 26px 42px}
+#subject,#job-subject {display:block; font-size:24px; margin-bottom:14px; line-height:1.3}
 .lead {margin-top:16px}
 .callout {margin:14px 0 8px; padding:16px; border-radius:10px; background:var(--leaf)}
 .callout p {margin-top:6px}
@@ -288,7 +320,7 @@ summary {font-weight:550; color:var(--teal); padding:3px}
   .art {width:28%; opacity:.55}
   .next .meta {max-width:78%}
   .between {flex-wrap:wrap}
-  #content {padding:18px}
+  #content,#job-body {padding:18px}
 }
 @media(min-width:801px) and (max-width:935px), (max-width:450px){
   #fresh {text-align:right; line-height:1.3}
