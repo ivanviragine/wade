@@ -10,7 +10,7 @@ from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
-from wade.models.oracle import Briefing, Candidate, OracleChoice, OracleSettings
+from wade.models.oracle import Briefing, Candidate, OracleChoice, OracleSettings, OracleTool
 from wade.services import approval, daily, personal, personal_skills
 from wade.services.delivery import runtime
 from wade.utils import safe_state
@@ -64,13 +64,16 @@ def settings() -> OracleSettings:
     return OracleSettings(default=default, tools=interactive_tools())
 
 
-def interactive_tools() -> tuple[AIToolID, ...]:
-    tools = []
+def interactive_tools() -> dict[AIToolID, OracleTool]:
+    tools = {}
     for tool in AbstractAITool.detect_installed():
         caps = AbstractAITool.get(tool).capabilities()
         if caps.supports_initial_message and caps.blocks_until_exit:
-            tools.append(tool)
-    return tuple(tools)
+            tools[tool] = OracleTool(
+                supports_model=caps.supports_model_flag,
+                efforts=tuple(caps.supported_efforts) if caps.supports_effort else (),
+            )
+    return tools
 
 
 def select(

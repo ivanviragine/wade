@@ -103,9 +103,9 @@ def test_first_use_and_guarded_launch(project: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(approval, "confirm_action", lambda *_: False)
     assert "Unknown repository" in cli("oracle", "--repo", "absent", ok=False)
     result = CliRunner().invoke(app, ["oracle"], input="claude\n")
-    assert "Cancelled" in result.output
+    assert result.exit_code == 0 and "just once" in result.output
     assert json.loads(cli("config", "oracle", "--json"))["default"] is None
-    assert not (Path.home() / "ran").exists()
+    assert (Path.home() / "ran").exists()
     monkeypatch.setattr(approval, "confirm_action", lambda *_: True)
     result = CliRunner().invoke(app, ["oracle"], input="claude\n")
     assert result.exit_code == 0, result.output

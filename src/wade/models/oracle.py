@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from crossby.models.ai import AIToolID
+from crossby.models.ai import AIToolID, EffortLevel
 from pydantic import field_validator
 
 from wade.models.config import ProviderID
@@ -26,9 +26,14 @@ class OracleChoice(Participant):
         return value
 
 
+class OracleTool(Settings):
+    supports_model: bool
+    efforts: tuple[EffortLevel, ...]
+
+
 class OracleSettings(Settings):
     default: OracleChoice | None
-    tools: tuple[AIToolID, ...]
+    tools: dict[AIToolID, OracleTool]
 
 
 class Candidate(Settings):

@@ -56,7 +56,9 @@ def test_oracle_settings_and_scoped_terminal_launch(
     with CockpitServer(".", offline=False, quota=None) as ui, browser(ui) as tab:
         refresh(tab)
         initial = tab.post("/api/settings", json={"action": "oracle"}).raise_for_status().json()
-        assert initial["repo"] == "demo" and initial["settings"]["tools"] == ["codex"]
+        assert (
+            initial["repo"] == "demo" and "high" in initial["settings"]["tools"]["codex"]["efforts"]
+        )
         for extra in ({"repo": "other"}, {"approved": True}, {"path": "/tmp"}, {"prompt": "go"}):
             assert tab.post("/api/settings", json=request | extra).status_code == 400
         manual = tab.post("/api/settings", json=request).raise_for_status().json()

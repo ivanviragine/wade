@@ -887,7 +887,7 @@ wade config oracle --tool codex --model gpt-6.2-sol --effort high
 wade oracle --tool claude                  # just for this conversation
 ```
 
-On first launch, choose an installed tool and confirm your personal default.
+On first launch, choose an installed tool and decide whether to remember it.
 Use `--tool` to skip saving and try a tool with its own defaults. Add
 `--model` or `--effort` to override them. Without `--tool`, overrides
 apply to the saved choice for one session. To replace that choice, run
@@ -907,8 +907,10 @@ resume work or preview delivery. The usual approvals still apply.
 
 Inspect the first twelve candidates, the number omitted and source
 coverage with `wade oracle --json`. Add `--offline` to restrict this read
-to local and cached evidence. Neither command launches AI. For a complete
-list of observed work, use `wade today --json`. Tracker coverage can be partial.
+to local and cached evidence. Neither command launches AI. Use
+`wade today --json` for more observations. An empty personal queue can
+still leave open work on the team tracker. Ask Oracle to check the backlog
+or run `wade task list --repo payments --json`. Tracker coverage can be partial.
 
 The standalone working folder is `~/.wade/oracle/`. WADE stores your
 tool preference locally and keeps questions and task data out of the

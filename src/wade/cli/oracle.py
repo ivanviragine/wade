@@ -67,14 +67,11 @@ def oracle_cmd(
         if view and not view.default:
             if not view.tools:
                 raise typer.BadParameter("Install an interactive AI tool first.")
-            tool = view.tools[0]
-            if len(view.tools) > 1:
-                typer.echo("Available tools · " + ", ".join(view.tools))
-                tool = typer.prompt("Oracle tool", default=tool.value, type=AIToolID)
+            typer.echo("Available tools · " + ", ".join(view.tools))
+            tool = typer.prompt("Oracle tool", default=next(iter(view.tools)).value, type=AIToolID)
             oracle.adapter_for(oracle.select(tool, model, effort))
-            if not oracle.configure(oracle.select(tool, None, None)):
-                typer.echo("Cancelled. Oracle settings unchanged.")
-                return
+            typer.echo("Choose No to use this tool just once. Ctrl+C cancels the launch.")
+            oracle.configure(oracle.select(tool, None, None))
         choice = oracle.select(tool, model, effort, view.default if view else None)
         typer.echo(
             literal(f"Oracle · {oracle.describe(choice)} · {alias or 'all registered projects'}")
