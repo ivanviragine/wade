@@ -203,6 +203,11 @@ the same tracker and scope, including the ClickUp list, and a reviewed
 recipe if any target requires plan review. Only the branch approved at
 `wade init` can use that setup until its settings land.
 
+Before handing off a draft or revision, the planner runs a **plan cleanup**
+pass. It removes duplicate steps and checks scope, dependencies and acceptance
+criteria across the whole proposal. Plans supplied with `--from` go directly
+to validation and the configured review. Reusing an accepted plan leaves it intact.
+
 In an interactive planning checkout, submit the answer with
 `wade submit --plan /path/to/PLAN.md` or pipe one Markdown document to
 `wade submit --plan -`. Use `--explain` to include evidence for a dispute.
@@ -317,6 +322,13 @@ write access is required even when the task lives in ClickUp or Markdown.
 A shared branch gets a plain issue reference. A complete fix targeting
 the default branch can close its GitHub issue on merge. The preview shows
 the intended reference.
+
+The writer performs **code cleanup** before submitting a change or repair.
+It checks the diff for accidental duplication, unused additions and temporary
+diagnostics, then reruns affected checks after edits. Each alternative author
+cleans up its own proposal within read-only access. Both plan and code cleanup
+use the existing author session. They add no separate model launch, consume no
+review round and leave worktree removal to the merge workflow.
 
 The writer runs `wade submit` when ready. Repeat after a timeout to retrieve
 the result. A quick fix includes one full implementation review and up to
@@ -539,8 +551,10 @@ the instructions WADE gives those participants. To customize them, add
 ```yaml
 methods:
   planner: builtin:planning
+  plan_cleanup: builtin:plan-cleanup
   plan_review: builtin:plan-review
   writer: path:team/methods/build
+  implementation_cleanup: builtin:code-cleanup
   implementation_review: project:review
 ```
 
@@ -556,7 +570,7 @@ wade skills check --base feature/checkout
 ```
 
 `list` shows the primary checkout's committed or approved settings. `check`
-verifies all four roles on the selected target. Check that the output names
+verifies all six methods on the selected target. Check that the output names
 `path:team/methods/build` and `project:review`. Otherwise you may have
 verified an older configuration. A run saves the instructions for
 the roles it uses. Comitia and Magoo manage their own reviews. To check
@@ -837,9 +851,21 @@ update only puts text on your clipboard.
 
 **Sources** lists timestamps, gaps and cached observations. Use **Refresh**
 to read the sources again. A connected calendar shows today's free blocks.
-Add `--quota TOOL/MODEL` for a Crossby capacity reading. Opening **Usage**
-or a managed run loads the matching repository's delivery history and PR
-outcomes. Use `--offline` to stay with local and cached observations.
+Open **Usage** for each repository's delivery history, PR outcomes and
+Crossby usage. Expand the attempts to see the tool, model, stage, result,
+reported tokens and cost. Open a managed run under **Today** for its own
+breakdown. Each token counter shows how many invocations reported it.
+Session snapshots can overlap, so they appear separately in the attempt list.
+WADE uses local receipts when shared history is missing. A missing value
+stays unknown.
+
+**Crossby accounts** uses the same reader as `crossby usage`. Opening
+**Usage** checks current quota windows and reset times across projects,
+even with `--repo`. The panel checks again every minute while the tab is
+visible. Use **Pause** to stop automatic checks or **Refresh now** to get
+a new reading. Run history and token counts update with the main **Refresh**
+button. Start with `--quota TOOL/MODEL` for a model-specific capacity preview.
+`--offline` keeps local history available and skips account and capacity checks.
 
 Open a checkout to **Link task** by ID or recover its parked notes. From a
 task, select **Start task**, resume the existing run by task or PR number,

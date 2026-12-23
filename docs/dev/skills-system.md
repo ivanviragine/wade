@@ -62,12 +62,15 @@ See [configuration and selection](architecture.md#configuration-and-selection).
 Use `wade skills list` to see the configured references and
 `wade skills check --base BRANCH` to verify their contents on a target.
 `models/skill.py` defines the supported references. The built-ins are
-`planning`, `plan-review`, `implementation` and `code-review`.
+`planning`, `plan-cleanup`, `plan-review`, `implementation`, `code-cleanup`
+and `code-review`.
 
 See the [configuration example](../../README.md#choose-project-methods).
-The top-level `methods` entries bind `planner`, `plan_review`, `writer` and
-`implementation_review`. `list` reports the primary project's bindings.
-`check` loads the selected base and verifies all four methods, including
+The top-level `methods` entries bind `planner`, `plan_cleanup`, `plan_review`,
+`writer`, `implementation_cleanup` and `implementation_review`. Cleanup runs
+inside the corresponding author session, independently of its main method.
+`list` reports the primary project's bindings.
+`check` loads the selected base and verifies all six methods, including
 ones unused by the current recipe.
 
 `services/delivery/preparation.py` resolves each method as follows.

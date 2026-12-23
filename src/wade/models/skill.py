@@ -13,7 +13,9 @@ _NAMED_SKILL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 BUILTIN_METHODOLOGY_SKILLS: tuple[str, ...] = (
     "planning",
+    "plan-cleanup",
     "implementation",
+    "code-cleanup",
     "plan-review",
     "code-review",
 )

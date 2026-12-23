@@ -104,6 +104,7 @@ def _generate(run: Run, comparison: Comparison) -> None:
         prompt = load_prompt_template("alternative.md").format(
             task=specialists.task_material(run),
             method=run.methods["writer"],
+            cleanup=runtime.cleanup_note(run.methods, "implementation_cleanup"),
             tests=run.test_first.expected_failure if run.test_first else "Use the existing suite.",
             approach=load_prompt_template(f"approach-{option.label.lower()}.md").strip(),
         )

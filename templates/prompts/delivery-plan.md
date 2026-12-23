@@ -10,6 +10,8 @@ Plan this change with the developer. Stay in planning mode, inspect the project 
 ## Previous proposal and review
 {prior}
 
+{cleanup}
+
 ## Handoff
 {scope}
 Use one Markdown file per task named PLAN.md or PLAN-<slug>.md. Start each with one # Title. Include concrete steps, acceptance criteria, and a ## Complexity section containing easy, medium, complex or very_complex. The selected base is {base}. Keep that base for a single plan on an existing issue. If the destination must change, ask the developer to select it with --base before planning.

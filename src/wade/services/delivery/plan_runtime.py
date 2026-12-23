@@ -109,6 +109,7 @@ def instructions(plan: PlanRun) -> str:
         knowledge=runtime.knowledge_note(plan.target.config.knowledge.enabled),
         brief=requirements.material(requirements.planning_brief(plan), plan.requirements),
         method=plan.methods["planner"],
+        cleanup=runtime.cleanup_note(plan.methods, "plan_cleanup"),
         base=plan.target.base,
         bundle_marker=BUNDLE_MARKER,
         scope=scope,
