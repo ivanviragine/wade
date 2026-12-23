@@ -15,7 +15,7 @@ from wade.services import project_tasks, task_status
 def test_task_arguments_survive_dispatch(task: str, monkeypatch: pytest.MonkeyPatch) -> None:
     runner = CliRunner()
     project = Mock()
-    monkeypatch.setattr(project_tasks, "project", lambda _: project)
+    monkeypatch.setattr(project_tasks, "project", lambda _, extra=None: project)
     show = Mock()
     monkeypatch.setattr("wade.cli.task._display", show)
     read, update, deps, move = Mock(), Mock(), Mock(return_value=[]), Mock(return_value="Done")
