@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import sys
 from pathlib import Path
@@ -55,6 +56,26 @@ def test_shortlist_offers_scoped_evidence_without_a_model_or_checkout(
     assert "Unknown repository" in cli("oracle", "--repo", "none", "--json", ok=False)
     cli("oracle", "What now?", "--json", ok=False)
     cli("oracle", "--offline", ok=False)
+
+
+def test_clickup_shortlist_pairs_the_familiar_reference_with_the_native_id(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_daily.clickup(monkeypatch)
+    test_daily.connect()
+    row = test_daily.result("oracle", "--repo", "client")["candidates"][0]
+    assert row["task_id"] == "86Ab" and row["subject"].startswith("PAY-142 ·")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX foreground process groups")
+def test_interrupt_is_scoped_to_the_assistant_and_has_a_shell_exit_status(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_writer(project, monkeypatch, 'ps -o pgid= -p $$ > "$HOME/group"\nkill -INT $$')
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    result = CliRunner().invoke(app, ["oracle", "--tool", "claude"])
+    assert int((Path.home() / "group").read_text()) != os.getpgrp()
+    assert result.exit_code == 130
 
 
 def test_crossby_launch_from_private_home_and_in_place_reads(

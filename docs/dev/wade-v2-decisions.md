@@ -684,5 +684,8 @@ queue so the browser never needs a separate chat session or launch authority.
 **Return the terminal on interrupt.** A disposable terminal test reproduced
 Ctrl+C closing the entire cockpit while an assistant was running. Use
 Crossby's owned launch to give the child the foreground and restore it
-afterwards. Other cockpit actions that need the busy terminal can still
-offer their normal copyable commands.
+afterwards. Translate a child terminated by a signal to its shell exit
+status in the shared launcher. That way Ctrl+C returns 130 to a script
+and the cockpit can report the interruption without closing. Other cockpit
+actions that need the busy terminal can still offer their normal copyable
+commands.

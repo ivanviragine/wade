@@ -195,7 +195,7 @@ def foreground(
             code = oracle.launch(op.choice, op.repo)
         except KeyboardInterrupt:
             code = 130
-        if code in (-2, 130):
+        if code == 130:
             return Outcome(message="Oracle interrupted. The cockpit is still running.")
         return Outcome(
             message=f"Oracle exited with code {code}." if code else "Oracle session ended."

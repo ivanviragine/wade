@@ -48,7 +48,7 @@ def test_oracle_settings_and_scoped_terminal_launch(
     cli("repo", "add", "--as", "demo")
     monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CODEX]))
     launch = Mock(return_value=0)
-    confirm = Mock(side_effect=[True, False, True, True])
+    confirm = Mock(side_effect=[True, False, True, True, True])
     monkeypatch.setattr(oracle, "launch", launch)
     monkeypatch.setattr(approval, "confirm_action", confirm)
     choice = {"tool": "codex", "model": "gpt-6.2-sol", "effort": "high"}
@@ -75,14 +75,15 @@ def test_oracle_settings_and_scoped_terminal_launch(
             launch.assert_not_called()
             assert expected in finish(ui, tab, pending)["message"]
         launch.assert_called_once_with(saved, "demo")
-        launch.side_effect = KeyboardInterrupt
-        interrupted = tab.post("/api/settings", json=request).json()
-        assert "still running" in finish(ui, tab, interrupted)["message"]
+        for interruption in (130, KeyboardInterrupt):
+            launch.side_effect = [interruption]
+            interrupted = tab.post("/api/settings", json=request).json()
+            assert "still running" in finish(ui, tab, interrupted)["message"]
         refresh(tab)
     with CockpitServer(None, offline=True, quota=None) as ui, browser(ui) as tab:
         refresh(tab)
         assert tab.post("/api/settings", json=request).status_code == 400
-        assert confirm.call_count == 4
+        assert confirm.call_count == 5
 
 
 def test_new_checkout_from_preview_to_personal_registration(

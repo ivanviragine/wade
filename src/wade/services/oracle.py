@@ -163,10 +163,12 @@ def launch(choice: OracleChoice, repo: str | None, question: str | None = None) 
         scope=f"Keep all reads scoped to --repo {alias}." if alias else "Use registered projects.",
         question=question or "What should I do next and why?",
     )
-    return adapter.launch(
+    code = adapter.launch(
         working_dir=home / ".wade" / "oracle",
         prompt=prompt,
         model=choice.model,
         effort=runtime.effort(choice),
         owned_process=True,
     )
+    # Crossby returns a negative signal number. Shells expect 128 + signal.
+    return 128 - code if code < 0 else code
