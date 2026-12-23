@@ -17,8 +17,10 @@ const states = {
 };
 // Most WADE questions open with what happens next. Name the button after it.
 const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|Close|Create|Adopt|Update|Apply|Save)\b/;
+// Keep no details from an earlier read. An exclusion may be why it left the list.
 const unlisted = {
-  live: false, state: "interrupted", question: null, terminal: null, facts: [],
+  project: "WADE", label: "Action", subject: "No longer listed", live: false, state: "interrupted",
+  question: null, terminal: null, facts: [], branch: null, pr: null,
   message: "WADE no longer lists this action. Check the task for its current state.",
 };
 const followers = new Map();
@@ -199,18 +201,23 @@ function showPanel() {
   showTerminal(job);
 }
 
+async function read() {
+  const open = [...new Set([current, ...followers.keys()])].filter(Boolean);
+  return {open, next: (await request("jobs", {open})).jobs};
+}
+
 export async function poll() {
   if (!linked()) return;
   clearTimeout(timer);
-  reading ??= request("jobs").finally(() => { reading = null; });
+  reading ??= read().finally(() => { reading = null; });
   try {
-    const next = (await reading).jobs;
-    // An excluded or old result leaves the list. Its panel must not look live.
-    for (const id of new Set([current, ...followers.keys()])) {
-      const old = jobs.find(job => job.id === id);
-      if (old && !next.some(job => job.id === id)) next.push({...old, ...unlisted});
+    const {open, next} = await reading;
+    for (const id of open) {
+      if (!next.some(job => job.id === id)) next.push({...unlisted, id});
     }
-    const ended = next.some(job => !job.live && jobs.find(old => old.id === job.id)?.live);
+    // A quick action can end before any read sees it running.
+    const ended = next.some(job => !job.live &&
+      (jobs.find(old => old.id === job.id)?.live ?? open.includes(job.id)));
     jobs = next;
     failures = 0;
     showPanel();

@@ -39,6 +39,7 @@ from wade.models.recipe import (
     Tools,
 )
 from wade.models.task import Complexity
+from wade.services import jobs
 from wade.services.approval import confirm_action
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
@@ -249,7 +250,7 @@ def save_setup(
     root, common = checkout_locations(setup.root)
     if root != primary_checkout(root) or origin_fingerprint(root) != setup.origin:
         raise ConfigError("Repository changed. Run wade init again.")
-    with file_lock(common / ".wade/preferences", create_parent=False):
+    with file_lock(common / ".wade/preferences", create_parent=False), jobs.uninterrupted():
         _store(setup, common, draft_only=draft_only, replace=replace)
     return True
 

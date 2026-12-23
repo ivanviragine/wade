@@ -29,7 +29,7 @@ class Question(Settings):
 
 class Answer(Settings):
     question: str = Field(pattern=r"^[a-f0-9]{32}$")
-    approved: bool = False
+    approved: bool
     text: str | None = Field(None, max_length=32_000)
     picks: tuple[int, ...] = ()
 

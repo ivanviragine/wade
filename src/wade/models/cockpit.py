@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from crossby.models.usage import UsageStatus
@@ -80,6 +80,12 @@ class JobView(Settings):
     terminal: str | None  # Changes when the job opens another tool.
     can_finish: bool
     ready: bool  # The open tool handed over its result. Finishing it continues the work.
+
+
+class JobQuery(Settings):
+    """The results a page has open. They stay listed, with their full details."""
+
+    open: tuple[Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")], ...] = Field((), max_length=50)
 
 
 class JobList(Settings):

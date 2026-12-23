@@ -172,6 +172,8 @@ def launch(op: SetupOperation) -> Job:
 def perform(op: SetupOperation) -> str:
     """Runs in the job. Show the developer exactly what the one approval covers."""
     _verify(op.root, op.common_dir)
+    if op.alias and not personal.registration(op.common_dir):
+        raise ConfigError(_CHANGED)  # Removed since the click. No page could find this action.
     if isinstance(op.request, ApplySettings):
         facts: list[Fact] = []
 

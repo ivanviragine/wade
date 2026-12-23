@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -24,15 +25,18 @@ from tests.integration.delivery_project import PASS, fake_writer
 from tests.integration.test_cockpit_actions import browser, select
 from tests.integration.test_delivery import SUBMIT, Host, change_base, invoke, response
 from wade.cli.main import app
+from wade.config.loader import ConfigError
 from wade.models.cockpit import JobAnswer
+from wade.models.cockpit_settings import ApplySettings, SetupOperation
 from wade.models.config import ProviderID
 from wade.models.continuity import TaskKey
-from wade.models.job import Answer, Job, JobRequest, JobState, Question
+from wade.models.job import Answer, Fact, Job, JobRequest, JobState, Question
 from wade.services import (
     approval,
     associations,
     cockpit,
     cockpit_actions,
+    cockpit_settings,
     job_views,
     job_worker,
     jobs,
@@ -74,7 +78,8 @@ class Page:
         self.tab = tab
 
     def job(self, job_id: str) -> dict[str, Any]:
-        listed = self.tab.post("/api/jobs").raise_for_status().json()["jobs"]
+        shown = self.tab.post("/api/jobs", json={"open": [job_id]}).raise_for_status()
+        listed = shown.json()["jobs"]
         [found] = [job for job in listed if job["id"] == job_id]
         return found
 
@@ -161,7 +166,7 @@ def test_browser_approves_a_task_and_finishes_its_writer(
         view = page.job(job_id)
         assert view["can_finish"] and view["ready"] and view["pr"].endswith("/pull/107")
         assert "Ready for review" in view["message"] and view["branch"] == "wade/42"
-        for text in (page.tab.post("/api/jobs").text, page.tab.post("/api/today").text):
+        for text in (page.tab.post("/api/jobs", json={}).text, page.tab.post("/api/today").text):
             assert str(host.root.parent) + "/tools" not in text and "session" not in text
         address = page.command(job_id, "terminal")["terminal_url"]
         assert address.startswith("http://127.0.0.1:")
@@ -350,6 +355,10 @@ def test_only_an_attended_page_continues_a_waiting_action(
         refused = page.answer(job.id, question.id, approved=True, text="From an agent")
         assert refused["refused"] and "your own terminal" in refused["message"]
         assert page.command(job.id, "terminal")["refused"]
+        # An offline page may watch an earlier delivery, never approve its next step.
+        ui.attended = ui.hosts = True
+        refused = page.answer(job.id, question.id, approved=True, text="Go on")
+        assert refused["refused"] and "--offline" in refused["message"]
         assert reload(job).question
         assert "Stopping" in page.command(job.id, "stop")["message"]
     until(lambda: not jobs.held(job.common, job.id))
@@ -375,6 +384,8 @@ def test_a_new_exclusion_hides_a_running_action_but_never_its_stop(
     assert "Stopping" in CliRunner().invoke(app, ["jobs", "stop", job.id[:8]]).output
     until(lambda: not jobs.held(job.common, job.id))
     assert not job_views.recent("client").jobs
+    [ended] = job_views.recent("client", (job.id,)).jobs  # Its panel is still open.
+    assert not ended.live and ended.subject == "Excluded work" and ended.label != job.label
     config.write_text(rules)
     assert job_views.recent("client").jobs[0].subject == "Example"
     assert isinstance(job.request, JobRequest) and job.request.task
@@ -430,12 +441,67 @@ def test_a_late_finish_never_closes_the_next_tool(
     request = JobRequest(kind="start", registration=project)
     job = Job(project="client", label="", subject="", common=project.common_dir, request=request)
     monkeypatch.setattr(jobs, "_current", job)
+    monkeypatch.setattr(jobs, "live", lambda job: True)
     with jobs.terminal("first", 1, host.root, can_finish=True):
-        assert job.terminal
-        monkeypatch.setattr(jobs, "_finish", job.terminal.id)
-        assert jobs.finishing()
+        earlier = job.model_copy()  # Another tab checked its click here, then sent it late.
+        assert earlier.terminal and not jobs.finishing()
     with jobs.terminal("second", 2, host.root, can_finish=True):
+        assert job.terminal
+        jobs.request(job, "finish", job.terminal.id)
+        jobs.request(earlier, "finish", earlier.terminal.id)
+        assert jobs.finishing()
+    with jobs.terminal("third", 3, host.root, can_finish=True):
         assert not jobs.finishing()
+
+
+def test_a_slow_process_never_runs_beside_its_replacement(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    monkeypatch.setattr(job_worker, "under_agent", lambda: False)
+    monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
+    monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
+    task = TaskKey(provider=ProviderID.CLICKUP, scope="team", task_id="86ab")
+    project = personal.by_alias("client")
+    asked = JobRequest(kind="start", registration=project, task=task, list_id="1")
+    first = jobs.launch(asked, label="Start task", subject="Example")
+    # The tracker moved the task to another list since the first click.
+    moved = asked.model_copy(update={"list_id": "2"})
+    assert jobs.launch(moved, label="Start task", subject="Example").id == first.id
+    monkeypatch.setattr(jobs, "_STARTING", timedelta(0))
+    second = jobs.launch(asked, label="Start task", subject="Example")
+    assert second.id != first.id and reload(first).state == "failed"
+    with pytest.raises(jobs.JobError, match="already ran"):
+        job_worker.main(str(first.common), first.id)
+
+
+def test_a_stop_is_reported_and_never_splits_a_change(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    project = personal.by_alias("client")
+    steps: list[str] = []
+
+    def record() -> Job:
+        request = JobRequest(kind="start", registration=project)
+        job = Job(project="", label="", subject="", common=project.common_dir, request=request)
+        jobs.save(job)
+        return job
+
+    early, saving = record(), record()
+    jobs.request(early, "stop")  # Before its process could begin.
+    with pytest.raises(jobs.Stopped), jobs.owned(early.common, early.id):
+        time.sleep(10)
+    assert reload(early).state == "stopped" and "preserved" in reload(early).message
+    with (
+        pytest.raises(jobs.Stopped),
+        jobs.owned(saving.common, saving.id) as job,
+        jobs.uninterrupted(),
+    ):
+        jobs.request(job, "stop")
+        until(lambda: jobs._deferred)
+        steps.append("second file")
+    assert steps and "after this change was saved" in reload(saving).message
 
 
 def test_unregistering_waits_for_running_actions(
@@ -454,7 +520,19 @@ def test_unregistering_waits_for_running_actions(
     assert personal.by_alias("client")
     jobs.request(reload(job), "stop")
     until(lambda: not jobs.held(job.common, job.id))
+    project = personal.by_alias("client")
+    save = ApplySettings(action="apply", project="client", key="0" * 20)
+    clicked = SetupOperation(
+        root=project.root, common_dir=project.common_dir, alias="client", request=save
+    )
+
+    def refuse(common: Path) -> None:
+        raise safe_state.StateFileUnsafeError("Read-only")
+
+    monkeypatch.setattr(jobs, "launching", refuse)  # Nothing can start here either.
     invoke("repo", "remove", "client")
+    with pytest.raises(ConfigError, match="changed"):
+        cockpit_settings.perform(clicked)
 
 
 def test_results_stay_visible_beside_many_actions_and_leave_nothing_behind(
@@ -480,6 +558,17 @@ def test_results_stay_visible_beside_many_actions_and_leave_nothing_behind(
         record("starting")
     listed = job_views.recent("client").jobs
     assert len(listed) == 26 and listed[-1].id == finished.id
+    # An open panel keeps its result, whatever finished since. Only it needs the details.
+    finished.facts = (Fact(label="Settings", value="A long file"),)
+    jobs._ended.clear()
+    jobs.save(finished)
+    for _ in range(20):
+        record("done")
+    assert finished.id not in {view.id for view in job_views.recent("client").jobs}
+    [shown] = [v for v in job_views.recent("client", (finished.id,)).jobs if v.id == finished.id]
+    assert shown.facts == finished.facts
+    assert not any(view.facts for view in job_views.recent("client").jobs)
+    assert CliRunner().invoke(app, ["jobs", "stop", ""]).exit_code
 
     # The process died between reading an answer and removing it.
     question = Question(kind="text", text="What should it do?")

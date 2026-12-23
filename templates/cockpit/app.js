@@ -141,8 +141,10 @@ async function refresh() {
 state.refresh = refresh;
 
 async function boot() {
+  // A slow tracker must not hold back an action that waits for an answer.
+  const watching = watchJobs({ended: refresh, changed: jobsChanged});
   await refresh();
-  await watchJobs({ended: refresh, changed: jobsChanged});
+  await watching;
   await restoreTerminal();
 }
 
