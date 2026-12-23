@@ -3,11 +3,11 @@ import {$, action, clock, copyButton, div, el, heading, icon, muted, span, tag} 
 import {coverage, standup} from "./evidence.js";
 import {follow, watchJobs} from "./jobs.js";
 import {createSettings} from "./settings.js";
-import {go, projects, state} from "./state.js";
+import {cardFor, go, projects, state} from "./state.js";
 import {newPlanPage, planJobsChanged, planPage, plansPage} from "./plans.js";
 import {resetToday, today} from "./today.js";
 import {syncAccounts, usage} from "./usage.js";
-import {jobsChanged, restoreTerminal, workPage} from "./work.js";
+import {jobsChanged, leaveWork, restoreTerminal, workPage} from "./work.js";
 
 // Only save the palette for this browser origin.
 const theme = $("#theme");
@@ -44,7 +44,9 @@ const pages = {today, plans: plansPage, standup, usage, sources: coverage, setti
 const parents = {work: "today", plan: "plans", "new-plan": "plans"};
 const inside = {
   work: key => {
-    const card = state.data.cards.find(item => item.key === key);
+    const card = cardFor(key);
+    // The work gained a task or a PR since this address was made.
+    if (card && card.key !== key) history.replaceState(null, "", "#/work/" + card.key);
     heading(card ? card.subject : "Work not found");
     return card ? workPage(card)
       : muted("This work is no longer in the current view. It may be finished, moved or filtered out.");
@@ -79,6 +81,7 @@ function render() {
   $("#back").hidden = !parent;
   $("#date").hidden = Boolean(parent) || ["settings", "plans"].includes(page);
   $("#filters").hidden = page !== "today";
+  leaveWork();
   view.replaceChildren(parent ? inside[page](key, more) : pages[page]());
   syncAccounts();
 }
@@ -144,6 +147,7 @@ async function refresh() {
     $("#repo").replaceChildren();
     $("#fresh").textContent = "";
     title.textContent = "Today";
+    leaveWork();
     view.replaceChildren();
     syncAccounts();
     notice.textContent = error.message === "link" ? "Open the current private link from your terminal."
@@ -155,12 +159,18 @@ async function refresh() {
 }
 state.refresh = refresh;
 
-// An action ended somewhere. Wait with the new reading while someone is typing here.
+// An action ended somewhere. Wait with the new reading while someone is filling in a field here.
+let waiting = false;
 function settled() {
   const field = document.activeElement;
-  if (view.contains(field) && field.matches("textarea, input:not([type=checkbox])")) {
-    field.addEventListener("blur", refresh, {once: true});
-  } else refresh();
+  if (!view.contains(field) || !field.matches("textarea, select, input:not([type=checkbox])")) return refresh();
+  if (waiting) return;
+  waiting = true;
+  // The next click can be this form's own button. Let it land before the page is drawn again.
+  field.addEventListener("blur", () => setTimeout(() => {
+    waiting = false;
+    settled();
+  }, 500), {once: true});
 }
 
 async function boot() {

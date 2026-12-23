@@ -48,22 +48,32 @@ _PUBLISHED: dict[Offer, str] = {
 }
 
 
+def _page(identity: str) -> str:
+    """A hash shows no path in the address bar."""
+    return hashlib.sha256(identity.encode()).hexdigest()[:16]
+
+
 def task_address(key: TaskKey) -> str:
-    return hashlib.sha256(key.model_dump_json().encode()).hexdigest()[:16]
+    return _page(key.model_dump_json())
+
+
+def addresses(work: Work) -> tuple[str, ...]:
+    """Its page, then the pages it had before it gained a task or a PR. Never selects work."""
+    found = [task_address(work.task.key)] if work.task else []
+    found += [_page(pull.key.model_dump_json()) for pull in work.pulls]
+    for row in work.local:
+        place = row.location
+        # Two saved checkpoints can share one detached checkout.
+        head = row.checkpoint.snapshot.checkout.head if row.checkpoint and not place.branch else ""
+        found.append(_page(f"{place.common_dir}\n{place.path}\n{place.branch or head}"))
+    if not found:
+        branch = work.commits[0].location.branch if work.commits else ""
+        found.append(_page(f"{work.project}\n{branch}"))
+    return tuple(dict.fromkeys(found))
 
 
 def address(work: Work) -> str:
-    """The same page after a refresh, without showing a path. Never used to select work."""
-    if work.task:
-        return task_address(work.task.key)
-    if work.pulls:
-        identity = work.pulls[0].key.model_dump_json()
-    elif work.local:
-        place = work.local[0].location
-        identity = f"{place.common_dir}\n{place.path}\n{place.branch}"
-    else:
-        identity = f"{work.project}\n{work.commits[0].location.branch if work.commits else ''}"
-    return hashlib.sha256(identity.encode()).hexdigest()[:16]
+    return addresses(work)[0]
 
 
 def _links(work: Work, row: LocalWork) -> WorkLinks:

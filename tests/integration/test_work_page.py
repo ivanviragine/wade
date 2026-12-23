@@ -14,12 +14,15 @@ from tests.integration.test_cockpit_actions import browser, execute, refresh, se
 from tests.integration.test_delivery import SUBMIT, change_base, invoke, response
 from tests.integration.test_feedback import Conversations, comment, point
 from tests.integration.test_pr_coordination import GitHub, deliver
+from wade.models.activity import Exclusions
 from wade.models.cockpit import Guide, GuideRequest
 from wade.models.job import Choice, FollowUp
+from wade.models.run import Run
 from wade.providers import delivery as github
-from wade.services import cockpit, cockpit_actions, jobs
+from wade.providers import published
+from wade.services import cockpit, cockpit_actions, jobs, personal
 from wade.services.cockpit_server import CockpitServer
-from wade.services.delivery import coordination
+from wade.services.delivery import publication
 
 host = test_delivery.host
 site = test_pr_coordination.site
@@ -70,6 +73,7 @@ def test_guide_follows_the_pr_to_its_merge_and_cleanup(
     guide = read(site)
     assert guide.offers == ("merge", "work") and not guide.pending
     assert states(guide)["PR review"] == "done"
+    assert (guide.checks, guide.open_threads) == ("SUCCESS", 0)
     assert "Clean up only after the merge" in act("cleanup")
     site.host.prompt.reset_mock()
     site.host.prompt.side_effect = [True, False]
@@ -77,7 +81,9 @@ def test_guide_follows_the_pr_to_its_merge_and_cleanup(
     assert site.host.prompt.call_args_list[0].args[0].startswith("Merge https://")
     guide = read(site)
     assert guide.state == "merged" and guide.offers == ("cleanup",)
-    assert states(guide)["Merge"] == "done" and states(guide)["Clean up"] == "waiting"
+    found = states(guide)
+    assert found["CI"] == found["PR review"] == found["Merge"] == "done"
+    assert found["Clean up"] == "waiting"
 
     site.host.prompt.side_effect = None
     assert "Removed the clean" in act("cleanup")
@@ -96,6 +102,23 @@ def test_review_request_is_offered_only_while_one_is_outstanding(
     assert "Requested codex" in act("review")
     assert len(site.requests) == 1
     assert "review" not in read(site).offers
+
+
+def test_a_comment_is_not_an_approval(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(site.host, monkeypatch)
+    rules = test_delivery.CONFIG + "recipes: {defaults: {pr_review: false}}\n"
+    change_base(site.host, ".wade.yml", rules)
+    fake_writer(site.host.root, monkeypatch, f"echo fix > fix.py\n{SUBMIT} > ../first\n")
+    invoke("implement", "42")
+    detail = {step.label: step.detail for step in read(site).steps}
+    assert detail["PR review"] == "Not required"
+    site.review("teammate", site.head, "COMMENTED")
+    detail = {step.label: step.detail for step in read(site).steps}
+    assert detail["PR review"] == "Not required"
+    site.review("teammate", site.head)
+    detail = {step.label: step.detail for step in read(site).steps}
+    assert detail["PR review"] == "Approved"
 
 
 def test_update_merges_the_base_and_rechecks_without_a_writer(
@@ -144,22 +167,50 @@ def test_a_conflicting_base_waits_for_the_developer_before_a_writer(
     assert len(git(run.checkout, "rev-list", "--parents", "-1", "HEAD").split()) == 3
 
 
-def test_an_update_never_marks_a_draft_ready(
+def test_a_failed_check_after_an_update_goes_to_a_writer(
     site: GitHub, act: Act, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deliver(site, monkeypatch)
+    rules = git(site.host.root, "show", "origin/integration:.wade.yml")
+    checks = rules.replace(test_delivery.CHECK, "test ! -e other.py")
+    change_base(site.host, ".wade.yml", checks)
+    change_base(site.host, "other.py", "from a teammate")
+    script = f"git rm -q other.py\n{SUBMIT} > ../repaired\n"
+    fake_writer(site.host.root, monkeypatch, script)
+    site.host.prompt.reset_mock()
+    message = act("update")
+    asked = [call.args[0] for call in site.host.prompt.call_args_list]
+    assert "Start a writer only for repairs" in asked[0], message
+    run = site.host.saved()
+    assert run.repairs == 1 and run.phase == "published" and run.head == site.head
+    assert not (run.checkout / "other.py").exists()
+
+
+@pytest.mark.parametrize("moment", ["review", "push"])
+def test_an_update_never_marks_a_draft_ready(
+    site: GitHub, act: Act, monkeypatch: pytest.MonkeyPatch, moment: str
 ) -> None:
     first = deliver(site, monkeypatch)
     change_base(site.host, "other.py", "from a teammate")
-    review = site.host.review.side_effect
+    review, push = site.host.review.side_effect, publication._push
 
     def draft(*_: object) -> object:
         site.host.pull["isDraft"] = True
         return response(test_delivery.PASS)
 
-    site.host.review.side_effect = draft
+    def pushed(run: Run, head: str) -> None:
+        push(run, head)
+        site.host.pull["isDraft"] = True
+
+    if moment == "review":
+        site.host.review.side_effect = draft
+    else:
+        monkeypatch.setattr(publication, "_push", pushed)
     assert "now a draft" in act("update")
+    monkeypatch.setattr(publication, "_push", push)
     run = site.host.saved()
     assert run.id != first.id and run.phase == "parked" and run.retry_closing
-    assert site.host.pull["isDraft"] and site.head == first.head
+    assert site.host.pull["isDraft"] and (site.head == first.head) == (moment == "review")
 
     site.host.review.side_effect = review
     site.host.pull["isDraft"] = False
@@ -219,10 +270,15 @@ def test_guide_reads_only_visible_runs_and_survives_a_silent_github(
             def silent(*_: object) -> None:
                 raise OSError("PRIVATE")
 
-            context.setattr(coordination, "lookup", silent)
+            context.setattr(published, "inspect", silent)
             guide = tab.post("/api/guide", json=selected).json()
+            assert guide["pending"]  # Keep asking. The next reading can succeed.
             assert "GitHub did not answer" in guide["notes"][0] and "PRIVATE" not in str(guide)
             assert guide["steps"][-1]["state"] == "next" and not guide["offers"]
+        with monkeypatch.context() as context:
+            # Newer than the view this page still shows.
+            context.setattr(personal, "exclusions", lambda _: Exclusions(tasks=("42",)))
+            assert tab.post("/api/guide", json=selected).status_code == 400
         # A second action on this PR joins the first instead of racing it.
         ui.launches = True
         monkeypatch.setattr(jobs, "_command", lambda job: ["true"])

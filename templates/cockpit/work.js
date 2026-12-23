@@ -13,8 +13,13 @@ import {showReport} from "./usage.js";
 const RECHECK = 45_000;
 // Redrawn with each reading of the jobs, and dropped with the page they belong to.
 let updates = [];
+let observed = () => {};
 const refreshed = new Set();
 export const jobsChanged = () => { for (const update of updates) update(); };
+export function leaveWork() {
+  updates = [];
+  observed = () => {};
+}
 
 function showOutcome(node, result) {
   node.className = "callout";
@@ -93,7 +98,7 @@ function jobBox(card) {
   const box = div("");
   let drawn;
   updates.push(() => {
-    const [job] = jobsFor(card.key);
+    const [job] = jobsFor(card);
     const {text, tone} = job ? describe(job) : {};
     const next = job && JSON.stringify([job.id, text, job.message, job.steps]);
     if (next === drawn) return;
@@ -193,7 +198,7 @@ function moreWork(row, control) {
   return box;
 }
 
-const busy = card => jobsFor(card.key).some(job => job.live);
+const busy = card => jobsFor(card).some(job => job.live);
 
 function guide(card, row, options) {
   const run = row.delivery.run_id;
@@ -203,6 +208,7 @@ function guide(card, row, options) {
   let shown = "";
   let timer;
   let latest;
+  let asked = 0;
   function draw() {
     if (!latest) return;
     // A running action shows its own stages above. Offer nothing else until it ends.
@@ -226,27 +232,37 @@ function guide(card, row, options) {
   }
   async function read() {
     clearTimeout(timer);
+    const turn = ++asked;
     try {
       const next = await request("guide", {project: row.project, run});
-      if (!body.isConnected) return;
+      // A slow answer must not replace a newer one.
+      if (!body.isConnected || turn !== asked) return;
       latest = next;
       draw();
-      const known = card.work.pulls.find(p => p.key.number === row.delivery.pr?.number)?.state;
+      const pull = card.work.pulls.find(p => p.key.number === row.delivery.pr?.number);
+      const known = pull?.state;
       const mark = run + next.state;
+      if (pull && next.state) {
+        const {checks, decision, open_threads} = next;
+        observed(pull, {checks, decision, open_threads, state: next.state === "open" ? "ready" : next.state});
+      }
       // GitHub moved on since the last refresh. Read the rest of the page again, once.
       if (["merged", "closed"].includes(next.state) && known && known !== next.state && !refreshed.has(mark)) {
         refreshed.add(mark);
         state.refresh();
       }
     } catch {
-      if (!body.isConnected) return;
+      if (!body.isConnected || turn !== asked) return;
       body.replaceChildren(muted("Could not read the current stage."), action("text-button", read, "Try again"));
     }
     schedule();
   }
   function schedule() {
     clearTimeout(timer);
-    if (latest?.pending) timer = setTimeout(() => document.hidden ? schedule() : body.isConnected && read(), RECHECK);
+    if (!latest?.pending) return;
+    timer = setTimeout(() => {
+      if (body.isConnected) document.hidden ? schedule() : read();
+    }, RECHECK);
   }
   let idle = !busy(card);
   updates.push(() => {
@@ -269,11 +285,11 @@ function delivery(card, row, options) {
   const history = div("", muted("Reading review reports…"));
   const details = el("details", "", el("summary", "", "Reviews and usage"), history);
   details.ontoggle = () => { if (details.open) showReport(row.project, history, d.run_id); };
-  panel.append(details, ...observed(row));
+  panel.append(details, ...evidence(row));
   return panel;
 }
 
-function observed(row) {
+function evidence(row) {
   const found = [muted(row.location.path)];
   if (row.snapshot?.changes.length) {
     const changes = row.snapshot;
@@ -299,7 +315,7 @@ function checkout(row, options) {
       el("p","", c.next_action || "Resume this checkout"), c.last_check && muted("Last check · " + c.last_check)));
   }
   if (options.length) panel.append(controls(options));
-  panel.append(...observed(row));
+  panel.append(...evidence(row));
   return panel;
 }
 
@@ -397,10 +413,21 @@ function taskStatus(work, options) {
 }
 
 export function workPage(card) {
-  updates = [];
   const {work} = card;
   const main = div("stack");
-  const rail = el("aside", "rail", taskStatus(work, card.controls), ...work.pulls.map(pullDetails));
+  const tags = div("", workTags(work));
+  const pulls = work.pulls.map(pullDetails);
+  const rail = el("aside", "rail", taskStatus(work, card.controls), ...pulls);
+  // The stages read GitHub more often than the page. Keep the summary beside them in step.
+  observed = (pull, now) => {
+    if (Object.entries(now).every(([name, value]) => pull[name] === value)) return;
+    Object.assign(pull, now);
+    const index = work.pulls.indexOf(pull);
+    const panel = pullDetails(pull);
+    pulls[index].replaceWith(panel);
+    pulls[index] = panel;
+    tags.replaceChildren(workTags(work));
+  };
   const refs = work.task && div("refs",
     link(work.task.key.provider + " · " + work.task.key.task_id, work.task.url), span("", when(work.task.observed_at)));
   main.append(jobBox(card), start(card));
@@ -413,7 +440,7 @@ export function workPage(card) {
   for (const note of work.follow_ups) rail.append(el("section", "panel panel-body",
     subhead("link", "Follow-up · " + note.title), muted(note.evidence), el("code","",note.command)));
   jobsChanged();
-  return div("", div("work-head", workTags(work), refs), rail.childElementCount ? div("layout", main, rail) : main);
+  return div("", div("work-head", tags, refs), rail.childElementCount ? div("layout", main, rail) : main);
 }
 
 const terminal = $("#terminal");

@@ -954,8 +954,9 @@ is pending, it checks again every 45 seconds. Each task has its own address,
 so the browser's back button and a reload keep your place.
 
 **Update and recheck** merges the latest base into the PR, then runs the
-checks and review again. WADE asks before it opens the writer for a repair,
-including a merge conflict. It is the same as `wade resume --pr 107 --update`.
+checks and review again. The question at the start also covers a writer for
+repairs. A merge conflict pauses the work, and **Resume** asks before the writer
+resolves it. It is the same as `wade resume --pr 107 --update`.
 
 When a PR has open feedback, its page lists every open thread and saved
 finding. Choose the ones to work on and the threads WADE may resolve after

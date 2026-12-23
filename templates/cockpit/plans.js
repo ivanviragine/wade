@@ -4,7 +4,7 @@ import {
   $, action, copyButton, countOf, div, el, heading, icon, label, link, muted, span, subhead, tag, when,
 } from "./dom.js";
 import {describe, jobById, openJob, planJob} from "./jobs.js";
-import {go, projects, state} from "./state.js";
+import {cardFor, go, projects, state} from "./state.js";
 
 const levels = {easy: "Easy", medium: "Medium", complex: "Complex", very_complex: "Very complex"};
 const stages = {
@@ -120,7 +120,7 @@ function planRow(plan) {
 
 export function newPlanPage(key, alias) {
   update = () => {};
-  const card = key && state.data.cards.find(item => item.key === key);
+  const card = key && cardFor(key);
   const control = card?.controls.find(c => c.kind === "plan" && c.project === alias);
   if (state.data.offline) return muted("Run wade ui online to plan a change.");
   if (key && !control) return muted("This task has no plan to start right now. Open it from Today to see why.");

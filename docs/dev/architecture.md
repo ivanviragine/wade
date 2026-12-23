@@ -262,7 +262,12 @@ and base. `/api/guide` reads one PR outside the view lock, so a slow GitHub
 cannot hold up another tab. It reuses `coordination.lookup`, `verify` and
 `merging.blockers`. The full merge preview also fetches the target, so it
 stays in the merge job. The page repeats this read every 45 seconds while it
-is visible and something is pending.
+is visible and something still blocks the merge, or GitHub did not answer. Each
+read applies the current exclusions, which can be newer than the view.
+
+A card's `key` comes from its task, then its PR, then its checkout. `aliases`
+keeps the earlier addresses, so a page and its running action survive a new
+link or PR.
 
 `/api/feedback` reads one PR's threads and saved findings the same way. A
 click sends the head and each finding's revision, never its text. The job
@@ -271,8 +276,10 @@ the only free text or selection the page can send with an action. `select`
 checks that it fits the control.
 
 `Run.update_only` marks a run that only merges its base. It skips the writer,
-goes straight to closing and refuses a draft PR. A conflict or a failed check
-parks it, and the next resume asks before opening the writer.
+goes straight to closing and refuses a draft PR, including one that changed
+during the review. A conflict parks it, and the next resume asks before opening
+the writer. A failed check or review opens the writer for a repair, as the
+launch question says.
 
 `services/delivery/plan_session.py` holds the rules for starting, resuming and
 publishing a plan. `wade plan` and the page both build a `PlanOrder` and call
