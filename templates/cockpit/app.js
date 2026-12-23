@@ -3,10 +3,10 @@ import {$, action, clock, copyButton, div, el, icon, muted, span, tag} from "./d
 import {coverage, standup} from "./evidence.js";
 import {follow, watchJobs} from "./jobs.js";
 import {createSettings} from "./settings.js";
-import {go, projects, state} from "./state.js";
+import {cardFor, go, projects, state} from "./state.js";
 import {resetToday, today} from "./today.js";
 import {syncAccounts, usage} from "./usage.js";
-import {jobsChanged, restoreTerminal, workPage} from "./work.js";
+import {jobsChanged, leaveWork, restoreTerminal, workPage} from "./work.js";
 
 // Only save the palette for this browser origin.
 const theme = $("#theme");
@@ -49,7 +49,9 @@ function address() {
 function render() {
   if (!state.data) return;
   const {page, key} = address();
-  const card = page === "work" && state.data.cards.find(item => item.key === key);
+  const card = page === "work" && cardFor(key);
+  // The work gained a task or a PR since this address was made.
+  if (card && card.key !== key) history.replaceState(null, "", "#/work/" + card.key);
   state.page = page;
   for (const item of document.querySelectorAll("[data-page]")) {
     if (item.dataset.page === (page === "work" ? "today" : page)) {
@@ -62,6 +64,7 @@ function render() {
   $("#date").hidden = page === "work" || page === "settings";
   $("#filters").hidden = page !== "today";
   document.title = (document.title.match(/^\(\d+\) /) || [""])[0] + title.textContent + " · WADE";
+  leaveWork();
   view.replaceChildren(card ? workPage(card) : page === "work"
     ? muted("This work is no longer in the current view. It may be finished, moved or filtered out.") : pages[page]());
   syncAccounts();
@@ -129,6 +132,7 @@ async function refresh() {
     $("#repo").replaceChildren();
     $("#fresh").textContent = "";
     title.textContent = "Today";
+    leaveWork();
     view.replaceChildren();
     syncAccounts();
     notice.textContent = error.message === "link" ? "Open the current private link from your terminal."
@@ -140,9 +144,23 @@ async function refresh() {
 }
 state.refresh = refresh;
 
+// An action ended somewhere. Wait with the new reading while someone is filling in a field here.
+let waiting = false;
+function settled() {
+  const field = document.activeElement;
+  if (!view.contains(field) || !field.matches("textarea, select, input:not([type=checkbox])")) return refresh();
+  if (waiting) return;
+  waiting = true;
+  // The next click can be this form's own button. Let it land before the page is drawn again.
+  field.addEventListener("blur", () => setTimeout(() => {
+    waiting = false;
+    settled();
+  }, 500), {once: true});
+}
+
 async function boot() {
   // A slow tracker must not hold back an action that waits for an answer.
-  const watching = watchJobs({ended: refresh, changed: jobsChanged});
+  const watching = watchJobs({ended: settled, changed: jobsChanged});
   await refresh();
   await watching;
   await restoreTerminal();

@@ -105,6 +105,7 @@ class JobCommand(Settings):
 
 class Card(Settings):
     key: str  # The page address. It selects nothing on the server.
+    aliases: tuple[str, ...] = ()  # Its address before it gained a task or a PR.
     work: Work
     subject: str
     action: Action | None
@@ -139,7 +140,10 @@ class Guide(Settings):
     offers: tuple[Offer, ...] = ()
     notes: tuple[str, ...] = ()
     state: str | None = None  # GitHub's current PR state, when it could be read.
-    pending: bool = False  # CI or a reviewer can still change this by itself.
+    checks: str | None = None
+    decision: str | None = None
+    open_threads: int | None = None
+    pending: bool = False  # CI, a reviewer or GitHub can still change this by itself.
     checked: AwareDatetime
 
 

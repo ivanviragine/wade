@@ -22,6 +22,9 @@ _CLOSE = re.compile(
     re.I,
 )
 
+# Someone chose this after the approval. Rechecking must not undo it.
+_NOW_DRAFT = "The PR is now a draft. Mark it ready before resuming the update."
+
 
 class BaseMovedError(DeliveryError):
     """Return to sync and invalidate stale results."""
@@ -248,8 +251,7 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
         if not expected:
             raise DeliveryError("The PR branch disappeared. Check its owner.")
         if run.update_only and existing.draft:
-            # A teammate chose this after the approval. Rechecking must not undo it.
-            raise DeliveryError("The PR is now a draft. Mark it ready before resuming the update.")
+            raise DeliveryError(_NOW_DRAFT)
         if run.feedback and existing.draft != run.feedback.draft:
             state = "draft" if existing.draft else "ready"
             if decision := gates.decide(
@@ -333,6 +335,8 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
     operation.editing = None
     keep_draft = result.draft or bool(run.feedback and run.feedback.draft)
     if current.draft and not keep_draft:
+        if run.update_only:
+            raise DeliveryError(_NOW_DRAFT)
         _target(run)
         operation.promoting = True
         records.save(run)

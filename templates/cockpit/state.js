@@ -11,3 +11,5 @@ export const repos = work => [...new Set([work.project, ...work.local.map(row =>
 export const parked = work => work.local.some(row => row.checkpoint || row.delivery?.phase === "parked");
 export const changed = work => work.local.some(row => row.snapshot?.changes.length);
 export const failing = p => ["FAILURE", "ERROR"].includes(p.checks);
+export const cardFor = key => state.data.cards.find(card => card.key === key)
+  || state.data.cards.find(card => card.aliases.includes(key));
