@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import shlex
 import sys
-from collections.abc import Callable
 from contextlib import suppress
+from functools import lru_cache
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -16,7 +16,6 @@ from wade.config.status import DEFAULT_NAMES
 from wade.git.checkout import checkout_locations, primary_checkout
 from wade.git.repo import GitError
 from wade.models.activity import PersonalChange
-from wade.models.cockpit import Outcome
 from wade.models.cockpit_settings import (
     REQUEST,
     ApplySettings,
@@ -27,13 +26,35 @@ from wade.models.cockpit_settings import (
     LookupBoard,
     LookupClickUp,
     PreviewSettings,
+    Register,
     SetupOperation,
     Workspace,
 )
+from wade.models.job import Fact, Job
 from wade.models.preferences import Comparison, Directory, Edit
-from wade.services import daily, personal, preferences, project_setup, registration
+from wade.services import (
+    approval,
+    daily,
+    jobs,
+    personal,
+    preferences,
+    project_setup,
+    registration,
+)
 
 _CHANGED = "Project or registration changed. Refresh Settings and try again."
+
+
+@lru_cache(maxsize=1)
+def _primary(folder: Path) -> tuple[Path, Path]:
+    return checkout_locations(primary_checkout(folder))
+
+
+def opened() -> tuple[Path, Path] | None:
+    """The primary checkout behind this process. A request verifies it again before use."""
+    with suppress(GitError, OSError):
+        return _primary(Path.cwd())
+    return None
 
 
 def projects(repo: str | None) -> Workspace:
@@ -50,13 +71,12 @@ def projects(repo: str | None) -> Workspace:
         )
         for r in selected
     ]
-    if repo is None:
+    if repo is None and (here := opened()):
         # The current primary checkout is the only path available before registration.
-        with suppress(GitError, OSError):
-            root, common = checkout_locations(primary_checkout(Path.cwd()))
-            if not personal.registration(common, registry):
-                items.append(LocalProject(key=".", root=root, common=common, alias=None))
-            items.sort(key=lambda p: p.common != common)
+        root, common = here
+        if not personal.registration(common, registry):
+            items.append(LocalProject(key=".", root=root, common=common, alias=None))
+        items.sort(key=lambda p: p.common != common)
     return Workspace(
         projects=tuple(items),
         activity=registry.enabled,
@@ -65,11 +85,8 @@ def projects(repo: str | None) -> Workspace:
     )
 
 
-def _verify(project: LocalProject) -> None:
-    if (
-        checkout_locations(project.root) != (project.root, project.common)
-        or primary_checkout(project.root) != project.root
-    ):
+def _verify(root: Path, common: Path) -> None:
+    if checkout_locations(root) != (root, common) or primary_checkout(root) != root:
         raise ConfigError(_CHANGED)
 
 
@@ -86,7 +103,7 @@ def respond(
     project = next((item for item in scope.projects if item.key == request.project), None)
     if not project:
         raise ConfigError(_CHANGED)
-    _verify(project)
+    _verify(project.root, project.common)
     root = project.root
     if isinstance(request, Inspect):
         return Editor(
@@ -111,58 +128,70 @@ def respond(
         return preferences.propose(
             root, Edit(revision=request.revision, patch=request.patch), from_editor=True
         )
-    if isinstance(request, ApplySettings):
-        return SetupOperation(
-            project=project, key=request.key, arguments=("config", "apply", request.key)
-        )
-    if project.alias and request.alias != project.alias:
-        raise ConfigError(_CHANGED)
+    if isinstance(request, Register):
+        if project.alias and request.alias != project.alias:
+            raise ConfigError(_CHANGED)
+        _registering(root, request)  # Report a bad name before asking for approval.
+    return SetupOperation(
+        root=root, common_dir=project.common, alias=project.alias, request=request
+    )
+
+
+def _registering(root: Path, request: Register) -> PersonalChange:
     preferences.validate_revision(root, request.revision)
-    change = registration.add(
+    return registration.add(
         root,
         alias=request.alias,
         hooks=request.hooks,
         exclude=(),
         use_project_tracker=request.use_project_tracker,
     )
-    args: tuple[str, ...] = (
-        "repo",
-        "add",
-        ".",
-        "--as",
-        request.alias,
-        "--hooks" if request.hooks else "--no-hooks",
-    )
-    if request.use_project_tracker:
-        args += ("--use-project-tracker",)
-    return SetupOperation(project=project, arguments=args, change=change, revision=request.revision)
+
+
+def _arguments(request: ApplySettings | Register) -> list[str]:
+    if isinstance(request, ApplySettings):
+        return ["config", "apply", request.key]
+    hooks = "--hooks" if request.hooks else "--no-hooks"
+    args = ["repo", "add", ".", "--as", request.alias, hooks]
+    return [*args, "--use-project-tracker"] if request.use_project_tracker else args
 
 
 def continuation(op: SetupOperation) -> str:
     return (
-        shlex.join(["cd", "--", str(op.project.root)])
+        shlex.join(["cd", "--", str(op.root)])
         + " && "
-        + shlex.join([sys.executable, "-I", "-m", "wade", *op.arguments])
+        + shlex.join([sys.executable, "-I", "-m", "wade", *_arguments(op.request)])
     )
 
 
-def foreground(
-    op: SetupOperation,
-    show: Callable[[str], None],
-    install: Callable[[PersonalChange, list[str]], None],
-) -> Outcome:
-    _verify(op.project)
-    if op.key:
-        if not preferences.apply(op.project.root, op.key, show):
-            return Outcome(message="Cancelled. Local settings unchanged.")
-        return Outcome(
-            message="Settings confirmed. Commit .wade.yml to share it with the team.",
-            refresh=True,
-        )
-    assert op.change and op.revision
-    preferences.validate_revision(op.project.root, op.revision)
-    install(op.change, list(op.arguments))
-    return Outcome(
-        message="Personal setup saved. Check host coverage in the terminal and reload your tools.",
-        refresh=True,
+def launch(op: SetupOperation) -> Job:
+    label = "Save settings" if isinstance(op.request, ApplySettings) else "Set up activity"
+    return jobs.launch(op, label=label, subject=op.root.name)
+
+
+def perform(op: SetupOperation) -> str:
+    """Runs in the job. Show the developer exactly what the one approval covers."""
+    _verify(op.root, op.common_dir)
+    if op.alias and not personal.registration(op.common_dir):
+        raise ConfigError(_CHANGED)  # Removed since the click. No page could find this action.
+    if isinstance(op.request, ApplySettings):
+        facts: list[Fact] = []
+
+        def show(text: str) -> None:
+            facts.append(Fact(label="Changes" if facts else "Settings", value=text))
+            jobs.show(tuple(facts))
+
+        if not preferences.apply(op.root, op.request.key, show):
+            raise jobs.DeclinedError("Cancelled. Local settings unchanged.")
+        return "Settings confirmed. Commit .wade.yml to share it with the team."
+    change = _registering(op.root, op.request)
+    jobs.show(
+        (Fact(label="Setup", value="\n".join(registration.describe(change, only=op.common_dir))),)
+    )
+    command = _arguments(op.request)
+    if not approval.confirm_action("Apply this personal setup?", shlex.join(["wade", *command])):
+        raise jobs.DeclinedError("Cancelled. Personal setup unchanged.")
+    notices = registration.apply(change, command=command, confirm=False)
+    return "\n".join(
+        ("Personal setup saved. Reload your tools.", *(f"Coverage · {n}" for n in notices))
     )

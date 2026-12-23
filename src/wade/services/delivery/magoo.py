@@ -12,7 +12,7 @@ from wade.models import magoo as native
 from wade.models.published import PullHealth
 from wade.models.review_panel import Refusal
 from wade.models.run import Attempt, Finding, Run
-from wade.services import requirements
+from wade.services import jobs, requirements
 from wade.services.delivery import records
 from wade.services.delivery.records import DeliveryError
 from wade.ui.console import literal
@@ -319,6 +319,9 @@ def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Findi
             plan.plan_id,
             timeout=int(plan.turn_timeout * plan.max_sessions) + 120,
         )
+    except jobs.Stopped:
+        attempt.outcome = "cancelled"  # An explicit stop spends no round.
+        raise
     except subprocess.TimeoutExpired:
         attempt.outcome = "timed_out"
         raise DeliveryError("Magoo timed out. Inspect the interrupted review.") from None

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import shlex
+from collections.abc import Callable
 from pathlib import Path
-from queue import Queue
 from typing import Any
 from unittest.mock import Mock
 
@@ -16,11 +16,10 @@ from crossby.models.ai import AIToolID
 from tests.integration import test_board_status, test_cockpit_actions, test_daily, test_status_rules
 from tests.integration.test_cockpit_actions import browser, refresh
 from tests.integration.test_daily import cli, git, github, pull
-from wade.cli.cockpit import _execute
 from wade.git.checkout import checkout_locations
-from wade.models.cockpit_settings import SetupOperation
-from wade.services import approval, personal, project_setup
+from wade.services import approval, job_views, job_worker, jobs, personal, project_setup
 from wade.services.cockpit_server import CockpitServer
+from wade.ui import prompts
 from wade.utils.http import HTTPClient
 
 project = test_daily.project
@@ -34,23 +33,50 @@ def settings(tab: httpx.Client, action: str, target: str = ".", **data: object) 
     return response.json()
 
 
-def finish(ui: CockpitServer, tab: httpx.Client, pending: dict[str, Any]) -> dict[str, Any]:
-    assert ui.operator and pending["running"]
-    item = ui.operator.get_nowait()
-    assert isinstance(item, SetupOperation) and item.id == pending["ticket"]
-    ui.results[item.id] = _execute(item)
-    return tab.post("/api/progress", json={"id": item.id}).raise_for_status().json()
+Answer = Callable[[dict[str, Any], bool], dict[str, Any]]
+
+
+@pytest.fixture
+def finish(monkeypatch: pytest.MonkeyPatch) -> Answer:
+    """Run the job the page started, with one answer to whatever it shows."""
+    monkeypatch.setattr(approval, "under_agent", lambda: False)
+    monkeypatch.setattr(job_worker, "under_agent", lambda: False)
+    monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
+    monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
+
+    def run(pending: dict[str, Any], approved: bool) -> dict[str, Any]:
+        [job] = [job for job in job_views.recent(None).jobs if job.id == pending["job"]]
+        assert job.live and job.project == job_views.find(None, job.id).project
+        shown = []
+
+        def confirm(question: str, default: bool = False) -> bool:
+            current = jobs.current()
+            assert current
+            shown.append((question, current.facts))
+            return approved
+
+        with monkeypatch.context() as fake:
+            fake.setattr(prompts, "confirm", confirm)
+            job_worker.main(str(job_views.find(None, job.id).common), job.id)
+        [(question, facts)] = shown
+        ended = job_views.find(None, job.id)
+        return {
+            "state": ended.state,
+            "message": ended.message,
+            "question": question,
+            "facts": "\n".join(f"{f.label}\n{f.value}" for f in facts),
+        }
+
+    return run
 
 
 def test_new_checkout_from_preview_to_personal_registration(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path, finish: Answer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CODEX]))
     config = project / ".wade.yml"
-    prompt = Mock(side_effect=[False, True])
-    monkeypatch.setattr(project_setup, "confirm_action", prompt)
     with CockpitServer(None, offline=True, quota=None) as ui, browser(ui) as tab:
-        ui.operator = Queue(maxsize=1)
+        ui.hosts = True
         refresh(tab)
         projects = settings(tab, "projects")["projects"]
         assert len(projects) == 1 and projects[0]["key"] == "."
@@ -72,12 +98,13 @@ def test_new_checkout_from_preview_to_personal_registration(
         preview = settings(tab, "preview", revision=initial["revision"], patch=change)
         assert "+  base_branch: integration" in preview["diff"] and not config.exists()
         first = settings(tab, "apply", key=preview["id"])
+        # A second tab joins the open approval instead of asking twice.
+        assert settings(tab, "apply", key=preview["id"])["job"] == first["job"]
         assert not config.exists()
-        prompt.assert_not_called()
-        assert "Cancelled" in finish(ui, tab, first)["message"] and not config.exists()
-        second = settings(tab, "apply", key=preview["id"])
-        assert finish(ui, tab, second)["refresh"]
-        assert prompt.call_count == 2
+        declined = finish(first, False)
+        assert declined["state"] == "stopped" and "Cancelled" in declined["message"]
+        assert "base_branch: integration" in declined["facts"] and not config.exists()
+        assert finish(settings(tab, "apply", key=preview["id"]), True)["state"] == "done"
         saved = project_setup.check_local(project)
         assert saved.ai.default_tool == "claude" and saved.project.base_branch == "integration"
         assert saved.provider.settings == {"path": "team.md"}
@@ -96,7 +123,8 @@ def test_new_checkout_from_preview_to_personal_registration(
             tab, "register", alias="demo", hooks=True, revision=loaded["config"]["revision"]
         )
         assert not personal.registry().projects
-        assert finish(ui, tab, register)["refresh"]
+        result = finish(register, True)
+        assert result["state"] == "done" and f"demo · {project} · hooks on" in result["facts"]
         assert personal.by_alias("demo").hooks
         assert settings(tab, "projects")["projects"][0]["key"] == "demo"
         assert (
@@ -125,7 +153,7 @@ def test_fresh_preview_rechecks_the_setup_shown_in_settings(project: Path) -> No
 
 
 def test_existing_file_and_bounded_repository_selection(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path, finish: Answer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     file = project / ".wade.yml"
     file.write_text("version: 3\n# Team defaults\nprovider: {name: github}\n")
@@ -177,12 +205,11 @@ def test_existing_file_and_bounded_repository_selection(
         command = shlex.split(response["command"])
         assert command[:4] == ["cd", "--", str(project), "&&"]
         assert command[-3:] == ["config", "apply", preview["id"]]
-        assert not response["running"] and not ui.results
+        assert not response["job"]
         before = file.stat().st_ino
-        ui.operator = Queue(maxsize=1)
-        monkeypatch.setattr(project_setup, "confirm_action", lambda *_: True)
+        ui.hosts = True
         pending = settings(tab, "apply", "allowed", key=preview["id"])
-        assert finish(ui, tab, pending)["refresh"]
+        assert finish(pending, True)["state"] == "done"
         assert file.stat().st_ino == before
         assert project_setup.confirmed_settings(*checkout_locations(project)) is not None
         large = dict(
@@ -226,7 +253,9 @@ def test_clickup_browsing_is_explicit_and_keeps_credentials_out_of_the_page(
                 get.assert_called_once()
 
 
-def test_existing_personal_connection_can_return_to_project_settings(project: Path) -> None:
+def test_existing_personal_connection_can_return_to_project_settings(
+    project: Path, finish: Answer
+) -> None:
     test_daily.connect("--no-hooks")
     (project / ".wade.yml").write_text("version: 3\nprovider: {name: markdown}\n")
     assert "Choose either" in cli(
@@ -240,9 +269,8 @@ def test_existing_personal_connection_can_return_to_project_settings(project: Pa
         response = settings(tab, "register", "client", **params)
         assert "--hooks" in response["command"] and "--use-project-tracker" in response["command"]
         assert personal.by_alias("client").provider
-        ui.operator = Queue(maxsize=1)
-        request = settings(tab, "register", "client", **params)
-        assert finish(ui, tab, request)["refresh"]
+        ui.hosts = True
+        assert finish(settings(tab, "register", "client", **params), True)["state"] == "done"
         record = personal.by_alias("client")
         assert record.hooks and record.provider is None
         assert personal.tracker(record).name == "markdown"

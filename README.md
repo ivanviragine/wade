@@ -163,7 +163,7 @@ primary checkout, including when you launched from a linked worktree.
    by complexity. **Use Crossby defaults** fills the selected tool's
    rows. Under **Recipes**, map complexity to a named recipe, choose its
    writers and set plan, implementation and PR reviews separately.
-5. Review the diff and confirm the file in the terminal running `wade ui`.
+5. Review the diff and approve the file in the panel that opens.
    Commit `.wade.yml` when ready to share it. On another computer you
    can review and confirm the existing settings without rewriting them.
 6. Open **Activity & skill** to register this computer or refresh an
@@ -949,27 +949,42 @@ Use **Change status** to correct an open task on ClickUp or a GitHub project
 board. Choosing a destination previews it. **Move** writes it after WADE
 rechecks the task. Opening a page or refreshing never moves a task.
 
-Open a checkout to **Link task** by ID or recover its parked notes. Select
-**Start task** or resume the existing run by task or PR number. Launches
-and settings changes use the terminal running `wade ui`. If that terminal
-is busy, noninteractive or inside an agent, copy the command into a separate
-terminal. With `--offline` you can still recover a local checkpoint and edit
-local settings. Tracker discovery and status changes require an online view.
+Open a checkout to **Link task** by ID or recover its parked notes. **Start**
+or **Resume** a task, save settings or set up activity straight from the page.
+WADE shows what will happen and asks there before anything starts. It also
+brings later questions to the page, such as another review round. Closing
+the panel leaves a question open, and **No** declines it. If two tabs answer,
+the first one counts. `wade resume` can answer the same delivery question.
 
-Choose **Open terminal** on a running writer to see the same session as
-the person at the keyboard. You can type in either place. **Detach**, reload
-or close the tab and return later. Keep the original command running. When
-the writer exits, **View checkpoint** opens the saved work.
+Each action runs in its own process. **Running** lists them at the top of
+every page, with the ones waiting for you first. The coding tool opens in a
+terminal inside the panel. You can reload, close the tab or stop `wade ui`
+and carry on later. **Finish session** closes a tool that has delivered its
+work and lets WADE continue. **Stop** ends the action and its tool, keeping
+your files. From a terminal, use:
 
-Terminal sharing comes with the standard install on macOS and Linux.
-Start the writer with interactive input and output. Redirected sessions
-and hosts without pseudo-terminals still support CLI work and checkpoints.
+```bash
+wade jobs
+wade jobs stop 3f2a91c0
+```
+
+For a writer you started from the CLI, choose **Open terminal** to join the
+same session. **Detach**, reload or close the tab and return later. When the
+writer exits, **View checkpoint** opens the saved work.
+
+Running work from the page needs macOS or Linux and a server that you started
+in your own terminal. A server started by an agent or with redirected input
+shows commands to copy instead, and cannot answer a waiting question. With
+`--offline`, you can still save settings and register a project. Deliveries
+show commands to copy, and one that is already running can be watched or
+stopped, not moved forward. Until a project is registered, its actions are
+listed only when you run `wade ui` or `wade jobs` from that checkout. `wade
+repo remove` asks you to stop running actions first.
 
 Keep the private terminal link to yourself. Use `--no-open` to print it
-without launching the browser. You can close the tab during a run and
-reopen the link later. Keep the terminal open while working. Ctrl+C at an
-approval prompt cancels that prompt. Press Ctrl+C in the idle terminal
-to stop the server and expire the link.
+without launching the browser. Press Ctrl+C to
+stop the server and expire the link. Running actions continue. Open `wade ui`
+again to reach them.
 
 ### Fit work into your day
 

@@ -32,7 +32,6 @@ from wade.services.delivery import (
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui import prompts
-from wade.ui.console import literal
 from wade.utils.templates import load_prompt_template
 
 
@@ -156,25 +155,25 @@ def _show(run: Run, comparison: Comparison) -> list[Alternative]:
         attempt = next((a for a in run.attempts if a.id == choice.attempt_id), None)
         cost = attempt.usage.reported_cost_usd if attempt and attempt.usage else None
         price = f"${cost:.4f}" if cost is not None else "cost unknown"
-        print(literal(f"{choice.label} · {person.tool} · {price} · {choice.checkout}"))
+        prompts.note(f"{choice.label} · {person.tool} · {price} · {choice.checkout}")
         if not choice.head:
-            print(literal(choice.problem or "No completed proposal. Inspect the saved branch."))
+            prompts.note(choice.problem or "No completed proposal. Inspect the saved branch.")
             continue
-        print(literal(choice.summary))
+        prompts.note(choice.summary)
         changes = delivery_work.paths(run.checkout, comparison.start, choice.head)
-        print(literal("Changed " + ", ".join(changes)))
-        print(f"git diff {comparison.start} {choice.head}")
+        prompts.note("Changed " + ", ".join(changes))
+        prompts.note(f"git diff {comparison.start} {choice.head}")
         choices.append(choice)
     if len(choices) == 2:
         a, b = choices
         assert a.head and b.head
         patch = delivery_work.patch(run.checkout, a.head, b.head)
-        print("Difference from A to B" if patch else "Both versions produce the same files.")
+        prompts.note("Difference from A to B" if patch else "Both versions produce the same files.")
         lines = patch.decode(errors="replace").splitlines()
         for line in lines[:40]:
-            print(literal(line[:250]))
+            prompts.note(line[:250])
         if len(lines) > 40 or any(len(line) > 250 for line in lines):
-            print(f"Full comparison · git diff {a.head} {b.head}")
+            prompts.note(f"Full comparison · git diff {a.head} {b.head}")
     return choices
 
 
@@ -188,7 +187,9 @@ def _choose(run: Run, comparison: Comparison) -> None:
         _generate(run, comparison)
     choices = _show(run, comparison)
     if not current:
-        print("The task or working files changed. Continue with the writer on the current work.")
+        prompts.note(
+            "The task or working files changed. Continue with the writer on the current work."
+        )
         choices.clear()
     names = [f"Use {c.label} · {c.branch}" for c in choices]
     selected = prompts.select(

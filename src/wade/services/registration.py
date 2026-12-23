@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import shlex
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -12,7 +14,7 @@ from wade.git.checkout import checkout_locations, primary_checkout
 from wade.git.repo import GitError
 from wade.models.activity import Exclusions, HostInstall, PersonalChange, Registration, Registry
 from wade.models.config import ProviderID, Tracker
-from wade.services import personal_hooks, personal_skills
+from wade.services import jobs, personal_hooks, personal_skills
 from wade.services.approval import confirm_action
 from wade.services.personal import (
     REGISTRY,
@@ -22,8 +24,10 @@ from wade.services.personal import (
     registration,
     registry,
     save_registry,
+    tracker,
 )
 from wade.utils.filelock import file_lock
+from wade.utils.safe_state import StateFileUnsafeError
 
 PERSONAL_ERRORS = (ValueError, GitError, OSError)
 
@@ -140,9 +144,16 @@ def add(
     )
 
 
+def _check_idle(common: Path) -> None:
+    if any(jobs.live(job) for job in jobs.history([common])):
+        # Afterwards neither the page nor `wade jobs` could find them to stop.
+        raise PersonalError("Browser actions are still running here. Stop them with wade jobs.")
+
+
 def remove(alias: str) -> PersonalChange:
     state = registry()
     target = by_alias(alias, state)
+    _check_idle(target.common_dir)
     return _change(
         state,
         state.model_copy(update={"projects": tuple(p for p in state.projects if p != target)}),
@@ -160,33 +171,95 @@ def toggle(enabled: bool, alias: str | None) -> PersonalChange:
     return _change(state, state.model_copy(update={"projects": projects}), discover=enabled)
 
 
+def describe(change: PersonalChange, *, only: Path | None = None) -> list[str]:
+    """Everything one approval covers. A page for one repository names no others."""
+    lines = ["Personal setup · applies to all linked worktrees of each registered checkout."]
+    for project in change.after.projects:
+        if only and project.common_dir != only:
+            continue
+        mode = "hooks on" if change.after.enabled and project.hooks else "hooks off"
+        lines.append(f"  {project.alias} · {project.root} · {mode}")
+        if project.exclude.paths:
+            lines.append("  Excluding " + ", ".join(project.exclude.paths))
+        try:
+            provider = tracker(project) if project.root.is_dir() else project.provider
+        except PERSONAL_ERRORS:
+            lines.append("  Daily provider unavailable. Check .wade.yml.")
+            provider = None
+        if provider:
+            scope = " ".join(f"{k}={v}" for k, v in provider.settings.items())
+            ref = provider.api_token_env or ""
+            lines.append(f"  Daily reads · {provider.name} {scope} {ref}".rstrip())
+        if project.exclude.tasks or project.exclude.lists:
+            lines.append(f"  Exclude tasks {project.exclude.tasks} · lists {project.exclude.lists}")
+    if change.skill_targets is not None:
+        requested = {s.directory for s in change.skill_targets}
+        lines += [
+            f"Remove unchanged WADE skills from {old.directory}"
+            for old in change.before.skills
+            if old.directory not in requested
+        ]
+    if change.skill_targets:
+        lines.append("Personal WADE skill · status, today, next and standup across projects.")
+        lines += [f"  {target.host} · {target.directory}" for target in change.skill_targets]
+        lines.append("Works with hooks off. The tool sees requested task and PR details.")
+    if change.refresh_hosts and change.after.installed:
+        lines += [
+            "Tools send local events to WADE. Only registered work is recorded.",
+            "~/.wade/personal stores times, Git identity, paths, task and PR metadata. "
+            "No file contents or commands.",
+            *(f"  {item.host} · {item.file}" for item in change.after.installed),
+            "Reload your tools and check host permissions. Use wade activity off to stop.",
+        ]
+    return lines
+
+
+@contextmanager
+def _idle(change: PersonalChange) -> Iterator[None]:
+    """No browser action can start while its repository leaves the registry."""
+    kept = {p.common_dir for p in change.after.projects}
+    gone = sorted({p.common_dir for p in change.before.projects} - kept)
+    with ExitStack() as held:
+        for common in gone:
+            if common.is_dir():
+                # Where WADE cannot write a lock, it cannot start an action either.
+                with suppress(StateFileUnsafeError):
+                    held.enter_context(jobs.launching(common))
+                _check_idle(common)
+        yield
+
+
 def apply(change: PersonalChange, *, command: list[str], confirm: bool) -> tuple[str, ...]:
     if confirm and not confirm_action("Apply this personal setup?", shlex.join(["wade", *command])):
         raise PersonalError("No changes made.")
     notices = list(change.notices)
-    with file_lock(Path.home() / ".wade/personal" / REGISTRY, create_parent=False):
+    registered = Path.home() / ".wade/personal" / REGISTRY
+    with _idle(change), file_lock(registered, create_parent=False):
         if change.before != registry():
             raise PersonalError("Registration changed. Repeat the command.")
-        before = {row.file: row for row in change.before.installed}
-        after = {row.file: row for row in change.after.installed}
-        # Stop observing immediately on opt-out even if a host file is unreadable.
-        save_registry(change.after.model_copy(update={"installed": change.before.installed}))
-        installed: list[HostInstall] = []
-        for file in sorted(before.keys() | after.keys()):
-            old, new = before.get(file), after.get(file)
-            try:
-                if old != new or change.refresh_hosts:
-                    personal_hooks.update_host(old, new)
-                if new:
-                    installed.append(new)
-            except (ValueError, OSError) as exc:
-                notices.append(f"{file} · {exc}")
-                if old:
-                    installed.append(old)
-        skills = change.before.skills
-        if change.skill_targets is not None:
-            skills = personal_skills.reconcile(skills, change.skill_targets, notices)
-        save_registry(
-            change.after.model_copy(update={"installed": tuple(installed), "skills": skills})
-        )
+        with jobs.uninterrupted():
+            _install(change, notices)
     return tuple(notices)
+
+
+def _install(change: PersonalChange, notices: list[str]) -> None:
+    before = {row.file: row for row in change.before.installed}
+    after = {row.file: row for row in change.after.installed}
+    # Stop observing immediately on opt-out even if a host file is unreadable.
+    save_registry(change.after.model_copy(update={"installed": change.before.installed}))
+    installed: list[HostInstall] = []
+    for file in sorted(before.keys() | after.keys()):
+        old, new = before.get(file), after.get(file)
+        try:
+            if old != new or change.refresh_hosts:
+                personal_hooks.update_host(old, new)
+            if new:
+                installed.append(new)
+        except (ValueError, OSError) as exc:
+            notices.append(f"{file} · {exc}")
+            if old:
+                installed.append(old)
+    skills = change.before.skills
+    if change.skill_targets is not None:
+        skills = personal_skills.reconcile(skills, change.skill_targets, notices)
+    save_registry(change.after.model_copy(update={"installed": tuple(installed), "skills": skills}))

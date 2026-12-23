@@ -15,7 +15,6 @@ from wade.services.delivery import gates, preparation, records
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import SETUP_ERRORS, resolve_target
 from wade.ui import prompts
-from wade.ui.console import literal
 from wade.utils.templates import load_prompt_template
 
 
@@ -131,7 +130,7 @@ def answer(run: Run) -> Reply | None:
         return Reply(kind="parked", message=f"{question.text} Answer in a separate terminal.")
     text = None
     source = "local developer"
-    print(literal(question.text))
+    prompts.note(question.text)
     if remote := question.post:
         try:
             confirmed, text = github.reply(
@@ -144,12 +143,12 @@ def answer(run: Run) -> Reply | None:
             if text:
                 _current(run, question)
                 source = f"@{remote.login} on GitHub"
-                print(literal(f"{source} · {text}"))
+                prompts.note(f"{source} · {text}")
             else:
-                print(f"Waiting for @{literal(remote.login)}.")
+                prompts.note(f"Waiting for @{remote.login}.")
         except SETUP_ERRORS as exc:
             text = None
-            print(literal(f"Cannot verify a current reply. {exc}"))
+            prompts.note(f"Cannot verify a current reply. {exc}")
     if not text:
         text = prompts.input_prompt("Answer here or leave blank to stay parked", allow_empty=True)
     if not text.strip():

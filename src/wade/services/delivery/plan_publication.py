@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
 from graphlib import TopologicalSorter
 
@@ -322,11 +321,11 @@ def publish(plan: PlanRun, request: PlanOffer) -> bool:
         _current(plan, request)
         with file_lock(plan.common / ".wade" / plan.id, create_parent=False):
             saved = planning.existing(plan.root, plan.id)
-            if saved.updated != plan.updated or records.alive(saved.controller):
+            if saved.updated != plan.updated or records.controller_alive(saved):
                 raise DeliveryError(
                     "The plan changed or is in use. Check progress before retrying."
                 )
-            plan.controller = os.getpid()
+            records.own(plan)
             plan.publication = plan.publication or PlanPublication(offer=request)
             records.save(plan)
         # Reserve the controller once. No provider calls or questions under a file lock.

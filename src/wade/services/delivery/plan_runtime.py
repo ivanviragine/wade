@@ -30,8 +30,8 @@ from crossby.models.ai import (
 from wade.models.plan_bundle import BUNDLE_MARKER
 from wade.models.recipe import Participant, ResolvedRecipe
 from wade.models.run import Attempt, PlanInput, PlanRun
-from wade.services import requirements
-from wade.services.delivery import comitia, plan_input, records, runtime
+from wade.services import jobs, requirements
+from wade.services.delivery import comitia, plan_input, records, runtime, terminal
 from wade.services.delivery.records import DeliveryError
 from wade.ui import prompts
 from wade.utils import safe_state
@@ -92,6 +92,11 @@ def preflight(recipe: ResolvedRecipe, root: Path, *, generate: bool) -> None:
                 working_dir=root,
                 plan_output_dir=_directory(tool, root),
             )
+        elif jobs.current():
+            raise DeliveryError(
+                f"{person.tool} cannot plan in the browser. Choose another planner "
+                "or continue in a terminal."
+            )
         else:
             preflight_plan_session(person.tool, _request(person, root, template))
     except (PlanModeLaunchError, PlanSessionError) as exc:
@@ -118,7 +123,11 @@ def instructions(plan: PlanRun) -> str:
     )
 
 
-def _terminal(plan: PlanRun, person: Participant, prompt: str) -> None:
+def converse(plan: PlanRun) -> None:
+    """Hold one native Plan mode session in this process's terminal."""
+    person = plan.recipe.planner
+    assert person
+    prompt = instructions(plan)
     adapter = AbstractAITool.get(person.tool)
     deferred = adapter.capabilities().plan_mode.supports_ready_event
     directory = _directory(adapter, plan.checkout)
@@ -179,7 +188,13 @@ def generate(plan: PlanRun) -> PlanInput | None:
     attempt.outcome = "failed"
     try:
         if adapter.capabilities().supports_plan_mode:
-            _terminal(plan, person, prompt)
+            if not jobs.current():
+                converse(plan)
+            elif terminal.converse(
+                [sys.executable, "-I", "-m", "wade.services.delivery.planner", plan.id],
+                plan.checkout,
+            ):
+                raise DeliveryError("The planner did not finish. The checkout is preserved.")
             value = plan_input.take(plan)
         else:
             result = adapter.run_plan_session(
@@ -201,6 +216,9 @@ def generate(plan: PlanRun) -> PlanInput | None:
             plan_input.assign(plan, value)
         attempt.outcome = "succeeded" if value else "cancelled"
         return value
+    except jobs.Stopped:
+        attempt.outcome = "cancelled"
+        raise
     except (PlanModeLaunchError, PlanSessionError) as exc:
         raise DeliveryError(f"Plan session stopped. {exc}") from exc
     finally:

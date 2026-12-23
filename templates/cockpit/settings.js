@@ -28,7 +28,7 @@ const sections = {
 const read = (obj, path) => path.reduce((row,k) => isMap(row) && Object.hasOwn(row,k) ? row[k] : undefined, obj);
 const split = (text, separator) => text.split(separator).map(s => s.trim()).filter(Boolean);
 
-export function createSettings({el, div, span, tag, muted, action, icon, copyButton, request, saved}) {
+export function createSettings({el, div, span, tag, muted, action, icon, copyButton, request, follow}) {
   const host = div("settings");
   const side = el("aside","settings-side");
   const body = div("settings-body");
@@ -213,7 +213,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     }
   }
 
-  // The terminal owns approval. A ticket is a read-only handle for progress.
+  // An action asks for approval in its own panel. This page only waits for its result.
   async function perform(progress, operation) {
     if (busy) return;
     busy = true;
@@ -237,26 +237,18 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
 
   async function handoff(kind, payload) {
     await perform("Checking this checkout…", async () => {
-      let result = await ask(kind,payload);
+      const result = await ask(kind,payload);
       if (result.command) {
         notify(result.message + " Refresh Settings after approving.");
         message.append(el("code","command",result.command),copyButton(result.command, "Copy command"));
         message.scrollIntoView({block:"nearest"});
         return;
       }
-      if (result.running) {
-        notify("Confirm the exact changes in the terminal where you started wade ui.");
-        message.scrollIntoView({block:"nearest"});
-        while (result.running) {
-          await new Promise(resolve => setTimeout(resolve, 900));
-          result = await request("progress",{id:result.ticket});
-        }
-      }
-      if (result.refresh) {
-        if (kind === "apply" && !project.alias) section = "activity";
-        await saved();
-        await load(payload.alias || project.key,result.message);
-      } else notify(result.message,!result.refresh);
+      notify("Review and approve the exact changes. Reopen them from Running if you close the panel.");
+      const job = await follow(result.job);
+      if (job.state !== "done") return notify(job.message || "This action ended. Check the settings again.",true);
+      if (kind === "apply" && !project.alias) section = "activity";
+      await load(payload.alias || project.key,job.message);
     });
   }
 
@@ -271,9 +263,9 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       }
       notify("");
       const box = panel("Review project settings",
-        "Confirm in your terminal to save .wade.yml in this checkout. This leaves Git and your personal setup alone.",
+        "WADE asks once more before it saves .wade.yml in this checkout. This leaves Git and your personal setup alone.",
         div("editor-buttons",
-          action("primary", () => handoff("apply", {key:change.id}), icon("terminal"), "Continue in terminal"),
+          action("primary", () => handoff("apply", {key:change.id}), icon("arrow"), "Continue"),
           action("secondary", () => showSection(), "Back to editing")),
         diff);
       content.replaceChildren(box);

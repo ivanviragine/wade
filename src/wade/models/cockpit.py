@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from crossby.models.usage import UsageStatus
@@ -14,6 +14,7 @@ from wade.models.activity import Alias
 from wade.models.availability import Availability, Quota
 from wade.models.continuity import Recovery
 from wade.models.daily import Action, Standup, Work
+from wade.models.job import Answer, Fact, JobState, Question
 from wade.models.outcomes import Counts, Review
 from wade.models.recipe import Settings
 
@@ -43,11 +44,58 @@ class Outcome(Settings):
     message: str
     options: tuple[str, ...] = ()
     refresh: bool = False
-    ticket: str | None = None
     command: str | None = None
     recovery: Recovery | None = None
-    running: bool = False
+    job: str | None = None
+    refused: bool = False
     terminal_url: str | None = Field(None, repr=False)
+
+
+class JobView(Settings):
+    """One browser action. Its process and terminal ticket stay on the server.
+
+    The message can include a failed setup command's output, as the terminal would show.
+    """
+
+    id: str
+    project: str
+    label: str
+    subject: str
+    created: AwareDatetime
+    updated: AwareDatetime
+    live: bool
+    state: JobState | Literal["interrupted"]
+    question: Question | None
+    facts: tuple[Fact, ...]
+    message: str
+    run_id: str | None
+    phase: str | None
+    branch: str | None
+    pr: str | None
+    terminal: str | None  # Changes when the job opens another tool.
+    can_finish: bool
+    ready: bool  # The open tool handed over its result. Finishing it continues the work.
+
+
+class JobQuery(Settings):
+    """The results a page has open. They stay listed, with their full details."""
+
+    open: tuple[Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")], ...] = Field((), max_length=50)
+
+
+class JobList(Settings):
+    jobs: tuple[JobView, ...]
+
+
+class JobAnswer(Settings):
+    job: str = Field(pattern=r"^[a-f0-9]{32}$")
+    answer: Answer
+
+
+class JobCommand(Settings):
+    job: str = Field(pattern=r"^[a-f0-9]{32}$")
+    action: Literal["stop", "finish", "terminal"]
+    terminal: str | None = None  # The session on screen. The next tool never inherits a click.
 
 
 class Card(Settings):

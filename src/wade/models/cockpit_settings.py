@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Annotated, Literal
-from uuid import uuid4
 
 from pydantic import Field, JsonValue, StrictBool, TypeAdapter
 
-from wade.models.activity import Alias, PersonalChange
+from wade.models.activity import Alias
 from wade.models.config import ProviderID
 from wade.models.preferences import Configuration, DirectoryQuery
 from wade.models.project import StatusBoard
@@ -97,14 +96,12 @@ REQUEST = TypeAdapter[Request](Request)
 
 
 class SetupOperation(Settings):
-    """Only this server-produced record can be sent to the foreground terminal."""
+    """A checked request, bound by the server to one checkout. Approval comes later."""
 
-    id: str = Field(default_factory=lambda: uuid4().hex)
-    project: LocalProject
-    arguments: tuple[str, ...]
-    key: str | None = None
-    change: PersonalChange | None = None
-    revision: str | None = None
+    root: Path
+    common_dir: Path
+    alias: Alias | None
+    request: ApplySettings | Register
 
 
 class StatusRequest(Settings):

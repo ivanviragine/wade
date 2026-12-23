@@ -35,6 +35,7 @@
     </div>
   </header>
   <main class="wrap">
+    <section id="running" aria-label="Running actions" hidden></section>
     <div class="heading">
       <div class="title"><h1 id="title">Today</h1><span id="date"></span></div>
       <div class="filters" id="filters" hidden>
@@ -47,15 +48,31 @@
     <noscript>Enable JavaScript to use the cockpit, or run wade today in the terminal.</noscript>
   </main>
   <dialog id="detail" aria-labelledby="subject">
-    <div class="sheet-head"><span class="eyebrow">Work details</span><button id="close" aria-label="Close details" autofocus>Close</button></div>
+    <div class="sheet-head"><span class="eyebrow">Work details</span><button id="close" class="close" aria-label="Close details" autofocus>Close</button></div>
     <div id="content"></div>
+  </dialog>
+  <dialog id="job" aria-labelledby="job-subject">
+    <div class="job-side">
+      <div class="sheet-head">
+        <span class="eyebrow" id="job-kind"></span>
+        <button id="job-close" class="close" aria-label="Close panel. The action keeps running"></button>
+      </div>
+      <div id="job-body">
+        <div id="job-head"></div>
+        <div id="job-question" aria-live="polite"></div>
+        <div id="job-message" role="status"></div>
+        <div id="job-commands"></div>
+        <div id="job-facts"></div>
+      </div>
+    </div>
+    <div id="job-screen" class="screen" hidden></div>
   </dialog>
   <dialog id="terminal" aria-labelledby="terminal-title">
     <header class="sheet-head">
       <strong id="terminal-title"></strong>
       <button class="secondary" id="detach" title="Leave the writer running">Detach</button>
     </header>
-    <div id="screen"></div>
+    <div id="screen" class="screen"></div>
   </dialog>
   <template id="landscape">
     <svg viewBox="0 0 252 136" fill="none" aria-hidden="true" class="art">

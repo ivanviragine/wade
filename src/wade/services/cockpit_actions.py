@@ -1,9 +1,9 @@
-"""Resolve only actions offered on a row. Keep launches in the foreground terminal."""
+"""Resolve only actions offered on a row. A job asks for every approval separately."""
 
 from __future__ import annotations
 
 import shlex
-from collections.abc import Callable
+from collections.abc import Iterable
 from pathlib import Path
 
 from wade.git.checkout import checkout_locations
@@ -12,7 +12,7 @@ from wade.models.cockpit_settings import StatusRequest
 from wade.models.config import ProviderID
 from wade.models.continuity import WorkLinks
 from wade.models.daily import LocalWork, Work
-from wade.models.recipe import Preview
+from wade.models.job import Job, JobRequest
 from wade.models.run import Run
 from wade.services import (
     associations,
@@ -20,10 +20,11 @@ from wade.services import (
     daily_sources,
     daily_views,
     delivery_preview,
+    jobs,
     personal,
     task_status,
 )
-from wade.services.delivery import controller, flow, records, terminal
+from wade.services.delivery import controller, flow, records, summary, terminal
 
 _CHANGED = "Work changed. Refresh the cockpit before continuing."
 
@@ -115,8 +116,8 @@ def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
     return tuple(choices)
 
 
-def select(view: Overview, click: Click) -> Operation:
-    for card in view.cards:
+def select(view: Overview, click: Click, earlier: Iterable[Overview] = ()) -> Operation:
+    for card in (card for shown in (view, *earlier) for card in shown.cards):
         for choice in card.controls:
             if choice.id == click.id:
                 if (choice.kind == "link") != (click.task_id is not None):
@@ -273,9 +274,6 @@ def continuation(op: Operation) -> str:
     root = _root(op)
     task = op.work.task
     alias = op.control.project
-    if op.control.kind == "status":
-        assert task and op.work.suggestion
-        return daily_views.command(alias, task, op.work.suggestion, op.work.pr_number)
     if op.control.kind == "start":
         assert task
         return (
@@ -295,30 +293,76 @@ def continuation(op: Operation) -> str:
     return shlex.join(args)
 
 
-def foreground(op: Operation, show: Callable[[Preview], None]) -> Outcome:
-    """Use the same launch checks, terminal confirmations and controller as the CLI."""
+def request(op: Operation) -> JobRequest:
+    """Bind a click to its registration and exact task or run before a job starts."""
     root = _root(op)
     task = op.work.task
-    if op.control.kind == "status":
-        assert task and op.work.suggestion
-        message = task_status.update(
-            op.control.project,
-            task.key.task_id,
-            op.work.suggestion,
-            expected=task.key,
-            expected_pr=op.work.pr_number,
-            expected_work=op.work,
-        )
-        return Outcome(message=message)
+    project = op.work.registrations[op.control.project]
     if op.control.kind == "start":
         assert task
-        preview = delivery_preview.preview(root, task.key.task_id)
-        if preview.key != task.key or (task.list_id and preview.list_id != task.list_id):
+        return JobRequest(
+            kind="start",
+            registration=project,
+            task=task.key,
+            custom_id=task.custom_id,
+            list_id=task.list_id,
+        )
+    run = _managed(op, root)
+    return JobRequest(
+        kind="resume",
+        registration=project,
+        run_id=run.id,
+        task=run.preview.key,
+        custom_id=run.preview.custom_id,
+        list_id=run.preview.list_id,
+    )
+
+
+def launch(op: Operation) -> Job:
+    return jobs.launch(request(op), label=op.control.label, subject=daily_views.subject(op.work))
+
+
+def _saved_run(target: JobRequest) -> Run:
+    """The selected run must still be the one its branch would resume."""
+    project = target.registration
+    assert target.run_id
+    run = records.load(project.common_dir, target.run_id)
+    jobs.on_branch(run.branch)  # Exclusions apply before the first question.
+    current = controller.select(project.root, branch=run.branch)
+    if (
+        run.root != project.root
+        or (current and current.id != run.id)
+        or not associations.permitted(run.preview, personal.exclusions(project))
+    ):
+        raise ValueError(_CHANGED)
+    return run
+
+
+def perform(target: JobRequest) -> str:
+    """Use the same launch checks, confirmations and controller as the CLI."""
+    project = target.registration
+    if personal.by_alias(project.alias) != project or checkout_locations(project.root) != (
+        project.root,
+        project.common_dir,
+    ):
+        raise ValueError(_CHANGED)
+    if target.kind == "start":
+        assert target.task
+        preview = delivery_preview.preview(project.root, target.task.task_id)
+        if preview.key != target.task or (target.list_id and preview.list_id != target.list_id):
             raise ValueError(
                 "The project and daily trackers disagree. Check the task before starting."
             )
-        show(preview)
-        result = flow.start(root, preview, continuation=continuation(op))
+        jobs.show(summary.facts(preview))
+        task_id = target.task.task_id
+        reply = flow.start(
+            project.root, preview, continuation=shlex.join(["wade", "implement", "--", task_id])
+        )
     else:
-        result = flow.resume(_managed(op, root))
-    return Outcome(message=result.message)
+        reply = flow.resume(_saved_run(target))
+    # The tool can close while a decision is open. Keep the same question waiting
+    # here instead of ending the job and asking the developer to resume by hand.
+    job = jobs.current()
+    while reply.kind == "decision" and job and job.run_id:
+        reply = flow.resume(records.load(project.common_dir, job.run_id))
+    return reply.message

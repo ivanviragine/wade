@@ -449,7 +449,7 @@ def collect(repo: str | None = None, *, offline: bool = False) -> Statistics:
             items.update({a.id: a for a in budget.attempts if a.head == shared.head})
             reports = {r.id: r.findings for r in budget.reports}
         ids[work.id] = tuple(items)
-        active = records.busy(work) if isinstance(work, Run) else records.alive(work.controller)
+        active = records.busy(work) if isinstance(work, Run) else records.controller_alive(work)
         for item in items.values():
             previous = attempts.get(item.id)
             if previous and (

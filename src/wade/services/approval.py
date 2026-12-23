@@ -14,7 +14,10 @@ class NeedsTerminalError(ValueError):
 
 
 def can_confirm() -> bool:
-    return not under_agent() and sys.stdin.isatty() and sys.stdout.isatty()
+    """A real terminal, or a browser job that a developer's own server started."""
+    if under_agent():
+        return False
+    return prompts.remote() or (sys.stdin.isatty() and sys.stdout.isatty())
 
 
 def confirm_action(question: str, continuation: str) -> bool:

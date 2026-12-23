@@ -34,6 +34,7 @@ Project setup, personal registration and delivery are separate operations.
 |--------|---------|
 | `./scripts/test.sh` | Run all tests (excludes live) |
 | `./scripts/test.sh tests/unit/` | Unit tests only |
+| `./scripts/test-browser.sh` | Drive `wade ui` in Chromium with stand-in tools |
 | `./scripts/test-e2e.sh` | Deterministic E2E contract tests (host lane) |
 | `./scripts/test-e2e-docker.sh` | Deterministic E2E contract tests in Docker (CI-equivalent) |
 | `./scripts/check.sh` | Lint + type-check (both) |
@@ -300,14 +301,27 @@ Keep cumulative session snapshots separate. Poll Crossby account quotas
 only while the online Usage view is visible. Never return account or pool
 identifiers.
 Resolve browser selections against the current view in
-`services/cockpit_actions.py`. A single status action uses `task_status`
-with the displayed evidence. Use `services/cockpit_settings.py` to resolve
-registered or current primary checkouts within the requested scope. Reuse
-the CLI preview services and foreground terminal for settings, registration,
-launches and managed resumes. A request thread must never answer those
-prompts or own a writer. For interactive writers use Crossby's
-public terminal API through `services/delivery/terminal.py` on PTY hosts.
-Use the ordinary subprocess for redirected streams or hosts without PTYs.
+`services/cockpit_actions.py`. It binds each launch or resume to a typed
+`JobRequest`. A single status action uses `task_status` with the displayed
+evidence. Use `services/cockpit_settings.py` to resolve registered or
+current primary checkouts within the requested scope. It binds a settings
+or registration change to a `SetupOperation` and reuses the CLI services.
+`services/jobs.py` then starts `services/job_worker.py` as a separate process
+that calls the same services as the CLI. A request thread must never grant
+approval, own a writer or write a job record after creating it. Leave answers,
+stops and finishes as private request files for the job to act on. A job owns
+a file lock for its whole life. Check `records.controller_alive`, never a bare
+PID, before treating a run as active. In a job, `ui/prompts.py` turns every
+prompt into a saved question. Explain a choice with `prompts.note` instead of
+`print`. Only a `wade ui` that a developer started in a terminal may start
+jobs. Never pass that permission through an environment variable or a tool.
+`services/job_views.py` decides what the page can see. Keep paths, process
+IDs and tickets out of it, except in the facts an approval must show.
+For interactive writers use Crossby's public terminal API through
+`services/delivery/terminal.py` on PTY hosts. A job always gives its tool a
+browser terminal and fails if it can't. The CLI uses the ordinary subprocess
+for redirected streams or hosts without PTYs. Tool wrappers must call
+`leave_on_hangup` so a tool that ignores a closed terminal still ends.
 Keep the short-lived ticket in private Git state and expose a URL only
 after checking the original launch, checkout and active child again.
 Keep cockpit templates in `templates/cockpit/` and reuse the packaged logo
@@ -319,7 +333,7 @@ Project only run metadata into daily work through `services/daily_delivery.py`.
 owns local timing and muting, independent of activity collection. Keep status
 writes in `services/task_status.py`. A suggested move, a direct non-completing
 ClickUp or board correction or a verified closure accepts `--apply`. Other permissions
-still require the foreground operator. Match managed actions to launch
+still require a developer's answer in a terminal or an attended page. Match managed actions to launch
 approval. Personal automation requires the confirmed tracker, a fresh visible
 suggestion and explicit start or sync. Never write from a read or hook.
 Check the event independently of the destination. Recheck full coverage

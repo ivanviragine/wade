@@ -14,7 +14,8 @@ from tests.integration import test_delivery
 from tests.integration.delivery_project import git
 from tests.integration.test_delivery import CONFIG, SUBMIT, Host, change_base, invoke
 from tests.integration.test_planning import FEATURE, PLAN, file, planner, saved
-from wade.services.delivery import comitia, records
+from wade.services import jobs
+from wade.services.delivery import comitia, records, terminal
 from wade.ui import prompts
 
 host = test_delivery.host
@@ -355,3 +356,18 @@ def test_interrupt_while_waiting_for_native_run_reattaches(
     assert len(list(panel.glob("*.report"))) == 1
     (review,) = saved(host).attempts
     assert review.outcome == "succeeded" and review.comitia and review.comitia.run_id == 82
+
+
+def test_stopping_the_browser_action_spends_no_round(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs, "current", Mock())
+        patch.setattr(terminal, "converse", Mock(side_effect=jobs.Stopped))
+        invoke("plan", "--issue", "42", "--from", file(host), code=130)
+    plan = saved(host)
+    assert [a.outcome for a in plan.attempts] == ["cancelled"]
+    assert "Plan reviewed." in invoke("plan", "--resume", plan.id)
+    first, second = saved(host).attempts
+    assert (first.outcome, second.outcome) == ("cancelled", "succeeded")
+    assert first.round == second.round == 1

@@ -6,15 +6,18 @@ import hashlib
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Protocol
 
 from crossby import api
 
 from wade.git.checkout import snapshot
 from wade.models.run import Run
+from wade.services import jobs
 from wade.services.delivery import records
+from wade.services.delivery.records import DeliveryError
 from wade.utils import safe_state
 
 _TICKETS = ("delivery", "terminals")
@@ -28,18 +31,48 @@ class Writer(Protocol):
 
 
 @contextmanager
+def _browser(
+    command: Sequence[str], cwd: Path, *, can_finish: bool
+) -> Iterator[api.TerminalSession]:
+    """A job has no terminal of its own. Never start a tool nobody can reach."""
+    if not api.pty_supported():
+        raise DeliveryError("Browser terminals need macOS or Linux. Continue in a terminal.")
+    with (
+        api.open_terminal(command, cwd=cwd, mirror=False) as child,
+        jobs.terminal(child.ticket, child.pid, cwd, can_finish=can_finish),
+    ):
+        yield child
+
+
+def converse(command: Sequence[str], cwd: Path, *, can_finish: bool = True) -> int:
+    """Run one tool in the browser until it exits or the developer finishes it."""
+    with _browser(command, cwd, can_finish=can_finish) as child:
+        while (code := child.poll()) is None:
+            if jobs.finishing():
+                return 0
+            time.sleep(0.2)
+        return code
+
+
+@contextmanager
 def launch(run: Run) -> Iterator[Writer]:
     """Only the controller launches. Pick one transport before starting the child."""
     command = [sys.executable, "-I", "-m", "wade.services.delivery.writer", run.id]
-    if not (api.pty_supported() and sys.stdin.isatty() and sys.stdout.isatty()):
+    browser = jobs.current() is not None
+    if not browser and not (api.pty_supported() and sys.stdin.isatty() and sys.stdout.isatty()):
         yield subprocess.Popen(command, cwd=run.checkout)
         return
 
     # A missing attachment must not keep a CLI writer from doing its work.
     # Never retry a launch after the terminal API has taken ownership.
-    with api.open_terminal(command, cwd=run.checkout) as child:
+    with (
+        _browser(command, run.checkout, can_finish=True)
+        if browser
+        else api.open_terminal(command, cwd=run.checkout)
+    ) as child:
         name = f"{run.id}-{child.pid}.json"
-        stored = safe_state.atomic_write_state_file(
+        # The job offers its own terminal, only to a page that can approve work.
+        stored = not browser and safe_state.atomic_write_state_file(
             run.common, _TICKETS, name, child.ticket.encode(), max_bytes=4096
         )
         try:
@@ -55,7 +88,7 @@ def retire(run: Run, pid: int) -> None:
 
 
 def _ticket(run: Run) -> bytes | None:
-    if not run.writer or not records.alive(run.writer) or not records.alive(run.controller):
+    if not run.writer or not records.alive(run.writer) or not records.controller_alive(run):
         return None
     return safe_state.read_state_file(
         run.common, _TICKETS, f"{run.id}-{run.writer}.json", max_bytes=4096
@@ -76,7 +109,7 @@ def _wait_for_checkpoint(run: Run) -> None:
     while (
         run.phase == "writing"
         and run.controller == owner
-        and records.alive(owner)
+        and records.controller_alive(run)
         and time.monotonic() < deadline
     ):
         time.sleep(0.05)

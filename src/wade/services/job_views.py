@@ -1,0 +1,243 @@
+"""What the browser and `wade jobs` may see and ask of a running action."""
+
+from __future__ import annotations
+
+import hashlib
+from fnmatch import fnmatchcase
+from pathlib import Path
+
+from wade.models.activity import Exclusions, Registration
+from wade.models.cockpit import JobAnswer, JobCommand, JobList, JobView, Outcome
+from wade.models.cockpit_settings import SetupOperation
+from wade.models.job import Job, Question
+from wade.models.run import Run
+from wade.services import associations, cockpit_settings, daily, jobs, personal
+from wade.services.delivery import handoff, plan_input, records
+from wade.services.delivery.records import DeliveryError
+
+_SHOWN = 20  # Older results stay in the delivery history.
+
+
+def _projects(repo: str | None) -> list[tuple[Path, Registration | None]]:
+    """Registered repositories, plus the checkout being set up, whatever ID the browser sends."""
+    selected = (daily.selection(repo),) if repo else personal.registry().projects
+    places: list[tuple[Path, Registration | None]] = [(p.common_dir, p) for p in selected]
+    here = None if repo else cockpit_settings.opened()
+    if here and all(common != here[1] for common, _ in places):
+        places.append((here[1], None))
+    return places
+
+
+def _rules(project: Registration | None) -> Exclusions | None:
+    if not project:
+        return None
+    try:
+        return personal.exclusions(project)
+    except personal.PersonalError:
+        return None  # Unverified filters hide the details, as they do in Today.
+
+
+def _withheld(job: Job, rules: Exclusions | None) -> bool:
+    """An exclusion added while an action runs applies to it at once."""
+    target = job.request
+    if isinstance(target, SetupOperation):
+        return False  # Settings name no work.
+    if rules is None or any(fnmatchcase(job.branch or "", glob) for glob in rules.branches):
+        return True
+    if target.task is None:
+        return False
+    try:
+        # Today can learn that a ClickUp task moved to an excluded list after the launch.
+        moved = (rules.lists or rules.tasks) and associations.withheld(job.common, target.task)
+    except associations.AssociationError:
+        return True
+    return bool(moved) or not associations.allowed(
+        target.task, target.custom_id, target.list_id, rules
+    )
+
+
+def _hidden(job: Job) -> JobView:
+    """Enough to stop it, and nothing about the work."""
+    live = jobs.live(job)
+    return JobView(
+        id=job.id,
+        project=job.project,
+        label="Running action",  # The original names its task or PR.
+        subject="Excluded work",
+        created=job.created,
+        updated=job.updated,
+        live=live,
+        state="working" if live else "interrupted",
+        question=None,
+        facts=(),
+        message="This repository now excludes this work."
+        + (" Stop it or change the exclusion." if live else ""),
+        run_id=None,
+        phase=None,
+        branch=None,
+        pr=None,
+        terminal=None,
+        can_finish=False,
+        ready=False,
+    )
+
+
+def _run(job: Job) -> Run | None:
+    if not job.run_id:
+        return None
+    try:
+        run = records.load(job.common, job.run_id)
+    except DeliveryError:
+        return None
+    return run if run.job == job.id and records.controller_alive(run) else None
+
+
+def _decision(run: Run | None) -> Question | None:
+    """A delivery decision lives in its run, so `wade resume` can answer it too."""
+    if not run or run.phase != "decision" or not run.reply or not run.reply.question:
+        return None
+    asked = run.reply.question
+    identity = hashlib.sha256(f"{run.ticket}\n{asked.evidence}\n{asked.description}".encode())
+    return Question(
+        id=identity.hexdigest()[:32],
+        kind="confirm",
+        text=asked.description,
+        notes=(run.reply.message,) if run.reply.message != asked.description else (),
+    )
+
+
+def _planned(job: Job) -> bool:
+    if not job.plan_id:
+        return False
+    try:
+        plan = records.plan(job.common, job.plan_id)
+        return plan is not None and plan_input.submitted(plan)
+    except DeliveryError:
+        return False
+
+
+def _view(job: Job, *, full: bool) -> JobView:
+    live = jobs.live(job)
+    run = _run(job) if live else None
+    question = (job.question or _decision(run)) if live else None
+    terminal = job.terminal if live else None
+    message = job.message
+    # Once the writer opens, the plan no longer changes what this page shows.
+    planned = terminal is not None and not (run and run.writer) and _planned(job)
+    if planned:
+        message = "Plan received. Finish the session so WADE can review it."
+    elif run and not question:
+        message = run.next_action or (run.reply.message if run.reply else "")
+    elif not live and not job.ended:
+        message = "This action stopped unexpectedly. Work preserved. Resume it from the task."
+    return JobView(
+        id=job.id,
+        project=job.project,
+        label=job.label,
+        subject=job.subject,
+        created=job.created,
+        updated=job.updated,
+        live=live,
+        state="waiting" if question else job.state if live or job.ended else "interrupted",
+        question=question,
+        facts=job.facts if full else (),
+        message=message,
+        run_id=job.run_id,
+        phase=run.phase if run else "planning" if live and job.plan_id else None,
+        branch=run.branch if run else None,
+        pr=f"https://{run.pr.repository}/pull/{run.pr.number}" if run and run.pr else None,
+        terminal=terminal.id if terminal else None,
+        can_finish=terminal is not None and terminal.can_finish,
+        ready=planned
+        or bool(terminal and run and run.phase == "published" and records.alive(run.writer)),
+    )
+
+
+def recent(repo: str | None, opened: tuple[str, ...] = ()) -> JobList:
+    """Running actions, the latest results, and whatever the page still has open."""
+    running, ended = [], []
+    for common, project in _projects(repo):
+        rules = _rules(project)
+        for job in jobs.history([common]):
+            if not jobs.live(job):
+                ended.append((job, rules))
+            elif _withheld(job, rules):
+                running.append(_hidden(job))
+            else:
+                running.append(_view(job, full=job.id in opened))
+    running.sort(key=lambda view: view.created, reverse=True)
+    ended.sort(key=lambda item: item[0].created, reverse=True)
+    results: list[JobView] = []
+    room = _SHOWN
+    for job, rules in ended:
+        # Old records cost nothing here. Checking one against the exclusions can read a file.
+        if job.id not in opened and not room:
+            continue
+        if not _withheld(job, rules):
+            results.append(_view(job, full=job.id in opened))
+            room = max(0, room - 1)
+        elif job.id in opened:
+            results.append(_hidden(job))
+    return JobList(jobs=(*running, *results))
+
+
+def find(repo: str | None, job_id: str, *, stopping: bool = False) -> Job:
+    """Accept the short ID that `wade jobs` prints when only one action matches."""
+    matches = [
+        (job, project)
+        for common, project in _projects(repo)
+        for job in jobs.history([common])
+        if job_id and job.id.startswith(job_id)
+    ]
+    if len(matches) != 1:
+        raise jobs.JobError("No single action matches this ID. Check wade jobs.")
+    job, project = matches[0]
+    if not stopping and _withheld(job, _rules(project)):
+        raise jobs.JobError("This repository excludes this work. You can only stop it.")
+    return job
+
+
+def _advances(job: Job, launches: bool) -> None:
+    """A page that cannot start deliveries cannot move a running one forward either."""
+    if not launches and not isinstance(job.request, SetupOperation):
+        raise jobs.JobError("This page cannot continue deliveries. Open wade ui without --offline.")
+
+
+def answer(repo: str | None, reply: JobAnswer, *, launches: bool = True) -> Outcome:
+    job = find(repo, reply.job)
+    _advances(job, launches)
+    run = _run(job)
+    asked = _decision(run)
+    if run and asked and asked.id == reply.answer.question:
+        if not reply.answer.fits(asked):
+            raise jobs.JobError("Check your answer and try again.")
+        saved = handoff.decide(run, reply.answer.approved)
+        return Outcome(message=saved.message)
+    receipt = jobs.answer(job.common, job.id, reply.answer)
+    return Outcome(
+        message={
+            "accepted": "Answer saved.",
+            "answered": "This was already answered elsewhere.",
+            "stale": "This question is no longer open.",
+        }[receipt]
+    )
+
+
+def command(repo: str | None, request: JobCommand, *, launches: bool = True) -> Outcome:
+    job = find(repo, request.job, stopping=request.action == "stop")
+    if request.action == "finish":
+        _advances(job, launches)
+    if request.action == "terminal":
+        # Another tool can have opened since the page drew this one.
+        current = job.terminal and job.terminal.id == request.terminal
+        address = jobs.address(job) if current else None
+        return Outcome(
+            message="Terminal connected." if address else "This terminal is no longer available.",
+            terminal_url=address,
+        )
+    jobs.request(job, request.action, request.terminal)
+    return Outcome(
+        message="Stopping. Your work is preserved."
+        if request.action == "stop"
+        else "Closing the session. WADE continues from here."
+    )

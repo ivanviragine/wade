@@ -133,7 +133,7 @@ Skipping an optional action never holds up a ready PR. Ask again for new recipie
 
 ### Who can approve
 
-Reading, parking, explicitly linking work locally and continuing unchanged, authorized work need no extra approval. Apart from the status exception below, for new permission, prompt in the developer's interactive terminal when [Crossby's `under_agent()`](https://github.com/ivanviragine/crossby/blob/main/docs/python-api.md) finds no agent. The current tools hand these decisions to a separate terminal. Any future in-tool confirmation must be specific to the action and attributable to the developer. A general host allowance or automatic approval of a shell command is insufficient.
+Reading, parking, explicitly linking work locally and continuing unchanged, authorized work need no extra approval. Apart from the status exception below, for new permission, prompt in the developer's interactive terminal when [Crossby's `under_agent()`](https://github.com/ivanviragine/crossby/blob/main/docs/python-api.md) finds no agent. The current tools hand these decisions to a separate terminal. The local UI is the other place to approve. A developer who starts `wade ui` in an interactive terminal, outside any agent, can answer that server's questions in the page. Each answer applies to one displayed question, including a merge. The private link stays in the browser and no tool receives it. Any future in-tool confirmation must be specific to the action and attributable to the developer. A general host allowance or automatic approval of a shell command is insufficient.
 
 Otherwise return the preview and a command to run in a separate terminal. Before launch, show the same `wade implement 42` command with any selected recipe override. During a run, `wade resume 42` shows the pending decision and records the answer for the waiting writer without starting another one. Recheck the target and authority before acting.
 
@@ -597,7 +597,8 @@ Open `wade ui` for the same daily view across registered repositories. Put curre
 
 Start implementation with a read-only view. Complete the following interactions for the same release.
 
-- Link work, start a task, resume from a task or PR and act on a suggested status through the same services and confirmations as the CLI. Closing the tab cannot cancel the underlying work.
+- Link work, start a task, resume from a task or PR and act on a suggested status through the same services and confirmations as the CLI. Ask for each decision in the page. Several actions can run at once. Closing the tab or the server cannot cancel them.
+- Run the planner, writer and Comitia in terminals inside the page. Let the developer finish a session or stop an action. List and stop running actions from the CLI too.
 - Attach to the verified live terminal for a managed session through a supported Crossby interface. Reconnect to that session without starting another writer. If the session ended, offer the checkpoint. Include upstream support in the work if needed.
 
 Keep the browser local, restrict access to the developer and treat provider content as data. Refresh explicitly and show stale or unavailable sources. CLI and in-tool workflows remain usable with the browser closed.

@@ -4,25 +4,60 @@ from __future__ import annotations
 
 import secrets
 import threading
-from collections.abc import Callable
+from collections import deque
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from queue import Queue
 from typing import ClassVar
 
+from crossby import api
+
 from wade.config.loader import ConfigError
-from wade.models.cockpit import Click, Operation, Outcome, Overview, ReportRequest
+from wade.models.cockpit import (
+    Click,
+    JobAnswer,
+    JobCommand,
+    JobQuery,
+    Outcome,
+    Overview,
+    ReportRequest,
+)
 from wade.models.cockpit_settings import SetupOperation, StatusRequest
-from wade.services import approval, cockpit, cockpit_actions, cockpit_settings, registration
+from wade.services import (
+    approval,
+    cockpit,
+    cockpit_actions,
+    cockpit_settings,
+    job_views,
+    registration,
+)
+from wade.services.delivery.records import DeliveryError
+from wade.services.jobs import JobError
 from wade.services.personal import PersonalError
 from wade.utils.templates import get_templates_dir
 
 _ASSETS = {
     "/": ("templates/cockpit/index.html", "text/html"),
     "/app.css": ("templates/cockpit/app.css", "text/css"),
-    "/app.js": ("templates/cockpit/app.js", "text/javascript"),
-    "/settings.js": ("templates/cockpit/settings.js", "text/javascript"),
     "/settings.css": ("templates/cockpit/settings.css", "text/css"),
+    **{
+        f"/{name}.js": (f"templates/cockpit/{name}.js", "text/javascript")
+        for name in ("app", "api", "dom", "jobs", "settings", "terminal")
+    },
     "/wade.png": ("assets/wade.png", "image/png"),
+}
+
+
+_JOBS = ("/api/jobs", "/api/answer", "/api/job")
+_LIMITS = {
+    "/api/today": 4096,
+    "/api/report": 4096,
+    "/api/accounts": 4096,
+    "/api/action": 4096,
+    "/api/jobs": 4096,
+    "/api/job": 4096,
+    "/api/answer": 256 * 1024,  # A long written answer, escaped.
+    "/api/settings": 64 * 1024,
+    "/api/status": 4096,
 }
 
 
@@ -37,9 +72,12 @@ class CockpitServer(ThreadingHTTPServer):
         self.view: Overview | None = None
         self.lock = threading.Lock()
         self.account_lock = threading.Lock()
-        self.operator: Queue[Operation | SetupOperation] | None = None
-        self.results: dict[str, Outcome] = {}
-        self.result_lock = threading.Lock()
+        # A developer opened this server in a terminal, so its page can approve work.
+        self.attended = approval.can_confirm()
+        self.hosts = self.attended and api.pty_supported()
+        self.launches = self.hosts and not offline
+        # Another tab's refresh must not disable the buttons this one still shows.
+        self.earlier: deque[Overview] = deque(maxlen=8)
         root = get_templates_dir().parent
         self.assets = {
             route: ((root / name).read_bytes(), mime) for route, (name, mime) in _ASSETS.items()
@@ -50,57 +88,53 @@ class CockpitServer(ThreadingHTTPServer):
         # URL fragments stay in the browser. The page removes it from history.
         self.url = f"{self.origin}/#{self.token}"
 
-    def run(self, execute: Callable[[Operation | SetupOperation], Outcome]) -> None:
-        """One foreground operator owns the terminal, independently of the HTTP connection."""
-        if not approval.can_confirm():
-            return self.serve_forever()
-        self.operator = Queue(maxsize=1)
-        thread = threading.Thread(target=self.serve_forever, daemon=True)
-        thread.start()
-        try:
-            while True:
-                request = self.operator.get()
-                result = execute(request)
-                with self.result_lock:
-                    self.results[
-                        request.id if isinstance(request, SetupOperation) else request.control.id
-                    ] = result
-        finally:
-            self.shutdown()
-            thread.join()
+    def refresh(self) -> Overview:
+        if self.view:
+            self.earlier.append(self.view)
+        self.view = None
+        self.view = cockpit.overview(self.repo, offline=self.offline, quota=self.quota)
+        return self.view
 
     def act(self, click: Click) -> Outcome:
-        """Called under the view lock. Do not queue a second terminal owner."""
+        """Called under the view lock. Work runs in its own process, never in this one."""
         assert self.view is not None
-        op = cockpit_actions.select(self.view, click)
-        if op.control.kind == "move":
+        # Every action checks its exact target again, whichever view offered it.
+        op = cockpit_actions.select(self.view, click, self.earlier)
+        if op.control.kind in ("move", "status"):
             raise ValueError("Use the task's status controls.")
         if local := cockpit_actions.local_action(op):
             return local
-        return self.submit(op)
+        if not self.launches:
+            return Outcome(
+                message="Continue in a separate interactive terminal.",
+                command=cockpit_actions.continuation(op),
+            )
+        return Outcome(message=op.control.label, job=cockpit_actions.launch(op).id)
 
-    def submit(self, op: Operation | SetupOperation) -> Outcome:
-        key = op.id if isinstance(op, SetupOperation) else op.control.id
-        with self.result_lock:
-            if key in self.results:
-                return self.results[key]
-            if self.operator is not None and not any(r.running for r in self.results.values()):
-                # A second action may finish before another tab has read its result.
-                if len(self.results) >= 16:
-                    del self.results[next(iter(self.results))]
-                self.results[key] = Outcome(
-                    message="Continue in the wade ui terminal. You can close this tab.",
-                    running=True,
-                    ticket=key,
-                )
-                self.operator.put_nowait(op)
-                return self.results[key]
-        return Outcome(
-            message="Continue in a separate interactive terminal.",
-            command=cockpit_settings.continuation(op)
-            if isinstance(op, SetupOperation)
-            else cockpit_actions.continuation(op),
-        )
+    def setup(self, op: SetupOperation) -> Outcome:
+        """Local settings need no network, so an offline page can still change them."""
+        if not self.hosts:
+            return Outcome(
+                message="Continue in a separate interactive terminal.",
+                command=cockpit_settings.continuation(op),
+            )
+        return Outcome(message="Review these changes.", job=cockpit_settings.launch(op).id)
+
+
+def _control(ui: CockpitServer, path: str, body: bytes) -> Outcome:
+    """An earlier server's action can still be waiting. Only an attended one may continue it."""
+    reply = JobAnswer.model_validate_json(body) if path == "/api/answer" else None
+    request = None if reply else JobCommand.model_validate_json(body)
+    if not ui.attended and not (request and request.action == "stop"):
+        return Outcome(message="Run wade ui in your own terminal to continue this.", refused=True)
+    try:
+        if reply:
+            return job_views.answer(ui.repo, reply, launches=ui.launches)
+        assert request
+        return job_views.command(ui.repo, request, launches=ui.launches)
+    except (JobError, DeliveryError) as exc:
+        # These checks are local, so the wording is WADE's and never a provider's.
+        return Outcome(message=str(exc), refused=True)
 
 
 class _Request(BaseHTTPRequestHandler):
@@ -151,22 +185,13 @@ class _Request(BaseHTTPRequestHandler):
             )
         ):
             return self._reply(403)
-        if self.path not in (
-            "/api/today",
-            "/api/report",
-            "/api/accounts",
-            "/api/action",
-            "/api/progress",
-            "/api/settings",
-            "/api/status",
-        ):
+        if self.path not in _LIMITS:
             return self._reply(404)
         try:
             length = int(self.headers.get("Content-Length", "-1"))
         except ValueError:
             return self._reply(400)
-        limit = 65536 if self.path == "/api/settings" else 4096
-        if not 0 <= length <= limit or self.headers.get("Transfer-Encoding"):
+        if not 0 <= length <= _LIMITS[self.path] or self.headers.get("Transfer-Encoding"):
             return self._reply(400)
         body = self.rfile.read(length)
         if self.path == "/api/accounts":
@@ -185,24 +210,22 @@ class _Request(BaseHTTPRequestHandler):
             return self._reply(200, payload.encode(), "application/json")
         # A browser can pre-open idle connections. Serve these independently,
         # but run the synchronous local services once per explicit action.
-        # Reading the terminal result needn't wait for a tracker or report.
-        with ui.result_lock if self.path == "/api/progress" else ui.lock:
+        # Running work needn't wait for a tracker or report.
+        with nullcontext() if self.path in _JOBS else ui.lock:
             try:
                 if self.path == "/api/today":
-                    ui.view = None
-                    ui.view = cockpit.overview(ui.repo, offline=ui.offline, quota=ui.quota)
-                    payload = ui.view.model_dump_json()
-                elif self.path == "/api/progress":
-                    outcome = ui.results.get(Click.model_validate_json(body).id)
-                    if not outcome:
-                        return self._reply(409)
-                    payload = outcome.model_dump_json()
+                    payload = ui.refresh().model_dump_json()
+                elif self.path == "/api/jobs":
+                    query = JobQuery.model_validate_json(body)
+                    payload = job_views.recent(ui.repo, query.open).model_dump_json()
+                elif self.path in _JOBS:
+                    payload = _control(ui, self.path, body).model_dump_json()
                 elif ui.view is None:
                     return self._reply(409)
                 elif self.path == "/api/settings":
                     result = cockpit_settings.respond(ui.repo, body, offline=ui.offline)
                     if isinstance(result, SetupOperation):
-                        payload = ui.submit(result).model_dump_json()
+                        payload = ui.setup(result).model_dump_json()
                     else:
                         payload = result.model_dump_json(exclude_none=True)
                 elif self.path == "/api/status":
