@@ -213,6 +213,7 @@ async function refresh() {
     $("#repo").replaceChildren();
     $("#fresh").textContent = "";
     view.replaceChildren();
+    syncAccounts();
     notice.textContent = error.message === "link" ? "Open the current private link from your terminal."
       : "Refresh failed. Retry or check wade status in the terminal.";
   } finally {
@@ -232,6 +233,7 @@ function render() {
   }
   $("#filters").hidden = page !== "today";
   view.replaceChildren({today, standup, usage, sources: coverage}[page]());
+  syncAccounts();
 }
 
 function workTags(work) {
@@ -508,35 +510,77 @@ function accountReadings({readings}) {
   return rows;
 }
 
+// Reuse one in-flight read across navigation and full dashboard refreshes.
+let accountRequest;
+let accountTimer;
+let liveAccounts = true;
+
+function syncAccounts() {
+  clearTimeout(accountTimer);
+  if (page === "usage" && !document.hidden && liveAccounts) data?.accounts?.schedule();
+}
+document.addEventListener("visibilitychange", syncAccounts);
+
 function accountPanel() {
-  const snapshot = data;
+  if (data.accounts) return data.accounts.panel;
   const panel = el("section", "panel panel-body accounts", subhead("usage", "Crossby accounts"));
-  if (snapshot.offline) {
+  if (data.offline) {
     panel.append(muted("Connect to check account quotas. Local history remains available offline."));
     return panel;
   }
+  let nextCheck = 0;
+  let checked;
   const results = div("");
-  results.setAttribute("role", "status");
-  const check = action("secondary", () => show(request("accounts")), icon("refresh"), "Check accounts");
-  async function show(pending) {
-    snapshot.accounts = pending;
+  const status = muted(liveAccounts ? "" : "Refresh now for a reading.");
+  status.setAttribute("role", "status");
+  const check = action("secondary", read, icon("refresh"), "Refresh now");
+  const toggle = action("text-button", () => {
+    liveAccounts = !liveAccounts;
+    updateMode();
+    syncAccounts();
+  });
+  const mode = span("tag");
+  function updateMode() {
+    mode.className = liveAccounts ? "tag teal" : "tag";
+    mode.textContent = liveAccounts ? "Auto-refresh · 1 min" : "Paused";
+    toggle.textContent = liveAccounts ? "Pause" : "Resume";
+  }
+  function schedule() {
+    if (check.disabled) return;
+    const delay = nextCheck - Date.now();
+    if (delay > 0) accountTimer = setTimeout(syncAccounts, delay);
+    else read();
+  }
+  async function read() {
+    clearTimeout(accountTimer);
     check.disabled = true;
     check.classList.add("busy");
-    results.replaceChildren(muted("Reading account usage…"));
+    status.className = "muted";
+    status.textContent = "Checking account usage…";
     try {
-      results.replaceChildren(accountReadings(await pending));
-      check.replaceChildren(icon("refresh"), "Check again");
+      accountRequest ??= request("accounts").finally(() => { accountRequest = null; });
+      const rows = accountReadings(await accountRequest);
+      const focused = results.contains(document.activeElement);
+      if (results.querySelector("details[open]")) rows.querySelector("details")?.setAttribute("open", "");
+      results.replaceChildren(rows);
+      if (focused) rows.querySelector("summary")?.focus({preventScroll:true});
+      checked = new Date();
+      status.textContent = "Last checked " + checked.toLocaleTimeString();
     } catch {
-      snapshot.accounts = null;
-      results.replaceChildren(el("p", "gap", "Account readings unavailable. Try again."));
+      status.className = "gap";
+      status.textContent = checked ? "Refresh failed. Showing readings from " + when(checked) + "."
+        : "Account readings unavailable. Try again.";
     } finally {
       check.disabled = false;
       check.classList.remove("busy");
+      nextCheck = Date.now() + 60_000;
+      if (panel.isConnected) syncAccounts();
     }
   }
-  panel.append(muted("Check quota across installed tools. These limits apply across projects."),
-    div("actions", check), results);
-  if (snapshot.accounts) show(snapshot.accounts);
+  updateMode();
+  panel.append(div("between", mode, toggle), muted("These limits apply across projects."),
+    div("actions", check, status), results);
+  data.accounts = {panel, schedule};
   return panel;
 }
 

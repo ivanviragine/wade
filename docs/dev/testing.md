@@ -133,10 +133,14 @@ Check Today, the detail panel, Standup, Usage and Sources on a narrow phone
 and a desktop. Read the status labels, focus ring and search field in both
 themes. No controls should overlap or require horizontal scrolling.
 
-With a fixture for Crossby's account reader, open **Usage** and verify that
-only **Check accounts** starts a probe. Switch tabs and return, then try
-**Check again** after a simulated timeout. A regular refresh should discard
-the readings. Repeat offline and confirm that local usage remains available
+With a fixture for Crossby's account reader, confirm that **Today** makes no
+account request. Open **Usage** and check for one immediate request and one
+more a minute after completion. Delay a response while switching pages and
+confirm the requests never overlap. Hide the tab for a minute and check that
+it catches up on return. **Pause** should leave **Refresh now** available.
+Simulate a failed refresh and verify the last reading stays visible with a
+warning until a successful retry. A full dashboard refresh should discard
+cached readings. Repeat offline and confirm that local usage remains available
 without contacting installed clients. Compare the repository and run views
 for a shared attempt, a zero-valued counter and a cumulative session.
 

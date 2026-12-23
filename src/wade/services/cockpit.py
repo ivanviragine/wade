@@ -67,7 +67,7 @@ def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
 
 
 def accounts(*, offline: bool) -> Accounts:
-    """Ask Crossby for account-wide readings only on explicit, online requests."""
+    """Read the same account-wide quota snapshots as `crossby usage` when online."""
     if offline:
         raise personal.PersonalError("Account usage is unavailable offline.")
     readings = account_usage.read_account_usage(account_usage.USAGE_TOOLS)

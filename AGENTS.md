@@ -289,8 +289,9 @@ conditions. Usage and observed PR state never certify a review or a merge.
 The local `wade ui` server lives in `services/cockpit_server.py`. Keep
 daily data and registered-project report selection in `services/cockpit.py`.
 Project usage from filtered outcomes. Only sum explicit invocation counters.
-Keep cumulative session snapshots separate. Check Crossby account quotas
-only on an explicit online request. Never return account or pool identifiers.
+Keep cumulative session snapshots separate. Poll Crossby account quotas
+only while the online Usage view is visible. Never return account or pool
+identifiers.
 Resolve browser selections against the current view in
 `services/cockpit_actions.py`. Reuse the CLI services and foreground terminal
 for launches, managed resumes and status decisions. A request thread must

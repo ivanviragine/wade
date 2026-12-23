@@ -527,8 +527,11 @@ These choices supersede the original one-time hints and terminal-only status app
 attempts as `wade stats`. Each counter can be missing independently. Show its
 coverage and keep session snapshots out of invocation sums because snapshots
 can overlap. Leave external panel subtotals in the existing delivery totals.
-An account window can include other projects and tools. Read it separately on
-request so opening a report never probes installed clients.
+An account window can include other projects and tools. Show the same
+snapshots as `crossby usage` in a separate panel. A native client can take
+seconds to respond, so wait a minute between checks and run them only while
+Usage is visible. Keep Today, delivery reports and offline views independent
+of these checks.
 
 **Keep cleanup with the author.** Give each planner and implementation author
 a replaceable cleanup method before handoff. The existing session already has

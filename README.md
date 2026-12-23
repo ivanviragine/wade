@@ -859,10 +859,12 @@ Session snapshots can overlap, so they appear separately in the attempt list.
 WADE uses local receipts when shared history is missing. A missing value
 stays unknown.
 
-Choose **Check accounts** on **Usage** to ask Crossby for current quota
-windows and reset times through installed clients. These readings apply
-across projects, even with `--repo`. Use **Check again** for a fresh reading
-or start with `--quota TOOL/MODEL` for a model-specific capacity preview.
+**Crossby accounts** uses the same reader as `crossby usage`. Opening
+**Usage** checks current quota windows and reset times across projects,
+even with `--repo`. The panel checks again every minute while the tab is
+visible. Use **Pause** to stop automatic checks or **Refresh now** to get
+a new reading. Run history and token counts update with the main **Refresh**
+button. Start with `--quota TOOL/MODEL` for a model-specific capacity preview.
 `--offline` keeps local history available and skips account and capacity checks.
 
 Open a checkout to **Link task** by ID or recover its parked notes. From a

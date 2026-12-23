@@ -194,8 +194,12 @@ per-run breakdowns. Count each available invocation counter separately and
 show cumulative sessions individually. The authenticated `/api/accounts`
 action uses Crossby's `read_account_usage` for its supported tools, without
 browser-selected arguments. A separate lock allows one online probe at a time
-without holding up delivery actions. The browser retains readings only within
-the current refresh. Keep provider identities out of the display models.
+without holding up delivery actions. The browser checks on entry to Usage
+and schedules the next check one minute after the previous request finishes.
+Leave the timer stopped when paused, offline, on another page or in a hidden
+tab. Reuse an in-flight read across renders. On error, label any previous
+readings with their last successful check time. A full dashboard refresh
+discards cached readings. Keep provider identities out of the display models.
 
 `services/delivery/terminal.py` uses Crossby's public terminal API for
 interactive writers on PTY hosts. Check the live owner and child on each
