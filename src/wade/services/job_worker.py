@@ -9,8 +9,15 @@ import typer
 from crossby.api import under_agent
 
 from wade.models.cockpit_settings import SetupOperation
-from wade.models.job import Job, PlanOperation
-from wade.services import cockpit_actions, cockpit_plans, cockpit_settings, jobs
+from wade.models.job import Job, PlanOperation, TaskOperation
+from wade.services import (
+    cockpit_actions,
+    cockpit_launch,
+    cockpit_plans,
+    cockpit_settings,
+    cockpit_tasks,
+    jobs,
+)
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui import prompts
 
@@ -21,6 +28,10 @@ def perform(job: Job) -> None:
             job.message = cockpit_settings.perform(job.request)
         elif isinstance(job.request, PlanOperation):
             job.message = cockpit_plans.perform(job.request)
+        elif isinstance(job.request, TaskOperation):
+            job.message = cockpit_tasks.perform(job.request)
+        elif job.request.kind in ("start", "adopt"):
+            job.message = cockpit_launch.perform(job.request)
         else:
             job.message = cockpit_actions.perform(job.request)
         job.state = "done"

@@ -12,6 +12,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from wade.models.activity import Registration
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import TaskKey
+from wade.models.launch import ExistingWork, LaunchChoice
 from wade.models.recipe import Settings
 
 
@@ -76,13 +77,35 @@ class FollowUp(Settings):
 class JobRequest(Settings):
     """Exact targets the server resolved from a button. Never paths from the browser."""
 
-    kind: Literal["start", "resume", "review", "update", "merge", "cleanup", "feedback", "work"]
+    kind: Literal[
+        "start",
+        "adopt",
+        "resume",
+        "ask",
+        "review",
+        "update",
+        "merge",
+        "cleanup",
+        "feedback",
+        "work",
+    ]
     registration: Registration
     task: TaskKey | None = None
     custom_id: str | None = None
     list_id: str | None = None
     run_id: str | None = None
     follow_up: FollowUp | None = None
+    choice: LaunchChoice | None = None
+    source: ExistingWork | None = None
+    recipient: str | None = None  # The GitHub user who receives a parked question.
+
+
+class TaskOperation(Settings):
+    """Create one task. Its text waits in a private file beside the job."""
+
+    kind: Literal["task"] = "task"
+    registration: Registration
+    order: str = Field(pattern=r"^[a-f0-9]{64}$")  # The digest of that file.
 
 
 class PlanOperation(Settings):
@@ -108,7 +131,7 @@ class JobTerminal(Settings):
     can_finish: bool  # Whether closing it early still leaves a usable result.
 
 
-Request = JobRequest | PlanOperation | SetupOperation
+Request = JobRequest | PlanOperation | TaskOperation | SetupOperation
 JobState = Literal["starting", "working", "waiting", "done", "failed", "stopped"]
 
 
@@ -133,6 +156,7 @@ class Job(BaseModel):
     terminal: JobTerminal | None = None
     run_id: str | None = None
     plan_id: str | None = None
+    created_task: TaskKey | None = None
     branch: str | None = None
     message: str = ""
 

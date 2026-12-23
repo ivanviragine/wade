@@ -21,7 +21,6 @@ from wade.services import (
     continuity,
     daily_sources,
     daily_views,
-    delivery_preview,
     jobs,
     personal,
     task_status,
@@ -99,6 +98,24 @@ def _plans(work: Work) -> list[Control]:
     ]
 
 
+def _existing(work: Work) -> list[Control]:
+    """Work made outside WADE, in a checkout here or only in the developer's own PR."""
+    if any(row.delivery for row in work.local):
+        return []
+    label = "Deliver this work"
+    found = [
+        Control(project=row.project, row=index, kind="adopt", label=label)
+        for index, row in enumerate(work.local)
+        if row.snapshot
+    ]
+    if work.local or len(work.pulls) != 1 or len(work.projects) != 1:
+        return found
+    [pull] = work.pulls
+    if pull.author and pull.state in ("ready", "draft"):
+        found.append(Control(project=work.project, kind="adopt", label=label))
+    return found
+
+
 def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
     choices = []
     for index, row in enumerate(work.local):
@@ -147,6 +164,9 @@ def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
                 choices.append(
                     Control(project=project, row=index, kind="resume", label="Resume checkout")
                 )
+            if row.delivery and row.delivery.askable:
+                label = "Ask on GitHub"
+                choices.append(Control(project=project, row=index, kind="ask", label=label))
         if (
             not offline
             and not work.task
@@ -157,6 +177,8 @@ def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
         ):
             choices.append(Control(project=project, row=index, kind="link", label="Link task"))
 
+    if not offline and not work.uncertain:
+        choices += _existing(work)
     if work.task and not offline and not work.uncertain:
         if (
             not work.task.closed
@@ -194,6 +216,8 @@ def select(view: Overview, click: Click, earlier: Iterable[Overview] = ()) -> Op
             if choice.id == click.id:
                 if (choice.kind == "link") != (click.task_id is not None):
                     raise ValueError("Only a new link accepts a task ID.")
+                if (choice.kind == "ask") != (click.recipient is not None):
+                    raise ValueError("Name who should answer this question.")
                 more = click.follow_up
                 if (
                     (more is not None) != (choice.kind in ("feedback", "work"))
@@ -202,7 +226,11 @@ def select(view: Overview, click: Click, earlier: Iterable[Overview] = ()) -> Op
                 ):
                     raise ValueError("Choose findings or describe the work.")
                 return Operation(
-                    control=choice, work=card.work, task_id=click.task_id, follow_up=more
+                    control=choice,
+                    work=card.work,
+                    task_id=click.task_id,
+                    recipient=click.recipient,
+                    follow_up=more,
                 )
     raise ValueError(_CHANGED)
 
@@ -384,6 +412,8 @@ def continuation(op: Operation) -> str:
         args.extend(["--branch", row.location.branch])
     if pr:
         args.extend(["--pr", str(pr)])
+    if op.recipient:
+        args.extend(["--ask", op.recipient])
     if key:
         args.extend(["--", key])
     return shlex.join(args)
@@ -405,13 +435,14 @@ def request(op: Operation) -> JobRequest:
         )
     run = _managed(op, root)
     return JobRequest(
-        kind=op.control.kind if op.control.kind in _PUBLISHED else "resume",
+        kind=op.control.kind if op.control.kind in (*_PUBLISHED, "ask") else "resume",
         registration=project,
         run_id=run.id,
         task=run.preview.key,
         custom_id=run.preview.custom_id,
         list_id=run.preview.list_id,
         follow_up=op.follow_up,
+        recipient=op.recipient,
     )
 
 
@@ -512,25 +543,19 @@ def verify_registration(project: Registration) -> None:
 
 
 def perform(target: JobRequest) -> str:
-    """Use the same launch checks, confirmations and controller as the CLI."""
-    project = target.registration
-    verify_registration(project)
-    if target.kind == "start":
-        assert target.task
-        preview = delivery_preview.preview(project.root, target.task.task_id)
-        if preview.key != target.task or (target.list_id and preview.list_id != target.list_id):
-            raise ValueError(
-                "The project and daily trackers disagree. Check the task before starting."
-            )
-        jobs.show(summary.facts(preview))
-        task_id = target.task.task_id
-        reply = flow.start(
-            project.root, preview, continuation=shlex.join(["wade", "implement", "--", task_id])
-        )
-    elif target.kind == "resume":
+    """Continue a saved run with the CLI's own checks and questions."""
+    verify_registration(target.registration)
+    if target.kind == "resume":
         reply = flow.resume(_saved_run(target))
+    elif target.kind == "ask":
+        assert target.recipient
+        reply = flow.resume(_saved_run(target), ask=target.recipient)
     else:
         reply = _published(target)
+    return settle(target.registration, reply)
+
+
+def settle(project: Registration, reply: Reply) -> str:
     # The tool can close while a decision is open. Keep the same question waiting
     # here instead of ending the job and asking the developer to resume by hand.
     job = jobs.current()

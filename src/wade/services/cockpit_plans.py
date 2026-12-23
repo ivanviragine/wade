@@ -4,22 +4,22 @@ from __future__ import annotations
 
 import hashlib
 import shlex
+from collections.abc import Callable
 
 from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
 from wade.config.recipes import recipe_names, resolve_recipe
-from wade.git.checkout import checkout_locations, origin_repository
+from wade.git.checkout import origin_repository
 from wade.git.delivery import origin_fingerprint
 from wade.models.activity import Registration
-from wade.models.cockpit import Click, Operation, Overview
+from wade.models.cockpit_launch import Ready, Selected
 from wade.models.cockpit_plans import (
     REQUEST,
     ContinuePlan,
     ListPlans,
     PlanAction,
     PlanForm,
-    PlanLaunch,
     PlanList,
     PlanningRecipe,
     PlanPage,
@@ -30,24 +30,22 @@ from wade.models.cockpit_plans import (
     ReadForm,
     ReadPlan,
     RevisePlan,
-    StartMember,
     StartPlan,
 )
 from wade.models.continuity import TaskKey
-from wade.models.job import Fact, Job, JobRequest, PlanOperation
+from wade.models.job import Fact, PlanOperation
 from wade.models.plan_bundle import PlanMember
 from wade.models.planning import PlanOrder
-from wade.models.run import PlanInput, PlanOffer, PlanRun
+from wade.models.run import PlanInput, PlanOffer, PlanRun, ProposedTask
 from wade.models.task import format_task_ref
 from wade.services import (
     associations,
     cockpit_actions,
-    daily,
-    daily_views,
     delivery_preview,
     jobs,
     personal,
 )
+from wade.services.cockpit_targets import Offered, place, places
 from wade.services.delivery import (
     comitia,
     plan_input,
@@ -60,17 +58,7 @@ from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import resolve_target
 
 _CHANGED = "This plan changed. Read it again before continuing."
-
-
-def _places(repo: str | None) -> tuple[Registration, ...]:
-    return (daily.selection(repo),) if repo else personal.registry().projects
-
-
-def _place(repo: str | None, alias: str) -> Registration:
-    project = next((p for p in _places(repo) if p.alias == alias), None)
-    if not project or checkout_locations(project.root) != (project.root, project.common_dir):
-        raise ConfigError("Project or registration changed. Refresh and try again.")
-    return project
+Picker = Callable[[str], Selected]
 
 
 def _title(plan: PlanRun) -> str:
@@ -89,8 +77,8 @@ def _state(plan: PlanRun) -> PlanState:
 
 def rows(repo: str | None) -> PlanList:
     """Local records only. A title waits when just the tracker can check your filters."""
-    found, places = [], _places(repo)
-    for project in places:
+    found, known = [], places(repo)
+    for project in known:
         try:
             origin = origin_fingerprint(project.root)
             rules = personal.exclusions(project)
@@ -114,7 +102,7 @@ def rows(repo: str | None) -> PlanList:
                 )
             )
     found.sort(key=lambda row: row.updated, reverse=True)
-    return PlanList(plans=tuple(found[:100]), projects=tuple(p.alias for p in places))
+    return PlanList(plans=tuple(found[:100]), projects=tuple(p.alias for p in known))
 
 
 def _saved(project: Registration, plan_id: str, *, offline: bool) -> PlanRun:
@@ -140,7 +128,7 @@ def _offers(plan: PlanRun) -> tuple[PlanAction, ...]:
     return ("continue", "revise")
 
 
-def _members(plan: PlanRun) -> tuple[PlanTask, ...]:
+def _members(project: Registration, plan: PlanRun, offered: Offered) -> tuple[PlanTask, ...]:
     if not plan.bundle:
         return ()
     progress, provider = plan.publication, plan.target.config.provider.name
@@ -153,6 +141,7 @@ def _members(plan: PlanRun) -> tuple[PlanTask, ...]:
     for item in plan.tasks:
         key = keys.get(item.filename)
         draft = progress.drafts.get(item.filename) if progress else None
+        ready = _startable(plan, item.filename) and key not in started
         found.append(
             PlanTask(
                 filename=item.filename,
@@ -168,10 +157,25 @@ def _members(plan: PlanRun) -> tuple[PlanTask, ...]:
                     for name in item.depends_on
                     if name in keys
                 ),
-                startable=_startable(plan, item.filename) and key not in started,
+                target=offered.add(_member(project, plan, item)) if ready else None,
             )
         )
     return tuple(found)
+
+
+def _member(project: Registration, plan: PlanRun, item: ProposedTask) -> Selected:
+    accepted = plan.accepted[item.filename]
+    created = plan.publication and item.filename in plan.publication.created
+    provider = plan.target.config.provider
+    task = accepted.task
+    return Selected(
+        project=project,
+        key=task,
+        custom_id=accepted.custom_id,
+        list_id=provider.settings.get("list_id") if created and task != plan.task else plan.list_id,
+        subject=f"{format_task_ref(task.task_id, provider.name)} · {item.title}",
+        work=cockpit_actions.task_address(task),
+    )
 
 
 def _startable(plan: PlanRun, filename: str) -> bool:
@@ -184,8 +188,8 @@ def _startable(plan: PlanRun, filename: str) -> bool:
     )
 
 
-def page(repo: str | None, request: ReadPlan, *, offline: bool) -> PlanPage:
-    project = _place(repo, request.project)
+def page(repo: str | None, offered: Offered, request: ReadPlan, *, offline: bool) -> PlanPage:
+    project = place(repo, request.project)
     plan = _saved(project, request.plan, offline=offline)
     history = []
     for attempt in plan.attempts:
@@ -206,7 +210,7 @@ def page(repo: str | None, request: ReadPlan, *, offline: bool) -> PlanPage:
         note=plan.explanation,
         approach=plan.approach,
         checkout=str(plan.checkout),
-        tasks=_members(plan),
+        tasks=_members(project, plan, offered),
         history=tuple(history),
         discussion=tuple(
             line
@@ -221,30 +225,19 @@ def page(repo: str | None, request: ReadPlan, *, offline: bool) -> PlanPage:
     )
 
 
-def _task(view: Overview | None, project: Registration, control: str) -> Operation:
-    """Only a task the server offered in the current view can be planned by a click."""
-    if not view or view.offline:
+def _task(pick: Picker, project: Registration, name: str) -> Selected:
+    """Only a task that the server showed can be planned by a click."""
+    task = pick(name)
+    if task.project != project:
         raise ConfigError("Refresh this task first.")
-    try:
-        op = cockpit_actions.select(view, Click(id=control))
-        cockpit_actions.verify(op)
-    except ValueError:
-        raise ConfigError("Work changed. Refresh this task before planning it.") from None
-    if op.control.kind != "plan" or op.control.project != project.alias or not op.work.task:
-        raise ConfigError("Refresh this task first.")
-    return op
+    return task
 
 
-def form(repo: str | None, view: Overview | None, request: ReadForm) -> PlanForm:
+def form(repo: str | None, pick: Picker, request: ReadForm) -> PlanForm:
     """The choices this repository offers for a new plan, read from its base branch."""
-    project = _place(repo, request.project)
-    task = base = None
-    if request.task:
-        op = _task(view, project, request.task)
-        task = daily_views.subject(op.work)
-        row = op.work.local[op.control.row] if op.control.row is not None else None
-        base = row.delivery.base if row and row.delivery else None
-    target = resolve_target(project.root, explicit=base)
+    project = place(repo, request.project)
+    task = _task(pick, project, request.task) if request.task else None
+    target = resolve_target(project.root, explicit=task.base if task else None)
     recipes = []
     for name in recipe_names(target.config):
         try:
@@ -265,7 +258,7 @@ def form(repo: str | None, view: Overview | None, request: ReadForm) -> PlanForm
         panel = False
     return PlanForm(
         project=project.alias,
-        task=task,
+        task=task.subject if task else None,
         base=target.base,
         tracker=str(target.config.provider.name),
         recipe=None if task else resolve_recipe(target.config, None, plan_requested=True).name,
@@ -282,10 +275,9 @@ def _imported(text: str) -> PlanInput:
         raise ConfigError("Check the pasted plan. It is not a plan WADE can read.") from None
 
 
-def _start(repo: str | None, view: Overview | None, request: StartPlan) -> PlanLaunch:
-    project = _place(repo, request.project)
-    op = _task(view, project, request.task) if request.task else None
-    task = op.work.task if op else None
+def _start(repo: str | None, pick: Picker, request: StartPlan) -> Ready:
+    project = place(repo, request.project)
+    task = _task(pick, project, request.task) if request.task else None
     if not task and not request.brief.strip() and not request.text:
         raise ConfigError("Describe what this plan should accomplish.")
     supplied = _imported(request.text) if request.text else None
@@ -301,8 +293,8 @@ def _start(repo: str | None, view: Overview | None, request: StartPlan) -> PlanL
         drafts=request.drafts,
     )
     subject = request.brief.strip().split("\n", 1)[0][:160]
-    if op:
-        subject = daily_views.subject(op.work)
+    if task:
+        subject = task.subject
     elif not subject and supplied:
         subject = plan_input.parse(supplied.bundle.plans[0]).title
     return _bind(
@@ -310,10 +302,7 @@ def _start(repo: str | None, view: Overview | None, request: StartPlan) -> PlanL
         order,
         label="Plan",
         subject=subject,
-        work=cockpit_actions.address(op.work) if op else "",
-        task=task.key if task else None,
-        custom_id=task.custom_id if task else None,
-        list_id=task.list_id if task else None,
+        task=task,
     )
 
 
@@ -323,28 +312,27 @@ def _bind(
     *,
     label: str,
     subject: str,
-    work: str = "",
-    task: TaskKey | None = None,
-    custom_id: str | None = None,
-    list_id: str | None = None,
+    task: Selected | None = None,
     plan: PlanRun | None = None,
-) -> PlanLaunch:
-    content = order.model_dump_json().encode()
-    return PlanLaunch(
+) -> Ready:
+    content = order.model_dump_json()
+    owner = plan or task
+    return Ready(
         request=PlanOperation(
             registration=project,
-            order=hashlib.sha256(content).hexdigest(),
+            order=hashlib.sha256(content.encode()).hexdigest(),
             edited=plan is None or order.supplied is not None,
-            task=plan.task if plan else task,
-            custom_id=plan.custom_id if plan else custom_id,
-            list_id=plan.list_id if plan else list_id,
+            task=plan.task if plan else task.key if task else None,
+            custom_id=owner.custom_id if owner else None,
+            list_id=owner.list_id if owner else None,
             plan_id=plan.id if plan else None,
             updated=plan.updated if plan else None,
         ),
-        order=order,
+        material=content,
         label=label,
         subject=subject,
-        work=work,
+        work=task.work if task else "",
+        first="Save the plan's text in that folder first." if order.supplied else "",
         command=shlex.join(["cd", "--", str(project.root)]) + " && " + plan_session.command(order),
     )
 
@@ -386,8 +374,8 @@ def _edited(plan: PlanRun, request: RevisePlan) -> PlanInput:
     return result
 
 
-def _change(repo: str | None, request: ContinuePlan | RevisePlan | PublishPlan) -> PlanLaunch:
-    project = _place(repo, request.project)
+def _change(repo: str | None, request: ContinuePlan | RevisePlan | PublishPlan) -> Ready:
+    project = place(repo, request.project)
     plan = _saved(project, request.plan, offline=False)
     if plan.updated != request.updated:
         raise ConfigError(_CHANGED)
@@ -405,37 +393,9 @@ def _change(repo: str | None, request: ContinuePlan | RevisePlan | PublishPlan) 
     return _bind(project, order, label=label, subject=_title(plan), plan=plan)
 
 
-def _implement(repo: str | None, request: StartMember) -> PlanLaunch:
-    project = _place(repo, request.project)
-    plan = _saved(project, request.plan, offline=False)
-    if not _startable(plan, request.filename):
-        raise ConfigError("Finish this plan and its tasks before starting the implementation.")
-    accepted = plan.accepted[request.filename]
-    created = plan.publication and request.filename in plan.publication.created
-    item = next(t for t in plan.tasks if t.filename == request.filename)
-    settings = plan.target.config.provider.settings
-    task = accepted.task
-    return PlanLaunch(
-        request=JobRequest(
-            kind="start",
-            registration=project,
-            task=task,
-            custom_id=accepted.custom_id,
-            list_id=plan.list_id if task == plan.task or not created else settings.get("list_id"),
-        ),
-        order=None,
-        label="Start task",
-        subject=f"{format_task_ref(task.task_id, plan.target.config.provider.name)} · {item.title}",
-        work=cockpit_actions.task_address(task),
-        command=shlex.join(["cd", "--", str(project.root)])
-        + " && "
-        + shlex.join(["wade", "implement", "--", task.task_id]),
-    )
-
-
 def respond(
-    repo: str | None, view: Overview | None, body: bytes, *, offline: bool
-) -> PlanList | PlanPage | PlanForm | PlanLaunch:
+    repo: str | None, offered: Offered, pick: Picker, body: bytes, *, offline: bool
+) -> PlanList | PlanPage | PlanForm | Ready:
     try:
         request = REQUEST.validate_json(body)
     except ValidationError:
@@ -443,26 +403,14 @@ def respond(
     if isinstance(request, ListPlans):
         return rows(repo)
     if isinstance(request, ReadPlan):
-        return page(repo, request, offline=offline)
+        return page(repo, offered, request, offline=offline)
     if offline:
         raise ConfigError("Run wade ui online to plan or start work.")
     if isinstance(request, ReadForm):
-        return form(repo, view, request)
+        return form(repo, pick, request)
     if isinstance(request, StartPlan):
-        return _start(repo, view, request)
-    if isinstance(request, StartMember):
-        return _implement(repo, request)
+        return _start(repo, pick, request)
     return _change(repo, request)
-
-
-def launch(ready: PlanLaunch) -> Job:
-    return jobs.launch(
-        ready.request,
-        label=ready.label,
-        subject=ready.subject,
-        work=ready.work,
-        material=ready.order.model_dump_json().encode() if ready.order else None,
-    )
 
 
 def perform(op: PlanOperation) -> str:

@@ -23,6 +23,7 @@ from pydantic import ValidationError
 
 from wade.models.activity import Registration
 from wade.models.cockpit_settings import SetupOperation
+from wade.models.continuity import TaskKey
 from wade.models.job import (
     Answer,
     Fact,
@@ -32,6 +33,7 @@ from wade.models.job import (
     PlanOperation,
     Question,
     Request,
+    TaskOperation,
 )
 from wade.models.run import PlanRun, Run
 from wade.utils import safe_state
@@ -145,12 +147,17 @@ def launching(common: Path) -> AbstractContextManager[None]:
 
 def _target(request: Request) -> str | None:
     """The work that only one action may own. A task keeps its key when its list changes."""
-    if isinstance(request, SetupOperation):
+    if isinstance(request, SetupOperation | TaskOperation):
         return None
     owned = request.run_id if isinstance(request, JobRequest) else request.plan_id
-    if owned or not request.task:
+    if owned:
         return owned
-    return f"{request.kind} {request.task.model_dump_json()}"
+    if request.task:
+        # Delivering existing work starts the same task.
+        kind = "start" if request.kind == "adopt" else request.kind
+        return f"{kind} {request.task.model_dump_json()}"
+    source = request.source if isinstance(request, JobRequest) else None
+    return f"adopt {source.pr or source.path}" if source else None
 
 
 def launch(
@@ -170,6 +177,8 @@ def launch(
             if target and target in (job.run_id, job.plan_id, _target(job.request)):
                 if isinstance(request, PlanOperation) and request.edited:
                     raise JobError("Another action is working on this plan. Your text is kept.")
+                if isinstance(request, JobRequest) and request.choice:
+                    raise JobError("This work is already starting. Open that action to answer it.")
                 return job
         return start(request, label=label, subject=subject, work=work, material=material)
 
@@ -410,6 +419,13 @@ def on_branch(name: str) -> None:
     """An approval can name a branch before its run exists. Exclusions apply already."""
     if _current:
         _current.branch = name
+        save(_current)
+
+
+def created(task: TaskKey) -> None:
+    """Name the new task before anything else can fail. Exclusions apply to it at once."""
+    if _current:
+        _current.created_task = task
         save(_current)
 
 

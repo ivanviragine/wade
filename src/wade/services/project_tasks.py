@@ -22,8 +22,15 @@ from wade.providers.base import AbstractTaskProvider
 from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
-from wade.services import approval, delivery_preview, personal, project_setup, task_status
-from wade.services.continuity import task_scope
+from wade.services import (
+    approval,
+    delivery_preview,
+    jobs,
+    personal,
+    project_setup,
+    task_status,
+)
+from wade.services.continuity import task_key, task_scope
 from wade.ui.console import literal
 from wade.utils.filelock import file_lock
 from wade.utils.http import APIError
@@ -121,7 +128,10 @@ def tasks(source: Project, state: str, limit: int) -> list[Task]:
         return [t for t in rows if t.id not in hidden][:limit]
 
 
-def _confirm(source: Project, action: str, args: list[str]) -> None:
+def _confirm(source: Project, action: str, args: list[str], *, shown: str = "") -> None:
+    """A browser action lists the details beside its question. `shown` then replaces them."""
+    if shown and jobs.current():
+        action = shown
     question = f"{action} on {source.config.provider.name} {literal(source.scope)}?"
     command = shlex.join(["wade", "task", *args])
     if not approval.can_confirm():
@@ -168,10 +178,11 @@ def create(
     if body or body_file:
         details += "\n" + literal(body)
         args.extend(("--body-file", body_file) if body_file else ("--body", body))
-    _confirm(source, details, args)
+    _confirm(source, details, args, shown=f"Create {literal(title)}")
     _recheck(source)
     with provider(source) as client:
         created = client.create_task(title, body, labels)
+    jobs.created(task_key(source.checkout, source.config.provider, created.id))
     retry = f"Check the new task {literal(created.id)} before retrying."
     try:
         result, _, _, home = delivery_preview.resolve_task(

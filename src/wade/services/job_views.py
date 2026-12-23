@@ -12,7 +12,7 @@ from wade.models.activity import Exclusions, Registration
 from wade.models.cockpit import JobAnswer, JobCommand, JobList, JobView, Outcome
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import TaskKey
-from wade.models.job import Job, PlanOperation, Question
+from wade.models.job import Job, PlanOperation, Question, TaskOperation
 from wade.models.run import Run
 from wade.services import (
     associations,
@@ -76,7 +76,10 @@ def _withheld(job: Job, rules: Exclusions | None) -> bool:
         return False  # Settings name no work.
     if rules is None or any(fnmatchcase(job.branch or "", glob) for glob in rules.branches):
         return True
-    tasks = {target.task: target.custom_id} if target.task else {}
+    task = None if isinstance(target, TaskOperation) else target.task
+    tasks: dict[TaskKey, str | None] = {job.created_task: None} if job.created_task else {}
+    if task and not isinstance(target, TaskOperation):
+        tasks[task] = target.custom_id
     try:
         tasks |= _planned_tasks(job)
         if delivery_preview.tasks_visible(tasks, rules) is False:
@@ -88,9 +91,9 @@ def _withheld(job: Job, rules: Exclusions | None) -> bool:
             return True
     except (associations.AssociationError, DeliveryError):
         return True
-    return target.task is not None and not associations.allowed(
-        target.task, target.custom_id, target.list_id, rules
-    )
+    if task is None or isinstance(target, TaskOperation):
+        return False
+    return not associations.allowed(task, target.custom_id, target.list_id, rules)
 
 
 def _hidden(job: Job) -> JobView:
@@ -111,6 +114,7 @@ def _hidden(job: Job) -> JobView:
         + (" Stop it or change the exclusion." if live else ""),
         run_id=None,
         plan=None,
+        task=None,
         phase=None,
         branch=None,
         pr=None,
@@ -186,6 +190,7 @@ def _view(job: Job, *, full: bool) -> JobView:
         message=message,
         run_id=job.run_id,
         plan=job.plan_id if isinstance(job.request, PlanOperation) else None,
+        task=job.created_task.task_id if job.created_task else None,
         phase=run.phase if run else "planning" if live and job.plan_id else None,
         branch=run.branch if run else None,
         pr=f"https://{run.pr.repository}/pull/{run.pr.number}" if run and run.pr else None,

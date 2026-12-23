@@ -25,16 +25,20 @@ def remember(run: Run, text: str, fingerprint: str) -> None:
     run.next_action = text.strip()
 
 
+def _idle(run: Run) -> bool:
+    """A parked writer without another decision to make first."""
+    return (
+        run.phase == "parked"
+        and not run.retry_closing
+        and not (run.reply and run.reply.question)
+        and any(a.stage == "writer" for a in run.attempts)
+    )
+
+
 @contextmanager
 def _parked(run: Run) -> Iterator[None]:
     """Reuse the controller claim during a local edit, prompt or provider call."""
-    if (
-        run.phase != "parked"
-        or run.retry_closing
-        or (run.reply and run.reply.question)
-        or not any(a.stage == "writer" for a in run.attempts)
-        or records.claim(run, resume=True) is not run
-    ):
+    if not _idle(run) or records.claim(run, resume=True) is not run:
         raise DeliveryError("Wait for the writer to park or handle the outstanding decision.")
     try:
         yield
@@ -67,9 +71,20 @@ def _current(run: Run, question: ScopeQuestion) -> None:
         raise DeliveryError("The work changed. Ask a new question or answer locally.")
 
 
+def _on_github(run: Run) -> bool:
+    key = run.preview.key
+    return key.provider == ProviderID.GITHUB and key.scope == run.repository
+
+
+def postable(run: Run) -> bool:
+    """Whether a parked question still waits on this computer and could go to its issue."""
+    asked = run.scope_question
+    return asked is not None and not asked.post and _idle(run) and _on_github(run)
+
+
 def post(run: Run, recipient: str) -> Reply:
     key = run.preview.key
-    if key.provider != ProviderID.GITHUB or key.scope != run.repository:
+    if not _on_github(run):
         raise DeliveryError("Only the linked GitHub issue can receive a question. Answer locally.")
     login = recipient.removeprefix("@")
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", login):

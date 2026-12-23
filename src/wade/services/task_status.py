@@ -23,7 +23,7 @@ from wade.models.config import ProviderID, StatusEvent, Tracker
 from wade.models.continuity import TaskKey
 from wade.models.daily import TaskFact, Work
 from wade.models.preferences import DirectoryItem
-from wade.models.recipe import Preview
+from wade.models.recipe import DeliveryTarget, Preview
 from wade.models.run import Run, StatusAction
 from wade.providers import delivery as github
 from wade.providers.clickup import ClickUpProvider
@@ -78,8 +78,8 @@ class Receipt(BaseModel):
     confirmed: bool = False
 
 
-def options(preview: Preview) -> tuple[tuple[StatusAction, ...], tuple[str, ...]]:
-    tracker = preview.target.config.provider
+def options(target: DeliveryTarget) -> tuple[tuple[StatusAction, ...], tuple[str, ...]]:
+    tracker = target.config.provider
     available = []
     warnings = []
     events: tuple[StatusEvent, ...] = ("ready", "merged", "started", "draft")
@@ -96,25 +96,32 @@ def options(preview: Preview) -> tuple[tuple[StatusAction, ...], tuple[str, ...]
     return tuple(available), tuple(warnings)
 
 
-def automatic(preview: Preview) -> tuple[StatusAction, ...]:
-    tracker = preview.target.config.provider
-    actions, _ = options(preview)
+def automatic(target: DeliveryTarget) -> tuple[StatusAction, ...]:
+    tracker = target.config.provider
+    actions, _ = options(target)
     return tuple(action for action in actions if tracker.rule(action.when).mode == "automatic")
 
 
 def describe(preview: Preview, action: StatusAction) -> str:
+    return describe_move(preview.target, action, preview.custom_id or preview.key.task_id)
+
+
+def describe_move(target: DeliveryTarget, action: StatusAction, task: str | None) -> str:
+    """A task that adoption is about to create has no number yet."""
     when = {
         "started": "when the approved checkout is prepared",
         "ready": "when the PR is ready",
         "draft": "when the PR returns to draft",
-        "merged": f"after full merge into {preview.target.base} with WADE",
+        "merged": f"after full merge into {target.base} with WADE",
     }[action.when]
-    label = preview.custom_id or preview.key.task_id
-    board = preview.target.config.provider.status_board
+    provider = target.config.provider
+    board = provider.status_board
     if board and action.when != "merged":
+        name = f"issue #{task}" if task else "the new issue"
         where = f"{board.owner} project #{board.number} ({board.field})"
-        return f"Move issue #{label} on {where} to {action.status!r} {when}"
-    return f"Move {preview.key.provider} task {label!r} to {action.status!r} {when}"
+        return f"Move {name} on {where} to {action.status!r} {when}"
+    name = f"{provider.name} task {task!r}" if task else "the new task"
+    return f"Move {name} to {action.status!r} {when}"
 
 
 def _project(alias: str) -> Registration:

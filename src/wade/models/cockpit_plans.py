@@ -7,8 +7,6 @@ from typing import Annotated, Literal
 from pydantic import AwareDatetime, Field, StrictBool, TypeAdapter
 
 from wade.models.activity import Alias
-from wade.models.job import JobRequest, PlanOperation
-from wade.models.planning import PlanOrder
 from wade.models.recipe import Settings
 from wade.models.task import Complexity
 
@@ -76,38 +74,11 @@ class PublishPlan(Change):
     drafts: StrictBool = False
 
 
-class StartMember(Settings):
-    """Implement one accepted member of a plan."""
-
-    action: Literal["implement"]
-    project: Alias
-    plan: PlanID
-    filename: str
-
-
 Request = Annotated[
-    ListPlans
-    | ReadPlan
-    | ReadForm
-    | StartPlan
-    | ContinuePlan
-    | RevisePlan
-    | PublishPlan
-    | StartMember,
+    ListPlans | ReadPlan | ReadForm | StartPlan | ContinuePlan | RevisePlan | PublishPlan,
     Field(discriminator="action"),
 ]
 REQUEST = TypeAdapter[Request](Request)
-
-
-class PlanLaunch(Settings):
-    """A checked request, ready for a job or for the developer's own terminal."""
-
-    request: PlanOperation | JobRequest
-    order: PlanOrder | None
-    label: str
-    subject: str
-    work: str = ""
-    command: str
 
 
 class PlanRow(Settings):
@@ -153,7 +124,7 @@ class PlanTask(Settings):
     task: str | None = None
     draft: str | None = None
     after: tuple[str, ...] = ()  # Prerequisites to close before starting this one.
-    startable: bool = False
+    target: str | None = None  # Selects this task for a launch, once the plan is complete.
 
 
 class PlanPage(Settings):

@@ -13,11 +13,11 @@ from wade.git.checkout import primary_checkout, snapshot
 from wade.git.delivery import origin_fingerprint
 from wade.models.config import ProviderID
 from wade.models.continuity import Checkout, PullRequestKey, TaskKey
-from wade.models.recipe import DeliveryTarget, Preview
+from wade.models.recipe import DeliveryTarget, Preview, ResolvedRecipe
 from wade.models.run import Pull, Run
 from wade.models.task import Complexity
 from wade.providers import delivery as github
-from wade.services import approval, associations, delivery_preview, personal
+from wade.services import approval, associations, delivery_preview, jobs, personal
 from wade.services.continuity import task_scope
 from wade.services.daily_sources import PROVIDER_ERRORS
 from wade.services.delivery import gates, planned_tasks, preparation, publication, records
@@ -42,6 +42,7 @@ class Offer(BaseModel):
     pull: Pull | None = Field(exclude=True)
     pr: int | None
     target: DeliveryTarget
+    recipe: ResolvedRecipe = Field(exclude=True)
     task: Preview | None
     proposed: Proposal | None = None
     created: TaskKey | None = Field(default=None, exclude=True)
@@ -184,6 +185,7 @@ def inspect(
         pull=pull,
         pr=pull.key.number if pull else None,
         target=target,
+        recipe=selected.model_copy(update={"alternatives": None}),
         task=existing_work(task) if task else None,
         proposed=None if task else _proposal(place, target, change, title),
     )
@@ -266,6 +268,7 @@ def create(offer: Offer, *, recipe: str | None, use_brief: bool, edit: bool) -> 
                     repository=repo,
                     repository_id=repo_id,
                 )
+            jobs.created(key)
         except (DeliveryError, approval.NeedsTerminalError):
             raise
         except PROVIDER_ERRORS as exc:
