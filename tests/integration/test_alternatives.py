@@ -78,6 +78,7 @@ def test_parallel_proposals_share_one_start_and_only_b_is_published(
         root = req.workspace.path
         assert (root / "limit").read_text() == "2\n"
         assert "Keep one retry per call" in req.prompt and "Use precise tests" in req.prompt
+        assert "# Implementation cleanup" in req.prompt and "read-only" in req.prompt
         assert req.response_schema and api.RestrictionChannel.SHELL_WRITES in req.require_blocked
         starts[root] = git(root, "rev-parse", "HEAD")
         barrier.wait()

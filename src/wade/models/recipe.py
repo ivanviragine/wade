@@ -106,7 +106,9 @@ class Recipes(Settings):
 
 class Methods(Settings):
     planner: SkillRef = SkillRef.model_validate("builtin:planning")
+    plan_cleanup: SkillRef = SkillRef.model_validate("builtin:plan-cleanup")
     writer: SkillRef = SkillRef.model_validate("builtin:implementation")
+    implementation_cleanup: SkillRef = SkillRef.model_validate("builtin:code-cleanup")
     plan_review: SkillRef = SkillRef.model_validate("builtin:plan-review")
     implementation_review: SkillRef = SkillRef.model_validate("builtin:code-review")
 

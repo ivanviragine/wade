@@ -10,7 +10,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypeVar
+from typing import Literal, TypeVar
 
 from crossby import api
 from crossby.ai_tools import AbstractAITool
@@ -29,6 +29,15 @@ def knowledge_note(enabled: bool) -> str:
         return ""
     command = shlex.join([sys.executable, "-I", "-m", "wade", "knowledge"])
     return load_prompt_template("knowledge-feedback.md").format(command=command)
+
+
+def cleanup_note(
+    methods: dict[str, str], role: Literal["plan_cleanup", "implementation_cleanup"]
+) -> str:
+    # Runs approved before cleanup was available keep their original instructions.
+    if role not in methods:
+        return ""
+    return load_prompt_template("delivery-cleanup.md").format(method=methods[role].strip())
 
 
 def effort(person: Participant) -> api.EffortLevel | None:

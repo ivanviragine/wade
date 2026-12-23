@@ -31,6 +31,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(32)
         self.view: Overview | None = None
         self.lock = threading.Lock()
+        self.account_lock = threading.Lock()
         self.operator: Queue[Operation] | None = None
         self.results: dict[str, Outcome] = {}
         self.result_lock = threading.Lock()
@@ -134,7 +135,13 @@ class _Request(BaseHTTPRequestHandler):
             )
         ):
             return self._reply(403)
-        if self.path not in ("/api/today", "/api/report", "/api/action", "/api/progress"):
+        if self.path not in (
+            "/api/today",
+            "/api/report",
+            "/api/accounts",
+            "/api/action",
+            "/api/progress",
+        ):
             return self._reply(404)
         try:
             length = int(self.headers.get("Content-Length", "-1"))
@@ -143,6 +150,20 @@ class _Request(BaseHTTPRequestHandler):
         if not 0 <= length <= 4096 or self.headers.get("Transfer-Encoding"):
             return self._reply(400)
         body = self.rfile.read(length)
+        if self.path == "/api/accounts":
+            # Account reads take no browser-selected arguments or project context.
+            # A slow native client must not block the writer or queue more probes.
+            if body != b"{}":
+                return self._reply(400)
+            if ui.offline or ui.view is None or not ui.account_lock.acquire(blocking=False):
+                return self._reply(409)
+            try:
+                payload = cockpit.accounts(offline=ui.offline).model_dump_json()
+            except Exception:
+                return self._reply(503)
+            finally:
+                ui.account_lock.release()
+            return self._reply(200, payload.encode(), "application/json")
         # A browser can pre-open idle connections. Serve these independently,
         # but run the synchronous local services once per explicit action.
         # Reading the terminal result needn't wait for a tracker or report.

@@ -12,8 +12,11 @@ the [architecture](architecture.md) for shared state. Paths below are under
    the proposed run and approve its concrete actions.
 2. If a plan is needed, `planning.py` and `plan_runtime.py` start the planner.
    `plan_input.py` reads only submitted artifacts. A discussion contributes
-   the approach selected by the developer. Review the actual proposed plan
-   before accepting it. A single collected plan is Markdown. For a split,
+   the approach selected by the developer. The planner applies the frozen
+   `plan_cleanup` method to the complete draft before handoff, including
+   revisions. Explicit files and stdin retain their submitted contents.
+   Review the actual proposal before accepting it. A single collected plan
+   is Markdown. For a split,
    `plan_runtime.py` supplies the `BUNDLE_MARKER` from `models/plan_bundle.py`
    so the collected answer can name each file and preserve dependencies.
    `plan_publication.py` handles a separate request to
@@ -21,7 +24,9 @@ the [architecture](architecture.md) for shared state. Paths below are under
 3. `preparation.py` materializes the approved checkout and methods. The
    controller claims the run before launch. `writer.py` supplies the
    current task, approved plan, requirements and repair context. Crossby
-   launches the coding tool.
+   launches the coding tool. The writer applies `implementation_cleanup`
+   after implementation and repairs, before submitting the resulting change.
+   An alternative author applies it to the proposal within read-only access.
 4. `wade submit` asks the controller to evaluate the current change.
    The writer waits for a result or a repair request. Repeating the same
    submission after a timeout retrieves the result. Keep the run resumable
@@ -38,6 +43,11 @@ the [architecture](architecture.md) for shared state. Paths below are under
 7. `merging.py` rechecks the live PR, checks, destination and review policy.
    Merge, issue completion and local cleanup have different preconditions.
    Preserve the checkout if a later step cannot finish safely.
+
+Cleanup is an instruction to the existing author. It supplies no review
+evidence, grants no new permissions and creates no extra attempt. A pending
+handoff or review resumes against its saved inputs without launching cleanup
+again. The later removal of a merged checkout requires its own confirmation.
 
 ## Keep the three reviews separate
 

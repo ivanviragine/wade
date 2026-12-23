@@ -4,22 +4,31 @@ from __future__ import annotations
 
 import json
 import threading
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
+from uuid import uuid4
 
 import httpx
 import pytest
+from crossby import api
+from crossby.ai_tools import account_usage
+from crossby.models.ai import AIToolID
+from crossby.models.usage import AccountUsage, UsageStatus
 
 from tests.integration import test_daily, test_delivery_status, test_pr_coordination
 from tests.integration.test_daily import cli, git, result
+from tests.integration.test_delivery import Host, submitted
 from tests.integration.test_pr_coordination import GitHub, deliver
+from wade.models.run import Attempt
 from wade.services import cockpit
 from wade.services.cockpit_server import CockpitServer
+from wade.services.delivery import records, runtime
 
 project = test_daily.project
 host = test_delivery_status.host
 site = test_pr_coordination.site
+_RECORD = api.record_usage_attempt
 
 
 def test_today_separates_old_merges_but_keeps_fresh_evidence_and_parked_work(
@@ -151,9 +160,156 @@ def test_task_details_join_only_the_matching_review_reports(
     assert site.host.mutations == ["createPullRequest"]
 
 
+def test_usage_joins_visible_attempts_once_and_separates_session_snapshots(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    run = submitted(host)
+    monkeypatch.setattr(api, "record_usage_attempt", _RECORD)
+    run.phase = "parked"
+    run.controller = None
+    for stage, usage in (
+        ("planner", api.RunUsage(scope="session", source="native", total_tokens=1500)),
+        ("writer", None),
+        (
+            "implementation_review",
+            api.RunUsage(
+                scope="invocation",
+                source="private",
+                input_tokens=0,
+                output_tokens=43,
+                cached_tokens=2,
+                reported_cost_usd=0,
+            ),
+        ),
+        (
+            "implementation_review",
+            api.RunUsage(
+                scope="invocation",
+                source="native",
+                output_tokens=7,
+                premium_requests=1,
+                tool_steps=3,
+            ),
+        ),
+        ("docs", api.RunUsage(scope="invocation", source="unrelated", total_tokens=9999)),
+    ):
+        attempt = Attempt(stage=stage, participant=run.preview.recipe.writer, material="private")
+        attempt.finished = datetime.now(UTC)
+        attempt.outcome = "failed" if usage and usage.input_tokens == 0 else "succeeded"
+        attempt.usage = usage
+        if stage != "planner":
+            runtime.record_usage(run.root, run.checkout, attempt)
+            attempt.usage = None
+        if stage != "docs":
+            run.attempts.append(attempt)
+    records.save(run)
+    extra = run.model_copy(deep=True)
+    extra.id = uuid4().hex
+    extra.checkout = host.root.parent / "old"
+    extra.phase = "published"
+    extra.attempts = run.attempts[2:3]
+    records.save(extra)
+    view = cockpit.overview("client", offline=True, quota=None)
+    details = cockpit.report(view, "client")
+    usage = details.usage
+    assert details.totals.samples == 2
+    assert len(usage.entries) == 4 and usage.sessions == 1 and usage.invocations == 2
+    assert usage.output.tokens == 50 and usage.output.reported == 2
+    assert usage.input.tokens == 0 and usage.input.reported == 1
+    assert usage.cached.tokens == 2 and usage.total.tokens is None
+    assert usage.entries[0].premium_requests == 1 and usage.entries[0].tool_steps == 3
+    assert usage.entries[1].reported_usd == 0 and usage.entries[1].outcome == "failed"
+    assert [a.source for a in usage.entries] == ["crossby", "crossby", "missing", "local"]
+    assert usage.entries[-1].total_tokens == 1500
+    assert details.run_usage[run.id] == usage
+    assert details.run_usage[extra.id].entries == (usage.entries[1],)
+    assert "private" not in details.model_dump_json()
+    assert run.attempts[0].id not in details.model_dump_json()
+    assert not host.mutations
+
+    monkeypatch.setattr(api, "query_usage_attempts", Mock(side_effect=api.UsageHistoryError()))
+    fallback = cockpit.report(view, "client")
+    assert fallback.usage.sessions == 1 and fallback.usage.invocations == 0
+    assert "Crossby" in " ".join(fallback.gaps)
+    with (host.root / ".wade.yml").open("a") as file:
+        file.write("\nexclude: {tasks: ['42']}\n")
+    hidden = cockpit.report(view, "client")
+    assert not hidden.usage.entries and not hidden.run_usage
+
+
+def test_crossby_accounts_require_an_explicit_online_request(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli("repo", "add", "--as", "only")
+    reading = AccountUsage(
+        status=UsageStatus.PARTIAL,
+        source="PRIVATE SOURCE",
+        account_key="PRIVATE ID",
+        observed_at=datetime.now(UTC),
+        windows=(
+            api.QuotaWindow(
+                name="Current week",
+                used_percent=0,
+                reset_label="Friday",
+                pool_id="PRIVATE POOL",
+                window_id="PRIVATE WINDOW",
+                models=("PRIVATE MODEL",),
+            ),
+            api.QuotaWindow(name="Premium", used=1, limit=10, unit="requests"),
+        ),
+        paid_usage=(api.QuotaSpend(source="PRIVATE CHARGE", used_cents=0),),
+    )
+    probe = Mock(
+        return_value=[
+            (AIToolID.CLAUDE, reading),
+            (AIToolID.CODEX, AccountUsage(status=UsageStatus.TIMED_OUT, source="PRIVATE")),
+        ]
+    )
+    monkeypatch.setattr(account_usage, "read_account_usage", probe)
+    with CockpitServer("only", offline=False, quota=None) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with httpx.Client(base_url=server.origin, trust_env=False) as client:
+
+                def check() -> httpx.Response:
+                    return client.post("/api/accounts", json={})
+
+                assert check().status_code == 403
+                client.headers.update(
+                    {"Authorization": f"Bearer {server.token}", "Origin": server.origin}
+                )
+                assert check().status_code == 409
+                assert client.post("/api/today").status_code == 200
+                assert client.post("/api/accounts", json={"path": "other"}).status_code == 400
+                with server.account_lock:
+                    assert check().status_code == 409
+                probe.assert_not_called()
+                result = check()
+                probe.assert_called_once_with(account_usage.USAGE_TOOLS)
+                assert result.status_code == 200 and "PRIVATE" not in result.text
+                claude, codex = result.json()["readings"]
+                assert claude["status"] == "partial" and claude["paid_cents"] == 0
+                assert claude["windows"][0]["used_percent"] == 0
+                assert claude["windows"][0]["reset_label"] == "Friday"
+                assert claude["windows"][1]["used"] == 1
+                assert codex["status"] == "timed_out" and not codex["windows"]
+                probe.side_effect = OSError("PRIVATE")
+                failure = check()
+                assert failure.status_code == 503 and "PRIVATE" not in failure.text
+                probe.side_effect = None
+                assert check().status_code == 200
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
 def test_use_a_private_origin_and_explicit_refresh(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    probe = Mock()
+    monkeypatch.setattr(account_usage, "read_account_usage", probe)
     cli("repo", "add", "--as", "only")
     marker = project / "code.py"
     marker.write_text("PRIVATE FILE")
@@ -198,6 +354,8 @@ def test_use_a_private_origin_and_explicit_refresh(
                 assert client.post("/api/report", json={"project": "only"}).status_code == 409
                 response = client.post(endpoint)
                 assert response.status_code == 200 and response.json()["offline"]
+                assert client.post("/api/accounts", json={}).status_code == 409
+                probe.assert_not_called()
                 assert "code.py" in response.text and "PRIVATE FILE" not in response.text
                 assert client.post("/api/report", json={"project": str(project)}).status_code == 400
                 assert (

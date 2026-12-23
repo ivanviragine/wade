@@ -189,6 +189,19 @@ then hand the action to the foreground terminal. The browser cannot supply
 a terminal decision. Keep private links, user content and full responses out
 of logs.
 
+`services/cockpit.py` projects attempt metadata from the same filtered
+`outcomes.collect` result as the review reports. Only current cards receive
+per-run breakdowns. Count each available invocation counter separately and
+show cumulative sessions individually. The authenticated `/api/accounts`
+action uses Crossby's `read_account_usage` for its supported tools, without
+browser-selected arguments. A separate lock allows one online probe at a time
+without holding up delivery actions. The browser checks on entry to Usage
+and schedules the next check one minute after the previous request finishes.
+Leave the timer stopped when paused, offline, on another page or in a hidden
+tab. Reuse an in-flight read across renders. On error, label any previous
+readings with their last successful check time. A full dashboard refresh
+discards cached readings. Keep provider identities out of the display models.
+
 `services/delivery/terminal.py` uses Crossby's public terminal API for
 interactive writers on PTY hosts. Check the live owner and child on each
 attachment. A reload, multiple tabs or a stale link cannot create a second

@@ -38,6 +38,7 @@ def instructions(run: Run) -> str:
         park=shlex.join([sys.executable, "-I", "-m", "wade", "park", "--question"]),
         submit=shlex.join([sys.executable, "-I", "-m", "wade", "submit"]),
         method=run.methods["writer"],
+        cleanup=runtime.cleanup_note(run.methods, "implementation_cleanup"),
         task=requirements.material(
             f"{task.id} · {task.title}\n\n{task.body}", run.preview.requirements
         ),
