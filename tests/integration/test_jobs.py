@@ -20,11 +20,22 @@ from typer.testing import CliRunner
 
 from tests.integration import test_delivery_status, test_planning
 from tests.integration.delivery_project import PASS, fake_writer
-from tests.integration.test_cockpit_actions import browser
+from tests.integration.test_cockpit_actions import browser, select
 from tests.integration.test_delivery import SUBMIT, Host, change_base, invoke, response
 from wade.cli.main import app
-from wade.models.job import Answer, Job, JobRequest
-from wade.services import approval, job_views, job_worker, jobs, personal
+from wade.models.cockpit import JobAnswer
+from wade.models.config import ProviderID
+from wade.models.continuity import TaskKey
+from wade.models.job import Answer, Job, JobRequest, JobState, Question
+from wade.services import (
+    approval,
+    cockpit,
+    cockpit_actions,
+    job_views,
+    job_worker,
+    jobs,
+    personal,
+)
 from wade.services.cockpit_server import CockpitServer
 from wade.services.delivery import handoff, records
 from wade.utils import safe_state
@@ -73,12 +84,10 @@ class Page:
         body: dict[str, Any] = self.tab.post("/api/answer", json=reply).raise_for_status().json()
         return body
 
-    def command(self, job_id: str, action: str) -> dict[str, Any]:
-        body: dict[str, Any] = (
-            self.tab.post("/api/job", json={"job": job_id, "action": action})
-            .raise_for_status()
-            .json()
-        )
+    def command(self, job_id: str, action: str, terminal: str | None = None) -> dict[str, Any]:
+        terminal = terminal or self.job(job_id)["terminal"]
+        request = {"job": job_id, "action": action, "terminal": terminal}
+        body: dict[str, Any] = self.tab.post("/api/job", json=request).raise_for_status().json()
         return body
 
 
@@ -96,6 +105,7 @@ def deliver(page: Page, monkeypatch: pytest.MonkeyPatch, act: Callable[[str], No
     """Run the job on the main thread, where fixtures apply, while a tab answers it."""
     monkeypatch.setattr(job_worker, "under_agent", lambda: False)
     monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
+    monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
     [control] = [
         control["id"]
         for card in page.tab.post("/api/today").raise_for_status().json()["cards"]
@@ -231,7 +241,8 @@ def start(host: Host, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str
             "_command",
             lambda job: [sys.executable, str(_CHILD), str(job.common), job.id, action, folder],
         )
-        target = JobRequest(kind="start", registration=personal.by_alias("client"))
+        task = TaskKey(provider=ProviderID.MARKDOWN, scope="tasks", task_id="42")
+        target = JobRequest(kind="start", registration=personal.by_alias("client"), task=task)
         started.append(jobs.start(target, label="Start task", subject="Example"))
         return started[-1]
 
@@ -312,6 +323,129 @@ def test_a_reused_pid_never_looks_like_the_owner(start: Callable[[str], Job]) ->
     assert jobs.answer(job.common, job.id, late) == "stale"
 
 
+def test_only_an_attended_page_continues_a_waiting_action(
+    start: Callable[[str], Job], host: Host
+) -> None:
+    job = start("ask")
+    question = until(lambda: reload(job).question)
+    with CockpitServer("client", offline=True, quota=None) as ui, browser(ui) as tab:
+        page = Page(ui, tab)
+        ui.attended = False
+        assert page.job(job.id)["question"]
+        refused = page.answer(job.id, question.id, approved=True, text="From an agent")
+        assert refused["refused"] and "your own terminal" in refused["message"]
+        assert page.command(job.id, "terminal")["refused"]
+        assert reload(job).question
+        assert "Stopping" in page.command(job.id, "stop")["message"]
+    until(lambda: not jobs.held(job.common, job.id))
+    assert reload(job).state == "stopped" and not (host.root.parent / "answer").exists()
+
+
+def test_a_new_exclusion_hides_a_running_action_but_never_its_stop(
+    start: Callable[[str], Job], host: Host
+) -> None:
+    job = start("ask")
+    question = until(lambda: reload(job).question)
+    config = host.root / ".wade.yml"
+    rules = config.read_text()
+    config.write_text(rules + "\nexclude: {tasks: ['42']}\n")
+    [view] = job_views.recent("client").jobs
+    shown = view.model_dump_json()
+    assert view.live and "Excluded work" in shown and not view.question
+    assert "Example" not in shown and question.text not in shown
+    reply = JobAnswer(job=job.id, answer=Answer(question=question.id, approved=True, text="x"))
+    with pytest.raises(jobs.JobError, match="only stop it"):
+        job_views.answer("client", reply)
+    assert "Stopping" in CliRunner().invoke(app, ["jobs", "stop", job.id[:8]]).output
+    until(lambda: not jobs.held(job.common, job.id))
+    assert not job_views.recent("client").jobs
+    config.write_text(rules)
+    assert job_views.recent("client").jobs[0].subject == "Example"
+
+
+def test_an_action_that_never_started_says_so(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    test_delivery_status.register(monkeypatch)
+    monkeypatch.setattr(jobs, "_command", lambda job: ["false"])
+    target = JobRequest(kind="start", registration=personal.by_alias("client"))
+    job = jobs.start(target, label="Start task", subject="Example")
+    failed = until(lambda: (j := reload(job)).ended and j, 10)
+    assert failed.state == "failed" and "could not start" in failed.message
+
+
+def test_two_servers_start_the_same_task_once(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(host, monkeypatch)
+    monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
+    monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
+    together = threading.Barrier(2)
+    history = jobs.history
+
+    def slow(commons: list[Path]) -> list[Job]:
+        found = history(commons)
+        time.sleep(0.2)  # Long enough for the other server to look as well.
+        return found
+
+    monkeypatch.setattr(jobs, "history", slow)
+    started: list[str] = []
+
+    def click() -> None:
+        view = cockpit.overview("client", offline=False, quota=None)
+        op = cockpit_actions.select(view, select(view, "start"))
+        together.wait()
+        started.append(cockpit_actions.launch(op).id)
+
+    servers = [threading.Thread(target=click) for _ in range(2)]
+    for server in servers:
+        server.start()
+    for server in servers:
+        server.join()
+    assert len(started) == 2 and len(set(started)) == 1
+
+
+def test_unregistering_waits_for_running_actions(start: Callable[[str], Job]) -> None:
+    job = start("ask")
+    until(lambda: reload(job).question)
+    invoke("repo", "remove", "client", code=1)
+    assert personal.by_alias("client")
+    jobs.request(reload(job), "stop")
+    until(lambda: not jobs.held(job.common, job.id))
+    invoke("repo", "remove", "client")
+
+
+def test_results_stay_visible_beside_many_actions_and_leave_nothing_behind(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    project = personal.by_alias("client")
+
+    def record(state: JobState) -> Job:
+        job = Job(
+            project="client",
+            label="Start task",
+            subject="Example",
+            common=project.common_dir,
+            request=JobRequest(kind="start", registration=project),
+            state=state,
+        )
+        jobs.save(job)
+        return job
+
+    finished = record("done")
+    for _ in range(25):
+        record("starting")
+    listed = job_views.recent("client").jobs
+    assert len(listed) == 26 and listed[-1].id == finished.id
+
+    # The process died between reading an answer and removing it.
+    question = Question(kind="text", text="What should it do?")
+    folder = ("delivery", "job-requests")
+    name = jobs._reply(finished.id, question.id)
+    safe_state.atomic_write_state_file(project.common_dir, folder, name, b"PRIVATE")
+    jobs._discard(finished)
+    left = [p for p in (project.common_dir / ".wade").rglob("*") if finished.id in p.name]
+    assert not left
+
+
 def test_an_agent_cannot_run_a_job(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
     test_delivery_status.register(monkeypatch)
     project = personal.by_alias("client")
@@ -366,6 +500,11 @@ def test_planner_and_writer_each_get_a_browser_terminal(
         assert page.command(job_id, "terminal")["terminal_url"]
         page.command(job_id, "finish")
         until(lambda: page.job(job_id)["terminal"] not in (None, *seen))  # The writer's own.
+        # A tab that still shows the planner cannot close or open the writer.
+        late = page.command(job_id, "finish", seen[0])
+        assert late["refused"] and "no longer open" in late["message"]
+        assert not page.command(job_id, "terminal", seen[0])["terminal_url"]
+        assert page.command(job_id, "terminal")["terminal_url"]
 
     job = deliver(page, monkeypatch, act)
     assert job.state == "done" and "Ready for review" in job.message, job.message

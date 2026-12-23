@@ -216,6 +216,9 @@ def generate(plan: PlanRun) -> PlanInput | None:
             plan_input.assign(plan, value)
         attempt.outcome = "succeeded" if value else "cancelled"
         return value
+    except jobs.Stopped:
+        attempt.outcome = "cancelled"
+        raise
     except (PlanModeLaunchError, PlanSessionError) as exc:
         raise DeliveryError(f"Plan session stopped. {exc}") from exc
     finally:

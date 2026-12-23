@@ -129,7 +129,7 @@ function commands(job) {
   const area = el("fieldset", "actions");
   const output = muted("");
   output.setAttribute("role", "status");
-  const run = name => send("job", {job: job.id, action: name}, area, output);
+  const run = name => send("job", {job: job.id, action: name, terminal: job.terminal}, area, output);
   const stop = action("secondary", () => {
     area.replaceChildren(span("ask", "Stop this action and close its tool? Your files stay in place."),
       action("danger", () => run("stop"), "Stop"),
@@ -154,7 +154,7 @@ async function showTerminal(job) {
     action("secondary", () => { drawn.terminal = null; showPanel(); }, "Reconnect"));
   screenPane.replaceChildren(el("p", "", "Connecting to the terminal…"));
   try {
-    const result = await request("job", {job: job.id, action: "terminal"});
+    const result = await request("job", {job: job.id, action: "terminal", terminal: id});
     if (drawn.terminal !== id) return;
     const frame = result.terminal_url && embed(result.terminal_url, "Terminal for " + job.subject,
       () => { if (drawn.terminal === id) screenPane.replaceChildren(message("The session closed. WADE is continuing…")); });
@@ -178,7 +178,7 @@ function showPanel() {
     job.message && el("p", "callout prose", job.message),
     !job.live && action("primary", leave, "Back to work"),
   ]);
-  redraw("commands", JSON.stringify([job.live, job.can_finish, job.ready]), $("#job-commands"),
+  redraw("commands", JSON.stringify([job.live, job.terminal, job.can_finish, job.ready]), $("#job-commands"),
     () => [job.live && commands(job)]);
   redraw("facts", JSON.stringify([job.facts, Boolean(job.question)]), $("#job-facts"), () => {
     if (!job.facts.length) return [];

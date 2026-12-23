@@ -1,5 +1,7 @@
 import {el} from "./dom.js";
 
+const attached = new Map();
+
 // Show one local Crossby terminal. The address is private and never leaves this tab's memory.
 export function embed(address, title, closed) {
   const url = new URL(address);
@@ -9,14 +11,20 @@ export function embed(address, title, closed) {
   frame.referrerPolicy = "no-referrer";
   frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
   frame.src = url.href;
+  // A panel drops its frame when it closes. Let go of those before watching another.
+  for (const [old, detach] of attached) if (!old.isConnected) detach();
   const listener = event => {
-    if (!frame.isConnected) return window.removeEventListener("message", listener);
     if (event.source === frame.contentWindow && event.origin === url.origin &&
         event.data === "crossby-terminal-closed") {
-      window.removeEventListener("message", listener);
+      detach();
       closed();
     }
   };
+  const detach = () => {
+    window.removeEventListener("message", listener);
+    attached.delete(frame);
+  };
+  attached.set(frame, detach);
   window.addEventListener("message", listener);
   return frame;
 }

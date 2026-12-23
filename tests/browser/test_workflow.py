@@ -76,16 +76,16 @@ def test_two_tasks_run_while_one_waits_and_the_other_is_stopped(
         expect(strip.first).to_contain_text("Waiting for you")
         strip.first.click()
         field = web.get_by_label("What should it do?")
-        field.fill("Keep what I typed")
+        field.press_sequentially("Keep / what I typed")  # A slash is text here, not a shortcut.
         other.locator("#running button").first.click()
         expect(other.locator("#job")).to_contain_text("Some context")
         web.wait_for_timeout(2500)  # Two polls later the text and focus remain.
-        expect(field).to_have_value("Keep what I typed")
+        expect(field).to_have_value("Keep / what I typed")
         expect(field).to_be_focused()
         web.get_by_role("button", name="Continue").click()
         for page in (web, other):
             expect(page.locator("#job")).to_contain_text("Finished")
-        assert (host.root.parent / "answer").read_text() == "Keep what I typed"
+        assert (host.root.parent / "answer").read_text() == "Keep / what I typed"
         web.get_by_role("button", name="Back to work").click()
         expect(strip).to_have_count(1)
         strip.click()

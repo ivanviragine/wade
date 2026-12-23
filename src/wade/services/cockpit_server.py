@@ -51,7 +51,8 @@ class CockpitServer(ThreadingHTTPServer):
         self.lock = threading.Lock()
         self.account_lock = threading.Lock()
         # A developer opened this server in a terminal, so its page can approve work.
-        self.launches = not offline and approval.can_confirm() and api.pty_supported()
+        self.attended = approval.can_confirm()
+        self.launches = not offline and self.attended and api.pty_supported()
         self.started: dict[str, str] = {}
         root = get_templates_dir().parent
         self.assets = {
@@ -79,11 +80,17 @@ class CockpitServer(ThreadingHTTPServer):
         return Outcome(message=op.control.label, job=self.started[click.id])
 
 
-def _control(repo: str | None, path: str, body: bytes) -> Outcome:
+def _control(ui: CockpitServer, path: str, body: bytes) -> Outcome:
+    """An earlier server's action can still be waiting. Only an attended one may continue it."""
+    reply = JobAnswer.model_validate_json(body) if path == "/api/answer" else None
+    request = None if reply else JobCommand.model_validate_json(body)
+    if not ui.attended and not (request and request.action == "stop"):
+        return Outcome(message="Run wade ui in your own terminal to continue this.", refused=True)
     try:
-        if path == "/api/answer":
-            return job_views.answer(repo, JobAnswer.model_validate_json(body))
-        return job_views.command(repo, JobCommand.model_validate_json(body))
+        if reply:
+            return job_views.answer(ui.repo, reply)
+        assert request
+        return job_views.command(ui.repo, request)
     except (JobError, DeliveryError) as exc:
         # These checks are local, so the wording is WADE's and never a provider's.
         return Outcome(message=str(exc), refused=True)
@@ -173,7 +180,7 @@ class _Request(BaseHTTPRequestHandler):
                 elif self.path == "/api/jobs":
                     payload = job_views.recent(ui.repo).model_dump_json()
                 elif self.path in _JOBS:
-                    payload = _control(ui.repo, self.path, body).model_dump_json()
+                    payload = _control(ui, self.path, body).model_dump_json()
                 elif ui.view is None:
                     return self._reply(409)
                 elif self.path == "/api/action":

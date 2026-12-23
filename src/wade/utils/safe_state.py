@@ -342,10 +342,18 @@ def hold_state_file(root: Path, directories: tuple[str, ...], filename: str) -> 
     try:
         if dir_fd is None or fcntl is None:
             raise StateFileUnsafeError("Cannot own this work. Check the .wade directory.")
-        try:
-            fd = os.open(filename, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=dir_fd)
-        except OSError as exc:
-            raise StateFileUnsafeError("Cannot own this work. Check the .wade directory.") from exc
+        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+        for attempt in range(5):
+            try:
+                fd = os.open(filename, flags, 0o600, dir_fd=dir_fd)
+                break
+            except OSError as exc:
+                # macOS can report a missing file when two processes create it at once.
+                if attempt == 4 or not isinstance(exc, FileNotFoundError):
+                    raise StateFileUnsafeError(
+                        "Cannot own this work. Check the .wade directory."
+                    ) from exc
+        assert fd is not None
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:

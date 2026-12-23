@@ -936,7 +936,9 @@ writer exits, **View checkpoint** opens the saved work.
 
 Running work from the page needs macOS or Linux and a server that you started
 in your own terminal. A server started by an agent, with redirected input or
-with `--offline` shows commands to copy instead.
+with `--offline` shows commands to copy instead. One started by an agent also
+cannot answer a waiting question. `wade repo remove` asks you to stop running
+actions first.
 
 Keep the private terminal link to yourself. Use `--no-open` to print it
 without launching the browser. Press Ctrl+C to

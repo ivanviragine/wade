@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -23,7 +23,6 @@ from pydantic import ValidationError
 from wade.models.job import Answer, Fact, Job, JobRequest, JobTerminal, Question
 from wade.models.run import PlanRun, Run
 from wade.utils import safe_state
-from wade.utils.filelock import file_lock
 
 _JOBS = ("delivery", "jobs")
 _REQUESTS = ("delivery", "job-requests")
@@ -97,19 +96,31 @@ def live(job: Job) -> bool:
 
 
 def _discard(job: Job) -> None:
-    for directory, name in (
-        (_JOBS, _name(job.id)),
-        (_JOBS, job.id + ".log"),
-        (_JOBS, job.id + ".lock"),
-        (_TICKETS, _name(job.id)),
-        (_REQUESTS, job.id + ".stop"),
-        (_REQUESTS, job.id + ".finish"),
-    ):
-        safe_state.delete_state_file(job.common, directory, name)
+    """Every file starts with its job's ID, including an answer that was never read."""
+    for directory in (_REQUESTS, _TICKETS, _JOBS):
+        for name in safe_state.list_state_files(job.common, directory) or ():
+            if name.startswith(job.id):
+                safe_state.delete_state_file(job.common, directory, name)
 
 
 def _command(job: Job) -> list[str]:
     return [sys.executable, "-I", "-m", "wade.services.job_worker", str(job.common), job.id]
+
+
+def launching(common: Path) -> AbstractContextManager[None]:
+    """Look for a running action and start a new one as a single step, across servers."""
+    return safe_state.hold_state_file(common, _JOBS, "launch.lock")
+
+
+def _reap(child: subprocess.Popen[bytes], job: Job) -> None:
+    """Collect the exit status. A process that never claimed its job cannot report itself."""
+    child.wait()
+    with suppress(JobError):
+        latest = load(job.common, job.id)
+        if latest.owner is None and not latest.ended:
+            latest.state = "failed"
+            latest.message = "WADE could not start this action. Run wade status in a terminal."
+            save(latest)
 
 
 def start(request: JobRequest, *, label: str, subject: str) -> Job:
@@ -140,19 +151,25 @@ def start(request: JobRequest, *, label: str, subject: str) -> Job:
     except OSError:
         _discard(job)
         raise JobError("Cannot start this action. Check the repository folder.") from None
-    # Collect the exit status so a finished job cannot linger as a live PID.
-    threading.Thread(target=child.wait, daemon=True).start()
+    threading.Thread(target=_reap, args=(child, job), daemon=True).start()
     return job
 
 
 def _answers(common: Path, job_id: str) -> AbstractContextManager[None]:
-    """A late answer cannot slip in while its question is being closed."""
-    return file_lock(common / ".wade/delivery/job-requests" / job_id, create_parent=False)
+    """A late answer cannot slip in while its question is being closed.
+
+    Held beside the record. Two servers can disagree about the temp folder.
+    """
+    return safe_state.hold_state_file(common, _REQUESTS, job_id + ".lock")
+
+
+def _reply(job_id: str, question: str) -> str:
+    return f"{job_id}-{question}.json"
 
 
 def answer(common: Path, job_id: str, reply: Answer) -> Receipt:
     """The first valid answer wins, whichever tab it came from."""
-    name = _name(reply.question)
+    name = _reply(job_id, reply.question)
     with _answers(common, job_id):
         job = load(common, job_id)
         question = job.question
@@ -169,13 +186,17 @@ def answer(common: Path, job_id: str, reply: Answer) -> Receipt:
         return "accepted"
 
 
-def request(job: Job, action: Literal["stop", "finish"]) -> None:
+def request(job: Job, action: Literal["stop", "finish"], session: str | None = None) -> None:
     """The owner carries this out at a safe point. Never signal a PID read from disk."""
     if not live(job):
         raise JobError("This action already ended.")
-    if action == "finish" and not (job.terminal and job.terminal.can_finish):
-        raise JobError("There is no open session to finish.")
-    if not safe_state.atomic_write_state_file(job.common, _REQUESTS, f"{job.id}.{action}", b"{}"):
+    if action == "finish" and not (
+        job.terminal and job.terminal.can_finish and job.terminal.id == session
+    ):
+        raise JobError("This session is no longer open.")
+    if not safe_state.atomic_write_state_file(
+        job.common, _REQUESTS, f"{job.id}.{action}", (session or "").encode()
+    ):
         raise JobError("Could not send this request. Try again.")
 
 
@@ -196,8 +217,13 @@ def address(job: Job) -> str | None:
 
 def _watch(job: Job) -> None:
     while _current is job:
-        if safe_state.delete_state_file(job.common, _REQUESTS, job.id + ".finish"):
-            _finish.set()
+        asked = safe_state.read_state_file(job.common, _REQUESTS, job.id + ".finish")
+        if asked is not None:
+            safe_state.delete_state_file(job.common, _REQUESTS, job.id + ".finish")
+            # Read the terminal once. Another tool can open at any moment.
+            open_now = job.terminal
+            if open_now and asked.decode() == open_now.id:
+                _finish.set()
         if safe_state.delete_state_file(job.common, _REQUESTS, job.id + ".stop"):
             os.kill(os.getpid(), signal.SIGTERM)
             return
@@ -242,7 +268,7 @@ def ask(question: Question) -> Answer:
     job.question = question
     job.state = "waiting"
     save(job)
-    name = _name(question.id)
+    name = _reply(job.id, question.id)
     try:
         while True:
             if raw := safe_state.read_state_file(job.common, _REQUESTS, name):
@@ -273,6 +299,7 @@ def attach(record: Run | PlanRun) -> str | None:
         return None
     if isinstance(record, Run):
         _current.run_id = record.id
+        _current.branch = record.branch
     else:
         _current.plan_id = record.id
     save(_current)

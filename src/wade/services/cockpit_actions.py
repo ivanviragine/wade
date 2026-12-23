@@ -257,24 +257,42 @@ def request(op: Operation) -> JobRequest:
             kind="status",
             registration=project,
             task=task.key,
+            custom_id=task.custom_id,
+            list_id=task.list_id,
             status=op.work.suggestion,
             pr=op.work.pr_number,
         )
     if op.control.kind == "start":
         assert task
-        return JobRequest(kind="start", registration=project, task=task.key, list_id=task.list_id)
-    return JobRequest(kind="resume", registration=project, run_id=_managed(op, root).id)
+        return JobRequest(
+            kind="start",
+            registration=project,
+            task=task.key,
+            custom_id=task.custom_id,
+            list_id=task.list_id,
+        )
+    run = _managed(op, root)
+    return JobRequest(
+        kind="resume",
+        registration=project,
+        run_id=run.id,
+        task=run.preview.key,
+        custom_id=run.preview.custom_id,
+        list_id=run.preview.list_id,
+    )
 
 
 def launch(op: Operation) -> Job:
     """A second click on the same work joins the action that already owns it."""
     target = request(op)
-    for job in jobs.history([target.registration.common_dir]):
-        if jobs.live(job) and (
-            job.request == target or (target.run_id and job.run_id == target.run_id)
-        ):
-            return job
-    return jobs.start(target, label=op.control.label, subject=daily_views.subject(op.work))
+    common = target.registration.common_dir
+    with jobs.launching(common):
+        for job in jobs.history([common]):
+            if jobs.live(job) and (
+                job.request == target or (target.run_id and job.run_id == target.run_id)
+            ):
+                return job
+        return jobs.start(target, label=op.control.label, subject=daily_views.subject(op.work))
 
 
 def _saved_run(target: JobRequest) -> Run:

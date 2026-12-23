@@ -50,7 +50,10 @@ class Outcome(Settings):
 
 
 class JobView(Settings):
-    """One browser action. Its checkout path, process and ticket stay on the server."""
+    """One browser action. Its process and terminal ticket stay on the server.
+
+    The message can include a failed setup command's output, as the terminal would show.
+    """
 
     id: str
     project: Alias
@@ -84,6 +87,7 @@ class JobAnswer(Settings):
 class JobCommand(Settings):
     job: str = Field(pattern=r"^[a-f0-9]{32}$")
     action: Literal["stop", "finish", "terminal"]
+    terminal: str | None = None  # The session on screen. The next tool never inherits a click.
 
 
 class Card(Settings):

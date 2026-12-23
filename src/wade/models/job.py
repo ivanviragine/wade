@@ -61,6 +61,7 @@ class JobRequest(Settings):
     kind: Literal["start", "resume", "status"]
     registration: Registration
     task: TaskKey | None = None
+    custom_id: str | None = None
     list_id: str | None = None
     run_id: str | None = None
     status: str | None = None
@@ -99,6 +100,7 @@ class Job(BaseModel):
     terminal: JobTerminal | None = None
     run_id: str | None = None
     plan_id: str | None = None
+    branch: str | None = None
     message: str = ""
 
     @property

@@ -136,6 +136,7 @@ def test_status_uses_one_job_and_fresh_evidence(
         ui.launches = True
         spawn = Mock(return_value=["true"])
         monkeypatch.setattr(jobs, "_command", spawn)
+        monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
         controls = refresh(tab)
         request = {"id": controls["status"]}
         [first] = {tab.post("/api/action", json=request).json()["job"] for _ in range(2)}

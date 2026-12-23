@@ -401,15 +401,17 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Give each action its own process.** One terminal behind `wade ui` could only answer for one task at a time, and closing it ended the work. A detached process per action lets several tasks run, and it survives a reload, a closed tab and a stopped server. Keep the record small and typed. Only the job writes it once it starts. The server, another tab and the CLI leave requests beside it, so a stop never signals a process ID read from disk.
 
-**Approve one displayed question.** The page can approve because the developer opened its server in their own terminal and holds the private link. Check this when the server starts. Never express it as a token or variable that a coding tool could inherit. Bind each answer to the exact question, including a merge. The first valid answer wins, and a second tab hears that it was already answered. Closing the panel is not an answer.
+**Approve one displayed question.** The page can approve because the developer opened its server in their own terminal and holds the private link. Check this when the server starts. Never express it as a token or variable that a coding tool could inherit. Bind each answer to the exact question, including a merge. The first valid answer wins, and a second tab hears that it was already answered. Closing the panel is not an answer. A question can outlive its server, so the next server repeats the check before it relays an answer or opens a terminal. One started by a coding tool can show the question and stop the action, nothing else.
 
 **Use one channel for questions.** The services already ask through `ui/prompts.py`. A job routes those same calls to a saved question instead of adding browser versions of each flow. Delivery decisions stay in their run, so `wade resume` keeps working from another terminal.
 
-**Prove that an owner is alive.** A process ID can be reused after a restart. Hold a kernel lock for the life of a job and require both. Keep that lock beside the record. We considered moving every WADE lock out of the temp folder, since a cleanup there could drop a lock held for days. A test in Codex's workspace sandbox showed that `wade submit` could then no longer lock its own request. Only the job's lock moved.
+**Prove that an owner is alive.** A process ID can be reused after a restart. Hold a kernel lock for the life of a job and require both. Keep that lock beside the record. We considered moving every WADE lock out of the temp folder, since a cleanup there could drop a lock held for days. A test in Codex's workspace sandbox showed that `wade submit` could then no longer lock its own request. Only the job's lock moved, with the two short ones that several servers share. They guard a new launch and the first answer. Servers opened with different temp folders would otherwise each start the task.
 
 **Close tools completely.** In a trial, a tool that ignored hangups survived its owner. The writer and planner wrappers now turn a closed terminal into a normal exit, so Crossby stops the tool's whole process group. Only an explicit stop counts as cancelled and returns the review round. A crash keeps the existing accounting.
 
-**Finish is a normal exit.** Closing a tool that already submitted lets WADE take the last request and carry on. Closing it earlier parks the work. Comitia offers only a stop, because an interrupted discussion has no usable report.
+**Finish is a normal exit.** Closing a tool that already submitted lets WADE take the last request and carry on. Closing it earlier parks the work. Comitia offers only a stop, because an interrupted discussion has no usable report. Each request names the session on screen. A second tab can still show the planner after the writer opened, and its click must not close the writer.
+
+**Apply exclusions to running work.** An exclusion can arrive after an action starts. Hide what the action is about, its question and its terminal at once, and keep only the stop. Refuse to unregister a repository while its actions run, since nothing could then find them.
 
 
 ## P5 · Keep the handoff usable

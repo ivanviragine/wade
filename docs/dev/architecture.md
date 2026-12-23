@@ -222,8 +222,15 @@ the server. `services/jobs.py` holds both sides.
 Files live in the Git common directory under `.wade/delivery/jobs`,
 `job-requests` and `job-terminals`. The next start deletes jobs that ended
 over a week ago. A lock beside the record marks a live job. The kernel
-releases it on any exit, and a read-only sandbox can check it. Short locks
-stay in the temp folder because a sandboxed `wade submit` can write there.
+releases it on any exit, and a read-only sandbox can check it. Launches and
+answers lock there too, since two servers can use different temp folders.
+Other short locks stay in the temp folder because a sandboxed `wade submit`
+can write there.
+
+`job_views.py` applies current exclusions on every read. An excluded action
+shows only that it runs and how to stop it. A server without a developer at
+its terminal can do no more than that for any action. Finish and terminal
+requests carry the session ID from the page.
 
 `Run.job` and `PlanRun.job` link delivery work to the job that owns it.
 `records.controller_alive` needs a live PID and, for a job, its lock.

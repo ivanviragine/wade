@@ -216,6 +216,10 @@ def _run(
                 attempt.assessment = result
             attempt.outcome = "succeeded"
             return result
+        except jobs.Stopped:
+            # The developer ended this one from the page. It spends no round.
+            attempt.outcome = "cancelled"
+            raise
         except (DeliveryError, OSError):
             if attempt.outcome == "running":
                 attempt.outcome = "failed"

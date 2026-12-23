@@ -12,7 +12,7 @@ from wade.git.checkout import checkout_locations, primary_checkout
 from wade.git.repo import GitError
 from wade.models.activity import Exclusions, HostInstall, PersonalChange, Registration, Registry
 from wade.models.config import ProviderID, Tracker
-from wade.services import personal_hooks, personal_skills
+from wade.services import jobs, personal_hooks, personal_skills
 from wade.services.approval import confirm_action
 from wade.services.personal import (
     REGISTRY,
@@ -139,6 +139,9 @@ def add(
 def remove(alias: str) -> PersonalChange:
     state = registry()
     target = by_alias(alias, state)
+    if any(jobs.live(job) for job in jobs.history([target.common_dir])):
+        # Afterwards neither the page nor `wade jobs` could find them to stop.
+        raise PersonalError("Browser actions are still running here. Stop them with wade jobs.")
     return _change(
         state,
         state.model_copy(update={"projects": tuple(p for p in state.projects if p != target)}),

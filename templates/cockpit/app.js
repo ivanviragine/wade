@@ -69,7 +69,8 @@ $("#close").replaceChildren(icon("close"));
 $("#close").onclick = () => detail.close();
 $("#repo").onchange = $("#search").oninput = () => render();
 document.addEventListener("keydown", e => {
-  if (e.key === "/" && page === "today" && !detail.open && e.target.tagName !== "INPUT" && !e.ctrlKey && !e.metaKey) {
+  if (e.key === "/" && page === "today" && !document.querySelector("dialog[open]") &&
+      !e.target.matches("input, textarea") && !e.ctrlKey && !e.metaKey) {
     e.preventDefault();
     $("#search").focus();
   }

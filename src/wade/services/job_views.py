@@ -3,23 +3,63 @@
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
+from fnmatch import fnmatchcase
 
+from wade.models.activity import Exclusions, Registration
 from wade.models.cockpit import JobAnswer, JobCommand, JobList, JobView, Outcome
 from wade.models.job import Job, Question
 from wade.models.run import Run
-from wade.services import daily, jobs, personal
+from wade.services import associations, daily, jobs, personal
 from wade.services.delivery import handoff, plan_input, records
 from wade.services.delivery.records import DeliveryError
 
 _SHOWN = 20  # Older results stay in the delivery history.
 
 
-def _projects(repo: str | None) -> list[Path]:
+def _projects(repo: str | None) -> tuple[Registration, ...]:
     """Only registered repositories, whatever ID the browser sends."""
-    if repo:
-        return [daily.selection(repo).common_dir]
-    return [project.common_dir for project in personal.registry().projects]
+    return (daily.selection(repo),) if repo else tuple(personal.registry().projects)
+
+
+def _rules(project: Registration) -> Exclusions | None:
+    try:
+        return personal.exclusions(project)
+    except personal.PersonalError:
+        return None  # Unverified filters hide the details, as they do in Today.
+
+
+def _withheld(job: Job, rules: Exclusions | None) -> bool:
+    """An exclusion added while an action runs applies to it at once."""
+    target = job.request
+    if rules is None or any(fnmatchcase(job.branch or "", glob) for glob in rules.branches):
+        return True
+    return target.task is not None and not associations.allowed(
+        target.task, target.custom_id, target.list_id, rules
+    )
+
+
+def _hidden(job: Job) -> JobView:
+    """Enough to stop it, and nothing about the work."""
+    return JobView(
+        id=job.id,
+        project=job.project,
+        label=job.label,
+        subject="Excluded work",
+        created=job.created,
+        updated=job.updated,
+        live=True,
+        state="working",
+        question=None,
+        facts=(),
+        message="This repository now excludes this work. Stop it or change the exclusion.",
+        run_id=None,
+        phase=None,
+        branch=None,
+        pr=None,
+        terminal=None,
+        can_finish=False,
+        ready=False,
+    )
 
 
 def _run(job: Job) -> Run | None:
@@ -51,7 +91,7 @@ def _planned(job: Job) -> bool:
         return False
     try:
         plan = records.plan(job.common, job.plan_id)
-        return plan is not None and plan_input.pending(plan) is not None
+        return plan is not None and plan_input.submitted(plan)
     except DeliveryError:
         return False
 
@@ -93,18 +133,40 @@ def _view(job: Job) -> JobView:
 
 
 def recent(repo: str | None) -> JobList:
-    views = [_view(job) for job in jobs.history(_projects(repo))]
-    running = [view for view in views if view.live]
-    ended = [view for view in views if not view.live]
-    return JobList(jobs=(*running, *ended[: max(0, _SHOWN - len(running))]))
+    running, ended = [], []
+    for project in _projects(repo):
+        rules = _rules(project)
+        for job in jobs.history([project.common_dir]):
+            withheld = _withheld(job, rules)
+            if jobs.live(job):
+                running.append(_hidden(job) if withheld else _view(job))
+            elif not withheld:
+                ended.append(job)
+    ended.sort(key=lambda job: job.created, reverse=True)
+    # Keep recent results beside any number of running actions. An open panel
+    # needs its own result, and the page notices an ending by reading it here.
+    return JobList(
+        jobs=(
+            *sorted(running, key=lambda view: view.created, reverse=True),
+            *(_view(job) for job in ended[:_SHOWN]),
+        )
+    )
 
 
-def find(repo: str | None, job_id: str) -> Job:
+def find(repo: str | None, job_id: str, *, stopping: bool = False) -> Job:
     """Accept the short ID that `wade jobs` prints when only one action matches."""
-    matches = [job for job in jobs.history(_projects(repo)) if job.id.startswith(job_id)]
+    matches = [
+        (job, project)
+        for project in _projects(repo)
+        for job in jobs.history([project.common_dir])
+        if job.id.startswith(job_id)
+    ]
     if len(matches) != 1:
         raise jobs.JobError("No single action matches this ID. Check wade jobs.")
-    return matches[0]
+    job, project = matches[0]
+    if not stopping and _withheld(job, _rules(project)):
+        raise jobs.JobError("This repository excludes this work. You can only stop it.")
+    return job
 
 
 def answer(repo: str | None, reply: JobAnswer) -> Outcome:
@@ -127,14 +189,16 @@ def answer(repo: str | None, reply: JobAnswer) -> Outcome:
 
 
 def command(repo: str | None, request: JobCommand) -> Outcome:
-    job = find(repo, request.job)
+    job = find(repo, request.job, stopping=request.action == "stop")
     if request.action == "terminal":
-        address = jobs.address(job)
+        # Another tool can have opened since the page drew this one.
+        current = job.terminal and job.terminal.id == request.terminal
+        address = jobs.address(job) if current else None
         return Outcome(
             message="Terminal connected." if address else "This terminal is no longer available.",
             terminal_url=address,
         )
-    jobs.request(job, request.action)
+    jobs.request(job, request.action, request.terminal)
     return Outcome(
         message="Stopping. Your work is preserved."
         if request.action == "stop"
