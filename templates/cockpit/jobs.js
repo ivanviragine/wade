@@ -17,6 +17,10 @@ const states = {
 };
 // Most WADE questions open with what happens next. Name the button after it.
 const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|Close|Create|Adopt|Update|Apply|Save)\b/;
+const unlisted = {
+  live: false, state: "interrupted", question: null, terminal: null, facts: [],
+  message: "WADE no longer lists this action. Check the task for its current state.",
+};
 const followers = new Map();
 let jobs = [];
 let current = null;
@@ -197,6 +201,11 @@ export async function poll() {
   reading ??= request("jobs").finally(() => { reading = null; });
   try {
     const next = (await reading).jobs;
+    // An excluded or old result leaves the list. Its panel must not look live.
+    for (const id of new Set([current, ...followers.keys()])) {
+      const old = jobs.find(job => job.id === id);
+      if (old && !next.some(job => job.id === id)) next.push({...old, ...unlisted});
+    }
     const ended = next.some(job => !job.live && jobs.find(old => old.id === job.id)?.live);
     jobs = next;
     failures = 0;

@@ -407,13 +407,17 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Prove that an owner is alive.** A process ID can be reused after a restart. Hold a kernel lock for the life of a job and require both. Keep that lock beside the record. We considered moving every WADE lock out of the temp folder, since a cleanup there could drop a lock held for days. A test in Codex's workspace sandbox showed that `wade submit` could then no longer lock its own request. Only the job's lock moved, with the two short ones that several servers share. They guard a new launch and the first answer. Servers opened with different temp folders would otherwise each start the task.
 
-**Close tools completely.** In a trial, a tool that ignored hangups survived its owner. The writer and planner wrappers now turn a closed terminal into a normal exit, so Crossby stops the tool's whole process group. Only an explicit stop counts as cancelled and returns the review round. A crash keeps the existing accounting.
+**Close tools completely.** In a trial, a tool that ignored hangups survived its owner. The writer and planner wrappers now turn a closed terminal into a normal exit, so Crossby stops the tool's whole process group. Comitia closes its reviewers when asked to terminate and dies on a hangup, so `utils/hangup.py` translates one into the other. Only an explicit stop counts as cancelled and returns the review round. A crash keeps the existing accounting.
 
 **Finish is a normal exit.** Closing a tool that already submitted lets WADE take the last request and carry on. Closing it earlier parks the work. Comitia offers only a stop, because an interrupted discussion has no usable report. Each request names the session on screen. A second tab can still show the planner after the writer opened, and its click must not close the writer.
 
 **Save settings the same way.** The settings editor first handed its confirmation to the terminal behind `wade ui`. Run it as an action instead, so there is one place to answer and nothing depends on that terminal. It needs no network and no registration, so it also works offline and in a new checkout. The approval repeats the full file, the diff or the personal setup as the CLI prints it, since the page's preview could be stale. A suggested status needs no action. The click already names one task and one destination, and `task_status` checks both again.
 
-**Apply exclusions to running work.** An exclusion can arrive after an action starts. Hide what the action is about, its question and its terminal at once, and keep only the stop. Refuse to unregister a repository while its actions run, since nothing could then find them.
+**Apply exclusions to running work.** An exclusion can arrive after an action starts. Hide what the action is about, its question and its terminal at once, and keep only the stop. Refuse to unregister a repository while its actions run, since nothing could then find them. Repeat that check under the launch lock, because an action can start in between.
+
+**Show what failed.** A setup command's output is often the only clue to a broken launch. Keep it in the result, as the terminal would. The record is private, stays on this machine and goes away after a week.
+
+**Leave ordinary records readable.** Someone trying this version can return to an earlier v2 build. Delivery records refuse unknown fields, so omit a new field at its default and clear the link to an action once it ends. Finish running actions before switching back.
 
 
 ## P5 · Keep the handoff usable

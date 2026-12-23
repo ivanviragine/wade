@@ -246,6 +246,9 @@ its terminal can do no more than that for any action. Finish and terminal
 requests carry the session ID from the page.
 
 `Run.job` and `PlanRun.job` link delivery work to the job that owns it.
+`records.save` clears the link with the controller. Give later fields on these
+models a default and `exclude_if=unset`, so an earlier v2 build can still read
+a record that does not use them.
 `records.controller_alive` needs a live PID and, for a job, its lock.
 A pending delivery decision stays in the run. `services/job_views.py` shows
 it as a question and answers it through `handoff.decide`, like `wade resume`.
@@ -274,8 +277,10 @@ discards cached readings. Keep provider identities out of the display models.
 interactive writers on PTY hosts. Check the live owner and child on each
 attachment. A reload, multiple tabs or a stale link cannot create a second
 writer. In a job, `terminal.converse` also runs the planner and Comitia this
-way, without a console to mirror. In the CLI, for redirected input or output and hosts without PTYs, start the
-ordinary child and offer checkpoint recovery. Choose the launch path once.
+way, without a console to mirror. Only the job then offers the writer's
+terminal, so an unattended page cannot attach through Today. In the CLI, for
+redirected input or output and hosts without PTYs, start the ordinary child
+and offer checkpoint recovery. Choose the launch path once.
 See [browser attachment tests](testing.md#test-browser-attachment).
 
 ## GitHub Projects v2 commands

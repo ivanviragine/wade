@@ -44,7 +44,14 @@ def _withheld(job: Job, rules: Exclusions | None) -> bool:
         return False  # Settings name no work.
     if rules is None or any(fnmatchcase(job.branch or "", glob) for glob in rules.branches):
         return True
-    return target.task is not None and not associations.allowed(
+    if target.task is None:
+        return False
+    try:
+        # Today can learn that a ClickUp task moved to an excluded list after the launch.
+        moved = (rules.lists or rules.tasks) and associations.withheld(job.common, target.task)
+    except associations.AssociationError:
+        return True
+    return bool(moved) or not associations.allowed(
         target.task, target.custom_id, target.list_id, rules
     )
 
@@ -54,7 +61,7 @@ def _hidden(job: Job) -> JobView:
     return JobView(
         id=job.id,
         project=job.project,
-        label=job.label,
+        label="Running action",  # The original names its task or PR.
         subject="Excluded work",
         created=job.created,
         updated=job.updated,
@@ -113,7 +120,8 @@ def _view(job: Job) -> JobView:
     question = (job.question or _decision(run)) if live else None
     terminal = job.terminal if live else None
     message = job.message
-    planned = terminal is not None and _planned(job)
+    # Once the writer opens, the plan no longer changes what this page shows.
+    planned = terminal is not None and not (run and run.writer) and _planned(job)
     if planned:
         message = "Plan received. Finish the session so WADE can review it."
     elif run and not question:
