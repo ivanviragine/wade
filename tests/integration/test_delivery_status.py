@@ -143,8 +143,9 @@ def issue_project(
     *,
     parent: bool = False,
     dependency: dict[str, str] | None = None,
+    policy: str = "",
 ) -> tuple[dict[str, Any], list[str]]:
-    change_base(example, ".wade.yml", CONFIG.replace("name: markdown", "name: github"))
+    change_base(example, ".wade.yml", CONFIG.replace("name: markdown", f"name: github{policy}"))
     register(monkeypatch)
     github_view(example, monkeypatch)
     issue: dict[str, Any] = {
@@ -192,6 +193,21 @@ def issue_project(
     merge(example)
     example.prompt.reset_mock()
     return issue, writes
+
+
+@pytest.mark.parametrize("mode", ["off", "suggest", "automatic"])
+def test_explicit_merge_policy_uses_references_even_on_default_branch(
+    host: Host, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    git(host.root.parent / "origin.git", "symbolic-ref", "HEAD", "refs/heads/integration")
+    _, writes = issue_project(
+        host, monkeypatch, policy=", status_rules: {merged: {mode: " + mode + "}}"
+    )
+    assert "Closes" not in str(host.pull["body"])
+    assert ("task update" in invoke("today")) == (mode != "off")
+    assert not writes
+    task_status.preapproved(host.saved(), "merged")
+    assert writes == (["42"] if mode == "automatic" else [])
 
 
 def test_standalone_closure_rechecks_body_dependencies_even_on_the_github_page(
@@ -329,7 +345,19 @@ def test_git_auto_closure_or_late_retarget_keeps_status_read_only(
 
 
 @pytest.mark.parametrize(
-    "mode", ["ready", "merge", "failure", "blocked", "standard", "waiting", "ambiguous", "off_page"]
+    "mode",
+    [
+        "ready",
+        "merge",
+        "failure",
+        "blocked",
+        "standard",
+        "waiting",
+        "ambiguous",
+        "off_page",
+        "automatic",
+        "deselect",
+    ],
 )
 def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
     host: Host, monkeypatch: pytest.MonkeyPatch, mode: str
@@ -343,6 +371,16 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
     )
     if mode == "ambiguous":
         config = config.replace("[QA, In Review]", "[QA, In Review], blocked: [QA]")
+    if mode in ("automatic", "deselect"):
+        config = config.replace(
+            "  status_aliases:",
+            """  status_rules:
+    started: {mode: automatic}
+    ready: {mode: automatic, status: Peer review}
+    draft: {mode: off}
+    merged: {mode: automatic, status: Ready for QA}
+  status_aliases:""",
+        )
     change_base(host, ".wade.yml", config)
     register(monkeypatch)
     github_view(host, monkeypatch)
@@ -357,6 +395,8 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
         "tags": [{"name": "complexity:easy"}],
     }
     writes = []
+    if mode in ("automatic", "deselect"):
+        issue["status"]["status"] = "To Do"
     if mode in ("ready", "waiting"):
         issue["dependencies"] = [{"task_id": "42", "depends_on": "prereq"}]
 
@@ -375,6 +415,14 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
         if path == "/api/v2/list/payments/task":
             on_page = mode != "off_page" and issue["list"]["id"] == "payments"
             return {"tasks": [issue] if on_page else []}
+        if path == "/api/v2/list/payments":
+            return {
+                "id": "payments",
+                "statuses": [
+                    {"status": name, "type": "custom"}
+                    for name in ("In Progress", "Peer review", "Ready for QA")
+                ],
+            }
         if path == "/api/v2/task/PAY-142":
             if (kwargs["params"] or {}).get("custom_task_ids") != "true":
                 raise APIError(404, "Unknown native task")
@@ -397,8 +445,15 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
     monkeypatch.setattr("wade.ui.prompts.is_tty", lambda: True)
     monkeypatch.setattr("wade.ui.prompts.select", lambda *_: 0)
     monkeypatch.setattr("wade.ui.prompts.multi_select", lambda *_: [1 if mode == "merge" else 0])
+    if mode == "deselect":
+
+        def decline(_title: str, names: list[str], checked: tuple[int, ...]) -> list[int]:
+            assert len(names) == 3 and set(checked) == {0, 1, 2}
+            return []
+
+        monkeypatch.setattr("wade.ui.prompts.multi_select", decline)
     fake_writer(host.root, monkeypatch, f"echo one > fix.py\n{SUBMIT} > ../first\n")
-    options = () if mode in ("standard", "off_page") else ("--edit",)
+    options = () if mode in ("standard", "off_page", "automatic") else ("--edit",)
     output = invoke("implement", "PAY-142", *options)
     assert "published" in output and "PRIVATE TOKEN" not in output
     host.prompt.assert_called_once()
@@ -407,7 +462,19 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
     assert saved.phase == "published" and saved.pr == PR
     assert saved.preview.key.task_id == "42" and saved.preview.custom_id == "PAY-142"
     assert json.loads(invoke("resume", "PAY-142", "--json"))["id"] == saved.id
-    if mode == "standard":
+    if mode == "automatic":
+        assert {a.when for a in saved.status_actions} == {"ready", "merged", "started"}
+        assert "when the approved checkout is prepared" in question
+        assert "Peer review" in question and "Ready for QA" in question
+        assert writes == ["In Progress", "Peer review"]
+        merge(host)
+        assert "Verified" in task_status.preapproved(saved, "merged")
+        assert writes == ["In Progress", "Peer review", "Ready for QA"]
+        assert "Verified" not in invoke("task", "sync", "PAY-142")
+    elif mode == "deselect":
+        assert not saved.status_actions and not writes
+        assert "Peer review" not in question
+    elif mode == "standard":
         assert not saved.status_actions and writes == []
         assert "QA" in invoke("today") and writes == []
     elif mode == "off_page":

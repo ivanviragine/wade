@@ -311,11 +311,13 @@ data and never put a private link or a run payload in an HTTP log.
 Project only run metadata into daily work through `services/daily_delivery.py`.
 `services/status_hints.py` owns verified task hints. `services/reminders.py`
 owns local timing and muting, independent of activity collection. Keep status
-writes in `services/task_status.py`. Only a verified status move or closure
-accepts conversational approval through `--apply`. Never generalize this to
-other permissions. Refresh the evidence before writing. A managed automatic
-action must match the named launch choice. Recheck
-full coverage and the merge destination before closing a task. Confirm the
+writes in `services/task_status.py`. A suggested move, a direct non-completing
+ClickUp correction or a verified closure accepts `--apply`. Other permissions
+still require the foreground operator. Match managed actions to launch
+approval. Personal automation requires the confirmed tracker, a fresh visible
+suggestion and explicit start or sync. Never write from a read or hook.
+Check the event independently of the destination. Recheck full coverage
+and the merge destination for a QA handoff as well as closure. Confirm the
 outcome by reading the provider even if its write response was lost.
 
 

@@ -33,10 +33,19 @@ from wade.services import (
     daily_delivery,
     daily_sources,
     personal,
+    project_setup,
     scope_check,
     status_hints,
 )
-from wade.services.daily_views import actions, after_link, command, suggestion
+from wade.services.daily_views import (
+    actions,
+    after_link,
+    command,
+    meaning,
+    status_event,
+    status_reason,
+    transition,
+)
 
 _LOCAL_ERRORS = (ValueError, OSError, GitError)
 
@@ -57,6 +66,15 @@ def _local(project: Registration, day: date) -> ProjectFacts:
         facts.tracker = personal.tracker(project)
     except _LOCAL_ERRORS:
         facts.gaps.append("tracker settings unavailable")
+    if (
+        not project.provider
+        and facts.tracker
+        and any(r.mode == "automatic" for r in facts.tracker.status_rules.values())
+    ):
+        with suppress(*project_setup.SETUP_ERRORS):
+            facts.automatic_status = (
+                project_setup.confirmed_tracker(project.root, project.common_dir) == facts.tracker
+            )
     since = datetime.combine(day, datetime.min.time()).astimezone()
     today = day == date.today()
     until = datetime.combine(day + timedelta(days=1), datetime.min.time()).astimezone() - timedelta(
@@ -900,6 +918,7 @@ def collect(
         if not tracker or not all(
             f.tracker
             and f.tracker.status_aliases == tracker.status_aliases
+            and f.tracker.status_rules == tracker.status_rules
             and _fresh(f, task.key.provider)
             for f in sources
         ):
@@ -911,7 +930,8 @@ def collect(
         if not current_pulls:
             continue
         try:
-            alias, target = suggestion(item, tracker)
+            alias, event = status_event(item, tracker)
+            target = transition(task, tracker, event) if event else None
             visible = True
             for source in sources:
                 shown = status_hints.observe(
@@ -924,9 +944,20 @@ def collect(
                 )
                 if source.project.alias == alias:
                     visible = shown
-            if target and (visible or include_declined):
+            if event and target and (visible or include_declined):
                 item.suggestion = target
                 item.suggestion_project = alias
+                item.status_event = event
+                item.status_reason = status_reason(item, event)
+                item.status_mode = tracker.rule(event).mode
+                # Managed writes belong to launch approval. An ordinary merged PR
+                # needs a person to say it covered the full task before closure.
+                if item.status_mode == "automatic" and (
+                    not by_alias[alias].automatic_status
+                    or any(row.delivery for row in item.local)
+                    or (event == "merged" and meaning(tracker, target) == "done")
+                ):
+                    item.status_mode = "suggest"
                 item.command = command(alias, task, target, item.pr_number)
         except (ValueError, OSError) as exc:
             coverage.append(

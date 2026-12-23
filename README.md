@@ -1088,6 +1088,65 @@ WADE asks before trying again. An identical task that was already verified
 stays out of later comparisons, even when the evidence changes. Use
 `--preview` while another terminal is asking for approval.
 
+### Choose when to move tasks
+
+ClickUp lists use different names for the same stage. In `provider.status_aliases`,
+the first entry is the preferred destination. WADE recognizes all the entries.
+Use `provider.status_rules` to choose when to suggest a move, make it
+automatic, or skip it. In this example, code can land before QA signs off.
+
+```yaml
+provider:
+  name: clickup
+  settings: {team_id: "123", list_id: "456"}
+  status_aliases:
+    todo: [Backlog, To Do]
+    in_progress: [Building, In Progress]
+    in_review: [Peer review, In Review]
+    blocked: [Waiting]
+    done: [Released]
+  status_rules:
+    started: {mode: automatic}
+    ready: {mode: suggest}
+    draft: {mode: "off"}
+    merged: {mode: automatic, status: Ready for QA}
+```
+
+| Event | Usual move | What happens in the example |
+| --- | --- | --- |
+| Work starts | To do → In progress | `wade start PAY-142` moves the task to Building |
+| A linked PR is ready | In review | WADE offers Peer review |
+| A review PR returns to draft | In progress | WADE leaves the task alone |
+| The whole change merges | Done | WADE hands the open task to Ready for QA |
+
+Rules default to `suggest`. A `status` names a destination just for that event.
+Keep open QA handoffs out of `done`. WADE checks the actual list before
+applying rules. Blockers, exclusions and missing or conflicting evidence
+can prevent a move.
+
+- **In a delivery**, the launch question includes the automatic moves.
+  Use `wade implement PAY-142 --edit` to change them for one run.
+- **In your own session**, confirm your file through `wade init` or
+  `wade config apply` and register the checkout with `wade repo add .`.
+  An unconfirmed edit or an independent personal connection cannot enable
+  automation. A linked edit or PR event can prompt the skill to run
+  `wade task sync PAY-142 --pr 107`. Omit `--pr` for work without a PR.
+  Sync applies at most one eligible automatic rule. It respects snooze
+  and dismissal. Closing a task after an ordinary PR still needs your
+  confirmation that the PR delivered everything.
+- **For a direct correction**, use `wade task move PAY-142 "Waiting"`.
+  This works on the configured ClickUp list without a run or a linked
+  branch. Only open, non-completing destinations are eligible. The
+  skill can use `--apply` for a specific status you requested.
+- **For plain GitHub Issues or Markdown**, only the merged rule applies.
+  Setting it explicitly makes WADE use `Refs` on a GitHub PR even on
+  the default branch, so a closing keyword cannot override the rule.
+  Omitting the rule preserves the usual default-branch closure.
+
+Hooks, `today` and `status` never change a tracker. There is no background
+sync. Use `wade status --json` for the triggering event, explanation,
+effective mode and any suggestion.
+
 ### Keep a task in sync
 
 Use `wade repo add` to register the tracker for standalone status changes.
@@ -1121,10 +1180,6 @@ appear. Keep all options before `--` when passing an exact ID.
 ```bash
 wade task update --repo client --status "In Review" --pr 107 --snooze -- PAY-142
 ```
-
-Reads never update the tracker.
-Set `provider.status_aliases.in_review: [QA, In Review]` in your project settings
-to recognize both names and write `QA`. Explicit blocks take precedence.
 
 Use `wade implement PAY-142 --edit` to select a recipe, use an existing brief
 or include a named status change in this run's launch approval. A ready PR can

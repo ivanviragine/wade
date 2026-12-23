@@ -19,6 +19,7 @@ from wade.services import (
     daily_views,
     personal,
     reminders,
+    task_status,
     time_planning,
 )
 from wade.ui.console import literal
@@ -35,12 +36,14 @@ def start_cmd(
 ) -> None:
     """Start a task here without switching branches or launching a writer."""
     with personal_errors():
-        work = daily.start(Path.cwd(), task_id)
+        work = task_status.start(Path.cwd(), task_id)
         if as_json:
             typer.echo(work.model_dump_json())
             return
         assert work.task
         typer.echo(literal(f"Working here on {daily_views.subject(work)} · {work.task.status}"))
+        if work.status_result:
+            typer.echo(literal(work.status_result))
         if work.uncertain:
             typer.echo("Check the task and branch with wade status.")
         elif work.task.blocked is not False:

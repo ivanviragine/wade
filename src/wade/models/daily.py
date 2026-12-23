@@ -9,7 +9,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from wade.models.activity import Evidence, Exclusions, Location, Registration
 from wade.models.availability import Availability, Interval, Quota
-from wade.models.config import Tracker
+from wade.models.config import StatusEvent, StatusMode, Tracker
 from wade.models.continuity import Checkout, Checkpoint, PullRequestKey, Snapshot, TaskKey
 from wade.models.published import ReviewSignal
 
@@ -172,6 +172,7 @@ class ProjectFacts(BaseModel):
     rules: Exclusions
     primary: Checkout
     tracker: Tracker | None
+    automatic_status: bool = False
     local: dict[str, LocalWork] = Field(default_factory=dict)
     links: dict[str, Association] = Field(default_factory=dict)
     tasks: dict[TaskKey, TaskFact] = Field(default_factory=dict)
@@ -201,6 +202,10 @@ class Work(BaseModel):
     commits: list[Evidence] = Field(default_factory=list)
     follow_ups: tuple[ScopeReminder, ...] = ()
     suggestion: str | None = None
+    status_event: StatusEvent | None = None
+    status_mode: StatusMode | None = None
+    status_reason: str | None = None
+    status_result: str | None = None
     suggestion_project: str | None = Field(None, exclude=True)
     # Bind actions to the registrations used for this observation. Never serialize them.
     registrations: dict[str, Registration] = Field(default_factory=dict, exclude=True)

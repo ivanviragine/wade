@@ -94,7 +94,7 @@ def observe(
     """A later offline edit can make a clean pending checkout actionable."""
     stage = meaning(tracker, task.status)
     if not status and allow_edits and stage == "todo":
-        status = transition(task, tracker, "in_progress")
+        status = transition(task, tracker, "started")
     if task.closed or task.blocked is not False:
         stage = None
     return _remember(common, task, status, stage=stage, pr=pr)

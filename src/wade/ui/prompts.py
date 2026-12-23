@@ -236,6 +236,7 @@ def resolve_ai_from_list(ai: list[str] | None) -> str | None:
 def multi_select(
     title: str,
     items: list[str],
+    checked: tuple[int, ...] = (),
 ) -> list[int]:
     """Checkbox multi-select — arrow keys + Space to toggle, Enter to confirm.
 
@@ -247,7 +248,9 @@ def multi_select(
 
     question = questionary.checkbox(
         title,
-        choices=items,
+        choices=[questionary.Choice(item, checked=i in checked) for i, item in enumerate(items)]
+        if checked
+        else items,
         pointer="\u203a",
         style=_style,
         instruction="(Space to toggle, Enter to confirm)",

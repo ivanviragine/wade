@@ -207,7 +207,7 @@ def run_task(
             typer.echo(result.model_dump_json(context="preview"))
             return
         display_preview(result)
-        selected: tuple[StatusAction, ...] = ()
+        selected: tuple[StatusAction, ...] = task_status.automatic(result)
         request_review = False
         if edit:
             if not approval.can_confirm() or not prompts.is_tty():
@@ -232,18 +232,25 @@ def run_task(
             if reviewers:
                 options.append(literal(f"Request {reviewers} when ready"))
             if options:
-                picks = prompts.multi_select("Include optional actions in launch approval", options)
+                defaults = task_status.automatic(result)
+                checked = tuple(i for i, item in enumerate(actions) if item in defaults)
+                title = "Include optional actions in launch approval"
+                picks = (
+                    prompts.multi_select(title, options, checked)
+                    if checked
+                    else prompts.multi_select(title, options)
+                )
                 selected = tuple(actions[i] for i in picks if i < len(actions))
                 request_review = len(actions) in picks
             display_preview(result)
             if request_review:
                 typer.echo("Included   Request " + literal(reviewers) + " when ready")
-            for action in selected:
-                typer.echo("Included   " + literal(task_status.describe(result, action)))
         else:
             typer.echo(
                 "Use --edit to change this recipe or include review requests and tracker updates."
             )
+        for action in selected:
+            typer.echo("Included   " + literal(task_status.describe(result, action)))
         if preview_only:
             typer.echo("Preview only. No writer, check or review started.")
             return

@@ -11,6 +11,7 @@ from crossby.models.usage_history import RunUsage
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 
 from wade.models.comitia import ComitiaReview
+from wade.models.config import StatusEvent
 from wade.models.continuity import Checkout, PullRequestKey, TaskKey
 from wade.models.magoo import MagooReview, Method
 from wade.models.plan_bundle import PlanBundle
@@ -43,7 +44,7 @@ Stage = Literal[
 
 
 class StatusAction(Settings):
-    when: Literal["ready", "merged"]
+    when: StatusEvent
     status: str
 
 
@@ -450,6 +451,7 @@ class Run(BaseModel):
     approvals: list[Authorization] = []
     knowledge_receipts: set[str] = set()
     status_actions: tuple[StatusAction, ...] = ()
+    start_status: str = ""
     request_review: bool = False
     attempts: list[Attempt] = []
     test_first: TestFirst | None = None

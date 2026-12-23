@@ -13,7 +13,7 @@ from wade.git.sync import get_conflicted_files
 from wade.models.recipe import Preview
 from wade.models.run import Attempt, Authorization, Pull, Reply, Run
 from wade.providers import delivery as github
-from wade.services import approval
+from wade.services import approval, task_status
 from wade.services.delivery import (
     adoption,
     coordination,
@@ -263,6 +263,8 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
             if not planning_needed and not _include_edits(run):
                 return Reply(kind="parked", message=f"Work left unchanged at {run.checkout}.")
         preparation.prepare(run)
+        if not resume:
+            run.start_status = task_status.preapproved(run, "started")
         if planning_needed:
             from wade.services.delivery import planning
 
@@ -330,7 +332,12 @@ def launch(run: Run, advance: Advance, *, continuation: str) -> Reply:
         candidate.ensure_available(run)
     if not preparation.authorize(run, continuation):
         return Reply(kind="parked", message="Launch declined. No worktree created.")
-    return coordination.after_launch(run, _drive(run, advance, resume=False))
+    reply = coordination.after_launch(run, _drive(run, advance, resume=False))
+    if run.start_status:
+        return reply.model_copy(
+            update={"message": f"At start ·{run.start_status}\n{reply.message}"}
+        )
+    return reply
 
 
 def resume(run: Run, advance: Advance) -> Reply:

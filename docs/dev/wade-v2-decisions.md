@@ -569,3 +569,25 @@ first-run exception.
 cockpit reuse a previously confirmed credential name or the standard
 ClickUp variable. An arbitrary name on a discovery request would let a
 caller forward an unrelated environment variable to ClickUp.
+
+## Status rules for personal and managed work
+
+**Choose the event independently of the team's name for a status.**
+An open handoff such as Ready for QA may follow a verified merge. Treating
+it as an alias of Done would make an active task look finished. Events
+supply the evidence, aliases describe a stage, and an optional destination
+handles exceptions. Explicit GitHub merge rules require a reference even
+on the default branch to keep GitHub's automatic closure from taking over.
+
+**Give habits a predictable trigger.** The writer launch already shows the
+operator the actions a run may take. Include configured automatic moves in
+that question and allow deselecting them. For ordinary branch work, start
+and sync can use an exact confirmed local setup. A project file that changed
+since confirmation can suggest moves. Managed launches retain their own
+choices. Browsing the day and recording edits have no remote side effects.
+
+**Keep simple corrections simple.** A developer may ask to move a task
+to Waiting with no branch or PR. Verify a live, open destination and the
+same task, workspace and list under the task lock. Completion still needs
+delivery evidence. A PR linked outside a managed run can prove a merge,
+but the developer still decides whether it finished the entire task.

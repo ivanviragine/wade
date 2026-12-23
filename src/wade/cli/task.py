@@ -122,6 +122,37 @@ def read(
         _display(source, [project_tasks.read(source, number)], as_json=json_output, body=True)
 
 
+@task_app.command("move")
+def move_status(
+    number: str = typer.Argument(..., help="Exact task ID."),
+    status: str = typer.Argument(..., help="A non-completing status on the configured list."),
+    repo: str = typer.Option(".", "--repo", help="Registered alias or . for this checkout."),
+    apply: bool = typer.Option(
+        False, "--apply", help="Apply this status without a terminal prompt."
+    ),
+) -> None:
+    """Change an open ClickUp task directly, even without a WADE run or suggestion."""
+    from wade.cli.activity import personal_errors
+    from wade.services import task_status
+
+    with personal_errors():
+        typer.echo(literal(task_status.move(repo, number, status, apply=apply)))
+
+
+@task_app.command("sync")
+def sync_status(
+    number: str = typer.Argument(..., help="Exact task ID."),
+    repo: str = typer.Option(".", "--repo", help="Registered alias or . for this checkout."),
+    pr: int | None = typer.Option(None, "--pr", min=1, help="Require this PR."),
+) -> None:
+    """Apply one verified automatic rule. Suggestions stay pending."""
+    from wade.cli.activity import personal_errors
+    from wade.services import task_status
+
+    with personal_errors():
+        typer.echo(literal(task_status.sync(repo, number, pr=pr)))
+
+
 @task_app.command()
 def update(
     number: str = typer.Argument(..., help="Task ID to update (e.g. 42 or abc1234)."),

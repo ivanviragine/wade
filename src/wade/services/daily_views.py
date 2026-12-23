@@ -7,7 +7,7 @@ from collections import Counter
 from datetime import date
 
 from wade.models.activity import Evidence
-from wade.models.config import ProviderID, Tracker
+from wade.models.config import ProviderID, StatusEvent, Tracker
 from wade.models.daily import Action, Daily, LocalWork, ReportLine, Standup, TaskFact, Work
 
 
@@ -86,6 +86,14 @@ def after_link(row: LocalWork, commit: Evidence) -> bool:
     )
 
 
+_STAGE: dict[StatusEvent, str] = {
+    "started": "in_progress",
+    "ready": "in_review",
+    "draft": "in_progress",
+    "merged": "done",
+}
+
+
 def status_names(tracker: Tracker) -> dict[str, tuple[str, ...]]:
     if tracker.name == ProviderID.MARKDOWN:
         return {"todo": ("open",), "in_progress": ("in_progress",), "done": ("closed",)}
@@ -99,6 +107,11 @@ def status_names(tracker: Tracker) -> dict[str, tuple[str, ...]]:
         "done": ("Done", "Closed"),
     }
     names.update(tracker.status_aliases.items())
+    for event, rule in tracker.status_rules.items():
+        # A merge can hand off to QA. Only the explicit done aliases mean done.
+        if event != "merged" and rule.mode != "off" and rule.status:
+            stage = _STAGE[event]
+            names[stage] = (*names[stage], rule.status)
     return names
 
 
@@ -115,22 +128,40 @@ def meaning(tracker: Tracker, status: str) -> str | None:
     return states[0] if states else None
 
 
-def transition(task: TaskFact, tracker: Tracker, target: str) -> str | None:
-    # Markdown can already be in progress. Only ClickUp offers intermediate moves.
-    if tracker.name != ProviderID.CLICKUP and target != "done":
+def destination(tracker: Tracker, event: StatusEvent) -> str | None:
+    rule = tracker.rule(event)
+    if rule.mode == "off" or (tracker.name != ProviderID.CLICKUP and event != "merged"):
         return None
+    status = rule.status or status_names(tracker)[_STAGE[event]][0]
+    stage = meaning(tracker, status)
+    if event == "merged" and stage in ("todo", "blocked"):
+        raise ValueError("Choose a completion or handoff status for merged work.")
+    return status
+
+
+def transition(task: TaskFact, tracker: Tracker, event: StatusEvent) -> str | None:
     if task.closed or task.blocked is not False:
         return None
-    current = meaning(tracker, task.status)
-    if current in (None, target, "blocked", "done"):
+    if (
+        tracker.status_rules
+        and tracker.name == ProviderID.CLICKUP
+        and (task.list_id != tracker.settings["list_id"])
+    ):
         return None
-    names = status_names(tracker).get(target)
-    if names and meaning(tracker, names[0]) == target:
-        return names[0]
-    return None
+    status = destination(tracker, event)
+    if not status or task.status.casefold() == status.casefold():
+        return None
+    current = meaning(tracker, task.status)
+    if current in (None, "blocked", "done"):
+        return None
+    if (event == "started" and current != "todo") or (event == "draft" and current != "in_review"):
+        return None
+    if current == _STAGE[event] and not tracker.rule(event).status:
+        return None
+    return status
 
 
-def suggestion(work: Work, tracker: Tracker) -> tuple[str, str | None]:
+def status_event(work: Work, tracker: Tracker) -> tuple[str, StatusEvent | None]:
     """Route the action to the registration which can verify the evidence again."""
     task = work.task
     none = work.project, None
@@ -154,7 +185,7 @@ def suggestion(work: Work, tracker: Tracker) -> tuple[str, str | None]:
                     and pull.node_id
                     and not _changed(work)
                 ):
-                    return local.project, transition(task, tracker, "done")
+                    return local.project, "merged"
                 return none
             run = runs[0].delivery if len(runs) == 1 else None
             if (
@@ -165,15 +196,15 @@ def suggestion(work: Work, tracker: Tracker) -> tuple[str, str | None]:
                 and run.phase == "published"
                 and not _changed(work)
             ):
-                return runs[0].project, transition(task, tracker, "done")
+                return runs[0].project, "merged"
             return none
         source = next((row.project for row in work.local if row.pr == pull.key), None)
         if not source or pull.state == "closed":
             return none
         if pull.state == "ready":
-            return source, transition(task, tracker, "in_review")
+            return source, "ready"
         if pull.state == "draft" and meaning(tracker, task.status) == "in_review":
-            return source, transition(task, tracker, "in_progress")
+            return source, "draft"
     if meaning(tracker, task.status) == "todo":
         for row in work.local:
             if (
@@ -183,8 +214,17 @@ def suggestion(work: Work, tracker: Tracker) -> tuple[str, str | None]:
                 or any(after_link(row, event) for event in work.commits)
                 or any(e.kind == "edit" for e in row.events)
             ):
-                return row.project, transition(task, tracker, "in_progress")
+                return row.project, "started"
     return none
+
+
+def status_reason(work: Work, event: StatusEvent) -> str:
+    if event != "started":
+        pull = work.pulls[0]
+        return f"PR #{pull.key.number} is {pull.state} for {pull.base}"
+    if any(row.started_at for row in work.local):
+        return "You started this task in the linked checkout"
+    return "Work started in the linked checkout"
 
 
 def command(project: str, task: TaskFact, status: str, pr: int | None = None) -> str:
@@ -249,7 +289,10 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
         if work.follow_ups and not work.suggestion:
             reasons.append((3, "Review a follow-up"))
         if work.suggestion and task:
-            reasons.append((3, f"Consider moving from {task.status} to {work.suggestion}"))
+            verb = (
+                "Automatic move pending" if work.status_mode == "automatic" else "Consider moving"
+            )
+            reasons.append((3, f"{verb} from {task.status} to {work.suggestion}"))
         for row in work.local:
             if row.delivery and row.delivery.phase in ("parked", "decision"):
                 reasons.append((1, f"Resume {row.delivery.recipe} · {row.delivery.phase}"))
@@ -270,7 +313,11 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
                 blocked = True
             else:
                 reason += " · Waiting for review from " + ", ".join(work.waiting_for)
-        if work.suggestion and task and not reason.startswith("Consider moving"):
+        if (
+            work.suggestion
+            and task
+            and not reason.startswith(("Consider moving", "Automatic move"))
+        ):
             reason += f" · {task.status} → {work.suggestion}"
         if len(work.pulls) == 1:
             p = work.pulls[0]
