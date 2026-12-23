@@ -691,7 +691,72 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     ];
   }
 
+  // Oracle's personal choice is independent of the project draft and its review button.
+  function oracle(target, isOffline, dialog) {
+    const pane = div("settings oracle-panel", muted("Reading available tools…"));
+    const result = div("callout");
+    result.setAttribute("role","status");
+    const error = e => e.cause === "workflow" ? e.message : "Check your WADE terminal and reopen Oracle.";
+    request("settings",{action:"oracle"}).then(({settings,repo}) => {
+      const alias = repo || target;
+      const preferred = settings.default;
+      const installed = settings.tools;
+      pane.replaceChildren(muted("Weigh priorities, trace blockers and decide what to do next. Your conversation opens in the WADE terminal."));
+      if (!installed.length) {
+        pane.append(hint("Install an interactive AI tool or use the Oracle skill in your current assistant."));
+        return;
+      }
+      const options = Object.fromEntries(installed.map(id => [id,tools[id] || id]));
+      const model = field("","Tool default",() => {});
+      const effort = select({"":"Tool default",low:"Low",medium:"Medium",high:"High",xhigh:"Extra high",max:"Max"},"",() => {});
+      const picker = select(options,preferred?.tool || installed[0],syncTool);
+      const save = action("secondary",() => submit(true),"Save as default");
+      const launch = action("primary",() => submit(false),icon("terminal"),"Open in terminal");
+      function syncTool() {
+        const current = picker.value === preferred?.tool ? preferred : null;
+        model.value = current?.model || "";
+        effort.value = current?.effort || "";
+        save.disabled = !installed.includes(picker.value);
+        launch.disabled = isOffline || save.disabled;
+      }
+      syncTool();
+      if (save.disabled) pane.append(hint("Your saved tool is unavailable. Choose an installed tool."));
+      pane.append(div("meta",icon("branch"),alias || "All registered repositories"),
+        label("AI tool",picker), pair(label("Model ID",model),label("Effort",effort)),
+        hint("Changes apply to this conversation. Save as default to use these choices across projects."),
+        div("editor-buttons",launch,save),result);
+      if (isOffline) pane.append(hint("Start wade ui online to launch an assistant."));
+
+      async function submit(remember) {
+        const choice = {tool:picker.value,model:model.value.trim() || null,effort:effort.value || null};
+        const payload = {action:remember ? "oracle-save" : "oracle-launch",choice};
+        if (!remember && alias) payload.repo = alias;
+        const inputs = [picker,model,effort,launch,save];
+        inputs.forEach(item => item.disabled = true);
+        result.textContent = "Checking tool settings…";
+        try {
+          let response = await request("settings",payload);
+          if (response.running) result.textContent = "Continue in the terminal where you started wade ui.";
+          while (response.running) {
+            await new Promise(resolve => setTimeout(resolve,1200));
+            if (!dialog.open || !pane.isConnected) return;
+            response = await request("progress",{id:response.ticket});
+          }
+          result.textContent = response.message;
+          if (response.command) result.append(el("code","command",response.command),copyButton(response.command,"Copy command"));
+        } catch (e) {
+          result.textContent = error(e);
+        } finally {
+          inputs.forEach(item => item.disabled = false);
+          launch.disabled = isOffline;
+        }
+      }
+    }).catch(e => pane.replaceChildren(muted(error(e))));
+    return pane;
+  }
+
   return {
+    oracle,
     render(isOffline) {
       offline = isOffline;
       if (!mounted) {

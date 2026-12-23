@@ -11,6 +11,7 @@ try {
 } catch { /* Private browsing may disable storage. The current tab still works. */ }
 
 const paths = {
+  oracle: "M20 11a8 8 0 0 1-8 8H8l-5 3 1.5-6.4A8 8 0 1 1 20 11Z M12 6v2m0 6v2m-5-5h2m6 0h2M12 9l2 2-2 2-2-2Z",
   system: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z M12 3v18 M15 6v12 M18 8v8",
   light: "M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10Z M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
   dark: "M20.9 13.2A9 9 0 0 1 10.8 3.1 9 9 0 1 0 20.9 13.2Z",
@@ -178,6 +179,16 @@ $(".brand").onclick = () => {
 $(".search").prepend(icon("search"));
 $("#refresh").prepend(icon("refresh"));
 const editor = createSettings({el, div, span, tag, muted, action, icon, copyButton, request, saved:refresh});
+$("#oracle").prepend(icon("oracle"));
+$("#oracle").onclick = () => {
+  const target = page === "today" ? $("#repo").value : "";
+  $("#detail .eyebrow").textContent = "Personal assistant";
+  const title = el("h2", "", "WADE Oracle");
+  title.id = "subject";
+  $("#content").replaceChildren(title, editor.oracle(target, data.offline, detail));
+  detail.showModal();
+  detail.scrollTop = 0;
+};
 $("#refresh").onclick = () => {
   if (page === "settings" && !editor.reset()) return;
   refresh();
@@ -223,6 +234,7 @@ async function refresh() {
     detail.close();
     $("#content").replaceChildren();
     $("#filters").hidden = true;
+    $("#oracle").hidden = true;
     $("#repo").replaceChildren();
     $("#fresh").textContent = "";
     view.replaceChildren();
@@ -245,6 +257,8 @@ function render() {
     } else item.removeAttribute("aria-current");
   }
   $("#filters").hidden = page !== "today";
+  $("#oracle").hidden = page !== "today" && page !== "settings";
+  $("#oracle").lastChild.textContent = page === "settings" ? "Oracle settings" : "Ask Oracle";
   $("#date").hidden = page === "settings";
   view.replaceChildren({today, standup, usage, sources: coverage,
     settings: () => editor.render(data.offline)}[page]());
@@ -800,6 +814,7 @@ function pullDetails(p) {
 }
 
 function openWork(card) {
+  $("#detail .eyebrow").textContent = "Work details";
   const {work, subject, action: choice} = card;
   const heading = el("h2","",subject);
   heading.id = "subject";

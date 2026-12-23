@@ -1,0 +1,147 @@
+"""Personal planning from an ordinary CLI, a private workspace and existing assistants."""
+
+from __future__ import annotations
+
+import json
+import shlex
+import sys
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+from crossby.ai_tools import AbstractAITool
+from crossby.models.ai import AIToolID
+from typer.testing import CliRunner
+
+from tests.integration import test_daily
+from tests.integration.delivery_project import fake_writer
+from tests.integration.test_daily import cli
+from wade.cli.main import app
+from wade.services import approval, oracle
+
+project = test_daily.project
+
+
+def test_shortlist_offers_scoped_evidence_without_a_model_or_checkout(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / "tasks.md").write_text(
+        "".join(f"## #{n:03d} Keep {n}\n\nBody {n}\n\n" for n in range(1, 16))
+    )
+    test_daily.git("add", "tasks.md")
+    test_daily.git("commit", "-qm", "Seed the tracker")
+    cli(
+        "repo",
+        "add",
+        "--as",
+        "api",
+        "--provider",
+        "markdown",
+        "--tasks-file",
+        "tasks.md",
+        "--exclude-task",
+        "005",
+    )
+    monkeypatch.chdir(Path.home())
+    monkeypatch.setattr(AbstractAITool, "detect_installed", Mock(side_effect=AssertionError))
+    raw = cli("oracle", "--repo", "api", "--json")
+    view = json.loads(raw)
+    assert view["coverage"] and all(c["project"] == "api" for c in view["coverage"])
+    assert view["omitted"] == 2 and len(view["candidates"]) == 12
+    assert view["candidates"][0]["task_id"] == "001"
+    assert "005" not in {c["task_id"] for c in view["candidates"]}
+    assert "Body " not in raw and str(project) not in raw
+    assert not (Path.home() / ".wade/oracle").exists()
+    assert "Unknown repository" in cli("oracle", "--repo", "none", "--json", ok=False)
+    cli("oracle", "What now?", "--json", ok=False)
+    cli("oracle", "--offline", ok=False)
+
+
+def test_crossby_launch_from_private_home_and_in_place_reads(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / "ISSUES.md").write_text("## #042 New alert\n")
+    test_daily.git("add", "ISSUES.md")
+    test_daily.git("commit", "-qm", "Seed the tracker")
+    cli("repo", "add", "--as", "ui", "--provider", "markdown")
+    fake_writer(project, monkeypatch, 'pwd > "$HOME/where"\nprintf "%s\\n" "$@" > "$HOME/args"')
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval, "confirm_action", lambda *_: True)
+    cli("config", "oracle", "--tool", "claude", "--model", "claude-sonnet-5.6", "--effort", "high")
+    before = cli("config", "oracle", "--json")
+    assert json.loads(before)["default"] == {
+        "tool": "claude",
+        "model": "claude-sonnet-5.6",
+        "effort": "high",
+    }
+    question = "What's blocking the UI?"
+    cli("oracle", "--repo", ".", "--model", "claude-opus-5.6", question)
+    home = Path.home()
+    root = home / ".wade/oracle"
+    assert Path((home / "where").read_text().strip()).resolve() == root.resolve()
+    args = (home / "args").read_text()
+    assert "opus" in args and "high" in args and question in args
+    assert "oracle --json --repo ui" in args and "New alert" not in args
+    skill = (root / ".agents/skills/wade-oracle/SKILL.md").read_text()
+    assert skill.replace("oracle --json", "oracle --json --repo ui") in args
+    assert question not in skill and "--repo ui" not in skill
+    assert shlex.join([sys.executable, "-I", "-m", "wade"]) in skill
+    assert cli("config", "oracle", "--json") == before
+    assert not (project / ".wade.yml").exists()
+    monkeypatch.chdir(root)
+    assert json.loads(cli("oracle", "--json", "--repo", "ui"))["candidates"][0]["task_id"] == "042"
+
+
+def test_first_use_and_guarded_launch(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_writer(project, monkeypatch, 'echo ran > "$HOME/ran"')
+    monkeypatch.setattr(approval, "can_confirm", lambda: False)
+    assert "terminal" in cli("config", "oracle", "--tool", "claude", ok=False)
+    assert "skill" in cli("oracle", "--tool", "claude", ok=False)
+    assert not (Path.home() / "ran").exists()
+    assert json.loads(cli("config", "oracle", "--json"))["default"] is None
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval, "confirm_action", lambda *_: False)
+    assert "Unknown repository" in cli("oracle", "--repo", "absent", ok=False)
+    result = CliRunner().invoke(app, ["oracle"], input="claude\n")
+    assert "Cancelled" in result.output
+    assert json.loads(cli("config", "oracle", "--json"))["default"] is None
+    assert not (Path.home() / "ran").exists()
+    monkeypatch.setattr(approval, "confirm_action", lambda *_: True)
+    result = CliRunner().invoke(app, ["oracle"], input="claude\n")
+    assert result.exit_code == 0, result.output
+    assert (Path.home() / "ran").is_file()
+    assert json.loads(cli("config", "oracle", "--json"))["default"]["tool"] == "claude"
+
+
+def test_first_use_picks_an_installed_tool_and_never_saves_a_one_off_model(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_writer(project, monkeypatch, 'printf "%s\\n" "$@" > "$HOME/args"')
+    monkeypatch.setattr(
+        AbstractAITool, "detect_installed", lambda: [AIToolID.CODEX, AIToolID.CLAUDE]
+    )
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval, "confirm_action", lambda *_: True)
+    result = CliRunner().invoke(app, ["oracle", "--model", "claude-sonnet-5.6"], input="claude\n")
+    assert result.exit_code == 0, (result.output, result.exception)
+    # The native spelling is Crossby's responsibility (5.6 becomes 5-6).
+    assert "claude-sonnet-5-6" in (Path.home() / "args").read_text().replace(".", "-")
+    assert json.loads(cli("config", "oracle", "--json"))["default"] == {
+        "tool": "claude",
+        "model": None,
+        "effort": None,
+    }
+
+
+def test_tool_override_drops_incompatible_defaults_and_rejects_unavailable_tools(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_writer(project, monkeypatch, "exit 9")
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    default = oracle.select(AIToolID.CODEX, "gpt-6.2-sol", "xhigh")
+    choice = oracle.select(AIToolID.CLAUDE, None, None, default)
+    assert choice.model is None and choice.effort is None
+    assert "Install" in cli("oracle", "--tool", "codex", ok=False)
+    assert "Unknown repository" in cli("oracle", "--tool", "claude", "--repo", "bad", ok=False)
+    assert not (Path.home() / ".wade/oracle").exists()
+    assert CliRunner().invoke(app, ["oracle", "--tool", "claude"]).exit_code == 9

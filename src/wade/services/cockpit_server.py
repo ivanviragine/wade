@@ -11,10 +11,12 @@ from typing import ClassVar
 
 from wade.config.loader import ConfigError
 from wade.models.cockpit import Click, Operation, Outcome, Overview, ReportRequest
-from wade.models.cockpit_settings import SetupOperation, StatusRequest
+from wade.models.cockpit_settings import OracleOperation, SetupOperation, StatusRequest
 from wade.services import approval, cockpit, cockpit_actions, cockpit_settings, registration
 from wade.services.personal import PersonalError
 from wade.utils.templates import get_templates_dir
+
+ForegroundOperation = Operation | SetupOperation | OracleOperation
 
 _ASSETS = {
     "/": ("templates/cockpit/index.html", "text/html"),
@@ -37,7 +39,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.view: Overview | None = None
         self.lock = threading.Lock()
         self.account_lock = threading.Lock()
-        self.operator: Queue[Operation | SetupOperation] | None = None
+        self.operator: Queue[ForegroundOperation] | None = None
         self.results: dict[str, Outcome] = {}
         self.result_lock = threading.Lock()
         root = get_templates_dir().parent
@@ -50,7 +52,7 @@ class CockpitServer(ThreadingHTTPServer):
         # URL fragments stay in the browser. The page removes it from history.
         self.url = f"{self.origin}/#{self.token}"
 
-    def run(self, execute: Callable[[Operation | SetupOperation], Outcome]) -> None:
+    def run(self, execute: Callable[[ForegroundOperation], Outcome]) -> None:
         """One foreground operator owns the terminal, independently of the HTTP connection."""
         if not approval.can_confirm():
             return self.serve_forever()
@@ -63,7 +65,7 @@ class CockpitServer(ThreadingHTTPServer):
                 result = execute(request)
                 with self.result_lock:
                     self.results[
-                        request.id if isinstance(request, SetupOperation) else request.control.id
+                        request.control.id if isinstance(request, Operation) else request.id
                     ] = result
         finally:
             self.shutdown()
@@ -79,8 +81,8 @@ class CockpitServer(ThreadingHTTPServer):
             return local
         return self.submit(op)
 
-    def submit(self, op: Operation | SetupOperation) -> Outcome:
-        key = op.id if isinstance(op, SetupOperation) else op.control.id
+    def submit(self, op: ForegroundOperation) -> Outcome:
+        key = op.control.id if isinstance(op, Operation) else op.id
         with self.result_lock:
             if key in self.results:
                 return self.results[key]
@@ -97,9 +99,9 @@ class CockpitServer(ThreadingHTTPServer):
                 return self.results[key]
         return Outcome(
             message="Continue in a separate interactive terminal.",
-            command=cockpit_settings.continuation(op)
-            if isinstance(op, SetupOperation)
-            else cockpit_actions.continuation(op),
+            command=cockpit_actions.continuation(op)
+            if isinstance(op, Operation)
+            else cockpit_settings.continuation(op),
         )
 
 
@@ -201,7 +203,7 @@ class _Request(BaseHTTPRequestHandler):
                     return self._reply(409)
                 elif self.path == "/api/settings":
                     result = cockpit_settings.respond(ui.repo, body, offline=ui.offline)
-                    if isinstance(result, SetupOperation):
+                    if isinstance(result, (SetupOperation, OracleOperation)):
                         payload = ui.submit(result).model_dump_json()
                     else:
                         payload = result.model_dump_json(exclude_none=True)

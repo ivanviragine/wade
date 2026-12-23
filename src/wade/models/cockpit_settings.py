@@ -10,6 +10,7 @@ from pydantic import Field, JsonValue, StrictBool, TypeAdapter
 
 from wade.models.activity import Alias, PersonalChange
 from wade.models.config import ProviderID
+from wade.models.oracle import OracleChoice, OracleSettings
 from wade.models.preferences import Configuration, DirectoryQuery
 from wade.models.project import StatusBoard
 from wade.models.recipe import Recipes, Settings
@@ -42,6 +43,28 @@ class Editor(Settings):
 
 class ListProjects(Settings):
     action: Literal["projects"]
+
+
+class InspectOracle(Settings):
+    action: Literal["oracle"]
+
+
+class OraclePanel(Settings):
+    settings: OracleSettings
+    repo: Alias | None
+
+
+class ChooseOracle(Settings):
+    action: Literal["oracle-launch", "oracle-save"]
+    choice: OracleChoice
+    repo: Alias | None = None
+
+
+class OracleOperation(Settings):
+    id: str = Field(default_factory=lambda: uuid4().hex)
+    choice: OracleChoice
+    repo: Alias | None
+    save: bool
 
 
 class Inspect(Settings):
@@ -85,6 +108,8 @@ class Register(Settings):
 
 Request = Annotated[
     ListProjects
+    | InspectOracle
+    | ChooseOracle
     | Inspect
     | LookupClickUp
     | LookupBoard

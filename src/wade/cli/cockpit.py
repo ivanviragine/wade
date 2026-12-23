@@ -15,7 +15,7 @@ from wade.cli.preferences import show_settings
 from wade.models.cockpit import Operation, Outcome
 from wade.models.cockpit_settings import SetupOperation
 from wade.services import cockpit_actions, cockpit_settings, daily, time_planning
-from wade.services.cockpit_server import CockpitServer
+from wade.services.cockpit_server import CockpitServer, ForegroundOperation
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui.console import literal
 
@@ -26,10 +26,14 @@ def _open(url: str) -> None:
         webbrowser.open(url)
 
 
-def _execute(op: Operation | SetupOperation) -> Outcome:
+def _execute(op: ForegroundOperation) -> Outcome:
     try:
-        if isinstance(op, SetupOperation):
-            typer.echo(literal(f"Settings · {op.project.root}"))
+        if not isinstance(op, Operation):
+            typer.echo(
+                literal(f"Settings · {op.project.root}")
+                if isinstance(op, SetupOperation)
+                else "Oracle"
+            )
             outcome = cockpit_settings.foreground(
                 op,
                 show_settings,

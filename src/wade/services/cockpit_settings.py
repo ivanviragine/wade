@@ -20,18 +20,30 @@ from wade.models.cockpit import Outcome
 from wade.models.cockpit_settings import (
     REQUEST,
     ApplySettings,
+    ChooseOracle,
     Editor,
     Inspect,
+    InspectOracle,
     ListProjects,
     LocalProject,
     LookupBoard,
     LookupClickUp,
+    OracleOperation,
+    OraclePanel,
     PreviewSettings,
     SetupOperation,
     Workspace,
 )
 from wade.models.preferences import Comparison, Directory, Edit
-from wade.services import daily, personal, preferences, project_setup, registration
+from wade.services import (
+    approval,
+    daily,
+    oracle,
+    personal,
+    preferences,
+    project_setup,
+    registration,
+)
 
 _CHANGED = "Project or registration changed. Refresh Settings and try again."
 
@@ -75,11 +87,27 @@ def _verify(project: LocalProject) -> None:
 
 def respond(
     repo: str | None, body: bytes, *, offline: bool
-) -> Workspace | Editor | Comparison | Directory | SetupOperation:
+) -> Workspace | Editor | Comparison | Directory | SetupOperation | OraclePanel | OracleOperation:
     try:
         request = REQUEST.validate_json(body)
     except ValidationError:
         raise ConfigError("Check the project name, tracker IDs and required fields.") from None
+    if isinstance(request, (InspectOracle, ChooseOracle)):
+        alias = daily.selection(repo).alias if repo else None
+        if isinstance(request, InspectOracle):
+            return OraclePanel(settings=oracle.settings(), repo=alias)
+        save = request.action == "oracle-save"
+        if not save and offline:
+            raise ConfigError("Start wade ui online to launch Oracle.")
+        if request.repo:
+            if save or (alias and request.repo != alias):
+                raise ConfigError("Choose a registered project in this view.")
+            alias = daily.selection(request.repo).alias
+        try:
+            oracle.adapter_for(request.choice)
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from None
+        return OracleOperation(choice=request.choice, repo=None if save else alias, save=save)
     scope = projects(repo)
     if isinstance(request, ListProjects):
         return scope
@@ -138,7 +166,9 @@ def respond(
     return SetupOperation(project=project, arguments=args, change=change, revision=request.revision)
 
 
-def continuation(op: SetupOperation) -> str:
+def continuation(op: SetupOperation | OracleOperation) -> str:
+    if isinstance(op, OracleOperation):
+        return oracle.command(op.choice, save=op.save, repo=op.repo)
     return (
         shlex.join(["cd", "--", str(op.project.root)])
         + " && "
@@ -147,10 +177,24 @@ def continuation(op: SetupOperation) -> str:
 
 
 def foreground(
-    op: SetupOperation,
+    op: SetupOperation | OracleOperation,
     show: Callable[[str], None],
     install: Callable[[PersonalChange, list[str]], None],
 ) -> Outcome:
+    if isinstance(op, OracleOperation):
+        if op.save:
+            if oracle.configure(op.choice):
+                return Outcome(message="Saved your personal Oracle default.")
+            return Outcome(message="Cancelled. Oracle settings unchanged.")
+        target = op.repo or "all registered projects"
+        if not approval.confirm_action(
+            f"Open Oracle with {oracle.describe(op.choice)} for {target}?", continuation(op)
+        ):
+            return Outcome(message="Cancelled. No Oracle session started.")
+        code = oracle.launch(op.choice, op.repo)
+        return Outcome(
+            message=f"Oracle exited with code {code}." if code else "Oracle session ended."
+        )
     _verify(op.project)
     if op.key:
         if not preferences.apply(op.project.root, op.key, show):

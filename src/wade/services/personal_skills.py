@@ -13,7 +13,7 @@ from wade.models.activity import Host, HostInstall, PersonalSkills
 from wade.services.personal import PersonalError
 from wade.utils.templates import get_templates_dir
 
-_INTENTS = ("", "status", "today", "next", "standup")
+_INTENTS = ("", "status", "today", "next", "standup", "oracle")
 
 
 def targets(hosts: tuple[HostInstall, ...]) -> tuple[PersonalSkills, ...]:
@@ -40,7 +40,17 @@ def shortcuts(skills: PersonalSkills) -> str:
     )
 
 
+def oracle_skill(name: str = "wade-oracle", *, repo: str | None = None) -> str:
+    text = (get_templates_dir() / "personal" / "oracle.md").read_text(encoding="utf-8")
+    args = [sys.executable, "-I", "-m", "wade", "oracle", "--json"]
+    if repo:
+        args += ["--repo", repo]
+    return text.replace("{name}", name).replace("{briefing}", shlex.join(args))
+
+
 def _render(host: Host, intent: str) -> bytes:
+    if intent == "oracle":
+        return oracle_skill(_name(host, intent)).encode()
     folder = get_templates_dir() / "personal"
     file = folder / ("shortcut.md" if intent else "wade/SKILL.md")
     command = shlex.join([sys.executable, "-I", "-m", "wade"])
