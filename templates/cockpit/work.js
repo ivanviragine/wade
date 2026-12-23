@@ -39,12 +39,11 @@ function showOutcome(node, result) {
   }
 }
 
-async function runControl(control, input, output, button) {
-  const payload = {id: control.id};
-  if (input) {
-    if (!input.reportValidity()) return;
-    payload.task_id = input.value;
-  }
+// `collect` returns what the developer entered, or nothing while it is incomplete.
+async function runControl(control, collect, output, button) {
+  const extra = collect ? collect() : {};
+  if (!extra) return;
+  const payload = {id: control.id, ...extra};
   const group = button.parentElement;
   group.disabled = true;
   button.disabled = true;
@@ -53,14 +52,21 @@ async function runControl(control, input, output, button) {
   try {
     const result = await request("action", payload);
     if (result.job) {
-      return openJob(result.job);
+      openJob(result.job);
+      return result.job;
+    }
+    if (result.refused) {
+      output.className = "gap";
+      output.textContent = result.message;
+      button.disabled = false;
+      return;
     }
     showOutcome(output, result);
     if (result.command || result.recovery) button.disabled = false;
   } catch {
     button.disabled = false;
     output.className = "gap";
-    output.textContent = input ? "Check the task ID and branch. Refresh if the link changed."
+    output.textContent = payload.task_id ? "Check the task ID and branch. Refresh if the link changed."
       : "Could not confirm this action. Refresh before retrying.";
   } finally {
     group.disabled = false;
@@ -74,7 +80,7 @@ function controls(options, lead) {
   for (const control of options) {
     const input = control.kind === "link" ? el("input","task-id") : null;
     const button = action(control === lead ? "primary" : "secondary",
-      () => runControl(control, input, feedback, button),
+      () => runControl(control, input && (() => input.reportValidity() && {task_id: input.value}), feedback, button),
       icon(input ? "link" : "arrow"), control.label);
     if (input) {
       input.placeholder = "Task ID";
@@ -110,11 +116,146 @@ function jobBox(card) {
   return box;
 }
 
+// Keep a half-made choice when the page is drawn again. What was typed belongs to the PR.
+// The chosen findings belong to one delivery, and the next one starts a new list.
+const drafts = new Map();
+function draft(card, row) {
+  const id = row.project + " " + row.delivery.pr?.number;
+  const run = row.delivery.run_id;
+  const kept = drafts.get(id) || {text: "", sent: null};
+  drafts.set(id, kept);
+  if (kept.run !== run) {
+    Object.assign(kept, {run, read: false, ask: false, seen: new Set(), added: new Set(), skip: new Set(),
+      open: new Set(), keep: new Set()});
+  }
+  // Once a run starts it holds the text. A declined request leaves it here.
+  if (kept.sent && jobsFor(card).find(job => job.id === kept.sent)?.run_id) Object.assign(kept, {text: "", sent: null});
+  return kept;
+}
+
+function check(on, change, ...content) {
+  const input = el("input");
+  input.type = "checkbox";
+  input.checked = on;
+  input.onchange = () => change(input.checked);
+  return el("label", "option", input, span("", ...content));
+}
+const toggle = (set, id, on) => on ? set.add(id) : set.delete(id);
+
+// The first reading selects what fits in one run. Anything that arrives later waits to be chosen.
+function arrive(found, kept) {
+  const first = !kept.read;
+  kept.read = true;
+  found.items.forEach((item, i) => {
+    const mark = item.id + " " + item.revision;
+    // Permission to resolve needs its own choice, even in a conversation read before.
+    if (item.can_resolve && !item.resolved && !kept.open.has(item.id)) {
+      kept.open.add(item.id);
+      if (!first) kept.keep.add(item.id);
+    }
+    if (kept.seen.has(mark)) return;
+    kept.seen.add(mark);
+    if (first && i < found.most) return;
+    kept.skip.add(item.id);
+    if (first) return;
+    kept.keep.add(item.id);
+    kept.added.add(item.id);
+  });
+}
+
+function finding(item, kept) {
+  const [first, ...rest] = item.text.trim().split("\n");
+  const where = [item.source === "report" ? "WADE review" : "GitHub", ...item.paths].join(" · ");
+  const text = rest.join("\n").trim();
+  return el("li", "finding",
+    check(!kept.skip.has(item.id), on => toggle(kept.skip, item.id, !on), first),
+    span("meta", muted(where), kept.added.has(item.id) && tag("New since you chose", "amber"), item.outdated && tag("Outdated"), item.resolved && tag("Resolved, look again", "amber"),
+      item.url && link("Open thread", item.url)),
+    text && el("details", "", el("summary", "", "Full text"), el("pre", "note", text)),
+    item.can_resolve && !item.resolved && check(!kept.keep.has(item.id), on => toggle(kept.keep, item.id, !on),
+      "Resolve the thread after a verified fix"));
+}
+
+// What reviewers left open. The job reads it again and stops if a reply has arrived since.
+function corrections(card, row, control) {
+  const run = row.delivery.run_id;
+  const kept = draft(card, row);
+  const body = div("", muted("Reading the open feedback…"));
+  let asked = 0;
+  async function read() {
+    const turn = ++asked;
+    // A slow answer must not change the choices in a newer list.
+    const late = () => !body.isConnected || turn !== asked;
+    try {
+      const found = await request("feedback", {project: row.project, run});
+      if (late()) return;
+      arrive(found, kept);
+      const output = muted("");
+      output.setAttribute("role", "status");
+      const button = action("primary", () => runControl(control, () => {
+        const findings = found.items.filter(item => !kept.skip.has(item.id)).map(({id, revision, can_resolve, resolved}) =>
+          ({id, revision, resolve: can_resolve && !resolved && !kept.keep.has(id)}));
+        if (!findings.length) {
+          output.textContent = "Choose at least one finding.";
+          return null;
+        }
+        if (findings.length > found.most) {
+          output.textContent = "Choose up to " + found.most + " findings for one run.";
+          return null;
+        }
+        return {follow_up: {head: found.head, findings, request_review: Boolean(found.reviewers) && kept.ask}};
+      }, output, button), icon("arrow"), control.label);
+      body.replaceChildren(
+        ...found.previous.map(text => el("p", "gap", text)),
+        found.items.length ? el("ul", "findings", ...found.items.map(item => finding(item, kept)))
+          : muted("No open threads or WADE findings. Read other comments on GitHub."),
+        found.reviewers && found.items.length ? check(kept.ask, on => { kept.ask = on; },
+          "Ask " + found.reviewers + " to review the result · " + countOf(found.remaining, "round") + " left") : "",
+        div("actions", found.items.length ? button : "", action("secondary", read, "Read again")), output);
+    } catch {
+      if (late()) return;
+      body.replaceChildren(muted("Could not read the feedback."), action("text-button", read, "Try again"));
+    }
+  }
+  read();
+  const box = el("section", "follow-up", el("h3", "", "Feedback"), body);
+  box.reread = read;
+  return box;
+}
+
+function moreWork(card, row, control) {
+  const kept = draft(card, row);
+  const input = el("textarea");
+  input.rows = 4;
+  input.maxLength = 32000;
+  input.required = true;
+  input.value = kept.text;
+  input.setAttribute("aria-label", "What should change?");
+  input.oninput = () => { kept.text = input.value; };
+  const output = muted("");
+  output.setAttribute("role", "status");
+  const collect = () => {
+    input.value = input.value.trim();
+    return input.reportValidity() && {follow_up: {text: input.value}};
+  };
+  const button = action("primary", async () => {
+    kept.sent = await runControl(control, collect, output, button) || kept.sent;
+  }, icon("arrow"), control.label);
+  const box = el("details", "follow-up", el("summary", "", "Ask for more changes"),
+    muted("Describe what to add or change. WADE continues this PR and checks the result again."), input,
+    div("actions", button), output);
+  box.open = Boolean(kept.text);
+  return box;
+}
+
 const busy = card => jobsFor(card).some(job => job.live);
 
 function guide(card, row, options) {
   const run = row.delivery.run_id;
   const body = div("", muted("Reading the current stage…"));
+  const extra = div("");
+  const forms = {feedback: corrections, work: moreWork};
+  let shown = "";
   let timer;
   let latest;
   let asked = 0;
@@ -122,7 +263,15 @@ function guide(card, row, options) {
     if (!latest) return;
     // A running action shows its own stages above. Offer nothing else until it ends.
     const idle = !busy(card);
-    const offers = latest.offers.map(kind => options.find(c => c.kind === kind)).filter(Boolean);
+    const offered = latest.offers.map(kind => options.find(c => c.kind === kind)).filter(Boolean);
+    const offers = offered.filter(c => !forms[c.kind]);
+    // These hold the developer's own choices, so only draw them again when they come or go.
+    const follow = idle ? offered.filter(c => forms[c.kind]) : [];
+    const key = follow.map(c => c.id).join();
+    if (key !== shown) {
+      shown = key;
+      extra.replaceChildren(...follow.map(c => forms[c.kind](card, row, c)));
+    }
     const rest = options.filter(c => ["task", "pr", "resume"].includes(c.kind));
     const all = [...offers, ...rest];
     body.replaceChildren(stepList(latest.steps),
@@ -138,8 +287,11 @@ function guide(card, row, options) {
       const next = await request("guide", {project: row.project, run});
       // A slow answer must not replace a newer one.
       if (!body.isConnected || turn !== asked) return;
+      const moved = latest && latest.open_threads !== next.open_threads;
       latest = next;
       draw();
+      // The list must not lag behind the count above it. Earlier choices stay.
+      if (moved) for (const form of extra.children) form.reread?.();
       const pull = card.work.pulls.find(p => p.key.number === row.delivery.pr?.number);
       const known = pull?.state;
       const mark = run + next.state;
@@ -169,10 +321,13 @@ function guide(card, row, options) {
   updates.push(() => {
     if (idle === !busy(card)) return;
     idle = !idle;
+    const [job] = jobsFor(card);
+    // It started a newer delivery. The refreshed page reads that one.
+    if (idle && job?.run_id && job.run_id !== run) return;
     draw();
   });
   read();
-  return body;
+  return div("", body, extra);
 }
 
 function delivery(card, row, options) {

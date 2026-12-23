@@ -269,6 +269,21 @@ A card's `key` comes from its task, then its PR, then its checkout. `aliases`
 keeps the earlier addresses, so a page and its running action survive a new
 link or PR.
 
+`/api/feedback` reads one PR's threads and saved findings the same way. A
+click sends the head and each finding's revision, never its text. The job
+reads the PR again and refuses if any of them changed. The endpoint reads the
+PR saved on the run, never the checkout's current origin. `Click.follow_up` is
+the only free text or selection the page can send with an action. `select`
+checks that it fits the control. `jobs.launch` joins a second click on the
+same action. It refuses a different action or follow-up on that PR, because
+the open question is about something else. Start and Resume still join
+whichever action owns the run. `controller._taken` reports a follow-up that
+lost its claim to another delivery, which never saw these instructions.
+
+`publication._readiness` compares a draft PR with the state its approval
+covered. A PR that became a draft since then needs a new decision before WADE
+marks it ready. The answer ends once the PR is seen ready again. `authorize` names the promotion when the PR was already a draft.
+
 `Run.update_only` marks a run that only merges its base. It skips the writer,
 goes straight to closing and refuses a draft PR, including one that changed
 during the review. A conflict parks it, and the next resume asks before opening

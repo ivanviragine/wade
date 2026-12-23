@@ -65,8 +65,9 @@ _LIMITS = {
     "/api/today": 4096,
     "/api/report": 4096,
     "/api/guide": 4096,
+    "/api/feedback": 4096,
     "/api/accounts": 4096,
-    "/api/action": 4096,
+    "/api/action": 256 * 1024,  # A long description of more work, escaped.
     "/api/jobs": 4096,
     "/api/job": 4096,
     "/api/answer": 256 * 1024,  # A long written answer, escaped.
@@ -119,11 +120,19 @@ class CockpitServer(ThreadingHTTPServer):
         if local := cockpit_actions.local_action(op):
             return local
         if not self.launches:
+            message = "Continue in a separate interactive terminal."
+            if op.control.kind == "feedback":
+                message += (
+                    " Choose the findings, threads to resolve and review request again there."
+                )
             return Outcome(
-                message="Continue in a separate interactive terminal.",
+                message=message,
                 command=cockpit_actions.continuation(op),
             )
-        return Outcome(message=op.control.label, job=cockpit_actions.launch(op).id)
+        try:
+            return Outcome(message=op.control.label, job=cockpit_actions.launch(op).id)
+        except JobError as exc:
+            return Outcome(message=str(exc), refused=True)
 
     def setup(self, op: SetupOperation) -> Outcome:
         """Local settings need no network, so an offline page can still change them."""
@@ -222,14 +231,15 @@ class _Request(BaseHTTPRequestHandler):
             finally:
                 ui.account_lock.release()
             return self._reply(200, payload.encode(), "application/json")
-        if self.path == "/api/guide":
+        if self.path in ("/api/guide", "/api/feedback"):
             # Waiting for GitHub must not hold up a refresh, an action or another tab.
             view = ui.view
             if view is None:
                 return self._reply(409)
             try:
                 selected = GuideRequest.model_validate_json(body)
-                payload = cockpit.guide(view, selected).model_dump_json()
+                read = cockpit.guide if self.path == "/api/guide" else cockpit.findings
+                payload = read(view, selected).model_dump_json()
             except registration.PERSONAL_ERRORS:
                 return self._reply(400)
             except Exception:

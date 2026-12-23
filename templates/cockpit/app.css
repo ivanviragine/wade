@@ -267,7 +267,15 @@ dialog::backdrop {background:#18292747}
 .note {margin:0 0 10px; font:12px/1.6 var(--mono); white-space:pre-wrap; overflow-wrap:anywhere; color:var(--sub);
   max-height:260px; overflow:auto}
 .prose {white-space:pre-wrap}
-.question textarea {display:block; width:100%; margin-top:12px; padding:9px 11px; resize:vertical;
+.follow-up {border-top:1px solid var(--line); margin-top:18px; padding-top:16px}
+.follow-up summary {font-weight:600}
+.follow-up .actions {margin-top:14px}
+.findings {list-style:none; margin:4px 0 14px; padding:0}
+.finding {border-bottom:1px solid var(--line); padding:4px 0 14px}
+.finding > * + * {margin-left:26px}
+.finding .meta {align-items:baseline}
+.finding .note {max-height:320px; overflow:auto; margin-top:8px}
+.follow-up textarea,.question textarea {display:block; width:100%; margin-top:12px; padding:9px 11px; resize:vertical;
   border:1px solid var(--input-border); border-radius:8px}
 .option {display:flex; align-items:baseline; gap:10px; margin-top:10px; cursor:pointer}
 .option input {width:auto; height:auto; flex:none}

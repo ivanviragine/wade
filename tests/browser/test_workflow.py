@@ -11,10 +11,16 @@ from typing import Any
 import pytest
 from playwright.sync_api import expect
 
-from tests.integration import test_daily, test_delivery_status, test_pr_coordination
+from tests.integration import (
+    test_daily,
+    test_delivery_status,
+    test_pr_coordination,
+    test_work_page,
+)
 from tests.integration.delivery_project import fake_writer
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_delivery import SUBMIT, Host
+from tests.integration.test_feedback import Conversations, point
 from tests.integration.test_jobs import _CHILD as CHILD
 from tests.integration.test_jobs import Page as Api
 from tests.integration.test_jobs import deliver, reload, until
@@ -25,6 +31,7 @@ from wade.services.cockpit_server import CockpitServer
 
 project = test_daily.project
 site = test_pr_coordination.site
+talk = test_work_page.talk
 _CONFIRM = approval.confirm_action
 
 
@@ -111,17 +118,43 @@ def test_two_tasks_run_while_one_waits_and_the_other_is_stopped(
     assert reload(busy).state == "stopped"
 
 
+def work_through(monkeypatch: pytest.MonkeyPatch, visit: Callable[[CockpitServer], None]) -> None:
+    """One visit on another thread. Its jobs need this one, where the fixtures apply."""
+    monkeypatch.setattr(approval, "confirm_action", _CONFIRM)
+    monkeypatch.setattr(job_worker, "under_agent", lambda: False)
+    monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
+    monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
+    common = personal.by_alias("client").common_dir
+    problems: list[BaseException] = []
+
+    def visitor(ui: CockpitServer) -> None:
+        try:
+            visit(ui)
+        except BaseException as exc:
+            problems.append(exc)
+            for job in jobs.history([common]):
+                if jobs.live(job):
+                    jobs.request(job, "stop")
+
+    with CockpitServer("client", offline=False, quota=None) as ui, browser(ui):
+        ui.launches = True
+        thread = threading.Thread(target=visitor, args=(ui,))
+        thread.start()
+        while thread.is_alive():
+            for job in jobs.history([common]):
+                if job.state == "starting":
+                    job_worker.main(str(common), job.id)
+            thread.join(0.1)
+        if problems:
+            raise problems[0]
+
+
 def test_a_task_page_guides_the_published_pr_to_its_merge(
     site: GitHub, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     test_delivery_status.register(monkeypatch)
     test_delivery_status.github_view(site.host, monkeypatch)
     test_pr_coordination.deliver(site, monkeypatch)
-    monkeypatch.setattr(approval, "confirm_action", _CONFIRM)
-    monkeypatch.setattr(job_worker, "under_agent", lambda: False)
-    monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
-    monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
-    common = personal.by_alias("client").common_dir
 
     def visit(ui: CockpitServer) -> None:
         with tab(ui) as web:
@@ -154,28 +187,7 @@ def test_a_task_page_guides_the_published_pr_to_its_merge(
             expect(web.get_by_role("button", name="Clean up")).to_be_visible()
             expect(web.locator("#view")).to_contain_text("Finished")
 
-    problems: list[BaseException] = []
-
-    def visitor(ui: CockpitServer) -> None:
-        try:
-            visit(ui)
-        except BaseException as exc:
-            problems.append(exc)
-            for job in jobs.history([common]):
-                if jobs.live(job):
-                    jobs.request(job, "stop")
-
-    with CockpitServer("client", offline=False, quota=None) as ui, browser(ui):
-        ui.launches = True
-        thread = threading.Thread(target=visitor, args=(ui,))
-        thread.start()
-        # The job needs this thread, where the fixtures apply.
-        until(lambda: problems or jobs.history([common]), 120)
-        if not problems:
-            job_worker.main(str(common), jobs.history([common])[0].id)
-        thread.join()
-        if problems:
-            raise problems[0]
+    work_through(monkeypatch, visit)
     assert site.host.pull["state"] == "MERGED" and site.host.saved().checkout.exists()
 
 
@@ -211,3 +223,69 @@ def test_set_up_a_new_checkout_in_settings(
             panel.get_by_role("button", name="Apply").click()
             expect(web.locator(".settings-feedback")).to_contain_text("Personal setup saved")
     assert personal.by_alias("demo").root == project
+
+
+def test_choose_feedback_without_losing_what_was_typed(
+    site: GitHub, talk: Conversations, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(site.host, monkeypatch)
+
+    def visit(ui: CockpitServer) -> None:
+        with tab(ui) as web:
+            web.get_by_role("button", name="Duplicate retries").first.click()
+            findings = web.locator(".finding")
+            expect(findings).to_have_count(3)
+            findings.nth(1).get_by_label("Check case 2").uncheck()
+            findings.nth(2).get_by_label("Resolve the thread").uncheck()
+            web.get_by_text("Ask for more changes").click()
+            more = web.get_by_label("What should change?")
+            more.fill("Cover the empty case")
+            web.get_by_role("button", name="Refresh", exact=True).click()
+            expect(web.locator("#notice")).to_be_empty()
+            expect(more).to_have_value("Cover the empty case")
+            expect(findings.nth(1).get_by_label("Check case 2")).not_to_be_checked()
+            # A thread that opens meanwhile waits for its own choice.
+            talk.items.append(point(4))
+            web.get_by_role("button", name="Read again").click()
+            expect(findings).to_have_count(4)
+            expect(findings.nth(3)).to_contain_text("New since you chose")
+            expect(findings.nth(3).get_by_label("Check case 4")).not_to_be_checked()
+            expect(findings.nth(0).get_by_label("Check case 1")).to_be_checked()
+            # The guide's own reading brings in another one.
+            talk.items.append(point(5))
+            web.get_by_role("button", name="Check again").click()
+            expect(findings).to_have_count(5)
+            expect(findings.nth(4).get_by_label("Check case 5")).not_to_be_checked()
+            web.get_by_role("button", name="Address selected").click()
+            panel = web.locator("#job")
+            expect(panel).to_contain_text("Investigate 2 selected findings")
+            expect(panel).to_contain_text("unchanged threads 1.")
+            panel.get_by_role("button", name="No", exact=True).click()
+            panel.get_by_role("button", name="Back to work").click()
+            # Nothing started, so the same choices are still there.
+            expect(more).to_have_value("Cover the empty case")
+            expect(findings.nth(1).get_by_label("Check case 2")).not_to_be_checked()
+            assert not talk.writes
+
+            def approve(name: str, detail: str) -> None:
+                web.get_by_role("button", name=name).click()
+                expect(panel.locator("dl")).to_contain_text(detail)
+                panel.get_by_role("button", name="Start").click()
+                expect(panel.locator("#job-head")).to_contain_text("Finished", timeout=60_000)
+                panel.get_by_role("button", name="Back to work").click()
+
+            approve("Address selected", "1. reviewer: Check case 1")
+            assert talk.writes == ["T1"]
+            # A new delivery of the same PR. The other request was never sent.
+            expect(more).to_have_value("Cover the empty case")
+            approve("Start this work", "Cover the empty case")
+            expect(more).to_have_value("")
+
+    fake_writer(
+        site.host.root,
+        monkeypatch,
+        f"echo more >> fix.py\n{SUBMIT} --fixed '1=covered' --fixed '2=covered' > ../reply"
+        f" || {SUBMIT} > ../reply\n",
+    )
+    work_through(monkeypatch, visit)

@@ -64,7 +64,13 @@ def _name(job_id: str) -> str:
 def save(job: Job) -> None:
     job.updated = datetime.now(UTC)
     if not safe_state.atomic_write_state_file(
-        job.common, _JOBS, _name(job.id), job.model_dump_json().encode(), max_bytes=_LIMIT
+        job.common,
+        _JOBS,
+        _name(job.id),
+        # An older WADE can still read a record that uses none of the newer fields.
+        # A settings change has a required alias that can be null.
+        job.model_dump_json(exclude_none=isinstance(job.request, JobRequest)).encode(),
+        max_bytes=_LIMIT,
     ):
         raise JobError("Cannot save this action. Check the Git directory and disk space.")
 
@@ -146,6 +152,16 @@ def _joins(job: Job, asked: JobRequest | SetupOperation) -> bool:
     )
 
 
+def _covers(job: Job, asked: JobRequest | SetupOperation) -> bool:
+    """Whether approving this action does what was asked, and nothing else."""
+    if not isinstance(asked, JobRequest) or not isinstance(job.request, JobRequest):
+        return True
+    if asked.kind in ("start", "resume"):
+        # A follow-up that started its own delivery is what Resume would continue.
+        return job.request.kind in ("start", "resume") or job.run_id == asked.run_id
+    return (job.request.kind, job.request.follow_up) == (asked.kind, asked.follow_up)
+
+
 def launch(
     request: JobRequest | SetupOperation, *, label: str, subject: str, work: str = ""
 ) -> Job:
@@ -155,6 +171,12 @@ def launch(
         for job in history([common]):
             if live(job):
                 if _joins(job, request):
+                    if not _covers(job, request):
+                        # Its question is about something else.
+                        raise JobError(
+                            f"Another action is working on this PR: {job.label}. "
+                            "Finish it first. Your choices are kept."
+                        )
                     return job
             elif job.state == "starting":
                 _never_started(job)  # A slow process must not run beside its replacement.

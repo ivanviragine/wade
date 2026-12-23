@@ -252,11 +252,21 @@ def _include_edits(run: Run) -> bool:
     return True
 
 
+def _taken(run: Run, owner: Run) -> Reply:
+    """The other delivery never saw a follow-up's instructions, so it cannot stand for them."""
+    if run.instructions:
+        raise DeliveryError(
+            f"Another delivery on {owner.branch} started first. Your request was not sent. "
+            "Repeat it when that one finishes."
+        )
+    return handoff.progress(owner)
+
+
 def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
     previous_writer = run.writer
     owner = records.claim(run, resume=resume)
     if owner is not run:
-        return handoff.progress(owner)
+        return handoff.progress(owner) if resume else _taken(run, owner)
     try:
         planning_needed = run.preview.recipe.planning == "new" and not run.preview.plan
         if resume and run.prepared:
@@ -355,7 +365,7 @@ def start(path: Path, request: Preview, advance: Advance, *, continuation: str) 
 def launch(run: Run, advance: Advance, *, continuation: str) -> Reply:
     existing = records.conflict(run)
     if existing:
-        return handoff.progress(existing)
+        return _taken(run, existing)
     if not run.prepared:
         candidate.ensure_available(run)
     if not preparation.authorize(run, continuation):

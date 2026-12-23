@@ -15,6 +15,7 @@ from wade.models.cockpit import (
     Accounts,
     AccountWindow,
     Card,
+    Findings,
     Guide,
     GuideRequest,
     Offer,
@@ -27,6 +28,7 @@ from wade.models.cockpit import (
 from wade.models.outcomes import Execution
 from wade.models.published import PullHealth, ReviewStatus
 from wade.models.run import Run
+from wade.providers import delivery as github
 from wade.providers import published
 from wade.services import (
     associations,
@@ -38,7 +40,13 @@ from wade.services import (
     personal,
     time_planning,
 )
-from wade.services.delivery import coordination, merging, records, steps
+from wade.services.delivery import (
+    coordination,
+    feedback,
+    merging,
+    records,
+    steps,
+)
 from wade.services.project_setup import SETUP_ERRORS
 
 
@@ -173,19 +181,22 @@ def _offers(
     found: list[Offer] = [] if blockers else ["merge"]
     if review.actions or review.magoo_available:
         found.append("review")
+    # New work and feedback come after what can finish this PR.
+    more: tuple[Offer, ...] = (
+        ("feedback", "work") if feedback.outstanding(run.common, health) else ("work",)
+    )
     if health.pr.draft:
-        return tuple(found)
+        return (*found, *more)
     delivered = (run.trusted or run.preview.target).revision
     stuck = health.merge_state in ("BEHIND", "DIRTY") or health.mergeable == "CONFLICTING"
     if stuck:
         found.insert(0, "update")
     elif health.base_head != delivered:
         found.append("update")
-    return tuple(found)
+    return (*found, *more)
 
 
-def guide(view: Overview, selected: GuideRequest) -> Guide:
-    """Read one delivery's place in its recipe again. Changes nothing here or on GitHub."""
+def _selected(view: Overview, selected: GuideRequest) -> tuple[Registration, Run]:
     project = _project(view, selected.project)
     place = next(
         (
@@ -206,6 +217,34 @@ def guide(view: Overview, selected: GuideRequest) -> Guide:
         or not associations.permitted(run.preview, rules)
     ):
         raise personal.PersonalError("Refresh this work first.")
+    return project, run
+
+
+def findings(view: Overview, selected: GuideRequest) -> Findings:
+    """Every open thread and saved finding on this PR. Reading them starts nothing."""
+    project, run = _selected(view, selected)
+    if view.offline or run.phase != "published" or not run.pr:
+        raise personal.PersonalError("Refresh this work first.")
+    # The checkout's origin can change. Read the PR this work delivered, and no other.
+    pr = github.read(run.pr)
+    if pr.state != "OPEN" or not run.matches_pr(pr):
+        raise personal.PersonalError("Refresh this work first.")
+    inbox = feedback.inspect(project.root, pr)
+    if not inbox.saved or inbox.saved.id != run.id:
+        raise personal.PersonalError("Refresh this work first.")
+    ask = coordination.recipients(run.preview.recipe.pr_review)
+    return Findings(
+        head=inbox.head,
+        items=inbox.items,
+        previous=inbox.previous,
+        reviewers=ask if inbox.remaining > 0 and not inbox.draft else "",
+        remaining=inbox.remaining,
+    )
+
+
+def guide(view: Overview, selected: GuideRequest) -> Guide:
+    """Read one delivery's place in its recipe again. Changes nothing here or on GitHub."""
+    _, run = _selected(view, selected)
     now = datetime.now(UTC)
     if view.offline or run.phase != "published" or not run.pr:
         stopped = run.phase == "parked" and run.next_action
