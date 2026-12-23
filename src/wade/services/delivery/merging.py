@@ -49,7 +49,12 @@ def blockers(health: PullHealth, review: ReviewStatus) -> list[str]:
             for r in health.reviews
             if r.head == pr.head
         ):
-            blocked.append("Address the requested changes in this PR's feedback.")
+            # A review can ask for changes in its summary alone, without a thread to answer.
+            blocked.append(
+                "Address the requested changes in this PR's feedback."
+                if health.unresolved or health.truncated
+                else "A reviewer requested changes. Read the review on GitHub."
+            )
     return blocked
 
 

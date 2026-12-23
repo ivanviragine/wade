@@ -54,6 +54,12 @@ async function runControl(control, collect, output, button) {
     if (result.job) {
       return openJob(result.job);
     }
+    if (result.refused) {
+      output.className = "gap";
+      output.textContent = result.message;
+      button.disabled = false;
+      return;
+    }
     showOutcome(output, result);
     if (result.command || result.recovery) button.disabled = false;
   } catch {
@@ -117,7 +123,7 @@ function jobBox(card) {
 
 // Keep a half-made choice when the page is drawn again.
 const drafts = new Map();
-const draft = run => drafts.get(run) || drafts.set(run, {skip: new Set(), keep: new Set(), text: "", ask: false}).get(run);
+const draft = run => drafts.get(run) || drafts.set(run, {seen: new Set(), added: new Set(), skip: new Set(), keep: new Set(), text: "", ask: false}).get(run);
 
 function check(on, change, ...content) {
   const input = el("input");
@@ -128,13 +134,28 @@ function check(on, change, ...content) {
 }
 const toggle = (set, id, on) => on ? set.add(id) : set.delete(id);
 
+// The first reading selects what fits in one run. Anything that arrives later waits to be chosen.
+function arrive(found, kept) {
+  const first = !kept.seen.size;
+  found.items.forEach((item, i) => {
+    const mark = item.id + " " + item.revision;
+    if (kept.seen.has(mark)) return;
+    kept.seen.add(mark);
+    if (first && i < found.most) return;
+    kept.skip.add(item.id);
+    if (first) return;
+    kept.keep.add(item.id);
+    kept.added.add(item.id);
+  });
+}
+
 function finding(item, kept) {
   const [first, ...rest] = item.text.trim().split("\n");
   const where = [item.source === "report" ? "WADE review" : "GitHub", ...item.paths].join(" · ");
   const text = rest.join("\n").trim();
   return el("li", "finding",
     check(!kept.skip.has(item.id), on => toggle(kept.skip, item.id, !on), first),
-    span("meta", muted(where), item.outdated && tag("Outdated"), item.resolved && tag("Resolved, look again", "amber"),
+    span("meta", muted(where), kept.added.has(item.id) && tag("New since you chose", "amber"), item.outdated && tag("Outdated"), item.resolved && tag("Resolved, look again", "amber"),
       item.url && link("Open thread", item.url)),
     text && el("details", "", el("summary", "", "Full text"), el("pre", "note", text)),
     item.can_resolve && !item.resolved && check(!kept.keep.has(item.id), on => toggle(kept.keep, item.id, !on),
@@ -149,6 +170,7 @@ function corrections(row, control) {
   async function read() {
     try {
       const found = await request("feedback", {project: row.project, run});
+      arrive(found, kept);
       const output = muted("");
       output.setAttribute("role", "status");
       const button = action("primary", () => runControl(control, () => {
@@ -156,6 +178,10 @@ function corrections(row, control) {
           ({id, revision, resolve: can_resolve && !resolved && !kept.keep.has(id)}));
         if (!findings.length) {
           output.textContent = "Choose at least one finding.";
+          return null;
+        }
+        if (findings.length > found.most) {
+          output.textContent = "Choose up to " + found.most + " findings for one run.";
           return null;
         }
         return {follow_up: {head: found.head, findings, request_review: Boolean(found.reviewers) && kept.ask}};

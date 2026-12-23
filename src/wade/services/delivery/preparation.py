@@ -192,6 +192,12 @@ def authorize(run: Run, continuation: str) -> bool:
             extra += f" Update origin/{run.pr_branch}{ready}."
     if run.feedback:
         extra = (extra + " " + feedback.authorization(run.feedback)).strip()
+    elif (
+        run.publication.confirmed
+        and run.publication.confirmed.draft
+        and not (request.scaffold or run.adoption)
+    ):
+        extra = ("Mark the PR ready after checks. " + extra).strip()
     if run.update_only:
         latest = f"Merge the latest {request.target.base} first."
         extra = f"{latest} Start a writer only for repairs. {extra}".strip()

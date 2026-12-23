@@ -66,15 +66,8 @@ def _reports(pr: Pull) -> tuple[FeedbackItem, ...]:
     return tuple(items)
 
 
-def outstanding(health: PullHealth) -> bool:
-    """Whether a look at the full conversations is worthwhile."""
-    return bool(health.unresolved or health.truncated or _reports(health.pr))
-
-
-def inspect(path: Path, pr: Pull) -> Inbox:
-    _, common = checkout_locations(path)
-    runs = list(records.pr_runs(common, pr))
-    active = next((r for r in runs if r.phase != "published" or records.busy(r)), None)
+def _earlier(runs: list[Run]) -> tuple[set[str], tuple[str, ...]]:
+    """Threads to look at again, even if resolved, and the last answer to each claim."""
     previous = []
     revisit = set()
     seen = set()
@@ -91,6 +84,22 @@ def inspect(path: Path, pr: Pull) -> Inbox:
                 revisit.add(item.id)
             if state in ("changed", "unconfirmed", "pending", "disputed"):
                 previous.append(f"{item.url or item.id} · {state} · {response.evidence}")
+    return revisit, tuple(previous)
+
+
+def outstanding(common: Path, health: PullHealth) -> bool:
+    """Whether a look at the full conversations is worthwhile."""
+    if health.unresolved or health.truncated or _reports(health.pr):
+        return True
+    revisit, _ = _earlier(list(records.pr_runs(common, health.pr)))
+    return bool(revisit)
+
+
+def inspect(path: Path, pr: Pull) -> Inbox:
+    _, common = checkout_locations(path)
+    runs = list(records.pr_runs(common, pr))
+    active = next((r for r in runs if r.phase != "published" or records.busy(r)), None)
+    revisit, previous = _earlier(runs)
     threads = [t for t in github.threads(pr) if not t.resolved or t.id in revisit]
     budget = records.pr_budget(pr, None)
     return Inbox(
@@ -102,7 +111,7 @@ def inspect(path: Path, pr: Pull) -> Inbox:
         items=(*threads, *_reports(pr)),
         remaining=budget.limit - len(budget.heads),
         limit=budget.limit,
-        previous=tuple(previous),
+        previous=previous,
         active=active.id if active else None,
         saved=active or (runs[0] if runs else None),
     )
