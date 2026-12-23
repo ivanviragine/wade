@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shlex
+from collections.abc import Iterable
 from pathlib import Path
 
 from wade.git.checkout import checkout_locations
@@ -115,8 +116,8 @@ def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
     return tuple(choices)
 
 
-def select(view: Overview, click: Click) -> Operation:
-    for card in view.cards:
+def select(view: Overview, click: Click, earlier: Iterable[Overview] = ()) -> Operation:
+    for card in (card for shown in (view, *earlier) for card in shown.cards):
         for choice in card.controls:
             if choice.id == click.id:
                 if (choice.kind == "link") != (click.task_id is not None):
@@ -326,6 +327,7 @@ def _saved_run(target: JobRequest) -> Run:
     project = target.registration
     assert target.run_id
     run = records.load(project.common_dir, target.run_id)
+    jobs.on_branch(run.branch)  # Exclusions apply before the first question.
     current = controller.select(project.root, branch=run.branch)
     if (
         run.root != project.root

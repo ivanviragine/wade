@@ -75,6 +75,7 @@ def test_two_tasks_run_while_one_waits_and_the_other_is_stopped(
         browser(ui),
         tab(ui) as web,
     ):
+        ui.launches = True  # Without the tracker reads of an online page.
         other = web.context.new_page()
         other.goto(ui.url)
         strip = web.locator("#running button")

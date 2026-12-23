@@ -768,12 +768,14 @@ async function attach(control, row) {
 }
 
 async function boot() {
-  await refresh();
-  await watchJobs(() => {
+  // A slow tracker must not hold back an action that waits for an answer.
+  const watching = watchJobs(() => {
     // Fresh evidence replaces the cards, so never pull them from under an open sheet.
     if (detail.open) detail.addEventListener("close", refresh, {once: true});
     else refresh();
   });
+  await refresh();
+  await watching;
   let saved;
   try {saved = JSON.parse(sessionStorage.getItem("wade-terminal"));} catch {}
   if (!saved?.session || !data) return;

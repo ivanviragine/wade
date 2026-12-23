@@ -976,9 +976,10 @@ Running work from the page needs macOS or Linux and a server that you started
 in your own terminal. A server started by an agent or with redirected input
 shows commands to copy instead, and cannot answer a waiting question. With
 `--offline`, you can still save settings and register a project. Deliveries
-show commands to copy. Until a project is registered, its actions are listed
-only when you run `wade ui` or `wade jobs` from that checkout. `wade repo
-remove` asks you to stop running actions first.
+show commands to copy, and one that is already running can be watched or
+stopped, not moved forward. Until a project is registered, its actions are
+listed only when you run `wade ui` or `wade jobs` from that checkout. `wade
+repo remove` asks you to stop running actions first.
 
 Keep the private terminal link to yourself. Use `--no-open` to print it
 without launching the browser. Press Ctrl+C to

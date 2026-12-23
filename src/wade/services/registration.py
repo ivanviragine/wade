@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import shlex
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -27,6 +27,7 @@ from wade.services.personal import (
     tracker,
 )
 from wade.utils.filelock import file_lock
+from wade.utils.safe_state import StateFileUnsafeError
 
 PERSONAL_ERRORS = (ValueError, GitError, OSError)
 
@@ -221,7 +222,9 @@ def _idle(change: PersonalChange) -> Iterator[None]:
     with ExitStack() as held:
         for common in gone:
             if common.is_dir():
-                held.enter_context(jobs.launching(common))
+                # Where WADE cannot write a lock, it cannot start an action either.
+                with suppress(StateFileUnsafeError):
+                    held.enter_context(jobs.launching(common))
                 _check_idle(common)
         yield
 
@@ -234,26 +237,29 @@ def apply(change: PersonalChange, *, command: list[str], confirm: bool) -> tuple
     with _idle(change), file_lock(registered, create_parent=False):
         if change.before != registry():
             raise PersonalError("Registration changed. Repeat the command.")
-        before = {row.file: row for row in change.before.installed}
-        after = {row.file: row for row in change.after.installed}
-        # Stop observing immediately on opt-out even if a host file is unreadable.
-        save_registry(change.after.model_copy(update={"installed": change.before.installed}))
-        installed: list[HostInstall] = []
-        for file in sorted(before.keys() | after.keys()):
-            old, new = before.get(file), after.get(file)
-            try:
-                if old != new or change.refresh_hosts:
-                    personal_hooks.update_host(old, new)
-                if new:
-                    installed.append(new)
-            except (ValueError, OSError) as exc:
-                notices.append(f"{file} · {exc}")
-                if old:
-                    installed.append(old)
-        skills = change.before.skills
-        if change.skill_targets is not None:
-            skills = personal_skills.reconcile(skills, change.skill_targets, notices)
-        save_registry(
-            change.after.model_copy(update={"installed": tuple(installed), "skills": skills})
-        )
+        with jobs.uninterrupted():
+            _install(change, notices)
     return tuple(notices)
+
+
+def _install(change: PersonalChange, notices: list[str]) -> None:
+    before = {row.file: row for row in change.before.installed}
+    after = {row.file: row for row in change.after.installed}
+    # Stop observing immediately on opt-out even if a host file is unreadable.
+    save_registry(change.after.model_copy(update={"installed": change.before.installed}))
+    installed: list[HostInstall] = []
+    for file in sorted(before.keys() | after.keys()):
+        old, new = before.get(file), after.get(file)
+        try:
+            if old != new or change.refresh_hosts:
+                personal_hooks.update_host(old, new)
+            if new:
+                installed.append(new)
+        except (ValueError, OSError) as exc:
+            notices.append(f"{file} · {exc}")
+            if old:
+                installed.append(old)
+    skills = change.before.skills
+    if change.skill_targets is not None:
+        skills = personal_skills.reconcile(skills, change.skill_targets, notices)
+    save_registry(change.after.model_copy(update={"installed": tuple(installed), "skills": skills}))
