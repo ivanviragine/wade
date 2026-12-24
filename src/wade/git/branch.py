@@ -84,6 +84,23 @@ def remote_ref_exists(repo_root: Path, branch_name: str, remote: str = "origin")
     return result.returncode == 0
 
 
+def branch_names(repo_root: Path) -> tuple[str, ...]:
+    """Name the local and ``origin`` branches once each. Reads refs without fetching."""
+    result = _run_git(
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/heads",
+        "refs/remotes/origin",
+        cwd=repo_root,
+        check=False,
+    )
+    names = {
+        ref.removeprefix("refs/heads/").removeprefix("refs/remotes/origin/")
+        for ref in result.stdout.splitlines()
+    }
+    return tuple(sorted(names - {"HEAD"}))
+
+
 def resolve_start_point(repo_root: Path, base_branch: str) -> str | None:
     """Resolve a base branch to a local commit-ish usable as a branch start point.
 

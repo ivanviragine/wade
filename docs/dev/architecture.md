@@ -248,6 +248,14 @@ registered. The job rechecks the checkout and shows the exact change beside
 its question. An unattended server offers a command pinned to the
 installation and path.
 
+`services/ai_choices.py` is the only source of the models and efforts a
+selector offers, on every page. It reads Crossby's registry and asks each
+adapter which efforts a model keeps, so a level that a launch would swap or
+drop is not offered. `templates/cockpit/ai.js` draws the tool, model and
+effort fields from that answer. Other listed values use `combo` in `dom.js`,
+which always allows an unlisted one. Branches come from local refs. Comitia
+names its own recipes; Magoo cannot, so its profile is typed.
+
 A job is one browser action in its own process, so it outlives the page and
 the server. `services/jobs.py` holds both sides.
 

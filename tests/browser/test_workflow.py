@@ -8,8 +8,11 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
+from crossby.ai_tools import AbstractAITool
+from crossby.models.ai import AIToolID
 from playwright.sync_api import expect
 
 from tests.integration import (
@@ -36,6 +39,7 @@ from wade.providers import delivery as github
 from wade.services import approval, job_worker, jobs, personal
 from wade.services.cockpit_server import CockpitServer
 from wade.services.delivery import records
+from wade.utils.http import HTTPClient
 
 project = test_daily.project
 source = test_adopt.source
@@ -402,13 +406,19 @@ def test_deliver_work_that_started_outside_wade(
             expect(form).to_contain_text("1 changed file")
             expect(form).to_contain_text("New task in")
             web.get_by_text("Use another task or title").click()
-            web.get_by_label("Existing task").fill("9999")
+            # The open tasks are listed. Any other ID can still be typed.
+            existing = web.get_by_label("Existing task")
+            expect(existing.locator("option[value='42']")).to_have_count(1)
+            existing.select_option(label="Other task ID…")
+            existing.fill("9999")
             web.get_by_role("button", name="Deliver this work").click()
             expect(form).to_contain_text("Update the proposal to use the task")
             web.get_by_role("button", name="Update").click()
             # A wrong ID never blocks the form that would replace it.
             expect(web.get_by_role("button", name="Deliver this work")).to_have_count(0)
-            web.get_by_label("Existing task").fill("42")
+            existing = web.get_by_label("Existing task")
+            expect(existing.locator("option[value='42']")).to_have_count(1)
+            existing.select_option("42")
             web.get_by_role("button", name="Update").click()
             expect(form).to_contain_text("Duplicate retries")
             web.get_by_role("button", name="Deliver this work").click()
@@ -439,7 +449,7 @@ def test_ask_oracle_and_answer_it_in_the_page(
             web.get_by_role("button", name="Ask Oracle").click()
             web.get_by_label("Your question").fill("What can I finish before lunch?")
             web.get_by_text("Assistant · Claude Code").click()
-            web.get_by_label("Model ID").fill("claude-opus-5.6")
+            web.get_by_label("Model ID").select_option("claude-opus-5.6")
             web.get_by_role("button", name="Save as default").click()
             panel.get_by_role("button", name="Yes").click()
             expect(panel).to_contain_text("Saved your personal Oracle default.")
@@ -482,7 +492,10 @@ def test_set_up_a_new_checkout_in_settings(
         ui.attended = ui.hosts = True
         with tab(ui) as web:
             web.get_by_role("button", name="Set up a project").click()
-            web.get_by_label("Base branch").fill("integration")
+            base = web.get_by_label("Base branch")
+            expect(base.locator("option[value='main']")).to_have_count(1)
+            base.select_option(label="Other branch…")
+            base.fill("integration")
             web.get_by_role("button", name="Review changes").click()
             web.get_by_role("button", name="Continue").click()
             panel = web.locator("#job")
@@ -502,6 +515,74 @@ def test_set_up_a_new_checkout_in_settings(
             panel.get_by_role("button", name="Apply").click()
             expect(web.locator(".settings-feedback")).to_contain_text("Personal setup saved")
     assert personal.by_alias("demo").root == project
+
+
+def test_choose_a_listed_model_or_type_another(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CODEX]))
+    offered = [model.id for model in AbstractAITool.get(AIToolID.CODEX).get_models()]
+    with CockpitServer(None, offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
+        web.get_by_role("button", name="Set up a project").click()
+        web.get_by_role("button", name="AI & models").click()
+        model = web.get_by_label("Complex model", exact=True)
+        # The whole catalog is offered, whatever the field already holds.
+        expect(model.locator("option")).to_have_count(len(offered) + 2)
+        model.select_option(offered[-1])
+        expect(web.locator(".editor-state")).to_have_text("Unsaved changes")
+        expect(
+            web.get_by_label("Complex effort", exact=True).locator("option[value=xhigh]")
+        ).to_have_count(1)
+        model.select_option(label="Other model ID…")
+        web.get_by_label("Complex model", exact=True).fill("gpt-unlisted")
+        web.get_by_role("button", name="Task tracker").click()
+        web.get_by_role("button", name="AI & models").click()
+        expect(web.get_by_label("Complex model", exact=True)).to_have_value("gpt-unlisted")
+
+        # The effort list is the chosen model's own.
+        web.get_by_label("Editing models for").select_option("antigravity-cli")
+        model, effort = (
+            web.get_by_label("Complex model", exact=True),
+            web.get_by_label("Complex effort", exact=True),
+        )
+        model.select_option("gemini-3.1-pro")
+        expect(effort.locator("option")).to_have_text(["Tool default", "Low", "High"])
+        effort.select_option("low")
+        model.select_option("gemini-4-neon")
+        expect(effort).to_have_value("low")
+        expect(effort.locator("option")).to_have_count(5)
+        effort.select_option("xhigh")
+        model.select_option("gemini-3.1-pro")
+        expect(effort).to_have_value("")  # This model has no extra high.
+        model.select_option("")
+        expect(effort).to_be_disabled()  # Antigravity CLI writes the effort into the model.
+        web.get_by_label("Editing models for").select_option("antigravity")
+        expect(web.get_by_label("Complex model", exact=True)).to_be_disabled()
+
+
+def test_choose_a_status_from_the_tracker_list(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "not-a-real-token")
+    listed = [{"status": "open", "type": "open"}, {"status": "building", "type": "custom"}]
+    monkeypatch.setattr(HTTPClient, "get", Mock(return_value={"id": "900", "statuses": listed}))
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        web.get_by_role("button", name="Set up a project").click()
+        web.get_by_role("button", name="Task tracker").click()
+        web.get_by_label("Provider").select_option("clickup")
+        web.get_by_label("List ID").fill("900")
+        web.get_by_role("button", name="Task statuses", exact=True).click()
+        web.get_by_role("button", name="Load statuses").click()
+
+        destination = web.get_by_label("In progress destination")
+        expect(destination.locator("option[value='building']")).to_have_count(1)
+        destination.select_option("building")
+        # The rows that follow the mapping show the new default.
+        expect(web.get_by_label("Work starts status").locator("option").first).to_have_text(
+            "Default · building"
+        )
+        web.get_by_label("PR merged status").select_option("open")
+        expect(web.get_by_label("PR merged action")).to_have_value("suggest")
 
 
 def test_choose_feedback_without_losing_what_was_typed(

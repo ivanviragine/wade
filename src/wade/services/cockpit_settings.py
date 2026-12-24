@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from wade.config.loader import ConfigError
 from wade.config.recipes import recipe_defaults
 from wade.config.status import DEFAULT_NAMES
+from wade.git import branch as git_branch
 from wade.git.checkout import checkout_locations, primary_checkout
 from wade.git.repo import GitError
 from wade.models.activity import PersonalChange
@@ -33,6 +34,7 @@ from wade.models.cockpit_settings import (
 from wade.models.job import Fact, Job
 from wade.models.preferences import Comparison, Directory, Edit
 from wade.services import (
+    ai_choices,
     approval,
     daily,
     jobs,
@@ -41,6 +43,7 @@ from wade.services import (
     project_setup,
     registration,
 )
+from wade.services.delivery import comitia
 
 _CHANGED = "Project or registration changed. Refresh Settings and try again."
 
@@ -108,6 +111,9 @@ def respond(
     if isinstance(request, Inspect):
         return Editor(
             config=preferences.inspect(root),
+            choices=ai_choices.catalog(),
+            branches=git_branch.branch_names(root),
+            profiles=comitia.profiles(root),
             confirmed=project_setup.confirmed_settings(root, project.common) is not None,
             defaults=recipe_defaults(),
             stages=DEFAULT_NAMES,

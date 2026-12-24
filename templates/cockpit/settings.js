@@ -1,4 +1,7 @@
 // Keep drafts in this tab. Only changed keys go to WADE's configuration service.
+import {modelEffort, toolNames, tools} from "./ai.js";
+import {combo} from "./dom.js";
+
 const isMap = value => value && typeof value === "object" && !Array.isArray(value);
 function difference(original, draft) {
   const pairs = [];
@@ -13,11 +16,6 @@ function difference(original, draft) {
   return Object.fromEntries(pairs);
 }
 
-export const tools = {
-  "claude":"Claude Code", "codex":"Codex", "copilot":"GitHub Copilot", "cursor":"Cursor",
-  "antigravity":"Antigravity", "antigravity-cli":"Antigravity CLI", "opencode":"OpenCode",
-  "vscode":"VS Code", "grok":"Grok Build",
-};
 const levels = {easy:"Easy", medium:"Medium", complex:"Complex", very_complex:"Very complex"};
 const trackers = {github:"GitHub Issues", clickup:"ClickUp", markdown:"Markdown"};
 const stages = {todo:"To do", in_progress:"In progress", in_review:"In review", blocked:"Blocked", done:"Done"};
@@ -156,6 +154,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
         showSection();
       },icon(art), title);
       if (key === section) button.setAttribute("aria-current","page");
+      button.disabled = !draft;  // Nothing to show until the project has been read.
       tabs.append(button);
     }
     side.append(tabs,div("location",span("eyebrow","Primary checkout"), el("p","",project.root)));
@@ -278,7 +277,10 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     return [
       panel("Project defaults",
         "Delivery uses the committed settings on the target branch. A new project can start with a locally confirmed setup.",
-        pair(label("Base branch",text(["project","base_branch"],info.config.default_branch || "Repository default"),
+        pair(label("Base branch",combo(info.branches,get("project","base_branch"),
+            value => set(["project","base_branch"],value || undefined),
+            {blank:info.config.default_branch ? "Default · " + info.config.default_branch : "Repository default",
+              hint:"Branch name", other:"Other branch…"}),
             "Use a shared integration branch to collect several PRs."),
           label("Check timeout in seconds",count(["checks","timeout_seconds"],"900"),
             "Applies to each check command."))),
@@ -441,13 +443,9 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     const listId = get("provider","settings","list_id");
     const mapped = clickup || board;
     const panels = [];
-    const suggestions = el("datalist");
-    suggestions.id = "native-statuses";
-    for (const item of lookup.statuses || []) suggestions.append(new Option(item.type || "",item.name));
-    function native(input) {
-      input.setAttribute("list",suggestions.id);
-      return input;
-    }
+    const known = (lookup.statuses || []).map(item => item.name);
+    const native = (value, fallback, change, name) =>
+      combo(known,value,change,{name, blank:"Default · " + fallback, hint:fallback, other:"Other status…"});
     const defaults = key => board && key === "todo" ? ["Todo",...info.stages.todo] : info.stages[key];
     if (mapped) {
       const load = action("secondary",() => browse({list_id:listId}),icon("refresh"),"Load statuses");
@@ -455,18 +453,21 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       const rows = Object.entries(stages).map(([key,title]) => {
         const path = ["provider","status_aliases",key];
         const values = get(...path);
-        const first = native(field(values?.[0],defaults(key)[0], () => update()));
-        first.setAttribute("aria-label",title + " destination");
+        let target = values?.[0] || "";
+        const first = native(target,defaults(key)[0], v => { target = v; update(); },title + " destination");
         const more = field(values?.slice(1).join(", "),values ? "Optional" :
           defaults(key).slice(1).join(", ") || "Optional",() => update());
         more.setAttribute("aria-label",title + " aliases");
         function update() {
           const names = split(more.value,",");
-          const target = first.value.trim();
           set(path, target || names.length ? [target || defaults(key)[0],...names] : undefined);
           more.placeholder = target ? "Optional" : defaults(key).slice(1).join(", ") || "Optional";
-          for (const input of content.querySelectorAll("[data-stage]")) {
-            if (input.dataset.stage === key) input.placeholder = get(...path)?.[0] || defaults(key)[0];
+          for (const box of content.querySelectorAll("[data-stage]")) {
+            if (box.dataset.stage !== key) continue;
+            const now = get(...path)?.[0] || defaults(key)[0];
+            const control = box.firstChild;
+            if (control.tagName === "SELECT") control.options[0].textContent = "Default · " + now;
+            else control.placeholder = now;
           }
         }
         return div("form-row",span("field-name",title),cell("Destination",first),cell("Aliases",more));
@@ -476,7 +477,6 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
         providerWarning(), div("editor-buttons",load,
           hint(load.disabled ? offline ? "Browsing is offline." : "Complete the tracker details first." :
             clickup ? "ClickUp list " + listId : board.owner + " · Project " + board.number)),
-        suggestions,
         lookup.statuses?.length > 0 && div("native-tags", ...lookup.statuses.map(item => tag(item.name))),
         div("form-grid",columns("WADE stage","Destination","Aliases, comma-separated"),...rows)));
     }
@@ -498,15 +498,13 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       let target = hint(provider() === "github" ? "Close issue" : "Close task");
       if (!close) {
         const dest = [...path,"status"];
-        target = native(field(get(...dest),get("provider","status_aliases",stage)?.[0] || defaults(stage)[0], v => {
-          const name = v.trim();
+        target = native(get(...dest),get("provider","status_aliases",stage)?.[0] || defaults(stage)[0], name => {
           if (name && !picker.value) picker.value = "suggest";
           if (name && !get(...path)) set(path,{mode:"suggest"});
           set(dest,name || undefined);
-        }));
+        },title + " status");
         target.dataset.stage = stage;
-        target.setAttribute("aria-label", title + " status");
-        target.disabled = mode === "off";
+        target.firstChild.disabled = mode === "off";
       }
       actions.push(div("form-row",span("field-name",title),cell("Action",picker),cell("Destination",target)));
     }
@@ -522,10 +520,8 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   }
 
 
-  const toolNames = () => Object.fromEntries(info.config.tools.map(item =>
-    [item.tool, (tools[item.tool] || item.tool) + (item.installed ? " · detected" : "")]));
   function modelPage() {
-    const names = toolNames();
+    const names = toolNames(info.choices,true);
     const defaults = info.config.tools.find(item => item.tool === tool).models;
     const selectDefault = select({"":"Choose a tool", ...names},currentTool(),value => {
       set(["ai","default_tool"],value || undefined);
@@ -537,17 +533,12 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       showSection();
     },icon("models"),"Use Crossby defaults");
     fill.disabled = !Object.keys(defaults).length;
-    function options(id,items) {
-      const names = el("datalist");
-      names.id = id;
-      for (const item of new Set(items.filter(Boolean))) names.append(new Option("",item));
-      return names;
-    }
-    function edit(level,key) {
-      const input = text(["models",tool,level,key],"Tool default");
-      input.setAttribute("list","known-" + key);
-      input.setAttribute("aria-label",levels[level] + " " + key);
-      return input;
+    function row(level,title) {
+      const path = ["models",tool,level];
+      const [models, efforts] = modelEffort(info.choices[tool],get(...path) || {},change => {
+        for (const [key,value] of Object.entries(change)) set([...path,key],value || undefined);
+      },{model:title + " model", effort:title + " effort"});
+      return div("form-row",span("field-name",title),cell("Model",models),cell("Effort",efforts));
     }
     return [
       panel("Default AI tool","Recipes can override this choice for individual roles.",
@@ -555,11 +546,8 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       panel("Models by complexity",
         "Edit any tool your recipes use. Leave a value blank to let the tool decide.",
         div("model-bar",label("Editing models for",select(names,tool,v => {tool=v; showSection();})), fill),
-        options("known-model",Object.values(defaults).map(c => c.model)),
-        options("known-effort",["low","medium","high","xhigh","max",...Object.values(defaults).map(c => c.effort)]),
         div("form-grid",columns("Complexity","Model","Effort"),
-          ...Object.entries(levels).map(([key,title]) =>
-            div("form-row",span("field-name",title),cell("Model",edit(key,"model")),cell("Effort",edit(key,"effort")))))),
+          ...Object.entries(levels).map(([key,title]) => row(key,title)))),
     ];
   }
 
@@ -582,7 +570,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     const inherited = (key,otherwise) => fallback[key] === false ? "Off" : tools[fallback[key]] || otherwise;
     const selectTool = (key,title,otherwise,optional=false) => {
       const path = named(key);
-      const options = {"":"Default · " + inherited(key,otherwise),...toolNames()};
+      const options = {"":"Default · " + inherited(key,otherwise),...toolNames(info.choices,true)};
       if (optional) options.off = "Off";
       return label(title,select(options,get(...path) === false ? "off" : get(...path), v =>
         set(path,v === "off" ? false : v || undefined)));
@@ -659,11 +647,14 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       }
       if (runner === "wade") {
         const selected = inherit("tool","");
-        options.push(label("Reviewer",select({"":"Default · " + (tools[selected] || "Author’s tool"),...toolNames()},
+        options.push(label("Reviewer",select({"":"Default · " + (tools[selected] || "Author’s tool"),...toolNames(info.choices,true)},
           get(...property("tool")),v => set(property("tool"),v || undefined))));
       }
       if (["comitia","magoo"].includes(runner)) {
-        options.push(label("Profile",text(property("profile"),inherit("profile",runner === "magoo" ? "standard" : "prd-review"))));
+        const usual = inherit("profile",runner === "magoo" ? "standard" : "prd-review");
+        options.push(label("Profile",combo(runner === "comitia" ? info.profiles : [],get(...property("profile")),
+          value => set(property("profile"),value || undefined),
+          {blank:"Default · " + usual, hint:usual, other:"Other profile…"})));
       }
       return div("review-stage",div("stage-head",el("h3","",title),
         action("text-button",() => {set(path,undefined); showSection();},"Reset")),

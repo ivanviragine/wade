@@ -185,6 +185,9 @@ h3 {font-size:15px; margin-bottom:10px}
 .primary:hover {background:var(--ink)}
 .commands .secondary {height:auto; min-height:39px; overflow-wrap:anywhere}
 .task-id {padding:0 10px; border:1px solid var(--input-border); border-radius:8px; height:39px; flex:1; min-width:100px}
+.actions > div:has(> .combo) {flex:1; min-width:180px}
+.actions .combo :is(select,input) {width:100%; max-width:100%; height:39px; padding:0 10px; border:1px solid var(--input-border);
+  border-radius:8px; font:inherit; background:var(--panel); color:var(--ink)}
 .callout .secondary {margin-top:10px}
 .commands .callout p {white-space:pre-wrap}
 .text-button {color:var(--teal); font-size:14px; margin-top:16px}

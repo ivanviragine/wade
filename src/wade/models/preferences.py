@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from crossby.models.ai import AIToolID
+from crossby.models.ai import AIToolID, EffortLevel
 from pydantic import Field, JsonValue
 
 from wade.models.recipe import ModelChoice, Settings
@@ -16,6 +16,16 @@ class ToolDefaults(Settings):
     tool: AIToolID
     installed: bool
     models: dict[Complexity, ModelChoice]
+
+
+class ToolChoices(Settings):
+    """What a picker can offer for one tool. An unlisted model ID stays allowed."""
+
+    installed: bool
+    supports_model: bool
+    efforts: tuple[EffortLevel, ...]  # For a model the list does not have.
+    default_efforts: tuple[EffortLevel, ...]  # When the tool picks the model.
+    models: dict[str, tuple[EffortLevel, ...]]  # Each listed model and what it takes.
 
 
 class Configuration(Settings):

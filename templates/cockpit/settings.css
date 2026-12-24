@@ -134,7 +134,7 @@
 }
 .plan-fields {display:grid; gap:16px; min-width:0; margin:0; padding:0; border:0}
 .plan-form > .form-field {margin-bottom:18px}
-.plan-form details > .form-field {margin-top:14px}
+.plan-form details > .form-field,.plan-form details > div > .form-field {margin-top:14px}
 .plan-form .actions {margin:4px 0}
 .plan-form > h2 + .meta {margin:8px 0 10px}
 .plan-text {max-height:560px; margin-top:8px}
