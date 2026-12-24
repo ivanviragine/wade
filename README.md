@@ -164,8 +164,8 @@ primary checkout, including when you launched from a linked worktree.
    to **Ready for QA** if QA still needs to sign off in ClickUp.
 4. In **AI & models**, choose a default tool and set a model and effort
    by complexity. **Use Crossby defaults** fills the selected tool's
-   rows. Under **Recipes**, map complexity to a named recipe, choose its
-   writers and set plan, implementation and PR reviews separately.
+   rows. Under **Recipes**, map complexity to a named recipe and
+   [build your own](#build-a-recipe-in-the-browser).
    Models, effort levels, branches, loaded statuses and open tasks are
    dropdowns, here and on the other pages. The effort list follows the
    chosen model. Pick **Other…** to type a value that is not listed.
@@ -645,6 +645,36 @@ Set `project.required_reviews: [implementation_review]` to require an internal
 review for every change. Adding `plan_review` requires a reviewed plan even for
 small changes. See [recipe selection](docs/dev/wade-v2-spec.md#5-recipes)
 for the three review stages, optional tools and round limits.
+
+### Build a recipe in the browser
+
+Run `wade ui` and open **Settings** → **Recipes** to see a recipe as the
+stages WADE runs, from preparing the checkout to the merge. Each stage shows
+its tool, model and round limit. Dashed boxes show what happens when it does
+not pass, such as a repair after a failed check or a docs writer adding
+missing documentation. WADE adds those paths and the required checks itself.
+
+To review implementations with Magoo in one kind of work:
+
+1. Enter a name such as `with-magoo`, choose `feature` under **Start from**
+   and select **Create recipe**. A copy runs like its source and keeps
+   following your shared defaults. The one difference is `quick-fix`, where
+   only the built-in recipe makes the PR review optional.
+2. Select **Implementation review**, choose **Magoo** and set
+   **Maximum rounds** to 1. The other stages open the same way.
+3. Switch **Plan** between **No plan yet** and **Accepted plan**. An accepted
+   plan skips planning and plan review for that task. The recipe itself
+   stays the same.
+4. Choose a task and select **Preview this task** to see what WADE would do
+   with your unsaved settings. This needs a confirmed project and an online page.
+   It reads the task and starts nothing.
+5. Select **Review changes** to check the exact `.wade.yml` diff, then approve
+   it. Other settings and comments stay as they are.
+
+Commit the file to the base branch, then map a complexity to the recipe or
+start a task with `wade implement 42 --recipe with-magoo`. Adding `--preview`
+shows the same facts as the page. If the project requires a review that the
+recipe skips, the page says so and keeps the stages open for you to change.
 
 ### Choose project methods
 

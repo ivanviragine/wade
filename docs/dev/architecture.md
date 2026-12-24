@@ -282,6 +282,16 @@ effort fields from that answer. Other listed values use `combo` in `dom.js`,
 which always allows an unlisted one. Branches come from local refs. Comitia
 names its own recipes; Magoo cannot, so its profile is typed.
 
+The recipe builder draws a recipe and never decides one. `services/recipe_builder.py`
+merges the tab's draft in memory through `preferences.draft`, and `resolve_recipe`
+answers as it does for a launch. `services/delivery/workflow.py` names the stages
+and the ways back in engine order. Add a stage or a repair path there when the
+engine gains one. If the resolver refuses a recipe, the page shows the reason and
+the bare stages. `copy_recipe` writes down only what a new name would otherwise
+lose from its source. A task preview passes the draft to `delivery_preview.preview`,
+which keeps the tracker, exclusions and base of the approved settings. A draft is
+never stored or trusted by any of these reads.
+
 A job is one browser action in its own process, so it outlives the page and
 the server. `services/jobs.py` holds both sides.
 

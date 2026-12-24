@@ -1,0 +1,93 @@
+"""The stages drawn for a recipe, next to what the resolver decided."""
+
+from __future__ import annotations
+
+import pytest
+
+from wade.config.recipes import parse_settings, resolve_recipe
+from wade.models.workflow import WorkflowStage
+from wade.services.delivery import summary, workflow
+
+
+def draw(extra: str = "", name: str = "feature", **situation: bool) -> dict[str, WorkflowStage]:
+    config = parse_settings(("version: 3\nai: {default_tool: claude}\n" + extra).encode())
+    recipe = resolve_recipe(config, None, explicit=name, **situation)
+    return {stage.key: stage for stage in workflow.draw(config, recipe)}
+
+
+def paths(stage: WorkflowStage) -> str:
+    return " / ".join(f"{route.when} → {route.then}" for route in stage.routes)
+
+
+def test_every_stage_keeps_its_place_whatever_the_recipe_skips() -> None:
+    order = [stage.key for stage in workflow.outline()]
+    for name in ("quick-fix", "feature", "rigorous"):
+        assert list(draw(name=name)) == order
+    quick = draw(name="quick-fix")
+    skipped = {key for key, stage in quick.items() if stage.state == "skipped"}
+    assert skipped == {"plan", "plan_review", "test_first", "compare"}
+    assert quick["pr_review"].state == "optional"
+    # Nothing a recipe says can remove these.
+    fixed = {key for key, stage in quick.items() if stage.fixed}
+    assert fixed == {"prepare", "write", "checks", "docs", "publish", "merge"}
+    assert not fixed & skipped
+
+
+@pytest.mark.parametrize(
+    ("situation", "plan", "reason"),
+    [
+        ({}, "runs", "claude"),
+        ({"has_plan": True}, "skipped", "Reuses the accepted plan"),
+        ({"use_brief": True}, "skipped", "Uses the task as written"),
+    ],
+)
+def test_a_plan_changes_only_the_planning_stages(
+    situation: dict[str, bool], plan: str, reason: str
+) -> None:
+    stages, usual = draw(**situation), draw()
+    assert (stages["plan"].state, stages["plan"].detail) == (plan, reason)
+    assert stages["plan_review"].state == plan
+    rest = [key for key in stages if key not in ("plan", "plan_review")]
+    assert [stages[key] for key in rest] == [usual[key] for key in rest]
+
+
+def test_required_reviews_checks_and_ways_back_come_from_the_settings() -> None:
+    stages = draw("""
+project: {required_reviews: [implementation_review], setup: [npm ci]}
+checks: {code: [./test.sh, ./lint.sh], docs: [./lint.sh, ./docs.sh]}
+knowledge: {enabled: true}
+recipes:
+  defaults: {max_repairs: 1, pr_review: {runner: magoo, profile: deep}}
+  definitions:
+    feature:
+      test_writer: codex
+      alternatives: [codex, claude]
+      docs_writer: codex
+      implementation_review: {runner: magoo, max_rounds: 1}
+""")
+    assert stages["prepare"].lines == ("npm ci",)
+    assert stages["checks"].lines == ("./test.sh", "./lint.sh", "./docs.sh", "Knowledge history")
+    assert "1 repair used → WADE asks" in paths(stages["checks"])
+    assert stages["implementation_review"].required and not stages["pr_review"].required
+    assert "Blocking findings → The writer repairs" in paths(stages["implementation_review"])
+    assert "1 round used" in paths(stages["implementation_review"])
+    assert stages["test_first"].detail == "codex"
+    assert stages["compare"].lines == ("A · codex", "B · claude")
+    # Magoo reads the code, so the writer's tool checks the documentation separately.
+    assert stages["docs"].detail == "Separately · claude"
+    assert "Only documentation missing → codex adds it" in paths(stages["docs"])
+    assert "Code needs a repair too → The writer does both" in paths(stages["docs"])
+    plain = draw()
+    assert plain["docs"].detail == "Part of the implementation review"
+    assert paths(plain["docs"]) == "Documentation missing → The writer adds it, then checks again"
+    assert plain["checks"].lines == ("No checks configured",)
+
+
+def test_reviews_use_the_words_of_the_cli_preview() -> None:
+    extra = "recipes: {defaults: {implementation_review: {tool: codex, max_rounds: 2}}}"
+    config = parse_settings(("version: 3\nai: {default_tool: claude}\n" + extra).encode())
+    recipe = resolve_recipe(config, None, explicit="rigorous")
+    stages = {stage.key: stage for stage in workflow.draw(config, recipe)}
+    for key in ("plan_review", "implementation_review", "pr_review"):
+        assert stages[key].detail == summary.review(getattr(recipe, key))
+    assert "codex" in stages["implementation_review"].detail

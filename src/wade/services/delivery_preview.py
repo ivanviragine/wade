@@ -276,6 +276,14 @@ def resolve_task(
     return task, key, custom_id, list_id
 
 
+def _trying(target: DeliveryTarget, draft: DeliveryConfig) -> DeliveryTarget:
+    """A draft can change the work. The approved base decides what WADE may read, and where."""
+    approved = target.config
+    keep = ("provider", "github_projects", "exclude", "knowledge")
+    config = draft.model_copy(update={name: getattr(approved, name) for name in keep})
+    return target.model_copy(update={"config": config})
+
+
 def preview(
     path: Path,
     task_id: str,
@@ -285,7 +293,9 @@ def preview(
     use_brief: bool = False,
     accepted: AcceptedPlan | None = None,
     plan_requested: bool = False,
+    draft: DeliveryConfig | None = None,
 ) -> Preview:
+    """`draft` tries unsaved settings. Only the settings page passes one, to show the result."""
     checkout = snapshot(path).checkout
     explicit = resolve_target(path, explicit=base) if base is not None else None
     prior = (
@@ -302,6 +312,8 @@ def preview(
         and prior.base == target.base
     ):
         accepted = prior.plan
+    if draft:
+        target = _trying(target, draft)
     config = target.config
     task, key, custom_id, list_id = resolve_task(checkout, config, task_id)
     if (

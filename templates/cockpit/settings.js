@@ -1,6 +1,7 @@
 // Keep drafts in this tab. Only changed keys go to WADE's configuration service.
 import {modelEffort, toolNames, tools} from "./ai.js";
 import {combo} from "./dom.js";
+import {createRecipes} from "./recipes.js";
 
 const isMap = value => value && typeof value === "object" && !Array.isArray(value);
 function difference(original, draft) {
@@ -37,13 +38,14 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   const discard = action("secondary", resetDraft, "Discard");
   const indicator = span("editor-state");
   let workspace, project, info, draft, offline, busy = false, generation = 0;
-  let section = "project", tool, recipe, lookup, identities;
+  let section = "project", tool, lookup, identities;
   let mounted = false;
 
   const get = (...path) => read(draft, path);
   const provider = () => get("provider","name") || "github";
   const currentTool = () => get("ai","default_tool");
   const dirty = () => draft && Object.keys(difference(info.config.settings, draft)).length > 0;
+  const unsaved = () => ({revision:info.config.revision, patch:difference(info.config.settings, draft)});
   const ask = (action, payload = {}) => request("settings", {action, project:project.key, ...payload});
   const hint = text => el("p","form-hint",text);
   const heading = (text, description) => div("form-heading",el("h2","",text), description && muted(description));
@@ -91,6 +93,11 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       set(path, items.length ? items : undefined);
     },lines ? "lines" : "text");
   };
+  const recipes = createRecipes({
+    get, set, select, field, label, pair, panel, count, hint, ask, notify, errorText,
+    info:() => info, draft:unsaved, alias:() => project.alias, offline:() => offline,
+    redraw:() => showSection(), go:name => { section = name; showSection(); },
+  });
   function set(path, value) {
     let row = draft;
     const stack = [];
@@ -110,6 +117,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       }
     } else row[last] = value;
     showState();
+    if (section === "recipes") recipes.changed();
   }
   function showState() {
     if (!draft) return;
@@ -163,9 +171,9 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   function begin() {
     draft = structuredClone(info.config.settings);
     tool = currentTool() || info.config.tools.find(t => t.installed)?.tool || info.config.tools[0].tool;
-    recipe = "feature";
     lookup = {};
     identities = new Map();
+    recipes.reset();
   }
   function resetDraft() {
     if (!changing()) return;
@@ -176,7 +184,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     if (!keepMessage) notify("");
     sidebar();
     const pane = {project:general, tracker:trackerPage, statuses:statusPage, models:modelPage,
-      recipes:recipePage, activity:activityPage}[section];
+      recipes:recipes.page, activity:activityPage}[section];
     content.replaceChildren(...pane());
     showState();
   }
@@ -254,9 +262,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
 
   function preview() {
     perform("Validating settings…", async () => {
-      const change = await ask("preview", {
-        revision:info.config.revision, patch:difference(info.config.settings, draft),
-      });
+      const change = await ask("preview", unsaved());
       const diff = el("pre","settings-diff");
       for (const line of change.diff.split("\n")) {
         diff.append(span(line.startsWith("+") ? "plus" : line.startsWith("-") ? "minus" : "",line + "\n"));
@@ -552,129 +558,6 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
         div("model-bar",label("Editing models for",select(names,tool,v => {tool=v; showSection();})), fill),
         div("form-grid",columns("Complexity","Model","Effort"),
           ...Object.entries(levels).map(([key,title]) => row(key,title)))),
-    ];
-  }
-
-  function recipePage() {
-    const builtins = info.defaults.definitions;
-    const definitions = get("recipes","definitions") || {};
-    const names = [...new Set([...Object.keys(builtins), ...Object.keys(definitions)])];
-    const automatic = Object.fromEntries(names.filter(n => n !== "pr-only").map(n => [n,n]));
-    const selectDefaults = Object.entries(levels).map(([key,title]) => {
-      const path = ["recipes","by_complexity",key];
-      const fallback = info.defaults.by_complexity[key];
-      return label(title,select({"":"Default · " + fallback,...automatic},get(...path),
-        value => set(path,value || undefined)));
-    });
-    const shared = recipe === "";
-    const simple = recipe === "pr-only";
-    const base = shared ? ["recipes","defaults"] : ["recipes","definitions",recipe];
-    const fallback = shared ? {} : get("recipes","defaults") || {};
-    const named = key => [...base,key];
-    const inherited = (key,otherwise) => fallback[key] === false ? "Off" : tools[fallback[key]] || otherwise;
-    const selectTool = (key,title,otherwise,optional=false) => {
-      const path = named(key);
-      const options = {"":"Default · " + inherited(key,otherwise),...toolNames(info.choices,true)};
-      if (optional) options.off = "Off";
-      return label(title,select(options,get(...path) === false ? "off" : get(...path), v =>
-        set(path,v === "off" ? false : v || undefined)));
-    };
-
-    const name = field("", "New recipe name",() => {});
-    name.setAttribute("aria-label","New recipe name");
-    const add = action("secondary",() => {
-      const chosen = name.value.trim();
-      if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(chosen) || names.includes(chosen)) {
-        notify("Use a unique name starting with a letter or digit. Dashes, dots and underscores are allowed.",true);
-        return;
-      }
-      recipe = chosen;
-      set(["recipes","definitions",recipe],{});
-      showSection();
-    },"Add recipe");
-    const edit = select({"":"Shared defaults",...Object.fromEntries(names.map(n => [n,n]))},
-      recipe,v => { recipe = v; showSection(); });
-    const builtin = !shared && (Object.hasOwn(builtins,recipe) ? builtins[recipe] : builtins.feature);
-    const plan = shared ? "Varies by recipe" : (fallback.planning || builtin.planning) === "direct" ? "Direct" : "Plan if missing";
-    const strategy = select({"":"Default · " + plan,direct:"Direct",if_missing:"Plan if missing"},
-      get(...named("planning")),v => set(named("planning"),v || undefined));
-    const reset = action("text-button",() => {
-      if (!window.confirm("Discard this recipe’s settings in the draft?")) return;
-      set(base,undefined);
-      if (!shared && !Object.hasOwn(builtins,recipe)) {
-        for (const key of Object.keys(levels)) {
-          const path = ["recipes","by_complexity",key];
-          if (get(...path) === recipe) set(path,undefined);
-        }
-        recipe = "feature";
-      }
-      showSection();
-    }, shared || Object.hasOwn(builtins,recipe) ? "Reset overrides" : "Remove recipe");
-    const actors = div("form-stack",
-      pair(selectTool("writer","Writer","Project tool"),
-        label("Maximum repairs",count(named("max_repairs"),String(fallback.max_repairs || 2)))),
-      !simple && pair(label("Planning",strategy),selectTool("planner","Planner","Writer")),
-      advanced("Specialist writers",pair(selectTool("test_writer","Test writer","Off",true),
-        selectTool("docs_writer","Docs writer","Off",true)),hint("A separate test writer requires a code check.")));
-
-    function reviewStep(key,title) {
-      const runners = {
-        plan_review:{wade:"WADE",comitia:"Comitia"},
-        implementation_review:{wade:"WADE",magoo:"Magoo"},
-        pr_review:{github:"GitHub",magoo:"Magoo"},
-      }[key];
-      const path = named(key);
-      const baseRunner = Object.keys(runners)[0];
-      const existing = get(...path);
-      const enabled = existing !== false && (existing || fallback[key] !== false);
-      const runner = enabled ? existing?.runner || fallback[key]?.runner || baseRunner : "off";
-      const fallbackRounds = fallback[key] === false ? 1 :
-        fallback[key]?.max_rounds || builtin?.[key]?.max_rounds || (shared ? "By recipe" : 1);
-      const choice = select({...runners,off:"Skip"},runner,v => {
-        if (v === "off") set(path,false);
-        else {
-          const rounds = existing?.max_rounds;
-          set(path,rounds ? {runner:v,max_rounds:rounds} : {runner:v});
-        }
-        showSection();
-      });
-      const inherit = (k,d) => runner === (fallback[key]?.runner || baseRunner) && fallback[key]?.[k] || d;
-      const property = name => [...path,name];
-      const options = [];
-      if (runner === "github") {
-        for (const [name,msg] of [["bots","Bot names"],["reviewers","People or teams"]]) {
-          const fallback = inherit(name,[]).join(", ");
-          const input = field(get(...property(name))?.join(", "),fallback || msg,
-            v => set(property(name),split(v,",")));
-          options.push(label(name === "bots" ? "Bots" : "Reviewers",input));
-        }
-      }
-      if (runner === "wade") {
-        const selected = inherit("tool","");
-        options.push(label("Reviewer",select({"":"Default · " + (tools[selected] || "Author’s tool"),...toolNames(info.choices,true)},
-          get(...property("tool")),v => set(property("tool"),v || undefined))));
-      }
-      if (["comitia","magoo"].includes(runner)) {
-        const usual = inherit("profile",runner === "magoo" ? "standard" : "prd-review");
-        options.push(label("Profile",combo(runner === "comitia" ? info.profiles : [],get(...property("profile")),
-          value => set(property("profile"),value || undefined),
-          {blank:"Default · " + usual, hint:usual, other:"Other profile…"})));
-      }
-      return div("review-stage",div("stage-head",el("h3","",title),
-        action("text-button",() => {set(path,undefined); showSection();},"Reset")),
-        pair(label("Runner",choice), enabled && label("Maximum rounds",count(property("max_rounds"),String(fallbackRounds)))),
-        options.length > 0 && pair(...options));
-    }
-
-    return [
-      panel("Select by complexity","You can always override this choice when launching a run.",
-        div("tier-grid",...selectDefaults)),
-      panel("Recipe settings",simple ? "PR-only is an explicit shortcut. Name a PR reviewer, bot or Magoo profile." :
-        "Named recipes take precedence over shared defaults. New recipes start from feature.",
-        pair(label("Editing",edit),label("Create a recipe",div("new-recipe",name,add))),actors,
-        ...Object.entries(reviewLabels).filter(([key]) => !simple || key === "pr_review")
-          .map(([key,title]) => reviewStep(key,title)),
-        div("editor-buttons",reset)),
     ];
   }
 

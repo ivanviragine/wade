@@ -36,7 +36,7 @@ from wade.models.preferences import (
     ToolDefaults,
 )
 from wade.models.project import StatusBoard
-from wade.models.recipe import Setup
+from wade.models.recipe import DeliveryConfig, Setup
 from wade.providers import clickup_directory
 from wade.services import board_status, personal, project_setup
 from wade.utils import safe_state
@@ -137,8 +137,8 @@ def _merge(data: dict[str, JsonValue], patch: dict[str, JsonValue]) -> None:
             data[key] = value
 
 
-def _render(source: bytes, patch: dict[str, JsonValue]) -> bytes:
-    # Check the intended change independently of YAML comments, aliases and formatting.
+def _intended(source: bytes, patch: dict[str, JsonValue]) -> tuple[bool, DeliveryConfig]:
+    """Check the intended change independently of YAML comments, aliases and formatting."""
     original = yaml.safe_load(source)
     # Shared YAML anchors must not propagate an edit to unrelated model tiers.
     try:
@@ -147,7 +147,12 @@ def _render(source: bytes, patch: dict[str, JsonValue]) -> bytes:
         raise ConfigError("Use ordinary YAML values or edit .wade.yml directly.") from None
     _merge(expected, patch)
     config = parse_settings(json.dumps(expected, ensure_ascii=False).encode())
-    if expected == original:
+    return expected != original, config
+
+
+def _render(source: bytes, patch: dict[str, JsonValue]) -> bytes:
+    changed, config = _intended(source, patch)
+    if not changed:
         return source
     provider = patch.get("provider")
     if isinstance(provider, dict) and "status_aliases" in provider:
@@ -190,6 +195,15 @@ def validate_revision(path: Path, revision: str) -> None:
     root, _, current, _, actual = _current(path)
     if _displayed(root, current, actual)[1] != revision:
         raise ConfigError(_STALE)
+
+
+def draft(path: Path, edit: Edit) -> DeliveryConfig:
+    """What the editor shows right now. Nothing is stored, and nothing may run from it."""
+    root, _, current, _, revision = _current(path)
+    source, displayed = _displayed(root, current, revision)
+    if edit.revision != displayed:
+        raise ConfigError(_STALE)
+    return _intended(source, edit.patch)[1]
 
 
 def propose(path: Path, edit: Edit, *, from_editor: bool = False) -> Comparison:

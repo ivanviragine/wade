@@ -65,6 +65,7 @@ _ASSETS = {
             "launch",
             "oracle",
             "plans",
+            "recipes",
             "settings",
             "state",
             "tasks",

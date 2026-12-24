@@ -12,9 +12,11 @@ from wade.models.activity import Alias
 from wade.models.config import ProviderID
 from wade.models.preferences import Configuration, DirectoryQuery, ToolChoices
 from wade.models.project import StatusBoard
-from wade.models.recipe import Recipes, Settings
+from wade.models.recipe import Name, Recipes, Settings
+from wade.models.task import Complexity
 
 ProjectKey = Alias | Literal["."]
+PlanState = Literal["new", "accepted", "brief"]
 
 
 class LocalProject(Settings):
@@ -72,6 +74,33 @@ class PreviewSettings(Settings):
     patch: dict[str, JsonValue]
 
 
+class Draft(Settings):
+    """The unsaved settings on the page. A reply never stores or approves them."""
+
+    project: ProjectKey
+    revision: str = Field(min_length=1)
+    patch: dict[str, JsonValue]
+
+
+class DrawRecipe(Draft):
+    action: Literal["recipe"]
+    recipe: Name
+    complexity: Complexity | None = None
+    plan: PlanState = "new"
+
+
+class CopyRecipe(Draft):
+    action: Literal["copy_recipe"]
+    source: Name
+
+
+class TryTask(Draft):
+    action: Literal["try_task"]
+    recipe: Name
+    task: str = Field(min_length=1, max_length=200)
+    use_brief: StrictBool = False
+
+
 class ApplySettings(Settings):
     action: Literal["apply"]
     project: ProjectKey
@@ -94,6 +123,9 @@ Request = Annotated[
     | LookupClickUp
     | LookupBoard
     | PreviewSettings
+    | DrawRecipe
+    | CopyRecipe
+    | TryTask
     | ApplySettings
     | Register,
     Field(discriminator="action"),

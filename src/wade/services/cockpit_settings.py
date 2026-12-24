@@ -20,6 +20,8 @@ from wade.models.activity import PersonalChange
 from wade.models.cockpit_settings import (
     REQUEST,
     ApplySettings,
+    CopyRecipe,
+    DrawRecipe,
     Editor,
     Inspect,
     ListProjects,
@@ -29,10 +31,12 @@ from wade.models.cockpit_settings import (
     PreviewSettings,
     Register,
     SetupOperation,
+    TryTask,
     Workspace,
 )
 from wade.models.job import Fact, Job
 from wade.models.preferences import Comparison, Directory, Edit
+from wade.models.workflow import RecipeCopy, RecipeView, TaskTrial
 from wade.services import (
     ai_choices,
     approval,
@@ -41,6 +45,7 @@ from wade.services import (
     personal,
     preferences,
     project_setup,
+    recipe_builder,
     registration,
 )
 from wade.services.delivery import comitia
@@ -96,7 +101,16 @@ def _verify(root: Path, common: Path) -> None:
 
 def respond(
     repo: str | None, body: bytes, *, offline: bool
-) -> Workspace | Editor | Comparison | Directory | SetupOperation:
+) -> (
+    Workspace
+    | Editor
+    | Comparison
+    | Directory
+    | RecipeView
+    | RecipeCopy
+    | TaskTrial
+    | SetupOperation
+):
     try:
         request = REQUEST.validate_json(body)
     except ValidationError:
@@ -135,6 +149,12 @@ def respond(
         return preferences.propose(
             root, Edit(revision=request.revision, patch=request.patch), from_editor=True
         )
+    if isinstance(request, (DrawRecipe, CopyRecipe)):
+        return recipe_builder.respond(root, request)
+    if isinstance(request, TryTask):
+        if offline:
+            raise ConfigError("Run wade ui online to preview a task.")
+        return recipe_builder.try_task(root, request)
     if isinstance(request, Register):
         if project.alias and request.alias != project.alias:
             raise ConfigError(_CHANGED)
