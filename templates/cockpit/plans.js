@@ -21,8 +21,14 @@ export const planJobsChanged = () => update();
 
 const typed = kept => Boolean(kept.brief || kept.text || (kept.note || "") !== (kept.saved || "")
   || Object.keys({...kept.members, ...kept.levels}).length);
+const lost = old => {
+  const job = jobById(old.job);
+  return !job || !(job.live || job.applied);
+};
 addEventListener("beforeunload", e => {
-  if ([...forms.values(), ...edits.values()].some(kept => typed(kept) && !kept.job)) e.preventDefault();
+  if ([...forms.values(), ...edits.values()].some(kept => typed(kept) && !kept.job || kept.stale?.some(lost))) {
+    e.preventDefault();
+  }
 });
 
 export function plansPage() {
