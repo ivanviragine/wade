@@ -54,6 +54,7 @@ _ASSETS = {
     **{
         f"/{name}.js": (f"templates/cockpit/{name}.js", "text/javascript")
         for name in (
+            "ai",
             "api",
             "app",
             "chat",

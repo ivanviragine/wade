@@ -1,7 +1,7 @@
 // Plans say what to build. WADE can review one before any code and create its tasks.
 import {
-  action, area, check, copyButton, countOf, div, el, field, heading, icon, link, muted, select, span, status, subhead,
-  tag, textField, when,
+  action, area, combo, check, copyButton, countOf, div, el, field, heading, icon, link, muted, select, span, status, subhead,
+  tag, when,
 } from "./dom.js";
 import {describe, jobById, openJob, planJob} from "./jobs.js";
 import {begin, hold, launcher, load} from "./launch.js";
@@ -136,7 +136,8 @@ function planForm(info, kept, target) {
   };
   if (!info.recipes.some(r => r.name === kept.recipe)) kept.recipe = "";
   show();
-  const base = textField(kept.base, value => { kept.base = value; }, info.base);
+  const base = combo(info.branches, kept.base, value => { kept.base = value; },
+    {blank: "Default · " + info.base, hint: info.base, other: "Other branch…"});
   const brief = area(kept.brief, 7, value => { kept.brief = value; });
   brief.maxLength = 64_000;
   const own = el("details", "", el("summary", "", "Use a plan you already have"),

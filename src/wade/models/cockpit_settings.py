@@ -5,11 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Literal
 
+from crossby.models.ai import AIToolID
 from pydantic import Field, JsonValue, StrictBool, TypeAdapter
 
 from wade.models.activity import Alias
 from wade.models.config import ProviderID
-from wade.models.preferences import Configuration, DirectoryQuery
+from wade.models.preferences import Configuration, DirectoryQuery, ToolChoices
 from wade.models.project import StatusBoard
 from wade.models.recipe import Recipes, Settings
 
@@ -35,6 +36,9 @@ class Workspace(Settings):
 
 class Editor(Settings):
     config: Configuration
+    choices: dict[AIToolID, ToolChoices]
+    branches: tuple[str, ...]
+    profiles: tuple[str, ...]  # Comitia recipes. Magoo cannot list its own.
     confirmed: bool
     defaults: Recipes
     stages: dict[str, tuple[str, ...]]

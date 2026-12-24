@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from datetime import date
 
-from crossby.models.ai import AIToolID, EffortLevel
+from crossby.models.ai import AIToolID
 from pydantic import field_validator
 
 from wade.models.config import ProviderID
 from wade.models.daily import Coverage
+from wade.models.preferences import ToolChoices
 from wade.models.recipe import Participant, Settings
 
 
@@ -26,14 +27,9 @@ class OracleChoice(Participant):
         return value
 
 
-class OracleTool(Settings):
-    supports_model: bool
-    efforts: tuple[EffortLevel, ...]
-
-
 class OracleSettings(Settings):
     default: OracleChoice | None
-    tools: dict[AIToolID, OracleTool]
+    tools: dict[AIToolID, ToolChoices]
 
 
 class Candidate(Settings):

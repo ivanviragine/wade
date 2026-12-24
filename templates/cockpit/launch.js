@@ -1,10 +1,11 @@
 // Start a task, or deliver work that already exists. A launch asks for approval in its own panel.
 import {request} from "./api.js";
 import {
-  action, check, copyButton, countOf, div, el, factList, field, icon, link, muted, select, short, span, status, subhead,
-  textField,
+  action, check, combo, copyButton, countOf, div, el, factList, field, icon, link, muted, select, short, span, status,
+  subhead, textField,
 } from "./dom.js";
 import {openJob} from "./jobs.js";
+import {state} from "./state.js";
 
 const problem = error => error.cause === "workflow" ? error.message
   : "WADE did not confirm this. Refresh before trying again.";
@@ -57,6 +58,31 @@ export async function load(node, route, payload, draw, reset) {
       div("actions", action("text-button", () => load(node, route, payload, draw, reset), "Try again"),
         reset && error.cause === "workflow" && action("text-button", reset, "Start over")));
   }
+}
+
+// One read a minute serves every field of the same repository.
+const reads = new Map();
+function openTasks(project) {
+  if (!reads.has(project)) {
+    reads.set(project, request("tasks", {action: "list", project, state: "open"})
+      .then(page => page.tasks.map(task => [task.id, task.label + " · " + task.title])));
+    setTimeout(() => reads.delete(project), 60000);
+  }
+  return reads.get(project);
+}
+
+// Offers the open tasks. Until they arrive, or when they cannot, the ID is typed.
+export function taskPicker(project, value, change, options) {
+  let now = value;
+  const picker = items => combo(items, now, next => { now = next; change(next); },
+    {...options, other: "Other task ID…"});
+  const box = div("", picker([]));
+  if (project && !state.data.offline) {
+    openTasks(project).then(items => {
+      if (!box.contains(document.activeElement)) box.replaceChildren(picker(items));
+    }, () => {});
+  }
+  return box;
 }
 
 // Half-made choices survive a refresh. The key names the work, never the button that was clicked.
@@ -133,8 +159,9 @@ const lines = (noun, {total, shown}, open) => {
   return list;
 };
 
-function destination(kept, again, output, hint, name) {
-  const task = textField(kept.task, value => { kept.task = value; }, hint);
+function destination(project, kept, again, output, hint, name) {
+  const task = taskPicker(project, kept.task, value => { kept.task = value; },
+    {blank: hint || "Keep the current choice", hint});
   const title = textField(kept.title, value => { kept.title = value; }, name);
   title.maxLength = 200;
   return [field("Existing task", task), field("Title for a new task", title),
@@ -149,13 +176,13 @@ function destination(kept, again, output, hint, name) {
 }
 
 // WADE cannot deliver it as asked. The task and the recipe are what a developer can change here.
-function repair(view, kept, again) {
+function repair(project, view, kept, again) {
   const output = status();
   if (!view.recipes.includes(kept.recipe)) kept.recipe = null;
   return [el("p", "gap", view.problem), el("fieldset", "plan-fields",
     field("Recipe", select([["", "Project default"], ...view.recipes.map(name => [name, name])], kept.recipe || "",
       value => Object.assign(kept, {recipe: value || null, use_brief: false}))),
-    ...destination(kept, again, output, "Existing task ID", "")), output];
+    ...destination(project, kept, again, output, "Existing task ID", "")), output];
 }
 
 // Everything the approval will cover. The job reads it again and stops if any of it changed.
@@ -163,7 +190,7 @@ function offer(target, view, kept, again) {
   const output = status();
   const read = [kept.task, kept.title].join("\n");
   const other = el("details", "", el("summary", "", "Use another task or title"),
-    ...destination(kept, again, output, view.task ? "" : "Existing task ID", view.proposed?.title || ""));
+    ...destination(view.project, kept, again, output, view.task ? "" : "Existing task ID", view.proposed?.title || ""));
   other.open = Boolean(kept.task || kept.title);
   const form = el("fieldset", "plan-fields",
     span("meta", span("repo", (view.branch || "Detached") + " → " + view.base), muted(short(view.head)),
@@ -199,7 +226,7 @@ function offer(target, view, kept, again) {
   return [form, output];
 }
 
-export function adoption(target, key) {
+export function adoption(target, key, project) {
   const kept = draft(key);
   const box = div("follow-up plan-form");
   const read = () => {
@@ -207,7 +234,8 @@ export function adoption(target, key) {
     box.replaceChildren(subhead("branch", "Deliver this work"), body);
     load(body, "launch", {action: "adoption", target, task: kept.task || null, title: kept.title || null,
       recipe: kept.recipe, use_brief: kept.use_brief},
-    view => view.problem ? repair(view, kept, read) : offer(target, view, kept, read), restart(kept, read));
+    view => view.problem ? repair(project, view, kept, read) : offer(target, view, kept, read),
+    restart(kept, read));
   };
   const closed = () => box.replaceChildren(
     muted("Made these changes outside WADE? It can check, review and open a PR for them."),

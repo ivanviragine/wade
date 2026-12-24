@@ -11,8 +11,8 @@ from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
 from wade.models.daily import Action, Daily, Work
-from wade.models.oracle import Briefing, Candidate, OracleChoice, OracleSettings, OracleTool
-from wade.services import approval, daily, daily_views, personal, personal_skills
+from wade.models.oracle import Briefing, Candidate, OracleChoice, OracleSettings
+from wade.services import ai_choices, approval, daily, daily_views, personal, personal_skills
 from wade.services.delivery import runtime
 from wade.utils import safe_state
 from wade.utils.templates import load_prompt_template
@@ -82,19 +82,10 @@ def settings() -> OracleSettings:
         raise personal.PersonalError(
             "Invalid Oracle preferences. Check ~/.wade/personal/oracle.json."
         ) from None
-    return OracleSettings(default=default, tools=interactive_tools())
-
-
-def interactive_tools() -> dict[AIToolID, OracleTool]:
-    tools = {}
-    for tool in AbstractAITool.detect_installed():
-        caps = AbstractAITool.get(tool).capabilities()
-        if caps.supports_initial_message and caps.blocks_until_exit:
-            tools[tool] = OracleTool(
-                supports_model=caps.supports_model_flag,
-                efforts=tuple(caps.supported_efforts) if caps.supports_effort else (),
-            )
-    return tools
+    catalog = ai_choices.catalog()
+    return OracleSettings(
+        default=default, tools={tool: catalog[tool] for tool in ai_choices.interactive()}
+    )
 
 
 def select(
@@ -117,7 +108,7 @@ def select(
 
 
 def adapter_for(choice: OracleChoice) -> AbstractAITool:
-    if choice.tool not in interactive_tools():
+    if choice.tool not in ai_choices.interactive():
         raise personal.PersonalError(
             f"Install the interactive {choice.tool} CLI or choose another tool with --tool."
         )

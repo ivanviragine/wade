@@ -1,11 +1,10 @@
 // Weigh priorities with an assistant. The conversation opens in the terminal of its own action.
-import {$, action, area, div, el, field, icon, muted, select, status, textField} from "./dom.js";
+import {effortsOf, modelEffort, toolNames, tools} from "./ai.js";
+import {$, action, area, div, el, field, icon, muted, select, status} from "./dom.js";
 import {jobById} from "./jobs.js";
 import {begin, load} from "./launch.js";
 import {go, projects, state} from "./state.js";
-import {tools} from "./settings.js";
 
-export const efforts = {low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max"};
 // `choice` stays null until someone changes the saved assistant for this conversation.
 const kept = {question: "", repo: null, choice: null, open: false, job: null, sent: {}};
 
@@ -58,26 +57,23 @@ function draw({settings, repo}) {
   const question = area(kept.question, 5, value => { kept.question = value; });
   question.maxLength = 8000;
   question.placeholder = "What should I do next and why?";
-  const model = textField(choice.model || "", value => keep({model: value.trim() || null}), "Tool default");
-  model.maxLength = 200;
-  const effort = select([], "", value => keep({effort: value || null}));
+  const model = div("");
+  const effort = div("");
   const summary = el("summary", "");
   const show = () => {
     const can = settings.tools[choice.tool];
     // An update of the tool can drop what was saved for it.
-    if (!can.supports_model) model.value = choice.model = null;
-    if (!can.efforts.includes(choice.effort)) choice.effort = null;
-    model.disabled = !can.supports_model;
-    effort.disabled = !can.efforts.length;
-    effort.replaceChildren(new Option("Tool default", ""), ...can.efforts.map(id => new Option(efforts[id] || id, id)));
-    effort.value = choice.effort || "";
+    if (!can.supports_model) choice.model = null;
+    if (!effortsOf(can, choice.model).includes(choice.effort)) choice.effort = null;
+    const [models, efforts] = modelEffort(can, choice, keep, {model: "Model ID", effort: "Effort"});
+    model.replaceChildren(field("Model ID", models));
+    effort.replaceChildren(field("Effort", efforts));
     summary.textContent = "Assistant · " + (tools[choice.tool] || choice.tool);
   };
   // A model or effort belongs to its tool, so another tool starts from its own defaults.
-  const picker = select(installed.map(id => [id, tools[id] || id]), choice.tool, tool => {
+  const picker = select(Object.entries(toolNames(settings.tools)), choice.tool, tool => {
     const saved = settings.default?.tool === tool ? settings.default : {model: null, effort: null};
     keep({...saved, tool});
-    model.value = choice.model || "";
     show();
   });
   show();
@@ -86,7 +82,7 @@ function draw({settings, repo}) {
     await begin("oracle", {action: name, choice, ...extra}, form, output, name === "ask" && kept);
     form.disabled = false;  // A second conversation can start beside the first.
   };
-  const options = el("details", "", summary, field("AI tool", picker), field("Model ID", model), field("Effort", effort),
+  const options = el("details", "", summary, field("AI tool", picker), model, effort,
     div("actions", action("secondary", () => send("save", {}), "Save as default")),
     muted("Changes apply to this conversation. Save them to use them every time."));
   options.open = kept.open || Boolean(settings.default && !usable);

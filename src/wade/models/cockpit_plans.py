@@ -105,6 +105,7 @@ class PlanForm(Settings):
     project: Alias
     task: str | None
     base: str
+    branches: tuple[str, ...]
     tracker: str
     recipe: str | None  # What WADE picks. For a task, its complexity decides later.
     recipes: tuple[PlanningRecipe, ...]

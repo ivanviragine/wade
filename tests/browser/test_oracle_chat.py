@@ -9,6 +9,8 @@ from unittest.mock import Mock
 
 import pytest
 from crossby import api
+from crossby.ai_tools import AbstractAITool
+from crossby.models.ai import AIToolID
 from playwright.sync_api import expect
 
 from tests.browser.test_workflow import work_through
@@ -47,6 +49,8 @@ def test_chat_revises_a_task_across_pages_and_submits_once(
     )
     monkeypatch.setattr(api, "ask", ask)
 
+    chosen: list[str] = []
+
     def visit(ui: CockpitServer) -> None:
         ui.attended = True
         with tab(ui) as web:
@@ -55,6 +59,15 @@ def test_chat_revises_a_task_across_pages_and_submits_once(
             web.get_by_role("button", name="AI & models").click()
             web.get_by_role("button", name="Ask Oracle").click()
             expect(chat.locator("#chat-context")).to_contain_text("AI & models")
+            # The chat offers the same model list as the other pages.
+            assistant = AIToolID(chat.get_by_label("Chat assistant").input_value())
+            chat.get_by_label("Chat model and effort").click()
+            model = chat.get_by_label("Chat model", exact=True)
+            offered = AbstractAITool.get(assistant).get_models()
+            expect(model.locator("option")).to_have_count(len(offered) + 2)
+            model.select_option(offered[-1].id)
+            chosen.append(offered[-1].id)
+            chat.get_by_label("Chat model and effort").click()
             entry = chat.get_by_label("Message Oracle")
             entry.fill("File a bug in client. Switching themes resets my language to English.")
             entry.press("Enter")
@@ -91,6 +104,7 @@ def test_chat_revises_a_task_across_pages_and_submits_once(
 
     work_through(monkeypatch, visit)
     assert ask.call_count == 2
+    assert ask.call_args.args[0].backend.model == chosen[0]
     assert "AI & models" in ask.call_args_list[0].args[0].prompt
     assert "I use Portuguese" in ask.call_args.args[0].prompt
     assert "Unrelated work" not in ask.call_args.args[0].prompt
@@ -104,8 +118,6 @@ def test_public_wade_report_is_a_deliberate_handoff_and_works_without_a_model(
     host: Host, page: Api, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from urllib.parse import parse_qs, urlparse
-
-    from crossby.ai_tools import AbstractAITool
 
     from wade import __version__
 

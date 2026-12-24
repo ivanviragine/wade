@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
 from wade.config.recipes import recipe_names, resolve_recipe
+from wade.git import branch as git_branch
 from wade.git.checkout import origin_repository, snapshot
 from wade.git.delivery import origin_fingerprint
 from wade.models.activity import Registration
@@ -249,6 +250,7 @@ def form(repo: str | None, pick: Picker, request: ReadForm) -> PlanForm:
         project=project.alias,
         task=task.subject if task else None,
         base=target.base,
+        branches=git_branch.branch_names(project.root),
         tracker=str(target.config.provider.name),
         recipe=None if task else resolve_recipe(target.config, None, plan_requested=True).name,
         recipes=tuple(recipes),

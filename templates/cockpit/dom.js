@@ -155,6 +155,39 @@ export function select(names, value, change) {
   return input;
 }
 
+// Every known value, and a way to type one that the list does not have yet.
+export function combo(values, value, change, {name, blank = "", hint = "", other = "Other…", max = 200} = {}) {
+  const box = div("combo");
+  const items = values.map(item => Array.isArray(item) ? item : [item, item]);
+  const named = control => {
+    if (name) control.setAttribute("aria-label", name);
+    return control;
+  };
+  const typed = current => {
+    const input = named(textField(current, text => change(text.trim()), hint));
+    input.maxLength = max;
+    return input;
+  };
+  const listed = current => {
+    if (!items.length) return typed(current);
+    const known = !current || items.some(([id]) => id === current);
+    const own = "\u0000other";
+    const list = named(select([["", blank], ...known ? items : [[current, current], ...items], [own, other]],
+      current, id => {
+        if (id !== own) return change(id);
+        change("", true);
+        const input = typed("");
+        // Leaving it empty brings the list back.
+        input.onblur = () => { if (!input.value.trim() && input.isConnected) box.replaceChildren(listed("")); };
+        box.replaceChildren(input);
+        input.focus();
+      }));
+    return list;
+  };
+  box.append(listed(value || ""));
+  return box;
+}
+
 export function check(on, change, ...content) {
   const input = el("input");
   input.type = "checkbox";

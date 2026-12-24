@@ -5,7 +5,7 @@ import {
   tag, when,
 } from "./dom.js";
 import {describe, jobsFor, openJob} from "./jobs.js";
-import {adoption, launcher} from "./launch.js";
+import {adoption, launcher, taskPicker} from "./launch.js";
 import {failing, go, state} from "./state.js";
 import {embed} from "./terminal.js";
 import {workTags} from "./today.js";
@@ -89,17 +89,27 @@ function controls(options, lead) {
   feedback.setAttribute("role","status");
   for (const control of options) {
     const [name, hint] = entries[control.kind] || [];
-    const input = name ? el("input", "task-id") : null;
+    let entry = null;
+    if (control.kind === "link") {
+      entry = taskPicker(control.project, "", () => {}, {name: hint, blank: "Choose a task", hint});
+    } else if (name) {
+      entry = el("input", "task-id");
+      entry.placeholder = hint;
+      entry.setAttribute("aria-label", hint);
+    }
+    // The picker swaps its control, so look it up when the button is used.
+    const collect = entry && (() => {
+      const input = entry.matches("input") ? entry : entry.querySelector("input, select");
+      input.required = true;
+      return input.reportValidity() && {[name]: input.value.trim()};
+    });
     const button = action(control === lead ? "primary" : "secondary",
       () => control.kind === "plan" ? plan(control)
-        : runControl(control, input && (() => input.reportValidity() && {[name]: input.value.trim()}), feedback, button),
+        : runControl(control, collect, feedback, button),
       icon(control.kind === "link" ? "link" : control.kind === "plan" ? "plans" : "arrow"), control.label);
-    if (input) {
-      input.placeholder = hint;
-      input.required = true;
-      input.setAttribute("aria-label", hint);
-      input.onkeydown = e => {if (e.key === "Enter") button.click();};
-      buttons.append(input);
+    if (entry) {
+      entry.onkeydown = e => {if (e.key === "Enter") button.click();};
+      buttons.append(entry);
     }
     buttons.append(button);
   }
@@ -391,7 +401,8 @@ function checkout(card, row, all) {
   }
   if (options.length) panel.append(controls(options));
   panel.append(...evidence(row));
-  if (deliver) panel.append(whenIdle(card, () => adoption(deliver.id, card.key + " " + row.location.path)));
+  if (deliver) panel.append(whenIdle(card, () => adoption(deliver.id, card.key + " " + row.location.path,
+    deliver.project)));
   return panel;
 }
 
@@ -510,7 +521,7 @@ export function workPage(card) {
   const deliver = card.controls.find(c => c.kind === "adopt" && c.row == null);
   if (deliver) {
     main.append(el("section", "panel panel-body", subhead("pr", "Work on GitHub"),
-      whenIdle(card, () => adoption(deliver.id, card.key))));
+      whenIdle(card, () => adoption(deliver.id, card.key, deliver.project))));
   }
   if (work.commits.length) rail.append(el("section", "panel panel-body", subhead("time", "Local commits"),
     ...work.commits.map(e => muted(when(e.at) + " · " + e.source + " · " + short(e.location.head)))));

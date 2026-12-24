@@ -166,6 +166,9 @@ primary checkout, including when you launched from a linked worktree.
    by complexity. **Use Crossby defaults** fills the selected tool's
    rows. Under **Recipes**, map complexity to a named recipe, choose its
    writers and set plan, implementation and PR reviews separately.
+   Models, effort levels, branches, loaded statuses and open tasks are
+   dropdowns, here and on the other pages. The effort list follows the
+   chosen model. Pick **Other…** to type a value that is not listed.
 5. Review the diff and approve the file in the panel that opens.
    Commit `.wade.yml` when ready to share it. On another computer you
    can review and confirm the existing settings without rewriting them.

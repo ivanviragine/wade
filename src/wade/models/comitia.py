@@ -9,6 +9,11 @@ from pydantic import BaseModel, Field
 from wade.models.review_panel import Disagreement, Sessions
 
 
+class Recipes(BaseModel):
+    recipes: list[str]
+    builtins: list[str]
+
+
 class Person(BaseModel):
     tool: str
     model: str | None

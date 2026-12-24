@@ -1,0 +1,76 @@
+"""What the page offers when a developer picks a tool, a model, an effort or a branch."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+from crossby.ai_tools import AbstractAITool
+from crossby.models.ai import AIToolID
+
+from wade.git.branch import branch_names
+from wade.services import ai_choices, project_setup
+from wade.services.delivery import comitia
+
+
+def test_lists_every_known_model_of_a_tool() -> None:
+    offered = ai_choices.catalog()
+    for tool in AIToolID:
+        adapter = AbstractAITool.get(tool)
+        known = adapter.get_models() if adapter.capabilities().supports_model_flag else []
+        assert list(offered[tool].models) == [model.id for model in known]
+
+
+def test_effort_follows_the_model() -> None:
+    offered = ai_choices.catalog()
+    agy = offered[AIToolID.ANTIGRAVITY_CLI]
+    assert agy.models["gemini-3.1-pro"] == ("low", "high")
+    assert "xhigh" in agy.models["gemini-4-neon"]
+    assert not agy.default_efforts  # It writes the effort into the model ID.
+    assert offered[AIToolID.CODEX].default_efforts == offered[AIToolID.CODEX].efforts
+    assert not offered[AIToolID.ANTIGRAVITY].supports_model
+    assert not offered[AIToolID.COPILOT].efforts
+
+
+def test_every_suggested_default_is_offered() -> None:
+    for tool, can in ai_choices.catalog().items():
+        for choice in project_setup.model_defaults(tool).values():
+            if choice.effort:
+                taken = can.models.get(choice.model or "", can.default_efforts)
+                assert choice.effort in taken, (tool, choice.model)
+
+
+def test_names_local_and_origin_branches_once(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    git("-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "x")
+    git("branch", "release/next")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    git("update-ref", "refs/remotes/origin/shared", "HEAD")
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    assert branch_names(tmp_path) == ("main", "release/next", "shared")
+
+
+@pytest.mark.parametrize(
+    ("output", "code", "names"),
+    [
+        (b'{"recipes": ["ours"], "builtins": ["prd-review"]}', 0, ("ours", "prd-review")),
+        (b"not json", 0, ()),
+        (b"", 1, ()),
+    ],
+)
+def test_lists_comitia_profiles_or_leaves_the_field_open(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    output: bytes,
+    code: int,
+    names: tuple[str, ...],
+) -> None:
+    monkeypatch.setattr(comitia, "executable", lambda: "comitia")
+    monkeypatch.setattr(
+        subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, code, output)
+    )
+    assert comitia.profiles(tmp_path) == names

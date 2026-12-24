@@ -12,7 +12,15 @@ from typing import TypeVar
 
 from pydantic import BaseModel
 
-from wade.models.comitia import Answer, ComitiaReview, History, Person, Preview, Report
+from wade.models.comitia import (
+    Answer,
+    ComitiaReview,
+    History,
+    Person,
+    Preview,
+    Recipes,
+    Report,
+)
 from wade.models.review_panel import Refusal
 from wade.models.run import Assessment, Attempt, Finding, PlanRun
 from wade.services import approval, jobs, requirements
@@ -50,6 +58,15 @@ def _read(root: Path, binary: str, schema: type[_Result], *args: str) -> _Result
         return schema.model_validate_json(result.stdout, strict=True)
     except ValueError:
         raise DeliveryError(f"Comitia returned an invalid {args[0]} result.") from None
+
+
+def profiles(root: Path) -> tuple[str, ...]:
+    """Name the recipes a developer can pick. Without them the field stays free text."""
+    try:
+        listed = _read(root, executable(), Recipes, "recipe", "list")
+    except (DeliveryError, OSError):
+        return ()
+    return tuple(dict.fromkeys([*listed.recipes, *listed.builtins]))
 
 
 def _matches(seat: Person, actual: Person) -> bool:

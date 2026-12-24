@@ -1,9 +1,9 @@
 // The transcript lives in this tab. Closing the drawer or moving to another page keeps the draft.
+import {effortsOf, modelEffort, toolNames} from "./ai.js";
 import {request} from "./api.js";
 import {taskCard} from "./chat-task.js";
-import {$, action, div, el, field, icon, muted, select, span, textField} from "./dom.js";
-import {askOracle, efforts} from "./oracle.js";
-import {tools} from "./settings.js";
+import {$, action, div, el, field, icon, muted, select, span} from "./dom.js";
+import {askOracle} from "./oracle.js";
 import {cardFor, go, projects, state} from "./state.js";
 import {taskPath} from "./tasks.js";
 
@@ -120,16 +120,18 @@ export function initChat(context) {
   function toolbar() {
     const options = [];
     if (choice) {
-      const assistant = select(available.map(id => [id, tools[id]]), choice.tool, value => change(() => choose(value)));
+      const names = toolNames(settings.tools);
+      const assistant = select(available.map(id => [id, names[id]]), choice.tool, value => change(() => choose(value)));
       assistant.setAttribute("aria-label", "Chat assistant");
       const scope = select([...(fixed ? [] : [["", "All repositories"]]),
         ...projects().map(item => [item.project, item.project])], repo || "", value => change(() => { repo = value || null; }));
       scope.setAttribute("aria-label", "Chat scope");
       const caps = settings.tools[choice.tool];
-      const model = textField(choice.model || "", value => { choice.model = value.trim() || null; }, "Tool default");
-      model.maxLength = 200;
-      const effort = select([["", "Tool default"], ...caps.efforts.map(id => [id, efforts[id] || id])],
-        choice.effort || "", value => { choice.effort = value || null; });
+      // An update of the tool can drop what was saved for it.
+      if (!caps.supports_model) choice.model = null;
+      if (!effortsOf(caps, choice.model).includes(choice.effort)) choice.effort = null;
+      const [model, effort] = modelEffort(caps, choice, update => Object.assign(choice, update),
+        {model: "Chat model", effort: "Chat effort"});
       const toggle = el("summary", "", icon("settings"));
       toggle.setAttribute("aria-label", "Chat model and effort");
       toggle.title = "Chat model and effort";
