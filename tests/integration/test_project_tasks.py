@@ -19,7 +19,7 @@ from wade.models.continuity import TaskKey
 from wade.models.recipe import DeliveryConfig
 from wade.models.task import Task
 from wade.providers.markdown import MarkdownIssueProvider
-from wade.services import approval, project_tasks, task_status
+from wade.services import approval, personal, project_tasks, registration, task_status
 from wade.utils.filelock import file_lock
 from wade.utils.http import HTTPClient
 
@@ -62,6 +62,80 @@ def tracker(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     git(root, "commit", "-m", "Set up the tracker")
     monkeypatch.chdir(root)
     return root
+
+
+def test_registered_reads_follow_the_personal_tracker_from_anywhere(
+    tracker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "oracle home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr("wade.services.personal_hooks.detected", lambda: ())
+    (tracker / "BACKLOG.md").write_text(
+        TASKS.replace("Retry a timeout", "Personal retry") + "\n## #45 Ignored\n"
+    )
+    change = registration.add(
+        tracker,
+        alias="api",
+        hooks=False,
+        exclude=(),
+        exclude_tasks=("45",),
+        provider=registration.connection(ProviderID.MARKDOWN, None, None, None, "BACKLOG.md"),
+    )
+    personal.save_registry(change.after)
+    assert "Retry a timeout" in invoke("task", "read", "42")
+    assert "Personal retry" in invoke("task", "read", "--repo", ".", "42")
+    monkeypatch.chdir(home)
+    rows = json.loads(invoke("task", "list", "--repo", "api", "--deps", "--json"))
+    assert {row["number"] for row in rows} == {"42", "43"}
+    assert "Personal retry" in invoke("task", "read", "--repo", "api", "42", "--json")
+    assert json.loads(invoke("task", "deps", "--repo", "api", "42", "43", "--json")) == [
+        {"task": "43", "depends_on": "42"}
+    ]
+    for number in ("44", "45"):
+        assert "excluded" in invoke("task", "read", "--repo", "api", number, code=1)
+    assert "Unknown repository" in invoke("task", "list", "--repo", "unknown", code=1)
+    invoke("task", "list", "--repo", ".", code=1)
+
+
+def test_registered_clickup_reads_do_not_fall_back_to_delivery_or_an_excluded_list(
+    tracker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "operator"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "dummy")
+    monkeypatch.setattr("wade.services.personal_hooks.detected", lambda: ())
+    connection = registration.connection(ProviderID.CLICKUP, "team", "inbox", None, None)
+    get = Mock(
+        return_value={
+            "id": "01A/z",
+            "custom_id": "PAY-142",
+            "team_id": "team",
+            "list": {"id": "inbox"},
+            "status": {"status": "Open"},
+            "name": "Handle a timeout",
+        }
+    )
+    monkeypatch.setattr(HTTPClient, "get", get)
+    monkeypatch.chdir(home)
+    for exclusions in ((), ("inbox",)):
+        change = registration.add(
+            tracker,
+            alias="api",
+            hooks=False,
+            exclude=(),
+            provider=connection,
+            exclude_lists=exclusions,
+        )
+        personal.save_registry(change.after)
+        if not exclusions:
+            row = json.loads(invoke("task", "read", "--repo", "api", "PAY-142", "--json"))
+            assert row["number"] == "01A/z"
+        else:
+            get.reset_mock()
+            assert "excluded" in invoke("task", "read", "--repo", "api", "PAY-142", code=1)
+            get.assert_not_called()
 
 
 def test_read_in_linked_checkout_uses_the_primary_tracker(

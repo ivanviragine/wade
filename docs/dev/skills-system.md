@@ -14,7 +14,7 @@ assets. Never hand-edit installed copies to change what WADE ships.
 
 ## Personal commands
 
-In the v2 build, `wade repo add` offers a user-level WADE skill and four
+In the v2 build, `wade repo add` offers a user-level WADE skill and five
 shortcuts from `templates/personal/`. They remain available in ordinary
 sessions, linked worktrees and with hooks off. They never enter the
 methodology catalog or a project's skill folders. Use an isolated home for
@@ -42,7 +42,7 @@ During work, the skill can sync one visible automatic rule or apply a
 directly requested open ClickUp or GitHub project status. Use `config board`
 for native single-select choices. It must preserve an event's PR
 and never turn a failed verification into a direct correction.
-The four shortcuts stay read-only. Test the rendered commands with the
+The shortcuts stay read-only. Test the rendered commands with the
 interpreter recorded during registration, including paths containing spaces.
 
 | Host | Default personal folder | Example shortcut |
@@ -56,6 +56,15 @@ folder such as `wade-today/`. The shortcut's relative link resolves after
 installation. The name in the front matter controls the host-facing spelling.
 Use `wade repo list` to inspect installed names. To refresh after changing
 installations, repeat `wade repo add` and reload the tool.
+
+The Oracle shortcut has its own instructions in `templates/personal/oracle.md`.
+It invokes the pinned `oracle --json` command inside the current conversation.
+The standalone launch uses the same template, renders a generic skill under
+`~/.wade/oracle/.agents/skills/wade-oracle/` and supplies the scoped instructions
+directly through Crossby. This works even when a host uses another skill
+directory. That skill file never includes the question or the requested project.
+Asking from the page also keeps the question in its action's private record
+under `~/.wade/delivery/`, for up to seven days after it ends.
 
 ## Project setup
 

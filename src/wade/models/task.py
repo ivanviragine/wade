@@ -22,6 +22,11 @@ class Complexity(StrEnum):
     VERY_COMPLEX = "very_complex"
 
 
+class TaskDependency(BaseModel, frozen=True):
+    task: str
+    depends_on: str
+
+
 class TaskState(StrEnum):
     """Task lifecycle state."""
 

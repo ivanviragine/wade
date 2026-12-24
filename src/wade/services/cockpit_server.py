@@ -30,6 +30,7 @@ from wade.services import (
     cockpit,
     cockpit_actions,
     cockpit_launch,
+    cockpit_oracle,
     cockpit_plans,
     cockpit_settings,
     cockpit_targets,
@@ -57,6 +58,7 @@ _ASSETS = {
             "evidence",
             "jobs",
             "launch",
+            "oracle",
             "plans",
             "settings",
             "state",
@@ -72,7 +74,7 @@ _ASSETS = {
 
 
 _JOBS = ("/api/jobs", "/api/answer", "/api/job")
-_WORK = ("/api/plans", "/api/tasks", "/api/launch")
+_WORK = ("/api/plans", "/api/tasks", "/api/launch", "/api/oracle")
 _LIMITS = {
     "/api/today": 4096,
     "/api/report": 4096,
@@ -87,6 +89,7 @@ _LIMITS = {
     "/api/plans": 4_500_000,  # A complete imported plan, escaped.
     "/api/tasks": 512 * 1024,  # A long description, escaped.
     "/api/launch": 64 * 1024,
+    "/api/oracle": 64 * 1024,
     "/api/status": 4096,
 }
 
@@ -173,12 +176,14 @@ class CockpitServer(ThreadingHTTPServer):
             result = cockpit_plans.respond(repo, offered, self.plannable, body, offline=offline)
         elif path == "/api/tasks":
             result = cockpit_tasks.respond(repo, offered, body, offline=offline)
+        elif path == "/api/oracle":
+            result = cockpit_oracle.respond(repo, body, offline=offline)
         else:
             result = cockpit_launch.respond(self._views(), offered, body, offline=offline)
         return self.begin(result) if isinstance(result, Ready) else result
 
     def begin(self, ready: Ready) -> Outcome:
-        if self.launches:
+        if self.launches or (self.hosts and jobs.local(ready.request)):
             job = jobs.launch(
                 ready.request,
                 label=ready.label,

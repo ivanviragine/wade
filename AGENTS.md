@@ -125,13 +125,23 @@ identity distinct. Reads and default sync never write. For version 3 settings
 `sync --apply` previews the actual numeric changes for operator confirmation
 before refreshing the baseline and checking each write and readback.
 Standalone task commands use `services/project_tasks.py` and the primary
-checkout's committed or init-approved tracker. Keep declared dependency
+checkout's committed or init-approved tracker. Explicit `--repo` on list,
+read and deps uses the registration's personal tracker and exclusions.
+Keep that choice separate from delivery and edits. Keep declared dependency
 checks read-only. Use `task_status` separately for verified status changes.
 The optional GitHub tracker `status_board` goes through `board_status`.
 Keep its existing single-select card separate from issue closure and
 numeric sync. Verify project, card, issue, field and choice on readback.
 
 ### Delivery and personal workflows
+
+Oracle uses `services/oracle.py` for a compact daily view, personal tool
+selection and interactive Crossby launch. Keep `oracle --json` independent
+of AI tools. Use `templates/personal/oracle.md` for both the installed
+shortcut and standalone prompt. Keep questions and project-specific
+facts out of the shared workspace files. The browser launches it and saves
+preferences as jobs through `services/cockpit_oracle.py`. Their records stay
+in the developer's home, because a conversation belongs to no repository.
 
 The WADE v2 development build uses `version: 3` for fresh project setup.
 Use `services/project_setup.py` to verify the target branch and load the

@@ -145,7 +145,10 @@ def add(
 
 
 def _check_idle(common: Path) -> None:
-    if any(jobs.live(job) for job in jobs.history([common])):
+    here = jobs.history([common])
+    # A conversation knows this repository by an alias that another one could take.
+    here += [job for job in jobs.history([Path.home()]) if jobs.reads(job, common)]
+    if any(jobs.live(job) for job in here):
         # Afterwards neither the page nor `wade jobs` could find them to stop.
         raise PersonalError("Browser actions are still running here. Stop them with wade jobs.")
 

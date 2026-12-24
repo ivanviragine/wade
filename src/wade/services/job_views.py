@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import time
+from collections.abc import Iterator
 from fnmatch import fnmatchcase
 from functools import lru_cache, reduce
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import NamedTuple
 
 from wade.models.activity import Exclusions, Registration
 from wade.models.cockpit import JobAnswer, JobCommand, JobList, JobView, Outcome
+from wade.models.cockpit_oracle import OracleOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import TaskKey
 from wade.models.job import Job, PlanOperation, Question, TaskOperation
@@ -39,6 +41,16 @@ def _projects(repo: str | None) -> list[tuple[Path, Registration | None]]:
     if here and all(common != here[1] for common, _ in places):
         places.append((here[1], None))
     return places
+
+
+def _histories(repo: str | None) -> Iterator[tuple[Registration | None, list[Job]]]:
+    for common, project in _projects(repo):
+        yield project, jobs.history([common])
+    # Oracle is personal. A page for one repository shows only the conversations about it.
+    mine = jobs.history([Path.home()])
+    if repo:
+        mine = [job for job in mine if jobs.reads(job, daily.selection(repo).common_dir)]
+    yield None, mine
 
 
 def _rules(project: Registration | None) -> Exclusions | None:
@@ -84,7 +96,7 @@ def _on_base(root: Path, common: Path, base: str, moment: int) -> Exclusions:
 
 def _on_bases(job: Job, plan: _Plan, rules: Exclusions) -> Exclusions:
     """Every base that a split plan uses can exclude its work, as on the plan's own page."""
-    if isinstance(job.request, SetupOperation):
+    if isinstance(job.request, SetupOperation | OracleOperation):
         return rules
     root, moment = job.request.registration.root, int(time.monotonic() // _FRESH)
     found = (_on_base(root, job.common, base, moment) for base in plan.bases)
@@ -106,8 +118,8 @@ def _plan(job: Job) -> _Plan | None:
 def _withheld(job: Job, rules: Exclusions | None) -> bool:
     """An exclusion added while an action runs applies to it at once."""
     target = job.request
-    if isinstance(target, SetupOperation):
-        return False  # Settings name no work.
+    if isinstance(target, SetupOperation | OracleOperation):
+        return False  # Neither names any work to exclude.
     if rules is None or any(fnmatchcase(job.branch or "", glob) for glob in rules.branches):
         return True
     try:
@@ -242,9 +254,9 @@ def _view(job: Job, *, full: bool) -> JobView:
 def recent(repo: str | None, opened: tuple[str, ...] = ()) -> JobList:
     """Running actions, the latest results, and whatever the page still has open."""
     running, ended = [], []
-    for common, project in _projects(repo):
+    for project, found in _histories(repo):
         rules = _rules(project)
-        for job in jobs.history([common]):
+        for job in found:
             if not jobs.live(job):
                 ended.append((job, rules))
             elif _withheld(job, rules):
@@ -271,8 +283,8 @@ def find(repo: str | None, job_id: str, *, stopping: bool = False) -> Job:
     """Accept the short ID that `wade jobs` prints when only one action matches."""
     matches = [
         (job, project)
-        for common, project in _projects(repo)
-        for job in jobs.history([common])
+        for project, found in _histories(repo)
+        for job in found
         if job_id and job.id.startswith(job_id)
     ]
     if len(matches) != 1:
@@ -285,7 +297,7 @@ def find(repo: str | None, job_id: str, *, stopping: bool = False) -> Job:
 
 def _advances(job: Job, launches: bool) -> None:
     """A page that cannot start deliveries cannot move a running one forward either."""
-    if not launches and not isinstance(job.request, SetupOperation):
+    if not launches and not jobs.local(job.request):
         raise jobs.JobError("This page cannot continue deliveries. Open wade ui without --offline.")
 
 

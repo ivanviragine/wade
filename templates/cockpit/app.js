@@ -4,6 +4,7 @@ import {coverage, standup} from "./evidence.js";
 import {follow, watchJobs} from "./jobs.js";
 import {createSettings} from "./settings.js";
 import {cardFor, go, projects, state} from "./state.js";
+import {askOracle, oraclePage} from "./oracle.js";
 import {newPlanPage, planJobsChanged, planPage, plansPage, planTaskPage} from "./plans.js";
 import {leaveTasks, newTaskPage, taskJobsChanged, taskPage, tasksPage} from "./tasks.js";
 import {resetToday, today} from "./today.js";
@@ -43,7 +44,7 @@ const pages = {today, tasks: tasksPage, plans: plansPage, standup, usage, source
 
 // Pages without a tab of their own, and the tab they belong to.
 const parents = {
-  work: "today", plan: "plans", "new-plan": "plans", "plan-task": "plans", task: "tasks", "new-task": "tasks",
+  work: "today", oracle: "today", plan: "plans", "new-plan": "plans", "plan-task": "plans", task: "tasks", "new-task": "tasks",
 };
 const inside = {
   work: key => {
@@ -53,6 +54,10 @@ const inside = {
     heading(card ? card.subject : "Work not found");
     return card ? workPage(card)
       : muted("This work is no longer in the current view. It may be finished, moved or filtered out.");
+  },
+  oracle: () => {
+    heading("Ask Oracle");
+    return oraclePage();
   },
   plan: planPage,
   "plan-task": (project, id) => {
@@ -97,6 +102,8 @@ function render() {
   $("#back").hidden = !parent;
   $("#date").hidden = Boolean(parent) || ["settings", "plans", "tasks"].includes(page);
   $("#filters").hidden = page !== "today";
+  $("#oracle").hidden = !["today", "settings"].includes(page);
+  $("#oracle").lastChild.textContent = page === "settings" ? "Oracle settings" : "Ask Oracle";
   leaveWork();
   leaveTasks();
   view.replaceChildren(parent ? inside[page](key, more) : pages[page]());
@@ -119,6 +126,8 @@ $(".brand").onclick = () => {
 };
 $(".search").prepend(icon("search"));
 $("#refresh").prepend(icon("refresh"));
+$("#oracle").prepend(icon("oracle"));
+$("#oracle").onclick = askOracle;
 $("#refresh").onclick = () => {
   if (state.page === "settings" && !editor.reset()) return;
   refresh();
@@ -160,7 +169,7 @@ async function refresh() {
     // verified scope, so its previous work and reports must go away together.
     state.data = null;
     state.reports = new Map();
-    $("#filters").hidden = true;
+    $("#filters").hidden = $("#oracle").hidden = true;
     $("#repo").replaceChildren();
     $("#fresh").textContent = "";
     title.textContent = "Today";

@@ -9,6 +9,7 @@ const paths = {
   today: "M4 5h16v15H4z M8 3v4m8-4v4M4 10h16M8 14h3v2H8z",
   tasks: "M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6h9m-9 6h9m-9 6h9",
   plans: "M6 3h9l4 4v14H6z M14 3v5h5 M9 12h7m-7 4h5",
+  oracle: "M20 11a8 8 0 0 1-8 8H8l-5 3 1.5-6.4A8 8 0 1 1 20 11Z M12 6v2m0 6v2m-5-5h2m6 0h2M12 9l2 2-2 2-2-2Z",
   standup: "M5 3h14v18H5z M9 8h6m-6 4h6m-6 4h3",
   usage: "M4 20h16M6 16v-5m6 5V4m6 12V8",
   sources: "M3 12h4l3-8 4 16 3-8h4",

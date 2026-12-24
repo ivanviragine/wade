@@ -106,6 +106,30 @@ provider read establishes the PR state.
 The [personal commands](skills-system.md#personal-commands) use this same
 installation and command layer.
 
+### Oracle
+
+`services/oracle.py` projects the first twelve `daily.collect` actions into
+an advisory briefing. Keep the original order, source timestamps, partial
+coverage and number omitted. Matching a task uses the action's exact work
+index. The assistant can use the existing daily views and explicit personal
+tracker reads to answer follow-ups. `project_tasks.project` verifies the
+registered primary checkout for `--repo` before using that connection.
+Unscoped task reads and delivery retain their project settings.
+
+`wade config oracle` stores a validated tool choice in
+`~/.wade/personal/oracle.json`. Only an interactive Crossby adapter that
+accepts an initial message can host a standalone conversation. Resolve
+`--repo .` before launch. The page asks through `/api/oracle` and
+`services/cockpit_oracle.py`. Saving a choice or opening a conversation is a
+job under `~/.wade/delivery/jobs/`, with a command as the fallback. A page
+started with `--repo` lists only the conversations about that repository. The
+job opens `services/oracle_session.py` in its terminal, which refuses any
+other parent process. The existing
+assistant can use the same skill with no new session. See the
+[personal commands](skills-system.md#personal-commands).
+
+### Activity and status
+
 `start` records intent on the same local association as `link`. It returns
 the matching daily work item and never launches a delivery. A fresh observation
 can pin the PR identity, head and base before the checkout switches branches.

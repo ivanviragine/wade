@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 import threading
 from collections.abc import Callable
@@ -132,7 +133,7 @@ def work_through(monkeypatch: pytest.MonkeyPatch, visit: Callable[[CockpitServer
     monkeypatch.setattr(job_worker, "under_agent", lambda: False)
     monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
     monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
-    common = personal.by_alias("client").common_dir
+    commons = [personal.by_alias("client").common_dir, Path.home()]
     problems: list[BaseException] = []
 
     def visitor(ui: CockpitServer) -> None:
@@ -140,7 +141,7 @@ def work_through(monkeypatch: pytest.MonkeyPatch, visit: Callable[[CockpitServer
             visit(ui)
         except BaseException as exc:
             problems.append(exc)
-            for job in jobs.history([common]):
+            for job in jobs.history(commons):
                 if jobs.live(job):
                     jobs.request(job, "stop")
 
@@ -149,9 +150,9 @@ def work_through(monkeypatch: pytest.MonkeyPatch, visit: Callable[[CockpitServer
         thread = threading.Thread(target=visitor, args=(ui,))
         thread.start()
         while thread.is_alive():
-            for job in jobs.history([common]):
+            for job in jobs.history(commons):
                 if job.state == "starting":
-                    job_worker.main(str(common), job.id)
+                    job_worker.main(str(job.common), job.id)
             thread.join(0.1)
         if problems:
             raise problems[0]
@@ -419,6 +420,54 @@ def test_deliver_work_that_started_outside_wade(
     work_through(monkeypatch, visit)
     assert (source.root / "fix.py").read_text() == "first\n"
     assert source.pull["state"] == "OPEN"
+
+
+def test_ask_oracle_and_answer_it_in_the_page(
+    host: Host, page: Api, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = Path.home() / "seen"
+    fake_writer(
+        host.root,
+        monkeypatch,
+        f'printf "%s\\n" "$@" > {shlex.quote(str(seen))}\nprintf "Start with 42> "\n'
+        'read -r text\nprintf "Noted: %s\\n" "$text"\nexec sleep 120\n',
+    )
+
+    def visit(ui: CockpitServer) -> None:
+        with tab(ui) as web:
+            panel = web.locator("#job")
+            web.get_by_role("button", name="Ask Oracle").click()
+            web.get_by_label("Your question").fill("What can I finish before lunch?")
+            web.get_by_text("Assistant · Claude Code").click()
+            web.get_by_label("Model ID").fill("claude-opus-5.6")
+            web.get_by_role("button", name="Save as default").click()
+            panel.get_by_role("button", name="Yes").click()
+            expect(panel).to_contain_text("Saved your personal Oracle default.")
+            panel.get_by_role("button", name="Back to work").click()
+            expect(web.get_by_label("Model ID")).to_have_value("claude-opus-5.6")
+            expect(web.get_by_label("Your question")).to_have_value(
+                "What can I finish before lunch?"
+            )
+            web.get_by_role("button", name="Ask Oracle", exact=True).click()
+            expect(panel.locator("dl")).to_contain_text("before lunch?")
+            panel.get_by_role("button", name="Start").click()
+            shell = web.frame_locator("#job-screen iframe")
+            expect(shell.locator("body")).to_contain_text("Start with 42>")
+            shell.locator("body").click()
+            web.keyboard.type("why that one\n")
+            expect(shell.locator("body")).to_contain_text("Noted: why that one")
+            # The next question can wait here while this conversation runs.
+            panel.get_by_role("button", name="Close panel").click()
+            web.get_by_label("Your question").fill("And after lunch?")
+            web.locator("#running").get_by_role("button").click()
+            panel.get_by_role("button", name="Close session").click()
+            expect(panel).to_contain_text("Conversation ended.")
+            panel.get_by_role("button", name="Back to work").click()
+            expect(web.get_by_label("Your question")).to_have_value("And after lunch?")
+
+    work_through(monkeypatch, visit)
+    asked = seen.read_text()
+    assert "before lunch?" in asked and "oracle --json" in asked and "opus" in asked
 
 
 def test_set_up_a_new_checkout_in_settings(

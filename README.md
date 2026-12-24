@@ -12,6 +12,7 @@ a task, preview the plan, tools, review rounds and target branch before it start
 
 - [Set up the v2 development build](#installation)
 - [Track work across Claude Code, Codex and Cursor](#track-everyday-work-across-tools)
+- [Ask Oracle what to work on](#ask-oracle-what-to-work-on)
 - [Configure a project](#set-up-and-preview-a-v2-task), [choose a recipe](#choose-a-v2-recipe) and [set project methods](#choose-project-methods)
 - [Deliver a change](#deliver-a-change-with-v2) or [adopt a branch](#deliver-work-you-already-started)
 - [Inspect a PR and merge](#review-and-merge-a-published-pr)
@@ -58,6 +59,7 @@ The installer for the published package still installs v1.
 | Start working in this conversation and checkout | `wade start PAY-142` |
 | Inspect yesterday's work | `wade status` or `wade resume --pr 107 --json` |
 | Prepare a standup | `wade standup` |
+| Compare priorities across projects | `wade oracle "Who can I unblock before lunch?"` |
 | Start with a small issue | `wade implement 42 --preview` then `wade 42` |
 | Investigate first | `wade plan --issue 42` |
 | Choose tools or adjust reviews | `wade implement 42 --edit` |
@@ -306,6 +308,20 @@ use the repository on `origin`. ClickUp accepts a verified custom ID such as
 can live outside the checkout. `task list` shows up to 50 visible tasks by
 default. Use `--limit` to change that number. Dependency checks match ClickUp
 custom IDs and native IDs from the same lookup.
+
+For reads from anywhere, use the alias you registered with `wade repo add`.
+An explicit `--repo` uses the same personal tracker and exclusions as
+`wade today`. Use `--repo .` for the current registration. Without
+`--repo` these commands still use the project's delivery tracker.
+
+```bash
+wade task list --repo payments --deps --json
+wade task read --repo payments PAY-142 --json
+wade task deps --repo payments PAY-142 PAY-143 --json
+```
+
+For a dependency check, include the referenced tasks. Each JSON result
+names a `task` and the task it `depends_on`.
 
 Creating a task, posting a comment and replacing a whole task body with
 `task update 42 --plan-file PATH` require your confirmation. Read the task
@@ -834,6 +850,7 @@ the handoff without continuing a managed run.
 | Status | `/wade:status` | `$wade:status` | `/wade-status` |
 | Today | `/wade:today` | `$wade:today` | `/wade-today` |
 | Next | `/wade:next` | `$wade:next` | `/wade-next` |
+| Oracle | `/wade:oracle` | `$wade:oracle` | `/wade-oracle` |
 | Standup | `/wade:standup` | `$wade:standup` | `/wade-standup` |
 
 Use the general `/wade` or `$wade` skill for other requests. For example,
@@ -854,6 +871,56 @@ Personal skills work with hooks off, including with `--no-hooks`. Check
 Repeat `wade repo add` from the new installation to refresh unchanged
 copies, then reload the tool. Removing the last registration removes WADE's
 unmodified copies.
+
+### Ask Oracle what to work on
+
+Run `wade oracle` from any folder after registering your projects. WADE
+opens an interactive AI tool through Crossby. Ask why a task ranks first,
+what blocks a release, or what to pick if you have twenty minutes. Follow
+up in the same conversation as your priorities change.
+
+```bash
+wade oracle
+wade oracle "Which reviews could unblock someone else?"
+wade oracle --repo payments "What can I finish before my next meeting?"
+wade config oracle                         # show your default and installed tools
+wade config oracle --tool codex --model gpt-6.2-sol --effort high
+wade oracle --tool claude                  # just for this conversation
+```
+
+On first launch, choose an installed tool and decide whether to remember it.
+Use `--tool` to skip saving and try a tool with its own defaults. Add
+`--model` or `--effort` to override them. Without `--tool`, overrides
+apply to the saved choice for one session. To replace that choice, run
+`wade config oracle --tool TOOL` with the options you want to keep.
+In the cockpit, select **Ask Oracle** on Today, type your question and pick
+an assistant. The page shows what will open and asks first. The conversation
+then runs in a terminal inside the page. Leave the page and come back, or end it with
+**Close session**. The repository filter on Today carries over. **Oracle
+settings** in Settings opens the same form, where **Save as default**
+remembers the assistant.
+
+Inside a coding tool, use the Oracle shortcut above. It answers in the
+current conversation with the current model. Refresh an existing skill
+installation with `wade repo add .` and reload the tool.
+
+Both entry points start from WADE's ranking and can check individual
+tasks and dependencies. The assistant can weigh a constraint you give it
+and recommend a different next step. It can also offer a command to
+resume work or preview delivery. The usual approvals still apply.
+
+Inspect the first twelve candidates, the number omitted and source
+coverage with `wade oracle --json`. Add `--offline` to restrict this read
+to local and cached evidence. Neither command launches AI. Use
+`wade today --json` for more observations. An empty personal queue can
+still leave open work on the team tracker. Ask Oracle to check the backlog
+or run `wade task list --repo payments --json`. Tracker coverage can be partial.
+
+The standalone working folder is `~/.wade/oracle/`. WADE stores your
+tool preference locally and keeps questions and task data out of the
+shared skill. The selected AI tool can send your question and the facts
+it reads to its provider. `--repo` scopes the requested WADE reads.
+The tool retains its own permissions and conversation history.
 
 ### See your day and link existing work
 
