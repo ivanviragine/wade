@@ -8,11 +8,13 @@ from pathlib import Path
 import typer
 from crossby.api import under_agent
 
+from wade.models.cockpit_oracle import OracleOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.job import Job, PlanOperation, TaskOperation
 from wade.services import (
     cockpit_actions,
     cockpit_launch,
+    cockpit_oracle,
     cockpit_plans,
     cockpit_settings,
     cockpit_tasks,
@@ -30,6 +32,8 @@ def perform(job: Job) -> None:
             job.message = cockpit_plans.perform(job.request)
         elif isinstance(job.request, TaskOperation):
             job.message = cockpit_tasks.perform(job.request)
+        elif isinstance(job.request, OracleOperation):
+            job.message = cockpit_oracle.perform(job.request)
         elif job.request.kind in ("start", "adopt"):
             job.message = cockpit_launch.perform(job.request)
         else:

@@ -13,7 +13,7 @@ from wade.models.activity import Host, HostInstall, PersonalSkills
 from wade.services.personal import PersonalError
 from wade.utils.templates import get_templates_dir
 
-_INTENTS = ("", "status", "today", "next", "standup")
+_INTENTS = ("", "status", "today", "next", "standup", "oracle")
 
 
 def targets(hosts: tuple[HostInstall, ...]) -> tuple[PersonalSkills, ...]:
@@ -40,7 +40,19 @@ def shortcuts(skills: PersonalSkills) -> str:
     )
 
 
+def oracle_skill(host: Host | None = None) -> str:
+    """Only an in-tool shortcut carries its own first read. The workspace is scope-neutral."""
+    text = (get_templates_dir() / "personal" / "oracle.md").read_text(encoding="utf-8")
+    args = [sys.executable, "-I", "-m", "wade"]
+    if host:
+        args += ["oracle", "--json"]
+    name = _name(host, "oracle") if host else "wade-oracle"
+    return text.replace("{name}", name).replace("{command}", shlex.join(args))
+
+
 def _render(host: Host, intent: str) -> bytes:
+    if intent == "oracle":
+        return oracle_skill(host).encode()
     folder = get_templates_dir() / "personal"
     file = folder / ("shortcut.md" if intent else "wade/SKILL.md")
     command = shlex.join([sys.executable, "-I", "-m", "wade"])

@@ -1,0 +1,45 @@
+"""Ask Oracle from the page. The server sets the scope and the developer approves each launch."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import Field, TypeAdapter
+
+from wade.models.activity import Alias
+from wade.models.oracle import OracleChoice, OracleSettings
+from wade.models.recipe import Settings
+
+
+class ReadOracle(Settings):
+    action: Literal["read"]
+
+
+class ChooseOracle(Settings):
+    action: Literal["ask", "save"]
+    choice: OracleChoice
+    repo: Alias | None = None
+    question: str = Field("", max_length=8000)
+
+
+REQUEST: TypeAdapter[ReadOracle | ChooseOracle] = TypeAdapter(
+    Annotated[ReadOracle | ChooseOracle, Field(discriminator="action")]
+)
+
+
+class OraclePanel(Settings):
+    settings: OracleSettings
+    repo: Alias | None  # Fixed when `wade ui --repo` shows one project.
+
+
+class OracleOperation(Settings):
+    """Personal work. Its record stays in the developer's home, outside every repository."""
+
+    kind: Literal["oracle"] = "oracle"
+    root: Path
+    common_dir: Path
+    alias: Alias | None = None
+    choice: OracleChoice
+    question: str = ""
+    save: bool = False  # Remember the assistant instead of opening it.

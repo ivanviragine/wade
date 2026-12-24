@@ -40,9 +40,12 @@
     <section id="running" aria-label="Running actions" hidden></section>
     <div class="heading">
       <div class="title"><a id="back" href="#/today" hidden>Today</a><h1 id="title" tabindex="-1">Today</h1><span id="date"></span></div>
-      <div class="filters" id="filters" hidden>
-        <label class="search"><input id="search" type="search" placeholder="Find work" aria-label="Find work"></label>
-        <select id="repo" aria-label="Filter work by repository"></select>
+      <div class="page-actions">
+        <div class="filters" id="filters" hidden>
+          <label class="search"><input id="search" type="search" placeholder="Find work" aria-label="Find work"></label>
+          <select id="repo" aria-label="Filter work by repository"></select>
+        </div>
+        <button type="button" id="oracle" class="secondary" hidden>Ask Oracle</button>
       </div>
     </div>
     <div role="status" id="notice"></div>

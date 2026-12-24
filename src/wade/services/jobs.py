@@ -22,6 +22,7 @@ from typing import Literal
 from pydantic import ValidationError
 
 from wade.models.activity import Registration
+from wade.models.cockpit_oracle import OracleOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import TaskKey
 from wade.models.job import (
@@ -142,8 +143,17 @@ def _command(job: Job) -> list[str]:
     return [sys.executable, "-I", "-m", "wade.services.job_worker", str(job.common), job.id]
 
 
-def _place(request: Request) -> Registration | SetupOperation:
-    return request if isinstance(request, SetupOperation) else request.registration
+def _place(request: Request) -> Registration | SetupOperation | OracleOperation:
+    if isinstance(request, SetupOperation | OracleOperation):
+        return request
+    return request.registration
+
+
+def local(request: Request) -> bool:
+    """Settings on this computer need no network and move no delivery forward."""
+    return isinstance(request, SetupOperation) or (
+        isinstance(request, OracleOperation) and request.save
+    )
 
 
 def launching(common: Path) -> AbstractContextManager[None]:
@@ -153,7 +163,7 @@ def launching(common: Path) -> AbstractContextManager[None]:
 
 def _target(request: Request) -> str | None:
     """The work that only one action may own. A task keeps its key when its list changes."""
-    if isinstance(request, SetupOperation | TaskOperation):
+    if isinstance(request, SetupOperation | TaskOperation | OracleOperation):
         return None
     owned = request.run_id if isinstance(request, JobRequest) else request.plan_id
     if owned:
@@ -237,7 +247,8 @@ def start(
         if not live(old) and datetime.now(UTC) - old.updated > _KEEP:
             _discard(old)
     job = Job(
-        project=project.alias or project.root.name,
+        project=project.alias
+        or ("All repositories" if isinstance(request, OracleOperation) else project.root.name),
         label=label,
         subject=subject,
         work=work,

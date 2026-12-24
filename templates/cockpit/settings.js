@@ -13,7 +13,7 @@ function difference(original, draft) {
   return Object.fromEntries(pairs);
 }
 
-const tools = {
+export const tools = {
   "claude":"Claude Code", "codex":"Codex", "copilot":"GitHub Copilot", "cursor":"Cursor",
   "antigravity":"Antigravity", "antigravity-cli":"Antigravity CLI", "opencode":"OpenCode",
   "vscode":"VS Code", "grok":"Grok Build",

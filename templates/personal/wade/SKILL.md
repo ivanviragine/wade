@@ -11,6 +11,8 @@ Use the developer's checkout. Append the requested arguments to this installed c
 {command}
 ```
 
+For Oracle, compare priorities and explore blockers here with the [Oracle skill](../wade-oracle/SKILL.md). Use `oracle --json` for its shortlist. Never start a nested assistant. Use `config oracle --json` to inspect the personal standalone tool, model and effort. Changing them requires a terminal decision with `config oracle --tool TOOL [--model MODEL] [--effort LEVEL]`.
+
 ## Configure a project
 
 - For a visual walkthrough, offer `ui` → **Settings**. The project editor and **Activity & skill** have separate confirmations. If the developer wants Today to follow the project's tracker again, explain the personal override and offer `repo add . --use-project-tracker`. Refreshing the skill keeps the existing hook preference. Use `--hooks` or `--no-hooks` only on request.

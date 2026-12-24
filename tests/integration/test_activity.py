@@ -66,7 +66,7 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
     inventory = cli("repo", "list")
     commands = {}
     for host, prefix, sep in ((".claude", "/", ":"), (".agents", "$", ":"), (".cursor", "/", "-")):
-        for intent in ("", "status", "today", "next", "standup"):
+        for intent in ("", "status", "today", "next", "standup", "oracle"):
             directory = "wade" + ("-" + intent if intent else "")
             file = home / host / "skills" / directory / "SKILL.md"
             _, meta, body = file.read_text().split("---", 2)
@@ -82,7 +82,10 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
                 assert "reminders snooze" in body and "--pr 107 --apply -- PAY-142" in body
             assert prefix + name in output and prefix + name in inventory
             command = shlex.split(body.split("```sh\n")[1].split("\n")[0])
-            assert command == [sys.executable, "-I", "-m", "wade", *([intent] if intent else [])]
+            args = [intent] if intent else []
+            if intent == "oracle":
+                args.append("--json")
+            assert command == [sys.executable, "-I", "-m", "wade", *args]
             commands[host, intent] = command
 
     # A competing executable and a module in the checkout must never take over.
@@ -122,7 +125,10 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
     assert "resumed" in invoke_skill(".claude", "", "reminders", "resume")
     invoke_skill(".agents", "", "park", "--next", "Check retry")
     cli("activity", "off")
-    assert len(list(home.glob(".*/skills/wade*/SKILL.md"))) == 15
+    assert len(list(home.glob(".*/skills/wade*/SKILL.md"))) == 18
+    assert facts(invoke_skill(".agents", "oracle", "--offline")) == facts(
+        cli("oracle", "--json", "--offline")
+    )
     assert "Check retry" in invoke_skill(".claude", "", "resume", "001")
     for host, intent in (
         (".cursor", "status"),
@@ -211,7 +217,7 @@ def test_temporarily_unreadable_skill_does_not_uninstall_shortcuts(
     cli("repo", "add")
     installed = personal.registry().skills
     before = {f: f.read_bytes() for f in home.glob(".*/skills/wade*/SKILL.md")}
-    assert len(before) == 15
+    assert len(before) == 18
 
     def unavailable(*args: object) -> bytes:
         raise PermissionError("Unavailable")
