@@ -16,7 +16,17 @@ from wade.config.loader import ConfigError
 from wade.models.activity import Registration
 from wade.models.cockpit import Outcome
 from wade.models.oracle import OracleChoice
-from wade.models.oracle_chat import REQUEST, Draft, Lookup, Reference, Reply, Response, Stop, Turn
+from wade.models.oracle_chat import (
+    REQUEST,
+    Busy,
+    Draft,
+    Lookup,
+    Reference,
+    Reply,
+    Response,
+    Stop,
+    Turn,
+)
 from wade.models.run import Attempt
 from wade.services import cockpit_actions, cockpit_targets, daily, oracle, personal, project_tasks
 from wade.services.delivery import runtime
@@ -163,7 +173,7 @@ class Chat:
             if self._current and identifier in (None, self._current[0]):
                 self._current[1].set()
 
-    def respond(self, repo: str | None, body: bytes) -> Reply | Outcome:
+    def respond(self, repo: str | None, body: bytes) -> Reply | Busy | Outcome:
         try:
             turn = REQUEST.validate_json(body)
         except ValidationError:
@@ -174,9 +184,7 @@ class Chat:
         cancel = threading.Event()
         with self._lock:
             if self._current:
-                raise ConfigError(
-                    "Oracle is still answering. Wait for it or stop the current reply."
-                )
+                return Busy(busy=self._current[0])
             self._current = (turn.id, cancel)
         try:
             return answer(repo, turn, cancel)

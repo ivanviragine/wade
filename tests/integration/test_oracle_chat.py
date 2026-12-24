@@ -208,8 +208,9 @@ def test_stop_only_interrupts_the_active_turn(monkeypatch: pytest.MonkeyPatch) -
         tab.post("/api/today").raise_for_status()  # The turn cannot hold the dashboard lock.
         tab.post("/api/chat", json={"id": "2" * 32, "action": "stop"}).raise_for_status()
         assert not send.done()
-        assert "still answering" in tab.post("/api/chat", json=TURN).text
-        tab.post("/api/chat", json={"id": TURN["id"], "action": "stop"}).raise_for_status()
+        busy = tab.post("/api/chat", json=TURN | {"id": "3" * 32}).raise_for_status().json()
+        assert busy == {"busy": TURN["id"]}
+        tab.post("/api/chat", json={"id": busy["busy"], "action": "stop"}).raise_for_status()
         assert "Stopped" in send.result().text
         monkeypatch.setattr(api, "ask", Mock(return_value=reply()))
         tab.post("/api/chat", json=TURN).raise_for_status()

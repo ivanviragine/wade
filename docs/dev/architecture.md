@@ -136,15 +136,17 @@ uses its project tracker. Other pages use the personal queue. Match
 reference indices to WADE's own work addresses. Every model call uses
 a fresh temporary workspace, the read-only Crossby request, a required
 response schema and metadata-only usage accounting. A stop addresses one
-turn. Chat does not log or persist the transcript in WADE.
+turn. Leaving the tab sends a best-effort stop. A busy response lets another
+tab stop the same turn without seeing any part of that conversation. Chat
+does not log or persist the transcript in WADE.
 
 The tab holds a proposed `TaskDraft`. Review uses the same Tasks job,
 facts, question and readback as manual creation, even over a running
 terminal. The separate public WADE bug form opens only on a developer
 click. An assistant in a coding tool uses `task create --preview` followed
 by a conversational decision. The registration confirmation covers this
-trust for the named project. Older registrations need a refresh before
-agents can create tasks. The preview binds the normalized task fields
+trust for the named project. Older registrations need an explicit
+`--chat-tasks` or the corresponding setting. The preview binds the normalized task fields
 to the registration, project tracker, destination and exclusions. Keep
 only its digest and expiry on disk and verify the repeated fields. Replace
 the previous preview for that project under the same lock used to consume

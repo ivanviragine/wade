@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from typing import Any
 from unittest.mock import Mock
@@ -178,3 +179,52 @@ def test_an_unanswered_job_and_a_hand_picked_destination_survive_a_chat(
         chat.get_by_role("button", name="Close Oracle").click()
         expect(field).to_have_value("Unsent job answer")
         assert reload(asking).question == before
+
+
+def test_another_tab_can_stop_a_reply_and_reloading_releases_the_next_turn(
+    page: Api, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page.server.attended = True
+    started = threading.Event()
+    stopped = threading.Event()
+
+    def wait(request: api.AskRequest, *, cancel: threading.Event) -> api.AskResult:
+        started.set()
+        assert cancel.wait(30)
+        stopped.set()
+        return reply()
+
+    monkeypatch.setattr(api, "ask", wait)
+    with tab(page.server, refusals=1) as web:
+        web.get_by_role("button", name="Ask Oracle").click()
+        entry = web.get_by_label("Message Oracle")
+        entry.fill("First tab question")
+        entry.press("Enter")
+        assert started.wait(5)
+        entry.press("Escape")
+        other = web.context.new_page()
+        other.goto(page.server.url)
+        other.get_by_role("button", name="Ask Oracle").click()
+        second = other.get_by_label("Message Oracle")
+        second.fill("Second tab question")
+        second.press("Enter")
+        stop = other.get_by_role("button", name="Stop that reply")
+        expect(stop).to_be_visible()
+        expect(second).to_have_value("Second tab question")
+        assert not stopped.is_set()
+        stop.click()
+        expect(web.locator("#chat-status")).to_contain_text("Stopped.")
+        expect(entry).to_have_value("First tab question")
+        assert stopped.is_set()
+        started.clear()
+        stopped.clear()
+        second.press("Enter")
+        assert started.wait(5)
+        other.on("dialog", lambda dialog: dialog.accept())
+        other.reload()
+        assert stopped.wait(5)
+        monkeypatch.setattr(api, "ask", Mock(return_value=reply(answer="Ready again.")))
+        other.get_by_role("button", name="Ask Oracle").click()
+        second.fill("Can I ask again?")
+        second.press("Enter")
+        expect(other.locator("#chat-log")).to_contain_text("Ready again.")

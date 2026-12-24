@@ -67,6 +67,7 @@ def projects(repo: str | None) -> Workspace:
             common=r.common_dir,
             alias=r.alias,
             hooks=r.hooks,
+            chat_tasks=r.chat_tasks,
             personal_tracker=r.provider.name if r.provider else None,
         )
         for r in selected
@@ -143,6 +144,7 @@ def _registering(root: Path, request: Register) -> PersonalChange:
         root,
         alias=request.alias,
         hooks=request.hooks,
+        chat_tasks=request.chat_tasks,
         exclude=(),
         use_project_tracker=request.use_project_tracker,
     )
@@ -153,6 +155,8 @@ def _arguments(request: ApplySettings | Register) -> list[str]:
         return ["config", "apply", request.key]
     hooks = "--hooks" if request.hooks else "--no-hooks"
     args = ["repo", "add", ".", "--as", request.alias, hooks]
+    if request.chat_tasks is not None:
+        args.append("--chat-tasks" if request.chat_tasks else "--no-chat-tasks")
     return [*args, "--use-project-tracker"] if request.use_project_tracker else args
 
 

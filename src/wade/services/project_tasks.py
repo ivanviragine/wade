@@ -276,8 +276,8 @@ def _chat_project(repo: str) -> Registration:
     selected = daily.selection(repo)
     if not selected.chat_tasks:
         raise ValueError(
-            "Task creation in chat was not included in this registration. "
-            "Review wade repo add . in the project checkout first."
+            "In-tool task creation is off. To enable it, review "
+            "wade repo add . --chat-tasks in the project checkout."
         )
     return selected
 

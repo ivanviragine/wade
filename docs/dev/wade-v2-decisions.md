@@ -787,7 +787,10 @@ Send the last eight exchanges, a removable page hint and filtered Today
 evidence. A single optional task or queue read covers the common follow-up
 without a new agent loop. Use Claude Code and Codex for structured turns
 because we verified their read-only responses with Crossby. Keep native
-tool controls and longer explorations in the terminal.
+tool controls and longer explorations in the terminal. The drawer can
+close without losing an answer. When its tab leaves, ask the assistant
+to stop. A second tab can stop a stranded reply by ID without receiving
+the conversation or interrupting a newer reply.
 
 **Separate the page from the destination.** A problem seen in WADE while
 working on a client repository may belong in either tracker. Let the
@@ -800,6 +803,8 @@ opening the link and submits the report on GitHub.
 trusts the assistant to ask and interpret the answer. Include this in
 the existing registration confirmation. A project previously registered
 for activity alone should not silently gain permission to publish content.
+Keep a separate checkbox so activity can stay on in a client repository
+where the developer wants to confirm all new tasks in the browser or terminal.
 Bind a one-hour preview to the exact contents and project tracker.
 Repeat the fields with the ID so WADE can verify the draft without keeping
 a private title or description after the conversation. Replacing a draft

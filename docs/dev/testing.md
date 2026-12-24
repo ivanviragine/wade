@@ -130,7 +130,8 @@ Only GitHub and the coding tools are stand-ins. It has its own CI job, and
 this suite for behavior that needs the page, such as focus and reloads.
 In `tests/browser/test_oracle_chat.py`, exercise editing, navigation,
 declining and approving a task without losing the original form. Intercept
-the public GitHub form before opening a network connection.
+the public GitHub form before opening a network connection. Check a second
+tab can stop a busy turn, closing the drawer keeps it and a reload releases it.
 
 ## Check the cockpit appearance
 

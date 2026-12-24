@@ -60,7 +60,7 @@ export function initChat(context) {
   function created(job) {
     const result = message(job.message);
     if (job.state === "done") {
-      history.push({question: "I approved the task.", answer: job.message});
+      history.push({question: "", answer: job.message});
     }
     result.append(action("text-button", () => visit("task/" + taskPath(job.project, job.task)),
       job.state === "done" ? "Open task" : "Verify task", icon("arrow")));
@@ -207,12 +207,34 @@ export function initChat(context) {
     setup.querySelector("details")?.removeAttribute("open");
     entry.value = "";
     const sent = message(question, true);
+    function restore() {
+      if (!entry.value) {
+        sent.remove();
+        entry.value = question;
+      } else {
+        sent.append(action("text-button", () => hint(question), "Restore question"));
+      }
+    }
     note.className = "thinking";
     note.textContent = "Oracle is checking your work…";
     controls();
     scroll.scrollTop = scroll.scrollHeight;
     try {
       const reply = await request("chat", input);
+      if (reply.busy) {
+        restore();
+        const stop = action("text-button", async () => {
+          stop.disabled = true;
+          try {
+            await request("chat", {action: "stop", id: reply.busy});
+            note.textContent = "Stop requested. Send your question when ready.";
+          } catch {
+            note.textContent = "Could not stop the other reply. Check WADE and try again.";
+          }
+        }, "Stop that reply");
+        note.replaceChildren(muted("Oracle is still answering another message."), stop);
+        return;
+      }
       history.push({question, answer: reply.answer});
       const result = message(reply.answer);
       for (const ref of reply.references) {
@@ -223,12 +245,7 @@ export function initChat(context) {
       note.textContent = "";
       result.scrollIntoView({block: "start"});
     } catch (error) {
-      if (!entry.value) {
-        sent.remove();
-        entry.value = question;
-      } else {
-        sent.append(action("text-button", () => hint(question), "Restore question"));
-      }
+      restore();
       note.textContent = error.cause === "workflow" ? error.message : "No answer received. Check WADE and try again.";
     } finally {
       pending = null;
@@ -286,6 +303,10 @@ export function initChat(context) {
   });
   addEventListener("beforeunload", e => {
     if (entry.value.trim() || pending || task.value && !task.busy) e.preventDefault();
+  });
+  // Closing the drawer preserves a reply. Leaving the tab loses its only reader.
+  addEventListener("pagehide", () => {
+    if (pending) request("chat", {action: "stop", id: pending}, {keepalive: true}).catch(() => {});
   });
   controls();
 }

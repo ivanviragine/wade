@@ -69,7 +69,8 @@ its action's private record under `~/.wade/delivery/` for up to seven days
 after it ends. Native chat keeps its transcript in the tab.
 
 Both the main skill and Oracle can prepare one task for a registered
-project. Show the destination and all fields from `task create --preview
+project with in-tool creation enabled. Preserve the choice when updating
+hooks or refreshing the skill. Show the destination and all fields from `task create --preview
 --json`. Ask for explicit approval of that exact proposal. Use the returned
 project and ID with `task create --repo ALIAS --apply ID --json` once,
 repeating the exact title, description and labels.

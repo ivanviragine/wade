@@ -907,6 +907,8 @@ In the cockpit, select **Ask Oracle** on any page or press **⌘K** / **Ctrl+K**
 Ask a follow-up, open a referenced item in Today or stop a reply. Close the
 drawer with **Esc** and reopen it on another page to continue. The chat and
 unsent drafts live in the tab until you start a new chat or reload.
+Closing or reloading the tab requests a stop. If an answer is still
+running, another tab on the same dashboard can stop it and retry.
 
 Start `wade ui` online from your own terminal. Chat supports Claude Code and
 Codex. Select a tool and repository at the top of the drawer. Use the gear
@@ -963,9 +965,13 @@ also use its normal project tracker.
 
 In Claude Code, Codex or Cursor, use the WADE or Oracle skill to draft
 and approve the task in the conversation. **For an existing project**,
-review `wade repo add .` in its checkout once and reload your coding tool.
-Setup lets assistants create tasks on the project's tracker. WADE trusts
+review `wade repo add . --chat-tasks` in its checkout once and reload your
+coding tool. New registrations include this choice by default. WADE trusts
 the assistant to obtain your explicit yes. It cannot authenticate a chat reply.
+
+To require approval in the browser or terminal, turn off task creation by
+coding assistants in **Settings → Activity & skill** or run
+`wade repo add . --no-chat-tasks`. This leaves your activity hooks alone.
 
 WADE keeps only a digest and expiry in `~/.wade/personal/task-drafts/`.
 The latest preview per project is valid for an hour. The CLI verifies

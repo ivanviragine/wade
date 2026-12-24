@@ -141,7 +141,7 @@ This guards against accidental self-approval. It cannot isolate a hostile proces
 
 **Status exception.** Let the developer request or confirm a verified task move, including closure, directly in chat. The agent can invoke `task update --status … --apply` or `task close … --apply` without a terminal. This trusts the agent to interpret the conversation. It grants no approval for launch, publication, merge, comments, task content or changing the linked task.
 
-**Task creation exception.** Include the trust decision for each project in the normal registration confirmation. An assistant may show the complete `task create --preview` result and ask for a decision inside the tool. Only after a clear yes may it repeat the same fields with `task create --apply ID` for that single preview. A revision needs another preview and decision. WADE trusts the assistant to interpret the reply and binds the write to the displayed project, tracker and draft. Check an uncertain result before trying again.
+**Task creation exception.** Include the trust decision for each project in the normal registration confirmation. Let the developer opt out independently of activity hooks. An assistant may show the complete `task create --preview` result and ask for a decision inside the tool. Only after a clear yes may it repeat the same fields with `task create --apply ID` for that single preview. A revision needs another preview and decision. WADE trusts the assistant to interpret the reply and binds the write to the displayed project, tracker and draft. Check an uncertain result before trying again.
 
 ### Service boundaries
 

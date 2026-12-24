@@ -88,6 +88,7 @@ def add(
     alias: str | None,
     hooks: bool | None,
     exclude: tuple[str, ...],
+    chat_tasks: bool | None = None,
     provider: Tracker | None = None,
     exclude_tasks: tuple[str, ...] = (),
     exclude_lists: tuple[str, ...] = (),
@@ -105,6 +106,10 @@ def add(
     if any(p.alias == name and p != previous for p in state.projects):
         raise PersonalError("That alias belongs to another repository. Choose another --as NAME.")
     local = previous.exclude if previous else Exclusions()
+    if hooks is None:
+        hooks = previous.hooks if previous else True
+    if chat_tasks is None:
+        chat_tasks = previous.chat_tasks if previous else True
     try:
         filters = Exclusions(
             paths=tuple(dict.fromkeys((*local.paths, *exclude))),
@@ -121,11 +126,11 @@ def add(
             root=root,
             common_dir=common,
             alias=name,
-            chat_tasks=True,
+            chat_tasks=chat_tasks,
             exclude=filters,
             provider=provider
             or (previous.provider if previous and not use_project_tracker else None),
-            hooks=hooks if hooks is not None else previous.hooks if previous else True,
+            hooks=hooks,
         )
     except ValidationError:
         raise PersonalError(
@@ -188,6 +193,8 @@ def describe(change: PersonalChange, *, only: Path | None = None) -> list[str]:
                 "  Allow assistants to create tasks on the project tracker. "
                 "WADE trusts the assistant to ask for your approval in chat."
             )
+        else:
+            lines.append("  Approve new tasks only in the browser or terminal.")
         if project.exclude.paths:
             lines.append("  Excluding " + ", ".join(project.exclude.paths))
         try:

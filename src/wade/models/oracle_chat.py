@@ -50,6 +50,12 @@ class Stop(Settings):
     id: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 
+class Busy(Settings):
+    """The same private page in a second tab may stop only this turn."""
+
+    busy: str
+
+
 REQUEST = TypeAdapter(Annotated[Turn | Stop, Field(discriminator="action")])
 
 

@@ -498,11 +498,16 @@ def test_set_up_a_new_checkout_in_settings(
             expect(web.locator(".settings-feedback")).to_contain_text("Settings confirmed")
             assert "integration" in (project / ".wade.yml").read_text()
             web.get_by_label("Project alias").fill("demo")
+            consent = web.get_by_label("Allow coding assistants to create tasks I approve in chat")
+            expect(consent).to_be_checked()
+            consent.uncheck()
             web.get_by_role("button", name="Register project").click()
             expect(panel.locator("dl")).to_contain_text("demo")
+            expect(panel.locator("dl")).to_contain_text("only in the browser or terminal")
             panel.get_by_role("button", name="Apply").click()
             expect(web.locator(".settings-feedback")).to_contain_text("Personal setup saved")
     assert personal.by_alias("demo").root == project
+    assert not personal.by_alias("demo").chat_tasks
 
 
 def test_choose_feedback_without_losing_what_was_typed(

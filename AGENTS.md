@@ -148,7 +148,9 @@ Use the same scoped evidence as Today, respect Tasks' project tracker and
 render model output as text. Only the developer answering the Tasks job's
 question can approve creation in the page. An in-tool creation uses the exact single-use project
 preview in `services/project_tasks.py`. The skill must obtain an explicit
-yes to that preview. This exception grants no delivery or editing rights.
+yes to that preview. Require the project's personal `chat_tasks` choice
+and preserve it on unrelated registration updates. This exception grants
+no delivery or editing rights.
 
 The WADE v2 development build uses `version: 3` for fresh project setup.
 Use `services/project_setup.py` to verify the target branch and load the
