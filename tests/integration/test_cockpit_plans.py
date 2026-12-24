@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -213,7 +214,7 @@ def test_a_new_plan_keeps_the_base_of_the_work_it_replaces(
 
 
 def test_a_late_refusal_says_that_the_text_was_not_used(host: Host, plans: Plans) -> None:
-    assert plans.act("start", True, brief="Safer retries", text=PLAN)["claimed"]
+    plans.act("start", True, brief="Safer retries", text=PLAN)
     plan = plans.read()
     edited = members(plan, lambda text: text + "\n## Rollback\nRevert it.\n")
     started = plans.ask("revise", **change(plan), members=edited)["job"]
@@ -228,7 +229,19 @@ def test_a_late_refusal_says_that_the_text_was_not_used(host: Host, plans: Plans
         if job["id"] == started
     ]
     assert view["state"] == "failed" and "This plan changed" in view["message"]
-    assert view["plan"] == plan["id"] and not view["claimed"]
+    assert view["plan"] == plan["id"] and not view["applied"]
+
+    # An action can also own the plan, and save it, before it refuses to go on.
+    plan = plans.read()
+    edited = members(plan, lambda text: text + "\n## Rollback\nRevert it.\n")
+    (Path(plan["checkout"]) / "stray.py").write_text("change\n")
+    failed = plans.act("revise", **change(plan), members=edited)
+    assert failed["state"] == "failed" and not failed["applied"]
+    kept = plans.read()
+    assert kept["updated"] != plan["updated"] and "Rollback" not in kept["tasks"][0]["markdown"]
+    (Path(plan["checkout"]) / "stray.py").unlink()
+    done = plans.act("revise", True, **change(kept), members=edited)
+    assert done["applied"] and "Rollback" in plans.read()["tasks"][0]["markdown"]
 
 
 def test_an_interrupted_publication_only_adds_what_is_missing(

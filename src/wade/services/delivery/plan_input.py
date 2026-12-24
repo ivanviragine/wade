@@ -18,7 +18,7 @@ from wade.models.plan_bundle import BUNDLE_MARKER, PlanBundle, PlanMember
 from wade.models.recipe import Requirements
 from wade.models.run import PlanInput, PlanRun, ProposedTask
 from wade.models.task import Complexity, PlanFile
-from wade.services import requirements
+from wade.services import jobs, requirements
 from wade.services.delivery import records
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import resolve_target
@@ -234,6 +234,7 @@ def pending(plan: PlanRun) -> bytes | None:
 def take(plan: PlanRun, submission: PlanInput | None = None) -> PlanInput | None:
     """Accept one explicit revision or collect the pending handoff under the same lock."""
     name = plan.ticket + ".json"
+    edited = submission is not None
     with file_lock(plan.common / ".wade" / plan.id, create_parent=False):
         if submission is None:
             raw = pending(plan)
@@ -246,6 +247,8 @@ def take(plan: PlanRun, submission: PlanInput | None = None) -> PlanInput | None
         assign(plan, submission)
         plan.ticket = uuid4().hex
         records.save(plan)
+        if edited:
+            jobs.applied()
         safe_state.delete_state_file(plan.common, _INPUT, name)
         return submission
 

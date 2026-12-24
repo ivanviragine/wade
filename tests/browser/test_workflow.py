@@ -34,6 +34,7 @@ from wade.models.job import Job
 from wade.providers import delivery as github
 from wade.services import approval, job_worker, jobs, personal
 from wade.services.cockpit_server import CockpitServer
+from wade.services.delivery import records
 
 project = test_daily.project
 source = test_adopt.source
@@ -282,6 +283,19 @@ def test_write_edit_and_publish_a_plan(
             expect(panel).to_contain_text("Plan reviewed.")
             panel.get_by_role("button", name="Open plan").click()
             web.get_by_text("Full plan").first.click()
+            expect(web.locator(".plan-text").first).to_contain_text("a strict cap")
+            # A refused edit comes back beside the plan, even though the action saved a new version.
+            [plan] = records.plans(host.root / ".git")
+            stray = plan.checkout / "stray.py"
+            stray.write_text("change\n")
+            web.get_by_role("button", name="Edit this plan").click()
+            field.fill(field.input_value().replace("a strict cap", "no cap"))
+            web.get_by_role("button", name="Review these changes").click()
+            expect(panel).to_contain_text("The planning checkout changed.")
+            stray.unlink()
+            panel.get_by_role("button", name="Open plan").click()
+            web.get_by_role("button", name="Discard my earlier text").click()
+            expect(web.locator("#view")).not_to_contain_text("changed while you were editing")
             expect(web.locator(".plan-text").first).to_contain_text("a strict cap")
             other.get_by_role("button", name="Refresh", exact=True).click()
             expect(other.locator("#view")).to_contain_text("changed while you were editing")

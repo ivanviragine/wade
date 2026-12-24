@@ -473,6 +473,13 @@ def attach(record: Run | PlanRun) -> str | None:
     return _current.id
 
 
+def applied() -> None:
+    """The plan holds the developer's edit. Owning a plan comes earlier and can still fail."""
+    if _current:
+        _current.applied = True
+        save(_current)
+
+
 def finishing() -> bool:
     """Whether the developer asked to close the open tool."""
     job = _current
