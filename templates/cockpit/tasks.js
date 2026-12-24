@@ -7,14 +7,17 @@ import {begin, launcher, load} from "./launch.js";
 import {cardFor, go, projects, state} from "./state.js";
 
 const shown = {project: "", state: "open", filter: ""};
-const blank = () => ({title: "", body: "", labels: "", job: null});
+const blank = () => ({project: "", title: "", body: "", labels: "", job: null});
 let kept = blank();
 let update = () => {};
 export const taskJobsChanged = () => update();
 export const leaveTasks = () => { update = () => {}; };
 
+const typed = () => Boolean(kept.title || kept.body || kept.labels);
+// A running action holds the text that it was sent. Afterwards only a created task does.
 addEventListener("beforeunload", e => {
-  if ((kept.title || kept.body) && !kept.job) e.preventDefault();
+  const job = jobById(kept.job);
+  if (typed() && !(job && (job.live || job.task))) e.preventDefault();
 });
 
 export const taskPath = (alias, id) => alias + "/" + encodeURIComponent(id);
@@ -24,14 +27,10 @@ function register() {
     action("primary", () => go("settings"), icon("settings"), "Set up a project"));
 }
 
-function repository(redraw) {
-  const names = projects().map(s => s.project);
-  if (!names.includes(shown.project)) shown.project = names[0];
-  return names.length > 1 && field("Repository", select(names.map(name => [name, name]), shown.project, name => {
-    shown.project = name;
-    redraw();
-  }));
-}
+const names = () => projects().map(s => s.project);
+const registered = name => names().includes(name) ? name : names()[0];
+const repository = (project, change) => names().length > 1
+  && field("Repository", select(names().map(name => [name, name]), project, change));
 
 export function tasksPage() {
   if (!projects().length) return register();
@@ -49,7 +48,8 @@ export function tasksPage() {
   };
   const filter = textField(shown.filter, value => { shown.filter = value; draw(); });
   filter.type = "search";
-  const place = repository(read);
+  shown.project = registered(shown.project);
+  const place = repository(shown.project, name => { shown.project = name; read(); });
   const exact = textField("", () => {});
   exact.required = true;
   exact.placeholder = "Task ID";
@@ -115,8 +115,12 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target}
 export function newTaskPage() {
   if (!projects().length) return register();
   if (state.data.offline) return muted("Run wade ui online to create a task.");
-  if (kept.job && jobById(kept.job)?.live === false) kept.job = null;
+  // The tracker confirmed it while another page was open.
+  if (jobById(kept.job)?.task) kept = blank();
+  // A draft stays with its repository while the list shows another one.
+  kept.project = registered(typed() ? kept.project : shown.project);
   const output = status();
+  const last = div("");
   const title = textField(kept.title, value => { kept.title = value; });
   title.maxLength = 256;
   title.required = true;
@@ -126,20 +130,23 @@ export function newTaskPage() {
     field("Labels", textField(kept.labels, value => { kept.labels = value; }), "Separate them with commas."),
     div("actions", action("primary", () => {
       if (!title.reportValidity()) return;
-      begin("tasks", {action: "create", project: shown.project, draft: {title: kept.title, body: kept.body,
+      begin("tasks", {action: "create", project: kept.project, draft: {title: kept.title, body: kept.body,
         labels: kept.labels.split(",").map(name => name.trim()).filter(Boolean)}}, form, output, kept);
     }, icon("arrow"), "Create task")), muted("WADE shows the tracker and asks before it creates anything."));
-  const page = el("section", "panel panel-body plan-form", repository(() => {}), form, output);
+  const page = el("section", "panel panel-body plan-form",
+    repository(kept.project, name => { kept.project = name; }), form, last, output);
   // The task has its own page as soon as the tracker confirms its number.
   update = () => {
     const job = jobById(kept.job);
     if (!job?.task) {
-      if (job && !job.live) kept.job = null;  // Nothing was created, so the text is unsent again.
+      // A tracker can create the task and lose its answer. Say how the last attempt ended before another.
+      last.replaceChildren(...job && !job.live ? [el("p", job.state === "stopped" ? "muted" : "gap", job.message)] : []);
       return;
     }
     if (!page.isConnected) return;
     kept = blank();
     go("task/" + taskPath(job.project, job.task));
   };
+  update();
   return page;
 }

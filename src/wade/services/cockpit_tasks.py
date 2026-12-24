@@ -65,7 +65,7 @@ def _list(project: Registration, request: ListTasks) -> TaskList:
         found = project_tasks.tasks(source, request.state, _LIMIT + 1)
         provider = source.config.provider
         rows = [
-            _row(source, task, task_key(source.checkout, provider, task.id), None)
+            _row(source, task, task_key(source.checkout, provider, task.id), task.custom_id)
             for task in found[:_LIMIT]
         ]
         return TaskList(
@@ -77,7 +77,7 @@ def _list(project: Registration, request: ListTasks) -> TaskList:
 
 
 def _read(project: Registration, request: ReadTask, offered: Offered) -> TaskPage:
-    with project_tasks.access(project.root) as source:
+    with project_tasks.access(project.root, extra=personal.exclusions(project)) as source:
         task, key, custom_id, list_id = delivery_preview.resolve_task(
             source.checkout, source.config, request.task.strip()
         )
@@ -111,7 +111,7 @@ def _read(project: Registration, request: ReadTask, offered: Offered) -> TaskPag
 
 def _create(project: Registration, draft: TaskDraft) -> Ready:
     draft = draft.model_copy(update={"title": draft.title.strip()})
-    if not draft.title or not draft.title.isprintable():
+    if not project_tasks.one_line(draft.title):
         raise ConfigError("Give the task a title on one line.")
     text = draft.model_dump_json()
     args = ["wade", "task", "create", "--title", draft.title]
@@ -151,7 +151,8 @@ def perform(op: TaskOperation) -> str:
     """Runs in the job. A task that may exist already is never created again on its own."""
     cockpit_actions.verify_registration(op.registration)
     draft = TaskDraft.model_validate_json(jobs.material(op.order))
-    with project_tasks.access(op.registration.root) as source:
+    rules = personal.exclusions(op.registration)
+    with project_tasks.access(op.registration.root, extra=rules) as source:
         lines = {
             "Task": draft.title,
             "Tracker": _tracker(source),

@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from functools import cache
 from threading import Lock
 from uuid import uuid4
 
+from wade.config.loader import ConfigError
 from wade.git.checkout import checkout_locations, snapshot
-from wade.models.activity import Registration
+from wade.models.activity import Exclusions, Registration
 from wade.models.cockpit import Click, Operation, Overview
 from wade.models.cockpit_launch import Selected
 from wade.models.config import ProviderID
+from wade.models.run import PlanRun
 from wade.services import (
     associations,
     cockpit_actions,
@@ -20,8 +23,9 @@ from wade.services import (
     delivery_preview,
     personal,
 )
+from wade.services.delivery import planning
 from wade.services.personal import PersonalError
-from wade.services.project_setup import resolve_target
+from wade.services.project_setup import SETUP_ERRORS, resolve_target, target_exclusions
 
 _KEEP = 1000
 _CHANGED = "Work changed. Refresh this task first."
@@ -36,6 +40,40 @@ def place(repo: str | None, alias: str) -> Registration:
     if not project or checkout_locations(project.root) != (project.root, project.common_dir):
         raise PersonalError("Project or registration changed. Refresh and try again.")
     return project
+
+
+def base_rules(project: Registration) -> Callable[[str], Exclusions]:
+    """From the last fetch. An online read of one plan checks the bases again."""
+    return cache(
+        lambda base: target_exclusions(project.root, project.common_dir, base, offline=True)
+    )
+
+
+def plan_visible(
+    plan: PlanRun, rules: Exclusions, base_rules: Callable[[str], Exclusions]
+) -> bool | None:
+    """What this computer knows. None leaves the answer to the tracker or a newer base."""
+    unknown = False
+    for base in delivery_preview.plan_bases(plan):
+        try:
+            rules = personal.combine(rules, base_rules(base))
+        except SETUP_ERRORS:
+            unknown = True
+    visible = delivery_preview.plan_visible(plan, rules)
+    return None if unknown and visible else visible
+
+
+def saved_plan(project: Registration, plan_id: str, *, offline: bool) -> PlanRun:
+    plan = planning.existing(project.root, plan_id)
+    visible = plan_visible(plan, personal.exclusions(project), base_rules(project))
+    if plan.root != project.root or visible is False:
+        raise ConfigError("A task in this plan is excluded.")
+    if offline:
+        if not visible:
+            raise ConfigError("Run wade ui online to check this plan against your filters.")
+    else:
+        delivery_preview.check_visibility(plan)
+    return plan
 
 
 class Offered:
@@ -83,6 +121,9 @@ def check(task: Selected) -> Selected:
         project.common_dir,
     ):
         raise PersonalError(_CHANGED)
+    if task.plan:
+        # A plan is shown or withheld as a whole, so an excluded sibling stops this task too.
+        saved_plan(project, task.plan, offline=False)
     task = _located(task)
     if not associations.allowed(
         task.key, task.custom_id, task.list_id, personal.exclusions(project)

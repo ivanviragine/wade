@@ -58,7 +58,7 @@ function draft(key) {
 }
 // A recipe or task that no longer exists must not block the form that would replace it.
 const restart = (kept, read) => () => {
-  Object.assign(kept, {recipe: null, use_brief: false, task: "", title: ""});
+  Object.assign(kept, {recipe: null, use_brief: false, moves: null, reviewers: "", task: "", title: ""});
   read();
 };
 const choice = ({recipe, use_brief, moves, reviewers}) => ({recipe, use_brief, moves, reviewers});
@@ -67,6 +67,8 @@ const choice = ({recipe, use_brief, moves, reviewers}) => ({recipe, use_brief, m
 function choices(view, kept, again) {
   const picked = new Set(view.moves.filter(m => kept.moves
     ? kept.moves.some(old => old.when === m.action.when && old.status === m.action.status) : m.automatic));
+  // The project can drop a status move after it was chosen here.
+  if (kept.moves) kept.moves = [...picked].map(m => m.action);
   if (kept.reviewers !== view.reviewers) kept.reviewers = "";
   if (!view.may_skip_plan) kept.use_brief = false;
   const optional = [
@@ -111,21 +113,20 @@ export function launcher(target, key, name, tone = "primary") {
   return div("plan-form", form, output);
 }
 
-const lines = (name, found, open) => {
-  if (!found.length) return null;
-  const list = el("details", "", el("summary", "", name), el("pre", "note", found.join("\n")));
+const lines = (noun, {total, shown}, open) => {
+  if (!total) return null;
+  const rest = total - shown.length;
+  const list = el("details", "", el("summary", "", countOf(total, noun)),
+    el("pre", "note", shown.join("\n") + (rest ? "\n… and " + rest + " more in the patch" : "")));
   list.open = open;
   return list;
 };
 
-// Everything the approval will cover. The job reads it again and stops if any of it changed.
-function offer(target, view, kept, again) {
-  const output = status();
-  const task = textField(kept.task, value => { kept.task = value; }, view.task ? "" : "Existing task ID");
-  const title = textField(kept.title, value => { kept.title = value; }, view.proposed?.title || "");
+function destination(kept, again, output, hint, name) {
+  const task = textField(kept.task, value => { kept.task = value; }, hint);
+  const title = textField(kept.title, value => { kept.title = value; }, name);
   title.maxLength = 200;
-  const other = el("details", "", el("summary", "", "Use another task or title"),
-    field("Existing task", task), field("Title for a new task", title),
+  return [field("Existing task", task), field("Title for a new task", title),
     div("actions", action("secondary", () => {
       kept.task = kept.task.trim();
       kept.title = kept.title.trim();
@@ -133,7 +134,25 @@ function offer(target, view, kept, again) {
         output.className = "gap";
         output.textContent = "Choose an existing task or a title for a new one.";
       } else again();
-    }, "Update")));
+    }, "Update"))];
+}
+
+// WADE cannot deliver it as asked. The task and the recipe are what a developer can change here.
+function repair(view, kept, again) {
+  const output = status();
+  if (!view.recipes.includes(kept.recipe)) kept.recipe = null;
+  return [el("p", "gap", view.problem), el("fieldset", "plan-fields",
+    field("Recipe", select([["", "Project default"], ...view.recipes.map(name => [name, name])], kept.recipe || "",
+      value => Object.assign(kept, {recipe: value || null, use_brief: false}))),
+    ...destination(kept, again, output, "Existing task ID", "")), output];
+}
+
+// Everything the approval will cover. The job reads it again and stops if any of it changed.
+function offer(target, view, kept, again) {
+  const output = status();
+  const read = [kept.task, kept.title].join("\n");
+  const other = el("details", "", el("summary", "", "Use another task or title"),
+    ...destination(kept, again, output, view.task ? "" : "Existing task ID", view.proposed?.title || ""));
   other.open = Boolean(kept.task || kept.title);
   const form = el("fieldset", "plan-fields",
     span("meta", span("repo", (view.branch || "Detached") + " → " + view.base), muted(short(view.head)),
@@ -142,9 +161,9 @@ function offer(target, view, kept, again) {
       ? "WADE checks and reviews the published PR. Edits that exist only in this checkout stay out."
       : "WADE copies the final files to its own checkout, then checks and reviews them. This checkout stays as it is."),
     view.stat && muted(view.stat),
-    lines(countOf(view.commits.length, "commit"), view.commits, true),
-    lines(countOf(view.paths.length, "changed file"), view.paths, view.paths.length < 15),
-    lines(countOf(view.uncommitted.length, "uncommitted change"), view.uncommitted, true),
+    lines("commit", view.commits, true),
+    lines("changed file", view.paths, view.paths.total < 15),
+    lines("uncommitted change", view.uncommitted, true),
     view.task ? el("p", "callout", view.task) : view.proposed && div("callout",
       el("strong", "", "New task in " + view.proposed.destination), el("p", "", view.proposed.title),
       el("details", "", el("summary", "", "Description"), el("pre", "note", view.proposed.body)),
@@ -153,9 +172,16 @@ function offer(target, view, kept, again) {
       ...choices(view.launch, kept, again)),
     el("details", "", el("summary", "", "Read the whole patch"), muted("Run this in a terminal."),
       el("code", "", view.patch), copyButton(view.patch, "Copy command")),
-    div("actions", action("primary", () => begin("launch", {action: "adopt", target, task: kept.task || null,
-      title: kept.title || null, seen: view.seen, choice: choice(kept)}, form, output), icon("arrow"),
-    "Deliver this work")));
+    div("actions", action("primary", () => {
+      if ([kept.task.trim(), kept.title.trim()].join("\n") !== read) {
+        // The approval covers what this page shows, and it still shows the earlier one.
+        output.className = "gap";
+        output.textContent = "Update the proposal to use the task or title you typed.";
+        return;
+      }
+      begin("launch", {action: "adopt", target, task: kept.task || null, title: kept.title || null,
+        seen: view.seen, choice: choice(kept)}, form, output);
+    }, icon("arrow"), "Deliver this work")));
   const options = form.querySelector(".launch-options");
   options.open = kept.options || false;
   options.ontoggle = () => { kept.options = options.open; };
@@ -169,7 +195,8 @@ export function adoption(target, key) {
     const body = div("", muted("Reading the changes in this work…"));
     box.replaceChildren(subhead("branch", "Deliver this work"), body);
     load(body, "launch", {action: "adoption", target, task: kept.task || null, title: kept.title || null,
-      recipe: kept.recipe, use_brief: kept.use_brief}, view => offer(target, view, kept, read), restart(kept, read));
+      recipe: kept.recipe, use_brief: kept.use_brief},
+    view => view.problem ? repair(view, kept, read) : offer(target, view, kept, read), restart(kept, read));
   };
   const closed = () => box.replaceChildren(
     muted("Made these changes outside WADE? It can check, review and open a PR for them."),

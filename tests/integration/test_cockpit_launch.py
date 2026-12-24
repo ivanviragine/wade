@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -28,7 +29,8 @@ from wade.services import (
     jobs,
     personal,
 )
-from wade.services.delivery import records
+from wade.services.delivery import adoption, records
+from wade.services.delivery.records import DeliveryError
 from wade.ui import prompts
 
 host = test_jobs.host
@@ -118,7 +120,12 @@ def test_find_read_and_start_a_task_that_today_does_not_show(host: Host, tab: Ta
 def test_create_a_task_once_and_open_it(
     host: Host, tab: Tab, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    draft = {"title": "Explain retries", "body": "Say why.", "labels": ["docs"]}
+    # The joined emoji holds an invisible character that is not a line break.
+    draft = {
+        "title": "Explain retries \U0001f469\u200d\U0001f4bb",
+        "body": "Say why.",
+        "labels": ["docs"],
+    }
     before = len(tracker(host).list_tasks())
     declined = tab.act("tasks", False, action="create", project="client", draft=draft)
     assert declined["state"] == "stopped" and len(tracker(host).list_tasks()) == before
@@ -182,6 +189,7 @@ def test_without_a_terminal_the_page_hands_over_the_same_choices(tab: Tab) -> No
     shown = tab.ask("launch", action="start", target=target, choice=choice)
     assert not shown["job"]
     assert "wade implement --recipe feature --use-brief --edit -- 42" in shown["command"]
+    assert "optional actions again" in shown["message"]
     tab.page.server.offline = True
     assert "online" in tab.ask("launch", action="start", target=target)["message"]
     assert "online" in tab.task("42")["message"]
@@ -224,10 +232,13 @@ def test_a_clickup_task_follows_the_list_filter(tab: Tab, monkeypatch: pytest.Mo
     def shown(created_list: str) -> str:
         job = jobs.load(project.common_dir, started)
         job.created_task, job.created_list = key, created_list
+        job.created_custom_id = "PAY-1"
         jobs.save(job)
         return str(tab.page.job(started)["subject"])
 
     assert shown("work") == "Explain payouts" and shown("pay") == "Excluded work"
+    rules = Exclusions(tasks=("PAY-1",))
+    assert shown("work") == "Excluded work"
 
 
 def test_deliver_existing_work_from_its_card(source: Host, tab: Tab) -> None:
@@ -240,8 +251,9 @@ def test_deliver_existing_work_from_its_card(source: Host, tab: Tab) -> None:
     read = {"action": "adoption", "target": target, "task": "42"}
     offer = tab.ask("launch", **read)
     assert offer["branch"] == "manual" and offer["base"] == "integration" and not offer["pr"]
-    assert "begin in a separate editor" in offer["commits"][0] and offer["paths"] == ["fix.py"]
-    assert offer["uncommitted"] and "42" in offer["task"] and not offer["proposed"]
+    assert "begin in a separate editor" in offer["commits"]["shown"][0]
+    assert offer["paths"] == {"total": 1, "shown": ["fix.py"]}
+    assert offer["uncommitted"]["total"] and "42" in offer["task"] and not offer["proposed"]
     assert "wade adopt --preview --diff -- 42" in offer["patch"]
     assert "+final" not in str(offer)  # The patch itself stays in the terminal.
 
@@ -275,14 +287,20 @@ def test_existing_work_can_get_a_task_of_its_own(
     choice = {"recipe": "quick-fix"}
     begin = {**read, "action": "adopt", "seen": offer["seen"], "choice": choice}
     before = len(tracker(source).list_tasks())
+    # An outdated choice stops before the tracker gets a task for it.
+    old = {**begin, "choice": {**choice, "reviewers": "somebody-else"}}
+    stopped = tab.act("launch", **old)
+    assert stopped["state"] == "failed" and "reviewers changed" in stopped["message"]
     kept = tab.act("launch", False, **begin)
     assert kept["state"] == "stopped" and "No task created" in kept["message"]
     assert len(tracker(source).list_tasks()) == before
     # The task and the delivery are separate decisions.
     done = tab.act("launch", True, False, **begin)
-    (first, facts), (second, _) = tab.asked
+    (first, facts), (second, second_facts) = tab.asked
     assert "Limit retries" in facts["New task"] and "Create" in first and "Start " in second
-    assert done["task"] and len(tracker(source).list_tasks()) == before + 1
+    assert "Limit retries" in second_facts["Task"]
+    # The base can use another tracker than this project's Tasks page.
+    assert not done["task"] and len(tracker(source).list_tasks()) == before + 1
     assert not records.history(source.root / ".git")
 
 
@@ -321,6 +339,72 @@ def test_ask_on_github_from_a_parked_task(
             for c in card["controls"]
         ]
         assert "ask" not in kinds  # Resume checks for the reply. Nothing is posted twice.
+
+
+def test_open_tasks_include_those_in_progress_and_respect_the_tracker_filter(
+    host: Host, tab: Tab
+) -> None:
+    file = host.root / "ISSUES.md"
+    file.write_text(
+        file.read_text() + "\n## #77 Half done\n\n<!-- wade\nstate: in_progress\n-->\n\nMore.\n"
+    )
+    git(host.root, "commit", "-qam", "Track")
+    listed = tab.ask("tasks", action="list", project="client")["tasks"]
+    assert {t["id"]: t["state"] for t in listed}["77"] == "in_progress"
+    assert "Half done" in invoke("task", "list")
+    done = tab.ask("tasks", action="list", project="client", state="closed")["tasks"]
+    assert "77" not in {t["id"] for t in done}
+
+    # A filter that is not committed yet withholds the whole file, also by exact ID.
+    draft = {"title": "Explain retries"}
+    waiting = tab.ask("tasks", action="create", project="client", draft=draft)["job"]
+    config = host.root / ".wade.yml"
+    config.write_text(config.read_text() + "\nexclude: {paths: ['ISSUES.md']}\n")
+    for request in ({"action": "list"}, {"action": "read", "task": "42"}):
+        refused = tab.ask("tasks", project="client", **request)
+        assert "exclu" in refused["message"].lower(), refused
+    before = file.read_text()
+    late = tab.run(waiting)
+    assert late["state"] == "failed" and file.read_text() == before
+
+
+def test_existing_work_offers_another_task_or_recipe(
+    source: Host, tab: Tab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tab.control("adopt")
+    inspect = adoption.inspect
+
+    def closes_an_issue(path: Path, task_id: str | None, **options: Any) -> adoption.Offer:
+        if not task_id:
+            raise DeliveryError("This PR already closes #42. Choose that task.")
+        return inspect(path, task_id, **options)
+
+    monkeypatch.setattr(adoption, "inspect", closes_an_issue)
+    read = {"action": "adoption", "target": target}
+    refused = tab.ask("launch", **read)
+    assert "Choose that task" in refused["problem"] and "quick-fix" in refused["recipes"]
+    assert "42" in tab.ask("launch", **read, task="42", recipe="quick-fix")["task"]
+
+
+def test_one_checkout_becomes_one_delivery(source: Host, tab: Tab) -> None:
+    other = tracker(source).create_task("Explain retries", "Say why.", [])
+    git(source.root, "commit", "-qam", "Track")
+    target = tab.control("adopt")
+
+    def begin(task: str, **choice: Any) -> dict[str, Any]:
+        read = {"action": "adoption", "target": target, "task": task}
+        seen = tab.ask("launch", **read)["seen"]
+        return tab.ask("launch", **read | {"action": "adopt", "seen": seen, "choice": choice})
+
+    first = begin("42")["job"]
+    assert begin("42")["job"] == first
+    for refused in (
+        begin(other.id),  # The same changes for another task.
+        begin("42", recipe="quick-fix"),
+        # The question on screen would be about the existing work, not a new start.
+        tab.ask("launch", action="start", target=tab.task("42")["target"]),
+    ):
+        assert "Finish it first" in refused["message"], refused
 
 
 def test_server_side_selections_stay_bounded(tab: Tab, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -25,7 +25,8 @@ class Selected(Settings):
     subject: str
     work: str  # The address of its page in Today.
     base: str | None = None
-    accepted: str | None = None  # The digest of its plan, when a plan's page offered it.
+    plan: str | None = None  # The plan whose page offered it.
+    accepted: str | None = None  # The digest of its part in that plan.
 
 
 class Ready(Settings):
@@ -104,6 +105,20 @@ class NewTask(Settings):
     body: str
 
 
+class AdoptionHelp(Settings):
+    """Another task or recipe can make this work deliverable, so keep both within reach."""
+
+    problem: str
+    recipes: tuple[str, ...]
+
+
+class Listed(Settings):
+    """The start of a long list. The page says how many entries it leaves out."""
+
+    total: int
+    shown: tuple[str, ...]
+
+
 class AdoptionView(Settings):
     seen: str
     project: Alias
@@ -112,9 +127,9 @@ class AdoptionView(Settings):
     base: str
     pr: str | None  # Its address on GitHub.
     published_only: bool  # Uses the PR alone. Edits in the local checkout stay out.
-    commits: tuple[str, ...]
-    paths: tuple[str, ...]
-    uncommitted: tuple[str, ...]
+    commits: Listed
+    paths: Listed
+    uncommitted: Listed
     stat: str
     task: str | None
     proposed: NewTask | None

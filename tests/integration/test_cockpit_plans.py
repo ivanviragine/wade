@@ -21,7 +21,7 @@ from wade.models.continuity import TaskKey
 from wade.models.plan_bundle import BUNDLE_MARKER
 from wade.models.task import Task
 from wade.providers.markdown import MarkdownIssueProvider
-from wade.services import approval, job_worker, jobs, personal
+from wade.services import approval, job_views, job_worker, jobs, personal
 from wade.services.delivery import plan_publication, records
 from wade.ui import prompts
 
@@ -300,6 +300,9 @@ def test_exclusions_hide_the_whole_plan_and_its_action(host: Host, plans: Plans)
     config.write_text(config.read_text() + f"\nexclude: {{tasks: ['{child}']}}\n")
     assert not plans.ask("list")["plans"]
     assert "excluded" in plans.ask("read", plan=plan["id"])["message"]
+    # A page that stayed open can still offer the other task of this plan.
+    for task in plan["tasks"]:
+        assert "excluded" in plans.launch("start", target=task["target"])["message"]
     # An exclusion also stops a page that still shows the task.
     refused = plans.launch("start", target=plan["tasks"][0]["target"])
     assert "excluded" in refused["message"] and not refused["job"]
@@ -310,12 +313,14 @@ def test_exclusions_hide_the_whole_plan_and_its_action(host: Host, plans: Plans)
 
 
 def test_every_base_in_a_plan_can_exclude_it(
-    host: Host, plans: Plans, page: test_jobs.Page
+    host: Host, plans: Plans, page: test_jobs.Page, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(job_views, "_FRESH", 0.001)
     git(host.root, "push", "origin", "HEAD:refs/heads/release")
     text = PLAN + "\n## Base Branch\n\nrelease\n"
-    plans.act("start", True, True, brief="Safer retries", text=text, publish=True)
+    done = plans.act("start", True, True, brief="Safer retries", text=text, publish=True)
     plan = plans.read()
+    assert page.job(done["id"])["subject"] == "Safer retries"
     child = plan["tasks"][0]["task"].lstrip("#")
     assert plan["base"] == "integration" and plan["tasks"][0]["base"] == "release"
     config = host.root / ".wade.yml"
@@ -325,6 +330,7 @@ def test_every_base_in_a_plan_can_exclude_it(
     git(host.root, "reset", "-q", "--hard", "HEAD~1")
     git(host.root, "fetch", "-q", "origin")
     assert not plans.ask("list")["plans"]
+    assert page.job(done["id"])["subject"] == "Excluded work"
     page.server.offline = True
     assert "excluded" in plans.ask("read", plan=plan["id"])["message"]
 

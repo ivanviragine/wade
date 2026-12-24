@@ -10,8 +10,10 @@ const efforts = {low: "Low", medium: "Medium", high: "High", xhigh: "Extra high"
 const blank = () => ({question: "", repo: null, choice: null, open: false, job: null});
 let kept = blank();
 
+// A running action holds the question. Afterwards only a conversation that took place does.
 addEventListener("beforeunload", e => {
-  if (kept.question.trim() && !kept.job) e.preventDefault();
+  const job = jobById(kept.job);
+  if (kept.question.trim() && !(job && (job.live || job.state === "done"))) e.preventDefault();
 });
 
 // The Today filter carries over. Settings opens the same page with the assistant's options showing.

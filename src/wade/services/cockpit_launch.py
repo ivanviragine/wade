@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shlex
+from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -14,8 +15,10 @@ from wade.models.cockpit import Operation, Overview
 from wade.models.cockpit_launch import (
     LAUNCH,
     Adoption,
+    AdoptionHelp,
     AdoptionView,
     LaunchView,
+    Listed,
     Move,
     NewTask,
     ReadAdoption,
@@ -42,6 +45,7 @@ from wade.services.cockpit_targets import Offered
 from wade.services.delivery import adoption, flow, gates, summary
 from wade.services.delivery.records import DeliveryError
 from wade.services.personal import PersonalError
+from wade.services.project_setup import resolve_target
 from wade.ui.console import literal
 
 _CHANGED = "This work changed since you read it. Read it again before delivering it."
@@ -96,6 +100,13 @@ def _flags(choice: LaunchChoice) -> list[str]:
     return args
 
 
+def _first(choice: LaunchChoice) -> str:
+    """A command cannot carry these. Its own list starts from the project's rules."""
+    if not choice.reviewers and choice.moves is None:
+        return ""
+    return "Choose the optional actions again there."
+
+
 def _start(task: Selected, choice: LaunchChoice) -> Ready:
     plain = choice == LaunchChoice()
     return Ready(
@@ -114,6 +125,7 @@ def _start(task: Selected, choice: LaunchChoice) -> Ready:
         command=shlex.join(["cd", "--", str(task.project.root)])
         + " && "
         + shlex.join(["wade", "implement", *_flags(choice), "--", task.key.task_id]),
+        first=_first(choice),
     )
 
 
@@ -158,6 +170,7 @@ def _seen(offer: adoption.Offer) -> str:
     return gates.digest(
         offer.origin,
         offer.changes.material.model_dump_json(),
+        offer.pull.key.model_dump_json() if offer.pull else None,
         offer.pull.head if offer.pull else None,
         offer.target.base,
         offer.target.revision,
@@ -178,9 +191,18 @@ def _adopt_command(source: ExistingWork, *flags: str) -> str:
     return shlex.join(["cd", "--", str(source.path)]) + " && " + shlex.join(args)
 
 
-def _read_adoption(op: Operation, request: ReadAdoption) -> AdoptionView:
+def _listed(entries: Sequence[str]) -> Listed:
+    return Listed(total=len(entries), shown=tuple(entries[:_SHOWN]))
+
+
+def _read_adoption(op: Operation, request: ReadAdoption) -> AdoptionView | AdoptionHelp:
     source = _source(op, request)
-    offer = _inspect(source, request.recipe, request.use_brief)
+    try:
+        offer = _inspect(source, request.recipe, request.use_brief)
+    except (DeliveryError, ConfigError) as exc:
+        # For example a PR that closes an issue, or a default recipe that needs a test writer.
+        names = recipe_names(resolve_target(source.path).config)
+        return AdoptionHelp(problem=str(exc)[:1200], recipes=tuple(names))
     changes, item = offer.changes, offer.proposed
     place = changes.material.source
     task = offer.task
@@ -192,9 +214,9 @@ def _read_adoption(op: Operation, request: ReadAdoption) -> AdoptionView:
         base=offer.target.base,
         pr=offer.pull.url if offer.pull else None,
         published_only=changes.material.remote_only,
-        commits=changes.commits[:_SHOWN],
-        paths=changes.paths[:_SHOWN],
-        uncommitted=changes.working[:_SHOWN],
+        commits=_listed(changes.commits),
+        paths=_listed(changes.paths),
+        uncommitted=_listed(changes.working),
         stat=changes.stat.splitlines()[-1].strip() if changes.stat else "",
         task=f"{task.custom_id or task.key.task_id} · {task.task.title}" if task else None,
         proposed=NewTask(destination=item.destination, title=item.title, body=item.body)
@@ -225,12 +247,13 @@ def _adopt(op: Operation, request: StartAdoption) -> Ready:
         subject=daily_views.subject(op.work),
         work=cockpit_actions.address(op.work),
         command=_adopt_command(source, *_flags(request.choice)),
+        first=_first(request.choice),
     )
 
 
 def respond(
     views: tuple[Overview, ...], offered: Offered, body: bytes, *, offline: bool
-) -> LaunchView | AdoptionView | Ready:
+) -> LaunchView | AdoptionView | AdoptionHelp | Ready:
     try:
         request = LAUNCH.validate_json(body)
     except ValidationError:
@@ -274,6 +297,12 @@ def _launch(
     )
 
 
+def _text(entries: Sequence[str]) -> str:
+    more = len(entries) - _SHOWN
+    lines = [literal(entry) for entry in entries[:_SHOWN]]
+    return "\n".join(lines + ([f"… and {more} more"] if more > 0 else []))
+
+
 def _found(offer: adoption.Offer) -> tuple[Fact, ...]:
     changes = offer.changes
     place = changes.material.source
@@ -284,9 +313,9 @@ def _found(offer: adoption.Offer) -> tuple[Fact, ...]:
     lines = {
         "Existing work": f"{place.branch or 'detached work'} at {head} into {offer.target.base}",
         "Copy": copies,
-        "Commits": "\n".join(literal(line) for line in changes.commits[:_SHOWN]),
-        "Files": "\n".join(literal(path) for path in changes.paths[:_SHOWN]),
-        "Uncommitted": "\n".join(literal(path) for path in changes.working[:_SHOWN]),
+        "Commits": _text(changes.commits),
+        "Files": _text(changes.paths),
+        "Uncommitted": _text(changes.working),
         "Existing PR": offer.pull.url if offer.pull else "",
     }
     return tuple(Fact(label=label, value=value) for label, value in lines.items() if value)
@@ -305,6 +334,8 @@ def _deliver(target: JobRequest) -> Reply:
     found = _found(offer)
     preview = offer.task
     if item := offer.proposed:
+        # Refuse an outdated choice before the tracker gets a task for it.
+        launch_options.accept(launch_options.offered(offer.target, offer.recipe), choice)
         new = f"{literal(item.title)}\n{item.body}"
         jobs.show((*found, Fact(label="New task", value=new)))
         key = adoption.create(offer, recipe=choice.recipe, use_brief=choice.use_brief, edit=False)
@@ -320,7 +351,8 @@ def _deliver(target: JobRequest) -> Reply:
             )
         )
     assert preview
-    args = ["wade", "adopt", *_flags(choice), "--", preview.key.task_id]
+    pr = ["--pr", str(source.pr)] if source.pr else []
+    args = ["wade", "adopt", *pr, *_flags(choice), "--", preview.key.task_id]
     return _launch(target, preview, args=args, found=found, adopted=offer)
 
 

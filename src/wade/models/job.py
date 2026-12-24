@@ -162,6 +162,7 @@ class Job(BaseModel):
     plan_id: str | None = None
     created_task: TaskKey | None = None
     created_list: str | None = None  # Where a ClickUp task went.
+    created_custom_id: str | None = None
     applied: bool = False  # The plan now holds the edit that this action carried.
     branch: str | None = None
     message: str = ""
