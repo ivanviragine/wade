@@ -219,7 +219,7 @@ def test_fix_a_recipe_that_the_project_refuses(
         expect(inspector.get_by_label("Writer")).to_be_visible()
 
 
-@pytest.mark.parametrize("width", [1440, 1060, 390])
+@pytest.mark.parametrize("width", [1440, 1110, 1060, 390])
 def test_the_edges_meet_the_nodes_at_every_width(project: Path, tab: Any, width: int) -> None:
     (project / ".wade.yml").write_text(RULES)
     with CockpitServer(None, offline=True, quota=None) as ui, browser(ui), tab(ui) as web:

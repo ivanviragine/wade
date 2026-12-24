@@ -176,11 +176,14 @@
   .flow-inspector {grid-template-columns:minmax(0,1fr)}
   .flow-inspector .form-stack {padding:0}
 }
+/* Seven tabs need the room. Some systems also use a wider font. */
+@media(min-width:801px) and (max-width:1200px){
+  nav .icon {display:none}
+}
 @media(min-width:801px) and (max-width:965px){
   .bar {gap:10px}
   nav {gap:12px}
   nav button {gap:5px}
-  nav .icon {display:none}
   #fresh {display:none}
 }
 @media(max-width:880px){
