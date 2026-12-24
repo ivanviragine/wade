@@ -203,6 +203,8 @@ export function createRecipes(kit) {
     problem.hidden = !next.problem;
     problem.textContent = next.problem || "";
     graph.node.removeAttribute("aria-busy");
+    graph.node.hidden = !next.stages;
+    inspector.hidden = !open || !next.stages;
     if (!next.stages) return;
     graph.draw(next.stages);
     explain();
@@ -219,7 +221,7 @@ export function createRecipes(kit) {
       try {
         next = await ask("recipe", {...kit.draft(), recipe, plan: scenario.plan, complexity: scenario.complexity || null});
       } catch (error) {
-        // WADE did not answer. Keep the last drawing.
+        // Keep the last draft, never a discarded task's drawing.
         next = {problem: errorText(error), stages: view?.stages};
       }
       if (now === turn) show(next);
@@ -232,17 +234,21 @@ export function createRecipes(kit) {
     note.textContent = text;
   }
 
+  function clearTrial() {
+    if (!trial) return false;
+    // The approved base may have different checks from the draft.
+    trial = view = null;
+    result.replaceChildren();
+    return true;
+  }
+
   function changed() {
     if (waiting) {
       // The answer would describe the earlier draft.
       waiting();
       say(stale);
     }
-    if (trial) {
-      trial = null;
-      result.replaceChildren();
-      say(stale);
-    }
+    if (clearTrial()) say(stale);
     // Any setting can change the drawing, but it is only on screen here.
     if (graph?.node.isConnected) schedule();
   }
@@ -267,17 +273,10 @@ export function createRecipes(kit) {
     const plan = select(plans, scenario.plan, value => { scenario.plan = value; changed(); }, "Plan");
     const fields = [label("Task complexity", complexity), label("Plan", plan)];
     if (kit.offline()) return [pair(...fields)];
-    function clearTrial() {
-      if (!trial) return;
-      trial = null;
-      result.replaceChildren();
-      // The approved base may have different checks from the draft.
-      schedule(0);
-    }
     const read = action("secondary", async () => {
       const box = result, mine = ++reads;
       read.disabled = true;
-      clearTrial();
+      if (clearTrial()) schedule(0);
       say("Reading the task and its base branch…", "muted");
       // Every redraw makes a new box and every choice a new read, so a late answer has nowhere to land.
       const current = () => mine === reads && box === result && box.isConnected;
@@ -313,7 +312,7 @@ export function createRecipes(kit) {
       scenario.task = value;
       waiting?.();
       read.disabled = !value.trim();
-      clearTrial();
+      if (clearTrial()) schedule(0);
       say("");
     }, {blank: "Any task", hint: "Task ID", name: "Task"});
     return [div("flow-conditions", label("Task", task), ...fields), div("editor-buttons", read,

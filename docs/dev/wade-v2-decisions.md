@@ -656,8 +656,9 @@ caller forward an unrelated environment variable to ClickUp.
 
 **Keep the recipe graph tied to the visible preview.** A task can use
 checks from its approved base that differ from the draft. When clearing or
-retrying a preview, redraw the draft through the existing resolver. A new
-successful preview takes precedence over a late draft response.
+retrying a preview, redraw the draft through the existing resolver. If that
+read fails, hide the obsolete drawing and its details. A new successful
+preview takes precedence over a late draft response.
 
 **Preserve ambiguous host settings.** Decoding JSON to a dictionary can
 silently discard earlier values for the same key, even outside the hooks

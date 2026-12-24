@@ -403,23 +403,44 @@ def test_leaving_a_task_preview_restores_the_draft_checks(
     with (
         CockpitServer(None, offline=False, quota=None) as ui,
         browser(ui),
-        tab(ui, refusals=1) as web,
+        tab(ui, refusals=2) as web,
     ):
         web.get_by_role("button", name="Settings", exact=True).click()
         web.get_by_role("button", name="Recipes", exact=True).click()
         task = web.get_by_label("Task", exact=True)
         preview = web.get_by_role("button", name="Preview this task")
         checks = web.locator(".flow-stage[data-stage=checks]")
+        inspector = web.locator("#flow-inspector")
         expect(checks).to_contain_text("2 checks")
+        checks.locator(".flow-card").click()
         task.fill("42")
         preview.click()
         expect(checks).to_contain_text("1 check")
         task.fill("")
-        expect(checks).to_contain_text("2 checks", timeout=4000)
+        expect(checks).to_contain_text("2 checks")
+        expect(inspector).to_contain_text("Knowledge history")
+
+        # If the draft cannot be drawn, neither the node nor its details can speak for it.
         task.fill("42")
         preview.click()
+        expect(checks).to_contain_text("1 check")
+        web.route(
+            "**/api/settings",
+            lambda route: route.fulfill(status=400, json={"message": "Settings changed on disk."}),
+            times=1,
+        )
+        task.fill("")
+        expect(web.get_by_text("Settings changed on disk.")).to_be_visible()
+        expect(checks).to_be_hidden()
+        expect(inspector).to_be_hidden()
+
+        # A fresh preview restores the graph. A failed retry returns to the draft.
+        task.fill("42")
+        preview.click()
+        expect(checks).to_be_visible()
         expect(checks).to_contain_text("1 check")
         (project / "ISSUES.md").rename(project / "elsewhere.md")
         preview.click()
         expect(web.get_by_text("Cannot read markdown task")).to_be_visible()
-        expect(checks).to_contain_text("2 checks", timeout=4000)
+        expect(checks).to_contain_text("2 checks")
+        expect(inspector).to_contain_text("Knowledge history")
