@@ -23,7 +23,7 @@ from wade.models.run import (
     ReviewRequest,
     Run,
 )
-from wade.services import requirements
+from wade.services import jobs, requirements
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
 
@@ -93,6 +93,15 @@ def plan(common: Path, plan_id: str) -> PlanRun | None:
     return result
 
 
+def plan_stamp(common: Path, plan_id: str) -> tuple[int, int] | None:
+    """Changes with every save, which replaces the file."""
+    try:
+        found = (common / ".wade" / Path(*_PLANS) / (plan_id + ".json")).lstat()
+    except OSError:
+        return None
+    return found.st_ino, found.st_mtime_ns
+
+
 def plans(common: Path) -> list[PlanRun]:
     try:
         files = safe_state.list_state_files_strict(common, _PLANS)
@@ -130,6 +139,8 @@ def _encode(run: Run | PlanRun) -> bytes:
 
 def save(run: Run | PlanRun) -> None:
     run.updated = datetime.now(UTC)
+    if run.controller is None:
+        run.job = None
     if not safe_state.atomic_write_state_file(
         run.common,
         _PLANS if isinstance(run, PlanRun) else _RUNS,
@@ -154,8 +165,19 @@ def alive(pid: int | None) -> bool:
     return True
 
 
+def own(record: Run | PlanRun) -> None:
+    """Make this process the only one that advances the work. Save it afterwards."""
+    record.controller = os.getpid()
+    record.job = jobs.attach(record)
+
+
+def controller_alive(record: Run | PlanRun) -> bool:
+    """A browser job also holds a lock, which a reused PID after a restart cannot."""
+    return alive(record.controller) and (record.job is None or jobs.held(record.common, record.job))
+
+
 def busy(run: Run) -> bool:
-    return alive(run.controller) or alive(run.writer)
+    return controller_alive(run) or alive(run.writer)
 
 
 def _same_pr(left: Run, right: Run) -> bool:
@@ -191,7 +213,7 @@ def claim(run: Run, *, resume: bool = False) -> Run:
             if other is None or other.updated != run.updated:
                 raise DeliveryError("The run changed. Review its latest progress before resuming.")
             run.writer = None
-        run.controller = os.getpid()
+        own(run)
         save(run)
         return run
 

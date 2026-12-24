@@ -13,7 +13,7 @@ from wade.git.sync import get_conflicted_files
 from wade.models.recipe import Preview
 from wade.models.run import Attempt, Authorization, Pull, Reply, Run
 from wade.providers import delivery as github
-from wade.services import approval, task_status
+from wade.services import approval, jobs, task_status
 from wade.services.delivery import (
     adoption,
     coordination,
@@ -163,6 +163,7 @@ def _serve(run: Run, advance: Advance) -> None:
     run.attempts.append(attempt)
     records.save(run)
     process: terminal.Writer | None = None
+    finished = stopped = False
     try:
         with terminal.launch(run) as process:
             run.writer = process.pid
@@ -172,14 +173,23 @@ def _serve(run: Run, advance: Advance) -> None:
                 _step(run, advance)
                 if done:
                     break
+                if finished := jobs.finishing():
+                    break
                 time.sleep(0.2)
+        if finished:
+            _step(run, advance)  # The tool may have submitted while it was closing.
+    except jobs.Stopped:
+        stopped = True
+        raise
     finally:
         # On interruption a PTY owner stops its child during context exit.
         # An inherited process may still be live and must retain its claim.
         code = process.poll() if process else 1
         if code is not None:
+            if finished:
+                code = 0  # The developer closed it. The tool did not fail.
             run.writer = None
-            attempt.outcome = "succeeded" if code == 0 else "failed"
+            attempt.outcome = "cancelled" if stopped else "succeeded" if code == 0 else "failed"
             runtime.finish(run, attempt)
     if run.phase == "writing":
         run.phase = "parked"
@@ -203,11 +213,15 @@ def _include_edits(run: Run) -> bool:
     if copying and get_conflicted_files(run.checkout):
         raise DeliveryError(f"Resolve and stage the conflicts in {run.checkout} before resuming.")
     paths = ", ".join(change.path for change in state.changes) or "committed edits"
-    question = Authorization(
-        action="include",
-        evidence=fingerprint,
-        description=f"Work changed at {run.checkout} ({paths}). Include and recheck these edits?",
-    )
+    description = f"Work changed at {run.checkout} ({paths}). Include and recheck these edits?"
+    conflicts = ", ".join(get_conflicted_files(run.checkout))
+    if conflicts:
+        # The merge also stages every clean change from the base. Name only what needs a hand.
+        description = (
+            f"Open the writer at {run.checkout} to resolve the merge conflicts in {conflicts}, "
+            "then recheck everything?"
+        )
+    question = Authorization(action="include", evidence=fingerprint, description=description)
     if not approval.confirm_action(question.description, preparation.resume_command(run)):
         return False
     if candidate.fingerprint(run) != fingerprint:
@@ -226,18 +240,33 @@ def _include_edits(run: Run) -> bool:
         run.next_action = None
     else:
         run.phase = "parked"
-        run.next_action = "Inspect the developer's added edits and recheck them before delivery."
+        run.next_action = (
+            f"Resolve the merge conflicts in {conflicts}. Preserve the intent of both sides, "
+            "stage the files and submit."
+            if conflicts
+            else "Inspect the developer's added edits and recheck them before delivery."
+        )
         if run.submission and run.submission.park and run.submission.explanation:
             run.next_action += "\n" + run.submission.explanation
     records.save(run)
     return True
 
 
+def _taken(run: Run, owner: Run) -> Reply:
+    """The other delivery never saw a follow-up's instructions, so it cannot stand for them."""
+    if run.instructions:
+        raise DeliveryError(
+            f"Another delivery on {owner.branch} started first. Your request was not sent. "
+            "Repeat it when that one finishes."
+        )
+    return handoff.progress(owner)
+
+
 def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
     previous_writer = run.writer
     owner = records.claim(run, resume=resume)
     if owner is not run:
-        return handoff.progress(owner)
+        return handoff.progress(owner) if resume else _taken(run, owner)
     try:
         planning_needed = run.preview.recipe.planning == "new" and not run.preview.plan
         if resume and run.prepared:
@@ -280,9 +309,13 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
             run.phase = "decision"
             records.save(run)
         was_decision = run.phase == "decision"
-        if was_decision and not handoff.take_answer(run):
-            handoff.answer(run)
-            handoff.take_answer(run)
+        while was_decision and not handoff.take_answer(run):
+            if jobs.current():
+                time.sleep(0.2)  # The page offers this decision beside the work.
+            else:
+                handoff.answer(run)
+                handoff.take_answer(run)
+                break
         if run.phase == "closing":
             result = _advance(run, advance)
             if result.kind != "repair":
@@ -314,6 +347,11 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
         return handoff.progress(run)
     except SETUP_ERRORS as exc:
         run.next_action = str(exc)
+        if run.phase == "closing":
+            # Nothing is closing it any more. Resume retries from the same candidate.
+            run.phase = "parked"
+            run.retry_closing = True
+            run.reply = None
         raise
     finally:
         run.controller = None
@@ -327,7 +365,7 @@ def start(path: Path, request: Preview, advance: Advance, *, continuation: str) 
 def launch(run: Run, advance: Advance, *, continuation: str) -> Reply:
     existing = records.conflict(run)
     if existing:
-        return handoff.progress(existing)
+        return _taken(run, existing)
     if not run.prepared:
         candidate.ensure_available(run)
     if not preparation.authorize(run, continuation):
@@ -344,7 +382,7 @@ def resume(run: Run, advance: Advance) -> Reply:
     latest = records.load(run.common, run.id)
     if latest.phase == "published":
         return handoff.progress(latest)
-    if records.alive(latest.controller):
+    if records.controller_alive(latest):
         if latest.phase == "decision":
             return handoff.answer(latest)
         return handoff.progress(latest)

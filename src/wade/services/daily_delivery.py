@@ -10,7 +10,7 @@ from wade.models.continuity import Checkout
 from wade.models.daily import Association, DeliveryFact, LocalWork, ProjectFacts, TaskFact, Work
 from wade.models.run import Run
 from wade.services import associations, personal, status_hints
-from wade.services.delivery import coordination, records, terminal
+from wade.services.delivery import coordination, questions, records, terminal
 
 
 def outstanding(work: Work) -> tuple[str, ...]:
@@ -75,6 +75,7 @@ def progress(run: Run) -> DeliveryFact:
             if run.phase == "published" and status_hints.pending(run, a)
         },
         question_action=question_action,
+        askable=questions.postable(run),
         run_id=run.id,
         terminal=terminal.identity(run),
         recipe=run.preview.recipe.name,

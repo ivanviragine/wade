@@ -23,7 +23,7 @@ from tests.integration.test_delivery import SUBMIT, Host, invoke, response
 from wade.git import candidate
 from wade.providers import delivery as github
 from wade.services import approval
-from wade.services.delivery import alternatives, records
+from wade.services.delivery import alternatives, records, steps
 from wade.ui import prompts
 
 host = test_delivery.host
@@ -274,6 +274,13 @@ echo 1 > limit
     assert "Ready for review" in result, result
     run = host.saved()
     assert run.repairs == 1 and run.test_first and run.test_first.observed
+    before = [(s.label, s.state) for s in steps.build(run)][:4]
+    assert before == [
+        ("Test first", "done"),
+        ("Compare", "done"),
+        ("Write", "done"),
+        ("Checks", "done"),
+    ]
     assert [a.stage for a in run.attempts] == [
         "test_writer",
         "alternative",

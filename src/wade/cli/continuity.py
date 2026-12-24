@@ -93,6 +93,9 @@ def resume_cmd(
     work: str | None = typer.Option(
         None, "--work", help="Add work to this PR with fresh approval."
     ),
+    update: bool = typer.Option(
+        False, "--update", help="Merge the latest base into this PR and recheck it."
+    ),
     offline: bool = typer.Option(
         False,
         "--offline",
@@ -104,12 +107,18 @@ def resume_cmd(
     from wade.cli.delivery import display_preview, display_reply
     from wade.services.delivery import controller, flow, plan_drafts, records
 
-    if offline and (ask is not None or work is not None):
-        raise typer.BadParameter("Use --offline without --ask or --work.", param_hint="--offline")
+    if offline and (ask is not None or work is not None or update):
+        raise typer.BadParameter(
+            "Use --offline without --ask, --work or --update.", param_hint="--offline"
+        )
     if ask is not None and (as_json or work is not None):
         raise typer.BadParameter("Use --ask without --json or --work.", param_hint="--ask")
     if work is not None and (not pr or as_json):
         raise typer.BadParameter("Use --work with --pr in a terminal.", param_hint="--work")
+    if update and (not pr or as_json or work is not None or ask is not None):
+        raise typer.BadParameter(
+            "Use --update with only --pr in a terminal.", param_hint="--update"
+        )
     if repo == "":
         raise typer.BadParameter("Specify a checkout path.", param_hint="--repo")
     try:
@@ -162,7 +171,7 @@ def resume_cmd(
                     else None
                 )
                 snapshot["writer_active"] = records.alive(run.writer)
-                snapshot["controller_active"] = records.alive(run.controller)
+                snapshot["controller_active"] = records.controller_alive(run)
                 snapshot["pr_review"] = (
                     budget.model_dump(mode="json", exclude={"reports", "attempts"})
                     if budget
@@ -178,11 +187,13 @@ def resume_cmd(
                 )
             if offline:
                 return
-            if work is not None:
-                args = ["wade", "resume", "--pr", str(pr), "--work", work]
+            if work is not None or update:
+                args = ["wade", "resume", "--pr", str(pr)]
+                args.extend(["--update"] if work is None else ["--work", work])
                 if repo:
                     args.extend(["--repo", repo])
-                typer.echo("Work    " + _literal(work))
+                if work is not None:
+                    typer.echo("Work    " + _literal(work))
                 display_reply(
                     flow.continue_pr(
                         run,
@@ -197,7 +208,7 @@ def resume_cmd(
             return
         if ask is not None:
             raise continuity.ContinuityError("No managed writer with a parked question here.")
-        if work is not None:
+        if work is not None or update:
             raise continuity.ContinuityError("No managed delivery found for this PR.")
         try:
             result = continuity.resume(

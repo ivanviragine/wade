@@ -118,10 +118,14 @@ def withheld(common: Path, key: TaskKey, *, update: bool | None = None) -> bool:
 
 
 def permitted(task: TaskFact | Preview, rules: Exclusions) -> bool:
-    if task.key.task_id in rules.tasks or task.custom_id in rules.tasks:
+    return allowed(task.key, task.custom_id, task.list_id, rules)
+
+
+def allowed(key: TaskKey, custom_id: str | None, list_id: str | None, rules: Exclusions) -> bool:
+    if key.task_id in rules.tasks or custom_id in rules.tasks:
         return False
-    if task.key.provider == ProviderID.CLICKUP and rules.lists:
-        return task.list_id is not None and task.list_id not in rules.lists
+    if key.provider == ProviderID.CLICKUP and rules.lists:
+        return list_id is not None and list_id not in rules.lists
     return True
 
 

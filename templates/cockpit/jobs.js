@@ -1,0 +1,286 @@
+// Actions run in their own processes. This page only watches, answers and asks them to stop.
+import {linked, request} from "./api.js";
+import {$, action, countOf, div, el, factList, icon, link, muted, span, stepList, tag} from "./dom.js";
+import {go} from "./state.js";
+import {embed} from "./terminal.js";
+
+const dialog = $("#job");
+const body = $("#job-body");
+const screenPane = $("#job-screen");
+const strip = $("#running");
+const phases = {
+  planning: "Planning", preparing: "Preparing the checkout", writing: "Writing",
+  closing: "Checking and reviewing", decision: "Waiting for you", published: "Published", parked: "Parked",
+};
+const states = {
+  starting: "Starting", working: "Working", waiting: "Waiting for you", done: "Finished",
+  failed: "Failed", stopped: "Stopped", interrupted: "Interrupted",
+};
+// Most WADE questions open with what happens next. Name the button after it.
+const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|Close|Create|Adopt|Update|Apply|Save)\b/;
+// Keep no details from an earlier read. An exclusion may be why it left the list.
+const unlisted = {
+  project: "WADE", label: "Action", subject: "No longer listed", live: false, state: "interrupted",
+  question: null, terminal: null, facts: [], steps: [], work: "", plan: null, applied: false, task: null, branch: null,
+  pr: null,
+  message: "WADE no longer lists this action. Check the task for its current state.",
+};
+const followers = new Map();
+let jobs = [];
+let current = null;
+let settled = () => {};
+let changed = () => {};
+let failures = 0;
+let timer;
+let reading;
+let drawn = {};
+
+// Forget the panel at once. The close event can arrive after a quick reload.
+function remember(id) {
+  current = id;
+  try {
+    if (id) sessionStorage.setItem("wade-job", id);
+    else sessionStorage.removeItem("wade-job");
+  } catch { /* Storage is optional. */ }
+}
+
+function leave() {
+  remember(null);
+  dialog.close();
+}
+
+const status = job => job.question ? "Waiting for you" : job.live && phases[job.phase] || states[job.state];
+const tone = job => job.question || job.state === "interrupted" ? "amber" : job.state === "failed" ? "red" : "teal";
+export const describe = job => ({text: status(job), tone: tone(job)});
+// Running first, then the latest result.
+export const jobById = id => jobs.find(job => job.id === id);
+export const planJob = plan => jobs.find(job => job.live && job.plan === plan);
+export const jobsFor = ({key, aliases}) => jobs.filter(job => job.work === key || aliases.includes(job.work))
+  .sort((a, b) => b.live - a.live);
+
+// Keep focus, typed text and the live terminal in place while the rest of the panel changes.
+function redraw(name, key, node, content) {
+  if (drawn[name] === key) return;
+  drawn[name] = key;
+  node.replaceChildren(...content().filter(Boolean));
+}
+
+function showStrip() {
+  const live = jobs.filter(job => job.live).sort((a, b) => Boolean(b.question) - Boolean(a.question));
+  const lost = failures > 1;
+  strip.hidden = !live.length && !lost;
+  const waiting = live.filter(job => job.question).length;
+  document.title = (waiting ? "(" + waiting + ") " : "") + document.title.replace(/^\(\d+\) /, "");
+  redraw("strip", JSON.stringify([lost, live.map(job => [job.id, job.subject, status(job)])]), strip, () => [
+    lost && el("p", "gap", "WADE stopped responding. Running actions continue. Run wade ui again to reach them."),
+    live.length > 0 && el("strong", "", waiting ? countOf(waiting, "question") + " for you" : "Running"),
+    ...live.map(job => action("running" + (job.question ? " waiting" : ""), () => openJob(job.id),
+      span("", el("strong", "", job.subject), span("reason", job.project + " · " + job.label)),
+      tag(status(job), tone(job)))),
+  ]);
+}
+
+async function send(route, payload, area, output) {
+  area.disabled = true;
+  output.className = "muted";
+  output.textContent = "Sending…";
+  try {
+    const result = await request(route, payload);
+    output.className = result.refused ? "gap" : "muted";
+    output.textContent = result.message;
+    if (result.refused) area.disabled = false;
+    else await poll();
+  } catch {
+    area.disabled = false;
+    output.className = "gap";
+    output.textContent = "WADE did not confirm this. Try again.";
+  }
+}
+
+function questionForm(job) {
+  const asked = job.question;
+  const area = el("fieldset", "question");
+  const output = muted("");
+  output.setAttribute("role", "status");
+  const reply = value => send("answer", {job: job.id, answer: {question: asked.id, ...value}}, area, output);
+  area.append(el("legend", "", "WADE needs your answer"),
+    ...asked.notes.map(note => el("pre", "note", note)), el("p", "ask", asked.text));
+  if (asked.kind === "confirm") {
+    area.append(div("actions",
+      action("primary", () => reply({approved: true}), (asked.text.match(verbs) || ["Yes"])[0]),
+      action("secondary", () => reply({approved: false}), "No")));
+  } else {
+    let value;
+    if (asked.kind === "text") {
+      const input = el("textarea");
+      input.rows = 5;
+      input.maxLength = 32000;
+      input.setAttribute("aria-label", asked.text);
+      area.append(input);
+      value = () => asked.optional || input.value.trim() ? {text: input.value} : input.focus();
+    } else {
+      const inputs = asked.options.map((option, index) => {
+        const input = el("input");
+        input.type = asked.kind === "pick" ? "checkbox" : "radio";
+        input.name = asked.id;
+        input.checked = asked.selected.includes(index);
+        area.append(el("label", "option", input, span("", option)));
+        return input;
+      });
+      value = () => ({picks: inputs.flatMap((input, index) => input.checked ? [index] : [])});
+    }
+    area.append(div("actions",
+      action("primary", () => {
+        const answer = value();
+        if (answer) reply({approved: true, ...answer});
+      }, "Continue"),
+      action("secondary", () => reply({approved: false}), "Cancel this action")));
+  }
+  area.append(muted("Closing this panel keeps the question open."), output);
+  return area;
+}
+
+function commands(job) {
+  const area = el("fieldset", "actions");
+  const output = muted("");
+  output.setAttribute("role", "status");
+  const run = name => send("job", {job: job.id, action: name, terminal: job.terminal}, area, output);
+  const stop = action("secondary", () => {
+    area.replaceChildren(span("ask", "Stop this action and close its tool? Your files stay in place."),
+      action("danger", () => run("stop"), "Stop"),
+      action("secondary", () => { drawn.commands = null; showPanel(); }, "Keep running"));
+  }, "Stop");
+  if (job.can_finish) {
+    area.append(action(job.ready ? "primary" : "secondary", () => run("finish"), icon("check"),
+      job.ready ? "Finish session" : "Close session"));
+  }
+  area.append(stop);
+  return div("", area, output);
+}
+
+async function showTerminal(job) {
+  const id = job.terminal;
+  if (drawn.terminal === id) return;
+  drawn.terminal = id;
+  dialog.classList.toggle("with-terminal", Boolean(id));
+  screenPane.hidden = !id;
+  if (!id) return screenPane.replaceChildren();
+  const message = text => div("session-note", el("p", "", text),
+    action("secondary", () => { drawn.terminal = null; showPanel(); }, "Reconnect"));
+  screenPane.replaceChildren(el("p", "", "Connecting to the terminal…"));
+  try {
+    const result = await request("job", {job: job.id, action: "terminal", terminal: id});
+    if (drawn.terminal !== id) return;
+    const frame = result.terminal_url && embed(result.terminal_url, "Terminal for " + job.subject,
+      () => { if (drawn.terminal === id) screenPane.replaceChildren(message("The session closed. WADE is continuing…")); });
+    screenPane.replaceChildren(frame || message("The terminal is not available."));
+  } catch {
+    if (drawn.terminal === id) screenPane.replaceChildren(message("Could not reach the terminal."));
+  }
+}
+
+function showPanel() {
+  const job = jobs.find(item => item.id === current);
+  if (!dialog.open || !job) return;
+  $("#job-kind").textContent = job.project + " · " + job.label;
+  const place = job.plan ? "plan/" + job.project + "/" + job.plan
+    : job.task && "task/" + job.project + "/" + encodeURIComponent(job.task);
+  const visit = () => { leave(); go(place); };
+  const name = job.plan ? "Open plan" : "Open task";
+  redraw("head", JSON.stringify([job.subject, status(job), job.branch, job.pr, place]), $("#job-head"), () => [
+    Object.assign(el("h2", "", job.subject), {id: "job-subject"}),
+    span("meta", tag(status(job), tone(job)), job.branch && span("repo", job.branch),
+      job.pr && link("PR #" + job.pr.split("/").pop(), job.pr),
+      job.live && place && action("text-button", visit, name, icon("arrow"))),
+  ]);
+  redraw("question", job.question?.id, $("#job-question"), () => [job.question && questionForm(job)]);
+  redraw("message", JSON.stringify([job.message, job.live, place]), $("#job-message"), () => [
+    job.message && el("p", "callout prose", job.message),
+    !job.live && action("primary", place ? visit : leave, place ? name : "Back to work"),
+  ]);
+  redraw("commands", JSON.stringify([job.live, job.terminal, job.can_finish, job.ready]), $("#job-commands"),
+    () => [job.live && commands(job)]);
+  redraw("steps", JSON.stringify(job.steps), $("#job-steps"), () => [job.steps.length > 0 && stepList(job.steps)]);
+  redraw("facts", JSON.stringify([job.facts, Boolean(job.question)]), $("#job-facts"), () => {
+    if (!job.facts.length) return [];
+    const list = el("details", "", el("summary", "", "What this action will do"), factList(job.facts));
+    list.open = Boolean(job.question);
+    return [list];
+  });
+  showTerminal(job);
+}
+
+async function read() {
+  const open = [...new Set([current, ...followers.keys()])].filter(Boolean);
+  return {open, next: (await request("jobs", {open})).jobs};
+}
+
+export async function poll() {
+  if (!linked()) return;
+  clearTimeout(timer);
+  reading ??= read().finally(() => { reading = null; });
+  try {
+    const {open, next} = await reading;
+    for (const id of open) {
+      if (!next.some(job => job.id === id)) next.push({...unlisted, id});
+    }
+    // A quick action can end before any read sees it running.
+    const ended = next.some(job => !job.live &&
+      (jobs.find(old => old.id === job.id)?.live ?? open.includes(job.id)));
+    jobs = next;
+    failures = 0;
+    showPanel();
+    changed();
+    if (ended) settled();
+    for (const [id, resolve] of followers) {
+      const job = jobs.find(item => item.id === id && !item.live);
+      if (job && followers.delete(id)) resolve(job);
+    }
+  } catch {
+    failures += 1;
+  }
+  showStrip();
+  clearTimeout(timer);
+  const busy = dialog.open || jobs.some(job => job.live);
+  timer = setTimeout(poll, busy && !document.hidden ? 1200 : 8000);
+}
+
+export async function openJob(id) {
+  remember(id);
+  drawn = {strip: drawn.strip};
+  for (const part of body.children) part.replaceChildren();
+  screenPane.replaceChildren();
+  if (!dialog.open) dialog.showModal();
+  showPanel();
+  await poll();
+}
+
+// Resolve with the finished action, whether or not its panel stays open.
+export async function follow(id) {
+  const ended = new Promise(resolve => followers.set(id, resolve));
+  await openJob(id);
+  const job = await ended;
+  if (job.state === "done" && current === id) leave();
+  return job;
+}
+
+// The page refreshes its evidence once an action ends, never on every tick.
+export async function watchJobs(on) {
+  settled = on.ended;
+  changed = on.changed;
+  await poll();
+  let saved;
+  try { saved = sessionStorage.getItem("wade-job"); } catch { /* Storage is optional. */ }
+  if (jobs.some(job => job.id === saved && job.live)) await openJob(saved);
+}
+
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+$("#job-close").replaceChildren(icon("close"));
+$("#job-close").onclick = leave;
+dialog.onclose = () => {
+  remember(null);
+  drawn = {strip: drawn.strip};
+  dialog.classList.remove("with-terminal");
+  screenPane.replaceChildren();
+  screenPane.hidden = true;
+};

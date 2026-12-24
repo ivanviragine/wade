@@ -1,8 +1,4 @@
 /* Settings */
-.settings.oracle-panel {display:flex; flex-direction:column; align-items:stretch; gap:18px}
-.oracle-panel .callout {margin:0; overflow-wrap:anywhere}
-.oracle-panel .callout:empty {display:none}
-.oracle-panel .editor-buttons {padding-top:4px}
 
 /* The editor shares Today’s palette, controls and breakpoints. */
 .settings {display:grid; grid-template-columns:234px minmax(0,1fr); align-items:start; gap:38px}
@@ -47,14 +43,14 @@
 .form-field,.field-info {display:flex; min-width:0; flex-direction:column; gap:6px}
 .field-info {font-size:14px; color:var(--sub)}
 .field-name,.check-line {font-size:14px; color:var(--ink); font-weight:560; overflow-wrap:anywhere}
-.settings input:not([type=checkbox]),.settings textarea,.settings select {
+.settings input:not([type=checkbox]),.settings textarea,.settings select,.plan-form input:not([type=checkbox]),.plan-form textarea,.plan-form select {
   min-width:0; width:100%; max-width:100%; height:40px; padding:0 11px;
   border:1px solid var(--control); border-radius:9px; line-height:1.5;
   font-family:inherit; font-size:14px; font-weight:440; background:var(--panel); color:var(--ink)}
-.settings input:not([type=checkbox]):hover,.settings textarea:hover {border-color:var(--control-hover)}
-.settings textarea {font:13px/1.6 var(--mono); height:auto; resize:vertical; padding:9px 12px}
-.settings textarea:focus-visible {outline:3px solid var(--focus); outline-offset:3px}
-.settings textarea::placeholder,.settings input::placeholder {opacity:1; color:var(--muted)}
+.settings input:not([type=checkbox]):hover,.settings textarea:hover,.plan-form input:not([type=checkbox]):hover,.plan-form textarea:hover {border-color:var(--control-hover)}
+.settings textarea,.plan-form textarea {font:13px/1.6 var(--mono); height:auto; resize:vertical; padding:9px 12px}
+.settings textarea:focus-visible,.plan-form textarea:focus-visible {outline:3px solid var(--focus); outline-offset:3px}
+.settings textarea::placeholder,.settings input::placeholder,.plan-form textarea::placeholder,.plan-form input::placeholder {opacity:1; color:var(--muted)}
 .settings select:disabled,.settings input:disabled {background:var(--hover); opacity:1; cursor:default}
 .settings-side select:disabled {background:var(--panel); font-weight:600}
 .check-row {gap:12px 24px}
@@ -77,10 +73,6 @@
 .stage-head h3 {margin:0; font-size:16px; letter-spacing:-.25px; color:var(--ink); text-transform:none}
 .new-recipe {flex-wrap:nowrap}
 .new-recipe button {flex:none}
-.task-controls {margin:18px 0 8px; background:var(--hover); border:1px solid var(--line);
-  border-radius:12px; padding:16px}
-.task-controls .actions {margin:10px 0 0}
-.task-controls .muted:not(:empty),.task-controls .gap {font-size:14px; margin-top:8px}
 .task-controls select {max-width:100%}
 
 @media(max-width:1100px){
@@ -140,3 +132,16 @@
   .mobile-caption {display:block; font-size:12px; color:var(--muted); margin-bottom:4px}
   .settings .form-row {align-items:start}
 }
+.plan-fields {display:grid; gap:16px; min-width:0; margin:0; padding:0; border:0}
+.plan-form > .form-field {margin-bottom:18px}
+.plan-form details > .form-field {margin-top:14px}
+.plan-form .actions {margin:4px 0}
+.plan-form > h2 + .meta {margin:8px 0 10px}
+.plan-text {max-height:560px; margin-top:8px}
+.task-filters {display:flex; flex-wrap:wrap; align-items:flex-end; gap:14px 20px}
+.task-filters > .form-field {flex:1 1 200px; margin:0}
+.task-filters > div.form-field {flex-direction:row; align-items:flex-end}
+.task-filters > div.form-field .form-field {flex:1}
+.task-filters input,.task-filters select {width:100%}
+.list + .list,.muted + .list {margin-top:12px}
+.optional {margin:0}

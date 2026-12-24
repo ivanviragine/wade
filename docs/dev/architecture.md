@@ -14,7 +14,7 @@ Keep dependencies pointed toward those lower layers. Put prompts and
 browser assets in the packaged `templates/` tree.
 
 - Use synchronous service methods. A controller owns its run across calls
-  from its writer. The UI passes actions to its foreground operator.
+  from its writer. The UI starts one process per action and asks in the page.
 - Keep raw Git invocations in `git/`. Provider operations go through
   `providers/`. The task provider owns tracker operations. For every tracker,
   `providers/delivery.py` handles GitHub delivery and `providers/published.py`
@@ -119,8 +119,12 @@ Unscoped task reads and delivery retain their project settings.
 `wade config oracle` stores a validated tool choice in
 `~/.wade/personal/oracle.json`. Only an interactive Crossby adapter that
 accepts an initial message can host a standalone conversation. Resolve
-`--repo .` before launch. The cockpit routes save and launch decisions
-through the foreground operator, with a command fallback. The existing
+`--repo .` before launch. The page asks through `/api/oracle` and
+`services/cockpit_oracle.py`. Saving a choice or opening a conversation is a
+job under `~/.wade/delivery/jobs/`, with a command as the fallback. A page
+started with `--repo` lists only the conversations about that repository. The
+job opens `services/oracle_session.py` in its terminal, which refuses any
+other parent process. The existing
 assistant can use the same skill with no new session. See the
 [personal commands](skills-system.md#personal-commands).
 
@@ -227,22 +231,131 @@ planning, writing, checks and the three review stages.
 
 `services/cockpit_server.py` serves the packaged files in `templates/cockpit/`
 and the shared `assets/wade.png` logo. The header and tab icon work offline.
-Use `services/cockpit_actions.py` to validate choices in the current view.
-For an explicit status action, pass the displayed task and evidence to
-`task_status`. Reread the current tracker and PR before a move. Expire the
-view after a change. Launch and managed resume still use the foreground
-terminal. Keep private links, user content and full responses out of logs.
+Use `services/cockpit_actions.py` to validate choices in the current view,
+then start a job. For an explicit status action, pass the displayed task and
+evidence to `task_status`. Reread the current tracker and PR before a move.
+Expire the view after a change. Keep private links, user content and full
+responses out of logs.
 
 `services/cockpit_settings.py` resolves the project server-side from the
 requested scope. An unscoped launch also offers the primary checkout of
 the current directory. `templates/cockpit/settings.js` keeps a draft in
 the tab and sends a revision and a merge patch through `preferences`.
 Only an explicit lookup can read tracker choices. Offline mode skips
-lookups. The browser cannot choose a credential for a lookup. Route
-settings and registration proposals through the same operator queue
-as launches. The foreground rechecks the checkout and displays the
-actual confirmation. A ticket only retrieves progress. Without an
-available operator, offer a command pinned to the installation and path.
+lookups. The browser cannot choose a credential for a lookup. Settings and
+registration changes run as jobs too, even offline or before a checkout is
+registered. The job rechecks the checkout and shows the exact change beside
+its question. An unattended server offers a command pinned to the
+installation and path.
+
+A job is one browser action in its own process, so it outlives the page and
+the server. `services/jobs.py` holds both sides.
+
+| Side | Writes | Reads |
+| --- | --- | --- |
+| Server and `wade jobs` | The first record. Then an answer, stop or finish request | The record, lock and private terminal ticket |
+| `services/job_worker.py` | The record, its lock, the ticket and a private log | Requests |
+
+Files live in the Git common directory under `.wade/delivery/jobs`,
+`job-requests` and `job-terminals`. The next start deletes jobs that ended
+over a week ago. A lock beside the record marks a live job. The kernel
+releases it on any exit, and a read-only sandbox can check it. Launches and
+answers lock there too, since two servers can use different temp folders.
+Other short locks stay in the temp folder because a sandboxed `wade submit`
+can write there.
+
+`job_views.py` applies current exclusions on every read. An excluded action
+shows only that it runs and how to stop it. A server without a developer at
+its terminal can do no more than that for any action. Finish and terminal
+requests carry the session ID from the page.
+
+`Run.job` and `PlanRun.job` link delivery work to the job that owns it.
+`records.save` clears the link with the controller. Give later fields on these
+models a default and `exclude_if=unset`, so an earlier v2 build can still read
+a record that does not use them.
+`records.controller_alive` needs a live PID and, for a job, its lock.
+A pending delivery decision stays in the run. `services/job_views.py` shows
+it as a question and answers it through `handoff.decide`, like `wade resume`.
+Other prompts wait in the job. An explicit stop raises `jobs.Stopped`, which
+unwinds like Ctrl+C and marks the open attempt cancelled. A killed job shows
+as interrupted, and its work resumes from the saved run.
+
+A task page shows `delivery/steps.py`, which turns a run, its PR and the open
+blockers into stages. A check or review counts only for the current commit
+and base. `/api/guide` reads one PR outside the view lock, so a slow GitHub
+cannot hold up another tab. It reuses `coordination.lookup`, `verify` and
+`merging.blockers`. The full merge preview also fetches the target, so it
+stays in the merge job. The page repeats this read every 45 seconds while it
+is visible and something still blocks the merge, or GitHub did not answer. Each
+read applies the current exclusions, which can be newer than the view.
+
+A card's `key` comes from its task, then its PR, then its checkout. `aliases`
+keeps the earlier addresses, so a page and its running action survive a new
+link or PR.
+
+`/api/feedback` reads one PR's threads and saved findings the same way. A
+click sends the head and each finding's revision, never its text. The job
+reads the PR again and refuses if any of them changed. The endpoint reads the
+PR saved on the run, never the checkout's current origin. `Click.follow_up` is
+the only free text or selection the page can send with an action. `select`
+checks that it fits the control. `jobs.launch` joins a second click on the
+same action. It refuses a different action or follow-up on that PR, because
+the open question is about something else. Start and Resume still join
+whichever action owns the run. `controller._taken` reports a follow-up that
+lost its claim to another delivery, which never saw these instructions.
+
+`publication._readiness` compares a draft PR with the state its approval
+covered. A PR that became a draft since then needs a new decision before WADE
+marks it ready. The answer ends once the PR is seen ready again. `authorize` names the promotion when the PR was already a draft.
+
+`Run.update_only` marks a run that only merges its base. It skips the writer,
+goes straight to closing and refuses a draft PR, including one that changed
+during the review. A conflict parks it, and the next resume asks before opening
+the writer. A failed check or review opens the writer for a repair, as the
+launch question says.
+
+`services/delivery/plan_session.py` holds the rules for starting, resuming and
+publishing a plan. `wade plan` and the page both build a `PlanOrder` and call
+it, and `summary.plan_facts` describes it for both. `services/cockpit_plans.py`
+answers `/api/plans` outside the view lock. Reading a list stays local. A
+title waits until the page can check a ClickUp task against your exclusions.
+`delivery_preview.plan_visible` applies them to every task in a plan,
+including those created moments ago.
+
+A change names the version on screen, and both the request and its job refuse
+an older one. The browser sends the full text of each member. The server
+rebuilds the bundle from the saved plan, so an edit cannot add, drop or
+rename a member. Pasted text can be larger than a job record. `PlanOperation`
+keeps only its digest, and the job reads the text from a private file beside
+its other requests. `require_confirmation` makes a page ask before it
+publishes, even with a saved `--publish-up-to` permission.
+
+`/api/tasks` reads a repository's tracker, and `/api/launch` prepares a start
+or an adoption. Both run outside the view lock. A page cannot name a launch
+target by itself. `cockpit_targets.Offered` keeps the registration and the
+exact task key behind each ID it hands out, and `pick` also accepts a control
+from Today. Every use checks the registration and exclusions again.
+
+`launch_options` resolves the recipe, status updates and reviewers for
+`wade implement --edit` and the page. A `LaunchChoice` without `moves` keeps
+the project's automatic updates, and an empty list keeps none. The job resolves
+the offer again and stops if a chosen item is gone.
+
+For existing work, `AdoptionView.seen` covers the commits, files, base and task
+on screen. The request and the job each inspect the source again and refuse a
+different digest. Creating the task and starting the delivery stay two
+questions. A new task's text travels like a plan's, in a private file named by
+its digest. `jobs.created` records the new key before anything else can fail,
+so the page opens that task instead of offering to create it twice.
+
+The page uses ES modules without a build step. `dom.js` builds plain-text
+nodes, `api.js` holds the key and `state.js` the last reading. `app.js`
+follows the address, such as `#/work/KEY`, `#/plan/ALIAS/ID` or
+`#/task/ALIAS/ID`. The server makes the work keys. The page encodes a tracker's
+ID, because it can hold a slash, and drops any other fragment. `today.js`,
+`work.js`, `tasks.js`, `plans.js`, `evidence.js`, `usage.js` and `settings.js`
+draw one page each. `launch.js` has the forms that start work, `jobs.js` watches
+running actions from local files, and `terminal.js` embeds a Crossby terminal.
 
 `services/cockpit.py` projects attempt metadata from the same filtered
 `outcomes.collect` result as the review reports. Only current cards receive
@@ -260,8 +373,11 @@ discards cached readings. Keep provider identities out of the display models.
 `services/delivery/terminal.py` uses Crossby's public terminal API for
 interactive writers on PTY hosts. Check the live owner and child on each
 attachment. A reload, multiple tabs or a stale link cannot create a second
-writer. For redirected input or output and hosts without PTYs, start the
-ordinary child and offer checkpoint recovery. Choose the launch path once.
+writer. In a job, `terminal.converse` also runs the planner and Comitia this
+way, without a console to mirror. Only the job then offers the writer's
+terminal, so an unattended page cannot attach through Today. In the CLI, for
+redirected input or output and hosts without PTYs, start the ordinary child
+and offer checkpoint recovery. Choose the launch path once.
 See [browser attachment tests](testing.md#test-browser-attachment).
 
 ## GitHub Projects v2 commands

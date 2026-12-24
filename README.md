@@ -165,7 +165,7 @@ primary checkout, including when you launched from a linked worktree.
    by complexity. **Use Crossby defaults** fills the selected tool's
    rows. Under **Recipes**, map complexity to a named recipe, choose its
    writers and set plan, implementation and PR reviews separately.
-5. Review the diff and confirm the file in the terminal running `wade ui`.
+5. Review the diff and approve the file in the panel that opens.
    Commit `.wade.yml` when ready to share it. On another computer you
    can review and confirm the existing settings without rewriting them.
 6. Open **Activity & skill** to register this computer or refresh an
@@ -435,6 +435,7 @@ wade resume --pr 107                        # same session by PR
 wade resume --pr 107 --json                 # may refresh and save a verified PR link
 wade resume --pr 107 --offline --json       # inspect only what is saved locally
 wade resume --pr 107 --work 'Add a test'    # new work on a delivered PR
+wade resume --pr 107 --update               # merge the latest base and recheck
 ```
 
 Close the parked writer before resuming in another terminal. If it is still
@@ -572,7 +573,7 @@ Findings stay local. For a branch review, run the displayed `magoo report`
 command from the original checkout. A disputed draft describes the need
 for human review without copying the conversation into the PR body.
 Use `wade review pr --pr 107` to check the published PR review,
-then `wade feedback --pr 107 --edit` to work through them alongside any
+then `wade feedback --pr 107 --edit` or the PR's page to work through them alongside any
 GitHub threads. WADE treats open P0, P1 and explicit Blocker findings as
 blocking. A required Magoo review needs a complete result for the current
 head and base with those findings resolved. When the shared base advances,
@@ -892,9 +893,12 @@ Use `--tool` to skip saving and try a tool with its own defaults. Add
 `--model` or `--effort` to override them. Without `--tool`, overrides
 apply to the saved choice for one session. To replace that choice, run
 `wade config oracle --tool TOOL` with the options you want to keep.
-In the cockpit, use **Ask Oracle** on Today or **Oracle settings** in
-Settings. The Today repository filter carries into the conversation.
-Confirm launches and personal defaults in the terminal.
+In the cockpit, select **Ask Oracle** on Today, type your question and pick
+an assistant. The page shows what will open and asks first. The conversation
+then runs in a terminal inside the page. Leave the page and come back, or end it with
+**Close session**. The repository filter on Today carries over. **Oracle
+settings** in Settings opens the same form, where **Save as default**
+remembers the assistant.
 
 Inside a coding tool, use the Oracle shortcut above. It answers in the
 current conversation with the current model. Refresh an existing skill
@@ -986,8 +990,8 @@ Select the WADE logo to return to **Today** and clear the filters.
 
 Open **Today** for the same queue as `wade today`, including changes made
 outside a WADE run. Filter by repository, search with `/`, or select a row to
-inspect the checkout, parked notes, PR checks, status suggestion and review
-results. **Standup** shows the evidence for each observation. Copying an
+open its page with the checkout, parked notes, PR checks, status suggestion
+and review results. **Standup** shows the evidence for each observation. Copying an
 update only puts text on your clipboard.
 
 **Sources** lists timestamps, gaps and cached observations. Use **Refresh**
@@ -1008,32 +1012,104 @@ a new reading. Run history and token counts update with the main **Refresh**
 button. Start with `--quota TOOL/MODEL` for a model-specific capacity preview.
 `--offline` keeps local history available and skips account and capacity checks.
 
-In **Today**, open a task to apply, snooze or dismiss a status suggestion.
+A task's page lists the stages of its recipe, from the plan to cleanup, with
+the checks, findings and reviewers that each one waits for. The page offers
+only what fits the current stage. On a published PR that can be
+**Request review**, **Merge**, **Update and recheck** or **Clean up**. The
+stages after the PR come from GitHub. While the page is open and something
+is pending, it checks again every 45 seconds. Each task has its own address,
+so the browser's back button and a reload keep your place.
+
+**Update and recheck** merges the latest base into the PR, then runs the
+checks and review again. The question at the start also covers a writer for
+repairs. A merge conflict pauses the work, and **Resume** asks before the writer
+resolves it. It is the same as `wade resume --pr 107 --update`.
+
+When a PR has open feedback, its page lists every open thread and saved
+finding. Choose the ones to work on and the threads WADE may resolve after
+a verified fix, then select **Address selected**. The question lists what you
+chose. If a reply arrives before you approve, WADE stops and asks you to read it first. **Ask for more
+changes** continues the PR with your own description. The page keeps what
+you chose or typed while other tasks update it. A thread or reply that
+arrives after your first look is marked and left unselected. One run takes
+up to 200 findings.
+
+More work on a draft PR marks it ready after its checks, and the question at
+the start says so. If someone returns the PR to draft while the writer is
+working, WADE asks before marking it ready.
+
+**Plans** lists the plans saved on this computer. Select **New plan** to
+describe a change, or **Plan first** on a task. You can paste a plan you
+already have, choose the base and recipe, or name approaches for Comitia to
+compare. The planner opens in a terminal inside the page. A plan's page shows
+the findings, each proposed task and what comes next. **Edit this plan**
+changes the text and estimates and sends the new version to the reviewers.
+**Create tasks** asks before anything reaches your tracker. If that is
+interrupted, **Resume publication** adds only what is missing. A plan for a
+task that already exists is ready for **Start implementation** once reviewed.
+
+If another tab changed a plan while you were editing it, WADE refuses the
+older version and shows your text and estimates beside the current one. The page doesn't
+offer `--publish-up-to`, which approves tasks before they exist.
+
+**Tasks** lists the open tasks of one repository, straight from its tracker.
+It shows up to 50, and **Open by ID** reads any other. **New task** creates one
+after you confirm it. From a task you can **Start task** or **Plan first**.
+Open **Recipe and optional actions** to pick another recipe, skip planning
+where the project allows it, or include tracker updates and a review request.
+These are the choices of `wade implement --edit`.
+
+For changes you made without WADE, open the checkout or your PR in **Today**
+and select **Deliver this work**. The page lists the commits and files, and the
+task they belong to. You can name another task or have WADE create one. It asks
+about the new task and the delivery separately. The original checkout stays as
+it is. To read the whole patch, copy the `wade adopt --preview --diff` command.
+
+When a writer parks with a question, **Ask on GitHub** posts it to the task's
+issue for one person, after you confirm the comment. **Resume** then checks
+for the reply, or takes your own answer.
+
+On a task's page you can apply, snooze or dismiss a status suggestion.
 Use **Change status** to correct an open task on ClickUp or a GitHub project
 board. Choosing a destination previews it. **Move** writes it after WADE
 rechecks the task. Opening a page or refreshing never moves a task.
 
-Open a checkout to **Link task** by ID or recover its parked notes. Select
-**Start task** or resume the existing run by task or PR number. Launches
-and settings changes use the terminal running `wade ui`. If that terminal
-is busy, noninteractive or inside an agent, copy the command into a separate
-terminal. With `--offline` you can still recover a local checkpoint and edit
-local settings. Tracker discovery and status changes require an online view.
+Open a checkout to **Link task** by ID or recover its parked notes. **Start**
+or **Resume** a task, save settings or set up activity straight from the page.
+WADE shows what will happen and asks there before anything starts. It also
+brings later questions to the page, such as another review round. Closing
+the panel leaves a question open, and **No** declines it. If two tabs answer,
+the first one counts. `wade resume` can answer the same delivery question.
 
-Choose **Open terminal** on a running writer to see the same session as
-the person at the keyboard. You can type in either place. **Detach**, reload
-or close the tab and return later. Keep the original command running. When
-the writer exits, **View checkpoint** opens the saved work.
+Each action runs in its own process. **Running** lists them at the top of
+every page, with the ones waiting for you first. The coding tool opens in a
+terminal inside the panel. You can reload, close the tab or stop `wade ui`
+and carry on later. **Finish session** closes a tool that has delivered its
+work and lets WADE continue. **Stop** ends the action and its tool, keeping
+your files. From a terminal, use:
 
-Terminal sharing comes with the standard install on macOS and Linux.
-Start the writer with interactive input and output. Redirected sessions
-and hosts without pseudo-terminals still support CLI work and checkpoints.
+```bash
+wade jobs
+wade jobs stop 3f2a91c0
+```
+
+For a writer you started from the CLI, choose **Open terminal** to join the
+same session. **Detach**, reload or close the tab and return later. When the
+writer exits, **View checkpoint** opens the saved work.
+
+Running work from the page needs macOS or Linux and a server that you started
+in your own terminal. A server started by an agent or with redirected input
+shows commands to copy instead, and cannot answer a waiting question. With
+`--offline`, you can still save settings and register a project. Deliveries
+show commands to copy, and one that is already running can be watched or
+stopped, not moved forward. Until a project is registered, its actions are
+listed only when you run `wade ui` or `wade jobs` from that checkout. `wade
+repo remove` asks you to stop running actions first.
 
 Keep the private terminal link to yourself. Use `--no-open` to print it
-without launching the browser. You can close the tab during a run and
-reopen the link later. Keep the terminal open while working. Ctrl+C at an
-approval prompt cancels that prompt. Press Ctrl+C in the idle terminal
-to stop the server and expire the link.
+without launching the browser. Press Ctrl+C to
+stop the server and expire the link. Running actions continue. Open `wade ui`
+again to reach them.
 
 ### Fit work into your day
 

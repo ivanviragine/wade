@@ -842,7 +842,7 @@ def test_changed_target_unapproved_issue_link_and_current_changes_request_block_
     assert "unapproved task" in invoke(*MERGE, code=1)
     host.pull["body"] = before
     site.review("pat", site.head, "CHANGES_REQUESTED")
-    assert "feedback" in invoke(*MERGE, code=1)
+    assert "requested changes" in invoke(*MERGE, code=1)
     host.prompt.assert_not_called()
     assert len(site.requests) == 1
 

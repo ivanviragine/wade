@@ -10,14 +10,31 @@ from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
+from wade.models.daily import Action, Work
 from wade.models.oracle import Briefing, Candidate, OracleChoice, OracleSettings, OracleTool
-from wade.services import approval, daily, personal, personal_skills
+from wade.services import approval, daily, daily_views, personal, personal_skills
 from wade.services.delivery import runtime
 from wade.utils import safe_state
 from wade.utils.templates import load_prompt_template
 
 _PREFERENCE = "oracle.json"
 _LIMIT = 12
+OPENING = "What should I do next and why?"
+
+
+def _reason(action: Action, work: Work | None) -> str:
+    """Today adds a command to run and a checkpoint's own words. Oracle reads those on request."""
+    reason = action.reason
+    if not work:
+        return reason
+    for note in daily_views.local_feedback(work):
+        reason = reason.replace(note, "Review local findings")
+    for row in work.local:
+        if row.checkpoint and row.checkpoint.next_action:
+            reason = reason.replace(row.checkpoint.next_action, "parked checkout")
+        if row.delivery and row.delivery.question_action:
+            reason = reason.replace(row.delivery.question_action, "an open question")
+    return reason
 
 
 def briefing(repo: str | None, *, offline: bool) -> Briefing:
@@ -25,12 +42,13 @@ def briefing(repo: str | None, *, offline: bool) -> Briefing:
     view = daily.collect(repo, offline=offline)
     candidates = []
     for action in view.attention[:_LIMIT]:
-        task = view.work[action.work_index].task if action.work_index is not None else None
+        work = view.work[action.work_index] if action.work_index is not None else None
+        task = work.task if work else None
         candidates.append(
             Candidate(
                 project=action.project,
                 subject=action.subject,
-                reason=action.reason,
+                reason=_reason(action, work),
                 actionable=action.actionable,
                 unverified_prerequisites=action.unverified_prerequisites,
                 provider=action.task.provider if action.task else None,
@@ -109,7 +127,9 @@ def describe(choice: OracleChoice) -> str:
     return " · ".join(item for item in (choice.tool, choice.model, choice.effort) if item)
 
 
-def command(choice: OracleChoice, *, save: bool, repo: str | None = None) -> str:
+def command(
+    choice: OracleChoice, *, save: bool, repo: str | None = None, question: str | None = None
+) -> str:
     args = [sys.executable, "-I", "-m", "wade"]
     if save:
         args.append("config")
@@ -120,6 +140,8 @@ def command(choice: OracleChoice, *, save: bool, repo: str | None = None) -> str
         args += ["--effort", choice.effort]
     if repo and not save:
         args += ["--repo", repo]
+    if question and not save:
+        args += ["--", question]
     return shlex.join(args)
 
 
@@ -146,7 +168,11 @@ def launch_scope(repo: str | None) -> str | None:
 
 
 def launch(choice: OracleChoice, repo: str | None, question: str | None = None) -> int:
-    alias = launch_scope(repo)
+    return converse(choice, launch_scope(repo), question)
+
+
+def converse(choice: OracleChoice, alias: str | None, question: str | None) -> int:
+    """The caller has the developer's approval, at a terminal or in the page."""
     adapter = adapter_for(choice)
     skill = personal_skills.oracle_skill()
     home = Path.home()
@@ -161,7 +187,7 @@ def launch(choice: OracleChoice, repo: str | None, question: str | None = None) 
         skill=skill,
         briefing=shlex.join(args),
         scope=f"Keep all reads scoped to --repo {alias}." if alias else "Use registered projects.",
-        question=question or "What should I do next and why?",
+        question=question or OPENING,
     )
     code = adapter.launch(
         working_dir=home / ".wade" / "oracle",

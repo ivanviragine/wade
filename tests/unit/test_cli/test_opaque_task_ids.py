@@ -39,9 +39,9 @@ def test_task_arguments_survive_dispatch(
         result = runner.invoke(app, ["task", *args])
         assert result.exit_code == 0, result.output
     assert lookup.call_args_list == [
-        call(ANY, repo=repo),
-        call(ANY, repo=None),
-        call(ANY, repo=repo),
+        call(ANY, repo=repo, extra=None),
+        call(ANY, repo=None, extra=None),
+        call(ANY, repo=repo, extra=None),
     ]
     read.assert_called_once_with(project, task)
     update.assert_called_once_with(project, task, None, "Hello")

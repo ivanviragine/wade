@@ -17,6 +17,7 @@ from wade.services import requirements
 from wade.services.delivery import records, runtime
 from wade.services.delivery.records import DeliveryError
 from wade.ui.console import literal
+from wade.utils.hangup import leave_on_hangup
 from wade.utils.templates import load_prompt_template
 
 
@@ -84,4 +85,5 @@ def launch(run_id: str) -> int:
 
 
 if __name__ == "__main__":
+    leave_on_hangup()
     sys.exit(launch(sys.argv[1]))

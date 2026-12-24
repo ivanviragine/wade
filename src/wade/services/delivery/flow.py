@@ -166,7 +166,7 @@ def start(
         request = adoption.existing_work(request)
     run = preparation.propose(path, request)
     run.status_actions = (
-        task_status.automatic(request) if status_actions is None else status_actions
+        task_status.automatic(request.target) if status_actions is None else status_actions
     )
     if adopted:
         if request.recipe.test_writer:
@@ -193,9 +193,12 @@ def _current_pr(run: Run, current: Pull | None) -> Pull:
     return pr
 
 
+_UPDATE = "Keep the delivered behavior. Only fix what the updated base or its checks break."
+
+
 def continue_pr(
     saved: Run,
-    instructions: str,
+    instructions: str | None,
     continuation: str,
     *,
     show: Callable[[Preview], None],
@@ -205,12 +208,18 @@ def continue_pr(
     request_review: bool = False,
     recipe: str | None = None,
 ) -> Reply:
-    """Start a fresh run against the same verified PR without renewing its review allowance."""
+    """Start a fresh run against the same verified PR without renewing its review allowance.
+
+    Without instructions, sync the base and recheck. A writer opens only for repairs.
+    """
     if saved.phase != "published" or not saved.pr or records.busy(saved):
         raise DeliveryError("Resume the existing writer first.")
-    if not instructions.strip():
+    update = instructions is None
+    if instructions is not None and not instructions.strip():
         raise DeliveryError("Describe the additional work for this PR.")
     pr = _current_pr(saved, current)
+    if update and pr.state == "OPEN" and pr.draft:
+        raise DeliveryError("Mark the PR ready before updating it. This one is a draft.")
     if (
         pr.state != "OPEN"
         or (selection and (pr.head != reviewed or pr.draft != selection.draft))
@@ -228,8 +237,8 @@ def continue_pr(
         use_brief=saved.preview.plan is None,
         accepted=preparation.current_plan(saved, saved.trusted or saved.preview.target),
     )
-    if selection and (request.recipe.test_writer or request.recipe.alternatives):
-        # Feedback can consist entirely of disputed comments and no code changes.
+    if (selection or update) and (request.recipe.test_writer or request.recipe.alternatives):
+        # Disputed comments and an updated base need no new code to test or compare.
         request = request.model_copy(
             update={
                 "recipe": request.recipe.model_copy(
@@ -268,8 +277,13 @@ def continue_pr(
     run.pr = pr.key
     run.publication.expected = pr.head
     run.publication.confirmed = pr
-    run.instructions = instructions
+    run.instructions = instructions if instructions is not None else _UPDATE
     run.request_review = request_review
+    if update:
+        # Like an adopted change, this starts with work that is ready to verify.
+        run.update_only = True
+        run.phase = "closing"
+        run.fingerprint = candidate.fingerprint(run)
     if selection:
         if saved.head == pr.head and requirements.agreement(
             saved.preview

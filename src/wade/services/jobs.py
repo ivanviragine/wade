@@ -1,0 +1,540 @@
+"""Run browser actions in processes that outlive the page and the server.
+
+The server creates a record and starts its process. From then on only that
+process writes the record. Everyone else leaves a private request beside it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Iterable, Iterator
+from contextlib import AbstractContextManager, contextmanager, suppress
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Literal
+
+from pydantic import ValidationError
+
+from wade.models.activity import Registration
+from wade.models.cockpit_oracle import OracleOperation
+from wade.models.cockpit_settings import SetupOperation
+from wade.models.continuity import TaskKey
+from wade.models.job import (
+    Answer,
+    Fact,
+    Job,
+    JobRequest,
+    JobTerminal,
+    PlanOperation,
+    Question,
+    Request,
+    TaskOperation,
+)
+from wade.models.run import PlanRun, Run
+from wade.utils import safe_state
+
+_JOBS = ("delivery", "jobs")
+_REQUESTS = ("delivery", "job-requests")
+_TICKETS = ("delivery", "job-terminals")
+_LIMIT = 1024 * 1024
+_MATERIAL = 4_500_000  # Imported plans can be larger than any record.
+_STARTING = timedelta(seconds=20)
+_KEEP = timedelta(days=7)
+
+Receipt = Literal["accepted", "answered", "stale"]
+
+
+class JobError(ValueError):
+    """The action could not be started or recorded."""
+
+
+class DeclinedError(JobError):
+    """The developer said no, so nothing changed."""
+
+
+class Stopped(KeyboardInterrupt):
+    """The developer stopped this job. Unwinds like Ctrl+C in a terminal."""
+
+
+# Nobody rewrites an ended record, so open pages needn't read it again.
+_ended: dict[Path, dict[str, Job]] = {}
+
+# At most one per process, set only by services/job_worker.py.
+_current: Job | None = None
+_shielded = False  # A change that spans several files is being written.
+_deferred = False  # A stop arrived meanwhile.
+
+
+def _name(job_id: str) -> str:
+    return job_id + ".json"
+
+
+def save(job: Job) -> None:
+    job.updated = datetime.now(UTC)
+    if not safe_state.atomic_write_state_file(
+        job.common,
+        _JOBS,
+        _name(job.id),
+        # An older WADE can still read a record that uses none of the newer fields.
+        # A settings change has a required alias that can be null.
+        job.model_dump_json(exclude_none=not isinstance(job.request, SetupOperation)).encode(),
+        max_bytes=_LIMIT,
+    ):
+        raise JobError("Cannot save this action. Check the Git directory and disk space.")
+
+
+def load(common: Path, job_id: str) -> Job:
+    try:
+        raw = safe_state.read_state_file_strict(common, _JOBS, _name(job_id), max_bytes=_LIMIT)
+        job = Job.model_validate_json(raw)
+    except (safe_state.StateFileError, ValidationError):
+        raise JobError("Cannot read this action. Refresh to see the current work.") from None
+    if job.id != job_id or job.common != common:
+        raise JobError("This action belongs to another repository.")
+    return job
+
+
+def history(commons: Iterable[Path]) -> list[Job]:
+    found = []
+    for common in commons:
+        kept = _ended.get(common, {})
+        ended = {}
+        for name in safe_state.list_state_files(common, _JOBS) or ():
+            if name.endswith(".json"):
+                try:
+                    job = kept.get(name) or load(common, name[:-5])
+                except JobError:
+                    continue  # A damaged record cannot hide the readable ones.
+                found.append(job)
+                if job.ended:
+                    ended[name] = job
+        _ended[common] = ended
+    return sorted(found, key=lambda job: job.created, reverse=True)
+
+
+def held(common: Path, job_id: str) -> bool:
+    """A process owns this file for its whole life, so a reused PID cannot pose as it."""
+    return safe_state.state_file_held(common, _JOBS, job_id + ".lock")
+
+
+def live(job: Job) -> bool:
+    if job.ended:
+        return False
+    if held(job.common, job.id):
+        return True
+    return job.state == "starting" and datetime.now(UTC) - job.created < _STARTING
+
+
+def _discard(job: Job) -> None:
+    """Every file starts with its job's ID, including an answer that was never read."""
+    for directory in (_REQUESTS, _TICKETS, _JOBS):
+        for name in safe_state.list_state_files(job.common, directory) or ():
+            if name.startswith(job.id):
+                safe_state.delete_state_file(job.common, directory, name)
+
+
+def _command(job: Job) -> list[str]:
+    return [sys.executable, "-I", "-m", "wade.services.job_worker", str(job.common), job.id]
+
+
+def _place(request: Request) -> Registration | SetupOperation | OracleOperation:
+    if isinstance(request, SetupOperation | OracleOperation):
+        return request
+    return request.registration
+
+
+def local(request: Request) -> bool:
+    """Settings on this computer need no network and move no delivery forward."""
+    return isinstance(request, SetupOperation) or (
+        isinstance(request, OracleOperation) and request.save
+    )
+
+
+def reads(job: Job, common: Path) -> bool:
+    """Whether a personal conversation is about this one repository."""
+    asked = job.request
+    if not isinstance(asked, OracleOperation) or not asked.project:
+        return False
+    return asked.project.common_dir == common
+
+
+def launching(common: Path) -> AbstractContextManager[None]:
+    """Two servers look and start as a single step."""
+    return safe_state.hold_state_file(common, _JOBS, "launch.lock")
+
+
+def _claims(request: Request) -> set[str]:
+    """The work that only one action may own. A task keeps its key when its list changes."""
+    if isinstance(request, SetupOperation | TaskOperation | OracleOperation):
+        return set()
+    owned = request.run_id if isinstance(request, JobRequest) else request.plan_id
+    if owned:
+        return {owned}
+    found = set()
+    if request.task:
+        # Delivering existing work starts the same task.
+        kind = "start" if request.kind == "adopt" else request.kind
+        found.add(f"{kind} {request.task.model_dump_json()}")
+    if isinstance(request, JobRequest) and (source := request.source):
+        # The same changes must not become two deliveries, whichever task each one names.
+        found.add(f"adopt {source.pr or source.path}")
+    return found
+
+
+def _covers(job: Job, asked: Request) -> bool:
+    """Whether approving this action does what was asked, and nothing else."""
+    if isinstance(asked, PlanOperation):
+        # The plan's version can move on while the same request runs.
+        return isinstance(job.request, PlanOperation) and job.request.order == asked.order
+    old = job.request
+    if not isinstance(asked, JobRequest) or not isinstance(old, JobRequest):
+        return True
+    if asked.accepted and asked.accepted != old.accepted:
+        return False
+    if asked.kind == "resume":
+        # A follow-up that started its own delivery is what Resume would continue.
+        return old.kind in ("start", "adopt", "resume") or job.run_id == asked.run_id
+    if asked.kind in ("start", "adopt"):
+        # Its question shows other choices or other changes than the developer picked here.
+        return (old.kind, old.choice, old.source) == (asked.kind, asked.choice, asked.source)
+    return (old.kind, old.follow_up, old.recipient) == (
+        asked.kind,
+        asked.follow_up,
+        asked.recipient,
+    )
+
+
+def launch(
+    request: Request, *, label: str, subject: str, work: str = "", material: bytes | None = None
+) -> Job:
+    """A second click on the same work joins the action that already owns it."""
+    common = _place(request).common_dir
+    claims = _claims(request)
+    with launching(common):
+        for job in history([common]):
+            if not live(job):
+                if job.state == "starting":
+                    _never_started(job)  # A slow process must not run beside its replacement.
+                continue
+            # A double click joins the first request. An open conversation has moved on from it.
+            if job.request == request and not (
+                isinstance(request, OracleOperation) and job.terminal
+            ):
+                return job
+            if claims & {job.run_id, job.plan_id, *_claims(job.request)}:
+                if not _covers(job, request):
+                    # Its question is about something else.
+                    kept = "text is" if isinstance(request, PlanOperation) else "choices are"
+                    raise JobError(
+                        f"Another action already works on this: {job.label}. "
+                        f"Finish it first. Your {kept} kept."
+                    )
+                return job
+        return start(request, label=label, subject=subject, work=work, material=material)
+
+
+def _never_started(job: Job) -> None:
+    job.state = "failed"
+    job.message = "WADE could not start this action. Run wade status in a terminal."
+    save(job)
+
+
+def _reap(child: subprocess.Popen[bytes], job: Job) -> None:
+    """Collect the exit status. A process that never claimed its job cannot report itself."""
+    child.wait()
+    with suppress(JobError):
+        latest = load(job.common, job.id)
+        if latest.owner is None and not latest.ended:
+            _never_started(latest)
+
+
+def start(
+    request: Request, *, label: str, subject: str, work: str = "", material: bytes | None = None
+) -> Job:
+    """The caller has checked the selection and that a developer started the server."""
+    project = _place(request)
+    for old in history([project.common_dir]):
+        if not live(old) and datetime.now(UTC) - old.updated > _KEEP:
+            _discard(old)
+    job = Job(
+        project=project.alias
+        or ("All repositories" if isinstance(request, OracleOperation) else project.root.name),
+        label=label,
+        subject=subject,
+        work=work,
+        common=project.common_dir,
+        request=request,
+    )
+    save(job)  # First, so its text always has a record that cleans it up.
+    if material is not None and not safe_state.atomic_write_state_file(
+        job.common, _REQUESTS, _supplied(job.id), material, max_bytes=_MATERIAL
+    ):
+        _discard(job)
+        raise JobError("Cannot save this request. Check the Git directory and disk space.")
+    log = job.common / ".wade" / Path(*_JOBS) / (job.id + ".log")
+    try:
+        with open(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as output:
+            child = subprocess.Popen(
+                _command(job),
+                cwd=project.root,
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=output,
+                start_new_session=True,
+            )
+    except OSError:
+        _discard(job)
+        raise JobError("Cannot start this action. Check the repository folder.") from None
+    threading.Thread(target=_reap, args=(child, job), daemon=True).start()
+    return job
+
+
+def _supplied(job_id: str) -> str:
+    return job_id + "-material.json"
+
+
+def material(digest: str) -> bytes:
+    """The request text this process was started with, and nothing written since."""
+    assert _current
+    data = safe_state.read_state_file(
+        _current.common, _REQUESTS, _supplied(_current.id), max_bytes=_MATERIAL
+    )
+    if data is None or hashlib.sha256(data).hexdigest() != digest:
+        raise JobError("Cannot read this request. Send it again from the page.")
+    return data
+
+
+def _answers(common: Path, job_id: str) -> AbstractContextManager[None]:
+    """A late answer cannot slip in while its question is being closed.
+
+    Held beside the record. Two servers can disagree about the temp folder.
+    """
+    return safe_state.hold_state_file(common, _REQUESTS, job_id + ".lock")
+
+
+def _reply(job_id: str, question: str) -> str:
+    return f"{job_id}-{question}.json"
+
+
+def answer(common: Path, job_id: str, reply: Answer) -> Receipt:
+    """The first valid answer wins, whichever tab it came from."""
+    name = _reply(job_id, reply.question)
+    with _answers(common, job_id):
+        job = load(common, job_id)
+        question = job.question
+        if not question or question.id != reply.question or not live(job):
+            return "stale"
+        if not reply.fits(question):
+            raise JobError("Check your answer and try again.")
+        if safe_state.read_state_file(common, _REQUESTS, name) is not None:
+            return "answered"
+        if not safe_state.atomic_write_state_file(
+            common, _REQUESTS, name, reply.model_dump_json().encode()
+        ):
+            raise JobError("Could not save your answer. Try again.")
+        return "accepted"
+
+
+def _closing(job_id: str, session: str) -> str:
+    """Each tool has its own request, so a late click cannot replace the next one."""
+    return f"{job_id}-{session}.finish"
+
+
+def request(job: Job, action: Literal["stop", "finish"], session: str | None = None) -> None:
+    """The owner carries this out at a safe point. Never signal a PID read from disk."""
+    if not live(job):
+        raise JobError("This action already ended.")
+    if action == "finish" and not (
+        job.terminal and job.terminal.can_finish and job.terminal.id == session
+    ):
+        raise JobError("This session is no longer open.")
+    name = _closing(job.id, session) if session and action == "finish" else job.id + ".stop"
+    if not safe_state.atomic_write_state_file(job.common, _REQUESTS, name, b""):
+        raise JobError("Could not send this request. Try again.")
+
+
+def address(job: Job) -> str | None:
+    """Resolve the live terminal again for every attachment."""
+    from crossby import api
+
+    if not job.terminal or not live(job):
+        return None
+    ticket = safe_state.read_state_file(job.common, _TICKETS, _name(job.id), max_bytes=4096)
+    if not ticket:
+        return None
+    return api.terminal_url(ticket.decode(), pid=job.terminal.pid, cwd=job.terminal.cwd)
+
+
+# Everything below runs inside the job's own process.
+
+
+def _watch(job: Job) -> None:
+    while _current is job:
+        stop = safe_state.delete_state_file(job.common, _REQUESTS, job.id + ".stop")
+        # Without the repository nobody can answer this action or read its result.
+        if stop or not job.common.is_dir():
+            os.kill(os.getpid(), signal.SIGTERM)
+            return
+        time.sleep(0.3)
+
+
+@contextmanager
+def owned(common: Path, job_id: str) -> Iterator[Job]:
+    """Hold the job for this process's life and turn a stop into normal cleanup."""
+    global _current, _shielded, _deferred
+
+    def stop(number: int, frame: object) -> None:
+        global _deferred
+        # A second signal must not interrupt the cleanup already under way.
+        # SIG_IGN would also protect the tools this process still has to close.
+        signal.signal(signal.SIGTERM, lambda *_: None)
+        if _shielded:
+            _deferred = True
+            return
+        raise Stopped
+
+    with safe_state.hold_state_file(common, _JOBS, job_id + ".lock"):
+        with launching(common):  # A server may be replacing a process that took too long.
+            job = load(common, job_id)
+            if job.owner or job.state != "starting":
+                raise JobError("This action already ran.")
+            job.owner = os.getpid()
+            job.state = "working"
+            save(job)
+        previous = signal.signal(signal.SIGTERM, stop)
+        _current = job
+        try:
+            threading.Thread(target=_watch, args=(job,), daemon=True).start()
+            yield job
+        except Stopped as exc:
+            end(job, exc)
+            raise
+        finally:
+            _current = None
+            _shielded = _deferred = False
+            job.question = job.terminal = None
+            save(job)
+            signal.signal(signal.SIGTERM, previous)
+
+
+def end(job: Job, stopped: KeyboardInterrupt) -> None:
+    """A stop can arrive before the work begins, or while its last file is written."""
+    if not job.ended:
+        job.state = "stopped"
+        job.message = str(stopped) or "Stopped. Work preserved."
+
+
+@contextmanager
+def uninterrupted() -> Iterator[None]:
+    """Complete a change that spans several files. A stop takes effect right after it."""
+    global _shielded
+    _shielded = True
+    try:
+        yield
+    finally:
+        _shielded = False
+    if _deferred:
+        raise Stopped("Stopped after this change was saved. Refresh to see it.")
+
+
+def ask(question: Question) -> Answer:
+    """Wait for as long as the developer needs. Closing the page changes nothing."""
+    job = _current
+    assert job
+    job.question = question
+    job.state = "waiting"
+    save(job)
+    name = _reply(job.id, question.id)
+    try:
+        while True:
+            if raw := safe_state.read_state_file(job.common, _REQUESTS, name):
+                return Answer.model_validate_json(raw)
+            time.sleep(0.2)
+    finally:
+        with _answers(job.common, job.id):
+            job.question = None
+            job.state = "working"
+            save(job)
+            safe_state.delete_state_file(job.common, _REQUESTS, name)
+
+
+def current() -> Job | None:
+    return _current
+
+
+def show(facts: tuple[Fact, ...]) -> None:
+    """Keep the full launch summary beside the question that approves it."""
+    if _current:
+        _current.facts = facts
+        save(_current)
+
+
+def on_branch(name: str) -> None:
+    """An approval can name a branch before its run exists. Exclusions apply already."""
+    if _current:
+        _current.branch = name
+        save(_current)
+
+
+def created(task: TaskKey, list_id: str | None, custom_id: str | None = None) -> None:
+    """Name the new task before anything else can fail. Exclusions apply to it at once."""
+    if _current:
+        _current.created_task, _current.created_list = task, list_id
+        _current.created_custom_id = custom_id
+        save(_current)
+
+
+def attach(record: Run | PlanRun) -> str | None:
+    """Link delivery work to this job. A CLI takeover clears the link."""
+    if not _current:
+        return None
+    if isinstance(record, Run):
+        _current.run_id = record.id
+        _current.branch = record.branch
+    else:
+        _current.plan_id = record.id
+    save(_current)
+    return _current.id
+
+
+def applied() -> None:
+    """The plan holds the developer's edit. Owning a plan comes earlier and can still fail."""
+    if _current:
+        _current.applied = True
+        save(_current)
+
+
+def finishing() -> bool:
+    """Whether the developer asked to close the open tool."""
+    job = _current
+    if not job or not job.terminal:
+        return False
+    name = _closing(job.id, job.terminal.id)
+    return safe_state.read_state_file(job.common, _REQUESTS, name) is not None
+
+
+@contextmanager
+def terminal(ticket: str, pid: int, cwd: Path, *, can_finish: bool) -> Iterator[None]:
+    """Offer one live child to the browser until its owner closes it."""
+    job = _current
+    assert job
+    if not safe_state.atomic_write_state_file(
+        job.common, _TICKETS, _name(job.id), ticket.encode(), max_bytes=4096
+    ):
+        raise JobError("Cannot connect the browser terminal. Check the Git directory.")
+    job.terminal = JobTerminal(pid=pid, cwd=cwd, can_finish=can_finish)
+    save(job)
+    session = job.terminal.id
+    try:
+        yield
+    finally:
+        job.terminal = None
+        save(job)
+        safe_state.delete_state_file(job.common, _TICKETS, _name(job.id))
+        safe_state.delete_state_file(job.common, _REQUESTS, _closing(job.id, session))

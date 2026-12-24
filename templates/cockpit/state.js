@@ -1,0 +1,15 @@
+// What the pages share. A failed refresh drops everything that came from the last one.
+export const state = {data: null, page: "today", reports: new Map(), refresh: async () => {}};
+
+// Addresses look like #/work/KEY. The private link's fragment never contains a slash.
+export const go = path => { location.hash = "/" + path; };
+
+export const sources = () => state.data.standup.coverage;
+export const issues = () => sources().filter(s => s.state !== "current" || s.gaps.length);
+export const projects = () => sources().filter(s => s.source === "local");
+export const repos = work => [...new Set([work.project, ...work.local.map(row => row.project)])];
+export const parked = work => work.local.some(row => row.checkpoint || row.delivery?.phase === "parked");
+export const changed = work => work.local.some(row => row.snapshot?.changes.length);
+export const failing = p => ["FAILURE", "ERROR"].includes(p.checks);
+export const cardFor = key => state.data.cards.find(card => card.key === key)
+  || state.data.cards.find(card => card.aliases.includes(key));

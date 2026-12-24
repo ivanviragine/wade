@@ -144,13 +144,31 @@ def plan_bases(plan: PlanRun) -> set[str]:
     return {plan.target.base, *(item.base for item in plan.tasks)}
 
 
-def check_visibility(plan: PlanRun) -> None:
-    """Withhold even recovery instructions until all saved task links are visible."""
+def plan_visible(plan: PlanRun, rules: Exclusions) -> bool | None:
+    """Apply current filters to every task. None means that only the tracker can tell."""
+    if plan.target.config.exclude:
+        rules = personal.combine(rules, plan.target.config.exclude)
+    tasks = plan_links(plan)
+    if any(key.task_id in rules.tasks or alias in rules.tasks for key, alias in tasks.items()):
+        return False
+    if (rules.tasks or rules.lists) and any(key.provider == ProviderID.CLICKUP for key in tasks):
+        # A plan alone cannot confirm the current custom ID or list.
+        return None
+    return True
+
+
+def check_visibility(plan: PlanRun, *, extra: Exclusions | None = None) -> None:
+    """Withhold even recovery instructions until all saved task links are visible.
+
+    `extra` holds filters that are not committed yet, for a page that already honors them.
+    """
     tasks = plan_links(plan)
     if not tasks:
         return
     current = resolve_target(plan.root, explicit=plan.target.base)
     rules = personal.delivery_rules(plan.common, current.config.exclude)
+    if extra:
+        rules = personal.combine(rules, extra)
     # A split bundle is displayed as a whole. Respect every participating base.
     for base in plan_bases(plan) - {current.base}:
         if extra := resolve_target(plan.root, explicit=base).config.exclude:

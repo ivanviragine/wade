@@ -8,9 +8,10 @@ from typing import Annotated
 
 import typer
 
-from wade.models.recipe import Participant, Preview, ReviewChoice
-from wade.models.run import Reply, StatusAction
-from wade.services import requirements
+from wade.models.launch import LaunchChoice
+from wade.models.recipe import Preview
+from wade.models.run import Reply
+from wade.services.delivery import summary
 from wade.services.delivery.adoption import Offer, existing_work
 from wade.services.delivery.handoff import submit
 from wade.services.delivery_preview import preview
@@ -68,114 +69,11 @@ def display_reply(result: Reply) -> None:
     typer.echo(f"{result.kind} · {message}")
 
 
-def _person(choice: Participant) -> str:
-    return " / ".join(value for value in (choice.tool, choice.model, choice.effort) if value)
-
-
-def _review(choice: ReviewChoice | None) -> str:
-    if not choice:
-        return "skip"
-    parts = [str(choice.runner)]
-    if choice.reviewer:
-        parts.append(_person(choice.reviewer))
-    if choice.profile:
-        parts.append(choice.profile)
-    if choice.runner == "github":
-        if not choice.bots and not choice.reviewers:
-            return "optional" if choice.optional else "Open for human review"
-        parts.append(", ".join((*choice.reviewers, *choice.bots)))
-        if choice.automatic:
-            parts.append("observe only " + ", ".join(choice.automatic))
-        if choice.reviewers or set(choice.bots) - set(choice.automatic):
-            parts.append("confirm before requesting")
-    if choice.optional:
-        parts.append("optional")
-    elif choice.required and not choice.reviewer:
-        parts.append("required")
-    parts.append(f"{choice.max_rounds} round{'s' if choice.max_rounds != 1 else ''} max")
-    if choice.runner == "wade":
-        parts.append("one possible focused recheck per round")
-    elif choice.runner == "comitia":
-        parts.append("each follow-up runs the full panel")
-    elif choice.runner == "magoo":
-        parts.append("each follow-up runs the full method · no posting")
-    return " · ".join(parts)
-
-
 def display_preview(result: Preview, *, reuse: bool = False, draft: bool = False) -> None:
-    from wade.services.delivery.publication import reference
-
-    task, target, recipe = result.task, result.target, result.recipe
-    config = target.config
-    source = "approved initial setup" if target.source == "init" else f"origin/{target.base}"
-    typer.echo(f"Task     {literal(result.custom_id or task.id)} · {literal(task.title)}")
-    for document in result.requirements:
-        typer.echo("Requirements    " + literal(requirements.summary(document)))
-    readiness = "draft PR" if draft else "ready PR"
-    typer.echo(
-        f"Target   {literal(target.base)} at {target.revision[:10]} · {target.reason} · {readiness}"
-    )
-    if result.scaffold:
-        typer.echo(
-            f"Draft    Update PR #{result.scaffold.pr.number} from {result.scaffold.head[:10]}"
-        )
-        if not result.plan:
-            typer.echo(
-                "         Remove the earlier plan from the PR and deliver against the brief."
-            )
-    typer.echo(f"PR link  {literal(reference(result))}")
-    typer.echo(f"Rules    {literal(source)}")
-    typer.echo(f"Recipe   {recipe.name} · {recipe.complexity or 'unknown'} · {recipe.reason}")
-    if recipe.planner:
-        hint = (
-            "plan review required"
-            if "plan_review" in config.project.required_reviews
-            else "--use-brief skips new planning"
-        )
-        typer.echo(f"Plan     {literal(_person(recipe.planner))} · {hint}")
-        typer.echo(f"Plan cleanup   {literal(str(config.methods.plan_cleanup))} · by planner")
-        typer.echo(f"Plan review    {literal(_review(recipe.plan_review))}")
-    else:
-        typer.echo("Plan     " + ("reuse accepted plan" if result.plan else "work from the brief"))
-    if recipe.test_writer:
-        typer.echo(
-            f"Test first    {literal(_person(recipe.test_writer))}"
-            " · run proposed tests before implementation and verify failure"
-        )
-    if recipe.alternatives:
-        first, second = recipe.alternatives
-        typer.echo(
-            f"Compare  A · {literal(_person(first))}   B · {literal(_person(second))}\n"
-            "         Two parallel calls on separate local branches. Cost unknown.\n"
-            "         Choose one before checks and review, or keep both for later."
-        )
-    role = "Repair writer" if recipe.alternatives else "Writer"
-    typer.echo(f"{role}   {literal(_person(recipe.writer))} · {recipe.max_repairs} repairs max")
-    owner = "by each author" if recipe.alternatives else "by writer"
-    typer.echo(f"Code cleanup   {literal(str(config.methods.implementation_cleanup))} · {owner}")
-    if recipe.docs_writer:
-        typer.echo(
-            f"Documentation writer    {literal(_person(recipe.docs_writer))}"
-            " · only for missing docs, within the repair limit"
-        )
-    if reuse and config.project.setup:
-        typer.echo("Setup    Reuse the prepared checkout. No new setup commands.")
-    for label, commands in (
-        ("Setup", () if reuse else config.project.setup),
-        ("Checks", config.checks.code),
-    ):
-        if commands:
-            typer.echo(f"{label:9}{literal(' · '.join(commands))}")
-    if not config.checks.code:
-        typer.echo("Checks   No code checks configured")
-    implementation = recipe.implementation_review
-    how = (
-        "with implementation review" if implementation and implementation.reviewer else "separately"
-    )
-    docs = (f"Assess changes before publishing ({how})", *config.checks.docs)
-    typer.echo(f"Docs     {literal(' · '.join(docs))}")
-    typer.echo(f"Before push    {literal(_review(recipe.implementation_review))}")
-    typer.echo(f"On ready PR    {literal(_review(recipe.pr_review))}")
+    for fact in summary.facts(result, reuse=reuse, draft=draft):
+        label = fact.label.ljust(9) if len(fact.label) < 9 else fact.label + "   "
+        first, *rest = fact.value.split("\n")
+        typer.echo("\n".join([label + first, *(" " * 9 + line for line in rest)]))
 
 
 def run_task(
@@ -189,8 +87,8 @@ def run_task(
     edit: bool = False,
     adopted: Offer | None = None,
 ) -> None:
-    from wade.services import approval, delivery_preview, task_status
-    from wade.services.delivery import coordination, flow
+    from wade.services import approval, delivery_preview, launch_options, task_status
+    from wade.services.delivery import flow
     from wade.ui import prompts
 
     try:
@@ -207,47 +105,43 @@ def run_task(
             typer.echo(result.model_dump_json(context="preview"))
             return
         display_preview(result)
-        selected: tuple[StatusAction, ...] = task_status.automatic(result)
-        request_review = False
+        offer = launch_options.offered(result.target, result.recipe)
+        choice = LaunchChoice()
         if edit:
-            selected = ()
             if not approval.can_confirm() or not prompts.is_tty():
                 raise ValueError("Edit the preview in a separate interactive terminal.")
             names = delivery_preview.choices(result)
             recipe = names[prompts.select("Recipe for this run", list(names))]
             result = preview(Path.cwd(), task_id, base=base, recipe=recipe, use_brief=use_brief)
-            if (
-                result.recipe.planning == "new"
-                and "plan_review" not in result.target.config.project.required_reviews
-            ):
+            offer = launch_options.offered(result.target, result.recipe)
+            if result.recipe.planning == "new" and offer.may_skip_plan:
                 use_brief = prompts.confirm("Use the brief as-is and skip planning?")
                 if use_brief:
                     result = preview(Path.cwd(), task_id, base=base, recipe=recipe, use_brief=True)
             if adopted:
                 result = existing_work(result)
-            actions, warnings = task_status.options(result)
-            for warning in warnings:
+            for warning in offer.warnings:
                 typer.echo(literal(warning))
-            options = [literal(task_status.describe(result, a)) for a in actions]
-            reviewers = coordination.recipients(result.recipe.pr_review)
-            if reviewers:
-                options.append(literal(f"Request {reviewers} when ready"))
+            options = [literal(task_status.describe(result, move)) for move in offer.moves]
+            if offer.reviewers:
+                options.append(literal(f"Request {offer.reviewers} when ready"))
+            picks: list[int] = []
             if options:
-                defaults = task_status.automatic(result)
-                checked = tuple(i for i, item in enumerate(actions) if item in defaults)
+                checked = tuple(i for i, m in enumerate(offer.moves) if m in offer.automatic)
                 title = "Include optional actions in launch approval"
                 picks = prompts.multi_select(title, options, checked)
-                selected = tuple(actions[i] for i in picks if i < len(actions))
-                request_review = len(actions) in picks
+            choice = LaunchChoice(
+                moves=tuple(move for i, move in enumerate(offer.moves) if i in picks),
+                reviewers=offer.reviewers if len(offer.moves) in picks else "",
+            )
             display_preview(result)
-            if request_review:
-                typer.echo("Included   Request " + literal(reviewers) + " when ready")
         else:
             typer.echo(
                 "Use --edit to change this recipe or include review requests and tracker updates."
             )
-        for action in selected:
-            typer.echo("Included   " + literal(task_status.describe(result, action)))
+        moves = launch_options.accept(offer, choice)
+        for fact in launch_options.included(result, moves, choice.reviewers):
+            typer.echo("Included   " + fact.value)
         if preview_only:
             typer.echo("Preview only. No writer, check or review started.")
             return
@@ -268,9 +162,9 @@ def run_task(
                 Path.cwd(),
                 result,
                 continuation=shlex.join(args),
-                status_actions=selected,
+                status_actions=moves,
                 adopted=adopted,
-                request_review=request_review,
+                request_review=bool(choice.reviewers),
             )
         )
     except SETUP_ERRORS as exc:

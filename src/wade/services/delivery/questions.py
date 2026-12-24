@@ -15,7 +15,6 @@ from wade.services.delivery import gates, preparation, records
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import SETUP_ERRORS, resolve_target
 from wade.ui import prompts
-from wade.ui.console import literal
 from wade.utils.templates import load_prompt_template
 
 
@@ -26,16 +25,20 @@ def remember(run: Run, text: str, fingerprint: str) -> None:
     run.next_action = text.strip()
 
 
+def _idle(run: Run) -> bool:
+    """A parked writer without another decision to make first."""
+    return (
+        run.phase == "parked"
+        and not run.retry_closing
+        and not (run.reply and run.reply.question)
+        and any(a.stage == "writer" for a in run.attempts)
+    )
+
+
 @contextmanager
 def _parked(run: Run) -> Iterator[None]:
     """Reuse the controller claim during a local edit, prompt or provider call."""
-    if (
-        run.phase != "parked"
-        or run.retry_closing
-        or (run.reply and run.reply.question)
-        or not any(a.stage == "writer" for a in run.attempts)
-        or records.claim(run, resume=True) is not run
-    ):
+    if not _idle(run) or records.claim(run, resume=True) is not run:
         raise DeliveryError("Wait for the writer to park or handle the outstanding decision.")
     try:
         yield
@@ -68,9 +71,20 @@ def _current(run: Run, question: ScopeQuestion) -> None:
         raise DeliveryError("The work changed. Ask a new question or answer locally.")
 
 
+def _on_github(run: Run) -> bool:
+    key = run.preview.key
+    return key.provider == ProviderID.GITHUB and key.scope == run.repository
+
+
+def postable(run: Run) -> bool:
+    """Whether a parked question still waits on this computer and could go to its issue."""
+    asked = run.scope_question
+    return asked is not None and not asked.post and _idle(run) and _on_github(run)
+
+
 def post(run: Run, recipient: str) -> Reply:
     key = run.preview.key
-    if key.provider != ProviderID.GITHUB or key.scope != run.repository:
+    if not _on_github(run):
         raise DeliveryError("Only the linked GitHub issue can receive a question. Answer locally.")
     login = recipient.removeprefix("@")
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", login):
@@ -131,7 +145,7 @@ def answer(run: Run) -> Reply | None:
         return Reply(kind="parked", message=f"{question.text} Answer in a separate terminal.")
     text = None
     source = "local developer"
-    print(literal(question.text))
+    prompts.note(question.text)
     if remote := question.post:
         try:
             confirmed, text = github.reply(
@@ -144,12 +158,12 @@ def answer(run: Run) -> Reply | None:
             if text:
                 _current(run, question)
                 source = f"@{remote.login} on GitHub"
-                print(literal(f"{source} · {text}"))
+                prompts.note(f"{source} · {text}")
             else:
-                print(f"Waiting for @{literal(remote.login)}.")
+                prompts.note(f"Waiting for @{remote.login}.")
         except SETUP_ERRORS as exc:
             text = None
-            print(literal(f"Cannot verify a current reply. {exc}"))
+            prompts.note(f"Cannot verify a current reply. {exc}")
     if not text:
         text = prompts.input_prompt("Answer here or leave blank to stay parked", allow_empty=True)
     if not text.strip():

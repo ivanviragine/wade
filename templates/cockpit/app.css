@@ -47,11 +47,11 @@
 * {box-sizing:border-box}
 [hidden] {display:none!important}
 body, h1,h2,h3,p,ul {margin:0}
-button,input,select {font:inherit; color:inherit; background:none; border:0; padding:0}
+button,input,select,textarea {font:inherit; color:inherit; background:none; border:0; padding:0}
 button,select,summary {cursor:pointer}
 button,a {touch-action:manipulation}
 button:disabled {cursor:progress; opacity:.6}
-button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {
+button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible {
   outline:3px solid var(--focus); outline-offset:3px
 }
 button, a, .meta,.controls,.filters,.heading,.between,.title,.tabs,.bar,.search,.slot,.source,.refs,.sheet-head {
@@ -93,10 +93,33 @@ select {max-width:225px}
 .title {gap:18px}
 h1 {font-size:35px; letter-spacing:-1.25px; line-height:1.2; font-weight:680}
 #date {color:var(--sub)}
+#title:focus {outline:0}
+#back {font-size:14px; gap:4px}
+.work-head {margin:-10px 0 22px}
+.asking {border-color:var(--amber)}
+.steps {list-style:none; margin:20px 0 6px; padding:0}
+.steps > li {position:relative; display:flex; gap:13px; padding-bottom:16px}
+.steps > li:not(:last-child)::before {content:""; position:absolute; left:11px; top:26px; bottom:2px;
+  border-left:2px solid var(--line)}
+.steps .mark {display:grid; place-items:center; flex:none; width:24px; height:24px; border-radius:50%;
+  color:var(--muted); background:var(--tag-bg)}
+.steps .mark .icon {width:14px; height:14px; stroke-width:2.2}
+.steps .is-done .mark {color:var(--teal); background:var(--teal-bg)}
+.steps .is-active .mark {color:var(--blue); background:var(--blue-bg)}
+.steps .is-waiting .mark {color:var(--amber); background:var(--amber-bg)}
+.steps .is-failed .mark {color:var(--red); background:var(--red-bg)}
+.steps strong {font-weight:620}
+.steps .is-next strong {font-weight:500; color:var(--muted)}
+.steps .detail {margin-left:9px; color:var(--sub); font-size:14px}
+.steps ul {margin:5px 0 0; padding:0 0 0 17px; color:var(--sub); font-size:13px}
+.checked {display:flex; align-items:baseline; gap:12px; font-size:13px}
+.checked > * {font-size:13px; margin-top:8px}
+.sr {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap}
 #notice:not(:empty) {padding:12px 16px; margin:0 0 20px; background:var(--notice);
   border-radius:8px; color:var(--notice-text)}
 #view {padding-bottom:48px}
 .layout {display:grid; grid-template-columns:minmax(0,1.9fr) minmax(306px,1fr); gap:26px; align-items:start}
+.stack > :empty {display:none}
 .stack,.rail,.queue {display:grid; gap:18px; min-width:0; grid-template-columns:minmax(0,1fr)}
 .panel {background:var(--panel); border-radius:16px; border:1px solid var(--line);
   box-shadow:0 2px 3px var(--shadow); min-width:0}
@@ -217,16 +240,56 @@ dialog::backdrop {background:#18292747}
 #terminal::backdrop {background:#071d20a1}
 #terminal .sheet-head {padding:10px 18px; gap:14px}
 #terminal-title {min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-#screen {display:grid; place-items:center; min-height:0; background:#101416; color:white}
-#screen iframe {border:0; height:100%; width:100%; min-height:0}
-#screen .session-note {padding:24px; max-width:470px}
-#screen .session-note p {margin:12px 0; color:#b6ccc7}
+.screen {display:grid; place-items:center; min-height:0; background:#101416; color:white}
+.screen iframe {border:0; height:100%; width:100%; min-height:0}
+.screen .session-note {padding:24px; max-width:470px}
+.screen .session-note p {margin:12px 0; color:#b6ccc7}
 @media (max-width:620px) { #terminal {height:100dvh; width:100%; border-radius:0} }
+#job.with-terminal {height:94dvh; width:min(1560px,97%); margin:auto; border-radius:12px; overflow:hidden}
+#job.with-terminal[open] {display:grid; grid-template-columns:minmax(310px,390px) minmax(0,1fr)}
+#job.with-terminal .job-side {overflow:auto; border-right:1px solid var(--line)}
+#job:not(.with-terminal) {width:min(620px,100%)}
+@media (max-width:860px) {
+  #job.with-terminal {height:100dvh; width:100%; border-radius:0}
+  #job.with-terminal[open] {grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,45%) minmax(0,1fr)}
+  #job.with-terminal .job-side {border-right:0; border-bottom:1px solid var(--line)}
+}
+#running {display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:22px; font-size:14px}
+#running .gap {flex-basis:100%; margin:0}
+.running {gap:14px; padding:9px 13px; border:1px solid var(--line); border-radius:11px; background:var(--panel);
+  max-width:100%; font-weight:400}
+.running:hover {background:var(--hover); border-color:var(--control-hover)}
+.running.waiting {border-color:var(--amber)}
+.running strong {display:block; font-weight:620}
+.running .reason {margin:1px 0 0; font-size:12px}
+.running .tag {flex:none}
+.question {border:1px solid var(--amber); border-radius:12px; padding:14px 18px 16px; margin:18px 0 4px; min-width:0}
+.question legend {padding:0 7px; font-size:13px; font-weight:650; color:var(--amber)}
+.ask {white-space:pre-wrap; font-size:15px}
+.note {margin:0 0 10px; font:12px/1.6 var(--mono); white-space:pre-wrap; overflow-wrap:anywhere; color:var(--sub);
+  max-height:260px; overflow:auto}
+.prose {white-space:pre-wrap}
+.follow-up {border-top:1px solid var(--line); margin-top:18px; padding-top:16px}
+.follow-up summary {font-weight:600}
+.follow-up .actions {margin-top:14px}
+.findings {list-style:none; margin:4px 0 14px; padding:0}
+.finding {border-bottom:1px solid var(--line); padding:4px 0 14px}
+.finding > * + * {margin-left:26px}
+.finding .meta {align-items:baseline}
+.finding .note {max-height:320px; overflow:auto; margin-top:8px}
+.follow-up textarea,.question textarea {display:block; width:100%; margin-top:12px; padding:9px 11px; resize:vertical;
+  border:1px solid var(--input-border); border-radius:8px}
+.option {display:flex; align-items:baseline; gap:10px; margin-top:10px; cursor:pointer}
+.option input {width:auto; height:auto; flex:none}
+.danger {border-radius:9px; background:var(--red); color:var(--panel); min-height:39px; padding:0 14px; font-size:14px}
+dl {margin:10px 0 0; font-size:13px}
+dt {color:var(--muted); margin-top:10px}
+dd {margin:1px 0 0; white-space:pre-wrap; overflow-wrap:anywhere}
 .sheet-head {position:sticky; top:0; background:var(--panel); padding:16px 24px; border-bottom:1px solid var(--line)}
-#close {width:34px; height:34px; border-radius:8px}
-#close:hover {background:var(--hover)}
-#content {padding:22px 26px 42px}
-#subject {display:block; font-size:24px; margin-bottom:14px; line-height:1.3}
+.close {width:34px; height:34px; border-radius:8px}
+.close:hover {background:var(--hover)}
+#job-body {padding:22px 26px 42px}
+#job-subject {display:block; font-size:24px; margin-bottom:14px; line-height:1.3}
 .lead {margin-top:16px}
 .callout {margin:14px 0 8px; padding:16px; border-radius:10px; background:var(--leaf)}
 .callout p {margin-top:6px}
@@ -240,6 +303,7 @@ summary {font-weight:550; color:var(--teal); padding:3px}
 .quiet summary {padding:9px 5px; color:var(--sub)}
 @media (prefers-reduced-motion:no-preference) {
   .busy .icon {animation:spin 1s linear infinite}
+  .steps .is-active .icon {animation:spin 2.4s linear infinite}
   @keyframes spin {to{transform:rotate(360deg)}}
 }
 @media(max-width:1000px){
@@ -273,9 +337,9 @@ summary {font-weight:550; color:var(--teal); padding:3px}
   .secondary,select,.search {font-size:13px; padding:0 10px}
   #date {font-size:14px}
   .filters {width:100%; flex-wrap:wrap}
+  .filters > * {min-width:0; flex:1; max-width:100%}
   .page-actions:has(.filters:not([hidden])) {width:100%}
   .page-actions:has(.filters:not([hidden])) #oracle {width:100%}
-  .filters > * {min-width:0; flex:1; max-width:100%}
   input {width:100%; font-size:16px}
   .tabs {justify-content:space-between}
   .chip {padding:8px 6px; font-size:12px; gap:4px}
@@ -292,7 +356,7 @@ summary {font-weight:550; color:var(--teal); padding:3px}
   .art {width:28%; opacity:.55}
   .next .meta {max-width:78%}
   .between {flex-wrap:wrap}
-  #content {padding:18px}
+  #job-body {padding:18px}
 }
 @media(min-width:801px) and (max-width:935px), (max-width:450px){
   #fresh {text-align:right; line-height:1.3}

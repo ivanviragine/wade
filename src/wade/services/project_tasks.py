@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shlex
 import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from graphlib import CycleError, TopologicalSorter
@@ -22,8 +23,16 @@ from wade.providers.base import AbstractTaskProvider
 from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
-from wade.services import approval, daily, delivery_preview, personal, project_setup, task_status
-from wade.services.continuity import task_scope
+from wade.services import (
+    approval,
+    daily,
+    delivery_preview,
+    jobs,
+    personal,
+    project_setup,
+    task_status,
+)
+from wade.services.continuity import task_key, task_scope
 from wade.ui.console import literal
 from wade.utils.filelock import file_lock
 from wade.utils.http import APIError
@@ -36,6 +45,7 @@ class Project(BaseModel, frozen=True):
     config: DeliveryConfig
     rules: Exclusions
     scope: str
+    extra: Exclusions | None = None
 
 
 def settings(path: Path) -> DeliveryConfig:
@@ -47,8 +57,11 @@ def settings(path: Path) -> DeliveryConfig:
     return config
 
 
-def project(path: Path, *, repo: str | None = None) -> Project:
-    """An explicit read scope follows the same personal connection as Today."""
+def project(path: Path, *, repo: str | None = None, extra: Exclusions | None = None) -> Project:
+    """An explicit read scope follows the same personal connection as Today.
+
+    `extra` holds filters that are not committed yet, for a view that already honors them.
+    """
     selected = daily.selection(repo) if repo is not None else None
     root = primary_checkout(selected.root if selected else path)
     checkout = snapshot(root).checkout
@@ -64,6 +77,8 @@ def project(path: Path, *, repo: str | None = None) -> Project:
     else:
         config = settings(root)
     rules = personal.delivery_rules(checkout.common_dir, config.exclude)
+    if extra:
+        rules = personal.combine(extra, rules)
     scope = task_scope(checkout, config.provider)
     if (
         selected
@@ -71,13 +86,13 @@ def project(path: Path, *, repo: str | None = None) -> Project:
         and (config.provider.settings.get("list_id") in rules.lists)
     ):
         raise ValueError("The configured ClickUp list is excluded.")
-    if (
-        config.provider.name == ProviderID.MARKDOWN
-        and Path(scope).is_relative_to(root)
-        and not personal.included(Path(scope).relative_to(root).as_posix(), rules)
+    if config.provider.name == ProviderID.MARKDOWN and not personal.visible_file(
+        root, Path(scope), rules
     ):
         raise ValueError("The task file is excluded.")
-    return Project(root=root, checkout=checkout, config=config, rules=rules, scope=scope)
+    return Project(
+        root=root, checkout=checkout, config=config, rules=rules, scope=scope, extra=extra
+    )
 
 
 @contextmanager
@@ -103,10 +118,12 @@ _REQUEST_ERRORS = (
 
 
 @contextmanager
-def access(path: Path, *, repo: str | None = None) -> Iterator[Project]:
+def access(
+    path: Path, *, repo: str | None = None, extra: Exclusions | None = None
+) -> Iterator[Project]:
     """Keep raw provider payloads out of diagnostics, including after uncertain writes."""
     try:
-        yield project(path, repo=repo)
+        yield project(path, repo=repo, extra=extra)
     except MarkdownProviderError as exc:
         raise ValueError(literal(str(exc))) from None
     except _REQUEST_ERRORS as exc:
@@ -135,11 +152,18 @@ def tasks(source: Project, state: str, limit: int) -> list[Task]:
             _list(source)
             return client.list_tasks(state=selected, limit=limit, exclusions=source.rules)
         hidden = source.rules.tasks
+        if selected == TaskState.OPEN and isinstance(client, MarkdownIssueProvider):
+            # Only a task file keeps work in progress apart. It is still open work.
+            rows = client.list_tasks(state=None, limit=sys.maxsize)
+            return [t for t in rows if t.state != TaskState.CLOSED and t.id not in hidden][:limit]
         rows = client.list_tasks(state=selected, limit=limit + len(hidden))
         return [t for t in rows if t.id not in hidden][:limit]
 
 
-def _confirm(source: Project, action: str, args: list[str]) -> None:
+def _confirm(source: Project, action: str, args: list[str], *, shown: str = "") -> None:
+    """A browser action lists the details beside its question. `shown` then replaces them."""
+    if shown and jobs.current():
+        action = shown
     question = f"{action} on {source.config.provider.name} {literal(source.scope)}?"
     command = shlex.join(["wade", "task", *args])
     if not approval.can_confirm():
@@ -148,11 +172,11 @@ def _confirm(source: Project, action: str, args: list[str]) -> None:
             f"{question}\nReview and confirm in a separate terminal{retry}."
         )
     if not approval.confirm_action(question, command):
-        raise ValueError("Cancelled. No tracker changes.")
+        raise jobs.DeclinedError("Cancelled. No tracker changes.")
 
 
 def _recheck(source: Project) -> None:
-    current = project(Path.cwd())
+    current = project(Path.cwd(), extra=source.extra)
     if (current.root, current.scope, current.config.provider, current.rules) != (
         source.root,
         source.scope,
@@ -162,13 +186,18 @@ def _recheck(source: Project) -> None:
         raise ValueError("The tracker changed. Review the destination again.")
 
 
+def one_line(text: str) -> bool:
+    """Joined emoji such as a family hold an invisible joiner that is safe to show."""
+    return bool(text.strip()) and text.replace("\u200d", "").isprintable()
+
+
 def create(
     source: Project, title: str, body: str, labels: list[str], *, body_file: str | None = None
 ) -> Task:
-    if not title.strip() or len(title) > 256 or not title.isprintable():
+    if len(title) > 256 or not one_line(title):
         raise ValueError("Supply a one-line title of up to 256 characters.")
     title = title.strip()
-    if any(not name.strip() or not name.isprintable() for name in labels):
+    if not all(one_line(name) for name in labels):
         raise ValueError("Use one nonempty line per label.")
     labels = [name.strip() for name in labels]
     if source.config.provider.name == ProviderID.MARKDOWN:
@@ -186,15 +215,19 @@ def create(
     if body or body_file:
         details += "\n" + literal(body)
         args.extend(("--body-file", body_file) if body_file else ("--body", body))
-    _confirm(source, details, args)
+    _confirm(source, details, args, shown=f"Create {literal(title)}")
     _recheck(source)
     with provider(source) as client:
         created = client.create_task(title, body, labels)
+    settings = source.config.provider
+    key = task_key(source.checkout, settings, created.id)
+    jobs.created(key, settings.settings.get("list_id"))
     retry = f"Check the new task {literal(created.id)} before retrying."
     try:
-        result, _, _, home = delivery_preview.resolve_task(
+        result, _, custom_id, home = delivery_preview.resolve_task(
             source.checkout, source.config, created.id
         )
+        jobs.created(key, home, custom_id)
     except (MarkdownProviderError, *project_setup.SETUP_ERRORS, *_REQUEST_ERRORS) as exc:
         raise ValueError(f"{retry} Its details could not be verified.") from exc
     if (

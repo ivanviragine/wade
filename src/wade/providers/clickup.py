@@ -92,6 +92,7 @@ def _parse_clickup_task(raw: dict[str, Any]) -> Task:
             for child in raw.get("subtasks") or []
         ),
         id=str(raw.get("id", "")),
+        custom_id=raw.get("custom_id"),
         parent_id=str(raw["parent"]) if raw.get("parent") else None,
         title=raw.get("name", ""),
         body=body,

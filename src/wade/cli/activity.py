@@ -37,48 +37,8 @@ def apply_registration(
     change: PersonalChange, command: list[str], *, confirm: bool = False
 ) -> None:
     if confirm:
-        typer.echo("Personal setup · applies to all linked worktrees of each registered checkout.")
-        for project in change.after.projects:
-            mode = "hooks on" if change.after.enabled and project.hooks else "hooks off"
-            typer.echo(literal(f"  {project.alias} · {project.root} · {mode}"))
-            if project.exclude.paths:
-                typer.echo(literal("  Excluding " + ", ".join(project.exclude.paths)))
-            try:
-                provider = tracker(project) if project.root.is_dir() else project.provider
-            except registration.PERSONAL_ERRORS:
-                typer.echo("  Daily provider unavailable. Check .wade.yml.")
-                provider = None
-            if provider:
-                scope = " ".join(f"{k}={v}" for k, v in provider.settings.items())
-                ref = provider.api_token_env or ""
-                typer.echo(literal(f"  Daily reads · {provider.name} {scope} {ref}".rstrip()))
-            if project.exclude.tasks or project.exclude.lists:
-                typer.echo(
-                    literal(
-                        f"  Exclude tasks {project.exclude.tasks} · lists {project.exclude.lists}"
-                    )
-                )
-        if change.skill_targets is not None:
-            requested = {s.directory for s in change.skill_targets}
-            for old in change.before.skills:
-                if old.directory not in requested:
-                    typer.echo(literal(f"Remove unchanged WADE skills from {old.directory}"))
-        if change.skill_targets:
-            typer.echo("Personal WADE skill · status, today, next and standup across projects.")
-            for target in change.skill_targets:
-                typer.echo(literal(f"  {target.host} · {target.directory}"))
-            typer.echo("Works with hooks off. The tool sees requested task and PR details.")
-        if change.refresh_hosts and change.after.installed:
-            typer.echo("Tools send local events to WADE. Only registered work is recorded.")
-            typer.echo(
-                "~/.wade/personal stores times, Git identity, paths, task and PR metadata. "
-                "No file contents or commands."
-            )
-            for item in change.after.installed:
-                typer.echo(literal(f"  {item.host} · {item.file}"))
-            typer.echo(
-                "Reload your tools and check host permissions. Use wade activity off to stop."
-            )
+        for line in registration.describe(change):
+            typer.echo(literal(line))
     notices = registration.apply(change, command=command, confirm=confirm)
     for notice in notices:
         typer.echo("Coverage · " + literal(notice), err=True)

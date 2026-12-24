@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from crossby.models.usage import UsageStatus
@@ -14,15 +14,35 @@ from wade.models.activity import Alias
 from wade.models.availability import Availability, Quota
 from wade.models.continuity import Recovery
 from wade.models.daily import Action, Standup, Work
+from wade.models.job import MOST_FINDINGS, Answer, Fact, FollowUp, JobState, Question
 from wade.models.outcomes import Counts, Review
 from wade.models.recipe import Settings
+from wade.models.run import FeedbackItem
+from wade.models.steps import Step
+
+Offer = Literal["merge", "review", "update", "cleanup", "feedback", "work"]
 
 
 class Control(Settings):
     """The server chooses a target. This ID selects it, without conveying approval."""
 
     id: str = Field(default_factory=lambda: uuid4().hex)
-    kind: Literal["start", "link", "task", "pr", "resume", "status", "terminal", "move"]
+    kind: (
+        Literal[
+            "start",
+            "adopt",
+            "link",
+            "task",
+            "pr",
+            "resume",
+            "ask",
+            "status",
+            "terminal",
+            "move",
+            "plan",
+        ]
+        | Offer
+    )
     label: str
     project: Alias
     row: int | None = None
@@ -31,26 +51,84 @@ class Control(Settings):
 class Click(Settings):
     id: str
     task_id: str | None = Field(None, min_length=1)
+    recipient: str | None = Field(None, min_length=1, max_length=100)
+    follow_up: FollowUp | None = None
 
 
 class Operation(Settings):
     control: Control
     work: Work
     task_id: str | None
+    recipient: str | None = None
+    follow_up: FollowUp | None = None
 
 
 class Outcome(Settings):
     message: str
     options: tuple[str, ...] = ()
     refresh: bool = False
-    ticket: str | None = None
     command: str | None = None
     recovery: Recovery | None = None
-    running: bool = False
+    job: str | None = None
+    refused: bool = False
     terminal_url: str | None = Field(None, repr=False)
 
 
+class JobView(Settings):
+    """One browser action. Its process and terminal ticket stay on the server.
+
+    The message can include a failed setup command's output, as the terminal would show.
+    """
+
+    id: str
+    project: str
+    label: str
+    subject: str
+    work: str
+    created: AwareDatetime
+    updated: AwareDatetime
+    live: bool
+    state: JobState | Literal["interrupted"]
+    question: Question | None
+    facts: tuple[Fact, ...]
+    steps: tuple[Step, ...]
+    message: str
+    run_id: str | None
+    plan: str | None  # The standalone plan this action works on.
+    task: str | None  # The new task, when this project's Tasks page can open it.
+    applied: bool  # Whether that plan now holds the edit this action carried.
+    phase: str | None
+    branch: str | None
+    pr: str | None
+    terminal: str | None  # Changes when the job opens another tool.
+    can_finish: bool
+    ready: bool  # The open tool handed over its result. Finishing it continues the work.
+
+
+class JobQuery(Settings):
+    """The results a page has open. They stay listed, with their full details."""
+
+    open: tuple[Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")], ...] = Field((), max_length=50)
+
+
+class JobList(Settings):
+    jobs: tuple[JobView, ...]
+
+
+class JobAnswer(Settings):
+    job: str = Field(pattern=r"^[a-f0-9]{32}$")
+    answer: Answer
+
+
+class JobCommand(Settings):
+    job: str = Field(pattern=r"^[a-f0-9]{32}$")
+    action: Literal["stop", "finish", "terminal"]
+    terminal: str | None = None  # The session on screen. The next tool never inherits a click.
+
+
 class Card(Settings):
+    key: str  # The page address. It selects nothing on the server.
+    aliases: tuple[str, ...] = ()  # Its address before it gained a task or a PR.
     work: Work
     subject: str
     action: Action | None
@@ -71,6 +149,36 @@ class Overview(Settings):
 
 class ReportRequest(Settings):
     project: Alias
+
+
+class GuideRequest(Settings):
+    project: Alias
+    run: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+class Guide(Settings):
+    """The stages of one delivery, and the actions that make sense now, best first."""
+
+    steps: tuple[Step, ...]
+    offers: tuple[Offer, ...] = ()
+    notes: tuple[str, ...] = ()
+    state: str | None = None  # GitHub's current PR state, when it could be read.
+    checks: str | None = None
+    decision: str | None = None
+    open_threads: int | None = None
+    pending: bool = False  # CI, a reviewer or GitHub can still change this by itself.
+    checked: AwareDatetime
+
+
+class Findings(Settings):
+    """Open feedback on one PR, as the developer reads it before choosing."""
+
+    head: str
+    items: tuple[FeedbackItem, ...]
+    previous: tuple[str, ...]  # Earlier answers that need another look.
+    reviewers: str  # Who one more review round would ask, or empty.
+    remaining: int
+    most: int = MOST_FINDINGS  # For one run.
 
 
 class AccountWindow(Settings):

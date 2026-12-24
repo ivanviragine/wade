@@ -361,12 +361,12 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Keep the target attached to the row.** The same issue number can appear in several repositories. Give each launch or change a fresh ID on refresh and retain the registration behind it on the server. A reassigned alias invalidates an old selection even when two projects share a tracker. For a new local link accept the task ID, verify the branch and refuse to replace a link that appeared in the meantime. After a tracker change, keep the parked notes available and hide the old link. Use the existing checkout, task and PR selectors for recovery. Check the saved checkpoint or run identity before continuing. That lets someone use the number they know without guessing which worktree belongs to it.
 
-**Keep decisions in one terminal.** Browsers can disappear during a prompt, a check or an entire writing session. Hand the selection to the foreground `wade ui` process, which runs the same preview, approval and delivery code as the CLI. The tab can read progress or close. Repeated clicks while the decision is pending share one result. Keep recent results separate so one tab can finish reading its reply after another tab starts work. When no operator terminal is available, display a command the developer can review separately. A new local link and reading a manual checkpoint require no new writer or tracker write.
+**Keep decisions in one terminal.** *Replaced by [U6](#u6--run-the-workflow-from-the-page).* Browsers can disappear during a prompt, a check or an entire writing session. Hand the selection to the foreground `wade ui` process, which runs the same preview, approval and delivery code as the CLI. The tab can read progress or close. Repeated clicks while the decision is pending share one result. Keep recent results separate so one tab can finish reading its reply after another tab starts work. When no operator terminal is available, display a command the developer can review separately. A new local link and reading a manual checkpoint require no new writer or tracker write.
 
 
 ## U3 · Rejoin the original writer
 
-**One owner, two ways to type.** A controller launching an interactive writer can ask Crossby to mirror its terminal and serve that same child to a local browser. This works whether the developer started from the CLI or the cockpit. Crossby owns the pseudo-terminal, resizing, input, replay and shutdown. The cockpit embeds its single-session page. Closing the tab detaches a viewer. Ending the controller ends the session. Keep operator decisions in the original approval flow.
+**One owner, two ways to type.** A controller launching an interactive writer can ask Crossby to mirror its terminal and serve that same child to a local browser. This works whether the developer started from the CLI or the cockpit. Crossby owns the pseudo-terminal, resizing, input, replay and shutdown. The cockpit embeds its single-session page. Closing the tab detaches a viewer. Ending the controller ends the session.
 
 **Recheck the launch on every attachment.** Store the private ticket outside the checkout for the lifetime of the child. The tab remembers the project, run and a fingerprint. Use that fingerprint as the read-only attachment ID so refreshing Today in another tab leaves Reconnect working. An old tab cannot silently attach to a new writer on the same run. Verify the registration, checkout, process and live Crossby session before returning a private link. An exit can reach the browser before the controller records it. Give that same controller a brief chance to save its checkpoint locally before refreshing sources once.
 
@@ -395,6 +395,90 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 
 **Preserve the destination across terminals.** The same issue number can exist in two projects. Outside the running project's checkouts, include the exact task checkout in the suggested resume command, quoted for the shell. Keep local commands short. When displaying a previously saved decision, retain the original authorization request and format the command for the caller's current directory.
+
+
+## U6 · Run the workflow from the page
+
+**Give each action its own process.** One terminal behind `wade ui` could only answer for one task at a time, and closing it ended the work. A detached process per action lets several tasks run, and it survives a reload, a closed tab and a stopped server. Keep the record small and typed. Only the job writes it once it starts. The server, another tab and the CLI leave requests beside it, so a stop never signals a process ID read from disk.
+
+**Approve one displayed question.** The page can approve because the developer opened its server in their own terminal and holds the private link. Check this when the server starts. Never express it as a token or variable that a coding tool could inherit. Bind each answer to the exact question, including a merge. The first valid answer wins, and a second tab hears that it was already answered. Closing the panel is not an answer. A question can outlive its server, so the next server repeats the check before it relays an answer or opens a terminal. One started by a coding tool can show the question and stop the action, nothing else. An offline page starts no delivery, so it cannot approve the next step of a running one either.
+
+**Use one channel for questions.** The services already ask through `ui/prompts.py`. A job routes those same calls to a saved question instead of adding browser versions of each flow. Delivery decisions stay in their run, so `wade resume` keeps working from another terminal.
+
+**Prove that an owner is alive.** A process ID can be reused after a restart. Hold a kernel lock for the life of a job and require both. Keep that lock beside the record. We considered moving every WADE lock out of the temp folder, since a cleanup there could drop a lock held for days. A test in Codex's workspace sandbox showed that `wade submit` could then no longer lock its own request. Only the job's lock moved, with the two short ones that several servers share. They guard a new launch and the first answer. Servers opened with different temp folders would otherwise each start the task. A process claims its record under the launch lock too. One that took too long to start finds itself replaced and exits.
+
+**Close tools completely.** In a trial, a tool that ignored hangups survived its owner. The writer and planner wrappers now turn a closed terminal into a normal exit, so Crossby stops the tool's whole process group. Comitia closes its reviewers when asked to terminate and dies on a hangup, so `utils/hangup.py` translates one into the other. Only an explicit stop counts as cancelled and returns the review round. A crash keeps the existing accounting. Approved settings and personal setup each touch several files. A stop waits until the last one is written.
+
+**Finish is a normal exit.** Closing a tool that already submitted lets WADE take the last request and carry on. Closing it earlier parks the work. Comitia offers only a stop, because an interrupted discussion has no usable report. Each request names the session on screen. A second tab can still show the planner after the writer opened, and its click must not close the writer.
+
+**Save settings the same way.** The settings editor first handed its confirmation to the terminal behind `wade ui`. Run it as an action instead, so there is one place to answer and nothing depends on that terminal. It needs no network and no registration, so it also works offline and in a new checkout. The approval repeats the full file, the diff or the personal setup as the CLI prints it, since the page's preview could be stale. A suggested status needs no action. The click already names one task and one destination, and `task_status` checks both again.
+
+**Apply exclusions to running work.** An exclusion can arrive after an action starts. Hide what the action is about, its question and its terminal at once, and keep only the stop. Refuse to unregister a repository while its actions run, since nothing could then find them. Repeat that check under the launch lock, because an action can start in between.
+
+**Show what failed.** A setup command's output is often the only clue to a broken launch. Keep it in the result, as the terminal would. The record is private, stays on this machine and goes away after a week.
+
+**Leave ordinary records readable.** Someone trying this version can return to an earlier v2 build. Delivery records refuse unknown fields, so omit a new field at its default and clear the link to an action once it ends. A check now names its commit and base, which an earlier build refuses, also in a finished delivery. Until v2 is released, return to an earlier build only in a clone without deliveries from this one.
+
+
+## U7 · Guide a task through its delivery
+
+**Show stages, offer the next action.** A list of commands leaves the developer to work out which one applies. Show the recipe's own stages with the reason each one waits, and offer only the actions that fit. A published PR gets **Request review**, **Merge**, **Update and recheck** or **Clean up** in place of Resume, which had nothing left to resume. Cleanup waits for a verified merge.
+
+**Project the stages once.** The task page and the job panel both use `delivery/steps.py`. A receipt counts only for the current commit and base, so an earlier pass never looks current. The projection grants nothing. The job repeats the real checks before it asks, because GitHub can change after the page was drawn.
+
+**Keep the page's reading light.** Reuse the lookup, the ownership check and the shared list of blockers. The full merge preview can fetch, so leave it to the merge job. Read again every 45 seconds, only while the page is visible and something still blocks the merge. A push channel would add a second protocol for the same small answer.
+
+**Update without a writer.** A PR behind its base needs a merge and fresh checks, not a new session. Save that intent on the run, so a resume after an interruption does the same thing. Refuse drafts, because their work is unfinished. We first planned to send a conflict straight to the writer. A second opinion pointed out that this starts paid work nobody approved. Every delivery now pauses on a merge conflict, names the files and asks on resume. A failed check is different. The launch question already covers a writer for repairs, within the recipe's limit.
+
+**Choose feedback in the page, verify it in the job.** The CLI asks for a selection with two menus of shortened titles. A page can show the whole conversation beside each choice, so select there and send only identities. A revision covers every comment in a thread. If a reply arrives between reading and approval, the job stops instead of sending the writer an outdated request. New work in the developer's words uses the same path as `wade resume --work`. Select everything on the first look, because most reviews deserve a full answer. Whatever arrives later starts unselected, so a refresh cannot widen a choice or its permission to resolve threads. The question can open in another tab or after a reload, so show the numbered findings or the typed request beside it.
+
+**Marking a draft ready is a decision.** `--work` on a draft PR always ended with a ready one, and nothing said so. Name it in the launch question. If the PR becomes a draft after that, ask again, since a teammate may have paused it on purpose.
+
+**Keep half-made choices.** Several tasks run at once, and any of them can finish while the developer is typing about another. Keep the draft in the tab, and wait to redraw until the field loses focus. Typed text belongs to the PR and stays until a delivery starts with it. Selected findings belong to one delivery.
+
+**Give each task an address.** Back, reload and a duplicated tab should work as on any site. The server makes the key from the task, PR or checkout, and keeps the earlier ones as aliases when work gains a task or a PR. The private link stays out of the address and the history, so a copied address alone opens nothing in a fresh tab.
+
+**Leave out what the recipe already decides.** We considered a button to submit unfinished work and one to end a stuck tool by force. The first would skip the writer's own handoff. For the second, Stop already closes the whole process group.
+
+
+## U8 · Plan from the page
+
+**Share the rules, not the command line.** The page could have built a `wade plan` command and run it. Its flags carry rules about what a resume may change and when a saved permission applies. Those rules moved out of the CLI into `plan_session.py`, and both callers use the same summary. The CLI's text preview gained that summary's labels. Its JSON and its rules are unchanged.
+
+**Edit the text, keep the structure.** A plan is Markdown that reviewers read, so edit it as Markdown. One field per task keeps its file name and place in the bundle. Adding, removing or renaming a task changes the split itself. Leave that to the planner or to files. A prerequisite list in the text wins over the saved one.
+
+**Bind an edit to its version.** Two tabs can hold the same plan, and an action can change it meanwhile. The request and its job both compare the version. The page then shows the older text beside the new plan, because nobody should have to write it twice. An edit also waits while another action works on that plan. So does any request that differs from the running one, because one approval would otherwise cover both. Starting the implementation names the accepted plan on screen, and a newer plan for that task stops it.
+
+**Ask again before publishing.** `--publish-up-to` approves tasks before they exist, for runs without anyone watching. Someone at the page is watching. Show the exact tasks and ask, whatever permission the plan carries. An offer that was already approved and interrupted continues without a second question.
+
+**Skip publication when the task exists.** A reviewed plan for one existing task can be implemented at once. Say so in the page, since a publish button alone suggested an extra step.
+
+**Say no more than the filters allow.** A plan can name several tasks on different bases. Exclusions apply to the whole plan and to every action on it. When only the tracker knows whether a ClickUp task is excluded, the list shows the plan without its title. The same goes for a base whose rules aren't on this computer yet. Look up a ClickUp list when it is needed instead of saving it in the plan, so an older build can still read the record.
+
+**Never hand over half a request.** Without a terminal the page answers with a command. A command cannot carry an edited bundle and the note to its reviewers. Refuse it, keep the text and say where to send it.
+
+**Keep large text out of the record.** The page reads every action's record on each poll. A pasted plan can reach 2 MB. Save it once in a private file and check its digest before use.
+
+
+## U9 · Bring in any task and existing work
+
+**Read tasks from the tracker, not from Today.** Today shows what needs attention, so an old or unassigned task is missing on purpose. A separate page lists 50 tasks in the tracker's own order and opens any other by its exact ID. A search across thousands of tasks belongs to the tracker. The filter says that it covers this list only.
+
+**Select on the server.** A task ID typed into the page can be read, never launched. Reading returns an ID for that exact task and registration, and the launch checks both again. Several tabs can hold different tasks without sharing a selection.
+
+**One set of launch options.** `--edit` had its own logic for recipes, status updates and reviewers. Moving it to a service gives the page the same choices. Leaving updates alone differs from removing them all, so the request keeps that distinction. If the project's rules change before the job runs, it stops and says so.
+
+**Adopt what was read.** Work outside WADE keeps changing while someone reads the page. Bind the approval to the commits, files, base and task on screen, and check again in the job. Creating a task needs its own approval, because declining the delivery should not undo a task that a team can already see.
+
+**Leave the patch in the terminal.** A diff viewer is a product of its own, and editors already have one. List the commits and paths, and offer the command that prints the patch.
+
+**Ask one person, once.** The page offers **Ask on GitHub** only for a parked question that nobody has posted. Resume looks for the reply. Checking a parked change against its scope stays with `wade scope-check`.
+
+**Count work in progress as open.** Only a Markdown task file keeps the two apart. Its open list left out a task as soon as someone started it, so the page and `wade task list` now include it.
+
+**Say how an attempt ended.** A tracker can create a task and lose its answer. WADE never repeats that request by itself. The form keeps the text and shows the last result beside it, so the developer checks the tracker first.
+
+**Treat a missing folder as empty.** Adoption refused to create a task in any repository with an earlier delivery, because it read an absent folder as damaged state. Only an unreadable receipt stops it now.
 
 
 ## P5 · Keep the handoff usable
@@ -678,14 +762,20 @@ work from repository edits. It does not restrict the AI tool's access.
 while a checkout delivers from GitHub. Reads with `--repo` follow the
 personal connection so an answer from a different folder still matches
 Today. Keep the delivery preview on the approved project tracker and
-verify the task before handing off. The cockpit uses the existing operator
-queue so the browser never needs a separate chat session or launch authority.
+verify the task before handing off.
+
+**Converse in the page.** The first version opened the assistant in the
+terminal that ran `wade ui`. On this branch that terminal only serves the
+page, and other tools already open inside it. Run Oracle the same way, as an
+action with one approval that names the assistant and what it may read. Take the
+question in a form, because it is the reason for the visit. Nobody should have to repeat it in a terminal.
+A conversation spans repositories, so keep its record in the developer's home
+instead of picking one project to own it.
 
 **Return the terminal on interrupt.** A disposable terminal test reproduced
 Ctrl+C closing the entire cockpit while an assistant was running. Use
 Crossby's owned launch to give the child the foreground and restore it
 afterwards. Translate a child terminated by a signal to its shell exit
 status in the shared launcher. That way Ctrl+C returns 130 to a script
-and the cockpit can report the interruption without closing. Other cockpit
-actions that need the busy terminal can still offer their normal copyable
-commands.
+and a terminal session ends without closing anything else. In the page each
+conversation has a terminal of its own.

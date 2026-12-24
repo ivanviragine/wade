@@ -48,14 +48,14 @@ Tests in this table are under `tests/integration/`. Use the setup in
 | --- | --- |
 | Setup approval, recipes and targets | `test_delivery_preview.py`, `test_project_tasks.py` and `tests/unit/test_config/test_recipes.py` |
 | Claude Code, Codex and Cursor | `test_activity.py`, `test_companion.py`, `test_daily.py`, `test_continuity.py` |
-| Oracle, personal tracker scope and terminal handoff | `test_oracle.py`, `test_project_tasks.py`, `test_cockpit_settings.py` |
+| Oracle, personal tracker scope and terminal handoff | `test_oracle.py`, `test_cockpit_oracle.py`, `test_project_tasks.py` |
 | Planning, documents and publication | `test_planning.py`, `test_requirements.py`, `test_plan_publication.py`, `test_comitia.py` |
 | Controller, writer and review | `test_controller.py`, `test_delivery.py`, `test_magoo.py`, `test_feedback.py` |
 | PR requests, cleanup and status | `test_pr_coordination.py`, `test_delivery_status.py` |
 | Specialist edits, two approaches and adoption | `test_specialists.py`, `test_alternatives.py`, `test_adopt.py` |
 | Evidence and resumable work | `test_knowledge_evidence.py`, `test_knowledge_delivery.py`, `test_scope_check.py`, `test_scope_recovery.py` |
 | Time, usage and existing DALE work | `test_calendar.py`, `test_time_planning.py`, `test_stats.py`, `test_dale_import.py` |
-| Browser and remote questions | `test_cockpit.py`, `test_cockpit_actions.py`, `test_cockpit_settings.py`, `test_terminal.py`, `test_questions.py` |
+| Browser and remote questions | `test_cockpit.py`, `test_cockpit_actions.py`, `test_cockpit_settings.py`, `test_work_page.py`, `test_cockpit_plans.py`, `test_cockpit_launch.py`, `test_cockpit_oracle.py`, `test_jobs.py`, `test_terminal.py`, `test_questions.py` |
 
 When checking an interrupted step, assert what remains on disk and at the
 provider. Count writer launches, checks, requests and review spend after
@@ -120,6 +120,14 @@ Use the GitHub, ClickUp and Markdown fixtures across the scenarios. Check
 human-readable output and machine-readable reports separately. The table
 above maps each step to repeatable coverage. For a live run, use only
 authorized tools and test accounts.
+
+## Drive the page in a browser
+
+`./scripts/test-browser.sh` installs Chromium through Playwright if needed
+and works through `wade ui` with real jobs, terminals and Git repositories.
+Only GitHub and the coding tools are stand-ins. It has its own CI job, and
+`./scripts/test.sh` skips it. Put service rules in `test_jobs.py` and keep
+this suite for behavior that needs the page, such as focus and reloads.
 
 ## Check the cockpit appearance
 

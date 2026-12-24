@@ -19,7 +19,7 @@ from wade.models.continuity import TaskKey
 from wade.models.recipe import DeliveryConfig
 from wade.models.task import Task
 from wade.providers.markdown import MarkdownIssueProvider
-from wade.services import approval, personal, registration, task_status
+from wade.services import approval, personal, project_tasks, registration, task_status
 from wade.utils.filelock import file_lock
 from wade.utils.http import HTTPClient
 
@@ -387,6 +387,10 @@ def test_clickup_filters_aliases_and_writes_only_the_verified_native_id(
     monkeypatch.setattr(approval, "can_confirm", lambda: True)
     monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
     assert [t["number"] for t in json.loads(invoke("task", "list", "--json"))] == ["01A/z"]
+    with project_tasks.access(tracker) as source:
+        [listed] = project_tasks.tasks(source, "open", 5)
+    # People search for the workspace's own ID. A saved record keeps only the exact one.
+    assert listed.custom_id == "PAY-142" and "PAY-142" not in listed.model_dump_json()
     assert "002 depends on 01A/z" in invoke("task", "deps", "01A/z", "002")
     assert "01A/z" in invoke("task", "create", "--title", "Fix retries")
     assert post.call_args.args == ("/api/v2/list/tray/task",)

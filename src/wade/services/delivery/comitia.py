@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TypeVar
@@ -14,8 +15,8 @@ from pydantic import BaseModel
 from wade.models.comitia import Answer, ComitiaReview, History, Person, Preview, Report
 from wade.models.review_panel import Refusal
 from wade.models.run import Assessment, Attempt, Finding, PlanRun
-from wade.services import approval, requirements
-from wade.services.delivery import records, runtime
+from wade.services import approval, jobs, requirements
+from wade.services.delivery import records, runtime, terminal
 from wade.services.delivery.records import DeliveryError
 from wade.ui import prompts
 from wade.utils.templates import load_prompt_template
@@ -198,9 +199,14 @@ def _run(
         try:
             # Do not pipe, answer or replace Comitia's native approval. Its CLI
             # checks this exact plan ID again and renders the full review live.
-            code = subprocess.run(
-                [binary, "run", *args, "--plan", check.plan_id], cwd=root
-            ).returncode
+            command = [binary, "run", *args, "--plan", check.plan_id]
+            # A closing terminal must also end the reviewers Comitia launched.
+            shield = [sys.executable, "-I", "-m", "wade.utils.hangup", *command]
+            code = (
+                terminal.converse(shield, root, can_finish=False)
+                if jobs.current()
+                else subprocess.run(command, cwd=root).returncode
+            )
             if code in (2, 3):
                 attempt.outcome = "cancelled"
                 raise DeliveryError("Comitia declined or refused the plan. No round spent.")
@@ -213,6 +219,10 @@ def _run(
                 attempt.assessment = result
             attempt.outcome = "succeeded"
             return result
+        except jobs.Stopped:
+            # The developer ended this one from the page. It spends no round.
+            attempt.outcome = "cancelled"
+            raise
         except (DeliveryError, OSError):
             if attempt.outcome == "running":
                 attempt.outcome = "failed"
@@ -290,6 +300,19 @@ def review(plan: PlanRun, digest: str, number: int) -> Assessment:
     )
 
 
+def describe(attempt: Attempt, checkout: Path, *, findings: bool = False) -> list[str]:
+    """What a finished panel said, and where to read all of it."""
+    panel = attempt.comitia
+    if not panel or not panel.run_id:
+        return []
+    lines = [
+        f"Comitia {panel.recipe} · {attempt.outcome} · comitia report {panel.run_id} in {checkout}"
+    ]
+    if findings:
+        lines += [f"{f.id} · {f.title}\n{f.detail}".strip() for f in panel.findings]
+    return lines + ["Disagreement · " + d.describe() for d in panel.disagreements]
+
+
 def discuss(plan: PlanRun) -> None:
     """A discussion is advisory. Only the developer's choice becomes a planning input."""
     if not plan.options or plan.approach:
@@ -307,6 +330,11 @@ def discuss(plan: PlanRun) -> None:
         _run(plan, "decision-debate", requirements.plan_material(plan) + "\n\nOptions\n" + options)
     if not approval.can_confirm():
         raise DeliveryError("Select the approach in a separate terminal.")
+    discussed = next(
+        a for a in reversed(plan.attempts) if a.stage == "discussion" and a.outcome == "succeeded"
+    )
+    for line in describe(discussed, plan.checkout, findings=True):
+        prompts.note(line)
     index = prompts.select("Which approach should guide the plan?", ["Pause here", *plan.options])
     if not index:
         raise DeliveryError("No approach selected. The discussion is saved.")

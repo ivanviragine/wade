@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from wade.models.recipe import Participant, Preview
 from wade.models.run import Assessment, Attempt, Changes, PlanRun, Proposal, Regression, Run, Stage
-from wade.services import requirements
+from wade.services import jobs, requirements
 from wade.services.delivery import records
 from wade.services.delivery.records import DeliveryError
 from wade.utils.templates import load_prompt_template
@@ -274,6 +274,10 @@ def collect(
             attempt.assessment = value
         attempt.outcome = "succeeded"
         return value
+    except jobs.Stopped:
+        # Only an explicit stop is a cancelled round. A crash still counts.
+        attempt.outcome = "cancelled"
+        raise
     except api.AskError as exc:
         raise DeliveryError(
             f"{person.tool} could not start or complete {attempt.stage}. {exc}"

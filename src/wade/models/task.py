@@ -111,6 +111,8 @@ class Task(BaseModel):
     complexity: Complexity | None = None
     labels: list[Label] = []
     url: str | None = None
+    # The workspace's own name for a ClickUp task. Saved records keep only the exact ID.
+    custom_id: str | None = Field(None, exclude=True)
     parent_id: str | None = None
     subtask_ids: list[str] = []
     has_open_children: bool = False

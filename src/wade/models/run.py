@@ -43,6 +43,11 @@ Stage = Literal[
 ]
 
 
+def unset(value: object) -> bool:
+    """Omit a newer field at its default, so an earlier v2 build can read ordinary records."""
+    return not value
+
+
 class StatusAction(Settings):
     when: StatusEvent
     status: str
@@ -284,6 +289,7 @@ class PlanRun(BaseModel):
     supplied: bool = False
     branch: str | None = None
     controller: int | None = None
+    job: str | None = Field(None, exclude_if=unset)
     phase: Literal["planning", "submitted", "blocked", "ready"] = "planning"
     ticket: str = Field(default_factory=lambda: uuid4().hex)
     bundle: PlanBundle | None = None
@@ -374,6 +380,8 @@ class CheckResult(Settings):
     inputs: str
     passed: bool
     detail: str
+    head: str | None = Field(None, exclude_if=unset)
+    base: str | None = Field(None, exclude_if=unset)
     at: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
@@ -443,6 +451,8 @@ class Run(BaseModel):
     pr: PullRequestKey | None = None
     phase: Phase = "preparing"
     controller: int | None = Field(default=None, gt=0)
+    # The browser action that owns this controller, if any.
+    job: str | None = Field(None, exclude_if=unset)
     writer: int | None = Field(default=None, gt=0)
     prepared: bool = False
     setup_completed: int | None = 0  # None when reusing an already prepared checkout.
@@ -471,6 +481,8 @@ class Run(BaseModel):
     instructions: str | None = None
     feedback: Feedback | None = None
     retry_closing: bool = False
+    # Sync the base and recheck. No new work was asked for.
+    update_only: bool = Field(False, exclude_if=unset)
 
     @property
     def destination_branch(self) -> str:

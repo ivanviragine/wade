@@ -29,7 +29,7 @@ from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
 from wade.services import associations, board_status, personal, status_hints
 from wade.services.approval import confirm_action
-from wade.services.continuity import task_key
+from wade.services.continuity import task_key, task_scope
 from wade.utils import safe_state
 from wade.utils.http import APIError
 from wade.utils.process import CommandError
@@ -361,6 +361,14 @@ def refresh(
     if source == ProviderID.CLICKUP and tracker and tracker.settings["list_id"] in rules.lists:
         return None, Coverage(
             project=project.alias, source=source, state="unavailable", gaps=("list excluded",)
+        )
+    if (
+        local
+        and tracker
+        and not personal.visible_file(project.root, Path(task_scope(place, tracker)), rules)
+    ):
+        return None, Coverage(
+            project=project.alias, source=source, state="unavailable", gaps=("task file excluded",)
         )
     if not skip:
         try:

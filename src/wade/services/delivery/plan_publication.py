@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
 from graphlib import TopologicalSorter
 
@@ -206,7 +205,7 @@ def continuation(plan: PlanRun, drafts: bool) -> str:
     return planning.continuation(plan) + " --publish" + (" --drafts" if drafts else "")
 
 
-def _authorized(plan: PlanRun, request: PlanOffer) -> bool:
+def _authorized(plan: PlanRun, request: PlanOffer, *, require_confirmation: bool) -> bool:
     limit = plan.permission
     bounded = (
         limit
@@ -225,7 +224,9 @@ def _authorized(plan: PlanRun, request: PlanOffer) -> bool:
         action += f" under {request.parent.task_id} and leave the parent open"
     drafts = "push empty branches and open draft PRs" if request.drafts else "no branches or PRs"
     detail = f"{action} in {request.destination} with these links and targets, {drafts}?"
-    if not bounded and not approval.confirm_action(detail, continuation(plan, request.drafts)):
+    if (require_confirmation or not bounded) and not approval.confirm_action(
+        detail, continuation(plan, request.drafts)
+    ):
         return False
     plan.approvals.append(
         Authorization(
@@ -308,25 +309,28 @@ def _publish_member(plan: PlanRun, item: PlanItem, command: str) -> None:
         plan_drafts.create(plan, item, key, command, recheck=lambda: _current(plan, progress.offer))
 
 
-def publish(plan: PlanRun, request: PlanOffer) -> bool:
+def publish(plan: PlanRun, request: PlanOffer, *, require_confirmation: bool = False) -> bool:
+    """An offer that was already approved continues. A new one can need a click even so."""
     if plan.inline or plan.phase != "ready":
         raise DeliveryError("Finish reviewing the standalone plan before publishing.")
     if plan.publication and plan.publication.complete:
         return True
     command = continuation(plan, request.drafts)
     try:
-        if not plan.publication and not _authorized(plan, request):
+        if not plan.publication and not _authorized(
+            plan, request, require_confirmation=require_confirmation
+        ):
             return False
         if not plan.publication and request != offer(plan, request.drafts):
             raise DeliveryError("The publication preview changed during approval.")
         _current(plan, request)
         with file_lock(plan.common / ".wade" / plan.id, create_parent=False):
             saved = planning.existing(plan.root, plan.id)
-            if saved.updated != plan.updated or records.alive(saved.controller):
+            if saved.updated != plan.updated or records.controller_alive(saved):
                 raise DeliveryError(
                     "The plan changed or is in use. Check progress before retrying."
                 )
-            plan.controller = os.getpid()
+            records.own(plan)
             plan.publication = plan.publication or PlanPublication(offer=request)
             records.save(plan)
         # Reserve the controller once. No provider calls or questions under a file lock.

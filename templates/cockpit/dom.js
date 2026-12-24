@@ -1,0 +1,167 @@
+// Shared building blocks. Every value from WADE, a provider or a file is plain text.
+export const $ = selector => document.querySelector(selector);
+
+const paths = {
+  system: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Z M12 3v18 M15 6v12 M18 8v8",
+  light: "M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10Z M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
+  dark: "M20.9 13.2A9 9 0 0 1 10.8 3.1 9 9 0 1 0 20.9 13.2Z",
+  terminal: "M3 4h18v16H3z M7 9l3 3-3 3m6 0h4",
+  today: "M4 5h16v15H4z M8 3v4m8-4v4M4 10h16M8 14h3v2H8z",
+  tasks: "M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6h9m-9 6h9m-9 6h9",
+  plans: "M6 3h9l4 4v14H6z M14 3v5h5 M9 12h7m-7 4h5",
+  oracle: "M20 11a8 8 0 0 1-8 8H8l-5 3 1.5-6.4A8 8 0 1 1 20 11Z M12 6v2m0 6v2m-5-5h2m6 0h2M12 9l2 2-2 2-2-2Z",
+  standup: "M5 3h14v18H5z M9 8h6m-6 4h6m-6 4h3",
+  usage: "M4 20h16M6 16v-5m6 5V4m6 12V8",
+  sources: "M3 12h4l3-8 4 16 3-8h4",
+  settings: "M3 6h3m5 0h10M3 18h10m5 0h3M3 12h9m5 0h4M6 4h5v4H6zM12 10h5v4h-5zM13 16h5v4h-5z",
+  models: "M6 5h12v14H6z M9 8h6v8H9z M9 2v3m6-3v3M9 19v3m6-3v3M3 9h3m12 0h3M3 15h3m12 0h3",
+  stages: "M3 5h18v14H3zM9 5v14m6-14v14M6 9v2m6-2v5m6-5v1",
+  recipes: "M3 5h7v5H3zM14 14h7v5h-7zM10 7.5h7.5V14M6.5 10v6.5H14",
+  refresh: "M20 10a8 8 0 1 0-2 8 M20 4v6h-6",
+  search: "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0M15 15l5 5",
+  arrow: "M4 12h15m-6-6 6 6-6 6",
+  right: "m9 6 6 6-6 6",
+  back: "m15 6-6 6 6 6",
+  open: "M14 4h6v6m0-6L10 14m0-9H5v14h14v-5",
+  branch: "M6 3v12m0 0a3 3 0 1 1-.1 0M6 14q12 0 12-5m0 0a3 3 0 1 1 .1 0",
+  pr: "M6 9a3 3 0 1 1 .1 0M6 9v6m0 0a3 3 0 1 1-.1 0M14 6h1q3 0 3 3v6m0 0a3 3 0 1 1-.1 0M16 3l-3 3 3 3",
+  pause: "M9 6v12m6-12v12",
+  fail: "M12 3 2 21h20z M12 10v4m0 3v.1",
+  check: "m4 13 5 5L20 6",
+  copy: "M8 8h12v12H8z M4 15V4h11",
+  close: "M6 6l12 12M18 6 6 18",
+  time: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l3 2",
+  link: "M9 15l6-6M9 9l4-4a4.24 4.24 0 0 1 6 6l-4 4M15 15l-4 4a4.24 4.24 0 0 1-6-6l4-4",
+  task: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M9 12h6M12 9v6",
+};
+
+export function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "icon");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", paths[name]);
+  svg.append(path);
+  return svg;
+}
+
+// Provider titles, file names, checkpoints and report lines are always plain text.
+export function el(tag, cls, ...children) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  node.append(...children.filter(v => v !== null && v !== undefined && v !== false));
+  return node;
+}
+export const div = (cls, ...content) => el("div", cls, ...content);
+export const span = (cls, ...content) => el("span", cls, ...content);
+export const tag = (text, tone = "") => span("tag " + tone, text);
+export const muted = text => el("p", "muted", text);
+export const label = name => name.replaceAll("_", " ").replace(/^pr /, "PR ");
+export const countOf = (n, noun) => n + " " + noun + (n === 1 ? "" : "s");
+export const clock = value => new Date(value).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+export const when = value => value ? new Date(value).toLocaleString([], {dateStyle:"medium", timeStyle:"short"}) : "No observation";
+export const short = value => (value || "").slice(0, 9);
+export const subhead = (name, title) => el("h2", "", icon(name), title);
+export const group = (name, ...content) => el("section", "section", el("h3", "", name), ...content);
+
+// The title leads with the number of questions waiting for an answer.
+export function heading(text) {
+  $("#title").textContent = text;
+  document.title = (document.title.match(/^\(\d+\) /) || [""])[0] + text + " · WADE";
+}
+
+export function action(cls, handler, ...content) {
+  const node = el("button", cls, ...content);
+  node.type = "button";
+  node.onclick = handler;
+  return node;
+}
+
+export function link(text, url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "https:" && !parsed.username && !parsed.password) {
+      const a = el("a", "external", text, icon("open"));
+      a.href = parsed.href;
+      a.rel = "noreferrer noopener";
+      a.target = "_blank";
+      return a;
+    }
+  } catch { /* Local evidence can be a path or commit ID. */ }
+  return span("reference", text);
+}
+
+const marks = {done: "check", failed: "fail", active: "refresh", waiting: "time"};
+const words = {done: "Done", failed: "Needs attention", active: "In progress", waiting: "Waiting", next: "Not started"};
+
+export function stepList(steps) {
+  return el("ol", "steps", ...steps.map(({label: name, state, detail, lines}) => {
+    const item = el("li", "is-" + state, span("mark", marks[state] && icon(marks[state])),
+      div("", el("strong", "", name), span("sr", ". " + words[state] + "."), detail && span("detail", detail),
+        !["done", "next"].includes(state) && lines.length > 0 &&
+          el("ul", "", ...lines.map(line => el("li", "", line)))));
+    if (state === "active" || state === "waiting") item.setAttribute("aria-current", "step");
+    return item;
+  }));
+}
+
+export function copyButton(value, text) {
+  const button = action("secondary", async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      button.replaceChildren(icon("check"), "Copied");
+    } catch {
+      button.textContent = "Select text to copy";
+    }
+    setTimeout(() => button.replaceChildren(icon("copy"), text), 2400);
+  }, icon("copy"), text);
+  return button;
+}
+
+
+// Form parts. The caller keeps every value, so a redraw loses nothing.
+export function status() {
+  const node = div("muted");
+  node.setAttribute("role", "status");
+  return node;
+}
+
+export function field(name, input, hint) {
+  return el("label", "form-field", span("field-name", name), input, hint && muted(hint));
+}
+
+export function textField(value, change, hint = "") {
+  const input = el("input");
+  input.value = value;
+  input.placeholder = hint;
+  input.oninput = () => change(input.value);
+  return input;
+}
+
+export function area(value, rows, change) {
+  const input = el("textarea");
+  input.rows = rows;
+  input.value = value;
+  input.oninput = () => change(input.value);
+  return input;
+}
+
+export function select(names, value, change) {
+  const input = el("select", "", ...names.map(([key, text]) => new Option(text, key)));
+  input.value = value;
+  input.onchange = () => change(input.value);
+  return input;
+}
+
+export function check(on, change, ...content) {
+  const input = el("input");
+  input.type = "checkbox";
+  input.checked = on;
+  input.onchange = () => change(input.checked);
+  return el("label", "option", input, span("", ...content));
+}
+
+export const factList = facts =>
+  el("dl", "", ...facts.flatMap(fact => [el("dt", "", label(fact.label)), el("dd", "", fact.value)]));
