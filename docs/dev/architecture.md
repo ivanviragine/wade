@@ -287,7 +287,10 @@ merges the tab's draft in memory through `preferences.draft`, and `resolve_recip
 answers as it does for a launch. `services/delivery/workflow.py` names the stages
 and the ways back in engine order. Add a stage or a repair path there when the
 engine gains one. If the resolver refuses a recipe, the page shows the reason and
-the bare stages. `copy_recipe` writes down only what a new name would otherwise
+the bare stages. A way back names the stage that takes over in `to`, and
+`templates/cockpit/graph.js` draws it as an edge. That module measures the nodes
+the styles placed, so a new stage needs a grid cell in `settings.css` and an icon
+there, not coordinates. `copy_recipe` writes down only what a new name would otherwise
 lose from its source. A task preview passes the draft to `delivery_preview.preview`,
 which keeps the tracker, exclusions and base of the approved settings. A draft is
 never stored or trusted by any of these reads.

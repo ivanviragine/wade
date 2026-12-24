@@ -373,3 +373,17 @@ def test_copying_keeps_inherited_choices_out_of_the_new_recipe() -> None:
     assert rigorous == {"implementation_review": {"max_rounds": 3}}
     with pytest.raises(ConfigError, match="Unknown recipe"):
         copy_recipe(config, "missing")
+
+
+def test_a_copy_of_the_shortcut_keeps_skipping_when_the_defaults_change() -> None:
+    before = settings(
+        "recipes: {defaults: {planning: direct, implementation_review: false,"
+        " pr_review: {bots: [codex]}}}"
+    )
+    copied = copy_recipe(before, "pr-only").model_dump_json(exclude_none=True)
+    after = settings(
+        "recipes: {defaults: {planning: if_missing, implementation_review: {runner: magoo},"
+        f" pr_review: {{bots: [codex]}}}}, definitions: {{mine: {copied}}}}}"
+    )
+    mine = resolve_recipe(after, task(), explicit="mine")
+    assert mine.planner is None and mine.implementation_review is None

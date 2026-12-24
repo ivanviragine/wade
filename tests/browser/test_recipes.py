@@ -30,6 +30,28 @@ recipes:
 """
 
 
+# How far each edge starts or ends from the node it names. An arrow touches its node.
+MISSES = """() => {
+  const origin = document.querySelector(".flow-edges").getBoundingClientRect();
+  const gap = (point, key) => {
+    const area = document.querySelector(`.flow-stage[data-stage=${key}]`).getBoundingClientRect();
+    const x = point.x + origin.x, y = point.y + origin.y;
+    return Math.hypot(Math.max(area.left - x, 0, x - area.right),
+      Math.max(area.top - y, 0, y - area.bottom));
+  };
+  return [...document.querySelectorAll(".edge")].flatMap(edge => {
+    const {from, to} = edge.dataset, path = edge.querySelector("path");
+    const start = path.getPointAtLength(0), end = path.getPointAtLength(path.getTotalLength());
+    const off = Math.max(gap(start, from), gap(end, to));
+    return off > 2 ? [`${from} to ${to}: ${off}`] : [];
+  });
+}"""
+
+
+def edge(web: Any, start: str, end: str, kind: str = "next") -> Any:
+    return web.locator(f".edge.is-{kind}[data-from={start}][data-to={end}]")
+
+
 @pytest.mark.parametrize("planned", [False, True])
 def test_copy_a_recipe_change_a_stage_and_save_it(
     project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch, planned: bool
@@ -52,39 +74,58 @@ def test_copy_a_recipe_change_a_stage_and_save_it(
             for key in ("plan", "plan_review", "implementation_review", "docs", "checks")
         }
         expect(web.locator(".flow-stage")).to_have_count(12)
-        expect(stage["checks"]).to_contain_text("./scripts/check.sh")
+        inspector = web.locator("#flow-inspector")
+        stage["checks"].locator(".flow-card").click()
+        expect(inspector).to_contain_text("./scripts/check.sh")
         # The way back that nobody has to configure, with the writer from the shared defaults.
         expect(stage["docs"]).to_contain_text("Only documentation missing")
-        expect(stage["docs"]).to_contain_text("claude adds it")
+        stage["docs"].locator(".flow-card").click()
+        expect(inspector).to_contain_text("claude adds it")
+        expect(edge(web, "docs", "checks", "back")).to_have_count(1)
+        expect(edge(web, "docs", "write", "back")).to_have_count(1)
+        inspector.get_by_role("button", name="Close").click()
+        expect(inspector).to_be_hidden()
+        expect(stage["docs"].locator(".flow-card")).to_be_focused()
 
         web.get_by_label("New recipe name").fill("with-magoo")
         web.get_by_label("Start from").select_option("feature")
         web.get_by_role("button", name="Create recipe").click()
         expect(web.get_by_label("Recipe", exact=True)).to_have_value("with-magoo")
         review = stage["implementation_review"]
-        expect(review).to_contain_text("2 rounds max")
+        expect(review).to_contain_text("2 rounds")
         review.locator(".flow-card").click()
-        review.get_by_label("Runner").select_option("magoo")
-        expect(review.get_by_label("Runner")).to_be_focused()
-        rounds = review.get_by_label("Maximum rounds")
+        inspector.get_by_label("Runner").select_option("magoo")
+        expect(inspector.get_by_label("Runner")).to_be_focused()
+        rounds = inspector.get_by_label("Maximum rounds")
         rounds.fill("1")
-        expect(review.locator(".flow-card")).to_contain_text("magoo · standard")
-        expect(review.locator(".flow-card")).to_contain_text("1 round max")
+        expect(review).to_contain_text("Magoo")
+        expect(review).to_contain_text("1 round")
+        expect(inspector).to_contain_text("magoo · standard")
         expect(rounds).to_be_focused()  # Drawing the answer leaves the form alone.
+        # Magoo reads only code, so WADE's docs check comes first.
+        expect(edge(web, "docs", "implementation_review")).to_have_count(1)
+        assert web.evaluate(MISSES) == []
 
         # The same recipe with and without an accepted plan.
         plan = web.get_by_label("Plan", exact=True)
-        for state, look in (("accepted", "is-skipped"), ("new", "is-runs")):
+        for state, look, before in (
+            ("accepted", "is-skipped", "prepare"),
+            ("new", "is-runs", "plan_review"),
+        ):
             plan.select_option(state)
             for key in ("plan", "plan_review"):
                 expect(stage[key]).to_have_class(f"flow-stage {look}")
+            # The path goes around whatever this task skips.
+            expect(edge(web, before, "write")).to_have_count(1)
+            expect(web.locator(".edge.is-next[data-to=write]")).to_have_count(1)
         task = web.get_by_label("Task", exact=True)
         task.fill("42")
         web.get_by_role("button", name="Preview this task").click()
         facts = web.locator(".flow-result")
         expect(facts).to_contain_text("Duplicate retries")
         expect(facts.locator("dl")).to_contain_text("magoo · standard")
-        expect(facts).to_contain_text("wade implement --preview --recipe with-magoo -- 42")
+        command = "wade implement --preview --base trunk --recipe with-magoo -- 42"
+        expect(facts).to_contain_text(command)
         expect(plan).to_have_value("accepted" if planned else "new")
         expect(web.get_by_label("Task complexity")).to_have_value("easy")
         expect(stage["plan"]).to_have_class(
@@ -123,9 +164,10 @@ def test_fix_a_recipe_that_the_project_refuses(
         problem = web.locator(".settings-feedback.problem")
         expect(problem).to_contain_text("quick-fix cannot skip plan_review")
         expect(web.get_by_label("Task", exact=True)).to_have_count(0)  # This page is offline.
+        inspector = web.locator("#flow-inspector")
         plan = web.locator(".flow-stage[data-stage=plan]")
         plan.locator(".flow-card").click()
-        plan.get_by_label("Planning").select_option("if_missing")
+        inspector.get_by_label("Planning").select_option("if_missing")
         expect(problem).to_be_hidden()
         expect(plan).to_have_class("flow-stage is-runs")
         web.get_by_label("Start from").select_option("quick-fix")
@@ -136,9 +178,25 @@ def test_fix_a_recipe_that_the_project_refuses(
         expect(plan).to_have_class("flow-stage is-runs")
         compare = web.locator(".flow-stage[data-stage=compare]")
         compare.locator(".flow-card").click()
-        compare.get_by_label("Two implementations").select_option("pair")
-        compare.get_by_label("Proposal B").select_option("claude")
-        expect(compare.locator(".flow-card")).to_contain_text("B · claude")
+        inspector.get_by_label("Two implementations").select_option("pair")
+        inspector.get_by_label("Proposal B").select_option("claude")
+        expect(inspector).to_contain_text("B · claude")
+        expect(compare).to_contain_text("Claude")
+        # A chosen proposal goes straight to the checks, and otherwise the writer starts.
+        expect(edge(web, "compare", "checks")).to_have_count(1)
+        expect(edge(web, "compare", "write")).to_have_count(1)
+        # Another recipe still opens its stages while this one holds an impossible limit.
+        writer = web.locator(".flow-stage[data-stage=write]")
+        writer.locator(".flow-card").click()
+        inspector.get_by_label("Maximum repairs").fill("0")
+        expect(problem).to_contain_text("max_repairs")
+        recipe.select_option("feature")
+        expect(web.locator(".flow-stage")).to_have_count(12)
+        expect(problem).to_contain_text("max_repairs")
+        recipe.select_option("tiny")
+        writer.locator(".flow-card").click()
+        inspector.get_by_role("button", name="Reset this stage").click()
+        expect(problem).to_be_hidden()
         web.once("dialog", lambda dialog: dialog.accept())
         web.get_by_role("button", name="Remove recipe").click()
         expect(recipe.locator("option[value=tiny]")).to_have_count(0)
@@ -147,7 +205,77 @@ def test_fix_a_recipe_that_the_project_refuses(
         expect(web.get_by_label("Maximum repairs")).to_be_visible()
         recipe.select_option("pr-only")
         expect(problem).to_contain_text("pr-only cannot skip plan_review")
-        # The shortcut never plans, so that stage has nothing to open. Its writer does.
-        expect(plan.get_by_role("button")).to_have_count(0)
-        writer = web.locator(".flow-stage[data-stage=write]")
-        expect(writer.get_by_role("button")).to_have_count(1)
+        # The shortcut never plans, so that stage has nothing to set. Its writer does.
+        plan.locator(".flow-card").click()
+        expect(inspector).to_be_visible()
+        expect(inspector.get_by_role("combobox")).to_have_count(0)
+        writer.locator(".flow-card").click()
+        expect(inspector.get_by_label("Writer")).to_be_visible()
+
+
+@pytest.mark.parametrize("width", [1440, 1060, 390])
+def test_the_edges_meet_the_nodes_at_every_width(project: Path, tab: Any, width: int) -> None:
+    (project / ".wade.yml").write_text(RULES)
+    with CockpitServer(None, offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
+        web.set_viewport_size({"width": width, "height": 900})
+        web.get_by_role("button", name="Settings", exact=True).click()
+        web.get_by_role("button", name="Recipes", exact=True).click()
+        expect(edge(web, "publish", "pr_review")).to_have_count(1)
+        misses = web.evaluate(MISSES)
+        assert misses == []
+        assert web.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_a_late_answer_never_lands_in_another_visit(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish_config(project, RULES)
+    approve(project, monkeypatch)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        web.get_by_role("button", name="Settings", exact=True).click()
+        recipes = web.get_by_role("button", name="Recipes", exact=True)
+        recipes.click()
+        held: list[Any] = []
+
+        def hold(route: Any) -> None:
+            body = route.request.post_data or ""
+            slow = any(f'"action":"{name}"' in body for name in ("copy_recipe", "try_task"))
+            held.append(route) if slow else route.continue_()
+
+        web.route("**/api/settings", hold)
+        name, recipe = web.get_by_label("New recipe name"), web.get_by_label("Recipe", exact=True)
+        create = web.get_by_role("button", name="Create recipe")
+        for source in ("rigorous", "feature"):
+            recipe.select_option(source)
+            name.fill("mine")
+            create.click()
+        web.wait_for_timeout(200)
+        first, second = held
+        first.continue_()
+        expect(recipe).to_have_value("mine")
+        inspector = web.locator("#flow-inspector")
+        web.locator("[data-stage=write] .flow-card").click()
+        inspector.get_by_label("Maximum repairs").fill("4")
+        second.continue_()
+        expect(web.get_by_text("Another recipe took that name")).to_be_visible()
+        expect(inspector.get_by_label("Maximum repairs")).to_have_value("4")
+
+        held.clear()
+        web.get_by_label("Task", exact=True).fill("42")
+        web.get_by_role("button", name="Preview this task").click()
+        web.get_by_role("button", name="Project", exact=True).click()
+        recipes.click()
+        with web.expect_response("**/api/settings"):
+            held[0].continue_()
+        web.wait_for_timeout(300)
+        expect(web.locator(".flow-result")).to_be_empty()
+
+        # An edit on another tab retires the facts, because they describe the earlier draft.
+        web.unroute("**/api/settings")
+        web.get_by_role("button", name="Preview this task").click()
+        expect(web.locator(".flow-result")).to_contain_text("Duplicate retries")
+        web.get_by_role("button", name="Project", exact=True).click()
+        web.get_by_label("Code checks").fill("./other.sh")
+        recipes.click()
+        expect(web.locator("[data-stage=checks]")).to_contain_text("1 check")
+        expect(web.locator(".flow-result")).to_be_empty()

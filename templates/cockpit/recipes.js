@@ -1,6 +1,7 @@
 // The recipe builder. WADE resolves every draft and names its stages, so this page never guesses what runs.
 import {toolNames, tools} from "./ai.js";
 import {action, combo, copyButton, div, el, factList, icon, muted, span, tag} from "./dom.js";
+import {createGraph, ifNeeded, stageIcon} from "./graph.js";
 import {taskPicker} from "./launch.js";
 
 const levels = {easy: "Easy", medium: "Medium", complex: "Complex", very_complex: "Very complex"};
@@ -13,7 +14,6 @@ const runners = {
   implementation_review: {wade: "WADE", magoo: "Magoo"},
   pr_review: {github: "GitHub", magoo: "Magoo"},
 };
-const marks = {runs: "check", optional: "time", skipped: "close"};
 // The project owns these two. A recipe cannot change them.
 const projectStages = {prepare: "Edit setup in Project", checks: "Edit checks in Project"};
 // The pr-only shortcut never runs these, so it has nothing to set there.
@@ -21,7 +21,7 @@ const beforeThePr = ["plan", "plan_review", "implementation_review"];
 
 export function createRecipes(kit) {
   const {get, set, select, field, label, pair, panel, count, hint, ask, notify, errorText, redraw} = kit;
-  let recipe, open, scenario, view, trial, flow, problem, note, result, rows;
+  let recipe, open, scenario, view, trial, graph, facts, inspector, problem, note, result;
   let turn = 0, project = 0, timer;
 
   const builtins = () => kit.info().defaults.definitions;
@@ -164,60 +164,41 @@ export function createRecipes(kit) {
     return box;
   }
 
-  // The drawing. Each stage keeps its place, so an update never closes the form being used.
-  function stageRow({key}) {
-    const node = el("li");
-    const body = div("flow-form");
-    const routes = el("ul", "flow-routes");
-    body.id = "stage-" + key;
-    body.hidden = true;
-    const card = editable(key) ? action("flow-card", () => toggle(open === key ? null : key))
-      : projectStages[key] ? action("flow-card", () => kit.go("project")) : div("flow-card");
-    node.dataset.stage = key;
-    node.append(card, routes, body);
-    return {
-      expand(on) {
-        if (!editable(key)) return;
-        card.setAttribute("aria-expanded", String(on));
-        card.setAttribute("aria-controls", body.id);
-        body.hidden = !on;
-        body.replaceChildren(...on ? [form(key)] : []);
-      },
-      update(stage) {
-        node.className = "flow-stage is-" + stage.state;
-        card.replaceChildren(span("mark", marks[stage.state] && icon(marks[stage.state])), span("flow-text",
-          span("flow-title", el("strong", "", stage.label), span("sr", ". "),
-            stage.required && tag("Required by the project", "amber"), stage.fixed && tag("Always"),
-            stage.state === "optional" && tag("Optional"), stage.state === "skipped" && tag("Skipped")),
-          stage.detail && span("flow-detail", stage.detail),
-          ...stage.lines.map(line => span("flow-line", line)),
-          projectStages[key] && span("flow-link", projectStages[key])),
-        ...editable(key) ? [icon("settings")] : []);
-        routes.hidden = !stage.routes.length;
-        routes.replaceChildren(...stage.routes.map(({when, then}) =>
-          el("li", "", span("flow-when", when), span("sr", ": "), icon("arrow"), span("", then))));
-      },
-      node,
-    };
+  // The words behind the selected node. They follow each answer, and the form beside them stays as it is.
+  function explain() {
+    const stage = view?.stages?.find(({key}) => key === open);
+    if (!stage) return;
+    const before = view.stages.slice(0, view.stages.indexOf(stage)).map(({key}) => key);
+    facts.replaceChildren(...[
+      div("inspector-head", stageIcon(open), el("h3", "", stage.label),
+        stage.required && tag("Required by the project", "amber"), stage.fixed && tag("Always runs"),
+        stage.state === "optional" && tag(ifNeeded(stage)), stage.state === "skipped" && tag("Skipped")),
+      stage.detail && el("p", "", stage.detail),
+      stage.lines.length > 0 && el("ul", "inspector-lines", ...stage.lines.map(text => el("li", "", text))),
+      stage.routes.length > 0 && el("ul", "inspector-routes", ...stage.routes.map(({when, then, to}) =>
+        el("li", before.includes(to) ? "is-back" : "", el("strong", "", when), span("sr", ": "), icon("arrow"), span("", then)))),
+      projectStages[open] && action("text-button", () => kit.go("project"), projectStages[open]),
+    ].filter(Boolean));
   }
 
   function toggle(key) {
     open = key;
-    for (const [name, row] of rows) row.expand(name === key);
+    graph.select(key);
+    inspector.hidden = !key;
+    if (!key) return inspector.replaceChildren();
+    const close = action("inspector-close", () => { toggle(null); graph.focus(key); }, icon("close"), span("sr", "Close"));
+    inspector.replaceChildren(facts, ...editable(key) ? [form(key)] : [], close);
+    explain();
   }
 
   function show(next) {
     view = next;
     problem.hidden = !next.problem;
     problem.textContent = next.problem || "";
-    flow.removeAttribute("aria-busy");
+    graph.node.removeAttribute("aria-busy");
     if (!next.stages) return;
-    if (!rows) {
-      rows = new Map(next.stages.map(stage => [stage.key, stageRow(stage)]));
-      flow.replaceChildren(...[...rows.values()].map(row => row.node));
-      toggle(open);
-    }
-    for (const stage of next.stages) rows.get(stage.key).update(stage);
+    graph.draw(next.stages);
+    explain();
   }
 
   // Ask again after a pause in typing. Only the latest answer counts.
@@ -226,13 +207,12 @@ export function createRecipes(kit) {
     const now = ++turn;
     if (!recipe) return;
     timer = setTimeout(async () => {
-      if (!flow?.isConnected) return;
-      flow.setAttribute("aria-busy", "true");
+      graph.node.setAttribute("aria-busy", "true");
       let next;
       try {
         next = await ask("recipe", {...kit.draft(), recipe, plan: scenario.plan, complexity: scenario.complexity || null});
       } catch (error) {
-        // Keep the last drawing, so the stage with the bad value stays open.
+        // WADE did not answer. Keep the last drawing.
         next = {problem: errorText(error), stages: view?.stages};
       }
       if (now === turn) show(next);
@@ -251,15 +231,17 @@ export function createRecipes(kit) {
       result.replaceChildren();
       say(stale);
     }
-    schedule();
+    // Any setting can change the drawing, but it is only on screen here.
+    if (graph?.node.isConnected) schedule();
   }
 
   function showTrial() {
     if (!trial) return;
     say("");
     result.replaceChildren(el("details", "", el("summary", "", "What WADE would do for " + trial.task), factList(trial.facts)),
-      muted("Once these settings are on " + trial.base + ", this command shows the same preview."),
-      el("code", "", trial.command), copyButton(trial.command, "Copy command"));
+      ...trial.command ? [muted("Once these settings are on " + trial.base + ", this command shows the same preview."),
+        el("code", "", trial.command), copyButton(trial.command, "Copy command")]
+        : [muted("Your draft names another tracker. Choose the task again once these settings are on " + trial.base + ".")]);
     result.querySelector("details").open = true;
   }
 
@@ -273,12 +255,13 @@ export function createRecipes(kit) {
     const fields = [label("Task complexity", complexity), label("Plan", plan)];
     if (kit.offline()) return [pair(...fields)];
     const read = action("secondary", async () => {
-      const now = project, name = recipe;
+      const box = result;
       const before = JSON.stringify([kit.draft(), scenario]);
       read.disabled = true;
       result.replaceChildren();
       say("Reading the task and its base branch…", "muted");
-      const current = () => now === project && name === recipe && result.isConnected;
+      // Every redraw makes a new box, so an answer never reaches another project, recipe or visit.
+      const current = () => box === result && box.isConnected;
       try {
         const found = await ask("try_task",
           {...kit.draft(), recipe, task: scenario.task, use_brief: scenario.plan === "brief"});
@@ -322,6 +305,7 @@ export function createRecipes(kit) {
       try {
         const {settings} = await ask("copy_recipe", {...kit.draft(), source});
         if (now !== project) return;
+        if (names().includes(chosen)) return notify("Another recipe took that name. Choose a new one.", true);
         choose(chosen);
         set(["recipes", "definitions", chosen], settings);
         redraw();
@@ -358,8 +342,14 @@ export function createRecipes(kit) {
   }
 
   function page() {
-    rows = null;
-    flow = el("ol", "flow", el("li", "muted", "Reading the recipe…"));
+    graph?.close();
+    graph = createGraph(key => {
+      toggle(open === key ? null : key);
+      if (open) inspector.scrollIntoView({block: "nearest"});
+    });
+    facts = div("inspector-facts");
+    inspector = div("flow-inspector");
+    inspector.id = "flow-inspector";
     problem = el("p", "settings-feedback problem");
     problem.setAttribute("role", "status");
     problem.hidden = true;
@@ -371,16 +361,17 @@ export function createRecipes(kit) {
     const parts = recipe ? [
       panel("Workflow", recipe === "pr-only"
         ? "A shortcut for trivial work. The published PR gets the first review."
-        : "Select a stage to change it. WADE adds the checks and the ways back.",
-      ...conditions(), note, result, problem, flow, div("editor-buttons", remove())),
+        : "Select a stage to see or change it. WADE adds the checks and the ways back.",
+      ...conditions(), note, result, problem, graph.node, inspector, div("editor-buttons", remove())),
     ] : [
       panel("Shared defaults", "Every recipe starts from these. A recipe’s own settings take precedence.",
         ...Object.keys(forms).map(key => div("review-stage", el("h3", "", forms[key].title), form(key))),
         div("editor-buttons", remove())),
     ];
+    toggle(open);
     if (recipe && view) show(view);
     showTrial();
-    queueMicrotask(() => schedule(0));
+    schedule(0);
     return [
       panel("Select by complexity", "You can always override this choice when launching a run.",
         div("tier-grid", ...mapping())),

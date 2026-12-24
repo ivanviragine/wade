@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -97,14 +98,19 @@ def test_the_draft_preview_agrees_with_the_cli_once_saved(
     preferences.propose(project, edit)
     proposal = json.loads((common / ".wade/setup" / preferences._PREVIEW).read_text())
     publish_config(project, proposal["content"])
-    said = cli_facts("--recipe", "with-magoo")
+    command = trial["command"].split()
+    assert command[:3] == ["wade", "implement", "--preview"] and command[-2:] == ["--", "42"]
+    said = cli_facts(*command[3:-2])
     for fact in trial["facts"]:
         if fact["label"] not in ("Target", "Rules"):  # The commit and its settings are new.
             assert fact["value"].splitlines()[0] in said, fact
-    # Every stage of the drawing uses the same words.
-    for key, stage in stages.items():
-        if key in ("implementation_review", "pr_review") or stage["state"] == "runs" == planned:
-            assert stage["detail"] in said
+    # Each stage that calls a tool says what the CLI says about it.
+    labels = {"write": "Writer", "implementation_review": "Before push", "pr_review": "On ready PR"}
+    if not planned:
+        labels |= {"plan": "Plan", "plan_review": "Plan review"}
+    facts = {fact["label"]: fact["value"] for fact in trial["facts"]}
+    for key, label in labels.items():
+        assert stages[key]["detail"] and facts[label].startswith(stages[key]["detail"]), key
     saved = parse_settings((project / ".wade.yml").read_bytes())
     assert saved.recipes.definitions["with-magoo"].planning is None
 
@@ -124,13 +130,13 @@ def test_a_recipe_that_cannot_run_keeps_every_stage_within_reach(project: Path) 
         assert not settings(tab, "recipe", recipe="feature", **ask)["problem"]
         assert "Unknown recipe" in settings(tab, "recipe", recipe="missing", **ask)["problem"]
 
-        # The whole draft has to be valid. A page with other settings gets no answer.
+        # A mistake anywhere in the draft reads the same way, whichever recipe is open.
         broken = {"recipes": {"defaults": {"plan_review": {"runner": "github"}}}}
-        assert "plan_review requires wade or comitia" in refused(
-            tab, "recipe", recipe="feature", revision=revision, patch=broken
-        )
+        view = settings(tab, "recipe", recipe="feature", revision=revision, patch=broken)
+        assert "plan_review requires wade or comitia" in view["problem"]
+        assert list(by_key(view)) == list(stages)
         stale = {"revision": "older", "patch": {}}
-        assert "changed" in refused(tab, "recipe", recipe="feature", **stale)
+        assert "changed" in settings(tab, "recipe", recipe="feature", **stale)["problem"]
         assert "changed" in refused(tab, "copy_recipe", source="feature", **stale)
         assert "Run wade ui online" in refused(tab, "try_task", task="42", recipe="feature", **ask)
 
@@ -165,3 +171,111 @@ def test_a_draft_cannot_choose_where_tasks_are_read(
             tab, "try_task", task="42", recipe="feature", revision=revision, patch={}
         )
     read.assert_not_called()
+
+
+def test_a_slow_tracker_does_not_hold_up_the_page(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish_config(project, RULES)
+    approve(project, monkeypatch)
+    reading, answer = threading.Event(), threading.Event()
+    preview = delivery_preview.preview
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        reading.set()
+        assert answer.wait(30)
+        return preview(*args, **kwargs)
+
+    monkeypatch.setattr(delivery_preview, "preview", slow)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
+        found: list[dict[str, Any]] = []
+        trial = threading.Thread(
+            target=lambda: found.append(
+                settings(tab, "try_task", task="42", recipe="feature", **ask)
+            )
+        )
+        trial.start()
+        try:
+            assert reading.wait(30)
+            assert settings(tab, "recipe", recipe="feature", **ask)["stages"]
+            assert not found
+        finally:
+            answer.set()
+            trial.join(30)
+        assert found[0]["base"] == "trunk"
+
+
+@pytest.mark.parametrize("where", ["base", "checkout"])
+def test_a_hidden_task_file_is_never_read(
+    project: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    hidden = RULES + "exclude: {paths: [ISSUES.md]}\n"
+    publish_config(project, hidden if where == "base" else RULES)
+    approve(project, monkeypatch)
+    (project / ".wade.yml").write_text(hidden if where == "checkout" else RULES)
+    read = Mock(side_effect=AssertionError("Hidden file"))
+    monkeypatch.setattr("wade.providers.markdown.MarkdownIssueProvider.read_task", read)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
+        said = refused(tab, "try_task", task="42", recipe="feature", **ask)
+        assert "The task file is excluded" in said
+    read.assert_not_called()
+
+
+def test_a_task_that_cannot_be_read_says_why(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish_config(project, RULES)
+    approve(project, monkeypatch)
+    problem: list[Exception] = [ValueError("A GitHub issue ID must be a positive decimal number.")]
+    monkeypatch.setattr(delivery_preview, "resolve_task", Mock(side_effect=lambda *a, **k: fail()))
+
+    def fail() -> None:
+        raise problem[0]
+
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
+        said = refused(tab, "try_task", task="abc", recipe="feature", **ask)
+        assert "positive decimal number" in said
+        # A parser error can quote what the provider sent.
+        problem[0] = json.JSONDecodeError("Expecting value", "secret payload", 0)
+        reply = tab.post(
+            "/api/settings",
+            json={"action": "try_task", "project": ".", "task": "42", "recipe": "feature", **ask},
+        )
+        assert reply.status_code >= 400 and "Expecting value" not in reply.text
+
+
+def test_trying_a_draft_leaves_the_setup_approval_alone(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve(project, monkeypatch)
+    publish_config(project, RULES)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        _, common = checkout_locations(project)
+        files = {p: p.read_bytes() for p in (common / ".wade/setup").rglob("*") if p.is_file()}
+        assert files
+        ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
+        assert settings(tab, "try_task", task="42", recipe="feature", **ask)["base"] == "trunk"
+        refused(tab, "try_task", task="missing", recipe="feature", **ask)
+        assert {p: p.read_bytes() for p in files} == files
+
+
+def test_no_command_once_the_draft_names_another_tracker(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish_config(project, RULES)
+    approve(project, monkeypatch)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        revision = settings(tab, "inspect")["config"]["revision"]
+        moved = {"provider": {"name": "github"}}
+        ask = {"revision": revision, "task": "42", "recipe": "feature"}
+        trial = settings(tab, "try_task", patch=moved, **ask)
+        assert trial["task"].startswith("42") and "command" not in trial
+        assert "--base trunk" in settings(tab, "try_task", patch={}, **ask)["command"]

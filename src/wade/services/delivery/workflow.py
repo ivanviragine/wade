@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import get_args
 
-from wade.models.recipe import DeliveryConfig, ResolvedRecipe, ReviewChoice
+from wade.models.recipe import DeliveryConfig, Participant, ResolvedRecipe, ReviewChoice
 from wade.models.workflow import Route, StageKey, WorkflowStage
 from wade.services.delivery import summary
 
@@ -40,23 +40,38 @@ def outline(required: tuple[str, ...] = ()) -> tuple[WorkflowStage, ...]:
     )
 
 
-def _runs(detail: str, *lines: str, routes: tuple[Route, ...] = ()) -> dict[str, object]:
-    return {"state": "runs", "detail": detail, "lines": lines, "routes": routes}
-
-
 def _skipped(reason: str) -> dict[str, object]:
-    return {"state": "skipped", "detail": reason}
+    return {"state": "skipped", "detail": reason, "note": reason}
+
+
+def _runs(
+    detail: str,
+    *lines: str,
+    by: Participant | None = None,
+    routes: tuple[Route, ...] = (),
+    **node: object,
+) -> dict[str, object]:
+    if by:
+        model = " · ".join(value for value in (by.model, by.effort) if value)
+        node = {"tools": (by.tool,), "note": model or "Tool default", **node}
+    return {"state": "runs", "detail": detail, "lines": lines, "routes": routes, **node}
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}{'' if number == 1 else 's'}"
 
 
 def _used(number: int, noun: str) -> Route:
-    plural = "" if number == 1 else "s"
-    return Route(when=f"{number} {noun}{plural} used", then="WADE asks before another one")
+    return Route(when=f"{_count(number, noun)} used", then="WADE asks before another one")
 
 
-def _review(choice: ReviewChoice, then: str) -> dict[str, object]:
+def _review(choice: ReviewChoice, back: Route) -> dict[str, object]:
     return _runs(
         summary.review(choice),
-        routes=(Route(when="Blocking findings", then=then), _used(choice.max_rounds, "round")),
+        by=choice.reviewer,
+        routes=(back, _used(choice.max_rounds, "round")),
+        limit=_count(choice.max_rounds, "round"),
+        **({} if choice.reviewer else {"tools": (choice.runner,), "note": choice.profile or ""}),
     )
 
 
@@ -68,13 +83,14 @@ def _planning(config: DeliveryConfig, recipe: ResolvedRecipe) -> dict[StageKey, 
             "plan_review": _skipped("No new plan to review"),
         }
     review = recipe.plan_review
+    back = Route(when="Blocking findings", then="Back to the plan before any code", to="plan")
     return {
         "plan": _runs(
-            summary.person(recipe.planner), f"Plan cleanup with {config.methods.plan_cleanup}"
+            summary.person(recipe.planner),
+            f"Plan cleanup with {config.methods.plan_cleanup}",
+            by=recipe.planner,
         ),
-        "plan_review": _review(review, "Back to the plan before any code")
-        if review
-        else _skipped("Skipped by this recipe"),
+        "plan_review": _review(review, back) if review else _skipped("Skipped by this recipe"),
     }
 
 
@@ -84,6 +100,7 @@ def _writing(config: DeliveryConfig, recipe: ResolvedRecipe) -> dict[StageKey, d
         test = _runs(
             summary.person(recipe.test_writer),
             "Writes a test and shows it failing before the fix",
+            by=recipe.test_writer,
             routes=(Route(when="It passes, or fails for another reason", then="WADE stops here"),),
         )
     if recipe.alternatives:
@@ -92,74 +109,130 @@ def _writing(config: DeliveryConfig, recipe: ResolvedRecipe) -> dict[StageKey, d
             "Two proposals from the same commit",
             f"A · {summary.person(first)}",
             f"B · {summary.person(second)}",
-            routes=(Route(when="Both are ready", then="You choose one, or the writer continues"),),
+            routes=(
+                Route(when="You choose a proposal", then="It goes to the checks", to="checks"),
+                Route(when="You choose neither", then="The writer starts", to="write"),
+            ),
+            tools=(first.tool, second.tool),
+            note="You choose one",
         )
     checks = [*config.checks.code, *config.checks.docs]
     if config.knowledge.enabled:
         checks.append("Knowledge history")
+    checks = list(dict.fromkeys(checks))
+    write = _runs(
+        summary.person(recipe.writer),
+        f"Code cleanup with {config.methods.implementation_cleanup}",
+        by=recipe.writer,
+        limit=_count(recipe.max_repairs, "repair"),
+    )
+    if recipe.alternatives:
+        needed = "Only if you choose neither proposal, or something needs a repair"
+        write.update(state="optional", fixed=False, lines=(needed,))
     return {
         "test_first": test,
         "compare": compare,
-        "write": _runs(
-            summary.person(recipe.writer),
-            f"Code cleanup with {config.methods.implementation_cleanup}",
-        ),
+        "write": write,
         "checks": _runs(
             "After a sync with the base branch",
-            *(dict.fromkeys(checks) or ("No checks configured",)),
+            *(checks or ["No checks configured"]),
             routes=(
-                Route(when="A check fails", then="The writer repairs it, then checks run again"),
+                Route(
+                    when="A check fails",
+                    then="The writer repairs it, then checks run again",
+                    to="write",
+                ),
                 _used(recipe.max_repairs, "repair"),
             ),
+            note=_count(len(checks), "check") if checks else "No checks configured",
         ),
     }
 
 
 def _docs(recipe: ResolvedRecipe) -> dict[str, object]:
-    review = recipe.implementation_review
-    where = f"Separately · {summary.person(recipe.writer)}"
+    review, helper = recipe.implementation_review, recipe.docs_writer
+    routes: tuple[Route, ...]
+    if helper:
+        name = summary.person(helper)
+        routes = (
+            Route(
+                when="Only documentation missing",
+                then=f"{name} adds it, then checks again",
+                to="checks",
+            ),
+            Route(when="Code needs a repair too", then="The writer does both", to="write"),
+        )
+    else:
+        routes = (
+            Route(
+                when="Documentation missing",
+                then="The writer adds it, then checks again",
+                to="write",
+            ),
+        )
+    limit = "docs writer" if helper else ""
     if review and review.reviewer:
         where = "Part of the implementation review"
-    if not recipe.docs_writer:
-        missing = Route(when="Documentation missing", then="The writer adds it, then checks again")
-        return _runs(where, routes=(missing,))
-    helper = summary.person(recipe.docs_writer)
-    return _runs(
-        where,
-        routes=(
-            Route(when="Only documentation missing", then=f"{helper} adds it, then checks again"),
-            Route(when="Code needs a repair too", then="The writer does both"),
-        ),
+        return _runs(where, routes=routes, note="In the same review", limit=limit)
+    where = f"Separately · {summary.person(recipe.writer)}"
+    return _runs(where, by=recipe.writer, routes=routes, limit=limit)
+
+
+def _published(choice: ReviewChoice | None) -> dict[str, object]:
+    if not choice:
+        return _skipped("WADE requests no review")
+    names = ", ".join((*choice.reviewers, *choice.bots))
+    who = names or ("Open for human review" if choice.runner == "github" else choice.profile or "")
+    fix = Route(when="Changes requested", then="Fix them in the same pull request", to="write")
+    stage = _runs(
+        summary.review(choice),
+        routes=(fix,),
+        tools=(choice.runner,),
+        note=who,
+        limit=_count(choice.max_rounds, "round") if names or choice.runner == "magoo" else "",
     )
+    return {**stage, "state": "optional"} if choice.optional else stage
 
 
 def draw(config: DeliveryConfig, recipe: ResolvedRecipe) -> tuple[WorkflowStage, ...]:
     """Every stage in the order WADE runs it, including the ones this recipe leaves out."""
-    code, published = recipe.implementation_review, recipe.pr_review
+    code = recipe.implementation_review
+    repair = Route(
+        when="Blocking findings", then="The writer repairs them, then checks again", to="write"
+    )
+    again = (
+        "Sync, check and review again" if code else "Sync, then repeat the checks and docs check"
+    )
+    moved = Route(when="The base branch moved", then=again, to="checks")
+    partial = Route(when="Only part of the task is done", then="WADE asks before sharing it")
     found: dict[StageKey, dict[str, object]] = {
-        "prepare": _runs("A separate checkout of the base branch", *config.project.setup),
+        "prepare": _runs(
+            "A separate checkout of the base branch",
+            *config.project.setup,
+            note="A separate checkout",
+        ),
         **_planning(config, recipe),
         **_writing(config, recipe),
-        "implementation_review": _review(code, "The writer repairs them, then checks again")
+        "implementation_review": _review(code, repair)
         if code
         else _skipped("Skipped by this recipe"),
         "docs": _docs(recipe),
         "publish": _runs(
-            "Opens ready for review",
-            routes=(
-                Route(when="The base branch moved", then="Sync, check and review again"),
-                Route(when="Only part of the task is done", then="WADE asks before sharing it"),
-            ),
+            "Opens ready for review", routes=(moved, partial), note="Opens ready for review"
         ),
-        "pr_review": _skipped("WADE requests no review"),
-        "merge": _runs("You confirm it once checks and required reviews pass"),
+        "pr_review": _published(recipe.pr_review),
+        "merge": _runs(
+            "You confirm it once checks and required reviews pass", note="When you confirm"
+        ),
     }
-    if published:
-        fix = Route(when="Changes requested", then="Fix them in the same pull request")
-        found["pr_review"] = _runs(summary.review(published), routes=(fix,))
-        if published.optional:
-            found["pr_review"]["state"] = "optional"
-    return tuple(
-        stage.model_copy(update=found[stage.key])
+    stages = {
+        stage.key: stage.model_copy(update=found[stage.key])
         for stage in outline(config.project.required_reviews)
-    )
+    }
+    if code and code.runner == "magoo":
+        # Magoo reads only code, so WADE checks the documentation in a call of its own first.
+        order = list(stages)
+        at = order.index("implementation_review")
+        order[at : at + 2] = "docs", "implementation_review"
+        return tuple(stages[key] for key in order)
+    return tuple(stages.values())

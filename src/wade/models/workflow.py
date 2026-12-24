@@ -30,13 +30,17 @@ class Route(Settings):
 
     when: str
     then: str
+    to: StageKey | None = None  # The stage that takes over, usually an earlier one.
 
 
 class WorkflowStage(Settings):
     key: StageKey
     label: str
     state: Literal["runs", "optional", "skipped", "unknown"]
-    detail: str = ""
+    tools: tuple[str, ...] = ()  # Who does it, by tool or runner ID.
+    note: str = ""  # The model, profile or place, short enough for a node.
+    limit: str = ""
+    detail: str = ""  # The full line, in the words of the CLI preview.
     lines: tuple[str, ...] = ()
     fixed: bool = False  # Part of every delivery. No recipe can remove it.
     required: bool = False  # The project demands it from every recipe.
@@ -62,4 +66,4 @@ class TaskTrial(Settings):
     plan: PlanState
     facts: tuple[Fact, ...]
     base: str
-    command: str
+    command: str | None  # Unset when the draft names another tracker, where the ID may differ.

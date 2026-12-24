@@ -83,6 +83,76 @@ recipes:
     assert plain["checks"].lines == ("No checks configured",)
 
 
+def back(stages: dict[str, WorkflowStage]) -> dict[str, list[str]]:
+    """Which stage takes the work back. A way out that only asks someone has none."""
+    found = {key: [route.to for route in stage.routes if route.to] for key, stage in stages.items()}
+    return {key: targets for key, targets in found.items() if targets}
+
+
+def test_every_way_back_leads_to_an_earlier_stage_that_runs() -> None:
+    usual = {
+        "plan_review": ["plan"],
+        "checks": ["write"],
+        "implementation_review": ["write"],
+        "docs": ["write"],
+        "publish": ["checks"],
+        "pr_review": ["write"],
+    }
+    assert back(draw()) == usual
+    helped = draw("recipes: {defaults: {docs_writer: codex}}")
+    assert back(helped) == {**usual, "docs": ["checks", "write"]}
+    for name in ("quick-fix", "feature", "rigorous"):
+        stages = draw(name=name)
+        order = list(stages)
+        for key, targets in back(stages).items():
+            for target in targets:
+                assert order.index(target) < order.index(key)
+                assert stages[target].state == "runs"
+
+
+def test_magoo_reviews_the_code_after_the_docs_check() -> None:
+    magoo = "recipes: {defaults: {implementation_review: {runner: magoo}}}"
+    order = list(draw(magoo))
+    assert order[order.index("checks") :][:4] == [
+        "checks",
+        "docs",
+        "implementation_review",
+        "publish",
+    ]
+    # WADE's own review covers both in one call, and the check stands alone without a review.
+    assert list(draw()) == list(draw(name="quick-fix")) == [s.key for s in workflow.outline()]
+
+
+def test_a_chosen_proposal_skips_the_writer() -> None:
+    stages = draw("recipes: {defaults: {alternatives: [codex, claude]}}")
+    assert [route.to for route in stages["compare"].routes] == ["checks", "write"]
+    write = stages["write"]
+    assert (write.state, write.fixed) == ("optional", False)
+    assert "Only if you choose neither proposal" in write.lines[0]
+    assert (draw()["write"].state, draw()["write"].fixed) == ("runs", True)
+
+
+def test_a_moved_base_repeats_only_what_the_recipe_runs() -> None:
+    assert "check and review again" in paths(draw()["publish"])
+    bots = "recipes: {defaults: {implementation_review: false, pr_review: {bots: [codex]}}}"
+    assert "repeat the checks and docs check" in paths(draw(bots)["publish"])
+
+
+def test_a_node_names_who_does_the_work_and_its_limit() -> None:
+    stages = draw("""
+recipes:
+  defaults:
+    alternatives: [codex, claude]
+    implementation_review: {runner: magoo, profile: deep, max_rounds: 1}
+""")
+    nodes = {key: (stage.tools, stage.note, stage.limit) for key, stage in stages.items()}
+    assert nodes["write"][0] == ("claude",) and nodes["write"][2] == "2 repairs"
+    assert nodes["compare"] == (("codex", "claude"), "You choose one", "")
+    assert nodes["implementation_review"] == (("magoo",), "deep", "1 round")
+    assert nodes["pr_review"][0] == ("github",)
+    assert nodes["test_first"] == ((), "Off", "")
+
+
 def test_reviews_use_the_words_of_the_cli_preview() -> None:
     extra = "recipes: {defaults: {implementation_review: {tool: codex, max_rounds: 2}}}"
     config = parse_settings(("version: 3\nai: {default_tool: claude}\n" + extra).encode())

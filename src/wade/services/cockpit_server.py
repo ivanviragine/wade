@@ -61,6 +61,7 @@ _ASSETS = {
             "chat-task",
             "dom",
             "evidence",
+            "graph",
             "jobs",
             "launch",
             "oracle",
@@ -332,7 +333,10 @@ class _Request(BaseHTTPRequestHandler):
         # A browser can pre-open idle connections. Serve these independently,
         # but run the synchronous local services once per explicit action.
         # Running work needn't wait for a tracker or report.
-        with nullcontext() if self.path in _JOBS else ui.lock:
+        alone = self.path in _JOBS or (
+            self.path == "/api/settings" and cockpit_settings.reads_a_task(body)
+        )
+        with nullcontext() if alone else ui.lock:
             try:
                 if self.path == "/api/today":
                     payload = ui.refresh().model_dump_json()

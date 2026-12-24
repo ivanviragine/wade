@@ -253,11 +253,21 @@ def saved_plan(
 
 
 def resolve_task(
-    checkout: Checkout, config: DeliveryConfig, task_id: str
+    checkout: Checkout, config: DeliveryConfig, task_id: str, *, extra: Exclusions | None = None
 ) -> tuple[Task, TaskKey, str | None, str | None]:
-    """Resolve aliases and verify the actual task and list before using their contents."""
+    """Resolve aliases and verify the actual task and list before using their contents.
+
+    `extra` holds filters that are not committed yet, for a page that already honors them.
+    Such a page also withholds a task file that its task browser would not open.
+    """
     key = task_key(checkout, config.provider, task_id)
     rules = personal.delivery_rules(checkout.common_dir, config.exclude)
+    if extra is not None:
+        rules = personal.combine(rules, extra)
+        if key.provider == ProviderID.MARKDOWN and not personal.visible_file(
+            primary_checkout(checkout.path), Path(key.scope), rules
+        ):
+            raise ConfigError("The task file is excluded.")
     if task_id in rules.tasks:
         raise ConfigError("This task is excluded by the project or personal settings.")
     custom_id = list_id = None
@@ -294,8 +304,12 @@ def preview(
     accepted: AcceptedPlan | None = None,
     plan_requested: bool = False,
     draft: DeliveryConfig | None = None,
+    extra: Exclusions | None = None,
 ) -> Preview:
-    """`draft` tries unsaved settings. Only the settings page passes one, to show the result."""
+    """`draft` tries unsaved settings. Only the settings page passes one, to show the result.
+
+    `extra` holds filters that are not committed yet. See `resolve_task`.
+    """
     checkout = snapshot(path).checkout
     explicit = resolve_target(path, explicit=base) if base is not None else None
     prior = (
@@ -303,7 +317,9 @@ def preview(
         if accepted
         else saved_plan(checkout, task_id, explicit, reuse=not (use_brief or plan_requested))
     )
-    target = explicit or resolve_target(path, plan_base=prior.base if prior else None)
+    target = explicit or resolve_target(
+        path, plan_base=prior.base if prior else None, retire=draft is None
+    )
     if (
         not accepted
         and not use_brief
@@ -315,7 +331,7 @@ def preview(
     if draft:
         target = _trying(target, draft)
     config = target.config
-    task, key, custom_id, list_id = resolve_task(checkout, config, task_id)
+    task, key, custom_id, list_id = resolve_task(checkout, config, task_id, extra=extra)
     if (
         prior
         and (accepted or prior.scaffold or target.reason == "accepted plan")

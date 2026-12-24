@@ -117,7 +117,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       }
     } else row[last] = value;
     showState();
-    if (section === "recipes") recipes.changed();
+    recipes.changed();
   }
   function showState() {
     if (!draft) return;

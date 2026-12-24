@@ -99,6 +99,14 @@ def _verify(root: Path, common: Path) -> None:
         raise ConfigError(_CHANGED)
 
 
+def reads_a_task(body: bytes) -> bool:
+    """A tracker can take minutes to answer. Nothing else on the page should wait for it."""
+    try:
+        return isinstance(REQUEST.validate_json(body), TryTask)
+    except ValidationError:
+        return False
+
+
 def respond(
     repo: str | None, body: bytes, *, offline: bool
 ) -> (
