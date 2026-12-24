@@ -270,7 +270,7 @@ def create(offer: Offer, *, recipe: str | None, use_brief: bool, edit: bool) -> 
                     repository=repo,
                     repository_id=repo_id,
                 )
-            jobs.created(key)
+            jobs.created(key, config.settings.get("list_id"))
         except (DeliveryError, approval.NeedsTerminalError):
             raise
         except PROVIDER_ERRORS as exc:

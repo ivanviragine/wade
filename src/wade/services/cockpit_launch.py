@@ -80,6 +80,9 @@ def _preview(task: Selected, choice: ReadLaunch | LaunchChoice) -> Preview:
         raise DeliveryError(
             "The project and daily trackers disagree. Check the task before starting."
         )
+    planned = None if choice.use_brief else task.accepted
+    if planned and cockpit_actions.plan_digest(preview.plan) != planned:
+        raise DeliveryError("Another plan for this task is newer. Start from that one, or Today.")
     return preview
 
 
@@ -103,6 +106,7 @@ def _start(task: Selected, choice: LaunchChoice) -> Ready:
             custom_id=task.custom_id,
             list_id=task.list_id,
             choice=None if plain else choice,
+            accepted=task.accepted,
         ),
         label="Start task",
         subject=task.subject,
@@ -329,6 +333,7 @@ def _begin(target: JobRequest) -> Reply:
         list_id=target.list_id,
         subject="",
         work="",
+        accepted=target.accepted,
     )
     choice = target.choice or LaunchChoice()
     args = ["wade", "implement", *_flags(choice), "--", target.task.task_id]

@@ -93,6 +93,15 @@ def plan(common: Path, plan_id: str) -> PlanRun | None:
     return result
 
 
+def plan_stamp(common: Path, plan_id: str) -> tuple[int, int] | None:
+    """Changes with every save, which replaces the file."""
+    try:
+        found = (common / ".wade" / Path(*_PLANS) / (plan_id + ".json")).lstat()
+    except OSError:
+        return None
+    return found.st_ino, found.st_mtime_ns
+
+
 def plans(common: Path) -> list[PlanRun]:
     try:
         files = safe_state.list_state_files_strict(common, _PLANS)

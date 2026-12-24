@@ -169,12 +169,13 @@ def _target(request: Request) -> str | None:
 def _covers(job: Job, asked: Request) -> bool:
     """Whether approving this action does what was asked, and nothing else."""
     if isinstance(asked, PlanOperation):
-        return not asked.edited
+        # The plan's version can move on while the same request runs.
+        return isinstance(job.request, PlanOperation) and job.request.order == asked.order
     old = job.request
     if not isinstance(asked, JobRequest) or not isinstance(old, JobRequest):
         return True
-    if asked.choice:
-        return False  # Its options differ, or the requests would be equal.
+    if asked.choice or (asked.accepted and asked.accepted != old.accepted):
+        return False  # Its options or its plan differ, or the requests would be equal.
     opening = ("start", "adopt", "resume")
     if asked.kind in opening:
         # A follow-up that started its own delivery is what Resume would continue.
@@ -243,11 +244,12 @@ def start(
         common=project.common_dir,
         request=request,
     )
+    save(job)  # First, so its text always has a record that cleans it up.
     if material is not None and not safe_state.atomic_write_state_file(
         job.common, _REQUESTS, _supplied(job.id), material, max_bytes=_MATERIAL
     ):
+        _discard(job)
         raise JobError("Cannot save this request. Check the Git directory and disk space.")
-    save(job)
     log = job.common / ".wade" / Path(*_JOBS) / (job.id + ".log")
     try:
         with open(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as output:
@@ -451,10 +453,10 @@ def on_branch(name: str) -> None:
         save(_current)
 
 
-def created(task: TaskKey) -> None:
+def created(task: TaskKey, list_id: str | None) -> None:
     """Name the new task before anything else can fail. Exclusions apply to it at once."""
     if _current:
-        _current.created_task = task
+        _current.created_task, _current.created_list = task, list_id
         save(_current)
 
 

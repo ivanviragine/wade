@@ -185,7 +185,8 @@ def create(
     _recheck(source)
     with provider(source) as client:
         created = client.create_task(title, body, labels)
-    jobs.created(task_key(source.checkout, source.config.provider, created.id))
+    settings = source.config.provider
+    jobs.created(task_key(source.checkout, settings, created.id), settings.settings.get("list_id"))
     retry = f"Check the new task {literal(created.id)} before retrying."
     try:
         result, _, _, home = delivery_preview.resolve_task(

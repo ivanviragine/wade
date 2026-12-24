@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import subprocess
 import time
-from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
 
@@ -149,10 +148,7 @@ def plan_visible(plan: PlanRun, rules: Exclusions) -> bool | None:
     """Apply current filters to every task. None means that only the tracker can tell."""
     if plan.target.config.exclude:
         rules = personal.combine(rules, plan.target.config.exclude)
-    return tasks_visible(plan_links(plan), rules)
-
-
-def tasks_visible(tasks: Mapping[TaskKey, str | None], rules: Exclusions) -> bool | None:
+    tasks = plan_links(plan)
     if any(key.task_id in rules.tasks or alias in rules.tasks for key, alias in tasks.items()):
         return False
     if (rules.tasks or rules.lists) and any(key.provider == ProviderID.CLICKUP for key in tasks):

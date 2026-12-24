@@ -982,7 +982,7 @@ interrupted, **Resume publication** adds only what is missing. A plan for a
 task that already exists is ready for **Start implementation** once reviewed.
 
 If another tab changed a plan while you were editing it, WADE refuses the
-older version and shows your text beside the current one. The page doesn't
+older version and shows your text and estimates beside the current one. The page doesn't
 offer `--publish-up-to`, which approves tasks before they exist.
 
 **Tasks** lists the open tasks of one repository, straight from its tracker.

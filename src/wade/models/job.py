@@ -101,6 +101,7 @@ class JobRequest(Settings):
     choice: LaunchChoice | None = None
     source: ExistingWork | None = None
     recipient: str | None = None  # The GitHub user who receives a parked question.
+    accepted: str | None = None  # The digest of the plan on screen, for a start from its page.
 
 
 class TaskOperation(Settings):
@@ -117,7 +118,6 @@ class PlanOperation(Settings):
     kind: Literal["plan"] = "plan"
     registration: Registration
     order: str = Field(pattern=r"^[a-f0-9]{64}$")  # The digest of that file.
-    edited: bool = False  # Carries the developer's own changes, so it never joins another click.
     task: TaskKey | None = None
     custom_id: str | None = None
     list_id: str | None = None
@@ -160,6 +160,7 @@ class Job(BaseModel):
     run_id: str | None = None
     plan_id: str | None = None
     created_task: TaskKey | None = None
+    created_list: str | None = None  # Where a ClickUp task went.
     branch: str | None = None
     message: str = ""
 

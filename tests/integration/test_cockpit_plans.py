@@ -10,14 +10,18 @@ import httpx
 import pytest
 
 from tests.integration import test_jobs
+from tests.integration.delivery_project import fake_writer, git
 from tests.integration.test_delivery import Host, invoke, response
 from tests.integration.test_plan_publication import tracker
 from tests.integration.test_planning import BLOCK, CLEAN, PLAN, file, saved
+from wade.models.activity import Exclusions
+from wade.models.config import ProviderConfig, ProviderID
+from wade.models.continuity import TaskKey
 from wade.models.plan_bundle import BUNDLE_MARKER
 from wade.models.task import Task
 from wade.providers.markdown import MarkdownIssueProvider
 from wade.services import approval, job_worker, jobs, personal
-from wade.services.delivery import plan_publication
+from wade.services.delivery import plan_publication, records
 from wade.ui import prompts
 
 host = test_jobs.host
@@ -154,6 +158,7 @@ def test_a_brief_becomes_tasks_and_then_a_delivery(host: Host, plans: Plans) -> 
 def test_edit_a_blocked_plan_and_reject_an_older_version(host: Host, plans: Plans) -> None:
     host.review.return_value = response(BLOCK)
     control = plans.control()
+    plans.control()  # Another tab refreshes. This one keeps its button.
     assert "#42" not in (task := plans.ask("form", task=control)["task"]) and "42" in task
     done = plans.act("start", True, task=control, text=PLAN)
     assert done["state"] == "done" and "rollback" in done["message"]
@@ -182,6 +187,48 @@ def test_edit_a_blocked_plan_and_reject_an_older_version(host: Host, plans: Plan
     assert plan["note"] == "Added one." and len(plan["history"]) == 2
     # An existing task needs no publication. Its implementation can start at once.
     assert plan["state"] == "ready" and only["target"] and only["task"]
+    begun = plans.launch("start", target=only["target"])["job"]
+    # A newer plan for the same task arrives before that action starts.
+    with plans.patch.context() as terminal:
+        terminal.setattr(approval, "confirm_action", host.prompt)
+        invoke("plan", "--issue", "42", "--from", file(host))
+    common = personal.by_alias("client").common_dir
+    job_worker.main(str(common), begun)
+    job = jobs.load(common, begun)
+    assert job.state == "failed" and "newer" in job.message and not job.run_id
+
+
+def test_a_new_plan_keeps_the_base_of_the_work_it_replaces(
+    host: Host, plans: Plans, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git(host.root, "push", "origin", "HEAD:refs/heads/release")
+    fake_writer(host.root, monkeypatch, "exit 0\n")
+    with plans.patch.context() as terminal:
+        terminal.setattr(approval, "confirm_action", host.prompt)
+        invoke("implement", "42", "--base", "release")
+    control = plans.control()
+    assert plans.ask("form", task=control)["base"] == "release"
+    plans.act("start", True, task=control, text=PLAN)
+    assert plans.read()["base"] == saved(host).target.base == "release"
+
+
+def test_a_late_refusal_says_that_the_text_was_not_used(host: Host, plans: Plans) -> None:
+    assert plans.act("start", True, brief="Safer retries", text=PLAN)["claimed"]
+    plan = plans.read()
+    edited = members(plan, lambda text: text + "\n## Rollback\nRevert it.\n")
+    started = plans.ask("revise", **change(plan), members=edited)["job"]
+    with plans.patch.context() as terminal:
+        terminal.setattr(approval, "confirm_action", host.prompt)
+        invoke("plan", "--resume", plan["id"], "--from", file(host, PLAN + "\nIn a terminal.\n"))
+    common = personal.by_alias("client").common_dir
+    job_worker.main(str(common), started)
+    [view] = [
+        job
+        for job in plans.tab.post("/api/jobs", json={"open": [started]}).json()["jobs"]
+        if job["id"] == started
+    ]
+    assert view["state"] == "failed" and "This plan changed" in view["message"]
+    assert view["plan"] == plan["id"] and not view["claimed"]
 
 
 def test_an_interrupted_publication_only_adds_what_is_missing(
@@ -232,7 +279,8 @@ def test_a_large_plan_stays_out_of_the_record_and_its_text_is_checked(
 
 
 def test_exclusions_hide_the_whole_plan_and_its_action(host: Host, plans: Plans) -> None:
-    done = plans.act("start", True, True, brief="Safer retries", text=PAIR, publish=True)
+    early = plans.act("start", True, brief="Safer retries", text=PAIR)
+    done = plans.act("publish", True, **change(plans.read()))
     plan = plans.read()
     child = plan["tasks"][0]["task"].lstrip("#")
     config = host.root / ".wade.yml"
@@ -242,17 +290,74 @@ def test_exclusions_hide_the_whole_plan_and_its_action(host: Host, plans: Plans)
     # An exclusion also stops a page that still shows the task.
     refused = plans.launch("start", target=plan["tasks"][0]["target"])
     assert "excluded" in refused["message"] and not refused["job"]
-    listed = plans.tab.post("/api/jobs", json={"open": [done["id"]]}).json()["jobs"]
-    assert [job["subject"] for job in listed] == ["Excluded work"]
+    # The first action ended, and was read, before these tasks existed.
+    opened = {"open": [early["id"], done["id"]]}
+    listed = plans.tab.post("/api/jobs", json=opened).json()["jobs"]
+    assert [job["subject"] for job in listed] == ["Excluded work"] * 2
 
 
-def test_a_cli_permission_never_skips_the_page_approval(host: Host, plans: Plans) -> None:
+def test_every_base_in_a_plan_can_exclude_it(
+    host: Host, plans: Plans, page: test_jobs.Page
+) -> None:
+    git(host.root, "push", "origin", "HEAD:refs/heads/release")
+    text = PLAN + "\n## Base Branch\n\nrelease\n"
+    plans.act("start", True, True, brief="Safer retries", text=text, publish=True)
+    plan = plans.read()
+    child = plan["tasks"][0]["task"].lstrip("#")
+    assert plan["base"] == "integration" and plan["tasks"][0]["base"] == "release"
+    config = host.root / ".wade.yml"
+    config.write_text(config.read_text() + f"\nexclude: {{tasks: ['{child}']}}\n")
+    git(host.root, "commit", "-qam", "Exclude")
+    git(host.root, "push", "origin", "HEAD:refs/heads/release")
+    git(host.root, "reset", "-q", "--hard", "HEAD~1")
+    git(host.root, "fetch", "-q", "origin")
+    assert not plans.ask("list")["plans"]
+    page.server.offline = True
+    assert "excluded" in plans.ask("read", plan=plan["id"])["message"]
+
+
+def test_clickup_children_follow_the_list_filter_in_every_view(
+    host: Host, plans: Plans, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    done = plans.act("start", True, True, brief="Safer retries", text=PLAN, publish=True)
+    plan = saved(host)
+    assert plan.publication
+    [name] = plan.publication.created
+    # As published to ClickUp, before a filter names the list it went to.
+    key = TaskKey(provider=ProviderID.CLICKUP, scope="team", task_id="001Ab/z")
+    plan.publication.created[name] = key
+    plan.accepted = {name: plan.accepted[name].model_copy(update={"task": key})}
+    provider = ProviderConfig(name=ProviderID.CLICKUP, settings={"team_id": "t", "list_id": "pay"})
+    config = plan.target.config.model_copy(update={"provider": provider})
+    plan.target = plan.target.model_copy(update={"config": config})
+    records.save(plan)
+
+    def shown(*lists: str) -> str:
+        rules = Exclusions(lists=lists)
+        with monkeypatch.context() as filters:
+            filters.setattr(personal, "exclusions", lambda _: rules)
+            opened = {"open": [done["id"]]}
+            [job] = plans.tab.post("/api/jobs", json=opened).json()["jobs"]
+        return str(job["subject"])
+
+    assert shown() == shown("other") == "Safer retries"
+    assert shown("pay") == "Excluded work"
+
+
+def test_a_cli_permission_never_skips_the_page_approval(
+    host: Host, plans: Plans, page: test_jobs.Page
+) -> None:
     host.prompt.return_value = True
     with plans.patch.context() as terminal:
         terminal.setattr(approval, "confirm_action", host.prompt)
         terminal.setattr(plan_publication, "publish", lambda *args, **kwargs: False)
         invoke("plan", "Try", "--from", file(host), "--publish-up-to", "1")
     assert saved(host).permission and not saved(host).publication
+    plan = plans.read()
+    page.server.launches = False
+    shown = plans.ask("publish", **change(plan))
+    assert "may not ask again" in shown["message"] and shown["command"]
+    page.server.launches = True
     done = plans.act("publish", False, **change(plans.read()))
     assert done["state"] == "stopped" and "Create 1 tasks" in plans.asked[0][0]
     assert len(tracker(host).list_tasks()) == 2
@@ -271,6 +376,24 @@ def test_an_edit_waits_for_the_action_on_the_same_plan(host: Host, plans: Plans)
     assert plans.ask("start", brief="Something else", text=PLAN)["job"] != running
 
 
+def test_one_approval_covers_one_publication(host: Host, plans: Plans) -> None:
+    plans.act("start", True, brief="Safer retries", text=PLAN)
+    plan = plans.read()
+    running = plans.ask("publish", **change(plan))["job"]
+    assert plans.ask("publish", **change(plan))["job"] == running
+    assert "Finish it first" in plans.ask("publish", **change(plan), drafts=True)["message"]
+
+
+def test_a_request_that_cannot_be_saved_leaves_nothing(
+    host: Host, plans: Plans, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(jobs, "_MATERIAL", 10)
+    assert "Cannot save" in plans.ask("start", brief="Private", text=PLAN)["message"]
+    common = personal.by_alias("client").common_dir
+    assert not jobs.history([common])
+    assert not list((common / ".wade/delivery").rglob("*-material.json"))
+
+
 def test_an_offline_page_only_reads_plans(host: Host, plans: Plans, page: test_jobs.Page) -> None:
     plans.act("start", True, brief="Safer retries", text=PLAN)
     plan = plans.read()
@@ -282,3 +405,7 @@ def test_an_offline_page_only_reads_plans(host: Host, plans: Plans, page: test_j
     page.server.offline = False
     shown = plans.ask("publish", **change(plan))
     assert f"wade plan --publish --resume {plan['id']}" in shown["command"] and not shown["job"]
+    # A command cannot carry a bundle and the note to its reviewers.
+    edited = members(plan, lambda text: text + "\n## Rollback\nRevert it.\n")
+    refused = plans.ask("revise", **change(plan), members=edited, note="Added")
+    assert "your own terminal" in refused["message"] and not refused.get("command")

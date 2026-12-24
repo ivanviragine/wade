@@ -7,12 +7,21 @@ from collections.abc import Iterable
 from threading import Lock
 from uuid import uuid4
 
-from wade.git.checkout import checkout_locations
+from wade.git.checkout import checkout_locations, snapshot
 from wade.models.activity import Registration
 from wade.models.cockpit import Click, Operation, Overview
 from wade.models.cockpit_launch import Selected
-from wade.services import associations, cockpit_actions, daily, daily_views, personal
+from wade.models.config import ProviderID
+from wade.services import (
+    associations,
+    cockpit_actions,
+    daily,
+    daily_views,
+    delivery_preview,
+    personal,
+)
 from wade.services.personal import PersonalError
+from wade.services.project_setup import resolve_target
 
 _KEEP = 1000
 _CHANGED = "Work changed. Refresh this task first."
@@ -53,6 +62,19 @@ class Offered:
             return self._tasks.get(name)
 
 
+def _located(task: Selected) -> Selected:
+    """A saved plan cannot say which ClickUp list its task is in now."""
+    if not task.accepted or task.key.provider != ProviderID.CLICKUP:
+        return task
+    root = task.project.root
+    _, key, custom_id, list_id = delivery_preview.resolve_task(
+        snapshot(root).checkout, resolve_target(root).config, task.key.task_id
+    )
+    if key != task.key:
+        raise PersonalError(_CHANGED)
+    return task.model_copy(update={"custom_id": custom_id, "list_id": list_id})
+
+
 def check(task: Selected) -> Selected:
     """The registration and the exclusions can be newer than the page."""
     project = task.project
@@ -61,6 +83,7 @@ def check(task: Selected) -> Selected:
         project.common_dir,
     ):
         raise PersonalError(_CHANGED)
+    task = _located(task)
     if not associations.allowed(
         task.key, task.custom_id, task.list_id, personal.exclusions(project)
     ):

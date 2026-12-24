@@ -178,19 +178,19 @@ class CockpitServer(ThreadingHTTPServer):
         return self.begin(result) if isinstance(result, Ready) else result
 
     def begin(self, ready: Ready) -> Outcome:
-        if not self.launches:
-            message = "Continue in a separate interactive terminal."
-            return Outcome(
-                message=" ".join(filter(None, (message, ready.first))), command=ready.command
+        if self.launches:
+            job = jobs.launch(
+                ready.request,
+                label=ready.label,
+                subject=ready.subject,
+                work=ready.work,
+                material=ready.material.encode() if ready.material else None,
             )
-        job = jobs.launch(
-            ready.request,
-            label=ready.label,
-            subject=ready.subject,
-            work=ready.work,
-            material=ready.material.encode() if ready.material else None,
-        )
-        return Outcome(message=ready.label, job=job.id)
+            return Outcome(message=ready.label, job=job.id)
+        if not ready.command:
+            raise ConfigError("Run wade ui in your own terminal to send this text. It stays here.")
+        message = "Continue in a separate interactive terminal. " + ready.first
+        return Outcome(message=message.strip(), command=ready.command)
 
 
 def _work(ui: CockpitServer, path: str, body: bytes) -> tuple[int, str]:

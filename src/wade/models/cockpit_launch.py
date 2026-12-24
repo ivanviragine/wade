@@ -24,6 +24,7 @@ class Selected(Settings):
     subject: str
     work: str  # The address of its page in Today.
     base: str | None = None
+    accepted: str | None = None  # The digest of its plan, when a plan's page offered it.
 
 
 class Ready(Settings):
@@ -34,8 +35,8 @@ class Ready(Settings):
     label: str
     subject: str
     work: str = ""
-    command: str
-    first: str = ""  # What to do before running that command.
+    command: str  # Empty when a command cannot carry the developer's text.
+    first: str = ""  # What to know before running that command.
 
 
 class ReadLaunch(Settings):

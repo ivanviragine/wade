@@ -15,6 +15,7 @@ from wade.models.config import ProviderID
 from wade.models.continuity import TaskKey, WorkLinks
 from wade.models.daily import LocalWork, Work
 from wade.models.job import Fact, Job, JobRequest
+from wade.models.recipe import AcceptedPlan
 from wade.models.run import Feedback, Pull, Reply, Run
 from wade.services import (
     associations,
@@ -560,6 +561,11 @@ def verify_registration(project: Registration) -> None:
         project.common_dir,
     ):
         raise ValueError(_CHANGED)
+
+
+def plan_digest(plan: AcceptedPlan | None) -> str | None:
+    """One accepted version. Reviewing the plan again replaces it."""
+    return hashlib.sha256(plan.model_dump_json().encode()).hexdigest() if plan else None
 
 
 def perform(target: JobRequest) -> str:

@@ -13,10 +13,21 @@ from tests.integration.test_adopt import original
 from tests.integration.test_delivery import SUBMIT, Host, change_base, invoke
 from tests.integration.test_plan_publication import tracker
 from tests.integration.test_questions import QUESTION, Discussion, park
+from wade.models.activity import Exclusions
+from wade.models.cockpit_launch import Selected
+from wade.models.config import ProviderID
+from wade.models.continuity import TaskKey
 from wade.models.task import Task
 from wade.providers import delivery as github
 from wade.providers.markdown import MarkdownIssueProvider
-from wade.services import approval, cockpit_targets, job_worker, jobs, personal
+from wade.services import (
+    approval,
+    cockpit_targets,
+    delivery_preview,
+    job_worker,
+    jobs,
+    personal,
+)
 from wade.services.delivery import records
 from wade.ui import prompts
 
@@ -186,6 +197,37 @@ def test_exclusions_reach_every_task_route(host: Host, tab: Tab) -> None:
     assert "excluded" in tab.task("42")["message"]
     for request in ({"action": "options"}, {"action": "start"}):
         assert "excluded" in tab.ask("launch", target=target, **request)["message"]
+
+
+def test_a_clickup_task_follows_the_list_filter(tab: Tab, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = personal.by_alias("client")
+    key = TaskKey(provider=ProviderID.CLICKUP, scope="team", task_id="001Ab/z")
+    planned = Selected(
+        project=project, key=key, custom_id=None, list_id=None, subject="Pay", work="", accepted="a"
+    )
+    # The saved plan names no list. The task can move until the developer starts it.
+    homes = iter(["work", "pay"])
+    monkeypatch.setattr(
+        delivery_preview, "resolve_task", lambda *args: (None, key, "PAY-1", next(homes))
+    )
+    rules = Exclusions(lists=("pay",))
+    monkeypatch.setattr(personal, "exclusions", lambda _: rules)
+    found = cockpit_targets.check(planned)
+    assert (found.list_id, found.custom_id) == ("work", "PAY-1")
+    with pytest.raises(personal.PersonalError, match="excluded"):
+        cockpit_targets.check(planned)
+
+    # A new task's action follows the filter for the list it went to.
+    draft = {"title": "Explain payouts"}
+    started = tab.ask("tasks", action="create", project="client", draft=draft)["job"]
+
+    def shown(created_list: str) -> str:
+        job = jobs.load(project.common_dir, started)
+        job.created_task, job.created_list = key, created_list
+        jobs.save(job)
+        return str(tab.page.job(started)["subject"])
+
+    assert shown("work") == "Explain payouts" and shown("pay") == "Excluded work"
 
 
 def test_deliver_existing_work_from_its_card(source: Host, tab: Tab) -> None:

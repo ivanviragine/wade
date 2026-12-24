@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime
 from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 from wade.models.activity import Exclusions, Registration
 from wade.models.cockpit import JobAnswer, JobCommand, JobList, JobView, Outcome
@@ -47,26 +47,34 @@ def _rules(project: Registration | None) -> Exclusions | None:
         return None  # Unverified filters hide the details, as they do in Today.
 
 
-def _read_tasks(common: Path, plan_id: str) -> dict[TaskKey, str | None]:
-    plan = records.plan(common, plan_id)
-    return delivery_preview.plan_links(plan) if plan else {}
+class _Plan(NamedTuple):
+    ticket: str
+    tasks: tuple[tuple[TaskKey, str | None], ...]  # Including those created moments ago.
+    list_id: str | None  # Where WADE creates them.
 
 
 @lru_cache(maxsize=128)
-def _final_tasks(common: Path, plan_id: str, ended: datetime) -> dict[TaskKey, str | None]:
-    """A finished action keeps showing what it did then. Do not parse its plan again."""
-    return _read_tasks(common, plan_id)
+def _parsed(common: Path, plan_id: str, stamp: tuple[int, int]) -> _Plan | None:
+    plan = records.plan(common, plan_id)
+    if not plan:
+        return None
+    return _Plan(
+        ticket=plan.ticket,
+        tasks=tuple(delivery_preview.plan_links(plan).items()),
+        list_id=plan.target.config.provider.settings.get("list_id"),
+    )
 
 
-def _planned_tasks(job: Job) -> dict[TaskKey, str | None]:
-    """Every task in the plan, including those created moments ago."""
+def _plan_id(job: Job) -> str | None:
     target = job.request
-    plan_id = job.plan_id or (target.plan_id if isinstance(target, PlanOperation) else None)
-    if not plan_id:
-        return {}
-    if job.ended:
-        return _final_tasks(job.common, plan_id, job.updated)
-    return _read_tasks(job.common, plan_id)
+    return job.plan_id or (target.plan_id if isinstance(target, PlanOperation) else None)
+
+
+def _plan(job: Job) -> _Plan | None:
+    """Pages ask every second. Parse a plan of several megabytes only after it changes."""
+    plan_id = _plan_id(job)
+    stamp = records.plan_stamp(job.common, plan_id) if plan_id else None
+    return _parsed(job.common, plan_id, stamp) if plan_id and stamp else None
 
 
 def _withheld(job: Job, rules: Exclusions | None) -> bool:
@@ -76,24 +84,23 @@ def _withheld(job: Job, rules: Exclusions | None) -> bool:
         return False  # Settings name no work.
     if rules is None or any(fnmatchcase(job.branch or "", glob) for glob in rules.branches):
         return True
-    task = None if isinstance(target, TaskOperation) else target.task
-    tasks: dict[TaskKey, str | None] = {job.created_task: None} if job.created_task else {}
-    if task and not isinstance(target, TaskOperation):
-        tasks[task] = target.custom_id
+    if not (rules.tasks or rules.lists):
+        return False
     try:
-        tasks |= _planned_tasks(job)
-        if delivery_preview.tasks_visible(tasks, rules) is False:
-            return True
-        # Today can learn that a ClickUp task moved to an excluded list after the launch.
-        if (rules.lists or rules.tasks) and any(
-            associations.withheld(job.common, key) for key in tasks
-        ):
-            return True
+        plan = _plan(job)
+        tasks = {key: (alias, plan.list_id) for key, alias in plan.tasks} if plan else {}
+        if job.created_task:
+            tasks[job.created_task] = (None, job.created_list)
+        if not isinstance(target, TaskOperation) and target.task:
+            tasks[target.task] = (target.custom_id, target.list_id)
+        return any(
+            not associations.allowed(key, *known, rules)
+            # Today can learn that a ClickUp task moved to an excluded list after the launch.
+            or associations.withheld(job.common, key)
+            for key, known in tasks.items()
+        )
     except (associations.AssociationError, DeliveryError):
         return True
-    if task is None or isinstance(target, TaskOperation):
-        return False
-    return not associations.allowed(task, target.custom_id, target.list_id, rules)
 
 
 def _hidden(job: Job) -> JobView:
@@ -115,6 +122,7 @@ def _hidden(job: Job) -> JobView:
         run_id=None,
         plan=None,
         task=None,
+        claimed=False,
         phase=None,
         branch=None,
         pr=None,
@@ -151,13 +159,11 @@ def _decision(run: Run | None) -> Question | None:
 
 
 def _planned(job: Job) -> bool:
-    if not job.plan_id:
-        return False
     try:
-        plan = records.plan(job.common, job.plan_id)
-        return plan is not None and plan_input.submitted(plan)
+        plan = _plan(job)
     except DeliveryError:
         return False
+    return plan is not None and plan_input.submitted(job.common, plan.ticket)
 
 
 def _view(job: Job, *, full: bool) -> JobView:
@@ -189,8 +195,9 @@ def _view(job: Job, *, full: bool) -> JobView:
         steps=steps.build(run) if run else (),
         message=message,
         run_id=job.run_id,
-        plan=job.plan_id if isinstance(job.request, PlanOperation) else None,
+        plan=_plan_id(job) if isinstance(job.request, PlanOperation) else None,
         task=job.created_task.task_id if job.created_task else None,
+        claimed=job.plan_id is not None,
         phase=run.phase if run else "planning" if live and job.plan_id else None,
         branch=run.branch if run else None,
         pr=f"https://{run.pr.repository}/pull/{run.pr.number}" if run and run.pr else None,

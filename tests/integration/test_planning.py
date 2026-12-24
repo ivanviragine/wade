@@ -551,6 +551,15 @@ def test_clickup_reuses_one_verified_plan_by_alias_and_exact_native_id(
     host.review.assert_called_once()
 
 
+def test_contradictory_flags_fail_before_reading_a_plan(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(plan_input, "read", lambda *_, **__: pytest.fail("Waited for a plan"))
+    flags = ("--resume", "0" * 32, "--from", "-")
+    assert "--publish-up-to" in invoke("plan", *flags, "--publish-up-to", "3", code=1)
+    assert "Resume the saved target" in invoke("plan", *flags, "--base", "integration", code=1)
+
+
 @pytest.mark.parametrize("text", ["x" * 2_000_001, "é" * 1_000_001])
 def test_plan_stdin_rejects_excess_bytes(text: str) -> None:
     with pytest.raises(ValueError, match="2 MB"):

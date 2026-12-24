@@ -88,20 +88,12 @@ def plan_v2(
 ) -> None:
     session: PlanSession | None = None
     try:
-        supplied = read_input(files) if files else None
-        if (
-            not (resume or issue or brief or files or estimates)
-            and approval.can_confirm()
-            and not as_json
-        ):
-            brief = prompts.input_prompt("What should this plan accomplish?")
         order = PlanOrder(
             brief=brief,
             issue=issue,
             base=base,
             recipe=recipe,
             options=options,
-            supplied=supplied,
             estimates=tuple(estimates),
             resume=resume,
             publish=publish,
@@ -109,6 +101,16 @@ def plan_v2(
             limit=limit,
             inspect=preview or as_json,
         )
+        plan_session.check(order)
+        if files:
+            order = order.model_copy(update={"supplied": read_input(files)})
+        if (
+            not (resume or issue or brief or files or estimates)
+            and approval.can_confirm()
+            and not as_json
+        ):
+            brief = prompts.input_prompt("What should this plan accomplish?")
+            order = order.model_copy(update={"brief": brief})
         session = plan_session.prepare(Path.cwd(), order)
         plan, display = session.plan, session.display
         request = (
