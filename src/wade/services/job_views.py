@@ -118,7 +118,7 @@ def _withheld(job: Job, rules: Exclusions | None) -> bool:
             return False
         tasks = {key: (alias, plan.list_id) for key, alias in plan.tasks} if plan else {}
         if job.created_task:
-            tasks[job.created_task] = (None, job.created_list)
+            tasks[job.created_task] = (job.created_custom_id, job.created_list)
         if not isinstance(target, TaskOperation) and target.task:
             tasks[target.task] = (target.custom_id, target.list_id)
         return any(
@@ -224,7 +224,10 @@ def _view(job: Job, *, full: bool) -> JobView:
         message=message,
         run_id=job.run_id,
         plan=_plan_id(job) if isinstance(job.request, PlanOperation) else None,
-        task=job.created_task.task_id if job.created_task else None,
+        # Existing work can go to the tracker of another base, where this ID means another task.
+        task=job.created_task.task_id
+        if job.created_task and isinstance(job.request, TaskOperation)
+        else None,
         applied=job.applied,
         phase=run.phase if run else "planning" if live and job.plan_id else None,
         branch=run.branch if run else None,

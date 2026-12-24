@@ -347,6 +347,10 @@ def test_write_a_task_and_choose_how_to_start_it(
             expect(web.locator("#notice")).to_be_empty()
             expect(web.get_by_label("Title")).to_have_value("Explain retries")
             web.get_by_role("button", name="Create task").click()
+            panel.get_by_role("button", name="No", exact=True).click()
+            panel.get_by_role("button", name="Back to work").click()
+            expect(web.locator("#view")).to_contain_text("No tracker changes")
+            web.get_by_role("button", name="Create task").click()
             expect(panel.locator("dl")).to_contain_text("Say why a timeout is tried again.")
             panel.get_by_role("button", name="Create", exact=True).click()
             expect(panel).to_contain_text("Created #")
@@ -381,7 +385,7 @@ def test_deliver_work_that_started_outside_wade(
     source: Host, page: Api, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def visit(ui: CockpitServer) -> None:
-        with tab(ui, refusals=1) as web:
+        with tab(ui) as web:
             panel = web.locator("#job")
             web.get_by_role("button", name="manual").first.click()
             web.get_by_role("button", name="Deliver this work").click()
@@ -390,10 +394,11 @@ def test_deliver_work_that_started_outside_wade(
             expect(form).to_contain_text("New task in")
             web.get_by_text("Use another task or title").click()
             web.get_by_label("Existing task").fill("9999")
+            web.get_by_role("button", name="Deliver this work").click()
+            expect(form).to_contain_text("Update the proposal to use the task")
             web.get_by_role("button", name="Update").click()
             # A wrong ID never blocks the form that would replace it.
-            web.get_by_role("button", name="Start over").click()
-            web.get_by_text("Use another task or title").click()
+            expect(web.get_by_role("button", name="Deliver this work")).to_have_count(0)
             web.get_by_label("Existing task").fill("42")
             web.get_by_role("button", name="Update").click()
             expect(form).to_contain_text("Duplicate retries")

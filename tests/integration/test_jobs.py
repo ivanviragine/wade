@@ -365,6 +365,19 @@ def test_only_an_attended_page_continues_a_waiting_action(
     assert reload(job).state == "stopped" and not (host.root.parent / "answer").exists()
 
 
+def test_an_action_ends_when_its_repository_is_gone(
+    host: Host, start: Callable[[str], Job]
+) -> None:
+    job = start("ask")
+    owner = until(lambda: reload(job).question and reload(job).owner)
+    moved = host.root.with_name("moved")
+    host.root.rename(moved)
+    try:
+        until(lambda: gone(owner), 10)
+    finally:
+        moved.rename(host.root)
+
+
 def test_a_new_exclusion_hides_a_running_action_but_never_its_stop(
     start: Callable[[str], Job], host: Host
 ) -> None:

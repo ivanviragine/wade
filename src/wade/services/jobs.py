@@ -151,19 +151,22 @@ def launching(common: Path) -> AbstractContextManager[None]:
     return safe_state.hold_state_file(common, _JOBS, "launch.lock")
 
 
-def _target(request: Request) -> str | None:
+def _claims(request: Request) -> set[str]:
     """The work that only one action may own. A task keeps its key when its list changes."""
     if isinstance(request, SetupOperation | TaskOperation):
-        return None
+        return set()
     owned = request.run_id if isinstance(request, JobRequest) else request.plan_id
     if owned:
-        return owned
+        return {owned}
+    found = set()
     if request.task:
         # Delivering existing work starts the same task.
         kind = "start" if request.kind == "adopt" else request.kind
-        return f"{kind} {request.task.model_dump_json()}"
-    source = request.source if isinstance(request, JobRequest) else None
-    return f"adopt {source.pr or source.path}" if source else None
+        found.add(f"{kind} {request.task.model_dump_json()}")
+    if isinstance(request, JobRequest) and (source := request.source):
+        # The same changes must not become two deliveries, whichever task each one names.
+        found.add(f"adopt {source.pr or source.path}")
+    return found
 
 
 def _covers(job: Job, asked: Request) -> bool:
@@ -174,12 +177,14 @@ def _covers(job: Job, asked: Request) -> bool:
     old = job.request
     if not isinstance(asked, JobRequest) or not isinstance(old, JobRequest):
         return True
-    if asked.choice or (asked.accepted and asked.accepted != old.accepted):
-        return False  # Its options or its plan differ, or the requests would be equal.
-    opening = ("start", "adopt", "resume")
-    if asked.kind in opening:
+    if asked.accepted and asked.accepted != old.accepted:
+        return False
+    if asked.kind == "resume":
         # A follow-up that started its own delivery is what Resume would continue.
-        return old.kind in opening or job.run_id == asked.run_id
+        return old.kind in ("start", "adopt", "resume") or job.run_id == asked.run_id
+    if asked.kind in ("start", "adopt"):
+        # Its question shows other choices or other changes than the developer picked here.
+        return (old.kind, old.choice, old.source) == (asked.kind, asked.choice, asked.source)
     return (old.kind, old.follow_up, old.recipient) == (
         asked.kind,
         asked.follow_up,
@@ -192,7 +197,7 @@ def launch(
 ) -> Job:
     """A second click on the same work joins the action that already owns it."""
     common = _place(request).common_dir
-    target = _target(request)
+    claims = _claims(request)
     with launching(common):
         for job in history([common]):
             if not live(job):
@@ -201,7 +206,7 @@ def launch(
                 continue
             if job.request == request:
                 return job
-            if target and target in (job.run_id, job.plan_id, _target(job.request)):
+            if claims & {job.run_id, job.plan_id, *_claims(job.request)}:
                 if not _covers(job, request):
                     # Its question is about something else.
                     kept = "text is" if isinstance(request, PlanOperation) else "choices are"
@@ -349,7 +354,9 @@ def address(job: Job) -> str | None:
 
 def _watch(job: Job) -> None:
     while _current is job:
-        if safe_state.delete_state_file(job.common, _REQUESTS, job.id + ".stop"):
+        stop = safe_state.delete_state_file(job.common, _REQUESTS, job.id + ".stop")
+        # Without the repository nobody can answer this action or read its result.
+        if stop or not job.common.is_dir():
             os.kill(os.getpid(), signal.SIGTERM)
             return
         time.sleep(0.3)
@@ -453,10 +460,11 @@ def on_branch(name: str) -> None:
         save(_current)
 
 
-def created(task: TaskKey, list_id: str | None) -> None:
+def created(task: TaskKey, list_id: str | None, custom_id: str | None = None) -> None:
     """Name the new task before anything else can fail. Exclusions apply to it at once."""
     if _current:
         _current.created_task, _current.created_list = task, list_id
+        _current.created_custom_id = custom_id
         save(_current)
 
 

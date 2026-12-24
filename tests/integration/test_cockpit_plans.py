@@ -300,6 +300,9 @@ def test_exclusions_hide_the_whole_plan_and_its_action(host: Host, plans: Plans)
     config.write_text(config.read_text() + f"\nexclude: {{tasks: ['{child}']}}\n")
     assert not plans.ask("list")["plans"]
     assert "excluded" in plans.ask("read", plan=plan["id"])["message"]
+    # A page that stayed open can still offer the other task of this plan.
+    for task in plan["tasks"]:
+        assert "excluded" in plans.launch("start", target=task["target"])["message"]
     # An exclusion also stops a page that still shows the task.
     refused = plans.launch("start", target=plan["tasks"][0]["target"])
     assert "excluded" in refused["message"] and not refused["job"]

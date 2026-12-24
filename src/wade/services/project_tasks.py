@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shlex
 import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from graphlib import CycleError, TopologicalSorter
@@ -43,6 +44,7 @@ class Project(BaseModel, frozen=True):
     config: DeliveryConfig
     rules: Exclusions
     scope: str
+    extra: Exclusions | None = None
 
 
 def settings(path: Path) -> DeliveryConfig:
@@ -69,7 +71,9 @@ def project(path: Path, *, extra: Exclusions | None = None) -> Project:
         and not personal.included(Path(scope).relative_to(root).as_posix(), rules)
     ):
         raise ValueError("The task file is excluded.")
-    return Project(root=root, checkout=checkout, config=config, rules=rules, scope=scope)
+    return Project(
+        root=root, checkout=checkout, config=config, rules=rules, scope=scope, extra=extra
+    )
 
 
 @contextmanager
@@ -127,6 +131,10 @@ def tasks(source: Project, state: str, limit: int) -> list[Task]:
             _list(source)
             return client.list_tasks(state=selected, limit=limit, exclusions=source.rules)
         hidden = source.rules.tasks
+        if selected == TaskState.OPEN and isinstance(client, MarkdownIssueProvider):
+            # Only a task file keeps work in progress apart. It is still open work.
+            rows = client.list_tasks(state=None, limit=sys.maxsize)
+            return [t for t in rows if t.state != TaskState.CLOSED and t.id not in hidden][:limit]
         rows = client.list_tasks(state=selected, limit=limit + len(hidden))
         return [t for t in rows if t.id not in hidden][:limit]
 
@@ -147,7 +155,7 @@ def _confirm(source: Project, action: str, args: list[str], *, shown: str = "") 
 
 
 def _recheck(source: Project) -> None:
-    current = project(Path.cwd())
+    current = project(Path.cwd(), extra=source.extra)
     if (current.root, current.scope, current.config.provider, current.rules) != (
         source.root,
         source.scope,
@@ -157,13 +165,18 @@ def _recheck(source: Project) -> None:
         raise ValueError("The tracker changed. Review the destination again.")
 
 
+def one_line(text: str) -> bool:
+    """Joined emoji such as a family hold an invisible joiner that is safe to show."""
+    return bool(text.strip()) and text.replace("\u200d", "").isprintable()
+
+
 def create(
     source: Project, title: str, body: str, labels: list[str], *, body_file: str | None = None
 ) -> Task:
-    if not title.strip() or len(title) > 256 or not title.isprintable():
+    if len(title) > 256 or not one_line(title):
         raise ValueError("Supply a one-line title of up to 256 characters.")
     title = title.strip()
-    if any(not name.strip() or not name.isprintable() for name in labels):
+    if not all(one_line(name) for name in labels):
         raise ValueError("Use one nonempty line per label.")
     labels = [name.strip() for name in labels]
     if source.config.provider.name == ProviderID.MARKDOWN:
@@ -186,12 +199,14 @@ def create(
     with provider(source) as client:
         created = client.create_task(title, body, labels)
     settings = source.config.provider
-    jobs.created(task_key(source.checkout, settings, created.id), settings.settings.get("list_id"))
+    key = task_key(source.checkout, settings, created.id)
+    jobs.created(key, settings.settings.get("list_id"))
     retry = f"Check the new task {literal(created.id)} before retrying."
     try:
-        result, _, _, home = delivery_preview.resolve_task(
+        result, _, custom_id, home = delivery_preview.resolve_task(
             source.checkout, source.config, created.id
         )
+        jobs.created(key, home, custom_id)
     except (MarkdownProviderError, *project_setup.SETUP_ERRORS, *_REQUEST_ERRORS) as exc:
         raise ValueError(f"{retry} Its details could not be verified.") from exc
     if (

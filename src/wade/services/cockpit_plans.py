@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import shlex
 from collections.abc import Callable
-from functools import cache
 
 from pydantic import ValidationError
 
@@ -13,7 +12,7 @@ from wade.config.loader import ConfigError
 from wade.config.recipes import recipe_names, resolve_recipe
 from wade.git.checkout import origin_repository, snapshot
 from wade.git.delivery import origin_fingerprint
-from wade.models.activity import Exclusions, Registration
+from wade.models.activity import Registration
 from wade.models.cockpit_launch import Ready, Selected
 from wade.models.cockpit_plans import (
     REQUEST,
@@ -42,6 +41,7 @@ from wade.models.run import PlanInput, PlanOffer, PlanRun, ProposedTask
 from wade.models.task import format_task_ref
 from wade.services import (
     cockpit_actions,
+    cockpit_targets,
     delivery_preview,
     jobs,
     personal,
@@ -51,12 +51,11 @@ from wade.services.delivery import (
     comitia,
     plan_input,
     plan_session,
-    planning,
     records,
     summary,
 )
 from wade.services.delivery.records import DeliveryError
-from wade.services.project_setup import SETUP_ERRORS, resolve_target, target_exclusions
+from wade.services.project_setup import resolve_target
 
 _CHANGED = "This plan changed. Read it again before continuing."
 Picker = Callable[[str], Selected]
@@ -76,27 +75,6 @@ def _state(plan: PlanRun) -> PlanState:
     return plan.phase
 
 
-def _base_rules(project: Registration) -> Callable[[str], Exclusions]:
-    """From the last fetch. An online read of one plan checks the bases again."""
-    return cache(
-        lambda base: target_exclusions(project.root, project.common_dir, base, offline=True)
-    )
-
-
-def _visible(
-    plan: PlanRun, rules: Exclusions, base_rules: Callable[[str], Exclusions]
-) -> bool | None:
-    """What this computer knows. None leaves the answer to the tracker or a newer base."""
-    unknown = False
-    for base in delivery_preview.plan_bases(plan):
-        try:
-            rules = personal.combine(rules, base_rules(base))
-        except SETUP_ERRORS:
-            unknown = True
-    visible = delivery_preview.plan_visible(plan, rules)
-    return None if unknown and visible else visible
-
-
 def rows(repo: str | None) -> PlanList:
     """Local records only. A title waits when just the tracker can check your filters."""
     found, known = [], places(repo)
@@ -107,11 +85,11 @@ def rows(repo: str | None) -> PlanList:
             plans = records.plans(project.common_dir)
         except (ValueError, OSError):
             continue  # Today reports an unreadable repository or filter.
-        base_rules = _base_rules(project)
+        base_rules = cockpit_targets.base_rules(project)
         for plan in plans:
             if plan.inline or plan.origin != origin or plan.root != project.root:
                 continue
-            visible = _visible(plan, rules, base_rules)
+            visible = cockpit_targets.plan_visible(plan, rules, base_rules)
             if visible is False:
                 continue
             found.append(
@@ -126,19 +104,6 @@ def rows(repo: str | None) -> PlanList:
             )
     found.sort(key=lambda row: row.updated, reverse=True)
     return PlanList(plans=tuple(found), projects=tuple(p.alias for p in known))
-
-
-def _saved(project: Registration, plan_id: str, *, offline: bool) -> PlanRun:
-    plan = planning.existing(project.root, plan_id)
-    visible = _visible(plan, personal.exclusions(project), _base_rules(project))
-    if plan.root != project.root or visible is False:
-        raise ConfigError("A task in this plan is excluded.")
-    if offline:
-        if not visible:
-            raise ConfigError("Run wade ui online to check this plan against your filters.")
-    else:
-        delivery_preview.check_visibility(plan)
-    return plan
 
 
 def _offers(plan: PlanRun) -> tuple[PlanAction, ...]:
@@ -196,6 +161,7 @@ def _member(project: Registration, plan: PlanRun, item: ProposedTask) -> Selecte
         list_id=None,  # Read when the developer uses it. The task can move until then.
         subject=f"{format_task_ref(task.task_id, plan.target.config.provider.name)} · {item.title}",
         work=cockpit_actions.task_address(task),
+        plan=plan.id,
         accepted=cockpit_actions.plan_digest(accepted),
     )
 
@@ -212,7 +178,7 @@ def _startable(plan: PlanRun, filename: str) -> bool:
 
 def page(repo: str | None, offered: Offered, request: ReadPlan, *, offline: bool) -> PlanPage:
     project = place(repo, request.project)
-    plan = _saved(project, request.plan, offline=offline)
+    plan = cockpit_targets.saved_plan(project, request.plan, offline=offline)
     history = []
     for attempt in plan.attempts:
         who = attempt.participant.tool if attempt.participant else ""
@@ -410,7 +376,7 @@ def _edited(plan: PlanRun, request: RevisePlan) -> PlanInput:
 
 def _change(repo: str | None, request: ContinuePlan | RevisePlan | PublishPlan) -> Ready:
     project = place(repo, request.project)
-    plan = _saved(project, request.plan, offline=False)
+    plan = cockpit_targets.saved_plan(project, request.plan, offline=False)
     if plan.updated != request.updated:
         raise ConfigError(_CHANGED)
     if request.action not in _offers(plan):
