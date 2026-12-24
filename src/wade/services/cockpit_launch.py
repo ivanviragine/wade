@@ -165,7 +165,7 @@ def _permit(project: Registration, preview: Preview) -> None:
 def _inspect(
     project: Registration, source: ExistingWork, recipe: str | None, use_brief: bool
 ) -> adoption.Offer:
-    offer = adoption.inspect(
+    return adoption.inspect(
         source.path,
         source.task,
         pr=source.pr,
@@ -174,12 +174,8 @@ def _inspect(
         recipe=recipe,
         use_brief=use_brief,
         diff=False,
+        extra=personal.exclusions(project),
     )
-    if offer.task:
-        _permit(project, offer.task)
-    elif offer.target.config.provider.settings.get("list_id") in personal.exclusions(project).lists:
-        raise DeliveryError("The list for new tasks is excluded.")
-    return offer
 
 
 def _seen(offer: adoption.Offer) -> str:

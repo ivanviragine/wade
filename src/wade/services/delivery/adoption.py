@@ -11,6 +11,7 @@ from wade.config.recipes import resolve_recipe
 from wade.git import adoption, candidate, delivery_work
 from wade.git.checkout import primary_checkout, snapshot
 from wade.git.delivery import origin_fingerprint
+from wade.models.activity import Exclusions
 from wade.models.config import ProviderID
 from wade.models.continuity import Checkout, PullRequestKey, TaskKey
 from wade.models.recipe import DeliveryTarget, Preview, ResolvedRecipe
@@ -49,13 +50,17 @@ class Offer(BaseModel):
 
 
 def _proposal(
-    place: Checkout, target: DeliveryTarget, changes: adoption.Changes, title: str | None
+    place: Checkout,
+    target: DeliveryTarget,
+    changes: adoption.Changes,
+    title: str | None,
+    rules: Exclusions,
 ) -> Proposal:
     provider = target.config.provider
     destination = task_scope(place, provider)
     if provider.name == ProviderID.CLICKUP:
         group = provider.settings["list_id"]
-        if group in personal.delivery_rules(place.common_dir, target.config.exclude).lists:
+        if group in rules.lists:
             raise DeliveryError("The selected list is excluded.")
         destination += f", list {group}"
     subject = changes.commits[0].partition(" ")[2] if changes.commits else ""
@@ -108,7 +113,9 @@ def inspect(
     recipe: str | None,
     use_brief: bool,
     diff: bool,
+    extra: Exclusions | None = None,
 ) -> Offer:
+    """`extra` holds filters that are not committed yet, for a page that already honors them."""
     place = snapshot(path).checkout
     repo = place.repository
     if not repo:
@@ -161,6 +168,10 @@ def inspect(
     if pull and task and task.scaffold and task.scaffold.pr != pull.key:
         raise DeliveryError("This task already has a different planning draft.")
     rules = personal.delivery_rules(place.common_dir, target.config.exclude)
+    if extra:
+        rules = personal.combine(rules, extra)
+    if task and not associations.allowed(task.key, task.custom_id, task.list_id, rules):
+        raise DeliveryError("This task is excluded.")
     source = place.model_copy(update={"branch": pull.branch}) if pull else place
     if not personal.observes(source, rules):
         raise DeliveryError("This checkout is excluded.")
@@ -187,7 +198,7 @@ def inspect(
         target=target,
         recipe=selected.model_copy(update={"alternatives": None}),
         task=existing_work(task) if task else None,
-        proposed=None if task else _proposal(place, target, change, title),
+        proposed=None if task else _proposal(place, target, change, title, rules),
     )
 
 

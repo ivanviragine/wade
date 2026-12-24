@@ -409,6 +409,20 @@ def test_an_exclusion_covers_the_task_named_for_existing_work(source: Host, tab:
     assert not records.history(common)
 
 
+def test_an_excluded_file_never_leaves_an_existing_checkout(source: Host, tab: Tab) -> None:
+    target = tab.control("adopt")
+    read = {"action": "adoption", "target": target, "task": "42"}
+    seen = tab.ask("launch", **read)["seen"]
+    waiting = tab.ask("launch", **read | {"action": "adopt", "seen": seen})["job"]
+    config = source.root / ".wade.yml"
+    config.write_text(config.read_text() + "\nexclude: {paths: ['fix.py']}\n")
+    refused = tab.ask("launch", **read)
+    assert "excluded paths" in refused["message"] and "fix.py" not in str(refused)
+    tab.run(waiting)
+    common = personal.by_alias("client").common_dir
+    assert "excluded" in jobs.load(common, waiting).message and not records.history(common)
+
+
 def test_one_checkout_becomes_one_delivery(source: Host, tab: Tab) -> None:
     other = tracker(source).create_task("Explain retries", "Say why.", [])
     git(source.root, "commit", "-qam", "Track")
