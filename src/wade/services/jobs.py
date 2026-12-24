@@ -222,7 +222,10 @@ def launch(
                 if job.state == "starting":
                     _never_started(job)  # A slow process must not run beside its replacement.
                 continue
-            if job.request == request:
+            # A double click joins the first request. An open conversation has moved on from it.
+            if job.request == request and not (
+                isinstance(request, OracleOperation) and job.terminal
+            ):
                 return job
             if claims & {job.run_id, job.plan_id, *_claims(job.request)}:
                 if not _covers(job, request):

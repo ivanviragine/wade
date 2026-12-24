@@ -92,7 +92,7 @@ function draw({settings, repo}) {
   const form = el("fieldset", "plan-fields",
     settings.default && !usable && el("p", "gap", "Your saved assistant is not available. Choose an installed one."),
     field("Your question", question),
-    !repo && names.length > 1 && field("Repositories", select([["", "All repositories"], ...names.map(name => [name, name])],
+    !repo && names.length > 0 && field("Repositories", select([["", "All repositories"], ...names.map(name => [name, name])],
       kept.repo, value => { kept.repo = value; })),
     options, div("actions", ask),
     muted(state.data.offline ? "Run wade ui online to start a conversation."

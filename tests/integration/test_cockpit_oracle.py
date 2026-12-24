@@ -16,6 +16,7 @@ from tests.integration import test_cockpit_settings, test_daily
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_cockpit_settings import Answer
 from tests.integration.test_daily import cli
+from wade.models.job import JobTerminal
 from wade.services import (
     job_views,
     job_worker,
@@ -93,12 +94,16 @@ def test_a_conversation_is_listed_where_it_belongs(finish: Answer) -> None:
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
         ui.hosts = ui.launches = True
         wide = tab.post("/api/oracle", json=ASK).json()["job"]
-        # The same open question joins the conversation that already asks it.
+        # A double click joins the first request, until its conversation opens.
         assert tab.post("/api/oracle", json=ASK).json()["job"] == wide
+        job = jobs.load(Path.home(), wide)
+        opened = JobTerminal(pid=os.getpid(), cwd=Path.home(), can_finish=True)
+        jobs.save(job.model_copy(update={"terminal": opened}))
+        assert tab.post("/api/oracle", json=ASK).json()["job"] != wide
         assert tab.post("/api/oracle", json=ASK | {"question": "Why?"}).json()["job"] != wide
     assert [job.id for job in job_views.recent("demo").jobs] == [scoped]
     listed = {job.id: job.project for job in job_views.recent(None).jobs}
-    assert listed[scoped] == "demo" and listed[wide] == "All repositories" and len(listed) == 3
+    assert listed[scoped] == "demo" and listed[wide] == "All repositories" and len(listed) == 4
     with pytest.raises(jobs.JobError):
         job_views.find("demo", wide)
     with pytest.raises(SystemExit, match="wade oracle"):
