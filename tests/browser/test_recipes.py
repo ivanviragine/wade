@@ -391,3 +391,35 @@ def test_a_late_answer_never_lands_in_another_visit(
         recipes.click()
         expect(web.locator("[data-stage=checks]")).to_contain_text("1 check")
         expect(web.locator(".flow-result")).to_be_empty()
+
+
+def test_leaving_a_task_preview_restores_the_draft_checks(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish_config(project, RULES)
+    approve(project, monkeypatch)
+    # Only the local draft checks knowledge history. A task uses the approved base.
+    (project / ".wade.yml").write_text(RULES + "knowledge: {enabled: true}\n")
+    with (
+        CockpitServer(None, offline=False, quota=None) as ui,
+        browser(ui),
+        tab(ui, refusals=1) as web,
+    ):
+        web.get_by_role("button", name="Settings", exact=True).click()
+        web.get_by_role("button", name="Recipes", exact=True).click()
+        task = web.get_by_label("Task", exact=True)
+        preview = web.get_by_role("button", name="Preview this task")
+        checks = web.locator(".flow-stage[data-stage=checks]")
+        expect(checks).to_contain_text("2 checks")
+        task.fill("42")
+        preview.click()
+        expect(checks).to_contain_text("1 check")
+        task.fill("")
+        expect(checks).to_contain_text("2 checks", timeout=4000)
+        task.fill("42")
+        preview.click()
+        expect(checks).to_contain_text("1 check")
+        (project / "ISSUES.md").rename(project / "elsewhere.md")
+        preview.click()
+        expect(web.get_by_text("Cannot read markdown task")).to_be_visible()
+        expect(checks).to_contain_text("2 checks", timeout=4000)

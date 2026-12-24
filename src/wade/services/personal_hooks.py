@@ -105,6 +105,13 @@ def _save(file: Path, content: bytes | None, settings: dict[str, Any]) -> None:
         pending.unlink(missing_ok=True)
 
 
+def _unique_settings(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    values = dict(pairs)
+    if len(values) != len(pairs):
+        raise PersonalError("Duplicate JSON keys in host settings. Resolve them before retrying.")
+    return values
+
+
 def update_host(old: HostInstall | None, new: HostInstall | None) -> None:
     """Preserve unrelated rows and leave a modified WADE handler intact."""
     install = new or old
@@ -113,7 +120,9 @@ def update_host(old: HostInstall | None, new: HostInstall | None) -> None:
     path = install.file
     with file_lock(path, create_parent=False):
         original = _read(path)
-        settings = json.loads(original) if original is not None else {}
+        settings = (
+            json.loads(original, object_pairs_hook=_unique_settings) if original is not None else {}
+        )
         if not isinstance(settings, dict) or not isinstance(settings.get("hooks", {}), dict):
             raise PersonalError("Unexpected hooks configuration.")
         if new and new.host == "codex":

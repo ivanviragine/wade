@@ -267,11 +267,17 @@ export function createRecipes(kit) {
     const plan = select(plans, scenario.plan, value => { scenario.plan = value; changed(); }, "Plan");
     const fields = [label("Task complexity", complexity), label("Plan", plan)];
     if (kit.offline()) return [pair(...fields)];
+    function clearTrial() {
+      if (!trial) return;
+      trial = null;
+      result.replaceChildren();
+      // The approved base may have different checks from the draft.
+      schedule(0);
+    }
     const read = action("secondary", async () => {
       const box = result, mine = ++reads;
       read.disabled = true;
-      trial = null;
-      result.replaceChildren();
+      clearTrial();
       say("Reading the task and its base branch…", "muted");
       // Every redraw makes a new box and every choice a new read, so a late answer has nowhere to land.
       const current = () => mine === reads && box === result && box.isConnected;
@@ -307,8 +313,7 @@ export function createRecipes(kit) {
       scenario.task = value;
       waiting?.();
       read.disabled = !value.trim();
-      trial = null;
-      result.replaceChildren();
+      clearTrial();
       say("");
     }, {blank: "Any task", hint: "Task ID", name: "Task"});
     return [div("flow-conditions", label("Task", task), ...fields), div("editor-buttons", read,
