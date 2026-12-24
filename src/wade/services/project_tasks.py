@@ -21,7 +21,7 @@ from wade.models.config import ProviderID
 from wade.models.continuity import Checkout
 from wade.models.recipe import DeliveryConfig
 from wade.models.task import Task, TaskDependency, TaskState, parse_dependency_refs
-from wade.models.task_creation import TaskDraft, TaskPreview
+from wade.models.task_creation import PreviewKey, TaskDraft, TaskPreview
 from wade.providers.base import AbstractTaskProvider
 from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
@@ -272,11 +272,39 @@ def _publish(source: Project, title: str, body: str, labels: list[str]) -> Task:
 _DRAFTS = (*personal.PERSONAL, "task-drafts")
 
 
-def _binding(selected: Registration, source: Project) -> str:
+def _chat_project(repo: str) -> Registration:
+    selected = daily.selection(repo)
+    if not selected.chat_tasks:
+        raise ValueError(
+            "Task creation in chat was not included in this registration. "
+            "Review wade repo add . in the project checkout first."
+        )
+    return selected
+
+
+def _proposal(
+    selected: Registration,
+    source: Project,
+    title: str,
+    body: str,
+    labels: list[str],
+    expires: datetime,
+) -> tuple[PreviewKey, TaskPreview]:
     if (source.root, source.checkout.common_dir) != (selected.root, selected.common_dir):
         raise ValueError("The registered checkout changed. Run wade repo add again.")
-    records = (selected, source.config.provider, source.rules)
-    return hashlib.sha256(b"\n".join(row.model_dump_json().encode() for row in records)).hexdigest()
+    title, body, labels = _contents(source, title, body, labels)
+    name = source.config.provider.name
+    preview = TaskPreview(
+        project=selected.alias,
+        provider=name,
+        destination=source.scope,
+        list_id=_list(source) if name == ProviderID.CLICKUP else None,
+        draft=TaskDraft(title=title, body=body, labels=tuple(labels)),
+        expires=expires,
+    )
+    records = (selected, source.config.provider, source.rules, preview)
+    key = hashlib.sha256(b"\n".join(row.model_dump_json().encode() for row in records)).hexdigest()
+    return PreviewKey(id=key, expires=expires), preview
 
 
 def _filename(selected: Registration) -> str:
@@ -285,46 +313,36 @@ def _filename(selected: Registration) -> str:
 
 
 def preview_task(repo: str, title: str, body: str, labels: list[str]) -> tuple[str, TaskPreview]:
-    """In a tool, show the complete proposal before asking for a conversational decision."""
-    selected = daily.selection(repo)
+    """Store a digest and expiry only. The assistant still has the original arguments."""
+    selected = _chat_project(repo)
     with access(selected.root, extra=personal.exclusions(selected)) as source:
-        title, body, labels = _contents(source, title, body, labels)
-        name = source.config.provider.name
-        proposal = TaskPreview(
-            project=selected.alias,
-            provider=name,
-            destination=source.scope,
-            list_id=_list(source) if name == ProviderID.CLICKUP else None,
-            draft=TaskDraft(title=title, body=body, labels=tuple(labels)),
-            expires=datetime.now(UTC) + timedelta(hours=1),
-            binding=_binding(selected, source),
+        key, proposal = _proposal(
+            selected, source, title, body, labels, datetime.now(UTC) + timedelta(hours=1)
         )
-    data = proposal.model_dump_json().encode()
     home = Path.home()
     with safe_state.hold_state_file(home, _DRAFTS, "lock"):
-        if not safe_state.atomic_write_state_file(home, _DRAFTS, _filename(selected), data):
-            raise ValueError("Cannot save the task preview. Check its size and ~/.wade/personal.")
-    return hashlib.sha256(data).hexdigest(), proposal
+        if not safe_state.atomic_write_state_file(
+            home, _DRAFTS, _filename(selected), key.model_dump_json().encode()
+        ):
+            raise ValueError("Cannot save the task preview ID. Check ~/.wade/personal.")
+    return key.id, proposal
 
 
-def apply_task(repo: str, identifier: str) -> Task:
+def apply_task(repo: str, identifier: str, title: str, body: str, labels: list[str]) -> Task:
     """The host collects a yes. WADE binds it to one exact, single-use create operation."""
-    selected = daily.selection(repo)
+    selected = _chat_project(repo)
     home, name = Path.home(), _filename(selected)
     with access(selected.root, extra=personal.exclusions(selected)) as source:
         with safe_state.hold_state_file(home, _DRAFTS, "lock"):
             data = safe_state.read_state_file(home, _DRAFTS, name)
-            if not data or hashlib.sha256(data).hexdigest() != identifier:
+            stored = PreviewKey.model_validate_json(data) if data else None
+            if not stored or stored.id != identifier:
                 raise ValueError("Task preview changed or already used. Check the tracker first.")
-            proposal = TaskPreview.model_validate_json(data)
-            if proposal.expires <= datetime.now(UTC):
+            if stored.expires <= datetime.now(UTC):
                 raise ValueError("Task preview expired. Preview it again.")
-            if (proposal.binding, proposal.destination, proposal.project) != (
-                _binding(selected, source),
-                source.scope,
-                selected.alias,
-            ):
-                raise ValueError("The tracker changed. Preview the task again.")
+            key, proposal = _proposal(selected, source, title, body, labels, stored.expires)
+            if key != stored:
+                raise ValueError("The task or tracker changed. Preview edits again.")
             # Consume before contacting the tracker. A lost response must not create two tasks.
             if not safe_state.delete_state_file(home, _DRAFTS, name):
                 raise ValueError("Cannot consume this preview. No task created.")

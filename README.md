@@ -335,9 +335,9 @@ leaving every description unchanged.
 
 For [creation in chat](#create-a-task-from-chat), the assistant can run
 `wade task create --repo payments --preview --json --title "Describe retry limits"`.
-After you approve the exact draft, it runs
-`wade task create --repo payments --apply ID --json` with the returned
-preview ID. Use the project alias even from another directory. Creation
+After you approve the exact draft, it repeats the same command, changing
+only `--preview` to `--apply ID` with the returned preview ID.
+Use the project alias even from another directory. Creation
 always uses the project's configured tracker, including when personal reads
 use a different one. The regular `task create` command still asks in the terminal.
 
@@ -854,7 +854,7 @@ test the retry”. Later, even in a different tool, ask “resume PAY-142” or
 off on PR 107”, the skill uses `wade resume --pr 107 --json` to inspect
 the handoff without continuing a managed run.
 
-| Read-only view | Claude Code | Codex | Cursor |
+| Shortcut | Claude Code | Codex | Cursor |
 | --- | --- | --- | --- |
 | Status | `/wade:status` | `$wade:status` | `/wade-status` |
 | Today | `/wade:today` | `$wade:today` | `/wade-today` |
@@ -870,7 +870,8 @@ In Review” or “remind me in two hours”. Plain issues and Markdown tasks
 support verified closure.
 
 The skill calls the installation you used for setup. It can apply a
-[verified status change](#keep-a-task-in-sync) in chat. For a managed
+[verified status change](#keep-a-task-in-sync) or [create a task](#create-a-task-from-chat)
+you approve in chat. Status, Today, Next and Standup are read-only shortcuts. For a managed
 recipe, ask for `wade implement` and confirm the launch in a terminal.
 A standup stays in your conversation. The tool can read the command
 results, including task and PR details.
@@ -925,8 +926,8 @@ Inside a coding tool, use the Oracle shortcut above. It answers in the
 current conversation with the current model. Refresh an existing skill
 installation with `wade repo add .` and reload the tool.
 
-Both entry points start from WADE's ranking and can check individual
-tasks and dependencies. The assistant can weigh a constraint you give it
+Oracle starts from WADE's ranking and can check individual tasks.
+The assistant can weigh a constraint you give it
 and recommend a different next step. It can also offer a command to
 resume work or preview delivery. The usual approvals still apply.
 
@@ -961,12 +962,15 @@ You submit the public report on GitHub. A registered WADE checkout can
 also use its normal project tracker.
 
 In Claude Code, Codex or Cursor, use the WADE or Oracle skill to draft
-and approve the task in the conversation. WADE keeps one pending preview
-per registered project in `~/.wade/personal/task-drafts/`. An edit replaces
-it. The ID expires after an hour and is consumed before the write. The CLI
-checks the content and destination and trusts the assistant to obtain
-your explicit yes. It cannot authenticate a chat reply. Check the tracker
-before retrying an interrupted creation.
+and approve the task in the conversation. **For an existing project**,
+review `wade repo add .` in its checkout once and reload your coding tool.
+Setup lets assistants create tasks on the project's tracker. WADE trusts
+the assistant to obtain your explicit yes. It cannot authenticate a chat reply.
+
+WADE keeps only a digest and expiry in `~/.wade/personal/task-drafts/`.
+The latest preview per project is valid for an hour. The CLI verifies
+the exact content and destination and consumes the ID before the write.
+Check the tracker before retrying an interrupted creation.
 
 ### See your day and link existing work
 

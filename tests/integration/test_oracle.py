@@ -118,6 +118,7 @@ def test_crossby_launch_from_private_home_and_in_place_reads(
     args = (home / "args").read_text()
     assert "opus" in args and "high" in args and question in args
     assert "oracle --json --repo ui" in args and "New alert" not in args
+    assert "reads and task creation scoped to --repo ui" in args
     skill = (root / ".agents/skills/wade-oracle/SKILL.md").read_text()
     assert skill in args and "oracle --json\n" not in args
     assert question not in skill and "--repo ui" not in skill

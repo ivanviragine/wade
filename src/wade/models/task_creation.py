@@ -26,4 +26,10 @@ class TaskPreview(Settings):
     list_id: str | None
     draft: TaskDraft
     expires: AwareDatetime
-    binding: str  # The registration, project tracker and applicable exclusions.
+
+
+class PreviewKey(Settings):
+    """Only a digest and expiry live on disk. Neither grants consent."""
+
+    id: str
+    expires: AwareDatetime

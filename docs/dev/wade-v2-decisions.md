@@ -797,8 +797,12 @@ even without a local WADE checkout. The developer checks privacy before
 opening the link and submits the report on GitHub.
 
 **Confirm a specific draft in a coding tool.** Like a status move, this
-trusts the assistant to ask and interpret the answer. Bind a one-hour
-preview to the exact contents and project tracker. Replacing a draft
+trusts the assistant to ask and interpret the answer. Include this in
+the existing registration confirmation. A project previously registered
+for activity alone should not silently gain permission to publish content.
+Bind a one-hour preview to the exact contents and project tracker.
+Repeat the fields with the ID so WADE can verify the draft without keeping
+a private title or description after the conversation. Replacing a draft
 invalidates its earlier ID. Consume it before the write so a lost reply
 cannot turn a retry into a duplicate. Changing existing tasks, commenting
 and starting work keep their own permission rules.

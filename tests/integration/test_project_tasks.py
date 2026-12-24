@@ -549,9 +549,10 @@ def test_chat_draft_uses_the_project_tracker_and_only_its_last_preview(
     file = registered_tracker / "ISSUES.md"
     first = json.loads(invoke(*args, "--title", "Draft", "--preview"))
     text = "On Settings\n\nKeep the configured model."
-    final = json.loads(
-        invoke(*args, "--title", "  Model resets  ", "--body", text, "--label", "bug", "--preview")
-    )
+    args += ("--title", "  Model resets  ", "--body", text, "--label", "bug")
+    final = json.loads(invoke(*args, "--preview"))
+    [receipt] = (Path.home() / ".wade/personal/task-drafts").glob("*.json")
+    assert json.loads(receipt.read_text()) == {"id": final["id"], "expires": final["expires"]}
     assert final["draft"] == {"title": "Model resets", "body": text, "labels": ["bug"]}
     assert (final["project"], final["provider"], final["destination"]) == (
         "api",
@@ -560,7 +561,8 @@ def test_chat_draft_uses_the_project_tracker_and_only_its_last_preview(
     )
     assert "binding" not in final and final["list_id"] is None
     assert "changed" in invoke(*args, "--apply", first["id"], code=1)
-    assert "Preview edits" in invoke(*args, "--apply", final["id"], "--title", "Changed", code=2)
+    assert "Preview edits" in invoke(*args, "--apply", final["id"], "--label", "Changed", code=1)
+    assert "Choose" in invoke(*args, "--apply", final["id"], "--preview", code=2)
     assert "changed" in invoke(*args, "--apply", "not-a-preview", code=1)
     assert file.read_text() == TASKS
     assert json.loads(invoke(*args, "--apply", final["id"]))["title"] == "Model resets"
@@ -569,12 +571,24 @@ def test_chat_draft_uses_the_project_tracker_and_only_its_last_preview(
     assert not (registered_tracker / "PERSONAL.md").exists()
 
 
+def test_preview_shows_the_file_and_catches_later_edits(registered_tracker: Path) -> None:
+    path = Path("draft.md")
+    path.write_text("Changing the theme\nresets the language.")
+    args = ("task", "create", "--repo", "api", "--title", "Language", "--body-file", str(path))
+    message = invoke(*args, "--preview")
+    assert "api · markdown" in message and path.read_text() in message
+    identifier = message.split("--apply ")[-1].strip()
+    path.write_text("Different text")
+    assert "Preview edits" in invoke(*args, "--apply", identifier, code=1)
+    assert (registered_tracker / "ISSUES.md").read_text() == TASKS
+
+
 def test_chat_draft_rechecks_registration_and_delivery_destination(
     registered_tracker: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(registered_tracker)
-    args = ("task", "create", "--json")
-    pending = json.loads(invoke(*args, "--repo", ".", "--title", "Only here", "--preview"))
+    args = ("task", "create", "--json", "--title", "Only here")
+    pending = json.loads(invoke(*args, "--repo", ".", "--preview"))
     config = registered_tracker / ".wade.yml"
     config.write_text("version: 3\nprovider: {name: markdown, settings: {path: OTHER.md}}\n")
     git(registered_tracker, "commit", "-am", "Switch tracker")
@@ -583,11 +597,25 @@ def test_chat_draft_rechecks_registration_and_delivery_destination(
     assert (registered_tracker / "ISSUES.md").read_text() == TASKS
 
 
+def test_old_registration_does_not_silently_enable_in_tool_creation(
+    registered_tracker: Path,
+) -> None:
+    args = ("task", "create", "--repo", "api", "--json", "--title", "Fix retries")
+    pending = json.loads(invoke(*args, "--preview"))
+    state = personal.registry()
+    [enabled] = state.projects
+    earlier = type(enabled).model_validate(enabled.model_dump(exclude={"chat_tasks"}))
+    personal.save_registry(state.model_copy(update={"projects": (earlier,)}))
+    assert "repo add" in invoke(*args, "--preview", code=1)
+    assert "repo add" in invoke(*args, "--apply", pending["id"], code=1)
+    assert (registered_tracker / "ISSUES.md").read_text() == TASKS
+
+
 def test_chat_creation_needs_a_fresh_preview(
     registered_tracker: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    args = ("task", "create", "--repo", "api", "--json")
-    pending = json.loads(invoke(*args, "--title", "Fix retries", "--preview"))
+    args = ("task", "create", "--repo", "api", "--json", "--title", "Fix retries")
+    pending = json.loads(invoke(*args, "--preview"))
     later = datetime.now(UTC) + timedelta(hours=1)
     monkeypatch.setattr(project_tasks, "datetime", Mock(now=Mock(return_value=later)))
     assert "expired" in invoke(*args, "--apply", pending["id"], code=1)
@@ -606,8 +634,8 @@ def test_chat_creation_cannot_replay_after_lost_clickup_response(
     post = Mock(side_effect=TimeoutError)
     monkeypatch.setattr(HTTPClient, "post", post)
     monkeypatch.setenv("CLICKUP_API_TOKEN", "dummy")
-    args = ("task", "create", "--repo", "api", "--json")
-    pending = json.loads(invoke(*args, "--title", "Fix retries", "--preview"))
+    args = ("task", "create", "--repo", "api", "--json", "--title", "Fix retries")
+    pending = json.loads(invoke(*args, "--preview"))
     assert (pending["provider"], pending["destination"], pending["list_id"]) == (
         "clickup",
         "team",

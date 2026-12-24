@@ -97,7 +97,10 @@ def create(
         help="Prepare a task for chat. Replaces the project's previous preview.",
     ),
     apply: str | None = typer.Option(
-        None, "--apply", metavar="ID", help="Create the exact task you approved in chat, once."
+        None,
+        "--apply",
+        metavar="ID",
+        help="Repeat the exact draft fields to create a task approved in chat, once.",
     ),
     json_output: bool = typer.Option(
         False, "--json", help="Return the preview or created task as JSON."
@@ -106,21 +109,8 @@ def create(
     """Preview a task and confirm its creation on the configured tracker."""
     if repo is not None and not (preview or apply is not None):
         raise typer.BadParameter("Use --repo with --preview or --apply ID.")
-    if apply is not None and (
-        preview or title is not None or body is not None or body_file is not None or label
-    ):
-        raise typer.BadParameter("Use --apply ID with only --repo and --json. Preview edits again.")
-    if apply is not None:
-        try:
-            created = project_tasks.apply_task(repo or ".", apply)
-        except SETUP_ERRORS as exc:
-            typer.echo(literal(str(exc)), err=True)
-            raise typer.Exit(1) from None
-        if json_output:
-            typer.echo(created.model_dump_json(include={"id", "url", "title"}))
-        else:
-            typer.echo(literal(f"Created {created.id} · {created.title}"))
-        return
+    if apply is not None and preview:
+        raise typer.BadParameter("Choose --preview or --apply ID.")
     if not title:
         raise typer.BadParameter("Supply --title for the new task.")
     if body_file is not None and body is not None:
@@ -130,26 +120,34 @@ def create(
         if preview:
             key, proposed = project_tasks.preview_task(repo or ".", title, content, label or [])
             if json_output:
-                typer.echo(
-                    json.dumps({"id": key, **proposed.model_dump(mode="json", exclude={"binding"})})
-                )
+                typer.echo(json.dumps({"id": key, **proposed.model_dump(mode="json")}))
             else:
-                typer.echo(literal(proposed.model_dump_json(indent=2, exclude={"binding"})))
-                typer.echo(
-                    shlex.join(
-                        ["wade", "task", "create", "--repo", proposed.project, "--apply", key]
-                    )
-                )
+                target = [proposed.project, proposed.provider, proposed.destination]
+                if proposed.list_id:
+                    target.append(f"list {proposed.list_id}")
+                typer.echo(literal(" · ".join(target)))
+                typer.echo(literal(proposed.draft.title))
+                if proposed.draft.labels:
+                    typer.echo("Labels · " + literal(", ".join(proposed.draft.labels)))
+                if proposed.draft.body:
+                    typer.echo("\n".join(literal(line) for line in proposed.draft.body.split("\n")))
+                typer.echo(f"To create, repeat the command replacing --preview with --apply {key}")
             return
+        if apply is not None:
+            created = project_tasks.apply_task(repo or ".", apply, title, content, label or [])
+        else:
+            with _tracker() as source:
+                created = project_tasks.create(
+                    source, title, content, label or [], body_file=body_file
+                )
     except SETUP_ERRORS as exc:
         typer.echo(literal(str(exc)), err=True)
         raise typer.Exit(1) from None
-    with _tracker() as source:
-        created = project_tasks.create(source, title, content, label or [], body_file=body_file)
-        if json_output:
-            typer.echo(created.model_dump_json(include={"id", "url", "title"}))
-            return
-        typer.echo(literal(f"Created {created.id} · {created.title}"))
+    if json_output:
+        typer.echo(created.model_dump_json(include={"id", "url", "title"}))
+        return
+    typer.echo(literal(f"Created {created.id} · {created.title}"))
+    if apply is None:
         typer.echo(shlex.join(["wade", "implement", created.id]))
 
 

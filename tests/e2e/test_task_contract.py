@@ -55,3 +55,27 @@ def test_create_update_and_readback(tracker: Path, mock_gh_cli: MockGhCli) -> No
     for args in _read_gh_log(mock_gh_cli["log_file"]):
         if args[0] == "issue":
             assert args[args.index("--repo") + 1] == "github.com/test/e2e-project"
+
+
+def test_oracle_files_one_issue_from_another_directory(
+    tracker: Path, mock_gh_cli: MockGhCli
+) -> None:
+    registered = _run(["repo", "add", "--as", "demo", "--no-hooks"], tracker, confirmed=True)
+    assert registered.returncode == 0, registered.stderr
+    args = ["task", "create", "--repo", "demo", "--json", "--title", "Keep the theme"]
+    env = {"GH_REPO": "unrelated/project", "CODEX_CLI": "1"}
+    before = mock_gh_cli["state_file"].read_bytes()
+    review = _run([*args, "--preview"], tracker.parent, env)
+    assert review.returncode == 0, review.stderr
+    draft = json.loads(review.stdout)
+    assert draft["destination"] == "github.com/test/e2e-project"
+    assert mock_gh_cli["state_file"].read_bytes() == before
+    apply = [*args, "--apply", draft["id"]]
+    created = _run(apply, tracker.parent, env)
+    assert created.returncode == 0, created.stderr
+    assert json.loads(created.stdout)["url"] == "https://github.com/test/e2e-project/issues/22"
+    assert _run(apply, tracker.parent, env).returncode != 0
+    writes = [
+        args for args in _read_gh_log(mock_gh_cli["log_file"]) if args[:2] == ["issue", "create"]
+    ]
+    assert len(writes) == 1 and "github.com/test/e2e-project" in writes[0]

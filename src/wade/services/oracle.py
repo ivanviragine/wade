@@ -189,7 +189,9 @@ def converse(choice: OracleChoice, alias: str | None, question: str | None) -> i
     prompt = load_prompt_template("oracle.md").format(
         skill=skill,
         briefing=shlex.join(args),
-        scope=f"Keep all reads scoped to --repo {alias}." if alias else "Use registered projects.",
+        scope=f"Keep all reads and task creation scoped to --repo {alias}."
+        if alias
+        else "Use registered projects.",
         question=question or OPENING,
     )
     code = adapter.launch(

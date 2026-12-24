@@ -142,8 +142,11 @@ The tab holds a proposed `TaskDraft`. Review uses the same Tasks job,
 facts, question and readback as manual creation, even over a running
 terminal. The separate public WADE bug form opens only on a developer
 click. An assistant in a coding tool uses `task create --preview` followed
-by a conversational decision. A private preview binds a normalized task
-to its registration, project tracker, destination and exclusions. Replace
+by a conversational decision. The registration confirmation covers this
+trust for the named project. Older registrations need a refresh before
+agents can create tasks. The preview binds the normalized task fields
+to the registration, project tracker, destination and exclusions. Keep
+only its digest and expiry on disk and verify the repeated fields. Replace
 the previous preview for that project under the same lock used to consume
 it. Consume the exact ID before the provider call so a lost response cannot
 replay it. The host is responsible for collecting the developer's yes.

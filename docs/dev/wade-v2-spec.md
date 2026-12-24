@@ -141,7 +141,7 @@ This guards against accidental self-approval. It cannot isolate a hostile proces
 
 **Status exception.** Let the developer request or confirm a verified task move, including closure, directly in chat. The agent can invoke `task update --status … --apply` or `task close … --apply` without a terminal. This trusts the agent to interpret the conversation. It grants no approval for launch, publication, merge, comments, task content or changing the linked task.
 
-**Task creation exception.** An assistant may show the complete `task create --preview` result and ask for a decision inside the tool. Only after a clear yes may it use `task create --apply` for that single preview. A revision needs another preview and decision. WADE trusts the assistant to interpret the reply and binds the write to the displayed project, tracker and draft. Check an uncertain result before trying again.
+**Task creation exception.** Include the trust decision for each project in the normal registration confirmation. An assistant may show the complete `task create --preview` result and ask for a decision inside the tool. Only after a clear yes may it repeat the same fields with `task create --apply ID` for that single preview. A revision needs another preview and decision. WADE trusts the assistant to interpret the reply and binds the write to the displayed project, tracker and draft. Check an uncertain result before trying again.
 
 ### Service boundaries
 
@@ -260,8 +260,9 @@ Ship one WADE skill for Claude Code, Codex and Cursor. It works in ordinary sess
 | What needs attention today? | `wade today` | `/wade:today` | `$wade:today` | `/wade-today` |
 | What should I do next? | `wade next` | `/wade:next` | `$wade:next` | `/wade-next` |
 | Prepare my standup | `wade standup` | `/wade:standup` | `$wade:standup` | `/wade-standup` |
+| Discuss priorities or draft a task | `wade oracle` | `/wade:oracle` | `$wade:oracle` | `/wade-oracle` |
 
-Verify shortcut names on each host and show the installed forms at setup. If unavailable, use the general skill or CLI.
+Oracle is a separate conversational shortcut. It uses the current assistant in the tool and can create a task under the [task creation exception](#who-can-approve). Verify shortcut names on each host and show the installed forms at setup. If unavailable, use the general skill or CLI.
 
 - **Read.** Call the CLI from the developer's checkout. Preserve the scope, sources and limitations in its answer. No extra model call is needed. A standup stays in the conversation.
 - **Act.** “Park this” saves the current work. “Resume PR 107” first inspects [`wade resume --pr 107 --json`](#resume-by-pr-number). Relay any managed continuation to the developer’s terminal. “Link this to PAY-142” records a local association. “Start issue 42” uses `wade start 42` in this checkout. For an explicit managed run or recipe, show the [approval preview](#who-can-approve) and the matching terminal command. If a writer is active, show where to continue.

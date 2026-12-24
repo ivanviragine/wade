@@ -64,7 +64,7 @@ export function taskCard(changed, created) {
     }, editing ? "Preview" : "Edit");
     form = el("fieldset", "plan-fields", div("between", span("eyebrow", icon("task"), "Task draft"), edit),
       ...parts, field("Destination", picker),
-      report && el("p", "gap", "Remove private details. The title, description and WADE version will go into a GitHub link. Submit the public report on GitHub."),
+      report && el("p", "gap", "Remove private details first. Opening the form sends the title, description and WADE version to GitHub. Submit the public report there."),
       !report && !names().length && muted("Register a project to create a task here."),
       state.data?.offline && muted("Run wade ui online to create tasks."),
       div("between", action("text-button", () => set(null), "Discard"), review));

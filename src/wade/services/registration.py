@@ -121,6 +121,7 @@ def add(
             root=root,
             common_dir=common,
             alias=name,
+            chat_tasks=True,
             exclude=filters,
             provider=provider
             or (previous.provider if previous and not use_project_tracker else None),
@@ -182,6 +183,11 @@ def describe(change: PersonalChange, *, only: Path | None = None) -> list[str]:
             continue
         mode = "hooks on" if change.after.enabled and project.hooks else "hooks off"
         lines.append(f"  {project.alias} · {project.root} · {mode}")
+        if project.chat_tasks:
+            lines.append(
+                "  Allow assistants to create tasks on the project tracker. "
+                "WADE trusts the assistant to ask for your approval in chat."
+            )
         if project.exclude.paths:
             lines.append("  Excluding " + ", ".join(project.exclude.paths))
         try:
@@ -203,7 +209,9 @@ def describe(change: PersonalChange, *, only: Path | None = None) -> list[str]:
             if old.directory not in requested
         ]
     if change.skill_targets:
-        lines.append("Personal WADE skill · status, today, next and standup across projects.")
+        lines.append(
+            "Personal WADE skill · Oracle, status, today, next and standup across projects."
+        )
         lines += [f"  {target.host} · {target.directory}" for target in change.skill_targets]
         lines.append("Works with hooks off. The tool sees requested task and PR details.")
     if change.refresh_hosts and change.after.installed:

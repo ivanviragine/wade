@@ -104,7 +104,7 @@ def test_native_conversation_is_read_only_and_shows_only_real_references(
     [
         ("demo", "007", "Only after timeout."),
         ("demo", "008", "unavailable or excluded"),
-        ("demo", None, "open"),
+        ("demo", None, '"open": [["007", "Fix retries"]], "truncated": false'),
         ("other", "007", "Outside the available scope"),
     ],
 )
@@ -205,6 +205,7 @@ def test_stop_only_interrupts_the_active_turn(monkeypatch: pytest.MonkeyPatch) -
         ui.attended = True
         send = pool.submit(tab.post, "/api/chat", json=TURN, timeout=10)
         assert waiting.wait(5)
+        tab.post("/api/today").raise_for_status()  # The turn cannot hold the dashboard lock.
         tab.post("/api/chat", json={"id": "2" * 32, "action": "stop"}).raise_for_status()
         assert not send.done()
         assert "still answering" in tab.post("/api/chat", json=TURN).text

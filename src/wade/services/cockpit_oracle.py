@@ -78,6 +78,11 @@ def perform(op: OracleOperation) -> str:
             Fact(label="Assistant", value=chosen),
             Fact(label="Reads", value=op.alias or "All registered repositories"),
             Fact(
+                label="Task creation",
+                value="For projects set up for chat, WADE trusts this assistant to show "
+                "the draft and ask for your approval before creating it.",
+            ),
+            Fact(
                 label="Access",
                 value="The assistant keeps its own permissions. "
                 "It can send your question and what it reads to its provider.",

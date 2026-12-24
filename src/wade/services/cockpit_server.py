@@ -94,7 +94,7 @@ _LIMITS = {
     "/api/tasks": 512 * 1024,  # A long description, escaped.
     "/api/launch": 64 * 1024,
     "/api/oracle": 64 * 1024,
-    "/api/chat": 512 * 1024,
+    "/api/chat": 2 * 1024 * 1024,  # Eight exchanges and one draft, including JSON escaping.
     "/api/status": 4096,
 }
 
