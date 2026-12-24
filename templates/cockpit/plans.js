@@ -228,17 +228,18 @@ export function planPage(alias, id) {
 // What the developer typed for the version on screen. Text for an older one is offered back.
 function unsent(plan) {
   let kept = edits.get(plan.id);
-  let stale = null;
+  let stale = kept?.stale || [];
   if (kept && kept.updated !== plan.updated) {
-    // Only an action that claimed the plan saved this text in it.
-    if (typed(kept) && !jobById(kept.job)?.claimed) stale = kept;
+    if (typed(kept)) stale = [...stale, kept];
     kept = null;
   }
   if (!kept) {
     kept = {updated: plan.updated, members: {}, levels: {}, note: plan.note, saved: plan.note, text: "", open: false,
-      drafts: false, job: null, stale};
+      drafts: false, job: null};
     edits.set(plan.id, kept);
   }
+  // An action can own the plan, save a new version and still fail before it uses this text.
+  kept.stale = stale.filter(old => !jobById(old.job)?.applied);
   // An action that ended without a new version changed nothing. The text counts as unsent again.
   if (kept.job && jobById(kept.job)?.live === false) kept.job = null;
   return kept;
@@ -265,7 +266,7 @@ function drawPlan(plan) {
   const lock = () => {
     for (const node of main.querySelectorAll("fieldset")) node.disabled = Boolean(planJob(plan.id));
   };
-  main.append(running, ...staleText(plan, kept),
+  main.append(running, ...staleText(kept),
     plan.feedback && el("section", "panel panel-body", subhead("fail", "What to change"),
       el("p", "prose", plan.feedback)), next, tasks);
   showTasks();
@@ -300,9 +301,12 @@ function drawPlan(plan) {
   div("layout", main, rail));
 }
 
-function staleText(plan, kept) {
-  if (!kept.stale) return [];
-  const old = kept.stale;
+function staleText(kept) {
+  // A running action can still use its text. The page reads the plan again once it ends.
+  return kept.stale.filter(old => !jobById(old.job)?.live).map(old => staleBox(kept, old));
+}
+
+function staleBox(kept, old) {
   const estimates = Object.entries(old.levels).map(([name, level]) => name + " · " + levels[level]).join("\n");
   const parts = [["Pasted plan", old.text], ["Note", old.note !== old.saved && old.note],
     ...Object.entries(old.members), ["Estimates", estimates]].filter(([, text]) => text);
@@ -310,8 +314,11 @@ function staleText(plan, kept) {
     muted("Your earlier text is below. Copy what you still need into the current version."),
     ...parts.map(([name, text]) => el("details", "", el("summary", "", name), el("pre", "note", text),
       copyButton(text, "Copy text"))),
-    div("actions", action("secondary", () => { kept.stale = null; box.remove(); }, "Discard my earlier text")));
-  return [box];
+    div("actions", action("secondary", () => {
+      kept.stale = kept.stale.filter(other => other !== old);
+      box.remove();
+    }, "Discard my earlier text")));
+  return box;
 }
 
 function nextStep(plan, kept, offers, target) {

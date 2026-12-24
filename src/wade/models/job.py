@@ -136,6 +136,7 @@ class Job(BaseModel):
     terminal: JobTerminal | None = None
     run_id: str | None = None
     plan_id: str | None = None
+    applied: bool = False  # The plan now holds the edit that this action carried.
     branch: str | None = None
     message: str = ""
 
