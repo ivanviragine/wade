@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,15 @@ from tests.integration import test_cockpit_settings, test_daily
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_cockpit_settings import Answer
 from tests.integration.test_daily import cli
-from wade.services import job_views, jobs, oracle, oracle_session
+from wade.services import (
+    job_views,
+    job_worker,
+    jobs,
+    oracle,
+    oracle_session,
+    personal,
+    registration,
+)
 from wade.services.cockpit_server import CockpitServer
 from wade.services.delivery import terminal
 
@@ -96,6 +105,24 @@ def test_a_conversation_is_listed_where_it_belongs(finish: Answer) -> None:
         oracle_session.main(wide)
 
 
+def test_an_approval_names_one_exact_repository(
+    finish: Answer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    talk = Mock(return_value=0)
+    monkeypatch.setattr(terminal, "converse", talk)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.hosts = ui.launches = True
+        waiting = tab.post("/api/oracle", json=ASK | {"repo": "demo"}).json()
+        # Another repository must not take the alias while a question about this one is open.
+        with pytest.raises(personal.PersonalError, match="still running"):
+            registration.remove("demo")
+        cli("repo", "add", "--as", "demo", "--exclude-task", "42")
+        job_worker.main(str(Path.home()), waiting["job"])
+        ended = jobs.load(Path.home(), waiting["job"])
+        assert ended.state == "failed" and not ended.facts and not talk.called
+        registration.remove("demo")
+
+
 def test_save_the_assistant_also_offline(finish: Answer) -> None:
     save = {"action": "save", "choice": CHOICE}
     with CockpitServer(None, offline=True, quota=None) as ui, browser(ui) as tab:
@@ -106,5 +133,9 @@ def test_save_the_assistant_also_offline(finish: Answer) -> None:
         assert not oracle.settings().default
         saved = finish(tab.post("/api/oracle", json=save).json(), True)
         assert "Saved" in saved["message"] and "gpt-6.2-sol" in saved["facts"]
+        [record] = [job for job in jobs.history([Path.home()]) if job.state == "done"]
+        jobs.save(record.model_copy(update={"owner": os.getppid()}))
+        with pytest.raises(SystemExit, match="wade oracle"):
+            oracle_session.main(record.id)  # Saving a default never opens an assistant.
     default = oracle.settings().default
     assert default and default.model_dump() == CHOICE

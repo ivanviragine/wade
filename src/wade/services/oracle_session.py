@@ -14,9 +14,10 @@ from wade.utils.hangup import leave_on_hangup
 def main(job_id: str) -> int:
     job = jobs.load(Path.home(), job_id)
     # The developer approved this launch in the page, and only that action may carry it out.
-    if job.owner != os.getppid() or not isinstance(job.request, OracleOperation):
+    asked = job.request
+    if job.owner != os.getppid() or not isinstance(asked, OracleOperation) or asked.save:
         raise SystemExit("Ask Oracle from wade ui, or run wade oracle.")
-    return oracle.converse(job.request.choice, job.request.alias, job.request.question)
+    return oracle.converse(asked.choice, asked.alias, asked.question)
 
 
 if __name__ == "__main__":

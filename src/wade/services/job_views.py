@@ -47,9 +47,10 @@ def _histories(repo: str | None) -> Iterator[tuple[Registration | None, list[Job
     for common, project in _projects(repo):
         yield project, jobs.history([common])
     # Oracle is personal. A page for one repository shows only the conversations about it.
-    alias = daily.selection(repo).alias if repo else None
     mine = jobs.history([Path.home()])
-    yield None, [job for job in mine if alias in (None, job.project)]
+    if repo:
+        mine = [job for job in mine if jobs.reads(job, daily.selection(repo).common_dir)]
+    yield None, mine
 
 
 def _rules(project: Registration | None) -> Exclusions | None:

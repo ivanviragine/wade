@@ -161,6 +161,11 @@ def included(path: str, rules: Exclusions) -> bool:
     return not _paths(rules.paths).match_file(path)
 
 
+def visible_file(root: Path, path: Path, rules: Exclusions) -> bool:
+    """A file outside the checkout has no path that a filter could name."""
+    return not path.is_relative_to(root) or included(path.relative_to(root).as_posix(), rules)
+
+
 def visible_snapshot(snapshot: Snapshot, rules: Exclusions) -> Snapshot:
     changes = tuple(
         change

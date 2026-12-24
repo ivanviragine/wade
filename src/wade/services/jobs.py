@@ -156,6 +156,14 @@ def local(request: Request) -> bool:
     )
 
 
+def reads(job: Job, common: Path) -> bool:
+    """Whether a personal conversation is about this one repository."""
+    asked = job.request
+    if not isinstance(asked, OracleOperation) or not asked.project:
+        return False
+    return asked.project.common_dir == common
+
+
 def launching(common: Path) -> AbstractContextManager[None]:
     """Two servers look and start as a single step."""
     return safe_state.hold_state_file(common, _JOBS, "launch.lock")

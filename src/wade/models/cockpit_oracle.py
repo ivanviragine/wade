@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, TypeAdapter
 
-from wade.models.activity import Alias
+from wade.models.activity import Alias, Registration
 from wade.models.oracle import OracleChoice, OracleSettings
 from wade.models.recipe import Settings
 
@@ -39,7 +39,11 @@ class OracleOperation(Settings):
     kind: Literal["oracle"] = "oracle"
     root: Path
     common_dir: Path
-    alias: Alias | None = None
+    project: Registration | None = None  # An alias alone could name another repository later.
     choice: OracleChoice
     question: str = ""
     save: bool = False  # Remember the assistant instead of opening it.
+
+    @property
+    def alias(self) -> str | None:
+        return self.project.alias if self.project else None

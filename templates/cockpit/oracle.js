@@ -7,13 +7,13 @@ import {tools} from "./settings.js";
 
 const efforts = {low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max"};
 // `choice` stays null until someone changes the saved assistant for this conversation.
-const blank = () => ({question: "", repo: null, choice: null, open: false, job: null});
-let kept = blank();
+const kept = {question: "", repo: null, choice: null, open: false, job: null, sent: {}};
 
-// A running action holds the question. Afterwards only a conversation that took place does.
+// A running action holds the question it was sent. Afterwards only a conversation that took place does.
 addEventListener("beforeunload", e => {
   const job = jobById(kept.job);
-  if (kept.question.trim() && !(job && (job.live || job.state === "done"))) e.preventDefault();
+  const held = job && (job.live || job.state === "done") && kept.question === kept.sent.question;
+  if (kept.question.trim() && !held) e.preventDefault();
 });
 
 // The Today filter carries over. Settings opens the same page with the assistant's options showing.
@@ -25,7 +25,12 @@ export function askOracle() {
 
 export function oraclePage() {
   const job = jobById(kept.job);
-  if (job && !job.live) kept = {...kept, job: null, question: job.state === "done" ? "" : kept.question};
+  if (job && !job.live) {
+    // It used this question and assistant. Anything entered since then is for the next conversation.
+    if (job.state === "done" && kept.question === kept.sent.question) kept.question = "";
+    if (job.state === "done" && JSON.stringify(kept.choice) === kept.sent.choice) kept.choice = null;
+    kept.job = null;
+  }
   const body = div("", muted("Reading your assistants…"));
   load(body, "oracle", {action: "read"}, draw);
   return el("section", "panel panel-body plan-form", div("stack", muted("Ask what to pick up next, what blocks a release "
@@ -54,6 +59,9 @@ function draw({settings, repo}) {
   const summary = el("summary", "");
   const show = () => {
     const can = settings.tools[choice.tool];
+    // An update of the tool can drop what was saved for it.
+    if (!can.supports_model) model.value = choice.model = null;
+    if (!can.efforts.includes(choice.effort)) choice.effort = null;
     model.disabled = !can.supports_model;
     effort.disabled = !can.efforts.length;
     effort.replaceChildren(new Option("Tool default", ""), ...can.efforts.map(id => new Option(efforts[id] || id, id)));
@@ -68,7 +76,11 @@ function draw({settings, repo}) {
     show();
   });
   show();
-  const send = (name, extra) => begin("oracle", {action: name, choice, ...extra}, form, output, name === "ask" && kept);
+  const send = async (name, extra) => {
+    if (name === "ask") kept.sent = {question: kept.question, choice: JSON.stringify(kept.choice)};
+    await begin("oracle", {action: name, choice, ...extra}, form, output, name === "ask" && kept);
+    form.disabled = false;  // A second conversation can start beside the first.
+  };
   const options = el("details", "", summary, field("AI tool", picker), field("Model ID", model), field("Effort", effort),
     div("actions", action("secondary", () => send("save", {}), "Save as default")),
     muted("Changes apply to this conversation. Save them to use them every time."));

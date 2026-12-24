@@ -86,10 +86,8 @@ def project(path: Path, *, repo: str | None = None, extra: Exclusions | None = N
         and (config.provider.settings.get("list_id") in rules.lists)
     ):
         raise ValueError("The configured ClickUp list is excluded.")
-    if (
-        config.provider.name == ProviderID.MARKDOWN
-        and Path(scope).is_relative_to(root)
-        and not personal.included(Path(scope).relative_to(root).as_posix(), rules)
+    if config.provider.name == ProviderID.MARKDOWN and not personal.visible_file(
+        root, Path(scope), rules
     ):
         raise ValueError("The task file is excluded.")
     return Project(

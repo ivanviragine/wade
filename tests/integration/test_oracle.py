@@ -58,6 +58,21 @@ def test_shortlist_offers_scoped_evidence_without_a_model_or_checkout(
     cli("oracle", "--offline", ok=False)
 
 
+def test_the_first_read_respects_filters_and_leaves_notes_to_later_reads(project: Path) -> None:
+    (project / "tasks.md").write_text("## #001 Private plans\n\nBody\n")
+    cli("repo", "add", "--as", "api", "--provider", "markdown", "--tasks-file", "tasks.md")
+    cli("park", "--next", "Run make in /srv/private")
+    assert "/srv/private" in cli("next", "--json") + cli("status", "--json")
+    raw = cli("oracle", "--repo", "api", "--json")
+    assert "Private plans" in raw and "Resume · parked checkout" in raw
+    assert "/srv/private" not in raw
+    # The same file is off limits to the exact reads that Oracle makes afterwards.
+    cli("repo", "add", "--as", "api", "--exclude", "tasks.md")
+    for command in ("oracle", "status"):
+        shown = cli(command, "--repo", "api", "--json")
+        assert "Private plans" not in shown and "task file excluded" in shown
+
+
 def test_clickup_shortlist_pairs_the_familiar_reference_with_the_native_id(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

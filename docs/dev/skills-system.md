@@ -62,7 +62,9 @@ It invokes the pinned `oracle --json` command inside the current conversation.
 The standalone launch uses the same template, renders a generic skill under
 `~/.wade/oracle/.agents/skills/wade-oracle/` and supplies the scoped instructions
 directly through Crossby. This works even when a host uses another skill
-directory. Only the live prompt includes the question and requested project.
+directory. That skill file never includes the question or the requested project.
+Asking from the page also keeps the question in its action's private record
+under `~/.wade/delivery/`, for up to seven days after it ends.
 
 ## Project setup
 

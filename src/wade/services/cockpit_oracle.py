@@ -11,7 +11,7 @@ from wade.config.loader import ConfigError
 from wade.models.cockpit_launch import Ready
 from wade.models.cockpit_oracle import REQUEST, OracleOperation, OraclePanel, ReadOracle
 from wade.models.job import Fact
-from wade.services import approval, daily, jobs, oracle
+from wade.services import approval, cockpit_actions, daily, jobs, oracle
 from wade.services.delivery import terminal
 from wade.services.delivery.records import DeliveryError
 
@@ -21,16 +21,16 @@ def respond(repo: str | None, body: bytes, *, offline: bool) -> OraclePanel | Re
         request = REQUEST.validate_json(body)
     except ValidationError:
         raise ConfigError("Check your question, the model ID and the effort level.") from None
-    alias = daily.selection(repo).alias if repo else None
+    project = daily.selection(repo) if repo else None
     if isinstance(request, ReadOracle):
-        return OraclePanel(settings=oracle.settings(), repo=alias)
+        return OraclePanel(settings=oracle.settings(), repo=project.alias if project else None)
     save = request.action == "save"
     if offline and not save:
         raise ConfigError("Run wade ui online to ask Oracle.")
     if request.repo:
-        if alias and request.repo != alias:
+        if project and request.repo != project.alias:
             raise ConfigError("Choose a repository from this page.")
-        alias = daily.selection(request.repo).alias
+        project = daily.selection(request.repo)
     oracle.adapter_for(request.choice)
     question = "" if save else request.question.strip()
     home = Path.home()
@@ -38,7 +38,7 @@ def respond(repo: str | None, body: bytes, *, offline: bool) -> OraclePanel | Re
         request=OracleOperation(
             root=home,
             common_dir=home,
-            alias=alias,
+            project=project,
             choice=request.choice,
             question=question,
             save=save,
@@ -47,7 +47,9 @@ def respond(repo: str | None, body: bytes, *, offline: bool) -> OraclePanel | Re
         subject=oracle.describe(request.choice)
         if save
         else question.split("\n", 1)[0][:160] or oracle.OPENING,
-        command=oracle.command(request.choice, save=save, repo=alias, question=question),
+        command=oracle.command(
+            request.choice, save=save, repo=project.alias if project else None, question=question
+        ),
     )
 
 
@@ -61,12 +63,13 @@ def perform(op: OracleOperation) -> str:
             raise jobs.DeclinedError("Cancelled. Oracle settings unchanged.")
         return "Saved your personal Oracle default."
     oracle.adapter_for(op.choice)
-    scope = daily.selection(op.alias).alias if op.alias else "All registered repositories"
+    if op.project:
+        cockpit_actions.verify_registration(op.project)
     jobs.show(
         (
             Fact(label="Question", value=op.question or oracle.OPENING),
             Fact(label="Assistant", value=chosen),
-            Fact(label="Reads", value=scope),
+            Fact(label="Reads", value=op.alias or "All registered repositories"),
             Fact(
                 label="Access",
                 value="The assistant keeps its own permissions. "
@@ -76,6 +79,9 @@ def perform(op: OracleOperation) -> str:
     )
     if not approval.confirm_action(f"Start a conversation with {chosen}?", command):
         raise jobs.DeclinedError("Cancelled. No Oracle session started.")
+    if op.project:
+        # The approval named this repository. Its alias can move while the question waits.
+        cockpit_actions.verify_registration(op.project)
     job = jobs.current()
     assert job
     code = terminal.converse(

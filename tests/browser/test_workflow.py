@@ -456,10 +456,14 @@ def test_ask_oracle_and_answer_it_in_the_page(
             shell.locator("body").click()
             web.keyboard.type("why that one\n")
             expect(shell.locator("body")).to_contain_text("Noted: why that one")
+            # The next question can wait here while this conversation runs.
+            panel.get_by_role("button", name="Close panel").click()
+            web.get_by_label("Your question").fill("And after lunch?")
+            web.locator("#running").get_by_role("button").click()
             panel.get_by_role("button", name="Close session").click()
             expect(panel).to_contain_text("Conversation ended.")
             panel.get_by_role("button", name="Back to work").click()
-            expect(web.get_by_label("Your question")).to_have_value("")
+            expect(web.get_by_label("Your question")).to_have_value("And after lunch?")
 
     work_through(monkeypatch, visit)
     asked = seen.read_text()

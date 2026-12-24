@@ -10,8 +10,9 @@ from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
+from wade.models.daily import Action, Work
 from wade.models.oracle import Briefing, Candidate, OracleChoice, OracleSettings, OracleTool
-from wade.services import approval, daily, personal, personal_skills
+from wade.services import approval, daily, daily_views, personal, personal_skills
 from wade.services.delivery import runtime
 from wade.utils import safe_state
 from wade.utils.templates import load_prompt_template
@@ -21,17 +22,33 @@ _LIMIT = 12
 OPENING = "What should I do next and why?"
 
 
+def _reason(action: Action, work: Work | None) -> str:
+    """Today adds a command to run and a checkpoint's own words. Oracle reads those on request."""
+    reason = action.reason
+    if not work:
+        return reason
+    for note in daily_views.local_feedback(work):
+        reason = reason.replace(note, "Review local findings")
+    for row in work.local:
+        if row.checkpoint and row.checkpoint.next_action:
+            reason = reason.replace(row.checkpoint.next_action, "parked checkout")
+        if row.delivery and row.delivery.question_action:
+            reason = reason.replace(row.delivery.question_action, "an open question")
+    return reason
+
+
 def briefing(repo: str | None, *, offline: bool) -> Briefing:
     """Keep raw bodies, local paths and launch commands out of the first response."""
     view = daily.collect(repo, offline=offline)
     candidates = []
     for action in view.attention[:_LIMIT]:
-        task = view.work[action.work_index].task if action.work_index is not None else None
+        work = view.work[action.work_index] if action.work_index is not None else None
+        task = work.task if work else None
         candidates.append(
             Candidate(
                 project=action.project,
                 subject=action.subject,
-                reason=action.reason,
+                reason=_reason(action, work),
                 actionable=action.actionable,
                 unverified_prerequisites=action.unverified_prerequisites,
                 provider=action.task.provider if action.task else None,
