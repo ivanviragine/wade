@@ -127,3 +127,35 @@ def test_unresolvable_task_never_creates_a_replacement(
     )
     assert result.returncode and all(row["method"] == "GET" for row in clickup.log())
     assert not clickup.state()["tasks"] and not _read_gh_log(mock_gh_cli["log_file"])
+
+
+def test_oracle_draft_targets_the_project_list_and_returns_the_native_id(
+    e2e_repo: Path, mock_gh_cli: MockGhCli, clickup: ClickUp
+) -> None:
+    _ok(
+        _wade(
+            ["repo", "add", "--as", "demo", "--no-hooks"],
+            e2e_repo,
+            clickup,
+            WADE_MOCK_CLICKUP_CONFIRM="yes",
+        )
+    )
+    args = [
+        "task",
+        "create",
+        "--repo",
+        "demo",
+        "--json",
+        "--title",
+        "Theme changed",
+        "--body",
+        "After refresh.",
+    ]
+    review = _ok(_wade([*args, "--preview"], e2e_repo.parent, clickup))
+    draft = json.loads(review.stdout)
+    assert draft["destination"] == "team-1" and draft["list_id"] == "list-1"
+    assert not clickup.state()["tasks"]
+    applied = _ok(_wade([*args, "--apply", draft["id"]], e2e_repo.parent, clickup))
+    assert json.loads(applied.stdout)["id"] == OPAQUE
+    assert list(clickup.state()["tasks"]) == [OPAQUE]
+    assert not _read_gh_log(mock_gh_cli["log_file"])

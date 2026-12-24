@@ -126,6 +126,7 @@ def test_new_checkout_from_preview_to_personal_registration(
         result = finish(register, True)
         assert result["state"] == "done" and f"demo · {project} · hooks on" in result["facts"]
         assert personal.by_alias("demo").hooks
+        assert personal.by_alias("demo").chat_tasks
         assert settings(tab, "projects")["projects"][0]["key"] == "demo"
         assert (
             tab.post("/api/settings", json={"project": ".", "action": "inspect"}).status_code == 400
@@ -265,19 +266,32 @@ def test_existing_personal_connection_can_return_to_project_settings(
         refresh(tab)
         assert settings(tab, "projects")["projects"][0]["personal_tracker"] == "clickup"
         revision = settings(tab, "inspect", "client")["config"]["revision"]
-        params = dict(alias="client", hooks=True, revision=revision, use_project_tracker=True)
+        params = dict(
+            alias="client",
+            hooks=True,
+            chat_tasks=False,
+            revision=revision,
+            use_project_tracker=True,
+        )
         response = settings(tab, "register", "client", **params)
         assert "--hooks" in response["command"] and "--use-project-tracker" in response["command"]
+        assert "--no-chat-tasks" in response["command"]
         assert personal.by_alias("client").provider
         ui.hosts = True
         assert finish(settings(tab, "register", "client", **params), True)["state"] == "done"
         record = personal.by_alias("client")
         assert record.hooks and record.provider is None
+        assert not record.chat_tasks
+        assert not settings(tab, "projects")["projects"][0]["chat_tasks"]
         assert personal.tracker(record).name == "markdown"
     cli("repo", "add", "--as", "client", "--no-hooks")
     assert not personal.by_alias("client").hooks
-    cli("repo", "add", "--as", "client", "--hooks")
+    assert not personal.by_alias("client").chat_tasks
+    cli("repo", "add", "--as", "client", "--hooks", "--chat-tasks")
     assert personal.by_alias("client").hooks
+    assert personal.by_alias("client").chat_tasks
+    cli("repo", "add", "--no-chat-tasks")
+    assert personal.by_alias("client").hooks and not personal.by_alias("client").chat_tasks
 
 
 def test_discover_and_correct_existing_github_cards(board: test_board_status.Board) -> None:

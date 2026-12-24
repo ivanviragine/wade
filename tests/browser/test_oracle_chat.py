@@ -1,0 +1,230 @@
+"""Ask in place, continue on another page and approve a task without leaving the chat."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from typing import Any
+from unittest.mock import Mock
+
+import pytest
+from crossby import api
+from playwright.sync_api import expect
+
+from tests.browser.test_workflow import work_through
+from tests.integration import test_delivery_status
+from tests.integration.test_cockpit_actions import browser
+from tests.integration.test_delivery import Host
+from tests.integration.test_jobs import Page as Api
+from tests.integration.test_jobs import reload, until
+from tests.integration.test_oracle_chat import reply
+from tests.integration.test_plan_publication import tracker
+from wade.models.job import Job
+from wade.services.cockpit_server import CockpitServer
+
+
+def test_chat_revises_a_task_across_pages_and_submits_once(
+    host: Host,
+    page: Api,
+    tab: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    draft = {
+        "project": "client",
+        "title": "Language resets when the theme changes",
+        "body": "Keep the chosen language when switching themes.",
+        "labels": ["bug"],
+    }
+    revised = {
+        **draft,
+        "body": "1. Select Portuguese.\n2. Change the theme.\n\nExpected: Keep Portuguese.",
+    }
+    ask = Mock(
+        side_effect=[
+            reply(answer="Here's the draft for your review.", draft=draft),
+            reply(answer="Added the reproduction steps.", draft=revised),
+        ]
+    )
+    monkeypatch.setattr(api, "ask", ask)
+
+    def visit(ui: CockpitServer) -> None:
+        ui.attended = True
+        with tab(ui) as web:
+            chat = web.locator("#chat")
+            web.get_by_role("button", name="Settings", exact=True).click()
+            web.get_by_role("button", name="AI & models").click()
+            web.get_by_role("button", name="Ask Oracle").click()
+            expect(chat.locator("#chat-context")).to_contain_text("AI & models")
+            entry = chat.get_by_label("Message Oracle")
+            entry.fill("File a bug in client. Switching themes resets my language to English.")
+            entry.press("Enter")
+            card = chat.locator("#chat-draft")
+            expect(card).to_contain_text("Language resets")
+            assert len(tracker(host).list_tasks()) == 2
+            web.emulate_media(color_scheme="dark")
+            card.get_by_role("button", name="Edit").click()
+            card.get_by_label("Description").fill("Keep my language. I use Portuguese.")
+            entry.fill("Add steps to reproduce.")
+            entry.press("Escape")
+            expect(chat).to_be_hidden()
+            web.get_by_role("button", name="Tasks", exact=True).click()
+            web.locator("#view").get_by_role("button", name="New task").click()
+            form_title = web.locator("#view").get_by_label("Title")
+            form_title.fill("Unrelated work")
+            web.keyboard.press("Control+k")
+            expect(entry).to_have_value("Add steps to reproduce.")
+            entry.press("Enter")
+            expect(card).to_contain_text("Select Portuguese")
+            web.set_viewport_size({"width": 375, "height": 760})
+            assert chat.evaluate("d => d.scrollWidth <= d.clientWidth")
+            card.get_by_role("button", name="Review task").click()
+            expect(card.locator("dl")).to_contain_text("Markdown")
+            card.get_by_role("button", name="No", exact=True).click()
+            expect(card).to_contain_text("No tracker changes")
+            assert len(tracker(host).list_tasks()) == 2
+            card.get_by_role("button", name="Review task").click()
+            card.get_by_role("button", name="Create", exact=True).click()
+            expect(chat.get_by_role("button", name="Open task")).to_be_visible()
+            expect(card).to_be_hidden()
+            chat.get_by_role("button", name="Close Oracle").click()
+            expect(form_title).to_have_value("Unrelated work")
+
+    work_through(monkeypatch, visit)
+    assert ask.call_count == 2
+    assert "AI & models" in ask.call_args_list[0].args[0].prompt
+    assert "I use Portuguese" in ask.call_args.args[0].prompt
+    assert "Unrelated work" not in ask.call_args.args[0].prompt
+    tasks = tracker(host).list_tasks()
+    assert len(tasks) == 3 and any(
+        t.title == draft["title"] and t.body == revised["body"] for t in tasks
+    )
+
+
+def test_public_wade_report_is_a_deliberate_handoff_and_works_without_a_model(
+    host: Host, page: Api, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from urllib.parse import parse_qs, urlparse
+
+    from crossby.ai_tools import AbstractAITool
+
+    from wade import __version__
+
+    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: []))
+    with tab(page.server) as web:
+        web.evaluate("window.open = url => { window.openedDraft = url; }")
+        web.get_by_role("button", name="Ask Oracle").click()
+        chat = web.locator("#chat")
+        expect(chat).to_contain_text("Install Claude Code or Codex")
+        chat.get_by_role("button", name="New task").click()
+        card = chat.locator("#chat-draft")
+        card.get_by_label("Title").fill("Selection disappears & the form resets")
+        card.get_by_label("Description").fill("Step 1\nUnexpected #reset")
+        card.get_by_label("Destination").select_option("@wade")
+        expect(card).to_contain_text("Remove private details")
+        assert web.evaluate("!window.openedDraft")
+        card.get_by_role("button", name="Open GitHub draft").click()
+        destination = urlparse(web.evaluate("window.openedDraft"))
+        assert destination.netloc == "github.com"
+        assert destination.path == "/ivanviragine/wade/issues/new"
+        assert parse_qs(destination.query) == {
+            "title": ["Selection disappears & the form resets"],
+            "version": [__version__],
+            "template": ["bug_report.yml"],
+            "reproduce": ["Step 1\nUnexpected #reset"],
+        }
+        assert len(tracker(host).list_tasks()) == 2
+        card.get_by_role("button", name="Discard").click()
+        expect(card).to_be_hidden()
+
+
+def test_an_unanswered_job_and_a_hand_picked_destination_survive_a_chat(
+    host: Host, start: Callable[[str], Job], tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.github_view(host, monkeypatch)
+    asking = start("ask")
+    before = until(lambda: reload(asking).question)
+    # Simulate a suggestion which inadvertently picks the repository on screen.
+    ask = Mock(
+        return_value=reply(
+            draft={
+                "project": "client",
+                "title": "The button flickers",
+                "body": "When I hover.",
+                "labels": [],
+            }
+        )
+    )
+    monkeypatch.setattr(api, "ask", ask)
+    with CockpitServer("client", offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        ui.attended = True
+        web.locator("#running button").first.click()
+        panel = web.locator("#job")
+        field = panel.get_by_label("What should it do?")
+        field.fill("Unsent job answer")
+        panel.get_by_role("button", name="Ask Oracle").click()
+        chat = web.locator("#chat")
+        expect(chat.locator("#chat-context")).to_contain_text("Start task")
+        chat.get_by_role("button", name="New task").click()
+        card = chat.locator("#chat-draft")
+        card.get_by_label("Destination").select_option("@wade")
+        card.get_by_label("Description").fill("Hovering causes flicker.")
+        entry = chat.get_by_label("Message Oracle")
+        entry.fill("Give this a title.")
+        entry.press("Enter")
+        expect(card).to_contain_text("The button flickers")
+        expect(card.get_by_label("Destination")).to_have_value("@wade")
+        prompt = ask.call_args.args[0].prompt
+        assert "Hovering causes flicker." in prompt and "Unsent job answer" not in prompt
+        card.get_by_role("button", name="Discard").click()
+        chat.get_by_role("button", name="Close Oracle").click()
+        expect(field).to_have_value("Unsent job answer")
+        assert reload(asking).question == before
+
+
+def test_another_tab_can_stop_a_reply_and_reloading_releases_the_next_turn(
+    page: Api, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page.server.attended = True
+    started = threading.Event()
+    stopped = threading.Event()
+
+    def wait(request: api.AskRequest, *, cancel: threading.Event) -> api.AskResult:
+        started.set()
+        assert cancel.wait(30)
+        stopped.set()
+        return reply()
+
+    monkeypatch.setattr(api, "ask", wait)
+    with tab(page.server, refusals=1) as web:
+        web.get_by_role("button", name="Ask Oracle").click()
+        entry = web.get_by_label("Message Oracle")
+        entry.fill("First tab question")
+        entry.press("Enter")
+        assert started.wait(5)
+        entry.press("Escape")
+        other = web.context.new_page()
+        other.goto(page.server.url)
+        other.get_by_role("button", name="Ask Oracle").click()
+        second = other.get_by_label("Message Oracle")
+        second.fill("Second tab question")
+        second.press("Enter")
+        stop = other.get_by_role("button", name="Stop that reply")
+        expect(stop).to_be_visible()
+        expect(second).to_have_value("Second tab question")
+        assert not stopped.is_set()
+        stop.click()
+        expect(web.locator("#chat-status")).to_contain_text("Stopped.")
+        expect(entry).to_have_value("First tab question")
+        assert stopped.is_set()
+        started.clear()
+        stopped.clear()
+        second.press("Enter")
+        assert started.wait(5)
+        other.on("dialog", lambda dialog: dialog.accept())
+        other.reload()
+        assert stopped.wait(5)
+        monkeypatch.setattr(api, "ask", Mock(return_value=reply(answer="Ready again.")))
+        other.get_by_role("button", name="Ask Oracle").click()
+        second.fill("Can I ask again?")
+        second.press("Enter")
+        expect(other.locator("#chat-log")).to_contain_text("Ready again.")

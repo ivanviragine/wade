@@ -23,6 +23,7 @@ class LocalProject(Settings):
     alias: Alias | None
     personal_tracker: ProviderID | None = None
     hooks: bool = True
+    chat_tasks: bool = True
 
 
 class Workspace(Settings):
@@ -78,6 +79,7 @@ class Register(Settings):
     project: ProjectKey
     alias: Alias
     hooks: StrictBool
+    chat_tasks: StrictBool | None = None
     use_project_tracker: StrictBool = False
     revision: str = Field(min_length=1)
 

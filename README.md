@@ -60,6 +60,7 @@ The installer for the published package still installs v1.
 | Inspect yesterday's work | `wade status` or `wade resume --pr 107 --json` |
 | Prepare a standup | `wade standup` |
 | Compare priorities across projects | `wade oracle "Who can I unblock before lunch?"` |
+| Capture a task as you work | **Ask Oracle** on any page or “file a bug for this” in your coding tool |
 | Start with a small issue | `wade implement 42 --preview` then `wade 42` |
 | Investigate first | `wade plan --issue 42` |
 | Choose tools or adjust reviews | `wade implement 42 --edit` |
@@ -331,6 +332,14 @@ Use `--comment` to add a note without replacing the body. To change a suggested 
 use the command from `wade today` separately. `task deps` checks the declared
 links among the supplied tasks. It reports missing members and cycles,
 leaving every description unchanged.
+
+For [creation in chat](#create-a-task-from-chat), the assistant can run
+`wade task create --repo payments --preview --json --title "Describe retry limits"`.
+After you approve the exact draft, it repeats the same command, changing
+only `--preview` to `--apply ID` with the returned preview ID.
+Use the project alias even from another directory. Creation
+always uses the project's configured tracker, including when personal reads
+use a different one. The regular `task create` command still asks in the terminal.
 
 ### Compare approaches and review a plan with Comitia
 
@@ -845,7 +854,7 @@ test the retry”. Later, even in a different tool, ask “resume PAY-142” or
 off on PR 107”, the skill uses `wade resume --pr 107 --json` to inspect
 the handoff without continuing a managed run.
 
-| Read-only view | Claude Code | Codex | Cursor |
+| Shortcut | Claude Code | Codex | Cursor |
 | --- | --- | --- | --- |
 | Status | `/wade:status` | `$wade:status` | `/wade-status` |
 | Today | `/wade:today` | `$wade:today` | `/wade-today` |
@@ -861,7 +870,8 @@ In Review” or “remind me in two hours”. Plain issues and Markdown tasks
 support verified closure.
 
 The skill calls the installation you used for setup. It can apply a
-[verified status change](#keep-a-task-in-sync) in chat. For a managed
+[verified status change](#keep-a-task-in-sync) or [create a task](#create-a-task-from-chat)
+you approve in chat. Status, Today, Next and Standup are read-only shortcuts. For a managed
 recipe, ask for `wade implement` and confirm the launch in a terminal.
 A standup stays in your conversation. The tool can read the command
 results, including task and PR details.
@@ -893,19 +903,33 @@ Use `--tool` to skip saving and try a tool with its own defaults. Add
 `--model` or `--effort` to override them. Without `--tool`, overrides
 apply to the saved choice for one session. To replace that choice, run
 `wade config oracle --tool TOOL` with the options you want to keep.
-In the cockpit, select **Ask Oracle** on Today, type your question and pick
-an assistant. The page shows what will open and asks first. The conversation
-then runs in a terminal inside the page. Leave the page and come back, or end it with
-**Close session**. The repository filter on Today carries over. **Oracle
-settings** in Settings opens the same form, where **Save as default**
-remembers the assistant.
+In the cockpit, select **Ask Oracle** on any page or press **⌘K** / **Ctrl+K**.
+Ask a follow-up, open a referenced item in Today or stop a reply. Close the
+drawer with **Esc** and reopen it on another page to continue. The chat and
+unsent drafts live in the tab until you start a new chat or reload.
+Closing or reloading the tab requests a stop. If an answer is still
+running, another tab on the same dashboard can stop it and retry.
+
+Start `wade ui` online from your own terminal. Chat supports Claude Code and
+Codex. Select a tool and repository at the top of the drawer. Use the gear
+to override the model or effort for this conversation. **Settings → Oracle
+settings → Save as default** remembers your choice. For an interactive
+session with the tool's own commands, select **Terminal**. Confirm that
+launch in the page. You can reattach to it or use **Close session**.
+
+**Send** shares the question, up to eight recent exchanges, the current
+draft and a compact view of work in scope with the selected assistant.
+The page chip shows the additional context, such as a settings section
+or task. Remove the chip to omit it. WADE leaves out unsaved form values
+and terminal output. Oracle can ask WADE to check one task or open queue
+for more detail. Refresh Today for the latest evidence.
 
 Inside a coding tool, use the Oracle shortcut above. It answers in the
 current conversation with the current model. Refresh an existing skill
 installation with `wade repo add .` and reload the tool.
 
-Both entry points start from WADE's ranking and can check individual
-tasks and dependencies. The assistant can weigh a constraint you give it
+Oracle starts from WADE's ranking and can check individual tasks.
+The assistant can weigh a constraint you give it
 and recommend a different next step. It can also offer a command to
 resume work or preview delivery. The usual approvals still apply.
 
@@ -921,6 +945,38 @@ tool preference locally and keeps questions and task data out of the
 shared skill. The selected AI tool can send your question and the facts
 it reads to its provider. `--repo` scopes the requested WADE reads.
 The tool retains its own permissions and conversation history.
+
+#### Create a task from chat
+
+Try “File a bug in payments. Changing the theme resets my language.”
+Oracle drafts a title and description. Say “add steps to reproduce” or
+use **Edit**. You can also select **New task** to write it yourself
+without an AI call. Check the destination independently of the page
+you're viewing. **Review task** shows the tracker and the exact content.
+Choose **Create** to file it, then **Open task** to inspect the result.
+Declining keeps the draft. Creation leaves your current work and branch alone.
+
+Reporting a bug in WADE while working in a client repository? Select
+**WADE · public GitHub bug report**. Remove sensitive details before
+**Open GitHub draft** sends the title, description and WADE version in a
+[GitHub issue form link](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/creating-an-issue#creating-an-issue-from-a-url-query).
+You submit the public report on GitHub. A registered WADE checkout can
+also use its normal project tracker.
+
+In Claude Code, Codex or Cursor, use the WADE or Oracle skill to draft
+and approve the task in the conversation. **For an existing project**,
+review `wade repo add . --chat-tasks` in its checkout once and reload your
+coding tool. New registrations include this choice by default. WADE trusts
+the assistant to obtain your explicit yes. It cannot authenticate a chat reply.
+
+To require approval in the browser or terminal, turn off task creation by
+coding assistants in **Settings → Activity & skill** or run
+`wade repo add . --no-chat-tasks`. This leaves your activity hooks alone.
+
+WADE keeps only a digest and expiry in `~/.wade/personal/task-drafts/`.
+The latest preview per project is valid for an hour. The CLI verifies
+the exact content and destination and consumes the ID before the write.
+Check the tracker before retrying an interrupted creation.
 
 ### See your day and link existing work
 

@@ -10,10 +10,10 @@ try {
 
 export const linked = () => Boolean(secret);
 
-export async function request(route, params) {
+export async function request(route, params, {keepalive = false} = {}) {
   const res = await fetch("/api/" + route, {
     method: "POST", headers: {"Authorization": "Bearer " + secret, "Content-Type": "application/json"},
-    body: JSON.stringify(params || {}), credentials: "omit", redirect: "error",
+    body: JSON.stringify(params || {}), credentials: "omit", redirect: "error", keepalive,
   });
   if (res.status === 403) throw new Error("link");
   if (res.status === 400 && res.headers.get("content-type")?.includes("json")) {

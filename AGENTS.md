@@ -139,9 +139,18 @@ Oracle uses `services/oracle.py` for a compact daily view, personal tool
 selection and interactive Crossby launch. Keep `oracle --json` independent
 of AI tools. Use `templates/personal/oracle.md` for both the installed
 shortcut and standalone prompt. Keep questions and project-specific
-facts out of the shared workspace files. The browser launches it and saves
+facts out of the shared workspace files. The browser launches a terminal and saves
 preferences as jobs through `services/cockpit_oracle.py`. Their records stay
 in the developer's home, because a conversation belongs to no repository.
+Native browser chat uses `services/oracle_chat.py` and Crossby's structured
+read-only calls in temporary directories. Keep the transcript in the tab.
+Use the same scoped evidence as Today, respect Tasks' project tracker and
+render model output as text. Only the developer answering the Tasks job's
+question can approve creation in the page. An in-tool creation uses the exact single-use project
+preview in `services/project_tasks.py`. The skill must obtain an explicit
+yes to that preview. Require the project's personal `chat_tasks` choice
+and preserve it on unrelated registration updates. This exception grants
+no delivery or editing rights.
 
 The WADE v2 development build uses `version: 3` for fresh project setup.
 Use `services/project_setup.py` to verify the target branch and load the
@@ -273,7 +282,7 @@ original time and source and check DALE and WADE exclusions before preview
 and apply. Keep imported evidence separate from current task links, live
 sessions and verification. Test against temporary DALE and WADE homes.
 
-The personal WADE skill and four read-only shortcuts are rendered from
+The personal WADE skill, Oracle and four read-only shortcuts are rendered from
 `templates/personal/` by `services/personal_skills.py` at registration.
 Keep them independent of session methodology and hook collection. Run
 their pinned command from the developer's checkout, including in tests.
@@ -358,7 +367,8 @@ Project only run metadata into daily work through `services/daily_delivery.py`.
 `services/status_hints.py` owns verified task hints. `services/reminders.py`
 owns local timing and muting, independent of activity collection. Keep status
 writes in `services/task_status.py`. A suggested move, a direct non-completing
-ClickUp or board correction or a verified closure accepts `--apply`. Other permissions
+ClickUp or board correction or a verified closure accepts `--apply`. Outside
+these moves and single-use task creation, permissions
 still require a developer's answer in a terminal or an attended page. Match managed actions to launch
 approval. Personal automation requires the confirmed tracker, a fresh visible
 suggestion and explicit start or sync. Never write from a read or hook.

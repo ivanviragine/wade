@@ -9,6 +9,7 @@ from pydantic import AwareDatetime, Field, TypeAdapter
 from wade.models.activity import Alias
 from wade.models.recipe import Settings
 from wade.models.task import TaskState
+from wade.models.task_creation import TaskDraft
 
 
 class ListTasks(Settings):
@@ -23,14 +24,6 @@ class ReadTask(Settings):
     action: Literal["read"]
     project: Alias
     task: str = Field(min_length=1, max_length=200)
-
-
-class TaskDraft(Settings):
-    title: str = Field(min_length=1, max_length=256)
-    body: str = Field("", max_length=64_000)
-    labels: tuple[Annotated[str, Field(min_length=1, max_length=100)], ...] = Field(
-        (), max_length=20
-    )
 
 
 class CreateTask(Settings):

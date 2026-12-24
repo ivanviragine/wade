@@ -96,7 +96,7 @@ Use historical branch links for privacy checks without issuing a request for eve
 
 ## D9 · In-tool commands
 
-Use one personal skill across ordinary and managed worktrees. Each shortcut supplies one read-only CLI intent and refers back to the same instructions. Render the registering interpreter with `-I -m wade` so a different shell PATH or a checkout's Python module cannot redirect the request. The three hosts hand new permissions to a developer terminal, with the [verified status exception](#d10--delivery-and-task-status).
+Use one personal skill across ordinary and managed worktrees. Each shortcut supplies an initial intent and refers back to the same instructions. Render the registering interpreter with `-I -m wade` so a different shell PATH or a checkout's Python module cannot redirect the request. The three hosts hand new permissions to a developer terminal, with exceptions for [verified status moves](#d10--delivery-and-task-status) and [creating a task](#oracle).
 
 **Inspect before continuing.** Use `resume --repo . --json` for “here”. Without the path a sibling worktree’s managed run can take priority. Without JSON a managed run can continue. Report the recorded process liveness and preserve any warnings when reading a handoff. A damaged note still permits inspection of the run.
 
@@ -764,7 +764,7 @@ personal connection so an answer from a different folder still matches
 Today. Keep the delivery preview on the approved project tracker and
 verify the task before handing off.
 
-**Converse in the page.** The first version opened the assistant in the
+**Keep a full terminal available.** The first version opened the assistant in the
 terminal that ran `wade ui`. On this branch that terminal only serves the
 page, and other tools already open inside it. Run Oracle the same way, as an
 action with one approval that names the assistant and what it may read. Take the
@@ -778,4 +778,36 @@ Crossby's owned launch to give the child the foreground and restore it
 afterwards. Translate a child terminated by a signal to its shell exit
 status in the shared launcher. That way Ctrl+C returns 130 to a script
 and a terminal session ends without closing anything else. In the page each
-conversation has a terminal of its own.
+interactive session has a terminal of its own.
+
+**Keep chat beside the work.** A developer who notices a bug while
+answering a question should be able to capture it without leaving that
+question. Keep the thread and editable draft in the tab across pages.
+Send the last eight exchanges, a removable page hint and filtered Today
+evidence. A single optional task or queue read covers the common follow-up
+without a new agent loop. Use Claude Code and Codex for structured turns
+because we verified their read-only responses with Crossby. Keep native
+tool controls and longer explorations in the terminal. The drawer can
+close without losing an answer. When its tab leaves, ask the assistant
+to stop. A second tab can stop a stranded reply by ID without receiving
+the conversation or interrupting a newer reply.
+
+**Separate the page from the destination.** A problem seen in WADE while
+working on a client repository may belong in either tracker. Let the
+developer choose and edit the draft, then use the normal Tasks question
+and verified readback. Offer a prefilled public GitHub form for WADE bugs
+even without a local WADE checkout. The developer checks privacy before
+opening the link and submits the report on GitHub.
+
+**Confirm a specific draft in a coding tool.** Like a status move, this
+trusts the assistant to ask and interpret the answer. Include this in
+the existing registration confirmation. A project previously registered
+for activity alone should not silently gain permission to publish content.
+Keep a separate checkbox so activity can stay on in a client repository
+where the developer wants to confirm all new tasks in the browser or terminal.
+Bind a one-hour preview to the exact contents and project tracker.
+Repeat the fields with the ID so WADE can verify the draft without keeping
+a private title or description after the conversation. Replacing a draft
+invalidates its earlier ID. Consume it before the write so a lost reply
+cannot turn a retry into a duplicate. Changing existing tasks, commenting
+and starting work keep their own permission rules.

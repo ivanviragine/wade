@@ -75,6 +75,7 @@ def test_ask_from_the_page_after_seeing_what_opens(
         assert "codex" in done["question"] and done["state"] == "done"
         assert question in done["facts"] and "Reads\ndemo" in done["facts"]
         assert "own permissions" in done["facts"]
+        assert "Task creation" in done["facts"] and "ask for your approval" in done["facts"]
         [((words, place), _)] = talk.call_args_list
         assert words[-2:] == ["wade.services.oracle_session", pending["job"]]
         assert place == Path.home() and question not in words

@@ -133,13 +133,15 @@ Skipping an optional action never holds up a ready PR. Ask again for new recipie
 
 ### Who can approve
 
-Reading, parking, explicitly linking work locally and continuing unchanged, authorized work need no extra approval. Apart from the status exception below, for new permission, prompt in the developer's interactive terminal when [Crossby's `under_agent()`](https://github.com/ivanviragine/crossby/blob/main/docs/python-api.md) finds no agent. The current tools hand these decisions to a separate terminal. The local UI is the other place to approve. A developer who starts `wade ui` in an interactive terminal, outside any agent, can answer that server's questions in the page. Each answer applies to one displayed question, including a merge. The private link stays in the browser and no tool receives it. Any future in-tool confirmation must be specific to the action and attributable to the developer. A general host allowance or automatic approval of a shell command is insufficient.
+Reading, parking, explicitly linking work locally and continuing unchanged, authorized work need no extra approval. Apart from the status and task creation exceptions below, for new permission, prompt in the developer's interactive terminal when [Crossby's `under_agent()`](https://github.com/ivanviragine/crossby/blob/main/docs/python-api.md) finds no agent. The current tools hand these decisions to a separate terminal. The local UI is the other place to approve. A developer who starts `wade ui` in an interactive terminal, outside any agent, can answer that server's questions in the page. Each answer applies to one displayed question, including a merge. The private link stays in the browser and no tool receives it. Any future in-tool confirmation must be specific to the action and attributable to the developer. A general host allowance or automatic approval of a shell command is insufficient.
 
 Otherwise return the preview and a command to run in a separate terminal. Before launch, show the same `wade implement 42` command with any selected recipe override. During a run, `wade resume 42` shows the pending decision and records the answer for the waiting writer without starting another one. Recheck the target and authority before acting.
 
 This guards against accidental self-approval. It cannot isolate a hostile process running as the same user. Piped answers, generic flags and permission to run a command confer no approval. Replace the blanket `wade *` allowance with access limited to the session's needs.
 
 **Status exception.** Let the developer request or confirm a verified task move, including closure, directly in chat. The agent can invoke `task update --status … --apply` or `task close … --apply` without a terminal. This trusts the agent to interpret the conversation. It grants no approval for launch, publication, merge, comments, task content or changing the linked task.
+
+**Task creation exception.** Include the trust decision for each project in the normal registration confirmation. Let the developer opt out independently of activity hooks. An assistant may show the complete `task create --preview` result and ask for a decision inside the tool. Only after a clear yes may it repeat the same fields with `task create --apply ID` for that single preview. A revision needs another preview and decision. WADE trusts the assistant to interpret the reply and binds the write to the displayed project, tracker and draft. Check an uncertain result before trying again.
 
 ### Service boundaries
 
@@ -258,8 +260,9 @@ Ship one WADE skill for Claude Code, Codex and Cursor. It works in ordinary sess
 | What needs attention today? | `wade today` | `/wade:today` | `$wade:today` | `/wade-today` |
 | What should I do next? | `wade next` | `/wade:next` | `$wade:next` | `/wade-next` |
 | Prepare my standup | `wade standup` | `/wade:standup` | `$wade:standup` | `/wade-standup` |
+| Discuss priorities or draft a task | `wade oracle` | `/wade:oracle` | `$wade:oracle` | `/wade-oracle` |
 
-Verify shortcut names on each host and show the installed forms at setup. If unavailable, use the general skill or CLI.
+Oracle is a separate conversational shortcut. It uses the current assistant in the tool and can create a task under the [task creation exception](#who-can-approve). Verify shortcut names on each host and show the installed forms at setup. If unavailable, use the general skill or CLI.
 
 - **Read.** Call the CLI from the developer's checkout. Preserve the scope, sources and limitations in its answer. No extra model call is needed. A standup stays in the conversation.
 - **Act.** “Park this” saves the current work. “Resume PR 107” first inspects [`wade resume --pr 107 --json`](#resume-by-pr-number). Relay any managed continuation to the developer’s terminal. “Link this to PAY-142” records a local association. “Start issue 42” uses `wade start 42` in this checkout. For an explicit managed run or recipe, show the [approval preview](#who-can-approve) and the matching terminal command. If a writer is active, show where to continue.
@@ -598,6 +601,7 @@ Open `wade ui` for the same daily view across registered repositories. Put curre
 Start implementation with a read-only view. Complete the following interactions for the same release.
 
 - Link work, start a task, resume from a task or PR and act on a suggested status through the same services and confirmations as the CLI. Ask for each decision in the page. Several actions can run at once. Closing the tab or the server cannot cancel them.
+- Open Oracle from any page, action or terminal. Preserve the underlying work while asking about scoped evidence and drafting a task. Let the developer review the destination and contents, then confirm through the same Tasks action. For public WADE bugs, offer a separate GitHub form that the developer submits.
 - List a repository's tasks, open any by ID, create one and start it with a chosen recipe and optional actions. Deliver work that began outside WADE. Send a parked question to one person on GitHub.
 - Write or paste a plan, read its findings, edit it, publish its tasks and start them. Refuse an edit of an older version and keep the developer's text.
 - Run the planner, writer and Comitia in terminals inside the page. Let the developer finish a session or stop an action. List and stop running actions from the CLI too.
