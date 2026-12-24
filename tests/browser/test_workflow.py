@@ -34,6 +34,7 @@ from tests.integration.test_jobs import Page as Api
 from tests.integration.test_jobs import deliver, reload, until
 from tests.integration.test_plan_publication import tracker
 from tests.integration.test_pr_coordination import GitHub
+from wade.config.recipes import parse_settings
 from wade.models.job import Job
 from wade.providers import delivery as github
 from wade.services import approval, job_worker, jobs, personal
@@ -595,6 +596,11 @@ def test_choose_a_listed_model_or_type_another(
 def test_choose_a_status_from_the_tracker_list(
     project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch, status_first: bool
 ) -> None:
+    monkeypatch.setattr(
+        jobs,
+        "_command",
+        lambda job: [sys.executable, str(CHILD), str(job.common), job.id, "real", ""],
+    )
     monkeypatch.setenv("CLICKUP_API_TOKEN", "not-a-real-token")
     listed = [
         {"status": "open", "type": "open"},
@@ -603,6 +609,7 @@ def test_choose_a_status_from_the_tracker_list(
     ]
     monkeypatch.setattr(HTTPClient, "get", Mock(return_value={"id": "900", "statuses": listed}))
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        ui.hosts = ui.attended = True
         web.get_by_role("button", name="Set up a project").click()
         web.get_by_role("button", name="Task tracker").click()
         web.get_by_label("Provider").select_option("clickup")
@@ -629,9 +636,19 @@ def test_choose_a_status_from_the_tracker_list(
             handoff.select_option("qa")
         expect(mode).to_have_value("automatic")
         expect(handoff).to_have_value("qa")
+        if status_first:
+            # Resetting just the action must keep the custom destination too.
+            mode.select_option("")
+            expect(handoff).to_have_value("qa")
+            mode.select_option("automatic")
         web.get_by_role("button", name="Review changes").click()
         expect(web.locator(".settings-diff")).to_contain_text("mode: automatic")
         expect(web.locator(".settings-diff")).to_contain_text("status: qa")
+        web.get_by_role("button", name="Continue").click()
+        web.locator("#job").get_by_role("button", name="Yes").click()
+        expect(web.locator(".settings-feedback")).to_contain_text("Settings confirmed")
+    merged = parse_settings((project / ".wade.yml").read_bytes()).provider.rule("merged")
+    assert (merged.mode, merged.status) == ("automatic", "qa")
 
 
 def test_choose_feedback_without_losing_what_was_typed(

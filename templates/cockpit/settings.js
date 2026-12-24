@@ -495,7 +495,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       const options = {"":provider() === "github" && close ? "GitHub default" : "Default · suggest",
         suggest:"Suggest",automatic:"Automatic",off:"Off"};
       const picker = select(options,mode,value => {
-        if (value) set([...path,"mode"],value);
+        if (value || get(...path,"status")) set([...path,"mode"],value || "suggest");
         else set(path,undefined);
         showSection();
       },title + " action");

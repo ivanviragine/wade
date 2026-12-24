@@ -1363,8 +1363,9 @@ provider:
 
 Rules default to `suggest`. A `status` names a destination just for that event.
 In **Settings → Task statuses**, you can choose the action and destination
-in either order. For a QA handoff, check that **Review changes** shows
-the intended status under `merged` before saving.
+in either order. Resetting the action keeps a custom destination. For a QA
+handoff, check that **Review changes** shows the intended status under
+`merged` before saving.
 Keep open QA handoffs out of `done`. WADE checks the actual list before
 applying rules. Blockers, exclusions and missing or conflicting evidence
 can prevent a move.

@@ -663,8 +663,10 @@ and current refresh so a changed registration or filter takes effect.
 
 **Edit the current status rule one field at a time.** Choosing a destination
 can create a rule while its action menu is already open. Updating the mode
-on the draft preserves that destination. Rebuilding the rule from the
-initial view could silently turn a QA handoff into Done.
+on the draft preserves that destination. Resetting the action returns to
+Suggest while a custom destination is set. Reset the destination separately
+to return to the stage mapping. Rebuilding the rule from the initial view
+could silently turn a QA handoff into Done.
 
 **Choose the event independently of the team's name for a status.**
 An open handoff such as Ready for QA may follow a verified merge. Treating

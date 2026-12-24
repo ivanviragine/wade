@@ -75,7 +75,7 @@ function openTasks(project, purpose) {
 }
 
 // Offers the open tasks. Until they arrive, or when they cannot, the ID is typed.
-export function taskPicker(project, value, change, {purpose = "project", ...options}) {
+export function taskPicker(project, value, change, {purpose = "project", ...options} = {}) {
   let now = value;
   const picker = items => combo(items, now, next => { now = next; change(next); },
     {...options, other: "Other task ID…"});
