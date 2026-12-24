@@ -58,17 +58,19 @@ installation. The name in the front matter controls the host-facing spelling.
 Use `wade repo list` to inspect installed names. To refresh after changing
 installations, repeat `wade repo add` and reload the tool.
 
-The Oracle shortcut has its own instructions in `templates/personal/oracle.md`.
-It invokes the pinned `oracle --json` command inside the current conversation.
+The Frankie shortcut has its own instructions in `templates/personal/frankie.md`.
+A refresh also removes our unmodified copy of a shortcut listed in `_RETIRED`,
+such as `wade-oracle`.
+It invokes the pinned `frankie --json` command inside the current conversation.
 The standalone launch uses the same template, renders a generic skill under
-`~/.wade/oracle/.agents/skills/wade-oracle/` and supplies the scoped instructions
+`~/.wade/frankie/.agents/skills/wade-frankie/` and supplies the scoped instructions
 directly through Crossby. This works even when a host uses another skill
 directory. That skill file never includes the question or the requested project.
 Opening an interactive terminal from the page also keeps the question in
 its action's private record under `~/.wade/delivery/` for up to seven days
 after it ends. Native chat keeps its transcript in the tab.
 
-Both the main skill and Oracle can prepare one task for a registered
+Both the main skill and Frankie can prepare one task for a registered
 project with in-tool creation enabled. Preserve the choice when updating
 hooks or refreshing the skill. Show the destination and all fields from `task create --preview
 --json`. Ask for explicit approval of that exact proposal. Use the returned

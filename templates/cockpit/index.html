@@ -39,6 +39,7 @@
   </header>
   <main class="wrap">
     <section id="running" aria-label="Running actions" hidden></section>
+    <section id="alerts" aria-label="AI account limits" aria-live="polite" hidden></section>
     <div class="heading">
       <div class="title"><a id="back" href="#/today" hidden>Today</a><h1 id="title" tabindex="-1">Today</h1><span id="date"></span></div>
       <div class="page-actions">
@@ -46,8 +47,8 @@
           <label class="search"><input id="search" type="search" placeholder="Find work" aria-label="Find work"></label>
           <select id="repo" aria-label="Filter work by repository"></select>
         </div>
-        <button type="button" id="oracle-setup" class="text-button" hidden>Oracle settings</button>
-        <button type="button" id="oracle" class="secondary" data-chat hidden>Ask Oracle</button>
+        <button type="button" id="frankie-setup" class="text-button" hidden>Frankie settings</button>
+        <button type="button" id="frankie" class="secondary" data-chat hidden>Ask Frankie</button>
       </div>
     </div>
     <div role="status" id="notice"></div>
@@ -58,7 +59,7 @@
     <div class="job-side">
       <div class="sheet-head">
         <span class="eyebrow" id="job-kind"></span>
-        <button type="button" class="text-button" data-chat>Ask Oracle</button>
+        <button type="button" class="text-button" data-chat>Ask Frankie</button>
         <button id="job-close" class="close" aria-label="Close panel. The action keeps running"></button>
       </div>
       <div id="job-body">
@@ -75,16 +76,16 @@
   <dialog id="terminal" aria-labelledby="terminal-title">
     <header class="sheet-head">
       <strong id="terminal-title"></strong>
-      <button type="button" class="text-button" data-chat>Ask Oracle</button>
+      <button type="button" class="text-button" data-chat>Ask Frankie</button>
       <button class="secondary" id="detach" title="Leave the writer running">Detach</button>
     </header>
     <div id="screen" class="screen"></div>
   </dialog>
   <dialog id="chat" aria-labelledby="chat-title">
     <div class="sheet-head">
-      <h2 id="chat-title">Oracle</h2>
+      <h2 id="chat-title">Frankie</h2>
       <button id="chat-new" class="text-button" type="button">New chat</button>
-      <button id="chat-close" class="close" type="button" aria-label="Close Oracle"></button>
+      <button id="chat-close" class="close" type="button" aria-label="Close Frankie"></button>
     </div>
     <div id="chat-tools"></div>
     <div id="chat-scroll">
@@ -96,7 +97,7 @@
       <div id="chat-status" role="status"></div>
       <div class="composer">
         <div id="chat-context"></div>
-        <textarea id="chat-question" rows="2" aria-label="Message Oracle" maxlength="8000" placeholder="Ask a question or describe a task…" autofocus></textarea>
+        <textarea id="chat-question" rows="2" aria-label="Message Frankie" maxlength="8000" placeholder="Ask a question or describe a task…" autofocus></textarea>
         <div class="between">
           <button id="chat-task" class="text-button" type="button">New task</button>
           <button id="chat-send" class="primary" type="button">Send</button>
@@ -105,6 +106,22 @@
       <p class="chat-foot"></p>
     </div>
   </dialog>
+  <template id="portrait">
+    <svg viewBox="0 0 200 172" fill="none" aria-hidden="true" class="portrait">
+      <circle cx="100" cy="86" r="80" class="disc"/>
+      <path class="coat" d="M36 134c8-14 26-20 45-23h38c19 3 37 9 45 23A80 80 0 0 1 36 134Z"/>
+      <path class="shirt" d="M80 108h40l-6 32-14 23-14-23Z"/>
+      <path class="lapel" d="M80 109 67 120l10 10-5 7 28 27-13-29ZM120 109l13 11-10 10 5 7-28 27 13-29Z"/>
+      <path class="neck" d="M86 96h28v16c0 6-6 11-14 11s-14-5-14-11Z"/>
+      <path class="face" d="M66 67a7 7 0 1 0 2 14c2 19 15 31 32 31s30-12 32-31a7 7 0 1 0 2-14l-4-27H70Z"/>
+      <path class="hair" d="M65 69C58 38 74 24 101 24s43 15 34 45c-2-7-4-11-8-14-9-1-17-6-22-13-7 9-18 14-31 14-4 3-7 7-9 13Z"/>
+      <path class="brow" d="M78 64q6-4 12-1M110 63q6-3 12 1"/>
+      <path class="nose" d="M100 74q3 6-1 8"/>
+      <circle cx="85" cy="73" r="2.7" class="eye"/><circle cx="115" cy="73" r="2.7" class="eye"/>
+      <path class="hair" d="M100 87c-5-5-15-4-20 2-5 6-12 6-17-2-3 12 5 20 17 19 9-1 16-5 20-11 4 6 11 10 20 11 12 1 20-7 17-19-5 8-12 8-17 2-5-6-15-7-20-2Z"/>
+      <path class="bow" d="m100 131-19-10v20ZM100 131l19-10v20Z"/><circle cx="100" cy="131" r="4" class="knot"/>
+    </svg>
+  </template>
   <template id="landscape">
     <svg viewBox="0 0 252 136" fill="none" aria-hidden="true" class="art">
       <circle cx="171" cy="48" r="28" class="sun"/>

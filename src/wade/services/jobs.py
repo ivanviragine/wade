@@ -22,7 +22,7 @@ from typing import Literal
 from pydantic import ValidationError
 
 from wade.models.activity import Registration
-from wade.models.cockpit_oracle import OracleOperation
+from wade.models.cockpit_frankie import FrankieOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import TaskKey
 from wade.models.job import (
@@ -143,8 +143,8 @@ def _command(job: Job) -> list[str]:
     return [sys.executable, "-I", "-m", "wade.services.job_worker", str(job.common), job.id]
 
 
-def _place(request: Request) -> Registration | SetupOperation | OracleOperation:
-    if isinstance(request, SetupOperation | OracleOperation):
+def _place(request: Request) -> Registration | SetupOperation | FrankieOperation:
+    if isinstance(request, SetupOperation | FrankieOperation):
         return request
     return request.registration
 
@@ -152,14 +152,14 @@ def _place(request: Request) -> Registration | SetupOperation | OracleOperation:
 def local(request: Request) -> bool:
     """Settings on this computer need no network and move no delivery forward."""
     return isinstance(request, SetupOperation) or (
-        isinstance(request, OracleOperation) and request.save
+        isinstance(request, FrankieOperation) and request.save
     )
 
 
 def reads(job: Job, common: Path) -> bool:
     """Whether a personal conversation is about this one repository."""
     asked = job.request
-    if not isinstance(asked, OracleOperation) or not asked.project:
+    if not isinstance(asked, FrankieOperation) or not asked.project:
         return False
     return asked.project.common_dir == common
 
@@ -171,7 +171,7 @@ def launching(common: Path) -> AbstractContextManager[None]:
 
 def _claims(request: Request) -> set[str]:
     """The work that only one action may own. A task keeps its key when its list changes."""
-    if isinstance(request, SetupOperation | TaskOperation | OracleOperation):
+    if isinstance(request, SetupOperation | TaskOperation | FrankieOperation):
         return set()
     owned = request.run_id if isinstance(request, JobRequest) else request.plan_id
     if owned:
@@ -224,7 +224,7 @@ def launch(
                 continue
             # A double click joins the first request. An open conversation has moved on from it.
             if job.request == request and not (
-                isinstance(request, OracleOperation) and job.terminal
+                isinstance(request, FrankieOperation) and job.terminal
             ):
                 return job
             if claims & {job.run_id, job.plan_id, *_claims(job.request)}:
@@ -264,7 +264,7 @@ def start(
             _discard(old)
     job = Job(
         project=project.alias
-        or ("All repositories" if isinstance(request, OracleOperation) else project.root.name),
+        or ("All repositories" if isinstance(request, FrankieOperation) else project.root.name),
         label=label,
         subject=subject,
         work=work,

@@ -96,7 +96,7 @@ Use historical branch links for privacy checks without issuing a request for eve
 
 ## D9 · In-tool commands
 
-Use one personal skill across ordinary and managed worktrees. Each shortcut supplies an initial intent and refers back to the same instructions. Render the registering interpreter with `-I -m wade` so a different shell PATH or a checkout's Python module cannot redirect the request. The three hosts hand new permissions to a developer terminal, with exceptions for [verified status moves](#d10--delivery-and-task-status) and [creating a task](#oracle).
+Use one personal skill across ordinary and managed worktrees. Each shortcut supplies an initial intent and refers back to the same instructions. Render the registering interpreter with `-I -m wade` so a different shell PATH or a checkout's Python module cannot redirect the request. The three hosts hand new permissions to a developer terminal, with exceptions for [verified status moves](#d10--delivery-and-task-status) and [creating a task](#frankie).
 
 **Inspect before continuing.** Use `resume --repo . --json` for “here”. Without the path a sibling worktree’s managed run can take priority. Without JSON a managed run can continue. Report the recorded process liveness and preserve any warnings when reading a handoff. A damaged note still permits inspection of the run.
 
@@ -775,10 +775,10 @@ a suggestion current. A different PR head invalidates it. Compare the full
 live snapshots immediately before a write and return actionable local
 errors without exposing provider responses.
 
-## Oracle
+## Frankie
 
 **Keep a fast answer and a conversation.** The same daily ranking powers
-`next` and Oracle's first read. An assistant can weigh the developer's
+`next` and Frankie's first read. An assistant can weigh the developer's
 constraints, fetch missing details and explain a different recommendation.
 Keep the initial list short and show omitted work and coverage gaps. A
 partial provider response cannot establish that a blocker is absent.
@@ -798,11 +798,30 @@ verify the task before handing off.
 
 **Keep a full terminal available.** The first version opened the assistant in the
 terminal that ran `wade ui`. On this branch that terminal only serves the
-page, and other tools already open inside it. Run Oracle the same way, as an
+page, and other tools already open inside it. Run Frankie the same way, as an
 action with one approval that names the assistant and what it may read. Take the
 question in a form, because it is the reason for the visit. Nobody should have to repeat it in a terminal.
 A conversation spans repositories, so keep its record in the developer's home
 instead of picking one project to own it.
+
+**Give the assistant a name and a face.** Frankie is a butler with a
+moustache, because this part of WADE suggests, fetches and waits for an answer. The old
+name stays readable where a developer already used it: the hidden `wade oracle`
+command, the saved default and recent conversations.
+
+**Advise on tools with numbers.** A developer with several subscriptions often
+runs out of one while another sits idle. Give each chat turn the same limits as
+`crossby usage` plus the tools behind each recipe. A recipe is what the
+developer can actually choose, so the advice ends in one. Send percentages and
+reset times to the assistant's provider, and no plan, charge or account ID.
+
+**Warn from the server, once.** Browsers grant notifications per address, and
+`wade ui` uses a new port each time, so the page would have to ask again on every
+start. The local server sends a desktop notification instead, which also works
+with the tab closed. Reading limits runs the installed tools, so nothing is
+checked until the developer picks a level. One notification per limit
+until it resets keeps a limit that stays at 96% for days from becoming noise.
+A warning never blocks, pauses or reroutes work.
 
 **Return the terminal on interrupt.** A disposable terminal test reproduced
 Ctrl+C closing the entire cockpit while an assistant was running. Use

@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 from crossby import api
-from crossby.ai_tools import AbstractAITool
+from crossby.ai_tools import AbstractAITool, account_usage
 from crossby.models.ai import AIToolID
+from crossby.models.usage import AccountUsage, QuotaWindow, UsageStatus
 
 from tests.integration import test_daily
 from tests.integration.test_cockpit_actions import browser
@@ -70,7 +73,7 @@ def test_native_conversation_is_read_only_and_shows_only_real_references(
     monkeypatch.setattr(api, "record_usage_attempt", usage)
     with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui) as tab:
         ui.attended = True
-        settings = tab.post("/api/oracle", json={"action": "read"}).json()
+        settings = tab.post("/api/frankie", json={"action": "read"}).json()
         assert settings["chat_tools"] == ["claude"]
         cards = tab.post("/api/today").raise_for_status().json()["cards"]
         payload = TURN | {
@@ -93,7 +96,7 @@ def test_native_conversation_is_read_only_and_shows_only_real_references(
         assert "Settings" in request.prompt and "Theme resets" in request.prompt
         assert "Fix retries" in request.prompt and "Only after timeout" not in request.prompt
         assert str(project) not in request.prompt and "Hidden" not in request.prompt
-        assert usage.call_args.args[0].workflow == "wade.oracle_chat"
+        assert usage.call_args.args[0].workflow == "wade.frankie_chat"
         assert "Make the draft shorter" not in test_daily.files()
         assert "Theme resets" not in (project / "tasks.md").read_text()
         assert not jobs.history([Path.home()])
@@ -125,6 +128,52 @@ def test_native_lookup_is_bounded_and_honors_project_and_task_exclusions(
     assert ask.call_count == 2
     prompt = ask.call_args.args[0].prompt
     assert expected in prompt and "Confidential" not in prompt
+
+
+def test_advice_can_weigh_account_limits_against_the_tools_in_each_recipe(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: markdown, settings: {path: tasks.md}}\n"
+        "ai: {default_tool: codex}\nrecipes: {definitions: {spare: {writer: grok}}}\n"
+    )
+    test_daily.git("add", ".wade.yml")
+    test_daily.git("commit", "-qm", "Set up WADE")
+    window = QuotaWindow(
+        name="PRIVATE",
+        pool_id="PRIVATE",
+        window_minutes=10080,
+        used_percent=96,
+        resets_at=datetime.now(UTC) + timedelta(days=2),
+    )
+    reading = AccountUsage(
+        status=UsageStatus.AVAILABLE,
+        source="PRIVATE",
+        account_key="PRIVATE",
+        plan="PRIVATE",
+        windows=(window,),
+    )
+    gone = AccountUsage(status=UsageStatus.NOT_INSTALLED, source="x")
+    probe = Mock(return_value=[(AIToolID.CODEX, reading), (AIToolID.CURSOR, gone)])
+    monkeypatch.setattr(account_usage, "read_account_usage", probe)
+    ask = Mock(return_value=reply())
+    monkeypatch.setattr(api, "ask", ask)
+    with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.attended = True
+        for number in ("1", "2"):
+            tab.post("/api/chat", json=TURN | {"id": number * 32}).raise_for_status()
+        probe.assert_called_once()  # A second question soon after needs no new reading.
+        prompt = ask.call_args.args[0].prompt
+        facts = json.loads(prompt.splitlines()[-1])
+        [codex] = facts["usage"]
+        assert codex["name"] == "Codex" and codex["limits"][0]["used_percent"] == 96
+        assert codex["limits"][0]["name"] == "weekly limit" and "PRIVATE" not in prompt
+        recipes = facts["recipes"]["demo"]
+        assert recipes["spare"]["writer"] == "grok" and recipes["feature"]["writer"] == "codex"
+        monkeypatch.setattr(account_usage, "read_account_usage", Mock(side_effect=OSError))
+        ui.limits._readings = None
+        assert tab.post("/api/chat", json=TURN).raise_for_status().json()["answer"]
+        assert json.loads(ask.call_args.args[0].prompt.splitlines()[-1])["usage"] is None
 
 
 def test_native_chat_refuses_offline_unattended_malformed_and_broader_turns() -> None:

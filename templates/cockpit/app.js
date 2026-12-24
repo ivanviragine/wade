@@ -1,3 +1,4 @@
+import {showAlerts} from "./alerts.js";
 import {linked, request} from "./api.js";
 import {initChat} from "./chat.js";
 import {$, action, clock, copyButton, div, el, heading, icon, muted, span, tag} from "./dom.js";
@@ -5,7 +6,7 @@ import {coverage, standup} from "./evidence.js";
 import {currentJob, follow, watchJobs} from "./jobs.js";
 import {createSettings} from "./settings.js";
 import {cardFor, go, projects, state} from "./state.js";
-import {askOracle, oraclePage} from "./oracle.js";
+import {askFrankie, frankiePage} from "./frankie.js";
 import {newPlanPage, planJobsChanged, planPage, plansPage, planTaskPage} from "./plans.js";
 import {leaveTasks, newTaskPage, taskJobsChanged, taskPage, taskProject, tasksPage} from "./tasks.js";
 import {resetToday, today} from "./today.js";
@@ -45,7 +46,7 @@ const pages = {today, tasks: tasksPage, plans: plansPage, standup, usage, source
 
 // Pages without a tab of their own, and the tab they belong to.
 const parents = {
-  work: "today", oracle: "today", plan: "plans", "new-plan": "plans", "plan-task": "plans", task: "tasks", "new-task": "tasks",
+  work: "today", frankie: "today", plan: "plans", "new-plan": "plans", "plan-task": "plans", task: "tasks", "new-task": "tasks",
 };
 const inside = {
   work: key => {
@@ -56,9 +57,9 @@ const inside = {
     return card ? workPage(card)
       : muted("This work is no longer in the current view. It may be finished, moved or filtered out.");
   },
-  oracle: () => {
-    heading("Oracle terminal");
-    return oraclePage();
+  frankie: () => {
+    heading("Frankie terminal");
+    return frankiePage();
   },
   plan: planPage,
   "plan-task": (project, id) => {
@@ -103,8 +104,8 @@ function render() {
   $("#back").hidden = !parent;
   $("#date").hidden = Boolean(parent) || ["settings", "plans", "tasks"].includes(page);
   $("#filters").hidden = page !== "today";
-  $("#oracle").hidden = false;
-  $("#oracle-setup").hidden = page !== "settings";
+  $("#frankie").hidden = false;
+  $("#frankie-setup").hidden = page !== "settings";
   leaveWork();
   leaveTasks();
   view.replaceChildren(parent ? inside[page](key, more) : pages[page]());
@@ -127,9 +128,9 @@ $(".brand").onclick = () => {
 };
 $(".search").prepend(icon("search"));
 $("#refresh").prepend(icon("refresh"));
-$("#oracle-setup").onclick = () => askOracle();
-// Give Oracle the page's identity without scraping a form, private address or terminal.
-initChat(() => {
+$("#frankie-setup").onclick = () => askFrankie();
+// Give Frankie the page's identity without scraping a form, private address or terminal.
+const ask = initChat(() => {
   const {page, key, more} = address();
   const job = currentJob();
   if ($("#job").open && job) return {name: "Action", project: job.project, subject: job.label};
@@ -186,7 +187,7 @@ async function refresh() {
     // verified scope, so its previous work and reports must go away together.
     state.data = null;
     state.reports = new Map();
-    $("#filters").hidden = $("#oracle").hidden = $("#oracle-setup").hidden = true;
+    $("#filters").hidden = $("#frankie").hidden = $("#frankie-setup").hidden = true;
     $("#repo").replaceChildren();
     $("#fresh").textContent = "";
     title.textContent = "Today";
@@ -219,7 +220,10 @@ function settled() {
 
 async function boot() {
   // A slow tracker must not hold back an action that waits for an answer.
-  const watching = watchJobs({ended: settled, changed: () => { jobsChanged(); planJobsChanged(); taskJobsChanged(); }});
+  const watching = watchJobs({
+    ended: settled, warned: alerts => showAlerts(alerts, ask),
+    changed: () => { jobsChanged(); planJobsChanged(); taskJobsChanged(); },
+  });
   await refresh();
   await watching;
   await restoreTerminal();

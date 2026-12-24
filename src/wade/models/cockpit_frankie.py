@@ -1,4 +1,4 @@
-"""Ask Oracle from the page. The server sets the scope and the developer approves each launch."""
+"""Ask Frankie from the page. The server sets the scope and the developer approves each launch."""
 
 from __future__ import annotations
 
@@ -9,41 +9,42 @@ from crossby.models.ai import AIToolID
 from pydantic import Field, TypeAdapter
 
 from wade.models.activity import Alias, Registration
-from wade.models.oracle import OracleChoice, OracleSettings
+from wade.models.frankie import FrankieChoice, FrankieSettings
 from wade.models.recipe import Settings
 
 
-class ReadOracle(Settings):
+class ReadFrankie(Settings):
     action: Literal["read"]
 
 
-class ChooseOracle(Settings):
+class ChooseFrankie(Settings):
     action: Literal["ask", "save"]
-    choice: OracleChoice
+    choice: FrankieChoice
     repo: Alias | None = None
     question: str = Field("", max_length=8000)
 
 
-REQUEST: TypeAdapter[ReadOracle | ChooseOracle] = TypeAdapter(
-    Annotated[ReadOracle | ChooseOracle, Field(discriminator="action")]
+REQUEST: TypeAdapter[ReadFrankie | ChooseFrankie] = TypeAdapter(
+    Annotated[ReadFrankie | ChooseFrankie, Field(discriminator="action")]
 )
 
 
-class OraclePanel(Settings):
+class FrankiePanel(Settings):
     version: str
-    settings: OracleSettings
+    settings: FrankieSettings
     repo: Alias | None  # Fixed when `wade ui --repo` shows one project.
     chat_tools: tuple[AIToolID, ...]
 
 
-class OracleOperation(Settings):
+class FrankieOperation(Settings):
     """Personal work. Its record stays in the developer's home, outside every repository."""
 
-    kind: Literal["oracle"] = "oracle"
+    # Conversations saved before the rename stay listed until they expire.
+    kind: Literal["frankie", "oracle"] = "frankie"
     root: Path
     common_dir: Path
     project: Registration | None = None  # An alias alone could name another repository later.
-    choice: OracleChoice
+    choice: FrankieChoice
     question: str = ""
     save: bool = False  # Remember the assistant instead of opening it.
 

@@ -10,7 +10,7 @@ from uuid import uuid4
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from wade.models.activity import Registration
-from wade.models.cockpit_oracle import OracleOperation
+from wade.models.cockpit_frankie import FrankieOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import TaskKey
 from wade.models.launch import ExistingWork, LaunchChoice
@@ -135,7 +135,7 @@ class JobTerminal(Settings):
     can_finish: bool  # Whether closing it early still leaves a usable result.
 
 
-Request = JobRequest | PlanOperation | TaskOperation | OracleOperation | SetupOperation
+Request = JobRequest | PlanOperation | TaskOperation | FrankieOperation | SetupOperation
 JobState = Literal["starting", "working", "waiting", "done", "failed", "stopped"]
 
 

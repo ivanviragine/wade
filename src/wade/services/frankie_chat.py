@@ -1,4 +1,4 @@
-"""Read-only Oracle turns. The browser owns the transcript and any editable draft."""
+"""Read-only Frankie turns. The browser owns the transcript and any editable draft."""
 
 from __future__ import annotations
 
@@ -13,14 +13,16 @@ from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
+from wade.config.recipes import recipe_names, resolve_recipe
 from wade.models.activity import Registration
 from wade.models.cockpit import Outcome
-from wade.models.oracle import OracleChoice
-from wade.models.oracle_chat import (
+from wade.models.frankie import FrankieChoice
+from wade.models.frankie_chat import (
     REQUEST,
     Busy,
     Draft,
     Lookup,
+    RecipeTools,
     Reference,
     Reply,
     Response,
@@ -28,23 +30,35 @@ from wade.models.oracle_chat import (
     Turn,
 )
 from wade.models.run import Attempt
-from wade.services import cockpit_actions, cockpit_targets, daily, oracle, personal, project_tasks
+from wade.models.task import Complexity
+from wade.services import (
+    account_limits,
+    cockpit_actions,
+    cockpit_targets,
+    daily,
+    frankie,
+    personal,
+    project_tasks,
+)
+from wade.services.account_limits import Limits
 from wade.services.delivery import runtime
 from wade.services.delivery.records import DeliveryError
-from wade.services.project_setup import SETUP_ERRORS
+from wade.services.project_setup import SETUP_ERRORS, preferred_settings
 from wade.utils.templates import load_prompt_template
 
 SUPPORTED = (AIToolID.CLAUDE, AIToolID.CODEX)
+_USAGE_AGE = 300.0  # Limits move slowly. A chat should not wait for them at every turn.
+_PROJECTS = 5
 
 
-def _ask(choice: OracleChoice, prompt: str, cancel: threading.Event) -> Response:
+def _ask(choice: FrankieChoice, prompt: str, cancel: threading.Event) -> Response:
     """One fresh read-only call. Only a final, validated response can become a draft."""
     if cancel.is_set():
         raise ConfigError("Stopped.")
-    with TemporaryDirectory(prefix="wade-oracle-") as folder:
+    with TemporaryDirectory(prefix="wade-frankie-") as folder:
         request = runtime.request(choice, Path(folder), prompt, schema=Response)
         request = request.model_copy(update={"timeout_seconds": 180.0})
-        attempt = Attempt(stage="oracle_chat", participant=choice, material="")
+        attempt = Attempt(stage="frankie_chat", participant=choice, material="")
         try:
             return runtime.collect(attempt, Response, lambda: api.ask(request, cancel=cancel))
         except DeliveryError:
@@ -56,7 +70,7 @@ def _ask(choice: OracleChoice, prompt: str, cancel: threading.Event) -> Response
             ) from None
         finally:
             attempt.finished = datetime.now(UTC)
-            root = Path.home() / ".wade" / "oracle"
+            root = Path.home() / ".wade" / "frankie"
             runtime.record_usage(root, root, attempt)
 
 
@@ -98,12 +112,50 @@ def _lookup(query: Lookup, projects: dict[str, Registration], *, on_tasks: bool)
         return "This work is unavailable or excluded."
 
 
-def answer(repo: str | None, turn: Turn, cancel: threading.Event) -> Reply:
+def _usage(limits: Limits) -> list[dict[str, object]] | None:
+    """The same facts as `crossby usage`. An unavailable reading never blocks an answer."""
+    try:
+        readings = limits.read(_USAGE_AGE)
+    except Exception:
+        return None
+    tools = account_limits.summary(readings, datetime.now(UTC))
+    return [item.model_dump(mode="json", exclude_none=True) for item in tools]
+
+
+def _recipes(
+    projects: dict[str, Registration], first: str | None
+) -> dict[str, dict[str, dict[str, object]]]:
+    """Which tool each recipe uses, so advice about a tool can name something to choose."""
+    found = {}
+    for alias in sorted(projects, key=lambda name: (name != first, name))[:_PROJECTS]:
+        project, rows = projects[alias], {}
+        try:
+            config = preferred_settings(project.root, project.common_dir)
+        except SETUP_ERRORS:
+            continue
+        if not config:
+            continue
+        for name in recipe_names(config):
+            try:
+                recipe = resolve_recipe(config, None, explicit=name, estimate=Complexity.MEDIUM)
+            except ConfigError:
+                continue  # For example a stage that this project requires.
+            review = recipe.implementation_review
+            rows[name] = RecipeTools(
+                writer=recipe.writer.tool,
+                planner=recipe.planner.tool if recipe.planner else None,
+                reviewer=review.reviewer.tool if review and review.reviewer else None,
+            ).model_dump(mode="json", exclude_none=True)
+        found[alias] = rows
+    return found
+
+
+def answer(repo: str | None, turn: Turn, cancel: threading.Event, limits: Limits) -> Reply:
     if turn.choice.tool not in SUPPORTED:
         raise ConfigError("Choose Claude Code or Codex for chat.")
     if not turn.question.strip():
         raise ConfigError("Enter a question.")
-    oracle.adapter_for(turn.choice)
+    frankie.adapter_for(turn.choice)
     fixed = daily.selection(repo).alias if repo else None
     if fixed and turn.repo and fixed != turn.repo:
         raise ConfigError("Use this page's repository.")
@@ -113,11 +165,13 @@ def answer(repo: str | None, turn: Turn, cancel: threading.Event) -> Reply:
         raise ConfigError("This page belongs to another project. Check the scope.")
     # Reapply local exclusions. Reuse the tracker's cache from Today for ordinary turns.
     view = daily.collect(scope, offline=True)
-    summary = oracle.summarize(view)
+    summary = frankie.summarize(view)
     facts = turn.model_dump(mode="json", include={"question", "history", "page", "draft"})
     facts["projects"] = sorted(projects)
     facts["today"] = summary.model_dump(mode="json", exclude_none=True)
-    prompt = load_prompt_template("oracle-chat.md") + "\n" + json.dumps(facts, ensure_ascii=False)
+    facts["recipes"] = _recipes(projects, turn.page.project)
+    facts["usage"] = _usage(limits)
+    prompt = load_prompt_template("frankie-chat.md") + "\n" + json.dumps(facts, ensure_ascii=False)
     response = _ask(turn.choice, prompt, cancel)
     if response.lookup and not cancel.is_set():
         on_tasks = turn.page.project_tracker and response.lookup.project == turn.page.project
@@ -128,7 +182,7 @@ def answer(repo: str | None, turn: Turn, cancel: threading.Event) -> Reply:
     if cancel.is_set():
         raise ConfigError("Stopped.")
     if not response.answer.strip() or len(response.answer) > 16000 or response.lookup:
-        raise ConfigError("Oracle returned an incomplete answer. Try a more specific question.")
+        raise ConfigError("Frankie returned an incomplete answer. Try a more specific question.")
     draft = None
     if item := response.draft:
         try:
@@ -141,11 +195,13 @@ def answer(repo: str | None, turn: Turn, cancel: threading.Event) -> Reply:
                 labels=item.labels,
             )
         except ValidationError:
-            raise ConfigError("Oracle returned an invalid draft. Ask for a shorter task.") from None
+            raise ConfigError(
+                "Frankie returned an invalid draft. Ask for a shorter task."
+            ) from None
         if not project_tasks.one_line(draft.title) or any(
             not project_tasks.one_line(label) for label in draft.labels
         ):
-            raise ConfigError("Ask Oracle for a single-line title and labels.")
+            raise ConfigError("Ask Frankie for a single-line title and labels.")
     refs = []
     for index in dict.fromkeys(response.references):
         if 0 <= index < len(summary.candidates):
@@ -164,7 +220,8 @@ def answer(repo: str | None, turn: Turn, cancel: threading.Event) -> Reply:
 class Chat:
     """A slow answer never owns the dashboard lock. A stale Stop cannot cancel a later turn."""
 
-    def __init__(self) -> None:
+    def __init__(self, limits: Limits) -> None:
+        self._limits = limits
         self._lock = threading.Lock()
         self._current: tuple[str, threading.Event] | None = None
 
@@ -187,7 +244,7 @@ class Chat:
                 return Busy(busy=self._current[0])
             self._current = (turn.id, cancel)
         try:
-            return answer(repo, turn, cancel)
+            return answer(repo, turn, cancel, self._limits)
         finally:
             with self._lock:
                 self._current = None

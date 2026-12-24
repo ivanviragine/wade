@@ -40,6 +40,15 @@ def _isolate_trackers(
 
 
 @pytest.fixture(autouse=True)
+def _isolate_accounts(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks the developer's AI accounts for limits or notifies their desktop."""
+    if request.path.is_relative_to(Path(__file__).parent / "live"):
+        return
+    monkeypatch.setattr("crossby.ai_tools.account_usage.read_account_usage", lambda _tools: [])
+    monkeypatch.setattr("wade.utils.desktop.notify", lambda _title, _body: False)
+
+
+@pytest.fixture(autouse=True)
 def _neutral_sandbox_signals(monkeypatch: pytest.MonkeyPatch) -> None:
     """Start host simulations outside a detected Codex session."""
     for name in (

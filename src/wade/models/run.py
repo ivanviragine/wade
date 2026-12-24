@@ -39,7 +39,7 @@ Stage = Literal[
     "docs",
     "pr_review",
     "scope_check",
-    "oracle_chat",
+    "frankie_chat",
     "discussion",
 ]
 

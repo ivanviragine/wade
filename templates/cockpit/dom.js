@@ -9,7 +9,7 @@ const paths = {
   today: "M4 5h16v15H4z M8 3v4m8-4v4M4 10h16M8 14h3v2H8z",
   tasks: "M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6h9m-9 6h9m-9 6h9",
   plans: "M6 3h9l4 4v14H6z M14 3v5h5 M9 12h7m-7 4h5",
-  oracle: "M20 11a8 8 0 0 1-8 8H8l-5 3 1.5-6.4A8 8 0 1 1 20 11Z M12 6v2m0 6v2m-5-5h2m6 0h2M12 9l2 2-2 2-2-2Z",
+  frankie: "M6.3 8.5v2M17.7 8.5v2M7.3 15.3c1 1.5 2.7 2.4 4.7 2.4s3.7-.9 4.7-2.4",
   standup: "M5 3h14v18H5z M9 8h6m-6 4h6m-6 4h3",
   usage: "M4 20h16M6 16v-5m6 5V4m6 12V8",
   sources: "M3 12h4l3-8 4 16 3-8h4",
@@ -41,15 +41,27 @@ const paths = {
   task: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M9 12h6M12 9v6",
 };
 
+// Shapes that read better filled. Frankie has a side parting, a handlebar moustache and a bow tie.
+const solids = {
+  frankie: "M5.3 8.8C4.5 4 7.5 1.5 12 1.5s7.5 2.5 6.7 7.3C16.2 8.5 14.1 7.4 12.9 5.5 11.4 7.6 8.8 8.7 5.3 8.8Z"
+    + "M12 11.7c-1.2-1-3.3-.8-4.5.6-.9 1-2.4 1-3.4-.6-.7 2.7 1 4.5 3.5 4.3 1.9-.1 3.5-1 4.4-2.3.9 1.3 2.5 2.2 4.4 2.3"
+    + " 2.5.2 4.2-1.6 3.5-4.3-1 1.6-2.5 1.6-3.4.6-1.2-1.4-3.3-1.6-4.5-.6Z"
+    + "M12 20.4 7.6 18v4.8ZM12 20.4l4.4-2.4v4.8Z",
+};
+
 export function icon(name) {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("class", "icon");
-  const path = document.createElementNS(ns, "path");
-  path.setAttribute("d", paths[name]);
-  svg.append(path);
+  for (const [shapes, cls] of [[paths, ""], [solids, "solid"]]) {
+    if (!shapes[name]) continue;
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", shapes[name]);
+    if (cls) path.setAttribute("class", cls);
+    svg.append(path);
+  }
   return svg;
 }
 

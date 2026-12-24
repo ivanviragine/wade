@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import Field, TypeAdapter
+from crossby.models.ai import AIToolID
+from crossby.models.usage import UsageStatus
+from pydantic import AwareDatetime, Field, TypeAdapter
 
 from wade.models.activity import Alias
-from wade.models.oracle import OracleChoice
+from wade.models.frankie import FrankieChoice
 from wade.models.recipe import Settings
 from wade.models.task_creation import TaskDraft
 
@@ -37,7 +39,7 @@ class Draft(TaskDraft):
 class Turn(Settings):
     action: Literal["send"]
     id: str = Field(pattern=r"^[a-f0-9]{32}$")
-    choice: OracleChoice
+    choice: FrankieChoice
     repo: Alias | None = None
     page: Page
     question: str = Field(min_length=1, max_length=8000)
@@ -48,6 +50,29 @@ class Turn(Settings):
 class Stop(Settings):
     action: Literal["stop"]
     id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+class Limit(Settings):
+    name: str
+    used_percent: float
+    resets_at: AwareDatetime | None
+
+
+class ToolLimits(Settings):
+    """One signed-in account. No limits means that its usage is unknown, not that it is free."""
+
+    tool: AIToolID
+    name: str
+    status: UsageStatus
+    limits: tuple[Limit, ...]
+
+
+class RecipeTools(Settings):
+    """Who does the work when a task starts with this recipe."""
+
+    writer: AIToolID
+    planner: AIToolID | None
+    reviewer: AIToolID | None
 
 
 class Busy(Settings):

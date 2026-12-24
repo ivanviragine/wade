@@ -1,6 +1,7 @@
 // Delivery history, tool usage and account limits.
 import {request} from "./api.js";
-import {action, countOf, div, el, group, icon, label, muted, span, subhead, tag, when} from "./dom.js";
+import {action, countOf, div, el, field, group, icon, label, muted, select, span, subhead, tag, when} from "./dom.js";
+import {poll} from "./jobs.js";
 import {projects, state} from "./state.js";
 import {capacity} from "./today.js";
 
@@ -91,15 +92,19 @@ export async function showReport(project, target, id) {
   }
 }
 
+// The level that someone chose for alerts also colors the bars.
+let alertLevel = null;
+
 function accountWindow(reading) {
   const {name, window_minutes: minutes, plan, used_percent: percent, used, limit, unlimited} = reading;
   const period = !minutes ? reading.period : minutes % 1440 === 0 ? minutes / 1440 + "d"
     : minutes % 60 === 0 ? minutes / 60 + "h" : minutes + "m";
   const title = [...new Set([name, period, plan].filter(Boolean))].join(" · ");
   const summary = unlimited ? "Unlimited" : percent == null ? null : percent.toFixed(1) + "% used";
-  const row = div("account-window", div("between", el("strong", "", title), summary && tag(summary)));
+  const tone = unlimited || percent == null || percent < (alertLevel || 90) ? "" : percent < 100 ? "amber" : "red";
+  const row = div("account-window", div("between", el("strong", "", title), summary && tag(summary, tone)));
   if (!unlimited && percent != null) {
-    const bar = el("progress");
+    const bar = el("progress", tone);
     bar.max = 100;
     bar.value = percent;
     bar.setAttribute("aria-label", title + " used");
@@ -146,6 +151,43 @@ export function syncAccounts() {
 }
 document.addEventListener("visibilitychange", syncAccounts);
 
+const LEVELS = [50, 60, 70, 80, 90, 95];
+
+// Frankie watches these limits on every page, and outside the browser, once a level is set.
+function alertChoice(changed) {
+  const box = div("alert-choice", muted("Reading your alerts…"));
+  const note = muted("");
+  note.setAttribute("role", "status");
+  function draw({percent, desktop}) {
+    alertLevel = percent;
+    changed();
+    const levels = [...new Set([...LEVELS, ...(percent ? [percent] : [])])].sort((a, b) => a - b);
+    const picker = select([["", "Off"], ...levels.map(n => [String(n), n + "% used"])], String(percent || ""), async value => {
+      picker.disabled = true;
+      note.className = "muted";
+      note.textContent = "Saving…";
+      try {
+        const saved = await request("alerts", {action: "set", percent: value ? Number(value) : null});
+        draw(saved);
+        note.textContent = saved.message;
+        poll();
+      } catch {
+        picker.value = String(alertLevel || "");
+        picker.disabled = false;
+        note.className = "gap";
+        note.textContent = "Could not save this. Try again.";
+      }
+    });
+    box.replaceChildren(icon("frankie"), field("Tell me when a limit reaches", picker));
+    if (!note.textContent) {
+      note.textContent = desktop ? "Frankie sends a desktop notification and shows it in this page."
+        : "This computer shows no desktop notifications. Frankie tells you in this page.";
+    }
+  }
+  request("alerts", {action: "read"}).then(draw, () => { box.replaceChildren(muted("Alert settings unavailable.")); });
+  return div("", box, note);
+}
+
 function accountPanel() {
   const {data} = state;
   if (data.accounts) return data.accounts.panel;
@@ -157,6 +199,16 @@ function accountPanel() {
   let nextCheck = 0;
   let checked;
   const results = div("");
+  let latest;
+  // A reading can arrive before or after the saved level.
+  const show = () => {
+    if (!latest) return;
+    const rows = accountReadings(latest);
+    const focused = results.contains(document.activeElement);
+    if (results.querySelector("details[open]")) rows.querySelector("details")?.setAttribute("open", "");
+    results.replaceChildren(rows);
+    if (focused) rows.querySelector("summary")?.focus({preventScroll:true});
+  };
   const status = muted(liveAccounts ? "" : "Refresh now for a reading.");
   status.setAttribute("role", "status");
   const check = action("secondary", read, icon("refresh"), "Refresh now");
@@ -185,11 +237,8 @@ function accountPanel() {
     status.textContent = "Checking account usage…";
     try {
       accountRequest ??= request("accounts").finally(() => { accountRequest = null; });
-      const rows = accountReadings(await accountRequest);
-      const focused = results.contains(document.activeElement);
-      if (results.querySelector("details[open]")) rows.querySelector("details")?.setAttribute("open", "");
-      results.replaceChildren(rows);
-      if (focused) rows.querySelector("summary")?.focus({preventScroll:true});
+      latest = await accountRequest;
+      show();
       checked = new Date();
       status.textContent = "Last checked " + checked.toLocaleTimeString();
     } catch {
@@ -205,7 +254,7 @@ function accountPanel() {
   }
   updateMode();
   panel.append(div("between", mode, toggle), muted("These limits apply across projects."),
-    div("actions", check, status), results);
+    div("actions", check, status), alertChoice(show), results);
   data.accounts = {panel, schedule};
   return panel;
 }

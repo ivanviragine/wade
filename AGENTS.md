@@ -135,14 +135,16 @@ numeric sync. Verify project, card, issue, field and choice on readback.
 
 ### Delivery and personal workflows
 
-Oracle uses `services/oracle.py` for a compact daily view, personal tool
-selection and interactive Crossby launch. Keep `oracle --json` independent
-of AI tools. Use `templates/personal/oracle.md` for both the installed
+Frankie is the assistant's name everywhere. Keep reading what was saved under
+its earlier name, Oracle.
+Frankie uses `services/frankie.py` for a compact daily view, personal tool
+selection and interactive Crossby launch. Keep `frankie --json` independent
+of AI tools. Use `templates/personal/frankie.md` for both the installed
 shortcut and standalone prompt. Keep questions and project-specific
 facts out of the shared workspace files. The browser launches a terminal and saves
-preferences as jobs through `services/cockpit_oracle.py`. Their records stay
+preferences as jobs through `services/cockpit_frankie.py`. Their records stay
 in the developer's home, because a conversation belongs to no repository.
-Native browser chat uses `services/oracle_chat.py` and Crossby's structured
+Native browser chat uses `services/frankie_chat.py` and Crossby's structured
 read-only calls in temporary directories. Keep the transcript in the tab.
 Use the same scoped evidence as Today, respect Tasks' project tracker and
 render model output as text. Only the developer answering the Tasks job's
@@ -282,7 +284,7 @@ original time and source and check DALE and WADE exclusions before preview
 and apply. Keep imported evidence separate from current task links, live
 sessions and verification. Test against temporary DALE and WADE homes.
 
-The personal WADE skill, Oracle and four read-only shortcuts are rendered from
+The personal WADE skill, Frankie and four read-only shortcuts are rendered from
 `templates/personal/` by `services/personal_skills.py` at registration.
 Keep them independent of session methodology and hook collection. Run
 their pinned command from the developer's checkout, including in tests.
@@ -316,9 +318,11 @@ conditions. Usage and observed PR state never certify a review or a merge.
 The local `wade ui` server lives in `services/cockpit_server.py`. Keep
 daily data and registered-project report selection in `services/cockpit.py`.
 Project usage from filtered outcomes. Only sum explicit invocation counters.
-Keep cumulative session snapshots separate. Poll Crossby account quotas
-only while the online Usage view is visible. Never return account or pool
-identifiers.
+Keep cumulative session snapshots separate. Read Crossby account quotas
+through `services/account_limits.py`. Only three things may read them: the
+visible online Usage view, a chat turn, and `services/usage_alerts.py` once the
+developer has set a level. Never return or store account or pool identifiers.
+An unknown reading is never free capacity.
 Resolve browser selections against the current view in
 `services/cockpit_actions.py`. It binds each launch or resume to a typed
 `JobRequest`. A single status action uses `task_status` with the displayed

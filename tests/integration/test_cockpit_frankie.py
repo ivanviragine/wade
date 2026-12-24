@@ -1,4 +1,4 @@
-"""Ask Oracle from the page. The conversation itself is covered by test_oracle.py."""
+"""Ask Frankie from the page. The conversation itself is covered by test_frankie.py."""
 
 from __future__ import annotations
 
@@ -18,11 +18,11 @@ from tests.integration.test_cockpit_settings import Answer
 from tests.integration.test_daily import cli
 from wade.models.job import JobTerminal
 from wade.services import (
+    frankie,
+    frankie_session,
     job_views,
     job_worker,
     jobs,
-    oracle,
-    oracle_session,
     personal,
     registration,
 )
@@ -49,12 +49,12 @@ def test_ask_from_the_page_after_seeing_what_opens(
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
 
         def ask(**values: Any) -> dict[str, Any]:
-            reply = tab.post("/api/oracle", json=ASK | values)
+            reply = tab.post("/api/frankie", json=ASK | values)
             assert reply.status_code in (200, 400), reply.text
             body: dict[str, Any] = reply.json()
             return body
 
-        shown = tab.post("/api/oracle", json={"action": "read"}).raise_for_status().json()
+        shown = tab.post("/api/frankie", json={"action": "read"}).raise_for_status().json()
         assert not shown["repo"] and "high" in shown["settings"]["tools"]["codex"]["efforts"]
         for extra in ({"approved": True}, {"path": "/tmp"}, {"choice": {"tool": "sh"}}):
             assert "Check" in ask(**extra)["message"]
@@ -77,38 +77,38 @@ def test_ask_from_the_page_after_seeing_what_opens(
         assert "own permissions" in done["facts"]
         assert "Task creation" in done["facts"] and "ask for your approval" in done["facts"]
         [((words, place), _)] = talk.call_args_list
-        assert words[-2:] == ["wade.services.oracle_session", pending["job"]]
+        assert words[-2:] == ["wade.services.frankie_session", pending["job"]]
         assert place == Path.home() and question not in words
         talk.return_value = 9
         failed = finish(ask(), True)
         assert failed["state"] == "failed" and "code 9" in failed["message"]
-        assert oracle.OPENING in failed["facts"] and "All registered" in failed["facts"]
+        assert frankie.OPENING in failed["facts"] and "All registered" in failed["facts"]
 
 
 def test_a_conversation_is_listed_where_it_belongs(finish: Answer) -> None:
     with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui) as tab:
         ui.hosts = ui.launches = True
-        assert tab.post("/api/oracle", json={"action": "read"}).json()["repo"] == "demo"
-        refused = tab.post("/api/oracle", json=ASK | {"repo": "another"})
+        assert tab.post("/api/frankie", json={"action": "read"}).json()["repo"] == "demo"
+        refused = tab.post("/api/frankie", json=ASK | {"repo": "another"})
         assert refused.status_code == 400
-        scoped = tab.post("/api/oracle", json=ASK).json()["job"]
+        scoped = tab.post("/api/frankie", json=ASK).json()["job"]
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
         ui.hosts = ui.launches = True
-        wide = tab.post("/api/oracle", json=ASK).json()["job"]
+        wide = tab.post("/api/frankie", json=ASK).json()["job"]
         # A double click joins the first request, until its conversation opens.
-        assert tab.post("/api/oracle", json=ASK).json()["job"] == wide
+        assert tab.post("/api/frankie", json=ASK).json()["job"] == wide
         job = jobs.load(Path.home(), wide)
         opened = JobTerminal(pid=os.getpid(), cwd=Path.home(), can_finish=True)
         jobs.save(job.model_copy(update={"terminal": opened}))
-        assert tab.post("/api/oracle", json=ASK).json()["job"] != wide
-        assert tab.post("/api/oracle", json=ASK | {"question": "Why?"}).json()["job"] != wide
+        assert tab.post("/api/frankie", json=ASK).json()["job"] != wide
+        assert tab.post("/api/frankie", json=ASK | {"question": "Why?"}).json()["job"] != wide
     assert [job.id for job in job_views.recent("demo").jobs] == [scoped]
     listed = {job.id: job.project for job in job_views.recent(None).jobs}
     assert listed[scoped] == "demo" and listed[wide] == "All repositories" and len(listed) == 4
     with pytest.raises(jobs.JobError):
         job_views.find("demo", wide)
-    with pytest.raises(SystemExit, match="wade oracle"):
-        oracle_session.main(wide)
+    with pytest.raises(SystemExit, match="wade frankie"):
+        frankie_session.main(wide)
 
 
 def test_an_approval_names_one_exact_repository(
@@ -118,7 +118,7 @@ def test_an_approval_names_one_exact_repository(
     monkeypatch.setattr(terminal, "converse", talk)
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
         ui.hosts = ui.launches = True
-        waiting = tab.post("/api/oracle", json=ASK | {"repo": "demo"}).json()
+        waiting = tab.post("/api/frankie", json=ASK | {"repo": "demo"}).json()
         # Another repository must not take the alias while a question about this one is open.
         with pytest.raises(personal.PersonalError, match="still running"):
             registration.remove("demo")
@@ -132,16 +132,19 @@ def test_an_approval_names_one_exact_repository(
 def test_save_the_assistant_also_offline(finish: Answer) -> None:
     save = {"action": "save", "choice": CHOICE}
     with CockpitServer(None, offline=True, quota=None) as ui, browser(ui) as tab:
-        assert "config oracle" in tab.post("/api/oracle", json=save).json()["command"]
+        assert "config frankie" in tab.post("/api/frankie", json=save).json()["command"]
         ui.hosts = True
-        assert "online" in tab.post("/api/oracle", json=ASK).json()["message"]
-        assert finish(tab.post("/api/oracle", json=save).json(), False)["state"] == "stopped"
-        assert not oracle.settings().default
-        saved = finish(tab.post("/api/oracle", json=save).json(), True)
+        assert "online" in tab.post("/api/frankie", json=ASK).json()["message"]
+        assert finish(tab.post("/api/frankie", json=save).json(), False)["state"] == "stopped"
+        assert not frankie.settings().default
+        saved = finish(tab.post("/api/frankie", json=save).json(), True)
         assert "Saved" in saved["message"] and "gpt-6.2-sol" in saved["facts"]
         [record] = [job for job in jobs.history([Path.home()]) if job.state == "done"]
+        earlier = record.request.model_copy(update={"kind": "oracle"})  # Before the rename.
+        jobs.save(record.model_copy(update={"request": earlier}))
+        assert record.id in {job.id for job in job_views.recent(None).jobs}
         jobs.save(record.model_copy(update={"owner": os.getppid()}))
-        with pytest.raises(SystemExit, match="wade oracle"):
-            oracle_session.main(record.id)  # Saving a default never opens an assistant.
-    default = oracle.settings().default
+        with pytest.raises(SystemExit, match="wade frankie"):
+            frankie_session.main(record.id)  # Saving a default never opens an assistant.
+    default = frankie.settings().default
     assert default and default.model_dump() == CHOICE

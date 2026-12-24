@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 from wade.models.activity import Exclusions, Registration
 from wade.models.cockpit import JobAnswer, JobCommand, JobList, JobView, Outcome
-from wade.models.cockpit_oracle import OracleOperation
+from wade.models.cockpit_frankie import FrankieOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import TaskKey
 from wade.models.job import Job, PlanOperation, Question, TaskOperation
@@ -46,7 +46,7 @@ def _projects(repo: str | None) -> list[tuple[Path, Registration | None]]:
 def _histories(repo: str | None) -> Iterator[tuple[Registration | None, list[Job]]]:
     for common, project in _projects(repo):
         yield project, jobs.history([common])
-    # Oracle is personal. A page for one repository shows only the conversations about it.
+    # Frankie is personal. A page for one repository shows only the conversations about it.
     mine = jobs.history([Path.home()])
     if repo:
         mine = [job for job in mine if jobs.reads(job, daily.selection(repo).common_dir)]
@@ -96,7 +96,7 @@ def _on_base(root: Path, common: Path, base: str, moment: int) -> Exclusions:
 
 def _on_bases(job: Job, plan: _Plan, rules: Exclusions) -> Exclusions:
     """Every base that a split plan uses can exclude its work, as on the plan's own page."""
-    if isinstance(job.request, SetupOperation | OracleOperation):
+    if isinstance(job.request, SetupOperation | FrankieOperation):
         return rules
     root, moment = job.request.registration.root, int(time.monotonic() // _FRESH)
     found = (_on_base(root, job.common, base, moment) for base in plan.bases)
@@ -118,7 +118,7 @@ def _plan(job: Job) -> _Plan | None:
 def _withheld(job: Job, rules: Exclusions | None) -> bool:
     """An exclusion added while an action runs applies to it at once."""
     target = job.request
-    if isinstance(target, SetupOperation | OracleOperation):
+    if isinstance(target, SetupOperation | FrankieOperation):
         return False  # Neither names any work to exclude.
     if rules is None or any(fnmatchcase(job.branch or "", glob) for glob in rules.branches):
         return True

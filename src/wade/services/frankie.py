@@ -11,19 +11,20 @@ from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
 from wade.models.daily import Action, Daily, Work
-from wade.models.oracle import Briefing, Candidate, OracleChoice, OracleSettings
+from wade.models.frankie import Briefing, Candidate, FrankieChoice, FrankieSettings
 from wade.services import ai_choices, approval, daily, daily_views, personal, personal_skills
 from wade.services.delivery import runtime
 from wade.utils import safe_state
 from wade.utils.templates import load_prompt_template
 
-_PREFERENCE = "oracle.json"
+_PREFERENCE = "frankie.json"
+_EARLIER = "oracle.json"  # Saved before the rename. The next save writes the new name.
 _LIMIT = 12
 OPENING = "What should I do next and why?"
 
 
 def _reason(action: Action, work: Work | None) -> str:
-    """Today adds a command to run and a checkpoint's own words. Oracle reads those on request."""
+    """Today adds a command to run and a checkpoint's own words. Frankie reads those on request."""
     reason = action.reason
     if not work:
         return reason
@@ -70,20 +71,22 @@ def summarize(view: Daily) -> Briefing:
     )
 
 
-def settings() -> OracleSettings:
-    try:
-        data = safe_state.read_state_file_strict(Path.home(), personal.PERSONAL, _PREFERENCE)
-        default = OracleChoice.model_validate_json(data)
-    except safe_state.StateFileError as exc:
-        if not isinstance(exc.__cause__, FileNotFoundError):
-            raise personal.PersonalError("Cannot read ~/.wade/personal/oracle.json.") from exc
-        default = None
-    except ValidationError:
-        raise personal.PersonalError(
-            "Invalid Oracle preferences. Check ~/.wade/personal/oracle.json."
-        ) from None
+def settings() -> FrankieSettings:
+    default = None
+    for name in (_PREFERENCE, _EARLIER):
+        try:
+            data = safe_state.read_state_file_strict(Path.home(), personal.PERSONAL, name)
+            default = FrankieChoice.model_validate_json(data)
+            break
+        except safe_state.StateFileError as exc:
+            if not isinstance(exc.__cause__, FileNotFoundError):
+                raise personal.PersonalError(f"Cannot read ~/.wade/personal/{name}.") from exc
+        except ValidationError:
+            raise personal.PersonalError(
+                f"Invalid Frankie preferences. Check ~/.wade/personal/{name}."
+            ) from None
     catalog = ai_choices.catalog()
-    return OracleSettings(
+    return FrankieSettings(
         default=default, tools={tool: catalog[tool] for tool in ai_choices.interactive()}
     )
 
@@ -92,22 +95,22 @@ def select(
     tool: AIToolID | None,
     model: str | None,
     effort: str | None,
-    default: OracleChoice | None = None,
-) -> OracleChoice:
+    default: FrankieChoice | None = None,
+) -> FrankieChoice:
     """An override of the tool must never inherit another adapter's model or effort."""
     if default and tool is None:
         tool = default.tool
         model = model if model is not None else default.model
         effort = effort if effort is not None else default.effort
     if tool is None:
-        raise personal.PersonalError("Choose a tool with wade config oracle --tool TOOL.")
+        raise personal.PersonalError("Choose a tool with wade config frankie --tool TOOL.")
     try:
-        return OracleChoice(tool=tool, model=model, effort=effort)
+        return FrankieChoice(tool=tool, model=model, effort=effort)
     except ValidationError:
         raise personal.PersonalError("Use a valid model ID and effort level.") from None
 
 
-def adapter_for(choice: OracleChoice) -> AbstractAITool:
+def adapter_for(choice: FrankieChoice) -> AbstractAITool:
     if choice.tool not in ai_choices.interactive():
         raise personal.PersonalError(
             f"Install the interactive {choice.tool} CLI or choose another tool with --tool."
@@ -117,17 +120,17 @@ def adapter_for(choice: OracleChoice) -> AbstractAITool:
     return adapter
 
 
-def describe(choice: OracleChoice) -> str:
+def describe(choice: FrankieChoice) -> str:
     return " · ".join(item for item in (choice.tool, choice.model, choice.effort) if item)
 
 
 def command(
-    choice: OracleChoice, *, save: bool, repo: str | None = None, question: str | None = None
+    choice: FrankieChoice, *, save: bool, repo: str | None = None, question: str | None = None
 ) -> str:
     args = [sys.executable, "-I", "-m", "wade"]
     if save:
         args.append("config")
-    args += ["oracle", "--tool", choice.tool]
+    args += ["frankie", "--tool", choice.tool]
     if choice.model:
         args += ["--model", choice.model]
     if choice.effort:
@@ -139,45 +142,46 @@ def command(
     return shlex.join(args)
 
 
-def configure(choice: OracleChoice) -> bool:
+def configure(choice: FrankieChoice) -> bool:
     adapter_for(choice)
     if not approval.confirm_action(
-        f"Use {describe(choice)} as your personal Oracle default?", command(choice, save=True)
+        f"Use {describe(choice)} as your personal Frankie default?", command(choice, save=True)
     ):
         return False
     if not safe_state.atomic_write_state_file(
         Path.home(), personal.PERSONAL, _PREFERENCE, choice.model_dump_json().encode()
     ):
-        raise personal.PersonalError("Cannot save ~/.wade/personal/oracle.json.")
+        raise personal.PersonalError("Cannot save ~/.wade/personal/frankie.json.")
     return True
 
 
 def launch_scope(repo: str | None) -> str | None:
     if not approval.can_confirm():
         raise personal.PersonalError(
-            "Use the Oracle skill in this assistant, or run wade oracle in an interactive terminal."
+            "Use the Frankie skill in this assistant, or run wade frankie "
+            "in an interactive terminal."
         )
     # Resolve '.' before changing directories. Keep the scope and question in this session only.
     return daily.selection(repo).alias if repo is not None else None
 
 
-def launch(choice: OracleChoice, repo: str | None, question: str | None = None) -> int:
+def launch(choice: FrankieChoice, repo: str | None, question: str | None = None) -> int:
     return converse(choice, launch_scope(repo), question)
 
 
-def converse(choice: OracleChoice, alias: str | None, question: str | None) -> int:
+def converse(choice: FrankieChoice, alias: str | None, question: str | None) -> int:
     """The caller has the developer's approval, at a terminal or in the page."""
     adapter = adapter_for(choice)
-    skill = personal_skills.oracle_skill()
+    skill = personal_skills.frankie_skill()
     home = Path.home()
     if not safe_state.atomic_write_state_file(
-        home, ("oracle", ".agents", "skills", "wade-oracle"), "SKILL.md", skill.encode()
+        home, ("frankie", ".agents", "skills", "wade-frankie"), "SKILL.md", skill.encode()
     ):
-        raise personal.PersonalError("Cannot prepare the Oracle workspace at ~/.wade/oracle.")
-    args = [sys.executable, "-I", "-m", "wade", "oracle", "--json"]
+        raise personal.PersonalError("Cannot prepare the Frankie workspace at ~/.wade/frankie.")
+    args = [sys.executable, "-I", "-m", "wade", "frankie", "--json"]
     if alias:
         args += ["--repo", alias]
-    prompt = load_prompt_template("oracle.md").format(
+    prompt = load_prompt_template("frankie.md").format(
         skill=skill,
         briefing=shlex.join(args),
         scope=f"Keep all reads and task creation scoped to --repo {alias}."
@@ -186,7 +190,7 @@ def converse(choice: OracleChoice, alias: str | None, question: str | None) -> i
         question=question or OPENING,
     )
     code = adapter.launch(
-        working_dir=home / ".wade" / "oracle",
+        working_dir=home / ".wade" / "frankie",
         prompt=prompt,
         model=choice.model,
         effort=runtime.effort(choice),

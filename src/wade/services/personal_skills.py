@@ -13,7 +13,8 @@ from wade.models.activity import Host, HostInstall, PersonalSkills
 from wade.services.personal import PersonalError
 from wade.utils.templates import get_templates_dir
 
-_INTENTS = ("", "status", "today", "next", "standup", "oracle")
+_INTENTS = ("", "status", "today", "next", "standup", "frankie")
+_RETIRED = ("oracle",)  # Earlier names. A refresh removes our unmodified copies.
 
 
 def targets(hosts: tuple[HostInstall, ...]) -> tuple[PersonalSkills, ...]:
@@ -40,19 +41,26 @@ def shortcuts(skills: PersonalSkills) -> str:
     )
 
 
-def oracle_skill(host: Host | None = None) -> str:
+def _usage_command() -> str:
+    """The Crossby that this WADE uses, even when only `wade` is on the PATH."""
+    beside = Path(sys.executable).with_name("crossby")
+    return shlex.join([str(beside) if beside.is_file() else "crossby", "usage"])
+
+
+def frankie_skill(host: Host | None = None) -> str:
     """Only an in-tool shortcut carries its own first read. The workspace is scope-neutral."""
-    text = (get_templates_dir() / "personal" / "oracle.md").read_text(encoding="utf-8")
+    text = (get_templates_dir() / "personal" / "frankie.md").read_text(encoding="utf-8")
     args = [sys.executable, "-I", "-m", "wade"]
     if host:
-        args += ["oracle", "--json"]
-    name = _name(host, "oracle") if host else "wade-oracle"
-    return text.replace("{name}", name).replace("{command}", shlex.join(args))
+        args += ["frankie", "--json"]
+    name = _name(host, "frankie") if host else "wade-frankie"
+    text = text.replace("{name}", name).replace("{usage}", _usage_command())
+    return text.replace("{command}", shlex.join(args))
 
 
 def _render(host: Host, intent: str) -> bytes:
-    if intent == "oracle":
-        return oracle_skill(host).encode()
+    if intent == "frankie":
+        return frankie_skill(host).encode()
     folder = get_templates_dir() / "personal"
     file = folder / ("shortcut.md" if intent else "wade/SKILL.md")
     command = shlex.join([sys.executable, "-I", "-m", "wade"])
@@ -127,12 +135,13 @@ def reconcile(
         old = previous.get(root, target)
         digests = dict(old.digests)
         refresh = root in requested
-        for intent in _INTENTS:
-            if not refresh and intent not in digests:
+        for intent in (*_INTENTS, *_RETIRED):
+            keep = refresh and intent not in _RETIRED
+            if not keep and intent not in digests:
                 continue
             file = root / ("wade-" + intent if intent else "wade") / "SKILL.md"
             try:
-                data = _render(target.host, intent) if refresh else None
+                data = _render(target.host, intent) if keep else None
                 digest = _update(file, digests.get(intent), data)
                 if digest:
                     digests[intent] = digest
