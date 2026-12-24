@@ -474,6 +474,10 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Ask one person, once.** The page offers **Ask on GitHub** only for a parked question that nobody has posted. Resume looks for the reply. Checking a parked change against its scope stays with `wade scope-check`.
 
+**Count work in progress as open.** Only a Markdown task file keeps the two apart. Its open list left out a task as soon as someone started it, so the page and `wade task list` now include it.
+
+**Say how an attempt ended.** A tracker can create a task and lose its answer. WADE never repeats that request by itself. The form keeps the text and shows the last result beside it, so the developer checks the tracker first.
+
 **Treat a missing folder as empty.** Adoption refused to create a task in any repository with an earlier delivery, because it read an absent folder as damaged state. Only an unreadable receipt stops it now.
 
 

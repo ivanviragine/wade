@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import Field, TypeAdapter
+from pydantic import AwareDatetime, Field, TypeAdapter
 
 from wade.models.activity import Alias, Registration
 from wade.models.continuity import TaskKey
@@ -25,6 +25,7 @@ class Selected(Settings):
     work: str  # The address of its page in Today.
     base: str | None = None
     plan: str | None = None  # The plan whose page offered it.
+    plan_updated: AwareDatetime | None = None
     accepted: str | None = None  # The digest of its part in that plan.
 
 
