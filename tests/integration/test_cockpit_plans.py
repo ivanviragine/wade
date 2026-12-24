@@ -188,6 +188,11 @@ def test_edit_a_blocked_plan_and_reject_an_older_version(host: Host, plans: Plan
     assert plan["note"] == "Added one." and len(plan["history"]) == 2
     # An existing task needs no publication. Its implementation can start at once.
     assert plan["state"] == "ready" and only["target"] and only["task"]
+    # Another tab can add a draft PR to this plan. An old button must not promote it.
+    records.save(saved(host))
+    old = plans.launch("start", target=only["target"], choice={"use_brief": True})
+    assert "This plan changed" in old["message"]
+    [only] = plans.read()["tasks"]
     begun = plans.launch("start", target=only["target"])["job"]
     # A newer plan for the same task arrives before that action starts.
     with plans.patch.context() as terminal:
@@ -289,6 +294,17 @@ def test_a_large_plan_stays_out_of_the_record_and_its_text_is_checked(
     assert jobs.load(common, job.id).state == "failed" and not host.review.called
     assert plans.act("start", True, brief="Large", text=text)["state"] == "done"
     assert len(plans.read()["tasks"]) == 6
+
+
+def test_an_exclusion_stops_a_planner_that_has_not_started(host: Host, plans: Plans) -> None:
+    started = plans.ask("start", task=plans.control(), text=PLAN)["job"]
+    config = host.root / ".wade.yml"
+    config.write_text(config.read_text() + "\nexclude: {tasks: ['42']}\n")  # Not committed.
+    common = personal.by_alias("client").common_dir
+    job_worker.main(str(common), started)
+    job = jobs.load(common, started)
+    assert job.state == "failed" and "excluded" in job.message
+    assert not records.plans(common)
 
 
 def test_exclusions_hide_the_whole_plan_and_its_action(host: Host, plans: Plans) -> None:

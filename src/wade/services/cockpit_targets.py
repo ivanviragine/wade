@@ -65,14 +65,15 @@ def plan_visible(
 
 def saved_plan(project: Registration, plan_id: str, *, offline: bool) -> PlanRun:
     plan = planning.existing(project.root, plan_id)
-    visible = plan_visible(plan, personal.exclusions(project), base_rules(project))
+    rules = personal.exclusions(project)
+    visible = plan_visible(plan, rules, base_rules(project))
     if plan.root != project.root or visible is False:
         raise ConfigError("A task in this plan is excluded.")
     if offline:
         if not visible:
             raise ConfigError("Run wade ui online to check this plan against your filters.")
     else:
-        delivery_preview.check_visibility(plan)
+        delivery_preview.check_visibility(plan, extra=rules)
     return plan
 
 
@@ -123,7 +124,10 @@ def check(task: Selected) -> Selected:
         raise PersonalError(_CHANGED)
     if task.plan:
         # A plan is shown or withheld as a whole, so an excluded sibling stops this task too.
-        saved_plan(project, task.plan, offline=False)
+        plan = saved_plan(project, task.plan, offline=False)
+        if plan.updated != task.plan_updated:
+            # Publishing it can add a draft PR that the page never showed.
+            raise PersonalError("This plan changed. Read it again before starting.")
     task = _located(task)
     if not associations.allowed(
         task.key, task.custom_id, task.list_id, personal.exclusions(project)

@@ -162,6 +162,7 @@ def _member(project: Registration, plan: PlanRun, item: ProposedTask) -> Selecte
         subject=f"{format_task_ref(task.task_id, plan.target.config.provider.name)} · {item.title}",
         work=cockpit_actions.task_address(task),
         plan=plan.id,
+        plan_updated=plan.updated,
         accepted=cockpit_actions.plan_digest(accepted),
     )
 
@@ -426,6 +427,8 @@ def perform(op: PlanOperation) -> str:
         raise DeliveryError(
             "The project and daily trackers disagree. Check the task before planning."
         )
+    # The task can move after the page read it, and the page honors this checkout's own filters.
+    delivery_preview.check_visibility(plan, extra=personal.exclusions(project))
     jobs.show(summary.plan_facts(session.display))
 
     def present(plan: PlanRun, offer: PlanOffer) -> None:
