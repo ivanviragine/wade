@@ -656,6 +656,16 @@ caller forward an unrelated environment variable to ClickUp.
 
 ## Status rules for personal and managed work
 
+**List tasks from the tracker that will resolve the ID.** Personal branch
+links and project delivery can share a page and use different trackers.
+Both might have a task 42. Keep each list scoped to the project, purpose
+and current refresh so a changed registration or filter takes effect.
+
+**Edit the current status rule one field at a time.** Choosing a destination
+can create a rule while its action menu is already open. Updating the mode
+on the draft preserves that destination. Rebuilding the rule from the
+initial view could silently turn a QA handoff into Done.
+
 **Choose the event independently of the team's name for a status.**
 An open handoff such as Ready for QA may follow a verified merge. Treating
 it as an alias of Done would make an active task look finished. Events

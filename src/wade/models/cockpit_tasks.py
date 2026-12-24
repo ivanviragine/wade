@@ -16,6 +16,7 @@ class ListTasks(Settings):
     action: Literal["list"]
     project: Alias
     state: Literal["open", "closed", "all"] = "open"
+    purpose: Literal["project", "link"] = "project"
 
 
 class ReadTask(Settings):

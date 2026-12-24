@@ -199,9 +199,9 @@ def test_exclusions_reach_every_task_route(host: Host, tab: Tab) -> None:
     target = tab.task("42")["target"]
     config = host.root / ".wade.yml"
     config.write_text(config.read_text() + "\nexclude: {tasks: ['42']}\n")
-    assert "42" not in {
-        task["id"] for task in tab.ask("tasks", action="list", project="client")["tasks"]
-    }
+    for purpose in ("project", "link"):
+        page = tab.ask("tasks", action="list", project="client", purpose=purpose)
+        assert "42" not in {task["id"] for task in page["tasks"]}
     assert "excluded" in tab.task("42")["message"]
     for request in ({"action": "options"}, {"action": "start"}):
         assert "excluded" in tab.ask("launch", target=target, **request)["message"]
