@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from contextlib import nullcontext
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -521,3 +522,98 @@ def test_board_preferences_survive_saving_and_reopening_delivery() -> None:
     assert DeliveryConfig.model_validate_json(config.model_dump_json()) == config
     with pytest.raises(ConfigError, match="github_projects"):
         parse_settings(b"version: 3\ngithub_projects: null\n")
+
+
+@pytest.fixture
+def registered_tracker(tracker: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    home = tmp_path / "oracle"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr("wade.services.personal_hooks.detected", lambda: ())
+    change = registration.add(
+        tracker,
+        alias="api",
+        hooks=False,
+        exclude=(),
+        provider=registration.connection(ProviderID.MARKDOWN, None, None, None, "PERSONAL.md"),
+    )
+    personal.save_registry(change.after)
+    monkeypatch.chdir(home)
+    return tracker
+
+
+def test_chat_draft_uses_the_project_tracker_and_only_its_last_preview(
+    registered_tracker: Path,
+) -> None:
+    args = ("task", "create", "--repo", "api", "--json")
+    file = registered_tracker / "ISSUES.md"
+    first = json.loads(invoke(*args, "--title", "Draft", "--preview"))
+    text = "On Settings\n\nKeep the configured model."
+    final = json.loads(
+        invoke(*args, "--title", "  Model resets  ", "--body", text, "--label", "bug", "--preview")
+    )
+    assert final["draft"] == {"title": "Model resets", "body": text, "labels": ["bug"]}
+    assert (final["project"], final["provider"], final["destination"]) == (
+        "api",
+        "markdown",
+        str(file),
+    )
+    assert "binding" not in final and final["list_id"] is None
+    assert "changed" in invoke(*args, "--apply", first["id"], code=1)
+    assert "Preview edits" in invoke(*args, "--apply", final["id"], "--title", "Changed", code=2)
+    assert "changed" in invoke(*args, "--apply", "not-a-preview", code=1)
+    assert file.read_text() == TASKS
+    assert json.loads(invoke(*args, "--apply", final["id"]))["title"] == "Model resets"
+    assert "already used" in invoke(*args, "--apply", final["id"], code=1)
+    assert file.read_text().count("Model resets") == 1 and text in file.read_text()
+    assert not (registered_tracker / "PERSONAL.md").exists()
+
+
+def test_chat_draft_rechecks_registration_and_delivery_destination(
+    registered_tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(registered_tracker)
+    args = ("task", "create", "--json")
+    pending = json.loads(invoke(*args, "--repo", ".", "--title", "Only here", "--preview"))
+    config = registered_tracker / ".wade.yml"
+    config.write_text("version: 3\nprovider: {name: markdown, settings: {path: OTHER.md}}\n")
+    git(registered_tracker, "commit", "-am", "Switch tracker")
+    assert "changed" in invoke(*args, "--apply", pending["id"], code=1)
+    assert not (registered_tracker / "OTHER.md").exists()
+    assert (registered_tracker / "ISSUES.md").read_text() == TASKS
+
+
+def test_chat_creation_needs_a_fresh_preview(
+    registered_tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = ("task", "create", "--repo", "api", "--json")
+    pending = json.loads(invoke(*args, "--title", "Fix retries", "--preview"))
+    later = datetime.now(UTC) + timedelta(hours=1)
+    monkeypatch.setattr(project_tasks, "datetime", Mock(now=Mock(return_value=later)))
+    assert "expired" in invoke(*args, "--apply", pending["id"], code=1)
+    assert (registered_tracker / "ISSUES.md").read_text() == TASKS
+
+
+def test_chat_creation_cannot_replay_after_lost_clickup_response(
+    registered_tracker: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = registered_tracker / ".wade.yml"
+    config.write_text(
+        "version: 3\nprovider: {name: clickup, settings: {team_id: team, list_id: tray}}\n"
+    )
+    git(registered_tracker, "commit", "-am", "Use team tracker")
+    post = Mock(side_effect=TimeoutError)
+    monkeypatch.setattr(HTTPClient, "post", post)
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "dummy")
+    args = ("task", "create", "--repo", "api", "--json")
+    pending = json.loads(invoke(*args, "--title", "Fix retries", "--preview"))
+    assert (pending["provider"], pending["destination"], pending["list_id"]) == (
+        "clickup",
+        "team",
+        "tray",
+    )
+    post.assert_not_called()
+    assert "before retrying" in invoke(*args, "--apply", pending["id"], code=1)
+    assert "already used" in invoke(*args, "--apply", pending["id"], code=1)
+    post.assert_called_once()

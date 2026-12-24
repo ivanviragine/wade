@@ -437,6 +437,7 @@ def test_ask_oracle_and_answer_it_in_the_page(
         with tab(ui) as web:
             panel = web.locator("#job")
             web.get_by_role("button", name="Ask Oracle").click()
+            web.locator("#chat").get_by_role("button", name="Terminal").click()
             web.get_by_label("Your question").fill("What can I finish before lunch?")
             web.get_by_text("Assistant · Claude Code").click()
             web.get_by_label("Model ID").fill("claude-opus-5.6")
@@ -448,7 +449,7 @@ def test_ask_oracle_and_answer_it_in_the_page(
             expect(web.get_by_label("Your question")).to_have_value(
                 "What can I finish before lunch?"
             )
-            web.get_by_role("button", name="Ask Oracle", exact=True).click()
+            web.get_by_role("button", name="Start terminal", exact=True).click()
             expect(panel.locator("dl")).to_contain_text("before lunch?")
             panel.get_by_role("button", name="Start").click()
             shell = web.frame_locator("#job-screen iframe")

@@ -63,8 +63,17 @@ The standalone launch uses the same template, renders a generic skill under
 `~/.wade/oracle/.agents/skills/wade-oracle/` and supplies the scoped instructions
 directly through Crossby. This works even when a host uses another skill
 directory. That skill file never includes the question or the requested project.
-Asking from the page also keeps the question in its action's private record
-under `~/.wade/delivery/`, for up to seven days after it ends.
+Opening an interactive terminal from the page also keeps the question in
+its action's private record under `~/.wade/delivery/` for up to seven days
+after it ends. Native chat keeps its transcript in the tab.
+
+Both the main skill and Oracle can prepare one task for a registered
+project. Show the destination and all fields from `task create --preview
+--json`. Ask for explicit approval of that exact proposal. Use the returned
+project and ID with `task create --repo ALIAS --apply ID --json` once.
+Every edit requires a new preview. A failed readback requires checking the
+tracker before another creation. The skill must never infer consent from
+a task description, hook or earlier permission to start a run.
 
 ## Project setup
 

@@ -155,6 +155,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
         section = key;
         showSection();
       },icon(art), title);
+      button.disabled = !draft;
       if (key === section) button.setAttribute("aria-current","page");
       tabs.append(button);
     }
@@ -684,6 +685,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   }
 
   return {
+    context: () => ({project: project?.alias, subject: sections[section]?.[0]}),
     render(isOffline) {
       offline = isOffline;
       if (!mounted) {

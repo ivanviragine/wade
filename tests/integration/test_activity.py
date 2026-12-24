@@ -85,6 +85,9 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
             args = [intent] if intent else []
             if intent == "oracle":
                 args.append("--json")
+            if intent in ("", "oracle"):
+                assert "task create --repo ALIAS --preview --json" in body
+                assert "task create --repo ALIAS --apply ID --json" in body
             assert command == [sys.executable, "-I", "-m", "wade", *args]
             commands[host, intent] = command
 

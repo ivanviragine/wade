@@ -5,7 +5,7 @@ import {begin, load} from "./launch.js";
 import {go, projects, state} from "./state.js";
 import {tools} from "./settings.js";
 
-const efforts = {low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max"};
+export const efforts = {low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max"};
 // `choice` stays null until someone changes the saved assistant for this conversation.
 const kept = {question: "", repo: null, choice: null, open: false, job: null, sent: {}};
 
@@ -17,9 +17,14 @@ addEventListener("beforeunload", e => {
 });
 
 // The Today filter carries over. Settings opens the same page with the assistant's options showing.
-export function askOracle() {
-  if (state.page === "settings") kept.open = true;
-  else kept.repo = $("#repo").value;
+export function askOracle(options) {
+  if (options) {
+    kept.repo = options.repo;
+    kept.choice = options.choice;
+    if (options.question) kept.question = options.question;
+  } else {
+    kept.open = true;
+  }
   go("oracle");
 }
 
@@ -87,7 +92,7 @@ function draw({settings, repo}) {
   options.open = kept.open || Boolean(settings.default && !usable);
   options.ontoggle = () => { kept.open = options.open; };
   const ask = action("primary", () => send("ask", {question: kept.question, repo: repo || kept.repo || null}),
-    icon("arrow"), "Ask Oracle");
+    icon("terminal"), "Start terminal");
   ask.disabled = state.data.offline;
   const form = el("fieldset", "plan-fields",
     settings.default && !usable && el("p", "gap", "Your saved assistant is not available. Choose an installed one."),

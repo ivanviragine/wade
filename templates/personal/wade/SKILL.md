@@ -1,6 +1,6 @@
 ---
 name: wade
-description: Use WADE to configure a project, discover ClickUp lists and GitHub board statuses, choose models and recipes, start work here, keep task status in sync, handle reminders, check work across projects, prepare a standup, link, park or resume work, plan or preview delivery, and inspect PR reviews or feedback.
+description: Use WADE to create tasks and file bugs, configure a project, discover ClickUp lists and GitHub board statuses, choose models and recipes, start work here, keep task status in sync, handle reminders, check work across projects, prepare a standup, link, park or resume work, plan or preview delivery, and inspect PR reviews or feedback.
 ---
 
 # WADE
@@ -12,6 +12,8 @@ Use the developer's checkout. Append the requested arguments to this installed c
 ```
 
 For Oracle, compare priorities and explore blockers here with the [Oracle skill](../wade-oracle/SKILL.md). Use `oracle --json` for its shortlist. Never start a nested assistant. Use `config oracle --json` to inspect the personal standalone tool, model and effort. Changing them requires a terminal decision with `config oracle --tool TOOL [--model MODEL] [--effort LEVEL]`.
+
+For “file this bug” or “create a task”, follow [Create a task in this conversation](../wade-oracle/SKILL.md#create-a-task-in-this-conversation). Use `task create --repo ALIAS --preview --json` with the title and details. Show the exact destination and contents. Wait for the developer's explicit yes to this preview before `task create --repo ALIAS --apply ID --json`. Never start delivery or link the branch as part of creation.
 
 ## Configure a project
 

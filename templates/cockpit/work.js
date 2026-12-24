@@ -549,6 +549,7 @@ async function attach(control, row) {
   const run = row.delivery.run_id;
   const waiting = el("p", "", "Checking the live terminal…");
   $("#terminal-title").textContent = project + "  /  " + row.location.branch;
+  terminal.dataset.project = project;
   screenPane.replaceChildren(waiting);
   if (!terminal.open) terminal.showModal();
   const closed = () => {

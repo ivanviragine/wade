@@ -48,7 +48,7 @@ Tests in this table are under `tests/integration/`. Use the setup in
 | --- | --- |
 | Setup approval, recipes and targets | `test_delivery_preview.py`, `test_project_tasks.py` and `tests/unit/test_config/test_recipes.py` |
 | Claude Code, Codex and Cursor | `test_activity.py`, `test_companion.py`, `test_daily.py`, `test_continuity.py` |
-| Oracle, personal tracker scope and terminal handoff | `test_oracle.py`, `test_cockpit_oracle.py`, `test_project_tasks.py` |
+| Oracle, personal tracker scope, native chat and terminal handoff | `test_oracle.py`, `test_cockpit_oracle.py`, `test_oracle_chat.py`, `test_project_tasks.py` |
 | Planning, documents and publication | `test_planning.py`, `test_requirements.py`, `test_plan_publication.py`, `test_comitia.py` |
 | Controller, writer and review | `test_controller.py`, `test_delivery.py`, `test_magoo.py`, `test_feedback.py` |
 | PR requests, cleanup and status | `test_pr_coordination.py`, `test_delivery_status.py` |
@@ -128,6 +128,9 @@ and works through `wade ui` with real jobs, terminals and Git repositories.
 Only GitHub and the coding tools are stand-ins. It has its own CI job, and
 `./scripts/test.sh` skips it. Put service rules in `test_jobs.py` and keep
 this suite for behavior that needs the page, such as focus and reloads.
+In `tests/browser/test_oracle_chat.py`, exercise editing, navigation,
+declining and approving a task without losing the original form. Intercept
+the public GitHub form before opening a network connection.
 
 ## Check the cockpit appearance
 

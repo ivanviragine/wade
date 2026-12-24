@@ -1,0 +1,291 @@
+// The transcript lives in this tab. Closing the drawer or moving to another page keeps the draft.
+import {request} from "./api.js";
+import {taskCard} from "./chat-task.js";
+import {$, action, div, el, field, icon, muted, select, span, textField} from "./dom.js";
+import {askOracle, efforts} from "./oracle.js";
+import {tools} from "./settings.js";
+import {cardFor, go, projects, state} from "./state.js";
+import {taskPath} from "./tasks.js";
+
+export function initChat(context) {
+  const dialog = $("#chat");
+  const entry = $("#chat-question");
+  const log = $("#chat-log");
+  const scroll = $("#chat-scroll");
+  const welcome = $("#chat-welcome");
+  const send = $("#chat-send");
+  const note = $("#chat-status");
+  const setup = $("#chat-tools");
+  const fresh = $("#chat-new");
+  const add = $("#chat-task");
+  const history = [];
+  let page, choice, repo, pending, settings, fixed, loading, available = [];
+  let ready = false;
+  const task = taskCard(controls, created);
+
+  function controls() {
+    const locked = Boolean(pending || task.busy || loading);
+    $("#chat-compose").hidden = task.busy;
+    fresh.disabled = locked;
+    entry.disabled = Boolean(!ready || !choice || task.busy || state.data?.offline);
+    send.disabled = !pending && (entry.disabled || !entry.value.trim());
+    send.replaceChildren(...(pending ? [icon("close"), "Stop"] : ["Send", icon("arrow")]));
+    add.disabled = locked;
+    add.hidden = Boolean(task.value);
+    welcome.hidden = Boolean(task.value || log.childElementCount || entry.disabled);
+    for (const field of setup.querySelectorAll("input, select, button")) field.disabled = locked;
+    task.lock(Boolean(pending));
+  }
+
+  function hint(text) {
+    entry.value = text;
+    controls();
+    entry.focus();
+  }
+
+  function visit(path) {
+    dialog.close();
+    if ($("#job").open) $("#job-close").click();
+    if ($("#terminal").open) $("#detach").click();
+    go(path);
+  }
+
+  function message(text, user = false) {
+    const node = div(user ? "chat-user" : "chat-reply",
+      span("sr", user ? "You" : "Oracle"), el("p", "prose", text));
+    log.append(node);
+    return node;
+  }
+
+  function created(job) {
+    const result = message(job.message);
+    if (job.state === "done") {
+      history.push({question: "I approved the task.", answer: job.message});
+    }
+    result.append(action("text-button", () => visit("task/" + taskPath(job.project, job.task)),
+      job.state === "done" ? "Open task" : "Verify task", icon("arrow")));
+    scroll.scrollTop = scroll.scrollHeight;
+    controls();
+  }
+
+  function currentPage() {
+    const active = context();
+    // Never carry a title from a different repository into an existing scoped thread.
+    const outside = active.project && (repo && active.project !== repo
+      || !projects().some(item => item.project === active.project));
+    page = outside ? {name: active.name} : {...active, project: active.project || null};
+    if (page.subject) page.subject = [...page.subject].slice(0, 350).join("");
+    const clear = action("close", () => {
+      page = {name: "Workspace"};
+      $("#chat-context").replaceChildren();
+      entry.focus();
+    }, icon("close"));
+    clear.setAttribute("aria-label", "Remove page context");
+    const label = [page.name, page.subject, page.task, page.pr && "PR #" + page.pr].filter(Boolean).join(" · ");
+    $("#chat-context").replaceChildren(div("chat-chip", icon("link"), span("", label), clear));
+  }
+
+  function choose(tool) {
+    const saved = settings.default?.tool === tool && settings.default;
+    choice = tool ? {tool, model: saved?.model || null, effort: saved?.effort || null} : null;
+  }
+
+  function reset() {
+    if ((task.value || entry.value) && !window.confirm("Discard this draft and start a new chat?")) return;
+    history.length = 0;
+    log.replaceChildren();
+    note.replaceChildren();
+    task.set(null);
+    entry.value = "";
+    choice = repo = null;
+    loadTools();
+  }
+
+  // A new scope or assistant starts with no text from the previous conversation.
+  function change(update) {
+    if ((task.value || history.length) && !window.confirm("Start a new chat and discard the current conversation and draft?")) {
+      toolbar();
+      return;
+    }
+    task.set(null);
+    history.length = 0;
+    log.replaceChildren();
+    note.replaceChildren();
+    update();
+    currentPage();
+    toolbar();
+    controls();
+  }
+
+  function toolbar() {
+    const options = [];
+    if (choice) {
+      const assistant = select(available.map(id => [id, tools[id]]), choice.tool, value => change(() => choose(value)));
+      assistant.setAttribute("aria-label", "Chat assistant");
+      const scope = select([...(fixed ? [] : [["", "All repositories"]]),
+        ...projects().map(item => [item.project, item.project])], repo || "", value => change(() => { repo = value || null; }));
+      scope.setAttribute("aria-label", "Chat scope");
+      const caps = settings.tools[choice.tool];
+      const model = textField(choice.model || "", value => { choice.model = value.trim() || null; }, "Tool default");
+      model.maxLength = 200;
+      const effort = select([["", "Tool default"], ...caps.efforts.map(id => [id, efforts[id] || id])],
+        choice.effort || "", value => { choice.effort = value || null; });
+      const toggle = el("summary", "", icon("settings"));
+      toggle.setAttribute("aria-label", "Chat model and effort");
+      toggle.title = "Chat model and effort";
+      const details = el("details", "chat-options", toggle, div("plan-form",
+        caps.supports_model && field("Chat model", model), caps.efforts.length > 0 && field("Chat effort", effort),
+        muted("Applies to this chat. Save defaults in Settings.")));
+      options.push(assistant, scope, details);
+    }
+    if (!$("#job").open && !$("#terminal").open && state.page !== "oracle") {
+      const terminal = action("text-button", () => {
+        dialog.close();
+        askOracle({repo, choice, question: entry.value});
+      }, icon("terminal"), "Terminal");
+      terminal.title = "Open a separate Oracle terminal";
+      options.push(terminal);
+    }
+    setup.replaceChildren(...options);
+  }
+
+  async function loadTools() {
+    const ticket = loading = Symbol();
+    ready = false;
+    setup.replaceChildren(muted("Reading your assistants…"));
+    controls();
+    try {
+      const info = await request("oracle", {action: "read"});
+      if (ticket !== loading || !state.data) return;
+      settings = info.settings;
+      task.version = info.version;
+      available = info.chat_tools;
+      fixed = info.repo;
+      const here = context().project;
+      if (repo === undefined || !history.length && !task.value && !entry.value && !pending) {
+        repo = fixed || projects().find(item => item.project === here)?.project || null;
+      }
+      if (!choice) choose(available.includes(settings.default?.tool) ? settings.default.tool : available[0]);
+      if (choice && !available.includes(choice.tool)) {
+        note.textContent = "Your previous assistant is unavailable. Start a new chat to switch.";
+        setup.replaceChildren();
+        return;
+      }
+      currentPage();
+      toolbar();
+      ready = true;
+      $(".chat-foot").textContent = state.data.offline ? "Run wade ui online to chat."
+        : !choice ? "Install Claude Code or Codex to chat here. You can still draft a task."
+        : "Sends this conversation and scoped work to your assistant. Only you can create a task here.";
+      if (!pending) note.textContent = "";
+    } catch {
+      if (ticket !== loading) return;
+      setup.replaceChildren();
+      note.textContent = "Could not load Oracle settings. Reopen the panel to try again.";
+      return;
+    } finally {
+      if (ticket === loading) {
+        loading = null;
+        controls();
+      }
+    }
+    if (dialog.open && !task.value) entry.focus();
+  }
+
+  async function submit() {
+    if (pending) {
+      const id = pending;
+      try { await request("chat", {action: "stop", id}); }
+      catch { if (pending === id) note.textContent = "Could not stop the reply."; }
+      return;
+    }
+    const question = entry.value.trim();
+    if (!question || !choice || entry.disabled) return;
+    pending = crypto.randomUUID().replaceAll("-", "");
+    const input = {id: pending, action: "send", choice, repo, question, page, history: history.slice(-8),
+      draft: task.value};
+    setup.querySelector("details")?.removeAttribute("open");
+    entry.value = "";
+    const sent = message(question, true);
+    note.className = "thinking";
+    note.textContent = "Oracle is checking your work…";
+    controls();
+    scroll.scrollTop = scroll.scrollHeight;
+    try {
+      const reply = await request("chat", input);
+      history.push({question, answer: reply.answer});
+      const result = message(reply.answer);
+      for (const ref of reply.references) {
+        if (state.data && cardFor(ref.work)) result.append(action("chat-ref", () => visit("work/" + ref.work),
+          icon("today"), span("", ref.project + " · " + ref.subject), icon("right")));
+      }
+      if (reply.draft) task.set(reply.draft);
+      note.textContent = "";
+      result.scrollIntoView({block: "start"});
+    } catch (error) {
+      if (!entry.value) {
+        sent.remove();
+        entry.value = question;
+      } else {
+        sent.append(action("text-button", () => hint(question), "Restore question"));
+      }
+      note.textContent = error.cause === "workflow" ? error.message : "No answer received. Check WADE and try again.";
+    } finally {
+      pending = null;
+      note.className = "";
+      controls();
+      if (dialog.open) entry.focus();
+    }
+  }
+
+  function open() {
+    if (!state.data || dialog.open) return;
+    dialog.showModal();
+    if (ready && (history.length || task.value || entry.value || pending)) {
+      currentPage();
+      toolbar();
+      controls();
+    } else loadTools();
+  }
+
+  welcome.append($("#landscape").content.cloneNode(true), el("h3", "", "What’s on your mind?"),
+    muted("Ask about your work or capture a task while it’s fresh."),
+    ...["What should I pick up next?", "What’s waiting for my review?", "Draft a bug report"].map((text, i) =>
+      action("chat-starter", () => hint(i === 2 ? "Draft a bug report. I noticed " : text),
+        icon(["today", "pr", "task"][i]), span("", text), icon("arrow"))));
+  $("#chat-title").prepend(icon("oracle"));
+  $("#chat-close").append(icon("close"));
+  $("#chat-close").onclick = () => dialog.close();
+  add.prepend(icon("task"));
+  add.onclick = () => {
+    task.set({project: page?.project || repo || null, title: "", body: "", labels: []}, true);
+    scroll.scrollTop = scroll.scrollHeight;
+    $("#chat-draft input").focus();
+  };
+  fresh.onclick = reset;
+  send.onclick = submit;
+  entry.oninput = controls;
+  entry.onkeydown = event => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      if (!pending) submit();
+    }
+  };
+  for (const button of document.querySelectorAll("[data-chat]")) {
+    button.disabled = true; // A job can be visible before the page has loaded its projects.
+    button.prepend(icon("oracle"));
+    button.setAttribute("aria-haspopup", "dialog");
+    button.title = "Ask Oracle (⌘ / Ctrl + K)";
+    button.onclick = open;
+  }
+  document.addEventListener("keydown", event => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      if (dialog.open) dialog.close(); else open();
+    }
+  });
+  addEventListener("beforeunload", e => {
+    if (entry.value.trim() || pending || task.value && !task.busy) e.preventDefault();
+  });
+  controls();
+}

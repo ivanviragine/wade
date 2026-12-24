@@ -10,7 +10,7 @@ from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
-from wade.models.daily import Action, Work
+from wade.models.daily import Action, Daily, Work
 from wade.models.oracle import Briefing, Candidate, OracleChoice, OracleSettings, OracleTool
 from wade.services import approval, daily, daily_views, personal, personal_skills
 from wade.services.delivery import runtime
@@ -39,7 +39,10 @@ def _reason(action: Action, work: Work | None) -> str:
 
 def briefing(repo: str | None, *, offline: bool) -> Briefing:
     """Keep raw bodies, local paths and launch commands out of the first response."""
-    view = daily.collect(repo, offline=offline)
+    return summarize(daily.collect(repo, offline=offline))
+
+
+def summarize(view: Daily) -> Briefing:
     candidates = []
     for action in view.attention[:_LIMIT]:
         work = view.work[action.work_index] if action.work_index is not None else None

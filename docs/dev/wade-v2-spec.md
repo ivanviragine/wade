@@ -133,13 +133,15 @@ Skipping an optional action never holds up a ready PR. Ask again for new recipie
 
 ### Who can approve
 
-Reading, parking, explicitly linking work locally and continuing unchanged, authorized work need no extra approval. Apart from the status exception below, for new permission, prompt in the developer's interactive terminal when [Crossby's `under_agent()`](https://github.com/ivanviragine/crossby/blob/main/docs/python-api.md) finds no agent. The current tools hand these decisions to a separate terminal. The local UI is the other place to approve. A developer who starts `wade ui` in an interactive terminal, outside any agent, can answer that server's questions in the page. Each answer applies to one displayed question, including a merge. The private link stays in the browser and no tool receives it. Any future in-tool confirmation must be specific to the action and attributable to the developer. A general host allowance or automatic approval of a shell command is insufficient.
+Reading, parking, explicitly linking work locally and continuing unchanged, authorized work need no extra approval. Apart from the status and task creation exceptions below, for new permission, prompt in the developer's interactive terminal when [Crossby's `under_agent()`](https://github.com/ivanviragine/crossby/blob/main/docs/python-api.md) finds no agent. The current tools hand these decisions to a separate terminal. The local UI is the other place to approve. A developer who starts `wade ui` in an interactive terminal, outside any agent, can answer that server's questions in the page. Each answer applies to one displayed question, including a merge. The private link stays in the browser and no tool receives it. Any future in-tool confirmation must be specific to the action and attributable to the developer. A general host allowance or automatic approval of a shell command is insufficient.
 
 Otherwise return the preview and a command to run in a separate terminal. Before launch, show the same `wade implement 42` command with any selected recipe override. During a run, `wade resume 42` shows the pending decision and records the answer for the waiting writer without starting another one. Recheck the target and authority before acting.
 
 This guards against accidental self-approval. It cannot isolate a hostile process running as the same user. Piped answers, generic flags and permission to run a command confer no approval. Replace the blanket `wade *` allowance with access limited to the session's needs.
 
 **Status exception.** Let the developer request or confirm a verified task move, including closure, directly in chat. The agent can invoke `task update --status … --apply` or `task close … --apply` without a terminal. This trusts the agent to interpret the conversation. It grants no approval for launch, publication, merge, comments, task content or changing the linked task.
+
+**Task creation exception.** An assistant may show the complete `task create --preview` result and ask for a decision inside the tool. Only after a clear yes may it use `task create --apply` for that single preview. A revision needs another preview and decision. WADE trusts the assistant to interpret the reply and binds the write to the displayed project, tracker and draft. Check an uncertain result before trying again.
 
 ### Service boundaries
 
@@ -598,6 +600,7 @@ Open `wade ui` for the same daily view across registered repositories. Put curre
 Start implementation with a read-only view. Complete the following interactions for the same release.
 
 - Link work, start a task, resume from a task or PR and act on a suggested status through the same services and confirmations as the CLI. Ask for each decision in the page. Several actions can run at once. Closing the tab or the server cannot cancel them.
+- Open Oracle from any page, action or terminal. Preserve the underlying work while asking about scoped evidence and drafting a task. Let the developer review the destination and contents, then confirm through the same Tasks action. For public WADE bugs, offer a separate GitHub form that the developer submits.
 - List a repository's tasks, open any by ID, create one and start it with a chosen recipe and optional actions. Deliver work that began outside WADE. Send a parked question to one person on GitHub.
 - Write or paste a plan, read its findings, edit it, publish its tasks and start them. Refuse an edit of an older version and keep the developer's text.
 - Run the planner, writer and Comitia in terminals inside the page. Let the developer finish a session or stop an action. List and stop running actions from the CLI too.

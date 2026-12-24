@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import shlex
 import subprocess
 import sys
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from datetime import UTC, datetime, timedelta
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
@@ -14,17 +16,19 @@ import httpx
 from pydantic import BaseModel
 
 from wade.git.checkout import checkout_locations, primary_checkout, snapshot
-from wade.models.activity import Exclusions
+from wade.models.activity import Exclusions, Registration
 from wade.models.config import ProviderID
 from wade.models.continuity import Checkout
 from wade.models.recipe import DeliveryConfig
 from wade.models.task import Task, TaskDependency, TaskState, parse_dependency_refs
+from wade.models.task_creation import TaskDraft, TaskPreview
 from wade.providers.base import AbstractTaskProvider
 from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
 from wade.services import (
     approval,
+    associations,
     daily,
     delivery_preview,
     jobs,
@@ -34,6 +38,7 @@ from wade.services import (
 )
 from wade.services.continuity import task_key, task_scope
 from wade.ui.console import literal
+from wade.utils import safe_state
 from wade.utils.filelock import file_lock
 from wade.utils.http import APIError
 from wade.utils.process import CommandError
@@ -133,7 +138,12 @@ def access(
 
 
 def read(source: Project, number: str) -> Task:
-    return delivery_preview.resolve_task(source.checkout, source.config, number)[0]
+    task, key, custom_id, list_id = delivery_preview.resolve_task(
+        source.checkout, source.config, number
+    )
+    if not associations.allowed(key, custom_id, list_id, source.rules):
+        raise ValueError("The task or list is excluded.")
+    return task
 
 
 def _list(source: Project) -> str:
@@ -176,9 +186,16 @@ def _confirm(source: Project, action: str, args: list[str], *, shown: str = "") 
 
 
 def _recheck(source: Project) -> None:
-    current = project(Path.cwd(), extra=source.extra)
-    if (current.root, current.scope, current.config.provider, current.rules) != (
+    current = project(source.root, extra=source.extra)
+    if (
+        current.root,
+        current.checkout.common_dir,
+        current.scope,
+        current.config.provider,
+        current.rules,
+    ) != (
         source.root,
+        source.checkout.common_dir,
         source.scope,
         source.config.provider,
         source.rules,
@@ -191,9 +208,9 @@ def one_line(text: str) -> bool:
     return bool(text.strip()) and text.replace("\u200d", "").isprintable()
 
 
-def create(
-    source: Project, title: str, body: str, labels: list[str], *, body_file: str | None = None
-) -> Task:
+def _contents(
+    source: Project, title: str, body: str, labels: list[str]
+) -> tuple[str, str, list[str]]:
     if len(title) > 256 or not one_line(title):
         raise ValueError("Supply a one-line title of up to 256 characters.")
     title = title.strip()
@@ -204,6 +221,13 @@ def create(
         if any("," in name for name in labels):
             raise ValueError("Use a separate --label for each Markdown label.")
         body = body.lstrip("\r\n")
+    return title, body, labels
+
+
+def create(
+    source: Project, title: str, body: str, labels: list[str], *, body_file: str | None = None
+) -> Task:
+    title, body, labels = _contents(source, title, body, labels)
     details = f"Create {literal(title)}"
     args = ["create", "--title", title]
     if source.config.provider.name == ProviderID.CLICKUP:
@@ -216,6 +240,10 @@ def create(
         details += "\n" + literal(body)
         args.extend(("--body-file", body_file) if body_file else ("--body", body))
     _confirm(source, details, args, shown=f"Create {literal(title)}")
+    return _publish(source, title, body, labels)
+
+
+def _publish(source: Project, title: str, body: str, labels: list[str]) -> Task:
     _recheck(source)
     with provider(source) as client:
         created = client.create_task(title, body, labels)
@@ -239,6 +267,69 @@ def create(
     ):
         raise ValueError(f"{retry} Its details differ.")
     return result
+
+
+_DRAFTS = (*personal.PERSONAL, "task-drafts")
+
+
+def _binding(selected: Registration, source: Project) -> str:
+    if (source.root, source.checkout.common_dir) != (selected.root, selected.common_dir):
+        raise ValueError("The registered checkout changed. Run wade repo add again.")
+    records = (selected, source.config.provider, source.rules)
+    return hashlib.sha256(b"\n".join(row.model_dump_json().encode() for row in records)).hexdigest()
+
+
+def _filename(selected: Registration) -> str:
+    # One outstanding draft per project. Editing the proposal retires its earlier ID.
+    return hashlib.sha256(selected.alias.encode()).hexdigest() + ".json"
+
+
+def preview_task(repo: str, title: str, body: str, labels: list[str]) -> tuple[str, TaskPreview]:
+    """In a tool, show the complete proposal before asking for a conversational decision."""
+    selected = daily.selection(repo)
+    with access(selected.root, extra=personal.exclusions(selected)) as source:
+        title, body, labels = _contents(source, title, body, labels)
+        name = source.config.provider.name
+        proposal = TaskPreview(
+            project=selected.alias,
+            provider=name,
+            destination=source.scope,
+            list_id=_list(source) if name == ProviderID.CLICKUP else None,
+            draft=TaskDraft(title=title, body=body, labels=tuple(labels)),
+            expires=datetime.now(UTC) + timedelta(hours=1),
+            binding=_binding(selected, source),
+        )
+    data = proposal.model_dump_json().encode()
+    home = Path.home()
+    with safe_state.hold_state_file(home, _DRAFTS, "lock"):
+        if not safe_state.atomic_write_state_file(home, _DRAFTS, _filename(selected), data):
+            raise ValueError("Cannot save the task preview. Check its size and ~/.wade/personal.")
+    return hashlib.sha256(data).hexdigest(), proposal
+
+
+def apply_task(repo: str, identifier: str) -> Task:
+    """The host collects a yes. WADE binds it to one exact, single-use create operation."""
+    selected = daily.selection(repo)
+    home, name = Path.home(), _filename(selected)
+    with access(selected.root, extra=personal.exclusions(selected)) as source:
+        with safe_state.hold_state_file(home, _DRAFTS, "lock"):
+            data = safe_state.read_state_file(home, _DRAFTS, name)
+            if not data or hashlib.sha256(data).hexdigest() != identifier:
+                raise ValueError("Task preview changed or already used. Check the tracker first.")
+            proposal = TaskPreview.model_validate_json(data)
+            if proposal.expires <= datetime.now(UTC):
+                raise ValueError("Task preview expired. Preview it again.")
+            if (proposal.binding, proposal.destination, proposal.project) != (
+                _binding(selected, source),
+                source.scope,
+                selected.alias,
+            ):
+                raise ValueError("The tracker changed. Preview the task again.")
+            # Consume before contacting the tracker. A lost response must not create two tasks.
+            if not safe_state.delete_state_file(home, _DRAFTS, name):
+                raise ValueError("Cannot consume this preview. No task created.")
+        draft = proposal.draft
+        return _publish(source, draft.title, draft.body, list(draft.labels))
 
 
 def update(source: Project, number: str, file: Path | None, comment: str | None) -> None:
