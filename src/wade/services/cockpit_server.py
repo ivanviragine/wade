@@ -37,6 +37,7 @@ from wade.services import (
     cockpit_tasks,
     job_views,
     jobs,
+    oracle_chat,
     registration,
 )
 from wade.services.delivery.records import DeliveryError
@@ -49,12 +50,15 @@ _ASSETS = {
     "/": ("templates/cockpit/index.html", "text/html"),
     "/app.css": ("templates/cockpit/app.css", "text/css"),
     "/settings.css": ("templates/cockpit/settings.css", "text/css"),
+    "/chat.css": ("templates/cockpit/chat.css", "text/css"),
     **{
         f"/{name}.js": (f"templates/cockpit/{name}.js", "text/javascript")
         for name in (
             "ai",
             "api",
             "app",
+            "chat",
+            "chat-task",
             "dom",
             "evidence",
             "jobs",
@@ -75,7 +79,7 @@ _ASSETS = {
 
 
 _JOBS = ("/api/jobs", "/api/answer", "/api/job")
-_WORK = ("/api/plans", "/api/tasks", "/api/launch", "/api/oracle")
+_WORK = ("/api/plans", "/api/tasks", "/api/launch", "/api/oracle", "/api/chat")
 _LIMITS = {
     "/api/today": 4096,
     "/api/report": 4096,
@@ -91,6 +95,7 @@ _LIMITS = {
     "/api/tasks": 512 * 1024,  # A long description, escaped.
     "/api/launch": 64 * 1024,
     "/api/oracle": 64 * 1024,
+    "/api/chat": 2 * 1024 * 1024,  # Eight exchanges and one draft, including JSON escaping.
     "/api/status": 4096,
 }
 
@@ -106,6 +111,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.view: Overview | None = None
         self.lock = threading.Lock()
         self.account_lock = threading.Lock()
+        self.chat = oracle_chat.Chat()
         # A developer opened this server in a terminal, so its page can approve work.
         self.attended = approval.can_confirm()
         self.hosts = self.attended and api.pty_supported()
@@ -122,6 +128,10 @@ class CockpitServer(ThreadingHTTPServer):
         self.origin = "http://" + self.host
         # URL fragments stay in the browser. The page removes it from history.
         self.url = f"{self.origin}/#{self.token}"
+
+    def server_close(self) -> None:
+        self.chat.stop()
+        super().server_close()
 
     def refresh(self) -> Overview:
         if self.view:
@@ -179,6 +189,10 @@ class CockpitServer(ThreadingHTTPServer):
             result = cockpit_tasks.respond(repo, offered, body, offline=offline)
         elif path == "/api/oracle":
             result = cockpit_oracle.respond(repo, body, offline=offline)
+        elif path == "/api/chat":
+            if offline or not self.attended:
+                raise ConfigError("Run wade ui online in your own terminal to chat.")
+            return self.chat.respond(repo, body)
         else:
             result = cockpit_launch.respond(self._views(), offered, body, offline=offline)
         return self.begin(result) if isinstance(result, Ready) else result

@@ -49,6 +49,7 @@ class Registration(_Record):
     root: Path
     common_dir: Path
     hooks: bool = True
+    chat_tasks: bool = False  # Older registrations approved activity and reads only.
     provider: Tracker | None = None
     exclude: Exclusions = Exclusions()
 

@@ -16,9 +16,14 @@ addEventListener("beforeunload", e => {
 });
 
 // The Today filter carries over. Settings opens the same page with the assistant's options showing.
-export function askOracle() {
-  if (state.page === "settings") kept.open = true;
-  else kept.repo = $("#repo").value;
+export function askOracle(options) {
+  if (options) {
+    kept.repo = options.repo;
+    kept.choice = options.choice;
+    if (options.question) kept.question = options.question;
+  } else {
+    kept.open = true;
+  }
   go("oracle");
 }
 
@@ -60,7 +65,7 @@ function draw({settings, repo}) {
     // An update of the tool can drop what was saved for it.
     if (!can.supports_model) choice.model = null;
     if (!effortsOf(can, choice.model).includes(choice.effort)) choice.effort = null;
-    const [models, efforts] = modelEffort(can, choice, keep);
+    const [models, efforts] = modelEffort(can, choice, keep, {model: "Model ID", effort: "Effort"});
     model.replaceChildren(field("Model ID", models));
     effort.replaceChildren(field("Effort", efforts));
     summary.textContent = "Assistant · " + (tools[choice.tool] || choice.tool);
@@ -83,7 +88,7 @@ function draw({settings, repo}) {
   options.open = kept.open || Boolean(settings.default && !usable);
   options.ontoggle = () => { kept.open = options.open; };
   const ask = action("primary", () => send("ask", {question: kept.question, repo: repo || kept.repo || null}),
-    icon("arrow"), "Ask Oracle");
+    icon("terminal"), "Start terminal");
   ask.disabled = state.data.offline;
   const form = el("fieldset", "plan-fields",
     settings.default && !usable && el("p", "gap", "Your saved assistant is not available. Choose an installed one."),

@@ -26,6 +26,7 @@ const unlisted = {
   message: "WADE no longer lists this action. Check the task for its current state.",
 };
 const followers = new Map();
+const observers = new Map();
 let jobs = [];
 let current = null;
 let settled = () => {};
@@ -54,6 +55,13 @@ const tone = job => job.question || job.state === "interrupted" ? "amber" : job.
 export const describe = job => ({text: status(job), tone: tone(job)});
 // Running first, then the latest result.
 export const jobById = id => jobs.find(job => job.id === id);
+export const currentJob = () => jobById(current);
+
+// An inline creation must not replace a running terminal or another job's question.
+export function observeJob(id, show) {
+  observers.set(id, show);
+  poll();
+}
 export const planJob = plan => jobs.find(job => job.live && job.plan === plan);
 export const jobsFor = ({key, aliases}) => jobs.filter(job => job.work === key || aliases.includes(job.work))
   .sort((a, b) => b.live - a.live);
@@ -97,7 +105,7 @@ async function send(route, payload, area, output) {
   }
 }
 
-function questionForm(job) {
+export function questionForm(job) {
   const asked = job.question;
   const area = el("fieldset", "question");
   const output = muted("");
@@ -211,7 +219,7 @@ function showPanel() {
 }
 
 async function read() {
-  const open = [...new Set([current, ...followers.keys()])].filter(Boolean);
+  const open = [...new Set([current, ...followers.keys(), ...observers.keys()])].filter(Boolean);
   return {open, next: (await request("jobs", {open})).jobs};
 }
 
@@ -231,6 +239,12 @@ export async function poll() {
     failures = 0;
     showPanel();
     changed();
+    for (const [id, show] of observers) {
+      const job = jobById(id);
+      if (!job || !open.includes(id)) continue;
+      if (!job.live) observers.delete(id);
+      show(job);
+    }
     if (ended) settled();
     for (const [id, resolve] of followers) {
       const job = jobs.find(item => item.id === id && !item.live);
@@ -241,7 +255,7 @@ export async function poll() {
   }
   showStrip();
   clearTimeout(timer);
-  const busy = dialog.open || jobs.some(job => job.live);
+  const busy = observers.size || dialog.open || jobs.some(job => job.live);
   timer = setTimeout(poll, busy && !document.hidden ? 1200 : 8000);
 }
 

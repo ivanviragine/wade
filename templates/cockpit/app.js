@@ -1,12 +1,13 @@
 import {linked, request} from "./api.js";
+import {initChat} from "./chat.js";
 import {$, action, clock, copyButton, div, el, heading, icon, muted, span, tag} from "./dom.js";
 import {coverage, standup} from "./evidence.js";
-import {follow, watchJobs} from "./jobs.js";
+import {currentJob, follow, watchJobs} from "./jobs.js";
 import {createSettings} from "./settings.js";
 import {cardFor, go, projects, state} from "./state.js";
 import {askOracle, oraclePage} from "./oracle.js";
 import {newPlanPage, planJobsChanged, planPage, plansPage, planTaskPage} from "./plans.js";
-import {leaveTasks, newTaskPage, taskJobsChanged, taskPage, tasksPage} from "./tasks.js";
+import {leaveTasks, newTaskPage, taskJobsChanged, taskPage, taskProject, tasksPage} from "./tasks.js";
 import {resetToday, today} from "./today.js";
 import {syncAccounts, usage} from "./usage.js";
 import {jobsChanged, leaveWork, restoreTerminal, workPage} from "./work.js";
@@ -56,7 +57,7 @@ const inside = {
       : muted("This work is no longer in the current view. It may be finished, moved or filtered out.");
   },
   oracle: () => {
-    heading("Ask Oracle");
+    heading("Oracle terminal");
     return oraclePage();
   },
   plan: planPage,
@@ -102,8 +103,8 @@ function render() {
   $("#back").hidden = !parent;
   $("#date").hidden = Boolean(parent) || ["settings", "plans", "tasks"].includes(page);
   $("#filters").hidden = page !== "today";
-  $("#oracle").hidden = !["today", "settings"].includes(page);
-  $("#oracle").lastChild.textContent = page === "settings" ? "Oracle settings" : "Ask Oracle";
+  $("#oracle").hidden = false;
+  $("#oracle-setup").hidden = page !== "settings";
   leaveWork();
   leaveTasks();
   view.replaceChildren(parent ? inside[page](key, more) : pages[page]());
@@ -126,8 +127,24 @@ $(".brand").onclick = () => {
 };
 $(".search").prepend(icon("search"));
 $("#refresh").prepend(icon("refresh"));
-$("#oracle").prepend(icon("oracle"));
-$("#oracle").onclick = askOracle;
+$("#oracle-setup").onclick = () => askOracle();
+// Give Oracle the page's identity without scraping a form, private address or terminal.
+initChat(() => {
+  const {page, key, more} = address();
+  const job = currentJob();
+  if ($("#job").open && job) return {name: "Action", project: job.project, subject: job.label};
+  if ($("#terminal").open) return {name: "Terminal", project: $("#terminal").dataset.project};
+  if (page === "settings") return {name: "Settings", ...editor.context()};
+  if (page === "work") {
+    const work = cardFor(key)?.work;
+    return {name: "Work", project: work?.project, subject: title.textContent,
+      task: work?.task?.key.task_id, pr: work?.pulls.length === 1 ? work.pulls[0].key.number : null};
+  }
+  if (page === "task" || page === "plan-task") return {name: "Task", project: key, task: more, subject: title.textContent, project_tracker: true};
+  if (page === "plan") return {name: "Plan", project: key, subject: title.textContent};
+  if (page === "tasks" || page === "new-task") return {name: title.textContent, project: taskProject(), project_tracker: true};
+  return {name: title.textContent, project: page === "today" ? $("#repo").value : null};
+});
 $("#refresh").onclick = () => {
   if (state.page === "settings" && !editor.reset()) return;
   refresh();
@@ -169,7 +186,7 @@ async function refresh() {
     // verified scope, so its previous work and reports must go away together.
     state.data = null;
     state.reports = new Map();
-    $("#filters").hidden = $("#oracle").hidden = true;
+    $("#filters").hidden = $("#oracle").hidden = $("#oracle-setup").hidden = true;
     $("#repo").replaceChildren();
     $("#fresh").textContent = "";
     title.textContent = "Today";
@@ -179,6 +196,7 @@ async function refresh() {
     notice.textContent = error.message === "link" ? "Open the current private link from your terminal."
       : "Refresh failed. Retry or check wade status in the terminal.";
   } finally {
+    for (const chat of document.querySelectorAll("[data-chat]")) chat.disabled = !state.data;
     button.disabled = false;
     button.classList.remove("busy");
   }

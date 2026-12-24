@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Literal
 
+from crossby.models.ai import AIToolID
 from pydantic import Field, TypeAdapter
 
 from wade.models.activity import Alias, Registration
@@ -29,8 +30,10 @@ REQUEST: TypeAdapter[ReadOracle | ChooseOracle] = TypeAdapter(
 
 
 class OraclePanel(Settings):
+    version: str
     settings: OracleSettings
     repo: Alias | None  # Fixed when `wade ui --repo` shows one project.
+    chat_tools: tuple[AIToolID, ...]
 
 
 class OracleOperation(Settings):

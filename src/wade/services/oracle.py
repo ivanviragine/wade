@@ -10,7 +10,7 @@ from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
-from wade.models.daily import Action, Work
+from wade.models.daily import Action, Daily, Work
 from wade.models.oracle import Briefing, Candidate, OracleChoice, OracleSettings
 from wade.services import ai_choices, approval, daily, daily_views, personal, personal_skills
 from wade.services.delivery import runtime
@@ -39,7 +39,10 @@ def _reason(action: Action, work: Work | None) -> str:
 
 def briefing(repo: str | None, *, offline: bool) -> Briefing:
     """Keep raw bodies, local paths and launch commands out of the first response."""
-    view = daily.collect(repo, offline=offline)
+    return summarize(daily.collect(repo, offline=offline))
+
+
+def summarize(view: Daily) -> Briefing:
     candidates = []
     for action in view.attention[:_LIMIT]:
         work = view.work[action.work_index] if action.work_index is not None else None
@@ -177,7 +180,9 @@ def converse(choice: OracleChoice, alias: str | None, question: str | None) -> i
     prompt = load_prompt_template("oracle.md").format(
         skill=skill,
         briefing=shlex.join(args),
-        scope=f"Keep all reads scoped to --repo {alias}." if alias else "Use registered projects.",
+        scope=f"Keep all reads and task creation scoped to --repo {alias}."
+        if alias
+        else "Use registered projects.",
         question=question or OPENING,
     )
     code = adapter.launch(

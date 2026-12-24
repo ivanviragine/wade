@@ -15,7 +15,6 @@ from wade.models.cockpit_tasks import (
     CreateTask,
     ListTasks,
     ReadTask,
-    TaskDraft,
     TaskList,
     TaskPage,
     TaskRow,
@@ -24,6 +23,7 @@ from wade.models.config import ProviderID
 from wade.models.continuity import TaskKey
 from wade.models.job import Fact, TaskOperation
 from wade.models.task import Task, TaskState, format_task_ref, parse_dependency_refs
+from wade.models.task_creation import TaskDraft
 from wade.services import (
     associations,
     cockpit_actions,

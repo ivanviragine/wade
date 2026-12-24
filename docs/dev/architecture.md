@@ -120,13 +120,38 @@ Unscoped task reads and delivery retain their project settings.
 `~/.wade/personal/oracle.json`. Only an interactive Crossby adapter that
 accepts an initial message can host a standalone conversation. Resolve
 `--repo .` before launch. The page asks through `/api/oracle` and
-`services/cockpit_oracle.py`. Saving a choice or opening a conversation is a
+`services/cockpit_oracle.py`. Saving a choice or opening a terminal session is a
 job under `~/.wade/delivery/jobs/`, with a command as the fallback. A page
 started with `--repo` lists only the conversations about that repository. The
 job opens `services/oracle_session.py` in its terminal, which refuses any
 other parent process. The existing
 assistant can use the same skill with no new session. See the
 [personal commands](skills-system.md#personal-commands).
+
+The native drawer sends one bounded turn to `/api/chat` on an attended,
+online server. `services/oracle_chat.py` reuses the filtered local and
+cached daily view. It offers the model one optional lookup through
+`project_tasks` and supplies the result in a second call. The Tasks page
+uses its project tracker. Other pages use the personal queue. Match
+reference indices to WADE's own work addresses. Every model call uses
+a fresh temporary workspace, the read-only Crossby request, a required
+response schema and metadata-only usage accounting. A stop addresses one
+turn. Leaving the tab sends a best-effort stop. A busy response lets another
+tab stop the same turn without seeing any part of that conversation. Chat
+does not log or persist the transcript in WADE.
+
+The tab holds a proposed `TaskDraft`. Review uses the same Tasks job,
+facts, question and readback as manual creation, even over a running
+terminal. The separate public WADE bug form opens only on a developer
+click. An assistant in a coding tool uses `task create --preview` followed
+by a conversational decision. The registration confirmation covers this
+trust for the named project. Older registrations need an explicit
+`--chat-tasks` or the corresponding setting. The preview binds the normalized task fields
+to the registration, project tracker, destination and exclusions. Keep
+only its digest and expiry on disk and verify the repeated fields. Replace
+the previous preview for that project under the same lock used to consume
+it. Consume the exact ID before the provider call so a lost response cannot
+replay it. The host is responsible for collecting the developer's yes.
 
 ### Activity and status
 
@@ -147,7 +172,8 @@ locally. Crossby formats immediate context or one Stop follow-up. The skill
 refreshes the evidence and handles the conversation. The hooks never call a
 provider. `task update --status`, `task move` and `task close` accept
 `--apply` as a conversational decision. They share the terminal path's
-revalidation, task lock and readback. Other approvals stay in
+revalidation, task lock and readback. Outside these moves and the single-use
+task preview, approvals stay in
 `services/approval.py`.
 
 `daily_views.status_event` identifies observed work. `config/status.py`

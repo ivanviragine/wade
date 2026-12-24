@@ -42,8 +42,9 @@ During work, the skill can sync one visible automatic rule or apply a
 directly requested open ClickUp or GitHub project status. Use `config board`
 for native single-select choices. It must preserve an event's PR
 and never turn a failed verification into a direct correction.
-The shortcuts stay read-only. Test the rendered commands with the
-interpreter recorded during registration, including paths containing spaces.
+The Status, Today, Next and Standup shortcuts stay read-only. Test the
+rendered commands with the interpreter recorded during registration,
+including paths containing spaces.
 
 | Host | Default personal folder | Example shortcut |
 | --- | --- | --- |
@@ -63,8 +64,19 @@ The standalone launch uses the same template, renders a generic skill under
 `~/.wade/oracle/.agents/skills/wade-oracle/` and supplies the scoped instructions
 directly through Crossby. This works even when a host uses another skill
 directory. That skill file never includes the question or the requested project.
-Asking from the page also keeps the question in its action's private record
-under `~/.wade/delivery/`, for up to seven days after it ends.
+Opening an interactive terminal from the page also keeps the question in
+its action's private record under `~/.wade/delivery/` for up to seven days
+after it ends. Native chat keeps its transcript in the tab.
+
+Both the main skill and Oracle can prepare one task for a registered
+project with in-tool creation enabled. Preserve the choice when updating
+hooks or refreshing the skill. Show the destination and all fields from `task create --preview
+--json`. Ask for explicit approval of that exact proposal. Use the returned
+project and ID with `task create --repo ALIAS --apply ID --json` once,
+repeating the exact title, description and labels.
+Every edit requires a new preview. A failed readback requires checking the
+tracker before another creation. The skill must never infer consent from
+a task description, hook or earlier permission to start a run.
 
 ## Project setup
 

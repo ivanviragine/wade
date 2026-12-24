@@ -447,6 +447,7 @@ def test_ask_oracle_and_answer_it_in_the_page(
         with tab(ui) as web:
             panel = web.locator("#job")
             web.get_by_role("button", name="Ask Oracle").click()
+            web.locator("#chat").get_by_role("button", name="Terminal").click()
             web.get_by_label("Your question").fill("What can I finish before lunch?")
             web.get_by_text("Assistant · Claude Code").click()
             web.get_by_label("Model ID").select_option("claude-opus-5.6")
@@ -458,7 +459,7 @@ def test_ask_oracle_and_answer_it_in_the_page(
             expect(web.get_by_label("Your question")).to_have_value(
                 "What can I finish before lunch?"
             )
-            web.get_by_role("button", name="Ask Oracle", exact=True).click()
+            web.get_by_role("button", name="Start terminal", exact=True).click()
             expect(panel.locator("dl")).to_contain_text("before lunch?")
             panel.get_by_role("button", name="Start").click()
             shell = web.frame_locator("#job-screen iframe")
@@ -510,11 +511,16 @@ def test_set_up_a_new_checkout_in_settings(
             expect(web.locator(".settings-feedback")).to_contain_text("Settings confirmed")
             assert "integration" in (project / ".wade.yml").read_text()
             web.get_by_label("Project alias").fill("demo")
+            consent = web.get_by_label("Allow coding assistants to create tasks I approve in chat")
+            expect(consent).to_be_checked()
+            consent.uncheck()
             web.get_by_role("button", name="Register project").click()
             expect(panel.locator("dl")).to_contain_text("demo")
+            expect(panel.locator("dl")).to_contain_text("only in the browser or terminal")
             panel.get_by_role("button", name="Apply").click()
             expect(web.locator(".settings-feedback")).to_contain_text("Personal setup saved")
     assert personal.by_alias("demo").root == project
+    assert not personal.by_alias("demo").chat_tasks
 
 
 def test_choose_a_listed_model_or_type_another(

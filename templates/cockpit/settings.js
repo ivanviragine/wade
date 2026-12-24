@@ -153,6 +153,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
         section = key;
         showSection();
       },icon(art), title);
+      button.disabled = !draft;
       if (key === section) button.setAttribute("aria-current","page");
       button.disabled = !draft;  // Nothing to show until the project has been read.
       tabs.append(button);
@@ -308,13 +309,13 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     const name = project.alias || project.root.split("/").at(-1).replace(/[^a-zA-Z0-9_.-]+/g,"-").replace(/^[_.-]+/,"") || "project";
     const alias = field(name, "Project alias", () => {});
     alias.disabled = Boolean(project.alias);
-    let hooks = project.hooks, clear = false;
+    let hooks = project.hooks, chatTasks = project.chat_tasks, clear = false;
     alias.required = true;
     alias.pattern = "[a-zA-Z0-9][a-zA-Z0-9_.\\-]*";
     alias.title = "Start with a letter or digit. Dashes, dots and underscores are allowed.";
     const save = action("primary", () => {
       if (!alias.reportValidity()) return;
-      handoff("register", {alias:alias.value, hooks, use_project_tracker:clear, revision:info.config.revision});
+      handoff("register", {alias:alias.value, hooks, chat_tasks:chatTasks, use_project_tracker:clear, revision:info.config.revision});
     }, icon("terminal"),project.alias ? "Update personal setup" : "Register project");
     save.disabled = dirty();
     const hosts = items => items.length ? items.map(id => tools[id] || id).join(", ") : "None installed";
@@ -324,6 +325,8 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
           div("field-info",span("field-name","Registration"),tag(project.alias ? "Registered" : "Local only",project.alias ? "teal" : ""))),
         check("Record activity from AI tools for this repository",hooks,v => {hooks = v;}),
         hint("Hooks record local evidence even when you work outside a WADE run."),
+        check("Allow coding assistants to create tasks I approve in chat",chatTasks,v => {chatTasks = v;}),
+        hint("WADE trusts your coding assistant to ask first. In this browser, you always confirm task creation yourself."),
         project.personal_tracker && check("Clear my " + trackers[project.personal_tracker] +
           " override and use the project tracker",false,v => {clear = v;}),
         !workspace.activity && hint("Activity is paused on this computer. Run wade activity on to resume it."),
@@ -675,6 +678,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   }
 
   return {
+    context: () => ({project: project?.alias, subject: sections[section]?.[0]}),
     render(isOffline) {
       offline = isOffline;
       if (!mounted) {

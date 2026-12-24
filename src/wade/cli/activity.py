@@ -51,6 +51,11 @@ def add(
     hooks: bool | None = typer.Option(
         None, "--hooks/--no-hooks", help="Enable or disable activity hooks for this repository."
     ),
+    chat_tasks: bool | None = typer.Option(
+        None,
+        "--chat-tasks/--no-chat-tasks",
+        help="Let AI tools create tasks you approve in chat. Enabled for new projects.",
+    ),
     use_project_tracker: bool = typer.Option(
         False, "--use-project-tracker", help="Clear the personal tracker override."
     ),
@@ -74,12 +79,13 @@ def add(
         list[str] | None, typer.Option("--exclude-list", help="ClickUp list ID. Repeatable.")
     ] = None,
 ) -> None:
-    """Preview and register this repository. Hooks are enabled by default."""
+    """Review personal setup, including in-chat task creation. Hooks are enabled by default."""
     with personal_errors():
         change = registration.add(
             path,
             alias=alias,
             hooks=hooks,
+            chat_tasks=chat_tasks,
             use_project_tracker=use_project_tracker,
             exclude=tuple(exclude or ()),
             provider=registration.connection(provider, team_id, list_id, token_env, tasks_file),
@@ -90,6 +96,8 @@ def add(
         command = ["repo", "add", str(project.root), "--as", project.alias]
         if hooks is not None:
             command.append("--hooks" if hooks else "--no-hooks")
+        if chat_tasks is not None:
+            command.append("--chat-tasks" if chat_tasks else "--no-chat-tasks")
         if use_project_tracker:
             command.append("--use-project-tracker")
         for flag, value in (

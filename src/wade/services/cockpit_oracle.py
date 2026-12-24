@@ -7,11 +7,12 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from wade import __version__
 from wade.config.loader import ConfigError
 from wade.models.cockpit_launch import Ready
 from wade.models.cockpit_oracle import REQUEST, OracleOperation, OraclePanel, ReadOracle
 from wade.models.job import Fact
-from wade.services import approval, cockpit_actions, daily, jobs, oracle
+from wade.services import approval, cockpit_actions, daily, jobs, oracle, oracle_chat
 from wade.services.delivery import terminal
 from wade.services.delivery.records import DeliveryError
 
@@ -23,7 +24,13 @@ def respond(repo: str | None, body: bytes, *, offline: bool) -> OraclePanel | Re
         raise ConfigError("Check your question, the model ID and the effort level.") from None
     project = daily.selection(repo) if repo else None
     if isinstance(request, ReadOracle):
-        return OraclePanel(settings=oracle.settings(), repo=project.alias if project else None)
+        settings = oracle.settings()
+        return OraclePanel(
+            version=__version__,
+            settings=settings,
+            repo=project.alias if project else None,
+            chat_tools=tuple(tool for tool in settings.tools if tool in oracle_chat.SUPPORTED),
+        )
     save = request.action == "save"
     if offline and not save:
         raise ConfigError("Run wade ui online to ask Oracle.")
@@ -70,6 +77,11 @@ def perform(op: OracleOperation) -> str:
             Fact(label="Question", value=op.question or oracle.OPENING),
             Fact(label="Assistant", value=chosen),
             Fact(label="Reads", value=op.alias or "All registered repositories"),
+            Fact(
+                label="Task creation",
+                value="For projects set up for chat, WADE trusts this assistant to show "
+                "the draft and ask for your approval before creating it.",
+            ),
             Fact(
                 label="Access",
                 value="The assistant keeps its own permissions. "
