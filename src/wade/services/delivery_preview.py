@@ -144,6 +144,19 @@ def plan_bases(plan: PlanRun) -> set[str]:
     return {plan.target.base, *(item.base for item in plan.tasks)}
 
 
+def plan_visible(plan: PlanRun, rules: Exclusions) -> bool | None:
+    """Apply current filters to every task. None means that only the tracker can tell."""
+    if plan.target.config.exclude:
+        rules = personal.combine(rules, plan.target.config.exclude)
+    tasks = plan_links(plan)
+    if any(key.task_id in rules.tasks or alias in rules.tasks for key, alias in tasks.items()):
+        return False
+    if (rules.tasks or rules.lists) and any(key.provider == ProviderID.CLICKUP for key in tasks):
+        # A plan alone cannot confirm the current custom ID or list.
+        return None
+    return True
+
+
 def check_visibility(plan: PlanRun) -> None:
     """Withhold even recovery instructions until all saved task links are visible."""
     tasks = plan_links(plan)

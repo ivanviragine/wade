@@ -3,19 +3,32 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from fnmatch import fnmatchcase
+from functools import lru_cache, reduce
 from pathlib import Path
+from typing import NamedTuple
 
 from wade.models.activity import Exclusions, Registration
 from wade.models.cockpit import JobAnswer, JobCommand, JobList, JobView, Outcome
 from wade.models.cockpit_settings import SetupOperation
-from wade.models.job import Job, Question
+from wade.models.continuity import TaskKey
+from wade.models.job import Job, PlanOperation, Question
 from wade.models.run import Run
-from wade.services import associations, cockpit_settings, daily, jobs, personal
+from wade.services import (
+    associations,
+    cockpit_settings,
+    daily,
+    delivery_preview,
+    jobs,
+    personal,
+    project_setup,
+)
 from wade.services.delivery import handoff, plan_input, records, steps
 from wade.services.delivery.records import DeliveryError
 
 _SHOWN = 20  # Older results stay in the delivery history.
+_FRESH = 5  # Seconds before a fetched exclusion applies to running actions.
 
 
 def _projects(repo: str | None) -> list[tuple[Path, Registration | None]]:
@@ -37,6 +50,59 @@ def _rules(project: Registration | None) -> Exclusions | None:
         return None  # Unverified filters hide the details, as they do in Today.
 
 
+class _Plan(NamedTuple):
+    ticket: str
+    tasks: tuple[tuple[TaskKey, str | None], ...]  # Including those created moments ago.
+    list_id: str | None  # Where WADE creates them.
+    bases: tuple[str, ...]
+    exclude: Exclusions  # From the base, when the plan began.
+
+
+@lru_cache(maxsize=128)
+def _parsed(common: Path, plan_id: str, stamp: tuple[int, int]) -> _Plan | None:
+    plan = records.plan(common, plan_id)
+    if not plan:
+        return None
+    return _Plan(
+        ticket=plan.ticket,
+        tasks=tuple(delivery_preview.plan_links(plan).items()),
+        list_id=plan.target.config.provider.settings.get("list_id"),
+        bases=tuple(delivery_preview.plan_bases(plan)),
+        exclude=plan.target.config.exclude or Exclusions(),
+    )
+
+
+@lru_cache(maxsize=64)
+def _on_base(root: Path, common: Path, base: str, moment: int) -> Exclusions:
+    """Reading a base runs Git several times. A page that asks every second shares one read."""
+    try:
+        return project_setup.target_exclusions(root, common, base, offline=True)
+    except project_setup.SETUP_ERRORS:
+        # A base that nobody fetched here. The action reads it online before each step.
+        return Exclusions()
+
+
+def _on_bases(job: Job, plan: _Plan, rules: Exclusions) -> Exclusions:
+    """Every base that a split plan uses can exclude its work, as on the plan's own page."""
+    if isinstance(job.request, SetupOperation):
+        return rules
+    root, moment = job.request.registration.root, int(time.monotonic() // _FRESH)
+    found = (_on_base(root, job.common, base, moment) for base in plan.bases)
+    return reduce(personal.combine, found, personal.combine(rules, plan.exclude))
+
+
+def _plan_id(job: Job) -> str | None:
+    target = job.request
+    return job.plan_id or (target.plan_id if isinstance(target, PlanOperation) else None)
+
+
+def _plan(job: Job) -> _Plan | None:
+    """Pages ask every second. Parse a plan of several megabytes only after it changes."""
+    plan_id = _plan_id(job)
+    stamp = records.plan_stamp(job.common, plan_id) if plan_id else None
+    return _parsed(job.common, plan_id, stamp) if plan_id and stamp else None
+
+
 def _withheld(job: Job, rules: Exclusions | None) -> bool:
     """An exclusion added while an action runs applies to it at once."""
     target = job.request
@@ -44,16 +110,23 @@ def _withheld(job: Job, rules: Exclusions | None) -> bool:
         return False  # Settings name no work.
     if rules is None or any(fnmatchcase(job.branch or "", glob) for glob in rules.branches):
         return True
-    if target.task is None:
-        return False
     try:
-        # Today can learn that a ClickUp task moved to an excluded list after the launch.
-        moved = (rules.lists or rules.tasks) and associations.withheld(job.common, target.task)
-    except associations.AssociationError:
+        plan = _plan(job)
+        if plan:
+            rules = _on_bases(job, plan, rules)
+        if not (rules.tasks or rules.lists):
+            return False
+        tasks = {key: (alias, plan.list_id) for key, alias in plan.tasks} if plan else {}
+        if target.task:
+            tasks[target.task] = (target.custom_id, target.list_id)
+        return any(
+            not associations.allowed(key, *known, rules)
+            # Today can learn that a ClickUp task moved to an excluded list after the launch.
+            or associations.withheld(job.common, key)
+            for key, known in tasks.items()
+        )
+    except (associations.AssociationError, DeliveryError):
         return True
-    return bool(moved) or not associations.allowed(
-        target.task, target.custom_id, target.list_id, rules
-    )
 
 
 def _hidden(job: Job) -> JobView:
@@ -73,6 +146,8 @@ def _hidden(job: Job) -> JobView:
         message="This repository now excludes this work."
         + (" Stop it or change the exclusion." if live else ""),
         run_id=None,
+        plan=None,
+        applied=False,
         phase=None,
         branch=None,
         pr=None,
@@ -109,13 +184,11 @@ def _decision(run: Run | None) -> Question | None:
 
 
 def _planned(job: Job) -> bool:
-    if not job.plan_id:
-        return False
     try:
-        plan = records.plan(job.common, job.plan_id)
-        return plan is not None and plan_input.submitted(plan)
+        plan = _plan(job)
     except DeliveryError:
         return False
+    return plan is not None and plan_input.submitted(job.common, plan.ticket)
 
 
 def _view(job: Job, *, full: bool) -> JobView:
@@ -147,6 +220,8 @@ def _view(job: Job, *, full: bool) -> JobView:
         steps=steps.build(run) if run else (),
         message=message,
         run_id=job.run_id,
+        plan=_plan_id(job) if isinstance(job.request, PlanOperation) else None,
+        applied=job.applied,
         phase=run.phase if run else "planning" if live and job.plan_id else None,
         branch=run.branch if run else None,
         pr=f"https://{run.pr.repository}/pull/{run.pr.number}" if run and run.pr else None,

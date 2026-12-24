@@ -7,6 +7,7 @@ const paths = {
   dark: "M20.9 13.2A9 9 0 0 1 10.8 3.1 9 9 0 1 0 20.9 13.2Z",
   terminal: "M3 4h18v16H3z M7 9l3 3-3 3m6 0h4",
   today: "M4 5h16v15H4z M8 3v4m8-4v4M4 10h16M8 14h3v2H8z",
+  plans: "M6 3h9l4 4v14H6z M14 3v5h5 M9 12h7m-7 4h5",
   standup: "M5 3h14v18H5z M9 8h6m-6 4h6m-6 4h3",
   usage: "M4 20h16M6 16v-5m6 5V4m6 12V8",
   sources: "M3 12h4l3-8 4 16 3-8h4",
@@ -62,6 +63,12 @@ export const when = value => value ? new Date(value).toLocaleString([], {dateSty
 export const short = value => (value || "").slice(0, 9);
 export const subhead = (name, title) => el("h2", "", icon(name), title);
 export const group = (name, ...content) => el("section", "section", el("h3", "", name), ...content);
+
+// The title leads with the number of questions waiting for an answer.
+export function heading(text) {
+  $("#title").textContent = text;
+  document.title = (document.title.match(/^\(\d+\) /) || [""])[0] + text + " · WADE";
+}
 
 export function action(cls, handler, ...content) {
   const node = el("button", cls, ...content);

@@ -290,10 +290,26 @@ during the review. A conflict parks it, and the next resume asks before opening
 the writer. A failed check or review opens the writer for a repair, as the
 launch question says.
 
+`services/delivery/plan_session.py` holds the rules for starting, resuming and
+publishing a plan. `wade plan` and the page both build a `PlanOrder` and call
+it, and `summary.plan_facts` describes it for both. `services/cockpit_plans.py`
+answers `/api/plans` outside the view lock. Reading a list stays local. A
+title waits until the page can check a ClickUp task against your exclusions.
+`delivery_preview.plan_visible` applies them to every task in a plan,
+including those created moments ago.
+
+A change names the version on screen, and both the request and its job refuse
+an older one. The browser sends the full text of each member. The server
+rebuilds the bundle from the saved plan, so an edit cannot add, drop or
+rename a member. Pasted text can be larger than a job record. `PlanOperation`
+keeps only its digest, and the job reads the text from a private file beside
+its other requests. `require_confirmation` makes a page ask before it
+publishes, even with a saved `--publish-up-to` permission.
+
 The page uses ES modules without a build step. `dom.js` builds plain-text
 nodes, `api.js` holds the key and `state.js` the last reading. `app.js`
-follows the address, such as `#/work/KEY`. The server makes the keys, and the
-page drops any other fragment. `today.js`, `work.js`, `evidence.js`,
+follows the address, such as `#/work/KEY` or `#/plan/ALIAS/ID`. The server makes the keys, and the
+page drops any other fragment. `today.js`, `work.js`, `plans.js`, `evidence.js`,
 `usage.js` and `settings.js` draw one page each. `jobs.js` watches running
 actions from local files, and `terminal.js` embeds a Crossby terminal.
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from wade.models.job import Fact
 from wade.models.published import MergePreview
 from wade.models.recipe import Participant, Preview, ReviewChoice
+from wade.models.run import PlanOffer, PlanRun
 from wade.services import requirements
 from wade.services.delivery.publication import reference
 from wade.ui.console import literal
@@ -109,6 +110,53 @@ def facts(request: Preview, *, reuse: bool = False, draft: bool = False) -> tupl
     add("Before push", review(implementation))
     add("On ready PR", review(recipe.pr_review))
     return tuple(found)
+
+
+def plan_facts(plan: PlanRun) -> tuple[Fact, ...]:
+    """What planning will do, and the proposed tasks once there are some."""
+    target, recipe = plan.target, plan.recipe
+    found = [("Target", f"{target.base} at {target.revision[:10]}")]
+    found += [("Requirements", requirements.summary(d)) for d in plan.requirements]
+    found.append(("Recipe", f"{recipe.name} · {recipe.reason}"))
+    if plan.options:
+        found.append(("Discuss first", "Comitia decision-debate · " + " / ".join(plan.options)))
+    if plan.approach:
+        found.append(("Selected approach", plan.approach))
+    if recipe.planner and not plan.bundle:
+        found.append(("Planner", person(recipe.planner)))
+        if "plan_cleanup" in plan.methods:
+            found.append(("Plan cleanup", f"{target.config.methods.plan_cleanup} · by planner"))
+    found.append(("Plan review", review(recipe.plan_review)))
+    for item in plan.tasks:
+        found += [
+            ("Requirements", f"{item.filename} · {requirements.summary(d)}")
+            for d in item.requirements
+        ]
+        deps = " after " + ", ".join(item.depends_on) if item.depends_on else ""
+        found.append(
+            ("Task", f"{item.filename} · {item.title} · {item.complexity} → {item.base}{deps}")
+        )
+    return tuple(Fact(label=label, value=literal(value)) for label, value in found)
+
+
+def offer_facts(plan: PlanRun, offer: PlanOffer) -> tuple[Fact, ...]:
+    """Everything one publication approval covers."""
+    found = [("Destination", offer.destination)]
+    if offer.parent:
+        found.append(("Parent", f"{offer.parent.task_id} stays open for {plan.target.base}"))
+    for item in offer.tasks:
+        what = f"Reuse {item.existing.task_id} with current estimate" if item.existing else "Create"
+        deps = " after " + ", ".join(item.depends_on) if item.depends_on else ""
+        found.append(
+            (
+                "Task",
+                f"{what} {item.filename} · {item.title} · {item.complexity} "
+                f"· {item.recipe} → {item.base}{deps}",
+            )
+        )
+    drafts = "Empty drafts only. No PR review requests."
+    found.append(("Branches", drafts if offer.drafts else "No branches or PRs."))
+    return tuple(Fact(label=label, value=literal(value)) for label, value in found)
 
 
 def merge_facts(offer: MergePreview) -> tuple[Fact, ...]:

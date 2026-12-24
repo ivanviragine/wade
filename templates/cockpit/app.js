@@ -1,9 +1,10 @@
 import {linked, request} from "./api.js";
-import {$, action, clock, copyButton, div, el, icon, muted, span, tag} from "./dom.js";
+import {$, action, clock, copyButton, div, el, heading, icon, muted, span, tag} from "./dom.js";
 import {coverage, standup} from "./evidence.js";
 import {follow, watchJobs} from "./jobs.js";
 import {createSettings} from "./settings.js";
 import {cardFor, go, projects, state} from "./state.js";
+import {newPlanPage, planJobsChanged, planPage, plansPage} from "./plans.js";
 import {resetToday, today} from "./today.js";
 import {syncAccounts, usage} from "./usage.js";
 import {jobsChanged, leaveWork, restoreTerminal, workPage} from "./work.js";
@@ -37,36 +38,51 @@ const view = $("#view");
 const notice = $("#notice");
 const title = $("#title");
 const editor = createSettings({el, div, span, tag, muted, action, icon, copyButton, request, follow});
-const pages = {today, standup, usage, sources: coverage, settings: () => editor.render(state.data.offline)};
+const pages = {today, plans: plansPage, standup, usage, sources: coverage, settings: () => editor.render(state.data.offline)};
+
+// Pages without a tab of their own, and the tab they belong to.
+const parents = {work: "today", plan: "plans", "new-plan": "plans"};
+const inside = {
+  work: key => {
+    const card = cardFor(key);
+    // The work gained a task or a PR since this address was made.
+    if (card && card.key !== key) history.replaceState(null, "", "#/work/" + card.key);
+    heading(card ? card.subject : "Work not found");
+    return card ? workPage(card)
+      : muted("This work is no longer in the current view. It may be finished, moved or filtered out.");
+  },
+  plan: planPage,
+  "new-plan": (key, project) => {
+    heading("New plan");
+    return newPlanPage(key, project);
+  },
+};
 
 // Back, forward and reload all follow the address. Anything else in it is dropped.
 function address() {
-  const [page, key] = location.hash.startsWith("#/") ? location.hash.slice(2).split("/") : [];
+  const [page, key, more] = location.hash.startsWith("#/") ? location.hash.slice(2).split("/") : [];
   if (location.hash && !page) history.replaceState(null, "", "/");
-  return page === "work" || Object.hasOwn(pages, page) ? {page, key} : {page: "today"};
+  return Object.hasOwn(parents, page) || Object.hasOwn(pages, page) ? {page, key, more} : {page: "today"};
 }
 
 function render() {
   if (!state.data) return;
-  const {page, key} = address();
-  const card = page === "work" && cardFor(key);
-  // The work gained a task or a PR since this address was made.
-  if (card && card.key !== key) history.replaceState(null, "", "#/work/" + card.key);
+  const {page, key, more} = address();
+  const parent = Object.hasOwn(parents, page) && parents[page];
   state.page = page;
   for (const item of document.querySelectorAll("[data-page]")) {
-    if (item.dataset.page === (page === "work" ? "today" : page)) {
-      item.setAttribute("aria-current", page === "work" ? "true" : "page");
-      title.textContent = item.textContent;
+    if (item.dataset.page === (parent || page)) {
+      item.setAttribute("aria-current", parent ? "true" : "page");
+      heading(item.textContent);
+      $("#back").href = "#/" + item.dataset.page;
+      $("#back").replaceChildren(icon("back"), item.textContent);
     } else item.removeAttribute("aria-current");
   }
-  if (page === "work") title.textContent = card ? card.subject : "Work not found";
-  $("#back").hidden = page !== "work";
-  $("#date").hidden = page === "work" || page === "settings";
+  $("#back").hidden = !parent;
+  $("#date").hidden = Boolean(parent) || ["settings", "plans"].includes(page);
   $("#filters").hidden = page !== "today";
-  document.title = (document.title.match(/^\(\d+\) /) || [""])[0] + title.textContent + " · WADE";
   leaveWork();
-  view.replaceChildren(card ? workPage(card) : page === "work"
-    ? muted("This work is no longer in the current view. It may be finished, moved or filtered out.") : pages[page]());
+  view.replaceChildren(parent ? inside[page](key, more) : pages[page]());
   syncAccounts();
 }
 
@@ -84,7 +100,6 @@ $(".brand").onclick = () => {
   go("today");
   render();
 };
-$("#back").prepend(icon("back"));
 $(".search").prepend(icon("search"));
 $("#refresh").prepend(icon("refresh"));
 $("#refresh").onclick = () => {
@@ -160,7 +175,7 @@ function settled() {
 
 async function boot() {
   // A slow tracker must not hold back an action that waits for an answer.
-  const watching = watchJobs({ended: settled, changed: jobsChanged});
+  const watching = watchJobs({ended: settled, changed: () => { jobsChanged(); planJobsChanged(); }});
   await refresh();
   await watching;
   await restoreTerminal();

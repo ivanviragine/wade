@@ -73,6 +73,12 @@ async function runControl(control, collect, output, button) {
   }
 }
 
+// Planning has choices of its own, so it opens a page instead of an action.
+function plan(control) {
+  const card = state.data.cards.find(item => item.controls.includes(control));
+  go("new-plan/" + card.key + "/" + control.project);
+}
+
 function controls(options, lead) {
   const buttons = el("fieldset", "actions");
   const feedback = div("");
@@ -80,8 +86,8 @@ function controls(options, lead) {
   for (const control of options) {
     const input = control.kind === "link" ? el("input","task-id") : null;
     const button = action(control === lead ? "primary" : "secondary",
-      () => runControl(control, input && (() => input.reportValidity() && {task_id: input.value}), feedback, button),
-      icon(input ? "link" : "arrow"), control.label);
+      () => control.kind === "plan" ? plan(control) : runControl(control, input && (() => input.reportValidity() && {task_id: input.value}), feedback, button),
+      icon(input ? "link" : control.kind === "plan" ? "plans" : "arrow"), control.label);
     if (input) {
       input.placeholder = "Task ID";
       input.required = true;
@@ -272,7 +278,7 @@ function guide(card, row, options) {
       shown = key;
       extra.replaceChildren(...follow.map(c => forms[c.kind](card, row, c)));
     }
-    const rest = options.filter(c => ["task", "pr", "resume"].includes(c.kind));
+    const rest = options.filter(c => ["task", "pr", "resume", "plan"].includes(c.kind));
     const all = [...offers, ...rest];
     body.replaceChildren(stepList(latest.steps),
       ...latest.notes.map(note => el("p", "gap", note)),
@@ -388,7 +394,7 @@ function pullDetails(p) {
 
 function start(card) {
   const {work, action: choice} = card;
-  const options = card.controls.filter(c => c.kind === "start");
+  const options = card.controls.filter(c => c.kind === "start" || c.kind === "plan" && c.row == null);
   const notes = [
     ...(work.task?.due ? [muted("Due " + work.task.due)] : []),
     ...(work.task && work.task.blocked !== false

@@ -300,6 +300,19 @@ def review(plan: PlanRun, digest: str, number: int) -> Assessment:
     )
 
 
+def describe(attempt: Attempt, checkout: Path, *, findings: bool = False) -> list[str]:
+    """What a finished panel said, and where to read all of it."""
+    panel = attempt.comitia
+    if not panel or not panel.run_id:
+        return []
+    lines = [
+        f"Comitia {panel.recipe} · {attempt.outcome} · comitia report {panel.run_id} in {checkout}"
+    ]
+    if findings:
+        lines += [f"{f.id} · {f.title}\n{f.detail}".strip() for f in panel.findings]
+    return lines + ["Disagreement · " + d.describe() for d in panel.disagreements]
+
+
 def discuss(plan: PlanRun) -> None:
     """A discussion is advisory. Only the developer's choice becomes a planning input."""
     if not plan.options or plan.approach:
@@ -317,6 +330,11 @@ def discuss(plan: PlanRun) -> None:
         _run(plan, "decision-debate", requirements.plan_material(plan) + "\n\nOptions\n" + options)
     if not approval.can_confirm():
         raise DeliveryError("Select the approach in a separate terminal.")
+    discussed = next(
+        a for a in reversed(plan.attempts) if a.stage == "discussion" and a.outcome == "succeeded"
+    )
+    for line in describe(discussed, plan.checkout, findings=True):
+        prompts.note(line)
     index = prompts.select("Which approach should guide the plan?", ["Pause here", *plan.options])
     if not index:
         raise DeliveryError("No approach selected. The discussion is saved.")

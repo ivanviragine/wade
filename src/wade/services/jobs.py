@@ -6,6 +6,7 @@ process writes the record. Everyone else leaves a private request beside it.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import signal
 import subprocess
@@ -22,7 +23,16 @@ from pydantic import ValidationError
 
 from wade.models.activity import Registration
 from wade.models.cockpit_settings import SetupOperation
-from wade.models.job import Answer, Fact, Job, JobRequest, JobTerminal, Question
+from wade.models.job import (
+    Answer,
+    Fact,
+    Job,
+    JobRequest,
+    JobTerminal,
+    PlanOperation,
+    Question,
+    Request,
+)
 from wade.models.run import PlanRun, Run
 from wade.utils import safe_state
 
@@ -30,6 +40,7 @@ _JOBS = ("delivery", "jobs")
 _REQUESTS = ("delivery", "job-requests")
 _TICKETS = ("delivery", "job-terminals")
 _LIMIT = 1024 * 1024
+_MATERIAL = 4_500_000  # Imported plans can be larger than any record.
 _STARTING = timedelta(seconds=20)
 _KEEP = timedelta(days=7)
 
@@ -69,7 +80,7 @@ def save(job: Job) -> None:
         _name(job.id),
         # An older WADE can still read a record that uses none of the newer fields.
         # A settings change has a required alias that can be null.
-        job.model_dump_json(exclude_none=isinstance(job.request, JobRequest)).encode(),
+        job.model_dump_json(exclude_none=not isinstance(job.request, SetupOperation)).encode(),
         max_bytes=_LIMIT,
     ):
         raise JobError("Cannot save this action. Check the Git directory and disk space.")
@@ -129,8 +140,8 @@ def _command(job: Job) -> list[str]:
     return [sys.executable, "-I", "-m", "wade.services.job_worker", str(job.common), job.id]
 
 
-def _place(request: JobRequest | SetupOperation) -> Registration | SetupOperation:
-    return request.registration if isinstance(request, JobRequest) else request
+def _place(request: Request) -> Registration | SetupOperation:
+    return request if isinstance(request, SetupOperation) else request.registration
 
 
 def launching(common: Path) -> AbstractContextManager[None]:
@@ -138,22 +149,21 @@ def launching(common: Path) -> AbstractContextManager[None]:
     return safe_state.hold_state_file(common, _JOBS, "launch.lock")
 
 
-def _joins(job: Job, asked: JobRequest | SetupOperation) -> bool:
-    """A task keeps its identity when its tracker moves it to another list."""
-    if job.request == asked:
-        return True
-    if not isinstance(asked, JobRequest) or not isinstance(job.request, JobRequest):
-        return False
-    if asked.run_id:
-        return asked.run_id in (job.run_id, job.request.run_id)
-    return asked.task is not None and (asked.kind, asked.task) == (
-        job.request.kind,
-        job.request.task,
-    )
+def _target(request: Request) -> str | None:
+    """The work that only one action may own. A task keeps its key when its list changes."""
+    if isinstance(request, SetupOperation):
+        return None
+    owned = request.run_id if isinstance(request, JobRequest) else request.plan_id
+    if owned or not request.task:
+        return owned
+    return f"{request.kind} {request.task.model_dump_json()}"
 
 
-def _covers(job: Job, asked: JobRequest | SetupOperation) -> bool:
+def _covers(job: Job, asked: Request) -> bool:
     """Whether approving this action does what was asked, and nothing else."""
+    if isinstance(asked, PlanOperation):
+        # The plan's version can move on while the same request runs.
+        return isinstance(job.request, PlanOperation) and job.request.order == asked.order
     if not isinstance(asked, JobRequest) or not isinstance(job.request, JobRequest):
         return True
     if asked.kind in ("start", "resume"):
@@ -163,24 +173,30 @@ def _covers(job: Job, asked: JobRequest | SetupOperation) -> bool:
 
 
 def launch(
-    request: JobRequest | SetupOperation, *, label: str, subject: str, work: str = ""
+    request: Request, *, label: str, subject: str, work: str = "", material: bytes | None = None
 ) -> Job:
     """A second click on the same work joins the action that already owns it."""
     common = _place(request).common_dir
+    target = _target(request)
     with launching(common):
         for job in history([common]):
-            if live(job):
-                if _joins(job, request):
-                    if not _covers(job, request):
-                        # Its question is about something else.
-                        raise JobError(
-                            f"Another action is working on this PR: {job.label}. "
-                            "Finish it first. Your choices are kept."
-                        )
-                    return job
-            elif job.state == "starting":
-                _never_started(job)  # A slow process must not run beside its replacement.
-        return start(request, label=label, subject=subject, work=work)
+            if not live(job):
+                if job.state == "starting":
+                    _never_started(job)  # A slow process must not run beside its replacement.
+                continue
+            if job.request == request:
+                return job
+            if target and target in (job.run_id, job.plan_id, _target(job.request)):
+                if not _covers(job, request):
+                    # Its question is about something else.
+                    plan = isinstance(request, PlanOperation)
+                    raise JobError(
+                        f"Another action is working on this {'plan' if plan else 'PR'}: "
+                        f"{job.label}. Finish it first. "
+                        f"Your {'text is' if plan else 'choices are'} kept."
+                    )
+                return job
+        return start(request, label=label, subject=subject, work=work, material=material)
 
 
 def _never_started(job: Job) -> None:
@@ -198,7 +214,9 @@ def _reap(child: subprocess.Popen[bytes], job: Job) -> None:
             _never_started(latest)
 
 
-def start(request: JobRequest | SetupOperation, *, label: str, subject: str, work: str = "") -> Job:
+def start(
+    request: Request, *, label: str, subject: str, work: str = "", material: bytes | None = None
+) -> Job:
     """The caller has checked the selection and that a developer started the server."""
     project = _place(request)
     for old in history([project.common_dir]):
@@ -212,7 +230,12 @@ def start(request: JobRequest | SetupOperation, *, label: str, subject: str, wor
         common=project.common_dir,
         request=request,
     )
-    save(job)
+    save(job)  # First, so its text always has a record that cleans it up.
+    if material is not None and not safe_state.atomic_write_state_file(
+        job.common, _REQUESTS, _supplied(job.id), material, max_bytes=_MATERIAL
+    ):
+        _discard(job)
+        raise JobError("Cannot save this request. Check the Git directory and disk space.")
     log = job.common / ".wade" / Path(*_JOBS) / (job.id + ".log")
     try:
         with open(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as output:
@@ -229,6 +252,21 @@ def start(request: JobRequest | SetupOperation, *, label: str, subject: str, wor
         raise JobError("Cannot start this action. Check the repository folder.") from None
     threading.Thread(target=_reap, args=(child, job), daemon=True).start()
     return job
+
+
+def _supplied(job_id: str) -> str:
+    return job_id + "-material.json"
+
+
+def material(digest: str) -> bytes:
+    """The request text this process was started with, and nothing written since."""
+    assert _current
+    data = safe_state.read_state_file(
+        _current.common, _REQUESTS, _supplied(_current.id), max_bytes=_MATERIAL
+    )
+    if data is None or hashlib.sha256(data).hexdigest() != digest:
+        raise JobError("Cannot read this request. Send it again from the page.")
+    return data
 
 
 def _answers(common: Path, job_id: str) -> AbstractContextManager[None]:
@@ -412,6 +450,13 @@ def attach(record: Run | PlanRun) -> str | None:
         _current.plan_id = record.id
     save(_current)
     return _current.id
+
+
+def applied() -> None:
+    """The plan holds the developer's edit. Owning a plan comes earlier and can still fail."""
+    if _current:
+        _current.applied = True
+        save(_current)
 
 
 def finishing() -> bool:

@@ -8,12 +8,14 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from wade.git.checkout import checkout_locations
+from wade.models.activity import Registration
 from wade.models.cockpit import Click, Control, Offer, Operation, Outcome, Overview
 from wade.models.cockpit_settings import StatusRequest
 from wade.models.config import ProviderID
-from wade.models.continuity import WorkLinks
+from wade.models.continuity import TaskKey, WorkLinks
 from wade.models.daily import LocalWork, Work
 from wade.models.job import Fact, Job, JobRequest
+from wade.models.recipe import AcceptedPlan
 from wade.models.run import Feedback, Pull, Reply, Run
 from wade.services import (
     associations,
@@ -48,20 +50,28 @@ _PUBLISHED: dict[Offer, str] = {
 }
 
 
+def _page(identity: str) -> str:
+    """A hash shows no path in the address bar."""
+    return hashlib.sha256(identity.encode()).hexdigest()[:16]
+
+
+def task_address(key: TaskKey) -> str:
+    return _page(key.model_dump_json())
+
+
 def addresses(work: Work) -> tuple[str, ...]:
     """Its page, then the pages it had before it gained a task or a PR. Never selects work."""
-    found = [work.task.key.model_dump_json()] if work.task else []
-    found += [pull.key.model_dump_json() for pull in work.pulls]
+    found = [task_address(work.task.key)] if work.task else []
+    found += [_page(pull.key.model_dump_json()) for pull in work.pulls]
     for row in work.local:
         place = row.location
         # Two saved checkpoints can share one detached checkout.
         head = row.checkpoint.snapshot.checkout.head if row.checkpoint and not place.branch else ""
-        found.append(f"{place.common_dir}\n{place.path}\n{place.branch or head}")
+        found.append(_page(f"{place.common_dir}\n{place.path}\n{place.branch or head}"))
     if not found:
         branch = work.commits[0].location.branch if work.commits else ""
-        found.append(f"{work.project}\n{branch}")
-    # A hash shows no path in the address bar.
-    return tuple(dict.fromkeys(hashlib.sha256(s.encode()).hexdigest()[:16] for s in found))
+        found.append(_page(f"{work.project}\n{branch}"))
+    return tuple(dict.fromkeys(found))
 
 
 def address(work: Work) -> str:
@@ -73,6 +83,22 @@ def _links(work: Work, row: LocalWork) -> WorkLinks:
         return WorkLinks(task=work.task.key if work.task else None, pr=row.delivery.pr)
     assert row.checkpoint
     return row.checkpoint.links
+
+
+def _plans(work: Work) -> list[Control]:
+    """Plan before starting, or again when a delivery stopped over changed requirements."""
+    running = [(i, row) for i, row in enumerate(work.local) if row.delivery]
+    if not running:
+        several = len(work.projects) > 1
+        return [
+            Control(project=p, kind="plan", label=f"Plan in {p}" if several else "Plan first")
+            for p in work.projects
+        ]
+    return [
+        Control(project=row.project, row=index, kind="plan", label="Replan this task")
+        for index, row in running
+        if row.delivery and row.delivery.phase in ("parked", "decision")
+    ]
 
 
 def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
@@ -159,6 +185,8 @@ def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
             for alias in work.projects:
                 label = "Start task" if len(work.projects) == 1 else f"Start in {alias}"
                 choices.append(Control(project=alias, kind="start", label=label))
+        if not work.task.closed:
+            choices += _plans(work)
     return tuple(choices)
 
 
@@ -239,6 +267,11 @@ def _root(op: Operation) -> Path:
         if location.common_dir != project.common_dir or not personal.observes(location, rules):
             raise ValueError(_CHANGED)
     return project.root
+
+
+def verify(op: Operation) -> None:
+    """Check a displayed task's registration, filters and checkout again."""
+    _root(op)
 
 
 def _selectors(op: Operation) -> tuple[str | None, int | None]:
@@ -491,14 +524,23 @@ def _published(target: JobRequest) -> Reply:
     return Reply(kind="published", message=message)
 
 
-def perform(target: JobRequest) -> str:
-    """Use the same launch checks, confirmations and controller as the CLI."""
-    project = target.registration
+def verify_registration(project: Registration) -> None:
     if personal.by_alias(project.alias) != project or checkout_locations(project.root) != (
         project.root,
         project.common_dir,
     ):
         raise ValueError(_CHANGED)
+
+
+def plan_digest(plan: AcceptedPlan | None) -> str | None:
+    """One accepted version. Reviewing the plan again replaces it."""
+    return hashlib.sha256(plan.model_dump_json().encode()).hexdigest() if plan else None
+
+
+def perform(target: JobRequest) -> str:
+    """Use the same launch checks, confirmations and controller as the CLI."""
+    project = target.registration
+    verify_registration(project)
     if target.kind == "start":
         assert target.task
         preview = delivery_preview.preview(project.root, target.task.task_id)
@@ -506,6 +548,8 @@ def perform(target: JobRequest) -> str:
             raise ValueError(
                 "The project and daily trackers disagree. Check the task before starting."
             )
+        if target.accepted and target.accepted != plan_digest(preview.plan):
+            raise ValueError("Another plan for this task is newer. Start from that one, or Today.")
         jobs.show(summary.facts(preview))
         task_id = target.task.task_id
         reply = flow.start(

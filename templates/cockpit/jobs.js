@@ -1,6 +1,7 @@
 // Actions run in their own processes. This page only watches, answers and asks them to stop.
 import {linked, request} from "./api.js";
 import {$, action, countOf, div, el, icon, label, link, muted, span, stepList, tag} from "./dom.js";
+import {go} from "./state.js";
 import {embed} from "./terminal.js";
 
 const dialog = $("#job");
@@ -20,7 +21,7 @@ const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|C
 // Keep no details from an earlier read. An exclusion may be why it left the list.
 const unlisted = {
   project: "WADE", label: "Action", subject: "No longer listed", live: false, state: "interrupted",
-  question: null, terminal: null, facts: [], steps: [], work: "", branch: null, pr: null,
+  question: null, terminal: null, facts: [], steps: [], work: "", plan: null, applied: false, branch: null, pr: null,
   message: "WADE no longer lists this action. Check the task for its current state.",
 };
 const followers = new Map();
@@ -51,6 +52,8 @@ const status = job => job.question ? "Waiting for you" : job.live && phases[job.
 const tone = job => job.question || job.state === "interrupted" ? "amber" : job.state === "failed" ? "red" : "teal";
 export const describe = job => ({text: status(job), tone: tone(job)});
 // Running first, then the latest result.
+export const jobById = id => jobs.find(job => job.id === id);
+export const planJob = plan => jobs.find(job => job.live && job.plan === plan);
 export const jobsFor = ({key, aliases}) => jobs.filter(job => job.work === key || aliases.includes(job.work))
   .sort((a, b) => b.live - a.live);
 
@@ -179,15 +182,17 @@ function showPanel() {
   const job = jobs.find(item => item.id === current);
   if (!dialog.open || !job) return;
   $("#job-kind").textContent = job.project + " · " + job.label;
-  redraw("head", JSON.stringify([job.subject, status(job), job.branch, job.pr]), $("#job-head"), () => [
+  const openPlan = () => { leave(); go("plan/" + job.project + "/" + job.plan); };
+  redraw("head", JSON.stringify([job.subject, status(job), job.branch, job.pr, job.plan]), $("#job-head"), () => [
     Object.assign(el("h2", "", job.subject), {id: "job-subject"}),
     span("meta", tag(status(job), tone(job)), job.branch && span("repo", job.branch),
-      job.pr && link("PR #" + job.pr.split("/").pop(), job.pr)),
+      job.pr && link("PR #" + job.pr.split("/").pop(), job.pr),
+      job.live && job.plan && action("text-button", openPlan, "Open plan", icon("arrow"))),
   ]);
   redraw("question", job.question?.id, $("#job-question"), () => [job.question && questionForm(job)]);
   redraw("message", job.message + job.live, $("#job-message"), () => [
     job.message && el("p", "callout prose", job.message),
-    !job.live && action("primary", leave, "Back to work"),
+    !job.live && action("primary", job.plan ? openPlan : leave, job.plan ? "Open plan" : "Back to work"),
   ]);
   redraw("commands", JSON.stringify([job.live, job.terminal, job.can_finish, job.ready]), $("#job-commands"),
     () => [job.live && commands(job)]);

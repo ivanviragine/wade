@@ -22,11 +22,13 @@ from wade.models.cockpit import (
     Overview,
     ReportRequest,
 )
+from wade.models.cockpit_plans import PlanLaunch
 from wade.models.cockpit_settings import SetupOperation, StatusRequest
 from wade.services import (
     approval,
     cockpit,
     cockpit_actions,
+    cockpit_plans,
     cockpit_settings,
     job_views,
     registration,
@@ -34,6 +36,7 @@ from wade.services import (
 from wade.services.delivery.records import DeliveryError
 from wade.services.jobs import JobError
 from wade.services.personal import PersonalError
+from wade.services.project_setup import SETUP_ERRORS
 from wade.utils.templates import get_templates_dir
 
 _ASSETS = {
@@ -48,6 +51,7 @@ _ASSETS = {
             "dom",
             "evidence",
             "jobs",
+            "plans",
             "settings",
             "state",
             "terminal",
@@ -72,6 +76,7 @@ _LIMITS = {
     "/api/job": 4096,
     "/api/answer": 256 * 1024,  # A long written answer, escaped.
     "/api/settings": 64 * 1024,
+    "/api/plans": 4_500_000,  # A complete imported plan, escaped.
     "/api/status": 4096,
 }
 
@@ -115,8 +120,8 @@ class CockpitServer(ThreadingHTTPServer):
         assert self.view is not None
         # Every action checks its exact target again, whichever view offered it.
         op = cockpit_actions.select(self.view, click, self.earlier)
-        if op.control.kind in ("move", "status"):
-            raise ValueError("Use the task's status controls.")
+        if op.control.kind in ("move", "status", "plan"):
+            raise ValueError("This control has its own form.")
         if local := cockpit_actions.local_action(op):
             return local
         if not self.launches:
@@ -142,6 +147,26 @@ class CockpitServer(ThreadingHTTPServer):
                 command=cockpit_settings.continuation(op),
             )
         return Outcome(message="Review these changes.", job=cockpit_settings.launch(op).id)
+
+    def plan(self, ready: PlanLaunch) -> Outcome:
+        """The request was checked outside the view lock, where the tracker can take its time."""
+        if self.launches:
+            return Outcome(message=ready.label, job=cockpit_plans.launch(ready).id)
+        if not ready.command:
+            raise ConfigError("Run wade ui in your own terminal to send this text. It stays here.")
+        message = "Continue in a separate interactive terminal. " + ready.note
+        return Outcome(message=message.strip(), command=ready.command)
+
+
+def _plans(ui: CockpitServer, body: bytes) -> tuple[int, str]:
+    """Every refusal here is WADE's own wording. The page keeps the developer's text."""
+    try:
+        views = (*((ui.view,) if ui.view else ()), *ui.earlier)
+        result = cockpit_plans.respond(ui.repo, views, body, offline=ui.offline)
+        shown = ui.plan(result) if isinstance(result, PlanLaunch) else result
+        return 200, shown.model_dump_json()
+    except SETUP_ERRORS as exc:
+        return 400, Outcome(message=str(exc)[:1200]).model_dump_json()
 
 
 def _control(ui: CockpitServer, path: str, body: bytes) -> Outcome:
@@ -245,6 +270,13 @@ class _Request(BaseHTTPRequestHandler):
             except Exception:
                 return self._reply(500)
             return self._reply(200, payload.encode(), "application/json")
+        if self.path == "/api/plans":
+            # Resolving a base or a task can wait for Git or the tracker.
+            try:
+                code, payload = _plans(ui, body)
+            except Exception:
+                return self._reply(500)
+            return self._reply(code, payload.encode(), "application/json")
         # A browser can pre-open idle connections. Serve these independently,
         # but run the synchronous local services once per explicit action.
         # Running work needn't wait for a tracker or report.

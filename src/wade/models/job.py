@@ -86,6 +86,20 @@ class JobRequest(Settings):
     list_id: str | None = None
     run_id: str | None = None
     follow_up: FollowUp | None = None
+    accepted: str | None = None  # The digest of the plan on screen, for a start from its page.
+
+
+class PlanOperation(Settings):
+    """Start, continue or publish one plan. Its text waits in a private file beside the job."""
+
+    kind: Literal["plan"] = "plan"
+    registration: Registration
+    order: str = Field(pattern=r"^[a-f0-9]{64}$")  # The digest of that file.
+    task: TaskKey | None = None
+    custom_id: str | None = None
+    list_id: str | None = None
+    plan_id: str | None = None
+    updated: AwareDatetime | None = None  # The version of the plan on screen.
 
 
 class JobTerminal(Settings):
@@ -97,6 +111,7 @@ class JobTerminal(Settings):
     can_finish: bool  # Whether closing it early still leaves a usable result.
 
 
+Request = JobRequest | PlanOperation | SetupOperation
 JobState = Literal["starting", "working", "waiting", "done", "failed", "stopped"]
 
 
@@ -113,7 +128,7 @@ class Job(BaseModel):
     subject: str
     work: str = ""  # The page that shows this work.
     common: Path
-    request: JobRequest | SetupOperation
+    request: Request
     owner: int | None = Field(default=None, gt=0)
     state: JobState = "starting"
     question: Question | None = None
@@ -121,6 +136,7 @@ class Job(BaseModel):
     terminal: JobTerminal | None = None
     run_id: str | None = None
     plan_id: str | None = None
+    applied: bool = False  # The plan now holds the edit that this action carried.
     branch: str | None = None
     message: str = ""
 
