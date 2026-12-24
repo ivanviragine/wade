@@ -124,7 +124,7 @@ def test_copy_a_recipe_change_a_stage_and_save_it(
         facts = web.locator(".flow-result")
         expect(facts).to_contain_text("Duplicate retries")
         expect(facts.locator("dl")).to_contain_text("magoo · standard")
-        command = "wade implement --preview --base trunk --recipe with-magoo -- 42"
+        command = "&& wade implement --preview --base trunk --recipe with-magoo -- 42"
         expect(facts).to_contain_text(command)
         expect(plan).to_have_value("accepted" if planned else "new")
         expect(web.get_by_label("Task complexity")).to_have_value("easy")
@@ -163,6 +163,9 @@ def test_fix_a_recipe_that_the_project_refuses(
         recipe.select_option("quick-fix")
         problem = web.locator(".settings-feedback.problem")
         expect(problem).to_contain_text("quick-fix cannot skip plan_review")
+        # WADE could not say what runs, so the stages are there to open but no path joins them.
+        expect(web.locator(".flow-stage.is-unknown")).to_have_count(12)
+        expect(web.locator(".edge")).to_have_count(0)
         expect(web.get_by_label("Task", exact=True)).to_have_count(0)  # This page is offline.
         inspector = web.locator("#flow-inspector")
         plan = web.locator(".flow-stage[data-stage=plan]")
@@ -231,7 +234,11 @@ def test_a_late_answer_never_lands_in_another_visit(
 ) -> None:
     publish_config(project, RULES)
     approve(project, monkeypatch)
-    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+    with (
+        CockpitServer(None, offline=False, quota=None) as ui,
+        browser(ui),
+        tab(ui, refusals=2) as web,
+    ):
         web.get_by_role("button", name="Settings", exact=True).click()
         recipes = web.get_by_role("button", name="Recipes", exact=True)
         recipes.click()
@@ -242,38 +249,76 @@ def test_a_late_answer_never_lands_in_another_visit(
             slow = any(f'"action":"{name}"' in body for name in ("copy_recipe", "try_task"))
             held.append(route) if slow else route.continue_()
 
-        web.route("**/api/settings", hold)
-        name, recipe = web.get_by_label("New recipe name"), web.get_by_label("Recipe", exact=True)
-        create = web.get_by_role("button", name="Create recipe")
-        for source in ("rigorous", "feature"):
-            recipe.select_option(source)
-            name.fill("mine")
-            create.click()
-        web.wait_for_timeout(200)
-        first, second = held
-        first.continue_()
-        expect(recipe).to_have_value("mine")
-        inspector = web.locator("#flow-inspector")
-        web.locator("[data-stage=write] .flow-card").click()
-        inspector.get_by_label("Maximum repairs").fill("4")
-        second.continue_()
-        expect(web.get_by_text("Another recipe took that name")).to_be_visible()
-        expect(inspector.get_by_label("Maximum repairs")).to_have_value("4")
+        def waiting(count: int) -> Any:
+            # Playwright delivers the route while the page waits.
+            for _ in range(100):
+                if len(held) >= count:
+                    return held[count - 1]
+                web.wait_for_timeout(50)
+            raise AssertionError("No request was held")
 
-        held.clear()
-        web.get_by_label("Task", exact=True).fill("42")
-        web.get_by_role("button", name="Preview this task").click()
+        def finish(route: Any) -> None:
+            """The page has handled this exact answer once its next frame is drawn."""
+            with web.expect_response(lambda reply: reply.request == route.request) as reply:
+                route.continue_()
+            reply.value.finished()
+            web.evaluate("() => new Promise(done => requestAnimationFrame(() => setTimeout(done)))")
+
+        web.route("**/api/settings", hold)
+        recipe = web.get_by_label("Recipe", exact=True)
+        web.locator("[data-stage=write] .flow-card").click()
+        web.locator("#flow-inspector").get_by_label("Maximum repairs").fill("4")
+        web.get_by_label("New recipe name").fill("mine")
+        web.get_by_role("button", name="Create recipe").click()
+        copy = waiting(1)
+        # Nothing can review or change the draft until the copy is in it.
+        review = web.get_by_role("button", name="Review changes")
+        expect(review).to_be_disabled()
+        expect(web.locator(".settings-content")).to_have_js_property("inert", True)
+        finish(copy)
+        expect(recipe).to_have_value("mine")
+        expect(review).to_be_enabled()
+
+        facts = web.locator(".flow-result")
+        preview = web.get_by_role("button", name="Preview this task")
+        task = web.get_by_label("Task", exact=True)
+        task.fill("42")
+        preview.click()
+        late = waiting(2)
         web.get_by_role("button", name="Project", exact=True).click()
         recipes.click()
-        with web.expect_response("**/api/settings"):
-            held[0].continue_()
-        web.wait_for_timeout(300)
-        expect(web.locator(".flow-result")).to_be_empty()
+        finish(late)
+        expect(facts).to_be_empty()
+
+        # Another task replaces the question, so the earlier answer says nothing.
+        preview.click()
+        earlier = waiting(3)
+        web.get_by_label("Task", exact=True).fill("404")
+        preview.click()
+        latest = waiting(4)
+        finish(earlier)
+        expect(facts).to_be_empty()
+        expect(preview).to_be_disabled()
+        finish(latest)
+        expect(preview).to_be_enabled()
+        web.get_by_label("Task", exact=True).fill("42")
 
         # An edit on another tab retires the facts, because they describe the earlier draft.
         web.unroute("**/api/settings")
         web.get_by_role("button", name="Preview this task").click()
         expect(web.locator(".flow-result")).to_contain_text("Duplicate retries")
+        # A retry that fails leaves no older facts to come back to.
+        tasks = (project / "ISSUES.md").rename(project / "elsewhere.md")
+        preview.click()
+        expect(web.get_by_text("Cannot read markdown task")).to_be_visible()
+        expect(facts).to_be_empty()
+        web.get_by_role("button", name="Project", exact=True).click()
+        recipes.click()
+        expect(web.locator(".flow-stage")).to_have_count(12)
+        expect(facts).to_be_empty()
+        tasks.rename(project / "ISSUES.md")
+        preview.click()
+        expect(facts).to_contain_text("Duplicate retries")
         web.get_by_role("button", name="Project", exact=True).click()
         web.get_by_label("Code checks").fill("./other.sh")
         recipes.click()

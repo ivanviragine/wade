@@ -65,11 +65,11 @@ def _used(number: int, noun: str) -> Route:
     return Route(when=f"{_count(number, noun)} used", then="WADE asks before another one")
 
 
-def _review(choice: ReviewChoice, back: Route) -> dict[str, object]:
+def _review(choice: ReviewChoice, *back: Route) -> dict[str, object]:
     return _runs(
         summary.review(choice),
         by=choice.reviewer,
-        routes=(back, _used(choice.max_rounds, "round")),
+        routes=(*back, _used(choice.max_rounds, "round")),
         limit=_count(choice.max_rounds, "round"),
         **({} if choice.reviewer else {"tools": (choice.runner,), "note": choice.profile or ""}),
     )
@@ -149,7 +149,8 @@ def _writing(config: DeliveryConfig, recipe: ResolvedRecipe) -> dict[StageKey, d
     }
 
 
-def _docs(recipe: ResolvedRecipe) -> dict[str, object]:
+def _docs(recipe: ResolvedRecipe) -> tuple[dict[str, object], tuple[Route, ...]]:
+    """The docs check and its ways back. WADE picks a repair once every finding is in."""
     review, helper = recipe.implementation_review, recipe.docs_writer
     routes: tuple[Route, ...]
     if helper:
@@ -173,9 +174,14 @@ def _docs(recipe: ResolvedRecipe) -> dict[str, object]:
     limit = "docs writer" if helper else ""
     if review and review.reviewer:
         where = "Part of the implementation review"
-        return _runs(where, routes=routes, note="In the same review", limit=limit)
+        return _runs(where, routes=routes, note="In the same review", limit=limit), ()
     where = f"Separately · {summary.person(recipe.writer)}"
-    return _runs(where, by=recipe.writer, routes=routes, limit=limit)
+    if review:
+        # Magoo reads only code, so this call runs first and its result waits for the findings.
+        return _runs(where, "Repairs wait for the review", by=recipe.writer, limit=limit), routes[
+            :1
+        ]
+    return _runs(where, by=recipe.writer, routes=routes, limit=limit), ()
 
 
 def _published(choice: ReviewChoice | None) -> dict[str, object]:
@@ -204,6 +210,7 @@ def draw(config: DeliveryConfig, recipe: ResolvedRecipe) -> tuple[WorkflowStage,
         "Sync, check and review again" if code else "Sync, then repeat the checks and docs check"
     )
     moved = Route(when="The base branch moved", then=again, to="checks")
+    docs, later = _docs(recipe)
     partial = Route(when="Only part of the task is done", then="WADE asks before sharing it")
     found: dict[StageKey, dict[str, object]] = {
         "prepare": _runs(
@@ -213,10 +220,10 @@ def draw(config: DeliveryConfig, recipe: ResolvedRecipe) -> tuple[WorkflowStage,
         ),
         **_planning(config, recipe),
         **_writing(config, recipe),
-        "implementation_review": _review(code, repair)
+        "implementation_review": _review(code, repair, *later)
         if code
         else _skipped("Skipped by this recipe"),
-        "docs": _docs(recipe),
+        "docs": docs,
         "publish": _runs(
             "Opens ready for review", routes=(moved, partial), note="Opens ready for review"
         ),
@@ -230,7 +237,6 @@ def draw(config: DeliveryConfig, recipe: ResolvedRecipe) -> tuple[WorkflowStage,
         for stage in outline(config.project.required_reviews)
     }
     if code and code.runner == "magoo":
-        # Magoo reads only code, so WADE checks the documentation in a call of its own first.
         order = list(stages)
         at = order.index("implementation_review")
         order[at : at + 2] = "docs", "implementation_review"

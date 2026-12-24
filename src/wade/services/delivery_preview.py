@@ -157,22 +157,25 @@ def plan_visible(plan: PlanRun, rules: Exclusions) -> bool | None:
     return True
 
 
-def check_visibility(plan: PlanRun, *, extra: Exclusions | None = None) -> None:
+def check_visibility(
+    plan: PlanRun, *, extra: Exclusions | None = None, retire: bool = True
+) -> None:
     """Withhold even recovery instructions until all saved task links are visible.
 
     `extra` holds filters that are not committed yet, for a page that already honors them.
+    `retire` is explained in `resolve_target`.
     """
     tasks = plan_links(plan)
     if not tasks:
         return
-    current = resolve_target(plan.root, explicit=plan.target.base)
+    current = resolve_target(plan.root, explicit=plan.target.base, retire=retire)
     rules = personal.delivery_rules(plan.common, current.config.exclude)
     if extra:
         rules = personal.combine(rules, extra)
     # A split bundle is displayed as a whole. Respect every participating base.
     for base in plan_bases(plan) - {current.base}:
-        if extra := resolve_target(plan.root, explicit=base).config.exclude:
-            rules = personal.combine(rules, extra)
+        if more := resolve_target(plan.root, explicit=base, retire=retire).config.exclude:
+            rules = personal.combine(rules, more)
     for key, alias in tasks.items():
         if key.task_id in rules.tasks or alias in rules.tasks:
             raise ConfigError("A task in this plan is excluded.")
@@ -186,8 +189,13 @@ def saved_plan(
     explicit: DeliveryTarget | None,
     *,
     reuse: bool,
+    extra: Exclusions | None = None,
+    retire: bool = True,
 ) -> PlanMatch | None:
-    """Look up the most recent decision for this task in the selected tracker."""
+    """Look up the most recent decision for this task in the selected tracker.
+
+    `extra` and `retire` apply before recovery instructions. See `check_visibility`.
+    """
     history = records.plans(checkout.common_dir)
     if not history:
         return None
@@ -216,7 +224,7 @@ def saved_plan(
                 or any(matches(item.task, item.custom_id) for item in plan.accepted.values())
             )
         ):
-            check_visibility(plan)
+            check_visibility(plan, extra=extra, retire=retire)
             raise ConfigError(f"Finish publication with wade plan --resume {plan.id} --publish.")
         for item in plan.accepted.values():
             if (not explicit or item.base_branch == explicit.base) and matches(
@@ -245,7 +253,7 @@ def saved_plan(
             and matches(plan.task, plan.custom_id)
             and (plan.bundle or plan_input.pending(plan) is not None)
         ):
-            check_visibility(plan)
+            check_visibility(plan, extra=extra, retire=retire)
             raise ConfigError(
                 f"A revised plan awaits review. Continue with wade plan --resume {plan.id}."
             )
@@ -286,11 +294,12 @@ def resolve_task(
     return task, key, custom_id, list_id
 
 
+# A draft can change the work. The approved base decides what WADE may read, and where.
+APPROVED = ("provider", "github_projects", "exclude", "knowledge")
+
+
 def _trying(target: DeliveryTarget, draft: DeliveryConfig) -> DeliveryTarget:
-    """A draft can change the work. The approved base decides what WADE may read, and where."""
-    approved = target.config
-    keep = ("provider", "github_projects", "exclude", "knowledge")
-    config = draft.model_copy(update={name: getattr(approved, name) for name in keep})
+    config = draft.model_copy(update={name: getattr(target.config, name) for name in APPROVED})
     return target.model_copy(update={"config": config})
 
 
@@ -315,7 +324,14 @@ def preview(
     prior = (
         PlanMatch(task=accepted.task, base=accepted.base_branch, plan=accepted)
         if accepted
-        else saved_plan(checkout, task_id, explicit, reuse=not (use_brief or plan_requested))
+        else saved_plan(
+            checkout,
+            task_id,
+            explicit,
+            reuse=not (use_brief or plan_requested),
+            extra=extra,
+            retire=draft is None,
+        )
     )
     target = explicit or resolve_target(
         path, plan_base=prior.base if prior else None, retire=draft is None
@@ -342,7 +358,7 @@ def preview(
         )
     if task.state == TaskState.CLOSED:
         raise ConfigError(f"Task {task_id!r} is closed. Check its status before implementation.")
-    documents = requirements.read(path, target, task.body)
+    documents = requirements.read(path, target, task.body, extra=extra)
     digest = scope_digest(task, documents)
     if accepted and accepted.scope_digest != digest:
         change = requirements.changes(accepted.requirements, documents)

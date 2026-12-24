@@ -15,6 +15,7 @@ from wade.git.checkout import checkout_locations, origin_repository
 from wade.git.delivery import committed_file
 from wade.git.delivery_work import ancestor
 from wade.git.repo import GitError
+from wade.models.activity import Exclusions
 from wade.models.recipe import Preview, ReferenceBase, Requirement, Requirements
 from wade.models.run import PlanRun, ProposedTask
 from wade.services import personal
@@ -97,9 +98,14 @@ def _location(root: Path, source: str, target: ReferenceBase) -> tuple[str, str]
     return PurePosixPath(path).as_posix(), revision
 
 
-def read(root: Path, target: ReferenceBase, brief: str) -> Requirements:
-    """Use only regular text blobs from the chosen base. Never read a writer's edits."""
-    return _read(root, target, sources(brief))
+def read(
+    root: Path, target: ReferenceBase, brief: str, *, extra: Exclusions | None = None
+) -> Requirements:
+    """Use only regular text blobs from the chosen base. Never read a writer's edits.
+
+    `extra` holds filters that are not committed yet, for a page that already honors them.
+    """
+    return _read(root, target, sources(brief), extra)
 
 
 def refresh(root: Path, target: ReferenceBase, documents: Requirements) -> Requirements:
@@ -127,11 +133,15 @@ def _section(content: str, anchor: str) -> str:
     return "".join(content.splitlines(keepends=True)[start:end])
 
 
-def _read(root: Path, target: ReferenceBase, refs: tuple[str, ...]) -> Requirements:
+def _read(
+    root: Path, target: ReferenceBase, refs: tuple[str, ...], extra: Exclusions | None = None
+) -> Requirements:
     if not refs:
         return ()
     root, common = checkout_locations(root)
     rules = personal.delivery_rules(common, target.config.exclude)
+    if extra:
+        rules = personal.combine(rules, extra)
     documents = []
     remaining = _MAX_BYTES
     for source in refs[:_MAX_FILES]:

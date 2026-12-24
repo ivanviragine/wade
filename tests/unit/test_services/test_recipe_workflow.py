@@ -75,8 +75,11 @@ recipes:
     assert stages["compare"].lines == ("A · codex", "B · claude")
     # Magoo reads the code, so the writer's tool checks the documentation separately.
     assert stages["docs"].detail == "Separately · claude"
-    assert "Only documentation missing → codex adds it" in paths(stages["docs"])
-    assert "Code needs a repair too → The writer does both" in paths(stages["docs"])
+    assert "Only documentation missing → codex adds it" in paths(stages["implementation_review"])
+    assert stages["docs"].routes == ()
+    alone = draw("recipes: {defaults: {docs_writer: codex}}")
+    assert "Only documentation missing → codex adds it" in paths(alone["docs"])
+    assert "Code needs a repair too → The writer does both" in paths(alone["docs"])
     plain = draw()
     assert plain["docs"].detail == "Part of the implementation review"
     assert paths(plain["docs"]) == "Documentation missing → The writer adds it, then checks again"
@@ -119,6 +122,11 @@ def test_magoo_reviews_the_code_after_the_docs_check() -> None:
         "implementation_review",
         "publish",
     ]
+    # A repair waits for both, so the way back starts after the review.
+    ways = back(draw(magoo + "\n"))
+    assert "docs" not in ways and ways["implementation_review"] == ["write", "write"]
+    helper = "recipes: {defaults: {docs_writer: codex, implementation_review: {runner: magoo}}}"
+    assert back(draw(helper))["implementation_review"] == ["write", "checks"]
     # WADE's own review covers both in one call, and the check stands alone without a review.
     assert list(draw()) == list(draw(name="quick-fix")) == [s.key for s in workflow.outline()]
 

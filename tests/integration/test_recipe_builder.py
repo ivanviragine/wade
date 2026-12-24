@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import threading
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ from typer.testing import CliRunner
 from tests.integration import test_delivery_preview
 from tests.integration.test_cockpit_actions import browser, refresh
 from tests.integration.test_cockpit_settings import settings
-from tests.integration.test_delivery_preview import RULES, approve, publish_config
+from tests.integration.test_delivery_preview import RULES, approve, git, publish_config
 from wade.cli.main import app
 from wade.config.recipes import parse_settings
 from wade.git.checkout import checkout_locations
@@ -58,7 +59,7 @@ def accept_a_plan(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         delivery_preview,
         "saved_plan",
-        lambda checkout, task_id, explicit, *, reuse: match if reuse else None,
+        lambda checkout, task_id, explicit, *, reuse, **rules: match if reuse else None,
     )
 
 
@@ -98,9 +99,14 @@ def test_the_draft_preview_agrees_with_the_cli_once_saved(
     preferences.propose(project, edit)
     proposal = json.loads((common / ".wade/setup" / preferences._PREVIEW).read_text())
     publish_config(project, proposal["content"])
-    command = trial["command"].split()
-    assert command[:3] == ["wade", "implement", "--preview"] and command[-2:] == ["--", "42"]
-    said = cli_facts(*command[3:-2])
+    place, _, command = trial["command"].partition(" && ")
+    args = shlex.split(command)
+    assert args[:3] == ["wade", "implement", "--preview"] and args[-2:] == ["--", "42"]
+    # It names its own checkout, so any terminal will do.
+    monkeypatch.chdir(project.parent)
+    monkeypatch.chdir(shlex.split(place)[-1])
+    assert Path.cwd() == project
+    said = cli_facts(*args[3:-2])
     for fact in trial["facts"]:
         if fact["label"] not in ("Target", "Rules"):  # The commit and its settings are new.
             assert fact["value"].splitlines()[0] in said, fact
@@ -241,6 +247,14 @@ def test_a_task_that_cannot_be_read_says_why(
         ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
         said = refused(tab, "try_task", task="abc", recipe="feature", **ask)
         assert "positive decimal number" in said
+        monkeypatch.undo()
+        monkeypatch.chdir(project)
+        monkeypatch.setenv("HOME", str(project.parent))
+        said = refused(tab, "try_task", task="4 2", recipe="feature", **ask)
+        assert "task" in said.lower() and "4 2" in said
+        monkeypatch.setattr(
+            delivery_preview, "resolve_task", Mock(side_effect=lambda *a, **k: fail())
+        )
         # A parser error can quote what the provider sent.
         problem[0] = json.JSONDecodeError("Expecting value", "secret payload", 0)
         reply = tab.post(
@@ -266,16 +280,64 @@ def test_trying_a_draft_leaves_the_setup_approval_alone(
         assert {p: p.read_bytes() for p in files} == files
 
 
-def test_no_command_once_the_draft_names_another_tracker(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"provider": {"name": "github"}},
+        {"exclude": {"paths": ["docs/**"]}},
+        {"knowledge": {"enabled": True}},
+    ],
+)
+def test_no_command_when_publishing_the_draft_changes_what_wade_may_read(
+    project: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any]
 ) -> None:
     publish_config(project, RULES)
     approve(project, monkeypatch)
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
         refresh(tab)
         revision = settings(tab, "inspect")["config"]["revision"]
-        moved = {"provider": {"name": "github"}}
         ask = {"revision": revision, "task": "42", "recipe": "feature"}
-        trial = settings(tab, "try_task", patch=moved, **ask)
+        trial = settings(tab, "try_task", patch=change, **ask)
         assert trial["task"].startswith("42") and "command" not in trial
         assert "--base trunk" in settings(tab, "try_task", patch={}, **ask)["command"]
+
+
+def test_an_id_from_another_task_list_is_refused(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish_config(project, RULES)
+    approve(project, monkeypatch)
+    other = (project / "ISSUES.md").read_text().replace("Duplicate retries", "Another task")
+    (project / "RELEASE.md").write_text(other)
+    # The page lists tasks with the settings committed here. The base has not received them.
+    moved = RULES.replace("name: markdown", "name: markdown, settings: {path: RELEASE.md}")
+    assert moved != RULES
+    (project / ".wade.yml").write_text(moved)
+    git(project, "commit", "-am", "Move the task list")
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
+        said = refused(tab, "try_task", task="42", recipe="feature", **ask)
+        assert "another tracker" in said and "Duplicate" not in said
+
+
+def test_a_linked_document_hidden_here_is_never_read(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / "SPEC.md").write_text("Secret retry limit.\n")
+    tasks = project / "ISSUES.md"
+    tasks.write_text(tasks.read_text() + "\nRequirements: [SPEC.md](SPEC.md)\n")
+    git(project, "add", "SPEC.md", "ISSUES.md")
+    publish_config(project, RULES)
+    approve(project, monkeypatch)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+
+        def requirements() -> str:
+            ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
+            facts = settings(tab, "try_task", task="42", recipe="feature", **ask)["facts"]
+            return next(fact["value"] for fact in facts if fact["label"] == "Requirements")
+
+        assert "SPEC.md" in requirements() and "Excluded" not in requirements()
+        (project / ".wade.yml").write_text(RULES + "exclude: {paths: [SPEC.md]}\n")
+        assert "Excluded" in requirements()

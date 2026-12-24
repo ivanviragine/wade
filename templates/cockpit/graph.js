@@ -96,7 +96,8 @@ export function createGraph(choose) {
       Object.assign(drawn.dataset, {from, to});
       return drawn;
     };
-    const path = order.filter((_, i) => stages[i].state !== "skipped");
+    // An unknown stage has no path. WADE could not say what runs.
+    const path = order.filter((_, i) => ["runs", "optional"].includes(stages[i].state));
     const jumps = stages.filter(stage => stage.state !== "skipped").flatMap(({key: from, routes}) =>
       [...new Set(routes.map(route => route.to).filter(Boolean))].map(to => [from, to]));
     edges.replaceChildren(

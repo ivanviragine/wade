@@ -13,11 +13,14 @@ from tests.integration import test_delivery
 from tests.integration.delivery_project import PR, fake_writer, git
 from tests.integration.test_delivery import SUBMIT, Host, invoke
 from tests.integration.test_planning import PLAN, file, saved
+from wade.config.loader import ConfigError
+from wade.models.activity import Exclusions
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.task import Task, parse_dependency_refs
 from wade.providers import delivery as github
 from wade.providers import github as issues
 from wade.providers.markdown import MarkdownIssueProvider
+from wade.services import delivery_preview, project_setup
 from wade.services.delivery import records
 from wade.utils.http import HTTPClient
 
@@ -533,6 +536,37 @@ def test_incomplete_split_has_a_continuation_for_its_parent(
     monkeypatch.setattr(MarkdownIssueProvider, "create_planned", original)
     assert "Published" in invoke(*command)
     assert preview("42")["target"]["base"] == "trunk"
+
+
+def test_trying_a_draft_recipe_respects_every_task_in_an_unfinished_split(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    command = split(host)
+    original = MarkdownIssueProvider.create_planned
+
+    def first_only(self: MarkdownIssueProvider, *args: object, **kwargs: object) -> object:
+        monkeypatch.setattr(
+            MarkdownIssueProvider, "create_planned", Mock(side_effect=OSError("offline"))
+        )
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(MarkdownIssueProvider, "create_planned", first_only)
+    assert "Resume" in invoke(*command, code=1)
+    progress = saved(host).publication
+    assert progress and not progress.complete
+    (child,) = progress.created.values()
+    draft = project_setup.resolve_target(host.root).config
+    lookup = Mock(wraps=project_setup.resolve_target)
+    monkeypatch.setattr(delivery_preview, "resolve_target", lookup)
+    with pytest.raises(ConfigError, match="Finish publication"):
+        delivery_preview.preview(host.root, "42", draft=draft, extra=Exclusions())
+    with pytest.raises(ConfigError, match="A task in this plan is excluded") as refusal:
+        hidden = Exclusions(tasks=(child.task_id,))
+        delivery_preview.preview(host.root, "42", draft=draft, extra=hidden)
+    assert saved(host).id not in str(refusal.value)
+    # Looking never retires the approval of an initial setup.
+    assert lookup.call_args_list
+    assert all(call.kwargs["retire"] is False for call in lookup.call_args_list)
 
 
 def test_retrying_draft_rechecks_remote_after_confirmation(

@@ -660,7 +660,8 @@ To review implementations with Magoo in one kind of work:
    and select **Create recipe**. A copy runs like its source. It keeps
    following your shared defaults for everything except what the source
    sets itself or a built-in does differently from `feature`, such as skipping
-   the plan in `quick-fix`. Only the built-in `quick-fix` makes the PR review
+   the plan in `quick-fix`. A shared default can hide such a difference, so
+   look at the copy again if you remove one. Only the built-in `quick-fix` makes the PR review
    optional.
 2. Select the **Implementation review** node, choose **Magoo** and set
    **Maximum rounds** to 1. Every node opens its details below the graph.

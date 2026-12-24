@@ -66,4 +66,4 @@ class TaskTrial(Settings):
     plan: PlanState
     facts: tuple[Fact, ...]
     base: str
-    command: str | None  # Unset when the draft names another tracker, where the ID may differ.
+    command: str | None  # Unset when the draft changes what the preview may read.

@@ -20,9 +20,10 @@ const projectStages = {prepare: "Edit setup in Project", checks: "Edit checks in
 const beforeThePr = ["plan", "plan_review", "implementation_review"];
 
 export function createRecipes(kit) {
-  const {get, set, select, field, label, pair, panel, count, hint, ask, notify, errorText, redraw} = kit;
+  const {get, set, select, field, label, pair, panel, count, hint, ask, notify, perform, errorText,
+    redraw} = kit;
   let recipe, open, scenario, view, trial, graph, facts, inspector, problem, note, result;
-  let turn = 0, project = 0, timer;
+  let turn = 0, project = 0, reads = 0, timer;
 
   const builtins = () => kit.info().defaults.definitions;
   const definitions = () => get("recipes", "definitions") || {};
@@ -241,7 +242,8 @@ export function createRecipes(kit) {
     result.replaceChildren(el("details", "", el("summary", "", "What WADE would do for " + trial.task), factList(trial.facts)),
       ...trial.command ? [muted("Once these settings are on " + trial.base + ", this command shows the same preview."),
         el("code", "", trial.command), copyButton(trial.command, "Copy command")]
-        : [muted("Your draft names another tracker. Choose the task again once these settings are on " + trial.base + ".")]);
+        : [muted("This preview kept the tracker, exclusions and knowledge settings of " + trial.base
+          + ". Your draft changes them, so preview the task again once it is published.")]);
     result.querySelector("details").open = true;
   }
 
@@ -255,13 +257,14 @@ export function createRecipes(kit) {
     const fields = [label("Task complexity", complexity), label("Plan", plan)];
     if (kit.offline()) return [pair(...fields)];
     const read = action("secondary", async () => {
-      const box = result;
+      const box = result, mine = ++reads;
       const before = JSON.stringify([kit.draft(), scenario]);
       read.disabled = true;
+      trial = null;
       result.replaceChildren();
       say("Reading the task and its base branch…", "muted");
-      // Every redraw makes a new box, so an answer never reaches another project, recipe or visit.
-      const current = () => box === result && box.isConnected;
+      // Every redraw makes a new box and every choice a new read, so a late answer has nowhere to land.
+      const current = () => mine === reads && box === result && box.isConnected;
       try {
         const found = await ask("try_task",
           {...kit.draft(), recipe, task: scenario.task, use_brief: scenario.plan === "brief"});
@@ -275,18 +278,20 @@ export function createRecipes(kit) {
       } catch (error) {
         if (current()) say(errorText(error));
       } finally {
-        read.disabled = !scenario.task.trim();
+        if (mine === reads) read.disabled = !scenario.task.trim();
       }
     }, "Preview this task");
     read.disabled = !scenario.task.trim();
     const task = taskPicker(kit.alias(), scenario.task, value => {
       scenario.task = value;
+      reads++;
       read.disabled = !value.trim();
       trial = null;
       result.replaceChildren();
       say("");
     }, {blank: "Any task", hint: "Task ID", name: "Task"});
-    return [div("flow-conditions", label("Task", task), ...fields), div("editor-buttons", read)];
+    return [div("flow-conditions", label("Task", task), ...fields), div("editor-buttons", read,
+      hint("A preview sets the complexity and plan to the task’s own."))];
   }
 
   function creator() {
@@ -294,27 +299,22 @@ export function createRecipes(kit) {
     name.setAttribute("aria-label", "New recipe name");
     let source = recipe || "feature";
     const from = select(Object.fromEntries(names().map(key => [key, key])), source, value => { source = value; }, "Start from");
-    const add = action("secondary", async () => {
+    const add = action("secondary", () => {
       const chosen = name.value.trim();
       if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(chosen) || names().includes(chosen)) {
         notify("Use a unique name starting with a letter or digit. Dashes, dots and underscores are allowed.", true);
         return;
       }
       const now = project;
-      add.disabled = true;
-      try {
+      // The page waits, so neither another recipe nor a review of the draft can get in between.
+      perform("Copying " + source + "…", async () => {
         const {settings} = await ask("copy_recipe", {...kit.draft(), source});
         if (now !== project) return;
-        if (names().includes(chosen)) return notify("Another recipe took that name. Choose a new one.", true);
         choose(chosen);
         set(["recipes", "definitions", chosen], settings);
         redraw();
         notify("Added to your draft. Map a complexity to " + chosen + ", or choose it when you start a task.");
-      } catch (error) {
-        if (now === project) notify(errorText(error), true);
-      } finally {
-        add.disabled = false;
-      }
+      });
     }, "Create recipe");
     return div("new-recipe", label("New recipe", name), label("Start from", from), add);
   }

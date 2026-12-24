@@ -165,6 +165,7 @@ def copy_recipe(config: DeliveryConfig, source: str) -> Recipe:
     A new name starts from feature, so write down where another built-in differs.
     Whatever the source inherits from the shared defaults keeps following them. A copy of
     pr-only always says what it skips, since only that name is exempt from the defaults.
+    A shared default that hides a built-in difference also hides it from the copy.
     """
     if source not in recipe_names(config):
         raise ConfigError(f"Unknown recipe {source!r}. Check recipes.definitions or use feature.")

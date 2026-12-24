@@ -94,7 +94,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     },lines ? "lines" : "text");
   };
   const recipes = createRecipes({
-    get, set, select, field, label, pair, panel, count, hint, ask, notify, errorText,
+    get, set, select, field, label, pair, panel, count, hint, ask, notify, perform, errorText,
     info:() => info, draft:unsaved, alias:() => project.alias, offline:() => offline,
     redraw:() => showSection(), go:name => { section = name; showSection(); },
   });

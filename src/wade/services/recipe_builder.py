@@ -7,13 +7,16 @@ from pathlib import Path
 
 from wade.config.loader import ConfigError
 from wade.config.recipes import copy_recipe, resolve_recipe
+from wade.git.checkout import snapshot
 from wade.models.cockpit_settings import CopyRecipe, Draft, DrawRecipe, PlanState, TryTask
 from wade.models.job import Fact
 from wade.models.preferences import Edit
 from wade.models.recipe import DeliveryConfig, Preview
 from wade.models.workflow import RecipeCopy, RecipeView, TaskTrial
-from wade.services import delivery_preview, personal, preferences
+from wade.services import delivery_preview, personal, preferences, project_setup
+from wade.services.continuity import task_scope
 from wade.services.delivery import summary, workflow
+from wade.utils.task_identity import TaskIdentityError
 
 
 def _settings(root: Path, request: Draft) -> DeliveryConfig:
@@ -61,10 +64,20 @@ def _read(root: Path, request: TryTask, draft: DeliveryConfig) -> Preview:
             extra=extra,
         )
     except ValueError as exc:
-        # A plain ValueError explains itself. Its subclasses can carry a provider's payload.
-        if type(exc) is not ValueError:
+        # These two explain themselves. Other kinds can carry a provider's payload.
+        if type(exc) not in (ValueError, TaskIdentityError):
             raise
         raise ConfigError(str(exc)) from None
+
+
+def _same_tracker(root: Path, preview: Preview) -> bool:
+    """The page lists tasks from this checkout's tracker. The same ID can be another task here."""
+    checkout = snapshot(root).checkout
+    listed = project_setup.preferred_settings(root, checkout.common_dir)
+    return not listed or (listed.provider.name, task_scope(checkout, listed.provider)) == (
+        preview.key.provider,
+        preview.key.scope,
+    )
 
 
 def try_task(root: Path, request: TryTask) -> TaskTrial:
@@ -72,13 +85,25 @@ def try_task(root: Path, request: TryTask) -> TaskTrial:
     draft = _settings(root, request)
     preview = _read(root, request, draft)
     recipe, target = preview.recipe, preview.target
+    if not _same_tracker(root, preview):
+        raise ConfigError(
+            f"origin/{target.base} uses another tracker than this checkout. "
+            "Publish these settings there before trying a task."
+        )
     plan: PlanState = "accepted" if preview.plan else "brief" if request.use_brief else "new"
     label = preview.custom_id or preview.key.task_id
     args = ["wade", "implement", "--preview", "--base", target.base, "--recipe", recipe.name]
     if request.use_brief:
         args.append("--use-brief")
-    # The same ID can be another task once these settings name another tracker.
-    same = draft.provider == target.config.provider
+    # Publishing the draft would change what this preview could read, so the CLI could differ.
+    same = all(
+        getattr(draft, name) == getattr(target.config, name) for name in delivery_preview.APPROVED
+    )
+    command = (
+        shlex.join(["cd", "--", str(root)])
+        + " && "
+        + shlex.join([*args, "--", preview.key.task_id])
+    )
     return TaskTrial(
         task=f"{label} · {preview.task.title}",
         complexity=recipe.complexity,
@@ -88,5 +113,5 @@ def try_task(root: Path, request: TryTask) -> TaskTrial:
             for fact in summary.facts(preview)
         ),
         base=target.base,
-        command=shlex.join([*args, "--", preview.key.task_id]) if same else None,
+        command=command if same else None,
     )
