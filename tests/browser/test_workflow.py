@@ -296,6 +296,8 @@ def test_write_edit_and_publish_a_plan(
             expect(web.locator(".plan-text").first).to_contain_text("a strict cap")
             other.get_by_role("button", name="Refresh", exact=True).click()
             expect(other.locator("#view")).to_contain_text("changed while you were editing")
+            leaving = "dispatchEvent(new Event('beforeunload', {cancelable: true}))"
+            assert not other.evaluate(leaving) and web.evaluate(leaving)
             other.get_by_text("Note", exact=True).click()
             expect(other.locator("#view")).to_contain_text("Written elsewhere")
             other.get_by_text("Estimates", exact=True).click()
