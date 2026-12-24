@@ -196,15 +196,18 @@ def test_without_a_terminal_the_page_hands_over_the_same_choices(tab: Tab) -> No
 
 
 def test_exclusions_reach_every_task_route(host: Host, tab: Tab) -> None:
-    (host.root / "personal.md").write_text("## #42 Personal task\n\n## #43 Keep visible\n")
-    invoke("repo", "add", "--as", "client", "--provider", "markdown", "--tasks-file", "personal.md")
+    (host.root / "personal.md").write_text(
+        "## #42 Personal task\n\n## #43 Keep visible\n\n## #44 Hidden locally\n"
+    )
+    tracker_args = ("--provider", "markdown", "--tasks-file", "personal.md")
+    invoke("repo", "add", "--as", "client", *tracker_args, "--exclude-task", "44")
 
     def titles(purpose: str) -> dict[str, str]:
         page = tab.ask("tasks", action="list", project="client", purpose=purpose)
         return {task["id"]: task["title"] for task in page["tasks"]}
 
     assert titles("project")["42"] == "Duplicate retries"
-    assert titles("link")["42"] == "Personal task"
+    assert titles("link") == {"42": "Personal task", "43": "Keep visible"}
     target = tab.task("42")["target"]
     config = host.root / ".wade.yml"
     config.write_text(config.read_text() + "\nexclude: {tasks: ['42']}\n")

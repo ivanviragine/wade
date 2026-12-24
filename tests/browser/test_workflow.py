@@ -639,6 +639,7 @@ def test_choose_a_status_from_the_tracker_list(
         if status_first:
             # Resetting just the action must keep the custom destination too.
             mode.select_option("")
+            expect(mode).to_have_value("suggest")
             expect(handoff).to_have_value("qa")
             mode.select_option("automatic")
         web.get_by_role("button", name="Review changes").click()
