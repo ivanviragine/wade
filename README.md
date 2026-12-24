@@ -671,8 +671,8 @@ To review implementations with Magoo in one kind of work:
 4. Choose a task and select **Preview this task** to see what WADE would do
    with your unsaved settings. This needs a confirmed project and an online page.
    It reads the task and starts nothing. The graph shows the checks the
-   task would run against its approved base. Clear the task to see your
-   draft's checks again.
+   task would run against its approved base. Change or clear the task to
+   see your draft's checks again.
 5. To use the recipe automatically, choose it under **Select by complexity**.
 6. Select **Review changes** to check the exact `.wade.yml` diff, then approve
    it. Other settings and comments stay as they are.
@@ -836,6 +836,8 @@ register its primary checkout first so WADE can find its linked worktrees.
 If a tool's JSON settings contain duplicate keys, WADE names the file and
 leaves it untouched. Combine the duplicate entries before retrying hook
 setup with `wade repo add . --hooks`. Other tools can still register.
+If this happens during removal, WADE still stops tracking that repository
+even though the tool keeps the hook.
 
 The hooks run locally. They record start and stop, confirmed edits and hints
 to refresh a PR after a successful action. A clean session with nothing
