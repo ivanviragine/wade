@@ -23,7 +23,8 @@ def subject(work: Work) -> str:
     if work.task:
         return f"{task_name(work.task)} · {work.task.title}"
     if work.pulls:
-        return f"PR #{work.pulls[0].key.number}"
+        pull = work.pulls[0]
+        return f"PR #{pull.key.number}" + (f" · {pull.title}" if pull.title else "")
     if work.local:
         if not work.local[0].location.branch and any(e.dale for e in work.commits):
             return "Historical commits"
@@ -237,6 +238,8 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
                 reasons.append((0, f"Checks failed on PR #{p.key.number}"))
             if p.author and (p.open_threads or p.decision == "CHANGES_REQUESTED"):
                 reasons.append((1, f"Review feedback on PR #{p.key.number}"))
+        if work.mergeable:
+            reasons.append((2, f"PR #{work.pulls[0].key.number} is ready to merge"))
         if work.waiting_for:
             reasons.append((6, "Waiting for review from " + ", ".join(work.waiting_for)))
         if work.uncertain and not reasons:
@@ -422,6 +425,8 @@ def standup(view: Daily, plans: tuple[str, ...]) -> Standup:
                         refs.extend(r.url for r in incoming)
         if parts:
             label = f"{task_name(work.task)} · {work.task.title} · " if work.task else ""
+            if not label and len(work.pulls) == 1 and work.pulls[0].title:
+                label = work.pulls[0].title + " · "
             entries.append(
                 ReportLine(text=label + " · ".join(parts), evidence=tuple(dict.fromkeys(refs)))
             )

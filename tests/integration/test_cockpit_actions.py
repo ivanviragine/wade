@@ -6,6 +6,7 @@ import shlex
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -303,3 +304,24 @@ def test_alias_moved_to_another_repo_on_the_same_tracker_invalidates_start(
     personal.save_registry(registry.model_copy(update={"projects": (replacement,)}))
     with pytest.raises(ValueError, match="Refresh"):
         cockpit_actions.continuation(op)
+
+
+def test_merged_work_offers_nothing_until_it_changes_again(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    git("switch", "-qc", "feature/done")
+    test_daily.cli("repo", "add", "--as", "client")
+
+    def offered() -> set[str]:
+        view = cockpit.overview("client", offline=False, quota=None)
+        [card] = [c for c in view.cards if c.work.local]
+        return {control.kind for control in card.controls}
+
+    test_daily.github(monkeypatch, [test_daily.pull()])
+    assert offered() == {"link", "adopt"}
+    merged = {"state": "MERGED", "mergedAt": datetime.now(UTC).isoformat()}
+    test_daily.github(monkeypatch, [test_daily.pull(**merged)])
+    assert offered() == set()
+    (project / "next.py").write_text("more work\n")
+    assert offered() == {"link", "adopt"}

@@ -1117,9 +1117,11 @@ browser allows storage, your choice survives reloads at that local address.
 Select the WADE logo to return to **Today** and clear the filters.
 
 Open **Today** for the same queue as `wade today`, including changes made
-outside a WADE run. Filter by repository, search with `/`, or select a row to
-open its page with the checkout, parked notes, PR checks, status suggestion
-and review results. **Standup** shows the evidence for each observation. Copying an
+outside a WADE run. Your PR leads as **ready to merge** once GitHub allows the
+merge, the checks pass and the reviews are done. Filter by repository, search
+with `/`, or select a row to open its page with the checkout, parked notes, PR
+checks, status suggestion and review results. Back returns you to the same row.
+**Standup** shows the evidence for each observation. Copying an
 update only puts text on your clipboard.
 
 **Sources** lists timestamps, gaps and cached observations. Use **Refresh**
@@ -1182,7 +1184,7 @@ older version and shows your text and estimates beside the current one. The page
 offer `--publish-up-to`, which approves tasks before they exist.
 
 **Tasks** lists the open tasks of one repository, straight from its tracker.
-It shows up to 50, and **Open by ID** reads any other. **New task** creates one
+It shows up to 50, and **Open by ID** reads any other, such as `42` or `#42`. **New task** creates one
 after you confirm it. From a task you can **Start task** or **Plan first**.
 Open **Recipe and optional actions** to pick another recipe, skip planning
 where the project allows it, or include tracker updates and a review request.
@@ -1193,6 +1195,7 @@ and select **Deliver this work**. The page lists the commits and files, and the
 task they belong to. You can name another task or have WADE create one. It asks
 about the new task and the delivery separately. The original checkout stays as
 it is. To read the whole patch, copy the `wade adopt --preview --diff` command.
+Once a PR has merged that work, WADE offers this again only after new changes.
 
 When a writer parks with a question, **Ask on GitHub** posts it to the task's
 issue for one person, after you confirm the comment. **Resume** then checks
@@ -1215,8 +1218,9 @@ the panel leaves a question open, and **No** declines it. If two tabs answer,
 the first one counts. `wade resume` can answer the same delivery question.
 
 Each action runs in its own process. **Running** lists them at the top of
-every page, with the ones waiting for you first. The coding tool opens in a
-terminal inside the panel. You can reload, close the tab or stop `wade ui`
+every page, with the ones waiting for you first. Today and Tasks mark the work
+they belong to. An action that ends while you are elsewhere stays there until
+you open or dismiss it. The coding tool opens in a terminal inside the panel. You can reload, close the tab or stop `wade ui`
 and carry on later. **Finish session** closes a tool that has delivered its
 work and lets WADE continue. **Stop** ends the action and its tool, keeping
 your files. From a terminal, use:

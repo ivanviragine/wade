@@ -16,6 +16,7 @@ from wade.models.continuity import Recovery
 from wade.models.daily import Action, Standup, Work
 from wade.models.job import MOST_FINDINGS, Answer, Fact, FollowUp, JobState, Question
 from wade.models.outcomes import Counts, Review
+from wade.models.published import ReviewSignal
 from wade.models.recipe import Settings
 from wade.models.run import FeedbackItem
 from wade.models.steps import Step
@@ -170,6 +171,10 @@ class Guide(Settings):
     open_threads: int | None = None
     pending: bool = False  # CI, a reviewer or GitHub can still change this by itself.
     checked: AwareDatetime
+    # What Today would say about this work after the same reading.
+    action: Action | None = None
+    waiting_for: tuple[str, ...] = ()
+    signals: tuple[ReviewSignal, ...] = ()
 
 
 class Findings(Settings):

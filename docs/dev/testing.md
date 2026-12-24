@@ -130,6 +130,8 @@ and works through `wade ui` with real jobs, terminals and Git repositories.
 Only GitHub and the coding tools are stand-ins. It has its own CI job, and
 `./scripts/test.sh` skips it. Put service rules in `test_jobs.py` and keep
 this suite for behavior that needs the page, such as focus and reloads.
+`tests/browser/test_today.py` covers running work, a PR that changes on GitHub
+and the way back to a row.
 In `tests/browser/test_ask_chat.py`, exercise editing, navigation,
 declining and approving a task without losing the original form. Intercept
 the public GitHub form before opening a network connection. Check a second

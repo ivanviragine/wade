@@ -150,7 +150,7 @@ h1 {font-size:35px; letter-spacing:-1.25px; line-height:1.2; font-weight:680}
 .amber,.pause {color:var(--amber); background:var(--amber-bg)}
 .violet {color:var(--violet); background:var(--violet-bg)}
 .teal {color:var(--teal); background:var(--teal-bg)}
-.blue,.pr {color:var(--blue); background:var(--blue-bg)}
+.blue,.pr,.live {color:var(--blue); background:var(--blue-bg)}
 .next {position:relative; isolation:isolate; overflow:hidden; --scene:var(--sky);
   background:var(--scene); padding:25px 26px; transition:border-color .15s;
   border:1px solid var(--sky-edge); min-height:173px}
@@ -282,6 +282,9 @@ dialog::backdrop {background:#18292747}
 .running strong {display:block; font-weight:620}
 .running .reason {margin:1px 0 0; font-size:12px}
 .running .tag {flex:none}
+.ended {position:relative; display:flex; max-width:100%}
+.ended .running {padding-right:46px}
+.ended .close {position:absolute; right:6px; top:50%; translate:0 -50%}
 .question {border:1px solid var(--amber); border-radius:12px; padding:14px 18px 16px; margin:18px 0 4px; min-width:0}
 .question legend {padding:0 7px; font-size:13px; font-weight:650; color:var(--amber)}
 .ask {white-space:pre-wrap; font-size:15px}

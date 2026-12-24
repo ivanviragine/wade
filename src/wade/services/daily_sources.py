@@ -239,11 +239,12 @@ def _fetch(
     tracker: Tracker | None,
     checkout: Checkout,
     deadline: float,
+    since: datetime | None,
 ) -> Feed:
     if source == ProviderID.GITHUB:
         if not checkout.repository:
             raise ValueError("No GitHub remote.")
-        return sources.github(checkout.repository, deadline)
+        return sources.github(checkout.repository, deadline, since=since)
     if tracker is None:
         raise ValueError("No tracker.")
     if source == ProviderID.CLICKUP:
@@ -313,7 +314,7 @@ def _linked_batches(
     # still on that page, independent of the number of saved branches.
     if repo not in github_pages:
         try:
-            github_pages[repo] = sources.github(repo, deadline)
+            github_pages[repo] = sources.github(repo, deadline, since=facts.since)
         except PROVIDER_ERRORS:
             return
     recent = {p.key for p in github_pages[repo].pulls}
@@ -380,7 +381,7 @@ def refresh(
             else:
                 if not local:
                     sources.remaining(deadline)
-                feed = _fetch(source, project, tracker, place, deadline)
+                feed = _fetch(source, project, tracker, place, deadline, facts.since)
                 if repo:
                     github_pages[repo] = feed
             # A linked issue can be closed or outside the first provider page.

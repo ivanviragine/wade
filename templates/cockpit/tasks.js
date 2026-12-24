@@ -2,14 +2,18 @@
 import {
   action, area, div, el, field, heading, icon, link, muted, select, span, status, subhead, tag, textField, when,
 } from "./dom.js";
-import {jobById} from "./jobs.js";
+import {describe, jobById, openJob, running, runningTag} from "./jobs.js";
 import {begin, hold, launcher, load} from "./launch.js";
-import {cardFor, go, projects, state} from "./state.js";
+import {swap} from "./place.js";
+import {cardFor, go, opener, projects, state} from "./state.js";
 
 const shown = {project: "", state: "open", filter: ""};
 const blank = () => ({project: "", title: "", body: "", labels: "", job: null});
 let kept = blank();
 let update = () => {};
+// The last list, so that going back shows it while WADE reads the tracker again.
+let last = null;
+export const forgetTasks = () => { last = null; };
 export const taskJobsChanged = () => update();
 export const taskProject = () => state.page === "new-task" ? kept.project : shown.project;
 export const leaveTasks = () => { update = () => {}; };
@@ -38,13 +42,25 @@ export function tasksPage() {
   if (state.data.offline) return muted("Run wade ui online to read your tasks.");
   const list = div("");
   let draw = () => {};
+  const show = page => {
+    const rows = div("");
+    let live;
+    draw = () => rows.replaceChildren(...taskList(page));
+    update = () => {
+      const now = JSON.stringify(page.tasks.map(task => running({key: task.work})).map(job => job && describe(job)));
+      if (now === live) return;
+      live = now;
+      swap(rows, draw);
+    };
+    update();
+    return [rows];
+  };
   const read = () => {
-    list.replaceChildren(muted("Reading tasks…"));
+    const wanted = shown.project + " " + shown.state;
+    list.replaceChildren(...last?.wanted === wanted ? show(last.page) : [muted("Reading tasks…")]);
     load(list, "tasks", {action: "list", project: shown.project, state: shown.state}, page => {
-      const rows = div("");
-      draw = () => rows.replaceChildren(...taskList(page));
-      draw();
-      return [rows];
+      last = {wanted, page};
+      return show(page);
     });
   };
   const filter = textField(shown.filter, value => { shown.filter = value; draw(); });
@@ -77,9 +93,10 @@ function taskList({project, tracker, tasks, more}) {
 }
 
 function taskRow(project, task) {
-  return action("work", () => go("task/" + taskPath(project, task.id)), span("badge", icon("task")),
+  const job = running({key: task.work});
+  return opener("work", "task/" + taskPath(project, task.id), span("badge", icon(job ? "refresh" : "task")),
     span("summary", span("work-title", task.title),
-      span("meta", span("repo", task.label), task.state === "closed" && tag("Closed"),
+      span("meta", runningTag(job), span("repo", task.label), task.state === "closed" && tag("Closed"),
         cardFor(task.work) && tag("In Today", "teal"), ...task.labels.map(name => tag(name)),
         task.updated && muted(when(task.updated)))), icon("right"));
 }
@@ -95,16 +112,29 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target}
   const card = cardFor(task.work);
   const busy = card?.work.local.some(row => row.delivery);
   const next = el("section", "panel panel-body");
-  if (card) {
-    next.append(el("p", "", busy ? "WADE is already delivering this task." : "This task is part of today's work."),
-      div("actions", action(busy ? "primary" : "secondary", () => go("work/" + card.key), icon("today"), "Open in Today")));
-  }
-  if (!target) next.append(muted("This task is closed. Reopen it in the tracker to work on it."));
-  else if (!busy) {
-    next.append(launcher(target, project + " " + task.id, "Start task"),
-      div("actions", action("secondary", () => go("plan-task/" + taskPath(project, task.id)), icon("plans"), "Plan first")),
-      muted("WADE shows the plan, tools and checks first. Nothing starts before you approve it."));
-  }
+  const today = tone => div("actions", action(tone, () => go("work/" + card.key), icon("today"), "Open in Today"));
+  // Offer nothing else while an action already works on this task.
+  const inProgress = job => [
+    div("between", el("h2", "", job.label), runningTag(job)), muted("WADE is already working on this task."),
+    div("actions", action("primary", () => openJob(job.id), icon("arrow"), job.question ? "Answer" : "Open action")),
+  ];
+  const idle = () => [
+    ...card ? [el("p", "", busy ? "WADE is already delivering this task." : "This task is part of today's work."),
+      today(busy ? "primary" : "secondary")] : [],
+    ...!target ? [muted("This task is closed. Reopen it in the tracker to work on it.")] : busy ? []
+      : [launcher(target, project + " " + task.id, "Start task"),
+        div("actions", action("secondary", () => go("plan-task/" + taskPath(project, task.id)), icon("plans"), "Plan first")),
+        muted("WADE shows the plan, tools and checks first. Nothing starts before you approve it.")],
+  ];
+  let live;
+  update = () => {
+    const job = running({key: task.work});
+    const now = JSON.stringify([job?.id, job && describe(job)]);
+    if (now === live) return;
+    live = now;
+    next.replaceChildren(...job ? inProgress(job) : idle());
+  };
+  update();
   return div("", div("work-head", span("meta", span("repo", project), tag(task.state === "closed" ? "Closed" : "Open"),
     ...task.labels.map(name => tag(name))), url && div("refs", link(tracker + " · " + task.label, url))),
   div("layout", div("stack", next, el("section", "panel panel-body", subhead("task", "Description"),

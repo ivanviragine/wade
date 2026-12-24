@@ -369,7 +369,11 @@ def test_use_a_private_origin_and_explicit_refresh(
                     monkeypatch.setattr(cockpit, "overview", Mock(side_effect=error))
                     failure = client.post(endpoint)
                     assert failure.status_code == status and "PRIVATE" not in failure.text
-                    assert server.view is None
+                # Another tab keeps working from the last reading. Each use checks it again.
+                report = {"json": {"project": "only"}}
+                assert client.post("/api/report", **report).status_code == 200
+                cli("repo", "remove", "only")
+                assert client.post("/api/report", **report).status_code == 400
         finally:
             server.shutdown()
             thread.join(timeout=5)

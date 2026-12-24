@@ -5,6 +5,7 @@ import {
   subhead, textField,
 } from "./dom.js";
 import {openJob} from "./jobs.js";
+import {swap} from "./place.js";
 import {state} from "./state.js";
 
 const problem = error => error.cause === "workflow" ? error.message
@@ -51,7 +52,7 @@ export async function load(node, route, payload, draw, reset) {
   const current = () => node.isConnected && node.turn === turn;
   try {
     const result = await request(route, payload);
-    if (current()) node.replaceChildren(...draw(result).filter(Boolean));
+    if (current()) swap(node, () => node.replaceChildren(...draw(result).filter(Boolean)));
   } catch (error) {
     if (!current()) return;
     node.replaceChildren(el("p", "gap", error.cause === "workflow" ? error.message : "Could not read this."),

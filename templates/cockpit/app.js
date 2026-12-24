@@ -4,12 +4,13 @@ import {initChat} from "./chat.js";
 import {$, action, clock, copyButton, div, el, heading, icon, muted, span, tag} from "./dom.js";
 import {coverage, standup} from "./evidence.js";
 import {currentJob, follow, watchJobs} from "./jobs.js";
+import {arrive, redraw} from "./place.js";
 import {createSettings} from "./settings.js";
 import {cardFor, go, projects, state} from "./state.js";
 import {askWade, askPage} from "./ask.js";
 import {newPlanPage, planJobsChanged, planPage, plansPage, planTaskPage} from "./plans.js";
-import {leaveTasks, newTaskPage, taskJobsChanged, taskPage, taskProject, tasksPage} from "./tasks.js";
-import {resetToday, today} from "./today.js";
+import {forgetTasks, leaveTasks, newTaskPage, taskJobsChanged, taskPage, taskProject, tasksPage} from "./tasks.js";
+import {resetToday, today, workMoved} from "./today.js";
 import {syncAccounts, usage} from "./usage.js";
 import {jobsChanged, leaveWork, restoreTerminal, workPage} from "./work.js";
 
@@ -52,7 +53,7 @@ const inside = {
   work: key => {
     const card = cardFor(key);
     // The work gained a task or a PR since this address was made.
-    if (card && card.key !== key) history.replaceState(null, "", "#/work/" + card.key);
+    if (card && card.key !== key) history.replaceState(history.state, "", "#/work/" + card.key);
     heading(card ? card.subject : "Work not found");
     return card ? workPage(card)
       : muted("This work is no longer in the current view. It may be finished, moved or filtered out.");
@@ -84,7 +85,7 @@ function address() {
     // A tracker's ID can hold a slash, so each part is encoded on its own.
     if (location.hash.startsWith("#/")) [page, key, more] = location.hash.slice(2).split("/").map(decodeURIComponent);
   } catch { /* A mistyped address opens Today. */ }
-  if (location.hash && !page) history.replaceState(null, "", "/");
+  if (location.hash && !page) history.replaceState(history.state, "", "/");
   return Object.hasOwn(parents, page) || Object.hasOwn(pages, page) ? {page, key, more} : {page: "today"};
 }
 
@@ -112,11 +113,7 @@ function render() {
   syncAccounts();
 }
 
-window.onhashchange = () => {
-  render();
-  window.scrollTo(0, 0);
-  title.focus();
-};
+window.onhashchange = () => arrive(render);
 for (const item of document.querySelectorAll("[data-page]")) {
   item.prepend(icon(item.dataset.page));
   item.onclick = () => go(item.dataset.page);
@@ -181,7 +178,7 @@ async function refresh() {
     $("#fresh").replaceChildren(state.data.offline ? "Offline " : "Updated ", el("time", "", clock(state.data.refreshed)));
     $("#date").textContent = new Date(state.data.day + "T12:00:00").toLocaleDateString([], {weekday:"long", month:"long", day:"numeric"});
     notice.textContent = "";
-    render();
+    redraw(render);
   } catch (error) {
     // Individual stale feeds still have a timestamp. A failed snapshot has no
     // verified scope, so its previous work and reports must go away together.
@@ -192,6 +189,7 @@ async function refresh() {
     $("#fresh").textContent = "";
     title.textContent = "Today";
     leaveWork();
+    forgetTasks();
     view.replaceChildren();
     syncAccounts();
     notice.textContent = error.message === "link" ? "Open the current private link from your terminal."
@@ -222,7 +220,12 @@ async function boot() {
   // A slow tracker must not hold back an action that waits for an answer.
   const watching = watchJobs({
     ended: settled, warned: alerts => showAlerts(alerts, ask),
-    changed: () => { jobsChanged(); planJobsChanged(); taskJobsChanged(); },
+    changed: () => {
+      jobsChanged();
+      planJobsChanged();
+      taskJobsChanged();
+      if (state.data && state.page === "today" && workMoved()) redraw(render);
+    },
   });
   await refresh();
   await watching;

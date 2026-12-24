@@ -316,7 +316,8 @@ def test_discover_and_correct_existing_github_cards(board: test_board_status.Boa
         assert not board.writes
         move["id"] = refresh(tab)["move"]
         assert tab.post("/api/status", json=move).json()["refresh"]
-        assert tab.post("/api/status", json=move).status_code == 409
+        again = tab.post("/api/status", json=move)
+        assert again.status_code == 200 and "Already Building" in again.text
         assert board.writes == ["build"]
     with CockpitServer("client", offline=True, quota=None) as ui, browser(ui) as tab:
         assert "move" not in refresh(tab)

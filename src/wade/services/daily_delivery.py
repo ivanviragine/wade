@@ -45,6 +45,36 @@ def outstanding(work: Work) -> tuple[str, ...]:
     return tuple(dict.fromkeys(waiting))
 
 
+def mergeable(work: Work) -> bool:
+    """Suggest a merge only on positive evidence. The merge itself checks everything again."""
+    if work.uncertain or work.waiting_for or len(work.pulls) != 1:
+        return False
+    [pull] = work.pulls
+    if (
+        not pull.author
+        or pull.state != "ready"
+        or pull.merge_state != "CLEAN"
+        or pull.checks not in (None, "SUCCESS")
+        or pull.open_threads != 0
+    ):
+        return False
+    if pull.decision:
+        return pull.decision == "APPROVED"
+    # Without a review rule on GitHub, the recipe says who had to look at this exact commit.
+    return any(
+        run
+        and run.phase == "published"
+        and run.matches_pr(pull)
+        and (run.head, run.base) == (pull.head, pull.base)
+        and all(
+            coordination.latest(pull.signals, pull.head, name, bot) in ("approved", "clean")
+            for bot, names in ((False, run.reviewers), (True, run.bots))
+            for name in names
+        )
+        for run in (row.delivery for row in work.local)
+    )
+
+
 def progress(run: Run) -> DeliveryFact:
     last = run.checks[-1] if run.checks else None
     publication = run.publication

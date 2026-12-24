@@ -77,6 +77,7 @@ def _local(project: Registration, day: date) -> ProjectFacts:
                 facts.automatic_status = True
                 facts.handoff_base = confirmed.project.base_branch
     since = datetime.combine(day, datetime.min.time()).astimezone()
+    facts.since = since
     today = day == date.today()
     until = datetime.combine(day + timedelta(days=1), datetime.min.time()).astimezone() - timedelta(
         microseconds=1
@@ -811,6 +812,18 @@ def _assign_activity(
                 destination.commits.append(event)
 
 
+def _drop_empty(groups: dict[TaskKey | PullRequestKey | str, Work]) -> None:
+    """A commit made in a checkout that is gone, and that belongs to other work, leaves nothing."""
+    for key, work in list(groups.items()):
+        if work.task or work.pulls or work.commits or work.uncertain:
+            continue
+        if not any(
+            row.snapshot or row.checkpoint or row.delivery or row.events or row.linked_at or row.pr
+            for row in work.local
+        ):
+            del groups[key]
+
+
 def selection(alias: str, state: Registry | None = None) -> Registration:
     if alias != ".":
         return personal.by_alias(alias, state)
@@ -911,10 +924,12 @@ def collect(
         coverage.extend(facts.sources)
     _distinct_pulls(groups)
     _assign_activity(groups, valid)
+    _drop_empty(groups)
     by_alias = {f.project.alias: f for f in valid}
     for item in groups.values():
         item.registrations = {alias: by_alias[alias].project for alias in item.projects}
         item.waiting_for = daily_delivery.outstanding(item)
+        item.mergeable = daily_delivery.mergeable(item)
         task = item.task
         if not task or day != date.today() or item.uncertain or not item.local:
             continue

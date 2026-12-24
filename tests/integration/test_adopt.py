@@ -414,3 +414,23 @@ def test_omitted_paths_are_not_disclosed_in_the_preview(source: Host, history: b
         git(root, "commit", "-m", "chore: remove local notes")
     out = invoke("adopt", "42", "--json", "--diff", code=1)
     assert "excluded paths" in out and "secret" not in out and not source.mutations
+
+
+def test_squash_merged_work_is_not_delivered_again(source: Host) -> None:
+    root = source.root
+    git(root, "add", "fix.py")
+    git(root, "commit", "-m", "fix: begin in a separate editor")
+    source.pull = {
+        "number": 107,
+        "state": "MERGED",
+        "headRefName": "manual",
+        "headRefOid": git(root, "rev-parse", "HEAD"),
+        "headRepository": {"nameWithOwner": "example/test"},
+    }
+    # GitHub usually removes the branch, so the commits look like work nobody published.
+    assert "PR #107 already merged" in invoke("adopt", "42", code=1)
+    assert not source.mutations and not source.prompt.called
+    (root / "fix.py").write_text("second\n")
+    assert "+second" in invoke("adopt", "42", "--diff", "--preview")
+    git(root, "commit", "-am", "fix: continue")
+    assert "+second" in invoke("adopt", "42", "--diff", "--preview")

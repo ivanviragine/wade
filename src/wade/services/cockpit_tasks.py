@@ -22,7 +22,13 @@ from wade.models.cockpit_tasks import (
 from wade.models.config import ProviderID
 from wade.models.continuity import TaskKey
 from wade.models.job import Fact, TaskOperation
-from wade.models.task import Task, TaskState, format_task_ref, parse_dependency_refs
+from wade.models.task import (
+    Task,
+    TaskState,
+    format_task_ref,
+    parse_dependency_refs,
+    task_id_from_target,
+)
 from wade.models.task_creation import TaskDraft
 from wade.services import (
     associations,
@@ -82,8 +88,10 @@ def _list(project: Registration, request: ListTasks) -> TaskList:
 
 def _read(project: Registration, request: ReadTask, offered: Offered) -> TaskPage:
     with project_tasks.access(project.root, extra=personal.exclusions(project)) as source:
+        # The list shows a GitHub task as #42, so that is what someone types or pastes.
+        typed = task_id_from_target(request.task.strip(), source.config.provider.name)
         task, key, custom_id, list_id = delivery_preview.resolve_task(
-            source.checkout, source.config, request.task.strip()
+            source.checkout, source.config, typed
         )
         if not associations.allowed(key, custom_id, list_id, personal.exclusions(project)):
             raise ConfigError("This task is excluded.")

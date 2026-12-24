@@ -2,9 +2,14 @@
 import {
   $, action, clock, countOf, div, el, group, icon, muted, span, subhead, tag, when,
 } from "./dom.js";
-import {changed, failing, go, issues, parked, projects, repos, state} from "./state.js";
+import {describe, running, runningTag} from "./jobs.js";
+import {changed, failing, go, issues, opener, parked, projects, repos, state} from "./state.js";
 
 let filter = "Current";
+let shown = "";
+const live = () => JSON.stringify(state.data.cards.map(running).map(job => job && [job.id, describe(job)]));
+// An action started, asked something or ended since this page was drawn.
+export const workMoved = () => live() !== shown;
 
 export function resetToday() {
   filter = "Current";
@@ -28,21 +33,22 @@ export function workTags(work) {
 
 function workButton(card, next) {
   const {work, subject, action: choice} = card;
-  const mode = work.pulls.some(failing) ? "fail" : parked(work) ? "pause" : work.pulls.length ? "pr" : work.task ? "task" : "branch";
-  let reason = choice?.reason;
+  const job = running(card);
+  const mode = job ? "live" : work.pulls.some(failing) ? "fail" : parked(work) ? "pause" : work.pulls.length ? "pr" : work.task ? "task" : "branch";
+  let reason = job ? (job.question ? "WADE needs your answer · " : "WADE is working on it · ") + job.label : choice?.reason;
   if (!reason) {
-    const facts = [];
+    const facts = work.pulls.filter(p => p.state === "merged").map(p => "Merged into " + p.base);
     if (work.commits.length) facts.push(countOf(work.commits.length, "commit"));
-    if (work.local.length) facts.push(work.local.length === 1 ? work.local[0].location.path : work.local.length + " checkouts");
+    if (!facts.length && work.local.length) facts.push(work.local.length === 1 ? work.local[0].location.path : work.local.length + " checkouts");
     reason = facts.join(" · ") || "View evidence";
   }
-  return action(next ? "work next" : "work", () => go("work/" + card.key),
-    next ? $("#landscape").content.cloneNode(true) : span("badge " + mode, icon(mode)),
+  return opener(next ? "work next" : "work", "work/" + card.key,
+    next ? $("#landscape").content.cloneNode(true) : span("badge " + mode, icon(job ? "refresh" : mode)),
     span("summary",
       next && span("eyebrow", icon("arrow"), "Up next"),
       span("work-title", subject),
-      span("reason", choice && !choice.actionable && "Blocked · ", reason),
-      workTags(work)
+      span("reason", !job && choice && !choice.actionable && "Blocked · ", reason),
+      span("meta", runningTag(job), ...workTags(work).childNodes)
     ), !next && icon("right")
   );
 }
@@ -54,7 +60,7 @@ function queue() {
     (!repo || repos(work).includes(repo)) &&
     (!search || [subject, ...repos(work), work.task?.key.task_id,
       ...work.local.flatMap(r => [r.location.branch, r.location.path]),
-      ...work.pulls.flatMap(p => [p.branch, "#" + p.key.number])]
+      ...work.pulls.flatMap(p => [p.title, p.branch, "#" + p.key.number])]
       .some(v => v && v.toLowerCase().includes(search))));
   const filters = {
     "Current": c => search || !c.earlier_merge,
@@ -66,15 +72,19 @@ function queue() {
     const label = search && name === "Current" ? "All results" : name;
     const tab = action("chip", () => {filter = name; $("#view").replaceChildren(today()); $(".chip[aria-pressed=true]").focus();}, label, span("", count));
     tab.setAttribute("aria-pressed", filter === name);
+    tab.dataset.spot = name;
     return tab;
   }));
   const section = el("section", "queue", tabs);
-  const next = filtered[0]?.action?.actionable && filtered.shift();
+  // Suggest something that is not already running.
+  const busy = filtered.filter(running);
+  const rest = filtered.filter(card => !running(card));
+  const next = rest[0]?.action?.actionable && rest.shift();
   if (next) section.append(workButton(next, true));
   const active = [], quiet = [];
-  for (const card of filtered) {
+  for (const card of [...busy, ...rest]) {
     const w = card.work;
-    const idle = !search && !card.action && !w.task && !w.pulls.length && !w.commits.length &&
+    const idle = !search && !running(card) && !card.action && !w.task && !w.pulls.length && !w.commits.length &&
       !changed(w) && w.local.length && w.local.every(row => !row.checkpoint && !row.delivery && !row.events.length);
     (idle ? quiet : active).push(workButton(card, false));
   }
@@ -88,6 +98,7 @@ function queue() {
 }
 
 export function today() {
+  shown = live();
   if (!projects().length) return div("panel panel-body", subhead("branch","Connect your first repository"),
     muted("Open WADE in a checkout to choose a tracker, models and recipes. Register it to see your work here."),
     action("primary", () => go("settings"), icon("settings"), "Set up a project"),

@@ -481,6 +481,23 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Treat a missing folder as empty.** Adoption refused to create a task in any repository with an earlier delivery, because it read an absent folder as damaged state. Only an unreadable receipt stops it now.
 
 
+## U10 · Trust what the page says
+
+**Give one reason everywhere.** Today and a task's page could disagree. The page read the PR again but kept the reason from the last refresh, so it could offer a merge above a failed check. Both now rank the same facts with the same code, and a new reading of one PR replaces the old one in Today too.
+
+**Lead with a PR that can merge.** Nothing in Today said that a PR was done. Say so only when GitHub reports it clean, its checks pass, no thread is open and nobody still owes a review. GitHub calls a PR clean when a repository requires no review, so without a decision there, look for a review WADE requested. The merge job repeats the real checks.
+
+**Mention a limit only when it matters.** WADE reads 25 PRs at a time, so every busy repository was marked incomplete, every day. A warning that never goes away stops being read. The query now also returns update times and the number of open PRs, which show whether anything from the day is missing. If that is unclear, the gap stays.
+
+**Don't offer finished work.** After a squash merge the old commits still look unpublished, and delivering them again would open a second PR with the same change. A merged PR with the same branch and commit settles it. Any new edit or commit brings the offer back.
+
+**Keep the last reading while a new one loads.** One tab's refresh used to clear the view for all of them, and a failed one left nothing. Each action checks its own facts again before it changes anything, so an older view is safe to keep.
+
+**Return people to their place.** The page redraws its list on every visit, which lost the scroll position and the focused row. Remember them per history entry instead of keeping old pages alive, so each visit still shows the latest data.
+
+**Say what ended.** An action could fail while its developer read another page, and just disappear from the list. Keep it there until it is opened or dismissed, and count it in the tab's title.
+
+
 ## P5 · Keep the handoff usable
 
 **Keep operator edits in the task checkout.** The installed CLI could collect an observation, but only the old runner could establish authorship. Use the existing parked delivery and the operator's terminal. Confirm the proposal, recheck ownership under the same lock as resume and leave the receipt in the working tree. This keeps one path through edit reconciliation, commit, checks and review. The tracker and the primary checkout stay untouched.

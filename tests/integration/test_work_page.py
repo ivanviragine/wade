@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import shlex
+import threading
 from collections.abc import Callable
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -18,8 +21,8 @@ from wade.models.activity import Exclusions
 from wade.models.cockpit import Guide, GuideRequest
 from wade.models.job import Choice, Fact, FollowUp
 from wade.models.run import Run
+from wade.providers import daily, published
 from wade.providers import delivery as github
-from wade.providers import published
 from wade.services import cockpit, cockpit_actions, jobs, personal
 from wade.services.cockpit_server import CockpitServer
 from wade.services.delivery import publication, records
@@ -45,6 +48,30 @@ def act(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> Act:
 def read(site: GitHub, *, offline: bool = False) -> Guide:
     view = cockpit.overview("client", offline=offline, quota=None)
     return cockpit.guide(view, GuideRequest(project="client", run=site.host.saved().id))
+
+
+def live_view(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Today and the page of one PR read the same GitHub."""
+    test_delivery_status.github_view(site.host, monkeypatch)
+    inner = daily.run
+
+    def run(args: list[str], **options: Any) -> Any:
+        reply = inner(args, **options)
+        body = json.loads(reply.stdout)
+        for row in body["data"]["repository"]["pullRequests"]["nodes"]:
+            commit = {"oid": row["headRefOid"], "statusCheckRollup": {"state": site.ci}}
+            row.update(
+                title="Keep one retry",
+                comments={"nodes": site.comments},
+                reviews={"nodes": []},
+                reviewDecision=site.decision,
+                mergeStateStatus=site.state,
+                commits={"nodes": [{"commit": commit}]},
+            )
+        reply.stdout = json.dumps(body)
+        return reply
+
+    monkeypatch.setattr(daily, "run", run)
 
 
 def states(guide: Guide) -> dict[str, str]:
@@ -544,3 +571,62 @@ def test_follow_ups_need_their_own_choice(
         page = tab.post("/api/feedback", json=selected).json()
         assert len(page["items"]) == 3 and page["head"] == site.head
         assert tab.post("/api/feedback", json={**selected, "run": "0" * 32}).status_code == 400
+
+
+def test_the_page_and_today_give_the_same_reason(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    live_view(site, monkeypatch)
+    run = deliver(site, monkeypatch)
+    before = cockpit.overview("client", offline=False, quota=None)
+
+    def reasons() -> tuple[str, str]:
+        """An older view that reads one PR again, then a complete refresh."""
+        guide = cockpit.guide(before, GuideRequest(project="client", run=run.id))
+        today = cockpit.overview("client", offline=False, quota=None)
+        [card] = [c for c in today.cards if c.work.pulls]
+        assert guide.action and card.action and guide.waiting_for == card.work.waiting_for
+        assert guide.action.actionable == card.action.actionable
+        return guide.action.reason, card.action.reason
+
+    assert reasons() == ("Waiting for review from codex",) * 2
+    site.codex(site.head)
+    assert reasons() == ("PR #107 is ready to merge",) * 2
+    site.state = "BLOCKED"
+    assert reasons() == ("Open task",) * 2
+    site.ci = "FAILURE"
+    assert reasons() == ("Checks failed on PR #107",) * 2
+    test_delivery_status.merge(site.host)
+    guide = cockpit.guide(before, GuideRequest(project="client", run=run.id))
+    assert guide.state == "merged" and guide.action is None  # The page reads everything again.
+
+
+def test_one_tab_keeps_working_while_another_refreshes(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(site.host, monkeypatch)
+    selected = {"project": "client", "run": deliver(site, monkeypatch).id}
+    reading, finish = threading.Event(), threading.Event()
+    overview = cockpit.overview
+
+    def slow(*args: Any, **options: Any) -> Any:
+        reading.set()
+        assert finish.wait(30)
+        return overview(*args, **options)
+
+    with CockpitServer("client", offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        monkeypatch.setattr(cockpit, "overview", slow)
+        other = threading.Thread(target=refresh, args=(tab,))
+        other.start()
+        try:
+            assert reading.wait(30)
+            assert tab.post("/api/guide", json=selected).json()["state"] == "open"
+        finally:
+            finish.set()
+            other.join()
+        monkeypatch.setattr(cockpit, "overview", Mock(side_effect=ValueError))
+        assert tab.post("/api/today").status_code == 400
+        assert tab.post("/api/guide", json=selected).json()["state"] == "open"

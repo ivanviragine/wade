@@ -89,13 +89,17 @@ def github(
     issues: list[dict[str, Any]] | None = None,
     *,
     default_branch: str = "main",
+    page: dict[str, Any] | None = None,
 ) -> Mock:
-    repo = {
+    repo: dict[str, Any] = {
         "nameWithOwner": "acme/client",
         "defaultBranchRef": {"name": default_branch},
         "pullRequests": {"nodes": prs},
         "issues": {"nodes": issues or []},
     }
+    if page:
+        repo["pullRequests"]["pageInfo"] = {"hasNextPage": True}
+        repo["open"] = page
     data = {"data": {"viewer": {"login": "dev"}, "repository": repo}}
     request = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(data)))
     monkeypatch.setattr("wade.providers.daily.run", request)
@@ -1382,3 +1386,122 @@ def test_partial_pr_comments_and_missing_team_leave_review_metadata_usable(
     github(monkeypatch, [row])
     report = cli("standup")
     assert "#107" in report and "partial comments" in report
+
+
+def test_a_pr_without_a_task_is_known_by_its_title(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add", "--as", "client")
+    merged = {"state": "MERGED", "mergedAt": datetime.now(UTC).isoformat()}
+    github(monkeypatch, [pull(title="Retry the checkout", **merged)])
+    [line] = result("standup")["observed"]
+    assert line["text"].startswith("Retry the checkout · ") and "PR #107 merged" in line["text"]
+    assert "PR #107 · Retry the checkout" in cli("status")
+    # An offline copy saved by an earlier version has no title.
+    [saved] = (Path.home() / ".wade").rglob("observations/*/github.json")
+    record = json.loads(saved.read_text())
+    del record["feed"]["pulls"][0]["title"], record["feed"]["pulls"][0]["merge_state"]
+    saved.write_text(json.dumps(record))
+    assert "PR #107" in cli("status", "--offline")
+
+
+@pytest.mark.parametrize(
+    ("case", "gap"),
+    [
+        ("older ended PRs", None),
+        ("an open PR is left out", "partial pull requests"),
+        ("more PRs from today", "partial pull requests"),
+        ("earlier commits", None),
+        ("more commits from today", "partial PR commits"),
+        ("discussion of an ended PR", None),
+        ("threads on my open PR", "partial review threads"),
+        ("threads on another PR", None),
+        ("comments on my open PR", "partial comments"),
+    ],
+)
+def test_a_limit_is_mentioned_only_when_it_can_hide_something(
+    project: Path, monkeypatch: pytest.MonkeyPatch, case: str, gap: str | None
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add", "--as", "client")
+    now = datetime.now(UTC)
+    before = (now - timedelta(days=2)).isoformat()
+    more = {"hasNextPage": True}
+    ended = {"state": "MERGED", "mergedAt": before, "updatedAt": before}
+    mine, last = pull(updatedAt=now.isoformat()), pull(106, headRefName="done", **ended)
+    listed = 1
+    if case == "an open PR is left out":
+        listed = 2
+    elif case == "more PRs from today":
+        last["updatedAt"] = now.isoformat()
+    elif "commits" in case:
+        at = before if case == "earlier commits" else now.isoformat()
+        commit = {"commit": {"oid": git("rev-parse", "HEAD"), "committedDate": at}}
+        mine["changes"] = {"nodes": [commit], "pageInfo": {"hasPreviousPage": True}}
+    elif case == "discussion of an ended PR":
+        last["reviewThreads"]["pageInfo"] = last["comments"]["pageInfo"] = more
+    elif "threads" in case:
+        mine["viewerDidAuthor"] = case == "threads on my open PR"
+        mine["reviewThreads"]["pageInfo"] = more
+    elif case == "comments on my open PR":
+        old = {"author": {"login": "peer"}, "body": "", "createdAt": before}
+        mine["comments"] = {"nodes": [old], "pageInfo": {"hasPreviousPage": True}}
+    github(monkeypatch, [mine, last], page={"totalCount": listed})
+    [source] = [s for s in result("status")["coverage"] if s["source"] == "github"]
+    assert source["state"] == "current" and source["gaps"] == ([gap] if gap else [])
+
+
+def test_a_removed_checkout_leaves_only_the_work_it_did(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add", "--as", "client")
+    commits = {}
+    for name, place in (("published", ["--detach"]), ("kept", ["-b", "kept"])):
+        folder = project.parent / name
+        git("worktree", "add", "-q", *place, str(folder))
+        (folder / f"{name}.py").touch()
+        git("-C", str(folder), "add", ".")
+        git("-C", str(folder), "commit", "-qm", f"fix: {name}")
+        commits[name] = git("-C", str(folder), "rev-parse", "HEAD")
+    pr = pull(
+        headRefName="published",
+        headRefOid=commits["published"],
+        changes={"nodes": [{"commit": {"oid": commits["published"]}}]},
+    )
+    github(monkeypatch, [pr])
+    result("status")
+    for name in commits:
+        git("worktree", "remove", "--force", str(project.parent / name))
+    work = result("status")["work"]
+    assert not any(row["location"]["branch"] is None for w in work for row in w["local"])
+    [published] = [w for w in work if w["pulls"]]
+    assert commits["published"] in [c["location"]["head"] for c in published["commits"]]
+    # Nobody published this commit. Its branch still says where it was made.
+    [kept] = [w for w in work if any(r["location"]["branch"] == "kept" for r in w["local"])]
+    assert [c["location"]["head"] for c in kept["commits"]] == [commits["kept"]]
+
+
+@pytest.mark.parametrize(
+    ("change", "ready"),
+    [
+        ({}, True),
+        ({"reviewDecision": None}, False),
+        ({"reviewDecision": "REVIEW_REQUIRED"}, False),
+        ({"mergeStateStatus": "BLOCKED"}, False),
+        ({"mergeStateStatus": "UNKNOWN"}, False),
+        ({"isDraft": True}, False),
+        ({"viewerDidAuthor": False}, False),
+        ({"reviewThreads": {"nodes": [{"isResolved": False, "isOutdated": False}]}}, False),
+    ],
+)
+def test_an_approved_pr_is_suggested_for_merging(
+    project: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], ready: bool
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add", "--as", "client")
+    approved = {"reviewDecision": "APPROVED", "mergeStateStatus": "CLEAN"}
+    github(monkeypatch, [pull(**{**approved, **change})])
+    reasons = [a["reason"] for a in result("status")["attention"]]
+    assert ("PR #107 is ready to merge" in reasons) == ready

@@ -1,8 +1,16 @@
+import {action} from "./dom.js";
+
 // What the pages share. A failed refresh drops everything that came from the last one.
 export const state = {data: null, page: "today", reports: new Map(), refresh: async () => {}};
 
 // Addresses look like #/work/KEY. The private link's fragment never contains a slash.
 export const go = path => { location.hash = "/" + path; };
+// A row that opens a page. Going back returns the focus to it.
+export function opener(cls, path, ...content) {
+  const node = action(cls, () => go(path), ...content);
+  node.dataset.spot = "#/" + path;
+  return node;
+}
 
 export const sources = () => state.data.standup.coverage;
 export const issues = () => sources().filter(s => s.state !== "current" || s.gaps.length);

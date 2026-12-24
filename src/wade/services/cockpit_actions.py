@@ -100,6 +100,16 @@ def _plans(work: Work) -> list[Control]:
     ]
 
 
+def _finished(work: Work, row: LocalWork) -> bool:
+    """A merged PR already carried this exact commit, and nothing changed here since."""
+    now = row.snapshot
+    return bool(now and not now.changes) and any(
+        pull.state == "merged"
+        and (pull.branch, pull.head) == (row.location.branch, row.location.head)
+        for pull in work.pulls
+    )
+
+
 def _existing(work: Work) -> list[Control]:
     """Work made outside WADE, in a checkout here or only in the developer's own PR."""
     if any(row.delivery for row in work.local):
@@ -108,7 +118,7 @@ def _existing(work: Work) -> list[Control]:
     found = [
         Control(project=row.project, row=index, kind="adopt", label=label)
         for index, row in enumerate(work.local)
-        if row.snapshot
+        if row.snapshot and not _finished(work, row)
     ]
     if work.local or len(work.pulls) != 1 or len(work.projects) != 1:
         return found
@@ -176,6 +186,7 @@ def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
             and not row.delivery
             and row.snapshot
             and row.location.branch
+            and not _finished(work, row)
         ):
             choices.append(Control(project=project, row=index, kind="link", label="Link task"))
 
