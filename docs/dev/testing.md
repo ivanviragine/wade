@@ -48,7 +48,7 @@ Tests in this table are under `tests/integration/`. Use the setup in
 | --- | --- |
 | Setup approval, recipes and targets | `test_delivery_preview.py`, `test_project_tasks.py` and `tests/unit/test_config/test_recipes.py` |
 | Claude Code, Codex and Cursor | `test_activity.py`, `test_companion.py`, `test_daily.py`, `test_continuity.py` |
-| Oracle, personal tracker scope, native chat and terminal handoff | `test_oracle.py`, `test_cockpit_oracle.py`, `test_oracle_chat.py`, `test_project_tasks.py` |
+| Ask WADE, personal tracker scope, native chat and terminal handoff | `test_ask.py`, `test_cockpit_ask.py`, `test_ask_chat.py`, `test_project_tasks.py` |
 | Recipe builder: copies, drawn stages and agreement with the CLI preview | `tests/unit/test_config/test_recipes.py`, `tests/unit/test_services/test_recipe_workflow.py`, `test_recipe_builder.py`, `tests/browser/test_recipes.py` |
 | Page dropdowns for tools, models, effort and branches | `tests/unit/test_ai_choices.py`, `tests/browser/test_workflow.py` |
 | Planning, documents and publication | `test_planning.py`, `test_requirements.py`, `test_plan_publication.py`, `test_comitia.py` |
@@ -56,8 +56,8 @@ Tests in this table are under `tests/integration/`. Use the setup in
 | PR requests, cleanup and status | `test_pr_coordination.py`, `test_delivery_status.py` |
 | Specialist edits, two approaches and adoption | `test_specialists.py`, `test_alternatives.py`, `test_adopt.py` |
 | Evidence and resumable work | `test_knowledge_evidence.py`, `test_knowledge_delivery.py`, `test_scope_check.py`, `test_scope_recovery.py` |
-| Time, usage and existing DALE work | `test_calendar.py`, `test_time_planning.py`, `test_stats.py`, `test_dale_import.py` |
-| Browser and remote questions | `test_cockpit.py`, `test_cockpit_actions.py`, `test_cockpit_settings.py`, `test_work_page.py`, `test_cockpit_plans.py`, `test_cockpit_launch.py`, `test_cockpit_oracle.py`, `test_jobs.py`, `test_terminal.py`, `test_questions.py` |
+| Time, usage, alerts and existing DALE work | `test_calendar.py`, `test_time_planning.py`, `test_stats.py`, `test_usage_alerts.py`, `test_dale_import.py` |
+| Browser and remote questions | `test_cockpit.py`, `test_cockpit_actions.py`, `test_cockpit_settings.py`, `test_work_page.py`, `test_cockpit_plans.py`, `test_cockpit_launch.py`, `test_cockpit_ask.py`, `test_jobs.py`, `test_terminal.py`, `test_questions.py` |
 
 When checking an interrupted step, assert what remains on disk and at the
 provider. Count writer launches, checks, requests and review spend after
@@ -130,7 +130,7 @@ and works through `wade ui` with real jobs, terminals and Git repositories.
 Only GitHub and the coding tools are stand-ins. It has its own CI job, and
 `./scripts/test.sh` skips it. Put service rules in `test_jobs.py` and keep
 this suite for behavior that needs the page, such as focus and reloads.
-In `tests/browser/test_oracle_chat.py`, exercise editing, navigation,
+In `tests/browser/test_ask_chat.py`, exercise editing, navigation,
 declining and approving a task without losing the original form. Intercept
 the public GitHub form before opening a network connection. Check a second
 tab can stop a busy turn, closing the drawer keeps it and a reload releases it.
@@ -155,8 +155,9 @@ ClickUp list, map its statuses and ensure a handoff stays separate from
 Done. In Today, check that choosing an open destination waits for **Move**
 and that a changed PR invalidates a suggestion.
 
-With a fixture for Crossby's account reader, confirm that **Today** makes no
-account request. Open **Usage** and check for one immediate request and one
+`tests/conftest.py` replaces the account reader and desktop notifications, so
+no test touches real accounts. With a fixture for Crossby's account reader and
+no alert level, confirm that **Today** makes no account request. Open **Usage** and check for one immediate request and one
 more a minute after completion. Delay a response while switching pages and
 confirm the requests never overlap. Hide the tab for a minute and check that
 it catches up on return. **Pause** should leave **Refresh now** available.

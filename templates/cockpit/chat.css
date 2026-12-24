@@ -1,4 +1,4 @@
-/* Oracle stays above the current page, even while a terminal has the rest of the screen. */
+/* The chat stays above the current page, even while a terminal has the rest of the screen. */
 .sheet-head [data-chat] {margin:0 0 0 auto; white-space:nowrap}
 #chat {width:min(504px,100%); overflow:hidden; --side:24px}
 #chat[open] {display:grid; grid-template: auto auto minmax(0,1fr) auto / minmax(0,1fr)}
@@ -18,8 +18,8 @@
   background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:0 12px 40px var(--sheet-shadow)}
 .chat-options .form-field + .form-field {margin-top:10px}
 #chat-scroll {overflow:auto; scroll-padding:22px; overscroll-behavior:contain; padding:22px var(--side)}
-#chat-welcome {margin:clamp(0px,7vh,76px) auto 0; max-width:372px; text-align:center; --scene:var(--panel)}
-#chat-welcome .art {position:static; display:block; width:156px; margin:0 auto 18px; opacity:1}
+#chat-welcome {margin:clamp(0px,7vh,76px) auto 0; max-width:372px; text-align:center}
+#chat-welcome img {display:block; width:auto; height:124px; border-radius:26px; margin:0 auto 18px}
 #chat-welcome h3 {font-size:24px; font-weight:650; letter-spacing:-.65px}
 #chat-welcome p {margin:4px 0 24px}
 .chat-starter,.chat-ref {padding:12px 14px; border-radius:12px; border:1px solid var(--control);
@@ -33,7 +33,8 @@
 .chat-user {justify-self:end; background:var(--leaf); color:var(--ink); max-width:90%;
   border-radius:17px 17px 3px 17px; padding:11px 15px}
 .chat-reply {overflow-wrap:anywhere}
-.chat-reply::before {content:"Oracle"; display:block; font-size:13px; font-weight:660; color:var(--teal); margin-bottom:5px}
+.chat-reply .by {display:block; font-size:13px; font-weight:660; color:var(--teal); margin-bottom:5px}
+.chat-reply .by span {font-weight:450; color:var(--muted)}
 .chat-reply > .text-button {padding-top:8px}
 #chat-draft {padding:18px; background:var(--hover); border:1px solid var(--sky-edge); border-radius:15px}
 #chat-log:not(:empty) + #chat-draft {margin-top:20px}
@@ -73,13 +74,13 @@
   #chat-tools select {padding:0 4px}
   #chat-tools > .text-button .icon {display:none}
   #chat-welcome {margin:0 auto}
-  #chat-welcome .art {width:120px}
+  #chat-welcome img {height:96px; border-radius:20px}
   #chat-question {font-size:16px}
 }
 @media(max-height:660px) {
   #chat {--side:14px}
   #chat-welcome {margin:0 auto}
-  #chat-welcome .art,.chat-foot {display:none}
+  #chat-welcome img,.chat-foot {display:none}
   #chat-compose,#chat .sheet-head {padding-block:8px}
   .composer {padding:9px}
   #chat-question {padding:5px 1px; min-height:40px}

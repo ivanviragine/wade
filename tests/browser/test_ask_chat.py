@@ -15,11 +15,11 @@ from playwright.sync_api import expect
 
 from tests.browser.test_workflow import work_through
 from tests.integration import test_delivery_status
+from tests.integration.test_ask_chat import reply
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_delivery import Host
 from tests.integration.test_jobs import Page as Api
 from tests.integration.test_jobs import reload, until
-from tests.integration.test_oracle_chat import reply
 from tests.integration.test_plan_publication import tracker
 from wade.models.job import Job
 from wade.services.cockpit_server import CockpitServer
@@ -57,7 +57,7 @@ def test_chat_revises_a_task_across_pages_and_submits_once(
             chat = web.locator("#chat")
             web.get_by_role("button", name="Settings", exact=True).click()
             web.get_by_role("button", name="AI & models").click()
-            web.get_by_role("button", name="Ask Oracle").click()
+            web.get_by_role("button", name="Ask WADE").click()
             expect(chat.locator("#chat-context")).to_contain_text("AI & models")
             # The chat offers the same model list as the other pages.
             assistant = AIToolID(chat.get_by_label("Chat assistant").input_value())
@@ -68,7 +68,7 @@ def test_chat_revises_a_task_across_pages_and_submits_once(
             model.select_option(offered[-1].id)
             chosen.append(offered[-1].id)
             chat.get_by_label("Chat model and effort").click()
-            entry = chat.get_by_label("Message Oracle")
+            entry = chat.get_by_label("Message WADE")
             entry.fill("File a bug in client. Switching themes resets my language to English.")
             entry.press("Enter")
             card = chat.locator("#chat-draft")
@@ -99,7 +99,7 @@ def test_chat_revises_a_task_across_pages_and_submits_once(
             card.get_by_role("button", name="Create", exact=True).click()
             expect(chat.get_by_role("button", name="Open task")).to_be_visible()
             expect(card).to_be_hidden()
-            chat.get_by_role("button", name="Close Oracle").click()
+            chat.get_by_role("button", name="Close chat").click()
             expect(form_title).to_have_value("Unrelated work")
 
     work_through(monkeypatch, visit)
@@ -124,7 +124,7 @@ def test_public_wade_report_is_a_deliberate_handoff_and_works_without_a_model(
     monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: []))
     with tab(page.server) as web:
         web.evaluate("window.open = url => { window.openedDraft = url; }")
-        web.get_by_role("button", name="Ask Oracle").click()
+        web.get_by_role("button", name="Ask WADE").click()
         chat = web.locator("#chat")
         expect(chat).to_contain_text("Install Claude Code or Codex")
         chat.get_by_role("button", name="New task").click()
@@ -173,14 +173,14 @@ def test_an_unanswered_job_and_a_hand_picked_destination_survive_a_chat(
         panel = web.locator("#job")
         field = panel.get_by_label("What should it do?")
         field.fill("Unsent job answer")
-        panel.get_by_role("button", name="Ask Oracle").click()
+        panel.get_by_role("button", name="Ask WADE").click()
         chat = web.locator("#chat")
         expect(chat.locator("#chat-context")).to_contain_text("Start task")
         chat.get_by_role("button", name="New task").click()
         card = chat.locator("#chat-draft")
         card.get_by_label("Destination").select_option("@wade")
         card.get_by_label("Description").fill("Hovering causes flicker.")
-        entry = chat.get_by_label("Message Oracle")
+        entry = chat.get_by_label("Message WADE")
         entry.fill("Give this a title.")
         entry.press("Enter")
         expect(card).to_contain_text("The button flickers")
@@ -188,7 +188,7 @@ def test_an_unanswered_job_and_a_hand_picked_destination_survive_a_chat(
         prompt = ask.call_args.args[0].prompt
         assert "Hovering causes flicker." in prompt and "Unsent job answer" not in prompt
         card.get_by_role("button", name="Discard").click()
-        chat.get_by_role("button", name="Close Oracle").click()
+        chat.get_by_role("button", name="Close chat").click()
         expect(field).to_have_value("Unsent job answer")
         assert reload(asking).question == before
 
@@ -208,16 +208,16 @@ def test_another_tab_can_stop_a_reply_and_reloading_releases_the_next_turn(
 
     monkeypatch.setattr(api, "ask", wait)
     with tab(page.server, refusals=1) as web:
-        web.get_by_role("button", name="Ask Oracle").click()
-        entry = web.get_by_label("Message Oracle")
+        web.get_by_role("button", name="Ask WADE").click()
+        entry = web.get_by_label("Message WADE")
         entry.fill("First tab question")
         entry.press("Enter")
         assert started.wait(5)
         entry.press("Escape")
         other = web.context.new_page()
         other.goto(page.server.url)
-        other.get_by_role("button", name="Ask Oracle").click()
-        second = other.get_by_label("Message Oracle")
+        other.get_by_role("button", name="Ask WADE").click()
+        second = other.get_by_label("Message WADE")
         second.fill("Second tab question")
         second.press("Enter")
         stop = other.get_by_role("button", name="Stop that reply")
@@ -236,7 +236,7 @@ def test_another_tab_can_stop_a_reply_and_reloading_releases_the_next_turn(
         other.reload()
         assert stopped.wait(5)
         monkeypatch.setattr(api, "ask", Mock(return_value=reply(answer="Ready again.")))
-        other.get_by_role("button", name="Ask Oracle").click()
+        other.get_by_role("button", name="Ask WADE").click()
         second.fill("Can I ask again?")
         second.press("Enter")
         expect(other.locator("#chat-log")).to_contain_text("Ready again.")

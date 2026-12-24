@@ -68,7 +68,7 @@ def tracker(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_registered_reads_follow_the_personal_tracker_from_anywhere(
     tracker: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    home = tmp_path / "oracle home"
+    home = tmp_path / "ask home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr("wade.services.personal_hooks.detected", lambda: ())
@@ -526,7 +526,7 @@ def test_board_preferences_survive_saving_and_reopening_delivery() -> None:
 
 @pytest.fixture
 def registered_tracker(tracker: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    home = tmp_path / "oracle"
+    home = tmp_path / "ask"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr("wade.services.personal_hooks.detected", lambda: ())

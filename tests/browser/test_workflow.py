@@ -458,7 +458,7 @@ def test_deliver_work_that_started_outside_wade(
     assert source.pull["state"] == "OPEN"
 
 
-def test_ask_oracle_and_answer_it_in_the_page(
+def test_ask_ask_and_answer_it_in_the_page(
     host: Host, page: Api, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen = Path.home() / "seen"
@@ -472,14 +472,14 @@ def test_ask_oracle_and_answer_it_in_the_page(
     def visit(ui: CockpitServer) -> None:
         with tab(ui) as web:
             panel = web.locator("#job")
-            web.get_by_role("button", name="Ask Oracle").click()
+            web.get_by_role("button", name="Ask WADE").click()
             web.locator("#chat").get_by_role("button", name="Terminal").click()
             web.get_by_label("Your question").fill("What can I finish before lunch?")
             web.get_by_text("Assistant · Claude Code").click()
             web.get_by_label("Model ID").select_option("claude-opus-5.6")
             web.get_by_role("button", name="Save as default").click()
             panel.get_by_role("button", name="Yes").click()
-            expect(panel).to_contain_text("Saved your personal Oracle default.")
+            expect(panel).to_contain_text("Saved your default assistant.")
             panel.get_by_role("button", name="Back to work").click()
             expect(web.get_by_label("Model ID")).to_have_value("claude-opus-5.6")
             expect(web.get_by_label("Your question")).to_have_value(
@@ -504,7 +504,7 @@ def test_ask_oracle_and_answer_it_in_the_page(
 
     work_through(monkeypatch, visit)
     asked = seen.read_text()
-    assert "before lunch?" in asked and "oracle --json" in asked and "opus" in asked
+    assert "before lunch?" in asked and "ask --json" in asked and "opus" in asked
 
 
 def test_set_up_a_new_checkout_in_settings(

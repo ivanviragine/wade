@@ -1,9 +1,9 @@
 // The transcript lives in this tab. Closing the drawer or moving to another page keeps the draft.
-import {effortsOf, modelEffort, toolNames} from "./ai.js";
+import {effortsOf, modelEffort, toolNames, tools} from "./ai.js";
 import {request} from "./api.js";
 import {taskCard} from "./chat-task.js";
 import {$, action, div, el, field, icon, muted, select, span} from "./dom.js";
-import {askOracle} from "./oracle.js";
+import {askWade} from "./ask.js";
 import {cardFor, go, projects, state} from "./state.js";
 import {taskPath} from "./tasks.js";
 
@@ -50,9 +50,11 @@ export function initChat(context) {
     go(path);
   }
 
-  function message(text, user = false) {
+  // An answer is an assistant's opinion, so name the tool. WADE signs its own results alone.
+  function message(text, {user = false, tool = null} = {}) {
+    const via = tool && span("", " · via " + (tools[tool] || tool));
     const node = div(user ? "chat-user" : "chat-reply",
-      span("sr", user ? "You" : "Oracle"), el("p", "prose", text));
+      user ? span("sr", "You") : span("by", "WADE", via), el("p", "prose", text));
     log.append(node);
     return node;
   }
@@ -140,12 +142,12 @@ export function initChat(context) {
         muted("Applies to this chat. Save defaults in Settings.")));
       options.push(assistant, scope, details);
     }
-    if (!$("#job").open && !$("#terminal").open && state.page !== "oracle") {
+    if (!$("#job").open && !$("#terminal").open && state.page !== "ask") {
       const terminal = action("text-button", () => {
         dialog.close();
-        askOracle({repo, choice, question: entry.value});
+        askWade({repo, choice, question: entry.value});
       }, icon("terminal"), "Terminal");
-      terminal.title = "Open a separate Oracle terminal";
+      terminal.title = "Open the assistant in its own terminal";
       options.push(terminal);
     }
     setup.replaceChildren(...options);
@@ -157,7 +159,7 @@ export function initChat(context) {
     setup.replaceChildren(muted("Reading your assistants…"));
     controls();
     try {
-      const info = await request("oracle", {action: "read"});
+      const info = await request("ask", {action: "read"});
       if (ticket !== loading || !state.data) return;
       settings = info.settings;
       task.version = info.version;
@@ -178,12 +180,12 @@ export function initChat(context) {
       ready = true;
       $(".chat-foot").textContent = state.data.offline ? "Run wade ui online to chat."
         : !choice ? "Install Claude Code or Codex to chat here. You can still draft a task."
-        : "Sends this conversation and scoped work to your assistant. Only you can create a task here.";
+        : "Sends this conversation, scoped work and your AI account limits to your assistant. Only you can create a task here.";
       if (!pending) note.textContent = "";
     } catch {
       if (ticket !== loading) return;
       setup.replaceChildren();
-      note.textContent = "Could not load Oracle settings. Reopen the panel to try again.";
+      note.textContent = "Could not load your assistants. Reopen the panel to try again.";
       return;
     } finally {
       if (ticket === loading) {
@@ -208,7 +210,7 @@ export function initChat(context) {
       draft: task.value};
     setup.querySelector("details")?.removeAttribute("open");
     entry.value = "";
-    const sent = message(question, true);
+    const sent = message(question, {user: true});
     function restore() {
       if (!entry.value) {
         sent.remove();
@@ -218,7 +220,7 @@ export function initChat(context) {
       }
     }
     note.className = "thinking";
-    note.textContent = "Oracle is checking your work…";
+    note.textContent = "Checking your work…";
     controls();
     scroll.scrollTop = scroll.scrollHeight;
     try {
@@ -234,11 +236,11 @@ export function initChat(context) {
             note.textContent = "Could not stop the other reply. Check WADE and try again.";
           }
         }, "Stop that reply");
-        note.replaceChildren(muted("Oracle is still answering another message."), stop);
+        note.replaceChildren(muted("WADE is still answering another message."), stop);
         return;
       }
       history.push({question, answer: reply.answer});
-      const result = message(reply.answer);
+      const result = message(reply.answer, {tool: input.choice.tool});
       for (const ref of reply.references) {
         if (state.data && cardFor(ref.work)) result.append(action("chat-ref", () => visit("work/" + ref.work),
           icon("today"), span("", ref.project + " · " + ref.subject), icon("right")));
@@ -267,12 +269,16 @@ export function initChat(context) {
     } else loadTools();
   }
 
-  welcome.append($("#landscape").content.cloneNode(true), el("h3", "", "What’s on your mind?"),
-    muted("Ask about your work or capture a task while it’s fresh."),
-    ...["What should I pick up next?", "What’s waiting for my review?", "Draft a bug report"].map((text, i) =>
-      action("chat-starter", () => hint(i === 2 ? "Draft a bug report. I noticed " : text),
-        icon(["today", "pr", "task"][i]), span("", text), icon("arrow"))));
-  $("#chat-title").prepend(icon("oracle"));
+  const logo = el("img");
+  logo.src = "/wade.png";
+  logo.alt = "";
+  welcome.append(logo, el("h3", "", "Got some dirty work?"),
+    muted("Ask about your work, find an AI tool with room left or capture a task while it’s fresh."),
+    ...[["today", "What should I pick up next?"], ["pr", "What’s waiting for my review?"],
+      ["usage", "Which AI tool should I use next?"], ["task", "Draft a bug report", "Draft a bug report. I noticed "]]
+      .map(([name, text, prompt]) => action("chat-starter", () => hint(prompt || text),
+        icon(name), span("", text), icon("arrow"))));
+  $("#chat-title").prepend(icon("wade"));
   $("#chat-close").append(icon("close"));
   $("#chat-close").onclick = () => dialog.close();
   add.prepend(icon("task"));
@@ -292,9 +298,9 @@ export function initChat(context) {
   };
   for (const button of document.querySelectorAll("[data-chat]")) {
     button.disabled = true; // A job can be visible before the page has loaded its projects.
-    button.prepend(icon("oracle"));
+    button.prepend(icon("wade"));
     button.setAttribute("aria-haspopup", "dialog");
-    button.title = "Ask Oracle (⌘ / Ctrl + K)";
+    button.title = "Ask WADE (⌘ / Ctrl + K)";
     button.onclick = open;
   }
   document.addEventListener("keydown", event => {
@@ -311,4 +317,10 @@ export function initChat(context) {
     if (pending) request("chat", {action: "stop", id: pending}, {keepalive: true}).catch(() => {});
   });
   controls();
+  // An alert offers its own question. Text that someone already typed stays.
+  return text => {
+    if (!entry.value.trim()) entry.value = text;
+    open();
+    controls();
+  };
 }

@@ -106,9 +106,9 @@ provider read establishes the PR state.
 The [personal commands](skills-system.md#personal-commands) use this same
 installation and command layer.
 
-### Oracle
+### Ask WADE
 
-`services/oracle.py` projects the first twelve `daily.collect` actions into
+`services/ask.py` projects the first twelve `daily.collect` actions into
 an advisory briefing. Keep the original order, source timestamps, partial
 coverage and number omitted. Matching a task uses the action's exact work
 index. The assistant can use the existing daily views and explicit personal
@@ -116,20 +116,21 @@ tracker reads to answer follow-ups. `project_tasks.project` verifies the
 registered primary checkout for `--repo` before using that connection.
 Unscoped task reads and delivery retain their project settings.
 
-`wade config oracle` stores a validated tool choice in
-`~/.wade/personal/oracle.json`. Only an interactive Crossby adapter that
+`wade config ask` stores a validated tool choice in
+`~/.wade/personal/ask.json`. Without that file it reads `oracle.json`, from
+before the rename. Only an interactive Crossby adapter that
 accepts an initial message can host a standalone conversation. Resolve
-`--repo .` before launch. The page asks through `/api/oracle` and
-`services/cockpit_oracle.py`. Saving a choice or opening a terminal session is a
+`--repo .` before launch. The page asks through `/api/ask` and
+`services/cockpit_ask.py`. Saving a choice or opening a terminal session is a
 job under `~/.wade/delivery/jobs/`, with a command as the fallback. A page
 started with `--repo` lists only the conversations about that repository. The
-job opens `services/oracle_session.py` in its terminal, which refuses any
+job opens `services/ask_session.py` in its terminal, which refuses any
 other parent process. The existing
 assistant can use the same skill with no new session. See the
 [personal commands](skills-system.md#personal-commands).
 
 The native drawer sends one bounded turn to `/api/chat` on an attended,
-online server. `services/oracle_chat.py` reuses the filtered local and
+online server. `services/ask_chat.py` reuses the filtered local and
 cached daily view. It offers the model one optional lookup through
 `project_tasks` and supplies the result in a second call. The Tasks page
 uses its project tracker. Other pages use the personal queue. Match
@@ -139,6 +140,21 @@ response schema and metadata-only usage accounting. A stop addresses one
 turn. Leaving the tab sends a best-effort stop. A busy response lets another
 tab stop the same turn without seeing any part of that conversation. Chat
 does not log or persist the transcript in WADE.
+
+Each turn also carries account limits and the tools behind each recipe, so
+advice about a tool can name a recipe to choose. `services/account_limits.py`
+is the one reader of Crossby's `read_account_usage`. The server keeps its last
+reading, and a turn accepts one up to five minutes old. It sends tool names,
+percentages and reset times, and leaves out plans, charges and provider IDs. The
+installed skill runs `crossby usage --json` from the same environment as WADE.
+
+`services/usage_alerts.py` compares the same readings with the level saved in
+`~/.wade/personal/usage-alerts.json`. The server's loop starts a check every
+five minutes in its own thread, and only when a level is set. The file records
+each warning until its limit resets, under a lock, so two open pages send one
+notification. Save before notifying. `/api/jobs` carries the current warnings,
+which saves the page another request. `utils/desktop.py` passes text to
+`osascript` or `notify-send` as arguments, never inside a script.
 
 The tab holds a proposed `TaskDraft`. Review uses the same Tasks job,
 facts, question and readback as manual creation, even over a running
@@ -418,7 +434,7 @@ browser-selected arguments. A separate lock allows one online probe at a time
 without holding up delivery actions. The browser checks on entry to Usage
 and schedules the next check one minute after the previous request finishes.
 Leave the timer stopped when paused, offline, on another page or in a hidden
-tab. Reuse an in-flight read across renders. On error, label any previous
+tab. The alert check and the chat have their own schedule. Reuse an in-flight read across renders. On error, label any previous
 readings with their last successful check time. A full dashboard refresh
 discards cached readings. Keep provider identities out of the display models.
 

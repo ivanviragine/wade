@@ -1,9 +1,9 @@
 ---
 name: {name}
-description: Use WADE Oracle to choose work, trace blockers, explore tasks, report a bug or create a task across registered projects in this conversation.
+description: Ask WADE what to work on, compare priorities or AI tools by remaining quota, trace blockers, explore tasks, report a bug or create a task across registered projects in this conversation.
 ---
 
-# WADE Oracle
+# Ask WADE
 
 Answer here using the current assistant. Use this WADE installation. An in-tool shortcut includes the briefing arguments below. In a standalone workspace use the exact briefing command supplied at launch.
 
@@ -11,7 +11,7 @@ Answer here using the current assistant. Use this WADE installation. An in-tool 
 {command}
 ```
 
-Start with that briefing for prioritization. For a specific question go directly to the relevant read. Keep any requested `--repo ALIAS` on every read. In a project use `--repo .` for “here”. Otherwise the briefing spans registered projects. If there is no coverage, explain how to register a checkout with `wade repo add .`. Never launch another Oracle.
+Start with that briefing for prioritization. For a specific question go directly to the relevant read. Keep any requested `--repo ALIAS` on every read. In a project use `--repo .` for “here”. Otherwise the briefing spans registered projects. If there is no coverage, explain how to register a checkout with `wade repo add .`. Never run `ask` without `--json` here. It starts another assistant.
 
 - Use `today --json` for work beyond the shortlist, PR evidence and checkpoints. Check coverage, time and omissions before concluding nothing else exists. With an offline request use only the briefing and daily views with `--offline`.
 - The personal queue can be empty while the team has open work. For backlog questions or when nothing fits, check `task list --repo ALIAS --deps --json` on the relevant projects from coverage. Raise `--limit` as needed. Distinguish available options from work assigned to the developer.
@@ -21,6 +21,20 @@ Start with that briefing for prioritization. For a specific question go directly
 Answer the developer's question directly. Weigh the current constraints against WADE's ranking, including who is waiting and what can be finished. Identify the project and task or PR behind a recommendation. Separate evidence from estimates and mention gaps that could change the decision. Recheck the relevant facts when the developer changes priorities or asks to act.
 
 Keep discovery read-only. For a handoff, inspect a parked session with `resume --repo ALIAS --pr 107 --json` or the corresponding task ID. For new work, verify the same task on the project's delivery tracker with `implement ID --preview` in the correct checkout. A personal tracker may differ. Give the developer the matching terminal command. Never launch a writer here or answer a terminal approval prompt.
+
+## Suggest an AI tool with room left
+
+Run this when the developer asks about quota, or before you recommend starting a task. It asks the installed tools for their account limits and starts no model.
+
+```sh
+{usage} --json
+```
+
+- Read `used_percent` and `resets_at` for each window. A tool can have several, such as 5 hours and 7 days, or one per model group. The fullest window that covers the model decides. `unlimited` never runs out. A missing or `partial` reading is unknown, never free capacity.
+- For one candidate add `--tool TOOL --model MODEL --effort LEVEL` to preview its capacity for that workload.
+- Find the tool a task would use with `implement ID --preview --json`. Check `config show --json` for the project's recipes and models. If that tool is near a limit and another has clear room, say so with the numbers and the reset time. Offer the exact command with `--recipe NAME` for a recipe that uses the other tool. If none does, suggest duplicating a recipe with that writer under Settings, Recipes in `wade ui`.
+- Match the tool to the work. Keep difficult or risky tasks on a strong model, and suggest waiting when the reset is near. Leave usage out when nothing is close to a limit, unless asked. Never switch a tool or start work yourself.
+- To warn the developer before a limit, run `config usage-alerts --at 80` with the level they ask for. Use `--off` to stop. The alerts appear on the desktop and in the page while `wade ui` is open.
 
 ## Create a task in this conversation
 

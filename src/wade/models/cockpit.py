@@ -19,6 +19,7 @@ from wade.models.outcomes import Counts, Review
 from wade.models.recipe import Settings
 from wade.models.run import FeedbackItem
 from wade.models.steps import Step
+from wade.models.usage_alerts import UsageAlert
 
 Offer = Literal["merge", "review", "update", "cleanup", "feedback", "work"]
 
@@ -113,6 +114,7 @@ class JobQuery(Settings):
 
 class JobList(Settings):
     jobs: tuple[JobView, ...]
+    alerts: tuple[UsageAlert, ...] = ()
 
 
 class JobAnswer(Settings):

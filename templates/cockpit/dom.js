@@ -9,7 +9,6 @@ const paths = {
   today: "M4 5h16v15H4z M8 3v4m8-4v4M4 10h16M8 14h3v2H8z",
   tasks: "M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6h9m-9 6h9m-9 6h9",
   plans: "M6 3h9l4 4v14H6z M14 3v5h5 M9 12h7m-7 4h5",
-  oracle: "M20 11a8 8 0 0 1-8 8H8l-5 3 1.5-6.4A8 8 0 1 1 20 11Z M12 6v2m0 6v2m-5-5h2m6 0h2M12 9l2 2-2 2-2-2Z",
   standup: "M5 3h14v18H5z M9 8h6m-6 4h6m-6 4h3",
   usage: "M4 20h16M6 16v-5m6 5V4m6 12V8",
   sources: "M3 12h4l3-8 4 16 3-8h4",
@@ -41,15 +40,24 @@ const paths = {
   task: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M9 12h6M12 9v6",
 };
 
+// Shapes that read better filled. This is the mask in the logo, with the eyes cut out.
+const solids = {
+  wade: "M12 1.8 5.8 3.8 3.6 10.4l1.2 5.9 4 5.9h6.4l4-5.9 1.2-5.9-2.2-6.6ZM6 9.5l4.7 1.5v2.6L7.1 14ZM18 9.5 16.9 14l-3.6-.4V11Z",
+};
+
 export function icon(name) {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("class", "icon");
-  const path = document.createElementNS(ns, "path");
-  path.setAttribute("d", paths[name]);
-  svg.append(path);
+  for (const [shapes, cls] of [[paths, ""], [solids, "solid"]]) {
+    if (!shapes[name]) continue;
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", shapes[name]);
+    if (cls) path.setAttribute("class", cls);
+    svg.append(path);
+  }
   return svg;
 }
 

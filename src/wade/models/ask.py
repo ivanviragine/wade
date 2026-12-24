@@ -1,4 +1,4 @@
-"""Personal Oracle launch choices and the compact view shared by both entry points."""
+"""Who answers for WADE, and the compact view shared by both entry points."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from wade.models.preferences import ToolChoices
 from wade.models.recipe import Participant, Settings
 
 
-class OracleChoice(Participant):
+class AskChoice(Participant):
     @field_validator("model", "effort")
     @classmethod
     def option(cls, value: str | None) -> str | None:
@@ -27,8 +27,8 @@ class OracleChoice(Participant):
         return value
 
 
-class OracleSettings(Settings):
-    default: OracleChoice | None
+class AskSettings(Settings):
+    default: AskChoice | None
     tools: dict[AIToolID, ToolChoices]
 
 

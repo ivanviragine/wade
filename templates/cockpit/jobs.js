@@ -31,6 +31,7 @@ let jobs = [];
 let current = null;
 let settled = () => {};
 let changed = () => {};
+let warned = () => {};
 let failures = 0;
 let timer;
 let reading;
@@ -220,7 +221,8 @@ function showPanel() {
 
 async function read() {
   const open = [...new Set([current, ...followers.keys(), ...observers.keys()])].filter(Boolean);
-  return {open, next: (await request("jobs", {open})).jobs};
+  const {jobs: next, alerts} = await request("jobs", {open});
+  return {open, next, alerts};
 }
 
 export async function poll() {
@@ -228,7 +230,8 @@ export async function poll() {
   clearTimeout(timer);
   reading ??= read().finally(() => { reading = null; });
   try {
-    const {open, next} = await reading;
+    const {open, next, alerts} = await reading;
+    warned(alerts);
     for (const id of open) {
       if (!next.some(job => job.id === id)) next.push({...unlisted, id});
     }
@@ -282,6 +285,7 @@ export async function follow(id) {
 export async function watchJobs(on) {
   settled = on.ended;
   changed = on.changed;
+  warned = on.warned;
   await poll();
   let saved;
   try { saved = sessionStorage.getItem("wade-job"); } catch { /* Storage is optional. */ }

@@ -28,19 +28,21 @@ from wade.models.cockpit_launch import Ready, Selected
 from wade.models.cockpit_settings import SetupOperation, StatusRequest
 from wade.services import (
     approval,
+    ask_chat,
     cockpit,
     cockpit_actions,
+    cockpit_ask,
     cockpit_launch,
-    cockpit_oracle,
     cockpit_plans,
     cockpit_settings,
     cockpit_targets,
     cockpit_tasks,
     job_views,
     jobs,
-    oracle_chat,
     registration,
+    usage_alerts,
 )
+from wade.services.account_limits import Limits
 from wade.services.delivery.records import DeliveryError
 from wade.services.jobs import JobError
 from wade.services.personal import PersonalError
@@ -56,6 +58,7 @@ _ASSETS = {
         f"/{name}.js": (f"templates/cockpit/{name}.js", "text/javascript")
         for name in (
             "ai",
+            "alerts",
             "api",
             "app",
             "chat",
@@ -65,7 +68,7 @@ _ASSETS = {
             "graph",
             "jobs",
             "launch",
-            "oracle",
+            "ask",
             "plans",
             "recipes",
             "settings",
@@ -82,7 +85,7 @@ _ASSETS = {
 
 
 _JOBS = ("/api/jobs", "/api/answer", "/api/job")
-_WORK = ("/api/plans", "/api/tasks", "/api/launch", "/api/oracle", "/api/chat")
+_WORK = ("/api/plans", "/api/tasks", "/api/launch", "/api/ask", "/api/chat", "/api/alerts")
 _LIMITS = {
     "/api/today": 4096,
     "/api/report": 4096,
@@ -97,7 +100,8 @@ _LIMITS = {
     "/api/plans": 4_500_000,  # A complete imported plan, escaped.
     "/api/tasks": 512 * 1024,  # A long description, escaped.
     "/api/launch": 64 * 1024,
-    "/api/oracle": 64 * 1024,
+    "/api/ask": 64 * 1024,
+    "/api/alerts": 4096,
     "/api/chat": 2 * 1024 * 1024,  # Eight exchanges and one draft, including JSON escaping.
     "/api/status": 4096,
 }
@@ -115,7 +119,9 @@ class CockpitServer(ThreadingHTTPServer):
         self.lock = threading.Lock()
         self.account_lock = threading.Lock()
         self.trials = threading.BoundedSemaphore(3)
-        self.chat = oracle_chat.Chat()
+        self.limits = Limits()
+        self.chat = ask_chat.Chat(self.limits)
+        self.alerts = usage_alerts.Watch(self.limits)
         # A developer opened this server in a terminal, so its page can approve work.
         self.attended = approval.can_confirm()
         self.hosts = self.attended and api.pty_supported()
@@ -142,6 +148,11 @@ class CockpitServer(ThreadingHTTPServer):
             yield
         finally:
             self.trials.release()
+
+    def service_actions(self) -> None:
+        super().service_actions()
+        if not self.offline:
+            self.alerts.tick()
 
     def server_close(self) -> None:
         self.chat.stop()
@@ -201,12 +212,16 @@ class CockpitServer(ThreadingHTTPServer):
             result = cockpit_plans.respond(repo, offered, self.plannable, body, offline=offline)
         elif path == "/api/tasks":
             result = cockpit_tasks.respond(repo, offered, body, offline=offline)
-        elif path == "/api/oracle":
-            result = cockpit_oracle.respond(repo, body, offline=offline)
+        elif path == "/api/ask":
+            result = cockpit_ask.respond(repo, body, offline=offline)
         elif path == "/api/chat":
             if offline or not self.attended:
                 raise ConfigError("Run wade ui online in your own terminal to chat.")
             return self.chat.respond(repo, body)
+        elif path == "/api/alerts":
+            if offline:
+                raise ConfigError("Run wade ui online to watch your AI accounts.")
+            return self.alerts.respond(body)
         else:
             result = cockpit_launch.respond(self._views(), offered, body, offline=offline)
         return self.begin(result) if isinstance(result, Ready) else result
@@ -316,7 +331,7 @@ class _Request(BaseHTTPRequestHandler):
             if ui.offline or ui.view is None or not ui.account_lock.acquire(blocking=False):
                 return self._reply(409)
             try:
-                payload = cockpit.accounts(offline=ui.offline).model_dump_json()
+                payload = cockpit.accounts(ui.limits.read()).model_dump_json()
             except Exception:
                 return self._reply(503)
             finally:
@@ -352,7 +367,10 @@ class _Request(BaseHTTPRequestHandler):
                     payload = ui.refresh().model_dump_json()
                 elif self.path == "/api/jobs":
                     query = JobQuery.model_validate_json(body)
-                    payload = job_views.recent(ui.repo, query.open).model_dump_json()
+                    shown = job_views.recent(ui.repo, query.open)
+                    # The page already polls this route. A warning needs no request of its own.
+                    shown = shown.model_copy(update={"alerts": ui.alerts.shown})
+                    payload = shown.model_dump_json()
                 elif self.path in _JOBS:
                     payload = _control(ui, self.path, body).model_dump_json()
                 elif ui.view is None:

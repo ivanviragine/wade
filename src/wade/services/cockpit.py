@@ -40,6 +40,7 @@ from wade.services import (
     personal,
     time_planning,
 )
+from wade.services.account_limits import Readings
 from wade.services.delivery import (
     coordination,
     feedback,
@@ -92,11 +93,8 @@ def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
     )
 
 
-def accounts(*, offline: bool) -> Accounts:
-    """Read the same account-wide quota snapshots as `crossby usage` when online."""
-    if offline:
-        raise personal.PersonalError("Account usage is unavailable offline.")
-    readings = account_usage.read_account_usage(account_usage.USAGE_TOOLS)
+def accounts(readings: Readings) -> Accounts:
+    """The same account-wide quota snapshots as `crossby usage`."""
     return Accounts(
         readings=tuple(
             AccountReading(

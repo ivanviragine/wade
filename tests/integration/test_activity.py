@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -67,7 +68,7 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
     inventory = cli("repo", "list")
     commands = {}
     for host, prefix, sep in ((".claude", "/", ":"), (".agents", "$", ":"), (".cursor", "/", "-")):
-        for intent in ("", "status", "today", "next", "standup", "oracle"):
+        for intent in ("", "status", "today", "next", "standup", "ask"):
             directory = "wade" + ("-" + intent if intent else "")
             file = home / host / "skills" / directory / "SKILL.md"
             _, meta, body = file.read_text().split("---", 2)
@@ -84,11 +85,14 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
             assert prefix + name in output and prefix + name in inventory
             command = shlex.split(body.split("```sh\n")[1].split("\n")[0])
             args = [intent] if intent else []
-            if intent == "oracle":
+            if intent == "ask":
                 args.append("--json")
-            if intent in ("", "oracle"):
+            if intent in ("", "ask"):
                 assert "task create --repo ALIAS --preview --json" in body
                 assert "task create --repo ALIAS --apply ID --json" in body
+            if intent == "ask":
+                usage = shlex.split(body.split("```sh\n")[2].split("\n")[0])
+                assert usage[1:] == ["usage", "--json"] and Path(usage[0]).is_file()
             assert command == [sys.executable, "-I", "-m", "wade", *args]
             commands[host, intent] = command
 
@@ -130,8 +134,8 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
     invoke_skill(".agents", "", "park", "--next", "Check retry")
     cli("activity", "off")
     assert len(list(home.glob(".*/skills/wade*/SKILL.md"))) == 18
-    assert facts(invoke_skill(".agents", "oracle", "--offline")) == facts(
-        cli("oracle", "--json", "--offline")
+    assert facts(invoke_skill(".agents", "ask", "--offline")) == facts(
+        cli("ask", "--json", "--offline")
     )
     assert "Check retry" in invoke_skill(".claude", "", "resume", "001")
     for host, intent in (
@@ -194,6 +198,29 @@ def test_refresh_personal_skills_updates_the_approved_interpreter(
         assert shlex.quote(updated) in item.read_text()
     assert (home / "Codex settings/hooks.json").is_file()
     assert file.is_file()
+
+
+def test_a_refresh_replaces_the_shortcut_from_before_the_rename(home: Path) -> None:
+    cli("repo", "add")
+    # An installation from before the rename recorded its own copy under the earlier name.
+    state = personal.registry()
+    installed = []
+    for skills in state.skills:
+        old = skills.directory / "wade-oracle/SKILL.md"
+        old.parent.mkdir()
+        old.write_text("earlier shortcut")
+        digest = hashlib.sha256(old.read_bytes()).hexdigest()
+        digests = {**skills.digests, "oracle": digest}
+        installed.append(skills.model_copy(update={"digests": digests}))
+    personal.save_registry(state.model_copy(update={"skills": tuple(installed)}))
+    edited = home / ".cursor/skills/wade-oracle/SKILL.md"
+    edited.write_text("my own version")
+    cli("repo", "add")
+    assert [file.read_text() for file in home.glob(".*/skills/wade-oracle/SKILL.md")] == [
+        "my own version"
+    ]
+    assert len(list(home.glob(".*/skills/wade-ask/SKILL.md"))) == 3
+    assert all("oracle" not in skills.digests for skills in personal.registry().skills)
 
 
 def test_personal_skill_refusal_and_linked_directories(

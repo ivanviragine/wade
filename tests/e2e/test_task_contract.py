@@ -57,9 +57,7 @@ def test_create_update_and_readback(tracker: Path, mock_gh_cli: MockGhCli) -> No
             assert args[args.index("--repo") + 1] == "github.com/test/e2e-project"
 
 
-def test_oracle_files_one_issue_from_another_directory(
-    tracker: Path, mock_gh_cli: MockGhCli
-) -> None:
+def test_ask_files_one_issue_from_another_directory(tracker: Path, mock_gh_cli: MockGhCli) -> None:
     registered = _run(["repo", "add", "--as", "demo", "--no-hooks"], tracker, confirmed=True)
     assert registered.returncode == 0, registered.stderr
     args = ["task", "create", "--repo", "demo", "--json", "--title", "Keep the theme"]
