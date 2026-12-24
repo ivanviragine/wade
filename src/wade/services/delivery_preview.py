@@ -194,8 +194,8 @@ def saved_plan(
 ) -> PlanMatch | None:
     """Look up the most recent decision for this task in the selected tracker.
 
-    `retire` applies to every lookup here. With `extra`, every saved plan that names this task has
-    to be visible as a whole. Any of them can supply recovery steps, the plan or its draft PR.
+    `retire` applies to every lookup here. With `extra`, each plan that supplies the answer, its
+    draft PR or recovery steps has to be visible as a whole. Older plans stay out of it.
     """
     history = records.plans(checkout.common_dir)
     if not history:
@@ -212,10 +212,9 @@ def saved_plan(
             not settings or task_key(checkout, settings.provider, key.task_id) == key
         )
 
-    if extra is not None:
-        for plan in history:
-            if plan.origin == origin and any(matches(*link) for link in plan_links(plan).items()):
-                check_visibility(plan, extra=extra, retire=retire)
+    def shown(plan: PlanRun) -> None:
+        if extra is not None:
+            check_visibility(plan, extra=extra, retire=retire)
 
     for plan in history:
         if plan.origin != origin:
@@ -230,17 +229,24 @@ def saved_plan(
                 or any(matches(item.task, item.custom_id) for item in plan.accepted.values())
             )
         ):
-            check_visibility(plan, retire=retire)
+            check_visibility(plan, extra=extra, retire=retire)
             raise ConfigError(f"Finish publication with wade plan --resume {plan.id} --publish.")
         for item in plan.accepted.values():
             if (not explicit or item.base_branch == explicit.base) and matches(
                 item.task, item.custom_id
             ):
+                shown(plan)
+                scaffold = records.scaffold(history, origin, item.task, item.base_branch)
+                for owner in history:
+                    if (
+                        scaffold
+                        and owner.id != plan.id
+                        and owner.publication
+                        and scaffold in owner.publication.drafts.values()
+                    ):
+                        shown(owner)
                 return PlanMatch(
-                    task=item.task,
-                    base=item.base_branch,
-                    plan=item,
-                    scaffold=records.scaffold(history, origin, item.task, item.base_branch),
+                    task=item.task, base=item.base_branch, plan=item, scaffold=scaffold
                 )
         if (
             progress
@@ -249,6 +255,7 @@ def saved_plan(
             and matches(progress.offer.parent, plan.custom_id)
         ):
             # The split is not a plan for delivering the whole parent.
+            shown(plan)
             return PlanMatch(task=progress.offer.parent, base=plan.target.base)
         if (
             reuse
@@ -259,7 +266,7 @@ def saved_plan(
             and matches(plan.task, plan.custom_id)
             and (plan.bundle or plan_input.pending(plan) is not None)
         ):
-            check_visibility(plan, retire=retire)
+            check_visibility(plan, extra=extra, retire=retire)
             raise ConfigError(
                 f"A revised plan awaits review. Continue with wade plan --resume {plan.id}."
             )
@@ -320,14 +327,15 @@ def preview(
     plan_requested: bool = False,
     draft: DeliveryConfig | None = None,
     extra: Exclusions | None = None,
-    listed: TaskKey | None = None,
+    listed: ProviderConfig | None = None,
 ) -> Preview:
     """`draft` tries unsaved settings. Only the settings page passes one, to show the result.
 
-    That page also passes the filters (`extra`) and identity (`listed`) its task list goes by.
+    That page also passes the filters (`extra`) and tracker (`listed`) its task list goes by.
     """
     checkout = snapshot(path).checkout
-    explicit = resolve_target(path, explicit=base) if base is not None else None
+    retire = draft is None
+    explicit = resolve_target(path, explicit=base, retire=retire) if base is not None else None
     prior = (
         PlanMatch(task=accepted.task, base=accepted.base_branch, plan=accepted)
         if accepted
@@ -337,11 +345,11 @@ def preview(
             explicit,
             reuse=not (use_brief or plan_requested),
             extra=extra,
-            retire=draft is None,
+            retire=retire,
         )
     )
     target = explicit or resolve_target(
-        path, plan_base=prior.base if prior else None, retire=draft is None
+        path, plan_base=prior.base if prior else None, retire=retire
     )
     if (
         not accepted
@@ -354,7 +362,7 @@ def preview(
     if draft:
         target = _trying(target, draft)
     config = target.config
-    if listed and (listed.provider, listed.scope) != (
+    if listed and (listed.name, task_scope(checkout, listed)) != (
         config.provider.name,
         task_scope(checkout, config.provider),
     ):
@@ -364,6 +372,9 @@ def preview(
             "Publish these settings there before trying a task."
         )
     task, key, custom_id, list_id = resolve_task(checkout, config, task_id, extra=extra)
+    if listed and listed.name == ProviderID.CLICKUP and list_id != listed.settings.get("list_id"):
+        # A ClickUp ID reaches every list in the workspace. The page only shows one of them.
+        raise ConfigError("This task is not in the ClickUp list this checkout uses.")
     if (
         prior
         and (accepted or prior.scaffold or target.reason == "accepted plan")

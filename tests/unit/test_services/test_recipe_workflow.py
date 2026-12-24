@@ -98,7 +98,7 @@ def test_every_way_back_leads_to_an_earlier_stage_that_runs() -> None:
         "checks": ["write"],
         "implementation_review": ["write"],
         "docs": ["write"],
-        "publish": ["checks"],
+        "publish": ["checks", "merge"],
         "pr_review": ["write"],
     }
     assert back(draw()) == usual
@@ -146,7 +146,14 @@ def test_an_optional_pr_review_can_be_skipped_on_the_way_to_the_merge() -> None:
     def skips(stages: dict[str, WorkflowStage]) -> bool:
         return any(route.to == "merge" for route in stages["publish"].routes)
 
-    assert skips(draw(name="quick-fix")) and not skips(draw())
+    assert skips(draw(name="quick-fix"))
+    # Nobody is asked by default, so GitHub's own rules decide.
+    assert skips(draw()) and draw()["pr_review"].state == "optional"
+    for asked in (
+        "recipes: {defaults: {pr_review: {bots: [codex]}}}",
+        "recipes: {defaults: {pr_review: {runner: magoo}}}",
+    ):
+        assert not skips(draw(asked)) and draw(asked)["pr_review"].state == "runs"
 
 
 def test_a_moved_base_repeats_only_what_the_recipe_runs() -> None:

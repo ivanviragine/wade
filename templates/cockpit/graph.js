@@ -110,6 +110,7 @@ export function createGraph(choose) {
     light();
   }
   const watch = new ResizeObserver(connect);
+  watch.observe(list);  // A centered column can move without any node changing its size.
 
   function add(name) {
     const card = action("flow-card", () => choose(name));

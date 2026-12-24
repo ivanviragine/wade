@@ -18,14 +18,16 @@ from tests.integration.test_cockpit_actions import browser, refresh
 from tests.integration.test_cockpit_settings import settings
 from tests.integration.test_delivery_preview import RULES, approve, git, publish_config
 from wade.cli.main import app
+from wade.config.loader import ConfigError
 from wade.config.recipes import parse_settings
 from wade.git.checkout import checkout_locations
 from wade.git.delivery import MissingBaseError
 from wade.git.repo import GitError
 from wade.models.recipe import AcceptedPlan
 from wade.providers.clickup import MissingClickUpTokenError
-from wade.services import delivery_preview, preferences
+from wade.services import delivery_preview, preferences, requirements
 from wade.services.cockpit_server import CockpitServer
+from wade.utils.http import HTTPClient
 
 project = test_delivery_preview.project
 MINE = {
@@ -337,8 +339,9 @@ def test_a_filter_committed_only_here_still_counts(
         assert "excluded" in refused(tab, "try_task", task="42", recipe="feature", **ask)
 
 
+@pytest.mark.parametrize("refuses", [False, True])
 def test_a_filter_added_during_a_slow_read_counts(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path, monkeypatch: pytest.MonkeyPatch, refuses: bool
 ) -> None:
     publish_config(project, RULES)
     approve(project, monkeypatch)
@@ -346,6 +349,9 @@ def test_a_filter_added_during_a_slow_read_counts(
 
     def slow(*args: Any, **kwargs: Any) -> Any:
         (project / ".wade.yml").write_text(RULES + "exclude: {tasks: ['42']}\n")
+        if refuses:
+            # A refusal after plan acceptance quotes the requirements that changed.
+            raise ConfigError("The task changed after plan acceptance.\n+Duplicate retries")
         return resolve(*args, **kwargs)
 
     monkeypatch.setattr(delivery_preview, "resolve_task", slow)
@@ -354,6 +360,47 @@ def test_a_filter_added_during_a_slow_read_counts(
         ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
         said = refused(tab, "try_task", task="42", recipe="feature", **ask)
         assert "changed" in said and "Duplicate" not in said
+
+
+def test_a_task_in_another_clickup_list_is_not_shown(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "fake")
+    rules = RULES.replace("name: markdown", "name: clickup, settings: {team_id: t, list_id: ours}")
+    publish_config(project, rules)
+    approve(project, monkeypatch)
+    task = {"id": "01A", "team_id": "t", "name": "Sensitive", "status": {"status": "Open"}}
+    monkeypatch.setattr(HTTPClient, "get", lambda *args, **kwargs: task)
+    documents = Mock(wraps=requirements.read)
+    monkeypatch.setattr(requirements, "read", documents)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
+        for home in ({"list": {"id": "theirs"}}, {}):
+            task.pop("list", None)
+            task.update(home)
+            said = refused(tab, "try_task", task="01A", recipe="feature", **ask)
+            assert "not in the ClickUp list" in said and "Sensitive" not in said
+        documents.assert_not_called()
+        task["list"] = {"id": "ours"}
+        trial = settings(tab, "try_task", task="01A", recipe="feature", **ask)
+        assert "Sensitive" in trial["task"]
+
+
+def test_only_a_few_previews_read_at_once(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    publish_config(project, RULES)
+    approve(project, monkeypatch)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
+        with ui.trial(), ui.trial(), ui.trial():
+            said = refused(tab, "try_task", task="42", recipe="feature", **ask)
+            assert "still reading" in said
+            settings(tab, "recipe", recipe="feature", **ask)  # Drawing goes on meanwhile.
+        # A refused preview gives its place back, however often that happens.
+        for _ in range(4):
+            assert "404" in refused(tab, "try_task", task="404", recipe="feature", **ask)
+        assert "Duplicate" in settings(tab, "try_task", task="42", recipe="feature", **ask)["task"]
 
 
 def test_a_linked_document_hidden_here_is_never_read(

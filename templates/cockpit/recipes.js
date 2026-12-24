@@ -109,11 +109,17 @@ export function createRecipes(kit) {
     const usualOf = (name, otherwise) => runner === (inherited?.runner || first) && inherited?.[name] || otherwise;
     const rounds = inherited === false ? 1 : inherited?.max_rounds || builtin()[key]?.max_rounds || (recipe ? 1 : "By recipe");
     const property = name => [...path, name];
-    const listed = (name, title, example) => label(title, field(get(...property(name))?.join(", "),
-      usualOf(name, []).join(", ") || example, text => {
+    // An empty list means nobody, which differs from following the shared defaults.
+    const listed = (name, title, example) => {
+      const usual = usualOf(name, []);
+      const hintFor = value => value && !value.length ? "Nobody" : usual.join(", ") || example;
+      const input = field(get(...property(name))?.join(", "), hintFor(get(...property(name))), text => {
         const items = text.split(",").map(item => item.trim()).filter(Boolean);
-        set(property(name), items.length ? items : undefined);
-      }));
+        set(property(name), items.length || usual.length ? items : undefined);
+        input.placeholder = hintFor(get(...property(name)));
+      });
+      return label(title, input);
+    };
     const options = [];
     if (runner === "github") options.push(listed("bots", "Bots", "Bot names"), listed("reviewers", "Reviewers", "People or teams"));
     if (runner === "wade") {
@@ -227,6 +233,11 @@ export function createRecipes(kit) {
   }
 
   function changed() {
+    if (waiting) {
+      // The answer would describe the earlier draft.
+      waiting();
+      say(stale);
+    }
     if (trial) {
       trial = null;
       result.replaceChildren();
@@ -242,8 +253,8 @@ export function createRecipes(kit) {
     result.replaceChildren(el("details", "", el("summary", "", "What WADE would do for " + trial.task), factList(trial.facts)),
       ...trial.command ? [muted("Once these settings are on " + trial.base + ", this command shows the same preview."),
         el("code", "", trial.command), copyButton(trial.command, "Copy command")]
-        : [muted("This preview kept the tracker, exclusions and knowledge settings of " + trial.base
-          + ". Your draft changes them, so preview the task again once it is published.")]);
+        : [muted("The tracker, exclusions or knowledge settings differ between " + trial.base
+          + " and this checkout or your draft, so wade implement could show something else.")]);
     result.querySelector("details").open = true;
   }
 
@@ -258,15 +269,14 @@ export function createRecipes(kit) {
     if (kit.offline()) return [pair(...fields)];
     const read = action("secondary", async () => {
       const box = result, mine = ++reads;
-      const before = JSON.stringify([kit.draft(), scenario]);
       read.disabled = true;
       trial = null;
       result.replaceChildren();
       say("Reading the task and its base branch…", "muted");
       // Every redraw makes a new box and every choice a new read, so a late answer has nowhere to land.
       const current = () => mine === reads && box === result && box.isConnected;
-      const edited = () => JSON.stringify([kit.draft(), scenario]) !== before;
       waiting = () => {
+        waiting = null;
         reads++;
         say("");
         read.disabled = !scenario.task.trim();
@@ -275,14 +285,13 @@ export function createRecipes(kit) {
         const found = await ask("try_task",
           {...kit.draft(), recipe, task: scenario.task, use_brief: scenario.plan === "brief"});
         if (!current()) return;
-        if (edited()) return say(stale);
         scenario.complexity = complexity.value = found.complexity || "";
         scenario.plan = plan.value = found.plan;
         trial = found;
         showTrial();
         schedule(0);
       } catch (error) {
-        if (current()) say(edited() ? stale : errorText(error));
+        if (current()) say(errorText(error));
       } finally {
         if (mine === reads) {
           read.disabled = !scenario.task.trim();
@@ -293,7 +302,7 @@ export function createRecipes(kit) {
     read.disabled = !scenario.task.trim();
     const task = taskPicker(kit.alias(), scenario.task, value => {
       scenario.task = value;
-      reads++;
+      waiting?.();
       read.disabled = !value.trim();
       trial = null;
       result.replaceChildren();
@@ -352,14 +361,18 @@ export function createRecipes(kit) {
   }
 
   function page() {
+    waiting?.();
     graph?.close();
     graph = createGraph(key => {
       toggle(open === key ? null : key);
-      if (open) inspector.scrollIntoView({block: "nearest"});
+      if (!open) return;
+      inspector.scrollIntoView({block: "nearest"});
+      inspector.focus({preventScroll: true});  // The next Tab reaches its first field.
     });
     facts = div("inspector-facts");
     inspector = div("flow-inspector");
     inspector.id = "flow-inspector";
+    inspector.tabIndex = -1;
     problem = el("p", "settings-feedback problem");
     problem.setAttribute("role", "status");
     problem.hidden = true;
@@ -393,10 +406,7 @@ export function createRecipes(kit) {
   return {
     page, changed,
     // Back from another page. An answer to the last visit no longer applies.
-    returned() {
-      waiting?.();
-      waiting = null;
-    },
+    returned: () => waiting?.(),
     // A different project or a discarded draft. Answers on their way no longer apply.
     reset() {
       project++;

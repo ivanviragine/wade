@@ -197,7 +197,18 @@ def _published(choice: ReviewChoice | None) -> dict[str, object]:
         note=who,
         limit=_count(choice.max_rounds, "round") if names or choice.runner == "magoo" else "",
     )
-    return {**stage, "state": "optional"} if choice.optional else stage
+    return {**stage, "state": "optional"} if _without_review(choice) else stage
+
+
+def _without_review(choice: ReviewChoice | None) -> Route | None:
+    """The way past a PR review that nobody has to do."""
+    if choice and choice.optional:
+        return Route(when="You skip the review", then="You can merge without it", to="merge")
+    if choice and not (
+        choice.required or choice.runner == "magoo" or choice.bots or choice.reviewers
+    ):
+        return Route(when="Nobody reviews it", then="You can merge if GitHub allows it", to="merge")
+    return None
 
 
 def draw(config: DeliveryConfig, recipe: ResolvedRecipe) -> tuple[WorkflowStage, ...]:
@@ -211,8 +222,7 @@ def draw(config: DeliveryConfig, recipe: ResolvedRecipe) -> tuple[WorkflowStage,
     )
     moved = Route(when="The base branch moved", then=again, to="checks")
     docs, later = _docs(recipe)
-    optional = recipe.pr_review and recipe.pr_review.optional
-    without = Route(when="You skip the review", then="You can merge without it", to="merge")
+    without = _without_review(recipe.pr_review)
     partial = Route(when="Only part of the task is done", then="WADE asks before sharing it")
     found: dict[StageKey, dict[str, object]] = {
         "prepare": _runs(
@@ -228,7 +238,7 @@ def draw(config: DeliveryConfig, recipe: ResolvedRecipe) -> tuple[WorkflowStage,
         "docs": docs,
         "publish": _runs(
             "Opens ready for review",
-            routes=(moved, partial, *([without] if optional else [])),
+            routes=(moved, partial, *([without] if without else [])),
             note="Opens ready for review",
         ),
         "pr_review": _published(recipe.pr_review),

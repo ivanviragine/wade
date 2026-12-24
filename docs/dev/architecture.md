@@ -295,7 +295,10 @@ lose from its source. A task preview passes the draft to `delivery_preview.previ
 which keeps the tracker, exclusions and base of the approved settings. It also
 passes the rules and tracker of the page's own task list, so a preview never shows
 what that list withholds. Both are checked before the first read and again after
-it. A draft is never stored or trusted by any of these reads.
+it, including when the read is refused, because a refusal can quote requirements.
+A ClickUp ID reaches the whole workspace, so its task must also be in the list
+the page shows. These reads run outside the page's lock, three at a time. A draft
+is never stored or trusted by any of them.
 
 A job is one browser action in its own process, so it outlives the page and
 the server. `services/jobs.py` holds both sides.

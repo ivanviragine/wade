@@ -579,6 +579,15 @@ def test_trying_a_draft_recipe_never_uses_part_of_a_hidden_split(host: Host) -> 
         delivery_preview.preview(host.root, first, draft=draft, extra=Exclusions(tasks=(second,)))
 
 
+def test_an_obsolete_plan_cannot_block_trying_a_draft_recipe(host: Host) -> None:
+    for base in ("integration", "trunk"):
+        invoke("plan", "--issue", "42", "--base", base, "--from", file(host))
+    git(host.root, "push", "origin", ":refs/heads/integration")
+    draft = project_setup.resolve_target(host.root, explicit="trunk").config
+    seen = delivery_preview.preview(host.root, "42", draft=draft, extra=Exclusions())
+    assert seen.plan and seen.target.base == "trunk"
+
+
 def test_retrying_draft_rechecks_remote_after_confirmation(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -48,6 +48,11 @@ MISSES = """() => {
 }"""
 
 
+# Two frames give the page's own resize observer time to run.
+FRAMES = """() => new Promise(done =>
+  requestAnimationFrame(() => requestAnimationFrame(done)))"""
+
+
 def edge(web: Any, start: str, end: str, kind: str = "next") -> Any:
     return web.locator(f".edge.is-{kind}[data-from={start}][data-to={end}]")
 
@@ -77,6 +82,7 @@ def test_copy_a_recipe_change_a_stage_and_save_it(
         inspector = web.locator("#flow-inspector")
         stage["checks"].locator(".flow-card").click()
         expect(inspector).to_contain_text("./scripts/check.sh")
+        expect(inspector).to_be_focused()  # The next Tab reaches what just opened.
         # The way back that nobody has to configure, with the writer from the shared defaults.
         expect(stage["docs"]).to_contain_text("Only documentation missing")
         stage["docs"].locator(".flow-card").click()
@@ -234,6 +240,32 @@ def test_the_edges_meet_the_nodes_at_every_width(project: Path, tab: Any, width:
         expect(edge(web, "pr_review", "merge")).to_have_count(1)
         assert web.evaluate(MISSES) == []
         assert web.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        # A wider window moves a centered column without resizing any node in it.
+        for wider in (width + 180, width + 320):
+            web.set_viewport_size({"width": wider, "height": 900})
+            web.evaluate(FRAMES)
+            assert web.evaluate(MISSES) == []
+
+
+def test_clearing_the_reviewers_asks_nobody(project: Path, tab: Any) -> None:
+    (project / ".wade.yml").write_text(
+        RULES
+        + "recipes:\n  defaults: {pr_review: {reviewers: [shared-reviewer]}}\n"
+        + "  definitions: {mine: {pr_review: {bots: [codex], reviewers: [pat]}}}\n"
+    )
+    with CockpitServer(None, offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
+        web.get_by_role("button", name="Settings", exact=True).click()
+        web.get_by_role("button", name="Recipes", exact=True).click()
+        web.get_by_label("Recipe", exact=True).select_option("mine")
+        review = web.locator("[data-stage=pr_review]")
+        expect(review).to_contain_text("pat")
+        review.locator(".flow-card").click()
+        reviewers = web.locator("#flow-inspector").get_by_label("Reviewers")
+        reviewers.fill("")
+        expect(review).not_to_contain_text("pat")
+        expect(review).to_contain_text("codex")
+        expect(review).not_to_contain_text("shared-reviewer")
+        expect(reviewers).to_have_attribute("placeholder", "Nobody")
 
 
 def test_a_late_answer_never_lands_in_another_visit(

@@ -16,7 +16,7 @@ from wade.models.recipe import DeliveryConfig, Preview
 from wade.models.workflow import RecipeCopy, RecipeView, TaskTrial
 from wade.providers.clickup import MissingClickUpTokenError
 from wade.services import delivery_preview, personal, preferences, project_tasks
-from wade.services.continuity import ContinuityError, task_key
+from wade.services.continuity import ContinuityError
 from wade.services.delivery import summary, workflow
 from wade.utils.task_identity import TaskIdentityError
 
@@ -62,25 +62,34 @@ def _task_list(root: Path) -> project_tasks.Project:
     return project_tasks.project(root, extra=extra)
 
 
+def _check_current(root: Path, request: TryTask, source: project_tasks.Project) -> None:
+    """A tracker can take minutes. A filter added since the question applies to the answer."""
+    preferences.validate_revision(root, request.revision)
+    now = _task_list(root)
+    if (now.rules, now.scope) != (source.rules, source.scope):
+        raise ConfigError("The task list changed. Preview the task again.")
+
+
 def _read(
     root: Path, request: TryTask, draft: DeliveryConfig, source: project_tasks.Project
 ) -> Preview:
     task = request.task.strip()
     if task in source.rules.tasks:
         raise ConfigError("This task is excluded.")
-    found = delivery_preview.preview(
-        root,
-        task,
-        recipe=request.recipe,
-        use_brief=request.use_brief,
-        draft=draft,
-        extra=source.rules,
-        listed=task_key(source.checkout, source.config.provider, task),
-    )
-    # A tracker can take minutes. A filter added since then applies too.
-    preferences.validate_revision(root, request.revision)
-    if _task_list(root).rules != source.rules:
-        raise ConfigError("The task filters changed. Preview the task again.")
+    try:
+        found = delivery_preview.preview(
+            root,
+            task,
+            recipe=request.recipe,
+            use_brief=request.use_brief,
+            draft=draft,
+            extra=source.rules,
+            listed=source.config.provider,
+        )
+    except Exception:
+        _check_current(root, request, source)  # A refusal can quote the requirements.
+        raise
+    _check_current(root, request, source)
     return found
 
 
