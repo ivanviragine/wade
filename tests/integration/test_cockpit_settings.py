@@ -18,8 +18,8 @@ from tests.integration.test_cockpit_actions import browser, refresh
 from tests.integration.test_daily import cli, git, github, pull
 from wade.cli.cockpit import _execute
 from wade.git.checkout import checkout_locations
-from wade.models.cockpit_settings import SetupOperation
-from wade.services import approval, personal, project_setup
+from wade.models.cockpit_settings import OracleOperation, SetupOperation
+from wade.services import approval, oracle, personal, project_setup
 from wade.services.cockpit_server import CockpitServer
 from wade.utils.http import HTTPClient
 
@@ -37,9 +37,53 @@ def settings(tab: httpx.Client, action: str, target: str = ".", **data: object) 
 def finish(ui: CockpitServer, tab: httpx.Client, pending: dict[str, Any]) -> dict[str, Any]:
     assert ui.operator and pending["running"]
     item = ui.operator.get_nowait()
-    assert isinstance(item, SetupOperation) and item.id == pending["ticket"]
+    assert isinstance(item, (SetupOperation, OracleOperation)) and item.id == pending["ticket"]
     ui.results[item.id] = _execute(item)
     return tab.post("/api/progress", json={"id": item.id}).raise_for_status().json()
+
+
+def test_oracle_settings_and_scoped_terminal_launch(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli("repo", "add", "--as", "demo")
+    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CODEX]))
+    launch = Mock(return_value=0)
+    confirm = Mock(side_effect=[True, False, True, True, True])
+    monkeypatch.setattr(oracle, "launch", launch)
+    monkeypatch.setattr(approval, "confirm_action", confirm)
+    choice = {"tool": "codex", "model": "gpt-6.2-sol", "effort": "high"}
+    request = {"action": "oracle-launch", "choice": choice}
+    with CockpitServer(".", offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        initial = tab.post("/api/settings", json={"action": "oracle"}).raise_for_status().json()
+        assert (
+            initial["repo"] == "demo" and "high" in initial["settings"]["tools"]["codex"]["efforts"]
+        )
+        for extra in ({"repo": "other"}, {"approved": True}, {"path": "/tmp"}, {"prompt": "go"}):
+            assert tab.post("/api/settings", json=request | extra).status_code == 400
+        manual = tab.post("/api/settings", json=request).raise_for_status().json()
+        assert shlex.split(manual["command"])[-2:] == ["--repo", "demo"]
+        ui.operator = Queue(maxsize=1)
+        save = tab.post("/api/settings", json={"action": "oracle-save", "choice": choice}).json()
+        assert not oracle.settings().default
+        assert "Saved" in finish(ui, tab, save)["message"]
+        saved = oracle.settings().default
+        assert saved and saved.model_dump() == choice
+        assert not (project / ".wade.yml").exists()
+        for expected in ("Cancelled", "ended"):
+            pending = tab.post("/api/settings", json=request).json()
+            launch.assert_not_called()
+            assert expected in finish(ui, tab, pending)["message"]
+        launch.assert_called_once_with(saved, "demo")
+        for interruption in (130, KeyboardInterrupt):
+            launch.side_effect = [interruption]
+            interrupted = tab.post("/api/settings", json=request).json()
+            assert "still running" in finish(ui, tab, interrupted)["message"]
+        refresh(tab)
+    with CockpitServer(None, offline=True, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        assert tab.post("/api/settings", json=request).status_code == 400
+        assert confirm.call_count == 5
 
 
 def test_new_checkout_from_preview_to_personal_registration(

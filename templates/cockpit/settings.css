@@ -1,4 +1,8 @@
 /* Settings */
+.settings.oracle-panel {display:flex; flex-direction:column; align-items:stretch; gap:18px}
+.oracle-panel .callout {margin:0; overflow-wrap:anywhere}
+.oracle-panel .callout:empty {display:none}
+.oracle-panel .editor-buttons {padding-top:4px}
 
 /* The editor shares Today’s palette, controls and breakpoints. */
 .settings {display:grid; grid-template-columns:234px minmax(0,1fr); align-items:start; gap:38px}

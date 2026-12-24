@@ -48,6 +48,7 @@ Tests in this table are under `tests/integration/`. Use the setup in
 | --- | --- |
 | Setup approval, recipes and targets | `test_delivery_preview.py`, `test_project_tasks.py` and `tests/unit/test_config/test_recipes.py` |
 | Claude Code, Codex and Cursor | `test_activity.py`, `test_companion.py`, `test_daily.py`, `test_continuity.py` |
+| Oracle, personal tracker scope and terminal handoff | `test_oracle.py`, `test_project_tasks.py`, `test_cockpit_settings.py` |
 | Planning, documents and publication | `test_planning.py`, `test_requirements.py`, `test_plan_publication.py`, `test_comitia.py` |
 | Controller, writer and review | `test_controller.py`, `test_delivery.py`, `test_magoo.py`, `test_feedback.py` |
 | PR requests, cleanup and status | `test_pr_coordination.py`, `test_delivery_status.py` |

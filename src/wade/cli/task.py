@@ -10,6 +10,7 @@ from pathlib import Path
 
 import typer
 
+from wade.cli.daily import Repo
 from wade.models.task import Task, parse_dependency_refs
 from wade.services import project_tasks
 from wade.services.project_setup import SETUP_ERRORS
@@ -22,9 +23,9 @@ task_app = typer.Typer(
 
 
 @contextmanager
-def _tracker() -> Iterator[project_tasks.Project]:
+def _tracker(repo: str | None = None) -> Iterator[project_tasks.Project]:
     try:
-        with project_tasks.access(Path.cwd()) as source:
+        with project_tasks.access(Path.cwd(), repo=repo) as source:
             yield source
     except SETUP_ERRORS as exc:
         typer.echo(str(exc), err=True)
@@ -102,23 +103,25 @@ def create(
 
 @task_app.command("list")
 def list_tasks(
+    repo: Repo = None,
     state: str = typer.Option("open", "--state", "-s", help="Filter by state: open, closed, all."),
     limit: int = typer.Option(50, "--limit", min=1, help="Maximum visible tasks."),
     deps: bool = typer.Option(False, "--deps", help="Show dependency refs."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON."),
 ) -> None:
-    """List tasks on the project tracker."""
-    with _tracker() as source:
+    """List tasks on the project tracker or a registered personal tracker."""
+    with _tracker(repo) as source:
         _display(source, project_tasks.tasks(source, state, limit), as_json=json_output, deps=deps)
 
 
 @task_app.command()
 def read(
     number: str = typer.Argument(..., help="Task ID to read (e.g. 42 or abc1234)."),
+    repo: Repo = None,
     json_output: bool = typer.Option(False, "--json", help="Output as JSON."),
 ) -> None:
     """Read a task."""
-    with _tracker() as source:
+    with _tracker(repo) as source:
         _display(source, [project_tasks.read(source, number)], as_json=json_output, body=True)
 
 
@@ -223,10 +226,17 @@ def close(
 @task_app.command()
 def deps(
     numbers: list[str] = typer.Argument(..., help="Task IDs to check."),  # noqa: B008
+    repo: Repo = None,
+    json_output: bool = typer.Option(False, "--json", help="Show declared edges as JSON."),
     check: bool = typer.Option(False, "--check", help="Check declared links (the default)."),
 ) -> None:
     """Check declared dependencies among the selected tasks. This never edits the tracker."""
-    with _tracker() as source:
-        lines = project_tasks.dependencies(source, numbers)
-        for line in lines or ["No declared links."]:
-            typer.echo(literal(line))
+    with _tracker(repo) as source:
+        edges = project_tasks.dependencies(source, numbers)
+        if json_output:
+            typer.echo(json.dumps([edge.model_dump() for edge in edges]))
+            return
+        if not edges:
+            typer.echo("No declared links.")
+        for edge in edges:
+            typer.echo(literal(f"{edge.task} depends on {edge.depends_on}"))

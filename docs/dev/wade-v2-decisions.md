@@ -658,3 +658,34 @@ through the same services as the skill. A routine edit to a file can leave
 a suggestion current. A different PR head invalidates it. Compare the full
 live snapshots immediately before a write and return actionable local
 errors without exposing provider responses.
+
+## Oracle
+
+**Keep a fast answer and a conversation.** The same daily ranking powers
+`next` and Oracle's first read. An assistant can weigh the developer's
+constraints, fetch missing details and explain a different recommendation.
+Keep the initial list short and show omitted work and coverage gaps. A
+partial provider response cannot establish that a blocker is absent.
+
+**Use one skill and a personal launch choice.** The standalone session
+runs in a reusable private folder through Crossby. In a coding tool the
+current assistant can do the same work directly. Store only explicit tool
+preferences. Sending the opening question and scope with the launch avoids
+shared conversation files and stale memory. The folder separates ordinary
+work from repository edits. It does not restrict the AI tool's access.
+
+**Resolve projects explicitly.** A developer may follow ClickUp personally
+while a checkout delivers from GitHub. Reads with `--repo` follow the
+personal connection so an answer from a different folder still matches
+Today. Keep the delivery preview on the approved project tracker and
+verify the task before handing off. The cockpit uses the existing operator
+queue so the browser never needs a separate chat session or launch authority.
+
+**Return the terminal on interrupt.** A disposable terminal test reproduced
+Ctrl+C closing the entire cockpit while an assistant was running. Use
+Crossby's owned launch to give the child the foreground and restore it
+afterwards. Translate a child terminated by a signal to its shell exit
+status in the shared launcher. That way Ctrl+C returns 130 to a script
+and the cockpit can report the interruption without closing. Other cockpit
+actions that need the busy terminal can still offer their normal copyable
+commands.

@@ -87,7 +87,9 @@ nav [aria-current] {border-color:var(--teal);color:var(--teal);font-weight:650}
 input {color:var(--ink); min-width:0; width:144px; height:100%}
 input::placeholder {color:var(--muted)}
 select {max-width:225px}
-.heading {margin:34px 0 24px; justify-content:space-between}
+.heading {margin:34px 0 24px; justify-content:space-between; flex-wrap:wrap}
+.page-actions {display:flex; align-items:center; gap:10px; flex-wrap:wrap; min-width:0}
+#oracle {color:var(--teal); white-space:nowrap}
 .title {gap:18px}
 h1 {font-size:35px; letter-spacing:-1.25px; line-height:1.2; font-weight:680}
 #date {color:var(--sub)}
@@ -271,6 +273,8 @@ summary {font-weight:550; color:var(--teal); padding:3px}
   .secondary,select,.search {font-size:13px; padding:0 10px}
   #date {font-size:14px}
   .filters {width:100%; flex-wrap:wrap}
+  .page-actions:has(.filters:not([hidden])) {width:100%}
+  .page-actions:has(.filters:not([hidden])) #oracle {width:100%}
   .filters > * {min-width:0; flex:1; max-width:100%}
   input {width:100%; font-size:16px}
   .tabs {justify-content:space-between}

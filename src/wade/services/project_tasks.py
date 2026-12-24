@@ -17,12 +17,12 @@ from wade.models.activity import Exclusions
 from wade.models.config import ProviderID
 from wade.models.continuity import Checkout
 from wade.models.recipe import DeliveryConfig
-from wade.models.task import Task, TaskState, parse_dependency_refs
+from wade.models.task import Task, TaskDependency, TaskState, parse_dependency_refs
 from wade.providers.base import AbstractTaskProvider
 from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
-from wade.services import approval, delivery_preview, personal, project_setup, task_status
+from wade.services import approval, daily, delivery_preview, personal, project_setup, task_status
 from wade.services.continuity import task_scope
 from wade.ui.console import literal
 from wade.utils.filelock import file_lock
@@ -47,12 +47,30 @@ def settings(path: Path) -> DeliveryConfig:
     return config
 
 
-def project(path: Path) -> Project:
-    root = primary_checkout(path)
+def project(path: Path, *, repo: str | None = None) -> Project:
+    """An explicit read scope follows the same personal connection as Today."""
+    selected = daily.selection(repo) if repo is not None else None
+    root = primary_checkout(selected.root if selected else path)
     checkout = snapshot(root).checkout
-    config = settings(root)
+    if selected:
+        if root != selected.root or checkout.common_dir != selected.common_dir:
+            raise ValueError("The registered checkout changed. Run wade repo add again.")
+        tracker = personal.tracker(selected)
+        if not tracker:
+            raise ValueError(f"No tracker configured for {selected.alias}.")
+        config = DeliveryConfig(
+            version=3, provider=tracker, exclude=personal.project_exclusions(root)
+        )
+    else:
+        config = settings(root)
     rules = personal.delivery_rules(checkout.common_dir, config.exclude)
     scope = task_scope(checkout, config.provider)
+    if (
+        selected
+        and config.provider.name == ProviderID.CLICKUP
+        and (config.provider.settings.get("list_id") in rules.lists)
+    ):
+        raise ValueError("The configured ClickUp list is excluded.")
     if (
         config.provider.name == ProviderID.MARKDOWN
         and Path(scope).is_relative_to(root)
@@ -85,10 +103,10 @@ _REQUEST_ERRORS = (
 
 
 @contextmanager
-def access(path: Path) -> Iterator[Project]:
+def access(path: Path, *, repo: str | None = None) -> Iterator[Project]:
     """Keep raw provider payloads out of diagnostics, including after uncertain writes."""
     try:
-        yield project(path)
+        yield project(path, repo=repo)
     except MarkdownProviderError as exc:
         raise ValueError(literal(str(exc))) from None
     except _REQUEST_ERRORS as exc:
@@ -238,7 +256,7 @@ def update(source: Project, number: str, file: Path | None, comment: str | None)
                 ) from exc
 
 
-def dependencies(source: Project, numbers: list[str]) -> list[str]:
+def dependencies(source: Project, numbers: list[str]) -> list[TaskDependency]:
     """Read only declared links. No implicit agent, edits or tracker writes."""
     if not numbers:
         raise ValueError("Supply the task IDs to check.")
@@ -267,4 +285,4 @@ def dependencies(source: Project, numbers: list[str]) -> list[str]:
         graph.prepare()
     except CycleError as exc:
         raise ValueError("Dependency cycle involving " + literal(", ".join(exc.args[1]))) from None
-    return [f"{task} depends on {other}" for task, other in sorted(edges)]
+    return [TaskDependency(task=task, depends_on=other) for task, other in sorted(edges)]

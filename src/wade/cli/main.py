@@ -28,6 +28,7 @@ from wade.cli.daily import (
 from wade.cli.delivery import adopt_cmd, run_task, submit_cmd
 from wade.cli.feedback import feedback_cmd
 from wade.cli.knowledge import knowledge_app
+from wade.cli.oracle import config_oracle, oracle_cmd
 from wade.cli.planning import plan_v2
 from wade.cli.preferences import config_app
 from wade.cli.project import project_app
@@ -201,6 +202,7 @@ app.command("today", rich_help_panel="Daily work")(today_cmd)
 app.command("stats", rich_help_panel="Daily work")(stats_cmd)
 app.command("ui", rich_help_panel="Daily work")(ui_cmd)
 app.command("next", rich_help_panel="Daily work")(next_cmd)
+app.command("oracle", rich_help_panel="Daily work")(oracle_cmd)
 app.command("day-plan", rich_help_panel="Daily work")(day_plan_cmd)
 app.command("week-plan", rich_help_panel="Daily work")(week_plan_cmd)
 app.add_typer(calendar_app, name="calendar", rich_help_panel="Daily work")
@@ -216,6 +218,7 @@ app.command("cd", rich_help_panel="Worktree Management")(cd)
 app.add_typer(review_app, name="review", rich_help_panel="Workflow")
 app.add_typer(knowledge_app, name="knowledge", rich_help_panel="Knowledge")
 app.add_typer(skills_app, name="skills", rich_help_panel="Setup")
+config_app.command("oracle")(config_oracle)
 app.add_typer(config_app, name="config", rich_help_panel="Setup")
 for command in admin_app.registered_commands:
     command.rich_help_panel = "Setup"
