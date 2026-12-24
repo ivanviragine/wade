@@ -89,7 +89,7 @@ function taskList({project, tracker, tasks, more}) {
     .some(text => text.toLowerCase().includes(search)));
   return [muted(tracker + (more ? " · The first " + tasks.length + ". Open any other task by its ID." : "")),
     div("panel list", ...found.length ? found.map(task => taskRow(project, task))
-      : [div("panel-body", muted("None of these tasks match."))])];
+      : [div("panel-body", muted(more ? "None of these " + tasks.length + " tasks match. Open an older one by its ID." : "None of these tasks match."))])];
 }
 
 function taskRow(project, task) {
@@ -116,7 +116,7 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target}
   // Offer nothing else while an action already works on this task.
   const inProgress = job => [
     div("between", el("h2", "", job.label), runningTag(job)), muted("WADE is already working on this task."),
-    div("actions", action("primary", () => openJob(job.id), icon("arrow"), job.question ? "Answer" : "Open action")),
+    div("actions", action("primary", () => openJob(job.id), icon("arrow"), job.question ? "Answer" : "Open")),
   ];
   const idle = () => [
     ...card ? [el("p", "", busy ? "WADE is already delivering this task." : "This task is part of today's work."),

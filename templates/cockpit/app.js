@@ -42,7 +42,12 @@ theme.onchange = () => {
 const view = $("#view");
 const notice = $("#notice");
 const title = $("#title");
-const editor = createSettings({el, div, span, tag, muted, action, icon, copyButton, request, follow});
+const editor = createSettings({el, div, span, tag, muted, action, icon, copyButton, request, follow, edited(on) {
+  const button = $("[data-page=settings]");
+  button.classList.toggle("unsaved", on);
+  if (on) button.setAttribute("aria-label", "Settings, unsaved changes");
+  else button.removeAttribute("aria-label");
+}});
 const pages = {today, tasks: tasksPage, plans: plansPage, standup, usage, sources: coverage, settings: () => editor.render(state.data.offline)};
 
 // Pages without a tab of their own, and the tab they belong to.

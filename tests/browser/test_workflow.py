@@ -510,6 +510,7 @@ def test_ask_ask_and_answer_it_in_the_page(
 def test_set_up_a_new_checkout_in_settings(
     project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CODEX]))
     monkeypatch.setattr(
         jobs,
         "_command",
@@ -517,8 +518,25 @@ def test_set_up_a_new_checkout_in_settings(
     )
     with CockpitServer(None, offline=True, quota=None) as ui, browser(ui):
         ui.attended = ui.hosts = True
-        with tab(ui) as web:
+        # The timeout is refused once.
+        with tab(ui, refusals=1) as web:
             web.get_by_role("button", name="Set up a project").click()
+            found = web.locator(".found")
+            expect(found).to_contain_text("The supported tool installed here")
+            expect(found).to_contain_text("No check commands")
+            expect(found).to_contain_text("GitHub Issues")
+            problem = web.locator(".settings-feedback.problem")
+            nav = web.locator("[data-page=settings]")
+            expect(nav).to_have_accessible_name("Settings")
+            web.get_by_label("Check timeout in seconds").fill("999999999999")
+            expect(nav).to_have_accessible_name("Settings, unsaved changes")
+            web.get_by_role("button", name="Tasks", exact=True).click()
+            expect(nav).to_have_accessible_name("Settings, unsaved changes")
+            nav.click()
+            web.get_by_role("button", name="Review changes").click()
+            expect(problem).to_contain_text("Check timeout — This should be less than or equal to")
+            web.get_by_label("Check timeout in seconds").fill("")
+            expect(nav).to_have_accessible_name("Settings")
             base = web.get_by_label("Base branch")
             expect(base.locator("option[value='main']")).to_have_count(1)
             base.select_option(label="Other branch…")
@@ -535,6 +553,7 @@ def test_set_up_a_new_checkout_in_settings(
             panel.get_by_role("button", name="Yes").click()
             expect(panel).to_be_hidden()
             expect(web.locator(".settings-feedback")).to_contain_text("Settings confirmed")
+            expect(nav).to_have_accessible_name("Settings")
             assert "integration" in (project / ".wade.yml").read_text()
             web.get_by_label("Project alias").fill("demo")
             consent = web.get_by_label("Allow coding assistants to create tasks I approve in chat")

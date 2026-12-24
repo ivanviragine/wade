@@ -495,6 +495,8 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Return people to their place.** The page redraws its list on every visit, which lost the scroll position and the focused row. Remember them per history entry instead of keeping old pages alive, so each visit still shows the latest data.
 
+**Explain a first setup.** The CLI said where its suggestions came from, and the page only showed the result. A project without check commands looked complete, although WADE then can't check code before publishing it. The first page now names the tool, checks and tracker it found, and marks what is missing.
+
 **Say what ended.** An action could fail while its developer read another page, and just disappear from the list. Keep it there until it is opened or dismissed, and count it in the tab's title.
 
 

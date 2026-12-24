@@ -24,10 +24,23 @@ const sections = {
   project:["Project","branch"], tracker:["Task tracker","task"], statuses:["Task statuses","stages"],
   models:["AI & models","models"], recipes:["Recipes","recipes"], activity:["Activity & skill","sources"],
 };
+// What the form calls each setting that a refusal can name.
+const fields = {
+  "project.base_branch":"Base branch", "checks.timeout_seconds":"Check timeout", "checks.code":"Code checks",
+  "checks.docs":"Documentation checks", "project.setup":"Worktree setup", "project.docs":"Documentation paths",
+  "project.tests":"Test paths", "project.automatic_bots":"Bots that already review every push",
+};
+function explain(line) {
+  const [path, reason] = line.split(" — ");
+  const [, key, row] = path.match(/^(.*?)(?:\.(\d+))?$/);
+  if (!reason || !Object.hasOwn(fields, key)) return line;
+  return fields[key] + (row ? ", entry " + (Number(row) + 1) : "") + " — " +
+    (reason.startsWith("String should match") ? "This value isn't allowed here" : reason.replace("Input should", "This should"));
+}
 const read = (obj, path) => path.reduce((row,k) => isMap(row) && Object.hasOwn(row,k) ? row[k] : undefined, obj);
 const split = (text, separator) => text.split(separator).map(s => s.trim()).filter(Boolean);
 
-export function createSettings({el, div, span, tag, muted, action, icon, copyButton, request, follow}) {
+export function createSettings({el, div, span, tag, muted, action, icon, copyButton, request, follow, edited: mark}) {
   const host = div("settings");
   const side = el("aside","settings-side");
   const body = div("settings-body");
@@ -85,7 +98,11 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     return el("label","check-line", input, title);
   }
   const text = (path, example="") => field(get(...path), example, v => set(path,v.trim() || undefined));
-  const count = (path, example) => field(get(...path),example, v => set(path,v ? Number(v) : undefined),"number");
+  const count = (path, example, most) => {
+    const input = field(get(...path),example, v => set(path,v ? Number(v) : undefined),"number");
+    if (most) input.max = most;
+    return input;
+  };
   const list = (path, placeholder, lines=false) => {
     const sep = lines ? "\n" : ",";
     return field((get(...path) || []).join(lines ? sep : ", "), placeholder, v => {
@@ -122,6 +139,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   function showState() {
     if (!draft) return;
     const edited = dirty();
+    mark(edited);
     discard.hidden = !edited;
     indicator.textContent = edited ? "Unsaved changes" : !info.config.existing ? "New project" :
       info.confirmed ? "Confirmed locally" : "Awaiting confirmation";
@@ -136,7 +154,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   function errorText(e) {
     return e.message === "link" ? "Reopen the current private link from your WADE terminal."
       : e.message === "unavailable" ? "Could not verify these settings. Refresh and check the checkout."
-      : e.message;
+      : e.message.split("\n").map(explain).join("\n");
   }
   function changing() {
     return !busy && (!dirty() || window.confirm("Discard unsaved project changes?"));
@@ -192,6 +210,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   async function load(key, success="") {
     const turn = ++generation;
     draft = info = null;
+    mark(false);
     host.replaceChildren(muted("Reading local settings…"));
     try {
       const current = await request("settings",{action:"projects"});
@@ -280,8 +299,28 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   }
 
   const reviewLabels = {plan_review:"Plan review", implementation_review:"Implementation review", pr_review:"PR review"};
+  // A new project starts from what WADE found here. Say what that was, and what is missing.
+  function starting() {
+    if (info.config.existing) return [];
+    const found = info.config.tools.filter(t => t.installed).map(t => tools[t.tool] || t.tool);
+    const picked = info.config.settings.ai?.default_tool;
+    const checks = info.config.settings.checks?.code || [];
+    const tracker = info.config.settings.provider?.name;
+    const line = (good, title, detail) => el("li", good ? "" : "missing", icon(good ? "check" : "fail"),
+      div("", el("strong", "", title), muted(detail)));
+    return [panel("What WADE found", "These are suggestions. Nothing is saved until you review and approve them.",
+      el("ul", "found",
+        picked ? line(true, tools[picked] || picked, found.length > 1
+            ? "Picked from " + found.join(", ") + ". Change it under AI & models." : "The supported tool installed here.")
+          : line(false, "No supported tool", "Install one, or choose it under AI & models."),
+        checks.length ? line(true, checks.join(", "), "Your project's docs name " + (checks.length > 1 ? "these scripts." : "this script."))
+          : line(false, "No check commands", "Add your test or lint command below. Without one, WADE can't check the code before publishing it."),
+        line(true, trackers[tracker] || "GitHub Issues", tracker === "markdown" ? "This project has an ISSUES.md file."
+          : "The default. Change it under Task tracker.")))];
+  }
   function general() {
     return [
+      ...starting(),
       panel("Project defaults",
         "Delivery uses the committed settings on the target branch. A new project can start with a locally confirmed setup.",
         pair(label("Base branch",combo(info.branches,get("project","base_branch"),
@@ -289,8 +328,8 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
             {blank:info.config.default_branch ? "Default · " + info.config.default_branch : "Repository default",
               hint:"Branch name", other:"Other branch…"}),
             "Use a shared integration branch to collect several PRs."),
-          label("Check timeout in seconds",count(["checks","timeout_seconds"],"900"),
-            "Applies to each check command."))),
+          label("Check timeout in seconds",count(["checks","timeout_seconds"],"900",86400),
+            "Applies to each check command. One day at most."))),
       panel("Verification", "Enter one command per line. WADE runs checks before publishing work.",
         label("Code checks",list(["checks","code"],"./scripts/check-all.sh",true)),
         label("Documentation checks",list(["checks","docs"],"Use the code checks",true)),
@@ -576,6 +615,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       generation++;
       mounted = false;
       draft = null;
+      mark(false);
       return true;
     },
   };

@@ -73,6 +73,10 @@ export const span = (cls, ...content) => el("span", cls, ...content);
 export const tag = (text, tone = "") => span("tag " + tone, text);
 export const muted = text => el("p", "muted", text);
 export const label = name => name.replaceAll("_", " ").replace(/^pr /, "PR ");
+const ci = {SUCCESS: "CI passed", FAILURE: "CI failed", ERROR: "CI failed", PENDING: "CI running", EXPECTED: "CI running"};
+export const ciLabel = checks => checks ? ci[checks] || "CI " + checks.toLowerCase() : "No CI result";
+// GitHub writes its states in capitals.
+export const sentence = name => name[0] + label(name.slice(1).toLowerCase());
 export const countOf = (n, noun) => n + " " + noun + (n === 1 ? "" : "s");
 export const clock = value => new Date(value).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
 export const when = value => value ? new Date(value).toLocaleString([], {dateStyle:"medium", timeStyle:"short"}) : "No observation";

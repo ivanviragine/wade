@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.integration import test_delivery_status, test_pr_coordination, test_work_page
+from tests.integration import (
+    test_daily,
+    test_delivery_status,
+    test_pr_coordination,
+    test_work_page,
+)
 from tests.integration.test_cockpit_actions import browser
+from tests.integration.test_daily import cli, git
 from tests.integration.test_delivery import Host
 from tests.integration.test_jobs import Page as Api
 from tests.integration.test_jobs import reload, until
@@ -20,6 +27,7 @@ from wade.services import cockpit, jobs
 from wade.services.cockpit_server import CockpitServer
 
 site = test_pr_coordination.site
+project = test_daily.project
 
 
 def scrolled(web: Page) -> int:
@@ -44,6 +52,7 @@ def test_a_ready_pr_leads_and_its_page_follows_github(
         merge = web.get_by_role("button", name="Merge", exact=True)
         expect(merge).to_be_visible()
         expect(web.locator("#view")).to_contain_text("PR #107 is ready to merge")
+        expect(web.locator("#view")).to_contain_text("CI passed")
 
         # Another tab loses its reading. This one keeps its own.
         with monkeypatch.context() as broken:
@@ -58,6 +67,7 @@ def test_a_ready_pr_leads_and_its_page_follows_github(
         web.get_by_role("button", name="Check again").click()
         expect(merge).to_be_hidden()
         expect(web.locator("#view")).to_contain_text("Checks failed on PR #107")
+        expect(web.locator("#view")).to_contain_text("CI failed")
         expect(web.locator("#view")).not_to_contain_text("ready to merge")
         web.go_back()
         expect(first).to_contain_text("Checks failed on PR #107")
@@ -126,7 +136,7 @@ def test_running_and_finished_work_is_marked_everywhere(
         listed = web.locator(".list .work", has_text="Duplicate retries")
         expect(listed).to_contain_text("Working")
         listed.click()
-        expect(web.get_by_role("button", name="Open action")).to_be_visible()
+        expect(web.get_by_role("button", name="Open", exact=True)).to_be_visible()
         for offer in ("Start task", "Plan first"):
             expect(web.locator("#view").get_by_role("button", name=offer)).to_have_count(0)
 
@@ -142,3 +152,18 @@ def test_running_and_finished_work_is_marked_everywhere(
         expect(web).to_have_title("Usage · WADE")
         web.get_by_role("button", name="Today", exact=True).click()
         expect(web.locator(".work", has_text="Duplicate retries")).to_contain_text("Open task")
+
+
+def test_the_count_leaves_out_idle_checkouts(project: Path, tab: Any) -> None:
+    cli("repo", "add", "--as", "client")
+    for name in ("first", "second"):
+        git("worktree", "add", "-q", "-b", name, str(project.parent / name))
+    (project / "change.py").write_text("work\n")
+    with CockpitServer("client", offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
+        current = web.locator(".chip", has_text="Current")
+        expect(web.locator(".quiet summary")).to_have_text("2 other checkouts")
+        expect(current.locator("span")).to_have_text("1")
+        web.locator("#search").fill("second")
+        found = web.locator(".chip", has_text="All results")
+        expect(found.locator("span")).to_have_text("1")
+        expect(web.locator(".list .work")).to_have_count(1)

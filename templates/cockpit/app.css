@@ -75,6 +75,7 @@ nav {display:flex; height:100%; gap:26px; flex:1}
 nav button {height:100%; border-bottom:3px solid transparent; padding-top:3px;
   color:var(--sub); font-size:14px}
 nav button:hover,.text-button:hover {color:var(--ink)}
+nav .unsaved::after {content:""; width:7px; height:7px; border-radius:50%; background:var(--sun)}
 nav [aria-current] {border-color:var(--teal);color:var(--teal);font-weight:650}
 .controls {gap:17px}
 #fresh {color:var(--muted); font-size:13px}

@@ -1,8 +1,8 @@
 // One task, pull request or checkout: where it stands and what comes next.
 import {request} from "./api.js";
 import {
-  $, action, check, clock, copyButton, countOf, div, el, icon, label, link, muted, short, span, stepList, subhead,
-  tag, when,
+  $, action, check, ciLabel, clock, copyButton, countOf, div, el, icon, label, link, muted, sentence, short, span,
+  stepList, subhead, tag, when,
 } from "./dom.js";
 import {describe, jobsFor, openJob} from "./jobs.js";
 import {adoption, launcher, taskPicker} from "./launch.js";
@@ -410,8 +410,8 @@ function checkout(card, row, all) {
 function pullDetails(p, named) {
   const block = el("section", "panel panel-body", subhead("pr", "Pull request"), !named && p.title && el("p", "", p.title), div("between",link(p.key.repository + " #" + p.key.number,p.url),tag(p.state)),
     muted(p.branch + " → " + p.base + " · " + short(p.head)),
-    div("meta",tag("CI " + (p.checks || "unknown"),failing(p) ? "red" : ""),
-      tag(p.open_threads == null ? "Unknown threads" : countOf(p.open_threads, "open thread")),p.decision && tag(label(p.decision))));
+    div("meta",tag(ciLabel(p.checks),failing(p) ? "red" : ""),
+      tag(p.open_threads == null ? "Unknown threads" : countOf(p.open_threads, "open thread")),p.decision && tag(sentence(p.decision))));
   for (const signal of p.signals) {
     if (signal.head === p.head) block.append(muted(signal.name + " · " + signal.result + " · " + when(signal.at)));
   }

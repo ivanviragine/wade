@@ -149,7 +149,8 @@ for tags, older entries, proposal decisions and duplicate checks.
 
 ### Configure a project in Settings
 
-Run `wade ui` in a checkout and open **Settings**. This works before
+Run `wade ui` in a checkout and open **Settings**. A new project starts with the
+tool, checks and tracker WADE found, and says which of them are missing. This works before
 registration. Choose the repository at the left. The editor uses its
 primary checkout, including when you launched from a linked worktree.
 

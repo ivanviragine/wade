@@ -53,6 +53,13 @@ function workButton(card, next) {
   );
 }
 
+// A clean checkout that nothing happened in. It can wait below the queue.
+function idle(card) {
+  const w = card.work;
+  return !running(card) && !card.action && !w.task && !w.pulls.length && !w.commits.length &&
+    !changed(w) && w.local.length > 0 && w.local.every(row => !row.checkpoint && !row.delivery && !row.events.length);
+}
+
 function queue() {
   const search = $("#search").value.trim().toLowerCase();
   const repo = $("#repo").value;
@@ -68,7 +75,7 @@ function queue() {
   };
   const filtered = matches.filter(filters[filter]);
   const tabs = div("tabs", ...Object.entries(filters).map(([name, include]) => {
-    const count = matches.filter(include).length;
+    const count = matches.filter(card => include(card) && (search || !idle(card))).length;
     const label = search && name === "Current" ? "All results" : name;
     const tab = action("chip", () => {filter = name; $("#view").replaceChildren(today()); $(".chip[aria-pressed=true]").focus();}, label, span("", count));
     tab.setAttribute("aria-pressed", filter === name);
@@ -82,12 +89,7 @@ function queue() {
   const next = rest[0]?.action?.actionable && rest.shift();
   if (next) section.append(workButton(next, true));
   const active = [], quiet = [];
-  for (const card of [...busy, ...rest]) {
-    const w = card.work;
-    const idle = !search && !running(card) && !card.action && !w.task && !w.pulls.length && !w.commits.length &&
-      !changed(w) && w.local.length && w.local.every(row => !row.checkpoint && !row.delivery && !row.events.length);
-    (idle ? quiet : active).push(workButton(card, false));
-  }
+  for (const card of [...busy, ...rest]) (!search && idle(card) ? quiet : active).push(workButton(card, false));
   if (active.length) section.append(div("panel list", ...active));
   if (!next && !active.length) section.append(div("panel panel-body",
     el("h2", "", quiet.length ? "No work needs attention" : "No matching work"),

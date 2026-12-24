@@ -261,8 +261,9 @@ def test_wade_uses_its_own_project_contract() -> None:
 
 def test_check_deadline_defaults_to_fifteen_minutes() -> None:
     assert settings().checks.timeout_seconds == 900
-    with pytest.raises(ConfigError, match="timeout_seconds"):
-        settings("checks: {timeout_seconds: 0}")
+    for refused in (0, 86_401):  # Python cannot wait for a very long time.
+        with pytest.raises(ConfigError, match="timeout_seconds"):
+            settings(f"checks: {{timeout_seconds: {refused}}}")
 
 
 def test_specialists_follow_complexity_and_can_be_disabled_individually() -> None:
