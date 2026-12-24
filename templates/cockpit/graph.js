@@ -45,17 +45,17 @@ const place = ({offsetLeft: left, offsetTop: top, offsetWidth: width, offsetHeig
   high: top + height * .3, half: top + height * .47, low: top + height * .68, end: top + height * .87,
 });
 
-// Going on uses the lower side of a node and coming back the upper one, so the two never share a line.
-function onward(a, b, adjacent) {
-  if (a.left === b.left && adjacent) return [[a.middle, a.bottom], [b.middle, b.top]];
-  const from = a.left === b.left ? a.left : a.right, lane = b.left - 15;
-  return [[from, a.low], [lane, a.low], [lane, b.low], [b.left, b.low]];
-}
-
-// Around a stage that only runs when it is needed, on the inside of the usual lane.
+// Around the stages between two in one column, on the inside of the lane that enters it.
 function past(a, b) {
   const lane = b.left - 9;
   return [[a.left, a.end], [lane, a.end], [lane, b.low], [b.left, b.low]];
+}
+
+// Going on uses the lower side of a node and coming back the upper one, so the two never share a line.
+function onward(a, b, adjacent) {
+  if (a.left === b.left) return adjacent ? [[a.middle, a.bottom], [b.middle, b.top]] : past(a, b);
+  const lane = b.left - 15;
+  return [[a.right, a.low], [lane, a.low], [lane, b.low], [b.left, b.low]];
 }
 
 // Two stages take work back, so each has its own lane and its own way in.
@@ -114,7 +114,7 @@ export function createGraph(choose) {
   function add(name) {
     const card = action("flow-card", () => choose(name));
     card.setAttribute("aria-controls", "flow-inspector");
-    card.setAttribute("aria-expanded", "false");
+    card.setAttribute("aria-expanded", String(name === chosen));
     const phase = span("flow-phase", phases[looks[name][0]]);
     const item = el("li", "", phase, card);
     item.dataset.stage = name;

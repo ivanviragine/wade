@@ -23,7 +23,7 @@ export function createRecipes(kit) {
   const {get, set, select, field, label, pair, panel, count, hint, ask, notify, perform, errorText,
     redraw} = kit;
   let recipe, open, scenario, view, trial, graph, facts, inspector, problem, note, result;
-  let turn = 0, project = 0, reads = 0, timer;
+  let turn = 0, project = 0, reads = 0, waiting = null, timer;
 
   const builtins = () => kit.info().defaults.definitions;
   const definitions = () => get("recipes", "definitions") || {};
@@ -265,20 +265,29 @@ export function createRecipes(kit) {
       say("Reading the task and its base branch…", "muted");
       // Every redraw makes a new box and every choice a new read, so a late answer has nowhere to land.
       const current = () => mine === reads && box === result && box.isConnected;
+      const edited = () => JSON.stringify([kit.draft(), scenario]) !== before;
+      waiting = () => {
+        reads++;
+        say("");
+        read.disabled = !scenario.task.trim();
+      };
       try {
         const found = await ask("try_task",
           {...kit.draft(), recipe, task: scenario.task, use_brief: scenario.plan === "brief"});
         if (!current()) return;
-        if (JSON.stringify([kit.draft(), scenario]) !== before) return say(stale);
+        if (edited()) return say(stale);
         scenario.complexity = complexity.value = found.complexity || "";
         scenario.plan = plan.value = found.plan;
         trial = found;
         showTrial();
         schedule(0);
       } catch (error) {
-        if (current()) say(errorText(error));
+        if (current()) say(edited() ? stale : errorText(error));
       } finally {
-        if (mine === reads) read.disabled = !scenario.task.trim();
+        if (mine === reads) {
+          read.disabled = !scenario.task.trim();
+          if (box.isConnected) waiting = null;
+        }
       }
     }, "Preview this task");
     read.disabled = !scenario.task.trim();
@@ -313,7 +322,8 @@ export function createRecipes(kit) {
         choose(chosen);
         set(["recipes", "definitions", chosen], settings);
         redraw();
-        notify("Added to your draft. Map a complexity to " + chosen + ", or choose it when you start a task.");
+        notify("Added to your draft. Map a complexity to " + chosen + ", or choose it when you start a task."
+          + (source === "quick-fix" ? " Only quick-fix itself leaves the PR review optional, so check that stage." : ""));
       });
     }, "Create recipe");
     return div("new-recipe", label("New recipe", name), label("Start from", from), add);
@@ -382,6 +392,11 @@ export function createRecipes(kit) {
 
   return {
     page, changed,
+    // Back from another page. An answer to the last visit no longer applies.
+    returned() {
+      waiting?.();
+      waiting = null;
+    },
     // A different project or a discarded draft. Answers on their way no longer apply.
     reset() {
       project++;

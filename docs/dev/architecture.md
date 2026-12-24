@@ -292,8 +292,10 @@ the bare stages. A way back names the stage that takes over in `to`, and
 the styles placed, so a new stage needs a grid cell in `settings.css` and an icon
 there, not coordinates. `copy_recipe` writes down only what a new name would otherwise
 lose from its source. A task preview passes the draft to `delivery_preview.preview`,
-which keeps the tracker, exclusions and base of the approved settings. A draft is
-never stored or trusted by any of these reads.
+which keeps the tracker, exclusions and base of the approved settings. It also
+passes the rules and tracker of the page's own task list, so a preview never shows
+what that list withholds. Both are checked before the first read and again after
+it. A draft is never stored or trusted by any of these reads.
 
 A job is one browser action in its own process, so it outlives the page and
 the server. `services/jobs.py` holds both sides.

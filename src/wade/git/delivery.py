@@ -11,6 +11,10 @@ from wade.git.repo import GitError
 from wade.utils.gitref import is_valid_git_ref
 
 
+class MissingBaseError(GitError):
+    """The chosen branch is not on origin. The message carries no output from Git."""
+
+
 def origin_fingerprint(root: Path) -> str:
     urls = _read(root, "config", "--get-all", "remote.origin.url", optional=True)
     return hashlib.sha256(urls.encode()).hexdigest()
@@ -83,7 +87,7 @@ def remote_target(root: Path, requested: str | None) -> tuple[str, str, str]:
     base = requested or default
     revision = head if base == default else selected
     if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", revision):
-        raise GitError(f"Cannot find {base!r} on origin. Push it first or correct --base.")
+        raise MissingBaseError(f"Cannot find {base!r} on origin. Push it first or correct --base.")
     if not _read(root, "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}", optional=True):
         # Ask for the branch by name. Some servers refuse a raw object request.
         # An empty refmap leaves the developer's tracking branches untouched.

@@ -211,6 +211,8 @@ def draw(config: DeliveryConfig, recipe: ResolvedRecipe) -> tuple[WorkflowStage,
     )
     moved = Route(when="The base branch moved", then=again, to="checks")
     docs, later = _docs(recipe)
+    optional = recipe.pr_review and recipe.pr_review.optional
+    without = Route(when="You skip the review", then="You can merge without it", to="merge")
     partial = Route(when="Only part of the task is done", then="WADE asks before sharing it")
     found: dict[StageKey, dict[str, object]] = {
         "prepare": _runs(
@@ -225,7 +227,9 @@ def draw(config: DeliveryConfig, recipe: ResolvedRecipe) -> tuple[WorkflowStage,
         else _skipped("Skipped by this recipe"),
         "docs": docs,
         "publish": _runs(
-            "Opens ready for review", routes=(moved, partial), note="Opens ready for review"
+            "Opens ready for review",
+            routes=(moved, partial, *([without] if optional else [])),
+            note="Opens ready for review",
         ),
         "pr_review": _published(recipe.pr_review),
         "merge": _runs(

@@ -569,6 +569,16 @@ def test_trying_a_draft_recipe_respects_every_task_in_an_unfinished_split(
     assert all(call.kwargs["retire"] is False for call in lookup.call_args_list)
 
 
+def test_trying_a_draft_recipe_never_uses_part_of_a_hidden_split(host: Host) -> None:
+    assert "Published" in invoke(*split(host))
+    first, second = (item.task.task_id for item in saved(host).accepted.values())
+    draft = project_setup.resolve_target(host.root).config
+    seen = delivery_preview.preview(host.root, first, draft=draft, extra=Exclusions())
+    assert seen.plan
+    with pytest.raises(ConfigError, match="A task in this plan is excluded"):
+        delivery_preview.preview(host.root, first, draft=draft, extra=Exclusions(tasks=(second,)))
+
+
 def test_retrying_draft_rechecks_remote_after_confirmation(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:

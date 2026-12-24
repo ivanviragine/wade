@@ -568,7 +568,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       if (!mounted) {
         mounted = true;
         load(project?.key);
-      }
+      } else if (!host.isConnected) recipes.returned();
       return host;
     },
     reset() {

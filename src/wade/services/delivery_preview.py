@@ -33,7 +33,7 @@ from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
 from wade.services import associations, personal, requirements
-from wade.services.continuity import task_key
+from wade.services.continuity import task_key, task_scope
 from wade.services.delivery import plan_input, records
 from wade.services.project_setup import preferred_settings, resolve_target
 from wade.utils.http import APIError
@@ -194,7 +194,8 @@ def saved_plan(
 ) -> PlanMatch | None:
     """Look up the most recent decision for this task in the selected tracker.
 
-    `extra` and `retire` apply before recovery instructions. See `check_visibility`.
+    `retire` applies to every lookup here. With `extra`, every saved plan that names this task has
+    to be visible as a whole. Any of them can supply recovery steps, the plan or its draft PR.
     """
     history = records.plans(checkout.common_dir)
     if not history:
@@ -211,6 +212,11 @@ def saved_plan(
             not settings or task_key(checkout, settings.provider, key.task_id) == key
         )
 
+    if extra is not None:
+        for plan in history:
+            if plan.origin == origin and any(matches(*link) for link in plan_links(plan).items()):
+                check_visibility(plan, extra=extra, retire=retire)
+
     for plan in history:
         if plan.origin != origin:
             continue
@@ -224,7 +230,7 @@ def saved_plan(
                 or any(matches(item.task, item.custom_id) for item in plan.accepted.values())
             )
         ):
-            check_visibility(plan, extra=extra, retire=retire)
+            check_visibility(plan, retire=retire)
             raise ConfigError(f"Finish publication with wade plan --resume {plan.id} --publish.")
         for item in plan.accepted.values():
             if (not explicit or item.base_branch == explicit.base) and matches(
@@ -253,7 +259,7 @@ def saved_plan(
             and matches(plan.task, plan.custom_id)
             and (plan.bundle or plan_input.pending(plan) is not None)
         ):
-            check_visibility(plan, extra=extra, retire=retire)
+            check_visibility(plan, retire=retire)
             raise ConfigError(
                 f"A revised plan awaits review. Continue with wade plan --resume {plan.id}."
             )
@@ -314,10 +320,11 @@ def preview(
     plan_requested: bool = False,
     draft: DeliveryConfig | None = None,
     extra: Exclusions | None = None,
+    listed: TaskKey | None = None,
 ) -> Preview:
     """`draft` tries unsaved settings. Only the settings page passes one, to show the result.
 
-    `extra` holds filters that are not committed yet. See `resolve_task`.
+    That page also passes the filters (`extra`) and identity (`listed`) its task list goes by.
     """
     checkout = snapshot(path).checkout
     explicit = resolve_target(path, explicit=base) if base is not None else None
@@ -347,6 +354,15 @@ def preview(
     if draft:
         target = _trying(target, draft)
     config = target.config
+    if listed and (listed.provider, listed.scope) != (
+        config.provider.name,
+        task_scope(checkout, config.provider),
+    ):
+        # The same ID can be another task there. Say so before reading it.
+        raise ConfigError(
+            f"origin/{target.base} uses another tracker than this checkout. "
+            "Publish these settings there before trying a task."
+        )
     task, key, custom_id, list_id = resolve_task(checkout, config, task_id, extra=extra)
     if (
         prior

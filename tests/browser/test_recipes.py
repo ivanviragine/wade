@@ -177,6 +177,9 @@ def test_fix_a_recipe_that_the_project_refuses(
         web.get_by_label("New recipe name").fill("tiny")
         web.get_by_role("button", name="Create recipe").click()
         expect(recipe).to_have_value("tiny")
+        expect(
+            web.get_by_text("Only quick-fix itself leaves the PR review optional")
+        ).to_be_visible()
         # The copy includes the unsaved change, and a recipe can pick two proposals.
         expect(plan).to_have_class("flow-stage is-runs")
         compare = web.locator(".flow-stage[data-stage=compare]")
@@ -224,8 +227,12 @@ def test_the_edges_meet_the_nodes_at_every_width(project: Path, tab: Any, width:
         web.get_by_role("button", name="Settings", exact=True).click()
         web.get_by_role("button", name="Recipes", exact=True).click()
         expect(edge(web, "publish", "pr_review")).to_have_count(1)
-        misses = web.evaluate(MISSES)
-        assert misses == []
+        assert web.evaluate(MISSES) == []
+        # The merge can follow either the optional review or the pull request itself.
+        web.get_by_label("Recipe", exact=True).select_option("quick-fix")
+        expect(edge(web, "publish", "merge")).to_have_count(1)
+        expect(edge(web, "pr_review", "merge")).to_have_count(1)
+        assert web.evaluate(MISSES) == []
         assert web.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
@@ -237,7 +244,7 @@ def test_a_late_answer_never_lands_in_another_visit(
     with (
         CockpitServer(None, offline=False, quota=None) as ui,
         browser(ui),
-        tab(ui, refusals=2) as web,
+        tab(ui, refusals=3) as web,
     ):
         web.get_by_role("button", name="Settings", exact=True).click()
         recipes = web.get_by_role("button", name="Recipes", exact=True)
@@ -279,6 +286,14 @@ def test_a_late_answer_never_lands_in_another_visit(
         expect(recipe).to_have_value("mine")
         expect(review).to_be_enabled()
 
+        # The open stage stays open, for a screen reader too.
+        write = web.locator("[data-stage=write] .flow-card")
+        write.click()
+        web.get_by_role("button", name="Project", exact=True).click()
+        recipes.click()
+        expect(write).to_have_attribute("aria-expanded", "true")
+        expect(web.locator("#flow-inspector")).to_be_visible()
+
         facts = web.locator(".flow-result")
         preview = web.get_by_role("button", name="Preview this task")
         task = web.get_by_label("Task", exact=True)
@@ -301,6 +316,26 @@ def test_a_late_answer_never_lands_in_another_visit(
         expect(preview).to_be_disabled()
         finish(latest)
         expect(preview).to_be_enabled()
+        web.get_by_label("Task", exact=True).fill("42")
+
+        # Leaving Settings ends the question, even though the page itself is kept.
+        preview.click()
+        away = waiting(5)
+        web.get_by_role("button", name="Today", exact=True).click()
+        web.get_by_role("button", name="Settings", exact=True).click()
+        expect(preview).to_be_enabled()
+        finish(away)
+        expect(facts).to_be_empty()
+        expect(web.get_by_text("Reading the task")).to_have_count(0)
+
+        # A refusal of the earlier draft would point at a mistake that may be gone.
+        web.get_by_label("Task", exact=True).fill("404")
+        preview.click()
+        refusal = waiting(6)
+        web.locator("#flow-inspector").get_by_label("Maximum repairs").fill("3")
+        finish(refusal)
+        expect(web.get_by_text("The settings changed")).to_be_visible()
+        expect(web.get_by_text("Cannot read markdown task")).to_have_count(0)
         web.get_by_label("Task", exact=True).fill("42")
 
         # An edit on another tab retires the facts, because they describe the earlier draft.

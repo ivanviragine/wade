@@ -109,6 +109,8 @@ def test_every_way_back_leads_to_an_earlier_stage_that_runs() -> None:
         order = list(stages)
         for key, targets in back(stages).items():
             for target in targets:
+                if (key, target) == ("publish", "merge"):
+                    continue  # An optional PR review can be skipped, which leads forward.
                 assert order.index(target) < order.index(key)
                 assert stages[target].state == "runs"
 
@@ -138,6 +140,13 @@ def test_a_chosen_proposal_skips_the_writer() -> None:
     assert (write.state, write.fixed) == ("optional", False)
     assert "Only if you choose neither proposal" in write.lines[0]
     assert (draw()["write"].state, draw()["write"].fixed) == ("runs", True)
+
+
+def test_an_optional_pr_review_can_be_skipped_on_the_way_to_the_merge() -> None:
+    def skips(stages: dict[str, WorkflowStage]) -> bool:
+        return any(route.to == "merge" for route in stages["publish"].routes)
+
+    assert skips(draw(name="quick-fix")) and not skips(draw())
 
 
 def test_a_moved_base_repeats_only_what_the_recipe_runs() -> None:

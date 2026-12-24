@@ -20,7 +20,10 @@ from tests.integration.test_delivery_preview import RULES, approve, git, publish
 from wade.cli.main import app
 from wade.config.recipes import parse_settings
 from wade.git.checkout import checkout_locations
+from wade.git.delivery import MissingBaseError
+from wade.git.repo import GitError
 from wade.models.recipe import AcceptedPlan
+from wade.providers.clickup import MissingClickUpTokenError
 from wade.services import delivery_preview, preferences
 from wade.services.cockpit_server import CockpitServer
 
@@ -231,37 +234,33 @@ def test_a_hidden_task_file_is_never_read(
     read.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("problem", "shown"),
+    [
+        (ValueError("A GitHub issue ID must be a positive decimal number."), True),
+        (MissingClickUpTokenError("Set TEAM_TOKEN to use ClickUp."), True),
+        (MissingBaseError("Cannot find 'trunk' on origin."), True),
+        # These can quote what Git or the provider sent.
+        (GitError("fatal: secret payload"), False),
+        (json.JSONDecodeError("Expecting value", "secret payload", 0), False),
+    ],
+)
 def test_a_task_that_cannot_be_read_says_why(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path, monkeypatch: pytest.MonkeyPatch, problem: Exception, shown: bool
 ) -> None:
     publish_config(project, RULES)
     approve(project, monkeypatch)
-    problem: list[Exception] = [ValueError("A GitHub issue ID must be a positive decimal number.")]
-    monkeypatch.setattr(delivery_preview, "resolve_task", Mock(side_effect=lambda *a, **k: fail()))
-
-    def fail() -> None:
-        raise problem[0]
-
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
         refresh(tab)
         ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
-        said = refused(tab, "try_task", task="abc", recipe="feature", **ask)
-        assert "positive decimal number" in said
-        monkeypatch.undo()
-        monkeypatch.chdir(project)
-        monkeypatch.setenv("HOME", str(project.parent))
         said = refused(tab, "try_task", task="4 2", recipe="feature", **ask)
-        assert "task" in said.lower() and "4 2" in said
-        monkeypatch.setattr(
-            delivery_preview, "resolve_task", Mock(side_effect=lambda *a, **k: fail())
-        )
-        # A parser error can quote what the provider sent.
-        problem[0] = json.JSONDecodeError("Expecting value", "secret payload", 0)
-        reply = tab.post(
-            "/api/settings",
-            json={"action": "try_task", "project": ".", "task": "42", "recipe": "feature", **ask},
-        )
-        assert reply.status_code >= 400 and "Expecting value" not in reply.text
+        assert "4 2" in said
+        monkeypatch.setattr(delivery_preview, "resolve_task", Mock(side_effect=problem))
+        body = {"action": "try_task", "project": ".", "task": "42", "recipe": "feature", **ask}
+        reply = tab.post("/api/settings", json=body)
+        assert reply.status_code >= 400
+        assert (str(problem) in reply.text.replace("\\u0027", "'")) == shown
+        assert "secret" not in reply.text
 
 
 def test_trying_a_draft_leaves_the_setup_approval_alone(
@@ -314,11 +313,47 @@ def test_an_id_from_another_task_list_is_refused(
     assert moved != RULES
     (project / ".wade.yml").write_text(moved)
     git(project, "commit", "-am", "Move the task list")
+    read = Mock(side_effect=AssertionError("Another task"))
+    monkeypatch.setattr("wade.providers.markdown.MarkdownIssueProvider.read_task", read)
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
         refresh(tab)
         ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
         said = refused(tab, "try_task", task="42", recipe="feature", **ask)
-        assert "another tracker" in said and "Duplicate" not in said
+        assert "another tracker" in said
+    read.assert_not_called()
+
+
+def test_a_filter_committed_only_here_still_counts(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish_config(project, RULES)
+    (project / ".wade.yml").write_text(RULES + "exclude: {tasks: ['42']}\n")
+    git(project, "commit", "-am", "Hide a task")
+    # The task list keeps following the committed settings, whatever the file says now.
+    (project / ".wade.yml").write_text(RULES)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
+        assert "excluded" in refused(tab, "try_task", task="42", recipe="feature", **ask)
+
+
+def test_a_filter_added_during_a_slow_read_counts(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish_config(project, RULES)
+    approve(project, monkeypatch)
+    resolve = delivery_preview.resolve_task
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        (project / ".wade.yml").write_text(RULES + "exclude: {tasks: ['42']}\n")
+        return resolve(*args, **kwargs)
+
+    monkeypatch.setattr(delivery_preview, "resolve_task", slow)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
+        said = refused(tab, "try_task", task="42", recipe="feature", **ask)
+        assert "changed" in said and "Duplicate" not in said
 
 
 def test_a_linked_document_hidden_here_is_never_read(
@@ -333,11 +368,15 @@ def test_a_linked_document_hidden_here_is_never_read(
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
         refresh(tab)
 
-        def requirements() -> str:
-            ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
-            facts = settings(tab, "try_task", task="42", recipe="feature", **ask)["facts"]
-            return next(fact["value"] for fact in facts if fact["label"] == "Requirements")
+        def attempt(patch: dict[str, Any]) -> tuple[str, bool]:
+            ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": patch}
+            trial = settings(tab, "try_task", task="42", recipe="feature", **ask)
+            facts = {fact["label"]: fact["value"] for fact in trial["facts"]}
+            return facts["Requirements"], "command" in trial
 
-        assert "SPEC.md" in requirements() and "Excluded" not in requirements()
+        said, repeatable = attempt({})
+        assert "SPEC.md" in said and "Excluded" not in said and repeatable
         (project / ".wade.yml").write_text(RULES + "exclude: {paths: [SPEC.md]}\n")
-        assert "Excluded" in requirements()
+        # The draft drops the filter, so the published settings would read the document.
+        said, repeatable = attempt({"exclude": None})
+        assert "Excluded" in said and not repeatable
