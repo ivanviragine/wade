@@ -16,7 +16,7 @@ addEventListener("beforeunload", e => {
 });
 
 // The Today filter carries over. Settings opens the same page with the assistant's options showing.
-export function askFrankie(options) {
+export function askWade(options) {
   if (options) {
     kept.repo = options.repo;
     kept.choice = options.choice;
@@ -24,10 +24,10 @@ export function askFrankie(options) {
   } else {
     kept.open = true;
   }
-  go("frankie");
+  go("ask");
 }
 
-export function frankiePage() {
+export function askPage() {
   const job = jobById(kept.job);
   if (job && !job.live) {
     // It used this question and assistant. Anything entered since then is for the next conversation.
@@ -36,15 +36,15 @@ export function frankiePage() {
     kept.job = null;
   }
   const body = div("", muted("Reading your assistants…"));
-  load(body, "frankie", {action: "read"}, draw);
+  load(body, "ask", {action: "read"}, draw);
   return el("section", "panel panel-body plan-form", div("stack", muted("Ask what to pick up next, what blocks a release "
-    + "or which AI tool has room left. Frankie starts from the ranking in Today."), body));
+    + "or which AI tool has room left. WADE starts from the ranking in Today."), body));
 }
 
 function draw({settings, repo}) {
   const installed = Object.keys(settings.tools);
   if (!installed.length) {
-    return [el("p", "gap", "Install an interactive AI tool first, or use the Frankie skill in your current assistant.")];
+    return [el("p", "gap", "Install an interactive AI tool first, or use the wade-ask skill in your current assistant.")];
   }
   const names = projects().map(source => source.project);
   if (!names.includes(kept.repo)) kept.repo = "";
@@ -79,7 +79,7 @@ function draw({settings, repo}) {
   show();
   const send = async (name, extra) => {
     if (name === "ask") kept.sent = {question: kept.question, choice: JSON.stringify(kept.choice)};
-    await begin("frankie", {action: name, choice, ...extra}, form, output, name === "ask" && kept);
+    await begin("ask", {action: name, choice, ...extra}, form, output, name === "ask" && kept);
     form.disabled = false;  // A second conversation can start beside the first.
   };
   const options = el("details", "", summary, field("AI tool", picker), model, effort,

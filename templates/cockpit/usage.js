@@ -153,7 +153,7 @@ document.addEventListener("visibilitychange", syncAccounts);
 
 const LEVELS = [50, 60, 70, 80, 90, 95];
 
-// Frankie watches these limits on every page, and outside the browser, once a level is set.
+// WADE watches these limits on every page, and outside the browser, once a level is set.
 function alertChoice(changed) {
   const box = div("alert-choice", muted("Reading your alerts…"));
   const note = muted("");
@@ -178,10 +178,10 @@ function alertChoice(changed) {
         note.textContent = "Could not save this. Try again.";
       }
     });
-    box.replaceChildren(icon("frankie"), field("Tell me when a limit reaches", picker));
+    box.replaceChildren(icon("wade"), field("Tell me when a limit reaches", picker));
     if (!note.textContent) {
-      note.textContent = desktop ? "Frankie sends a desktop notification and shows it in this page."
-        : "This computer shows no desktop notifications. Frankie tells you in this page.";
+      note.textContent = desktop ? "WADE sends a desktop notification and shows it in this page."
+        : "This computer shows no desktop notifications. WADE tells you in this page.";
     }
   }
   request("alerts", {action: "read"}).then(draw, () => { box.replaceChildren(muted("Alert settings unavailable.")); });

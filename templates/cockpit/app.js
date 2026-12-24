@@ -6,7 +6,7 @@ import {coverage, standup} from "./evidence.js";
 import {currentJob, follow, watchJobs} from "./jobs.js";
 import {createSettings} from "./settings.js";
 import {cardFor, go, projects, state} from "./state.js";
-import {askFrankie, frankiePage} from "./frankie.js";
+import {askWade, askPage} from "./ask.js";
 import {newPlanPage, planJobsChanged, planPage, plansPage, planTaskPage} from "./plans.js";
 import {leaveTasks, newTaskPage, taskJobsChanged, taskPage, taskProject, tasksPage} from "./tasks.js";
 import {resetToday, today} from "./today.js";
@@ -46,7 +46,7 @@ const pages = {today, tasks: tasksPage, plans: plansPage, standup, usage, source
 
 // Pages without a tab of their own, and the tab they belong to.
 const parents = {
-  work: "today", frankie: "today", plan: "plans", "new-plan": "plans", "plan-task": "plans", task: "tasks", "new-task": "tasks",
+  work: "today", ask: "today", plan: "plans", "new-plan": "plans", "plan-task": "plans", task: "tasks", "new-task": "tasks",
 };
 const inside = {
   work: key => {
@@ -57,9 +57,9 @@ const inside = {
     return card ? workPage(card)
       : muted("This work is no longer in the current view. It may be finished, moved or filtered out.");
   },
-  frankie: () => {
-    heading("Frankie terminal");
-    return frankiePage();
+  ask: () => {
+    heading("Ask WADE");
+    return askPage();
   },
   plan: planPage,
   "plan-task": (project, id) => {
@@ -104,8 +104,8 @@ function render() {
   $("#back").hidden = !parent;
   $("#date").hidden = Boolean(parent) || ["settings", "plans", "tasks"].includes(page);
   $("#filters").hidden = page !== "today";
-  $("#frankie").hidden = false;
-  $("#frankie-setup").hidden = page !== "settings";
+  $("#ask").hidden = false;
+  $("#ask-setup").hidden = page !== "settings";
   leaveWork();
   leaveTasks();
   view.replaceChildren(parent ? inside[page](key, more) : pages[page]());
@@ -128,8 +128,8 @@ $(".brand").onclick = () => {
 };
 $(".search").prepend(icon("search"));
 $("#refresh").prepend(icon("refresh"));
-$("#frankie-setup").onclick = () => askFrankie();
-// Give Frankie the page's identity without scraping a form, private address or terminal.
+$("#ask-setup").onclick = () => askWade();
+// Give the chat the page's identity without scraping a form, private address or terminal.
 const ask = initChat(() => {
   const {page, key, more} = address();
   const job = currentJob();
@@ -187,7 +187,7 @@ async function refresh() {
     // verified scope, so its previous work and reports must go away together.
     state.data = null;
     state.reports = new Map();
-    $("#filters").hidden = $("#frankie").hidden = $("#frankie-setup").hidden = true;
+    $("#filters").hidden = $("#ask").hidden = $("#ask-setup").hidden = true;
     $("#repo").replaceChildren();
     $("#fresh").textContent = "";
     title.textContent = "Today";

@@ -106,9 +106,9 @@ provider read establishes the PR state.
 The [personal commands](skills-system.md#personal-commands) use this same
 installation and command layer.
 
-### Frankie
+### Ask WADE
 
-`services/frankie.py` projects the first twelve `daily.collect` actions into
+`services/ask.py` projects the first twelve `daily.collect` actions into
 an advisory briefing. Keep the original order, source timestamps, partial
 coverage and number omitted. Matching a task uses the action's exact work
 index. The assistant can use the existing daily views and explicit personal
@@ -116,21 +116,21 @@ tracker reads to answer follow-ups. `project_tasks.project` verifies the
 registered primary checkout for `--repo` before using that connection.
 Unscoped task reads and delivery retain their project settings.
 
-`wade config frankie` stores a validated tool choice in
-`~/.wade/personal/frankie.json`. Without that file it reads `oracle.json`, from
+`wade config ask` stores a validated tool choice in
+`~/.wade/personal/ask.json`. Without that file it reads `oracle.json`, from
 before the rename. Only an interactive Crossby adapter that
 accepts an initial message can host a standalone conversation. Resolve
-`--repo .` before launch. The page asks through `/api/frankie` and
-`services/cockpit_frankie.py`. Saving a choice or opening a terminal session is a
+`--repo .` before launch. The page asks through `/api/ask` and
+`services/cockpit_ask.py`. Saving a choice or opening a terminal session is a
 job under `~/.wade/delivery/jobs/`, with a command as the fallback. A page
 started with `--repo` lists only the conversations about that repository. The
-job opens `services/frankie_session.py` in its terminal, which refuses any
+job opens `services/ask_session.py` in its terminal, which refuses any
 other parent process. The existing
 assistant can use the same skill with no new session. See the
 [personal commands](skills-system.md#personal-commands).
 
 The native drawer sends one bounded turn to `/api/chat` on an attended,
-online server. `services/frankie_chat.py` reuses the filtered local and
+online server. `services/ask_chat.py` reuses the filtered local and
 cached daily view. It offers the model one optional lookup through
 `project_tasks` and supplies the result in a second call. The Tasks page
 uses its project tracker. Other pages use the personal queue. Match
@@ -434,7 +434,7 @@ browser-selected arguments. A separate lock allows one online probe at a time
 without holding up delivery actions. The browser checks on entry to Usage
 and schedules the next check one minute after the previous request finishes.
 Leave the timer stopped when paused, offline, on another page or in a hidden
-tab. The alert check and Frankie have their own schedule. Reuse an in-flight read across renders. On error, label any previous
+tab. The alert check and the chat have their own schedule. Reuse an in-flight read across renders. On error, label any previous
 readings with their last successful check time. A full dashboard refresh
 discards cached readings. Keep provider identities out of the display models.
 

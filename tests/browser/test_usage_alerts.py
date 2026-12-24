@@ -1,4 +1,4 @@
-"""Pick a level, get told on every page, and ask Frankie what to use instead."""
+"""Pick a level, get told on every page, and ask WADE what to use instead."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from crossby.models.ai import AIToolID
 from crossby.models.usage import AccountUsage, QuotaWindow, UsageStatus
 from playwright.sync_api import expect
 
-from tests.integration.test_frankie_chat import reply
+from tests.integration.test_ask_chat import reply
 from tests.integration.test_jobs import Page as Api
 from wade.utils import desktop
 
@@ -63,20 +63,21 @@ def test_a_level_brings_a_warning_that_leads_to_advice(
         expect(alerts).to_contain_text("Codex is at 96%")
         expect(alerts).to_contain_text("Grok Build and Claude Code have more room.")
         expect(web.locator("progress.amber")).to_have_count(1)
-        assert notify.call_args.args[0] == "Frankie · Codex is at 96%"
+        assert notify.call_args.args[0] == "WADE · Codex is at 96%"
         web.get_by_role("button", name="Tasks", exact=True).click()
         web.set_viewport_size({"width": 375, "height": 760})
         assert web.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        alerts.get_by_role("button", name="Ask Frankie").click()
+        alerts.get_by_role("button", name="Ask WADE").click()
         chat = web.locator("#chat")
-        entry = chat.get_by_label("Message Frankie")
+        entry = chat.get_by_label("Message WADE")
         question = "Codex is at 96%. Which AI tool should I use for my next tasks?"
         expect(entry).to_have_value(question)
         expect(chat.get_by_role("button", name="Send")).to_be_enabled()
         entry.press("Enter")
         expect(chat).to_contain_text("Use Grok until Codex resets.")
+        expect(chat.locator(".by")).to_have_text("WADE · via Claude Code")
         assert '"used_percent": 96' in ask.call_args.args[0].prompt
-        chat.get_by_role("button", name="Close Frankie").click()
+        chat.get_by_role("button", name="Close chat").click()
         alerts.get_by_role("button", name="Dismiss").click()
         expect(alerts).to_be_hidden()
         web.reload()

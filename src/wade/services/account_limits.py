@@ -1,4 +1,4 @@
-"""One reader for AI account limits, shared by Usage, Frankie and the warnings."""
+"""One reader for AI account limits, shared by Usage, the chat and the warnings."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from crossby.ai_tools import account_usage
 from crossby.models.ai import AIToolID
 from crossby.models.usage import AccountUsage, QuotaWindow, UsageStatus
 
-from wade.models.frankie_chat import Limit, ToolLimits
+from wade.models.ask_chat import Limit, ToolLimits
 
 Readings = list[tuple[AIToolID, AccountUsage]]
 _SPAN = re.compile(r"(\d+)\s*(h|hours?|d|days?)")
@@ -75,7 +75,7 @@ def label(usage: AccountUsage, window: QuotaWindow) -> str:
 
 
 def summary(readings: Readings, now: datetime) -> tuple[ToolLimits, ...]:
-    """What Frankie may read. Leave out plans, charges and every provider ID."""
+    """What the assistant may read. Leave out plans, charges and every provider ID."""
     return tuple(
         ToolLimits(
             tool=tool,

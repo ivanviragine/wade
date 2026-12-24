@@ -1,9 +1,9 @@
 ---
 name: {name}
-description: Ask Frankie, WADE's butler, to choose work, compare AI tools by remaining quota, trace blockers, explore tasks, report a bug or create a task across registered projects in this conversation.
+description: Ask WADE what to work on, compare priorities or AI tools by remaining quota, trace blockers, explore tasks, report a bug or create a task across registered projects in this conversation.
 ---
 
-# Frankie, WADE's butler
+# Ask WADE
 
 Answer here using the current assistant. Use this WADE installation. An in-tool shortcut includes the briefing arguments below. In a standalone workspace use the exact briefing command supplied at launch.
 
@@ -11,7 +11,7 @@ Answer here using the current assistant. Use this WADE installation. An in-tool 
 {command}
 ```
 
-Start with that briefing for prioritization. For a specific question go directly to the relevant read. Keep any requested `--repo ALIAS` on every read. In a project use `--repo .` for “here”. Otherwise the briefing spans registered projects. If there is no coverage, explain how to register a checkout with `wade repo add .`. Never launch another Frankie.
+Start with that briefing for prioritization. For a specific question go directly to the relevant read. Keep any requested `--repo ALIAS` on every read. In a project use `--repo .` for “here”. Otherwise the briefing spans registered projects. If there is no coverage, explain how to register a checkout with `wade repo add .`. Never run `ask` without `--json` here. It starts another assistant.
 
 - Use `today --json` for work beyond the shortlist, PR evidence and checkpoints. Check coverage, time and omissions before concluding nothing else exists. With an offline request use only the briefing and daily views with `--offline`.
 - The personal queue can be empty while the team has open work. For backlog questions or when nothing fits, check `task list --repo ALIAS --deps --json` on the relevant projects from coverage. Raise `--limit` as needed. Distinguish available options from work assigned to the developer.

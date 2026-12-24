@@ -68,7 +68,7 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
     inventory = cli("repo", "list")
     commands = {}
     for host, prefix, sep in ((".claude", "/", ":"), (".agents", "$", ":"), (".cursor", "/", "-")):
-        for intent in ("", "status", "today", "next", "standup", "frankie"):
+        for intent in ("", "status", "today", "next", "standup", "ask"):
             directory = "wade" + ("-" + intent if intent else "")
             file = home / host / "skills" / directory / "SKILL.md"
             _, meta, body = file.read_text().split("---", 2)
@@ -85,12 +85,12 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
             assert prefix + name in output and prefix + name in inventory
             command = shlex.split(body.split("```sh\n")[1].split("\n")[0])
             args = [intent] if intent else []
-            if intent == "frankie":
+            if intent == "ask":
                 args.append("--json")
-            if intent in ("", "frankie"):
+            if intent in ("", "ask"):
                 assert "task create --repo ALIAS --preview --json" in body
                 assert "task create --repo ALIAS --apply ID --json" in body
-            if intent == "frankie":
+            if intent == "ask":
                 usage = shlex.split(body.split("```sh\n")[2].split("\n")[0])
                 assert usage[1:] == ["usage", "--json"] and Path(usage[0]).is_file()
             assert command == [sys.executable, "-I", "-m", "wade", *args]
@@ -134,8 +134,8 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
     invoke_skill(".agents", "", "park", "--next", "Check retry")
     cli("activity", "off")
     assert len(list(home.glob(".*/skills/wade*/SKILL.md"))) == 18
-    assert facts(invoke_skill(".agents", "frankie", "--offline")) == facts(
-        cli("frankie", "--json", "--offline")
+    assert facts(invoke_skill(".agents", "ask", "--offline")) == facts(
+        cli("ask", "--json", "--offline")
     )
     assert "Check retry" in invoke_skill(".claude", "", "resume", "001")
     for host, intent in (
@@ -219,7 +219,7 @@ def test_a_refresh_replaces_the_shortcut_from_before_the_rename(home: Path) -> N
     assert [file.read_text() for file in home.glob(".*/skills/wade-oracle/SKILL.md")] == [
         "my own version"
     ]
-    assert len(list(home.glob(".*/skills/wade-frankie/SKILL.md"))) == 3
+    assert len(list(home.glob(".*/skills/wade-ask/SKILL.md"))) == 3
     assert all("oracle" not in skills.digests for skills in personal.registry().skills)
 
 

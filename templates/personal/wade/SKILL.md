@@ -11,9 +11,9 @@ Use the developer's checkout. Append the requested arguments to this installed c
 {command}
 ```
 
-For Frankie, compare priorities and explore blockers here with the [Frankie skill](../wade-frankie/SKILL.md). Use `frankie --json` for its shortlist. Never start a nested assistant. Use `config frankie --json` to inspect the personal standalone tool, model and effort. Changing them requires a terminal decision with `config frankie --tool TOOL [--model MODEL] [--effort LEVEL]`.
+To choose work, compare priorities and explore blockers here with the [ask skill](../wade-ask/SKILL.md). Use `ask --json` for its shortlist. Never start a nested assistant. Use `config ask --json` to inspect the personal standalone tool, model and effort. Changing them requires a terminal decision with `config ask --tool TOOL [--model MODEL] [--effort LEVEL]`.
 
-For “file this bug” or “create a task”, follow [Create a task in this conversation](../wade-frankie/SKILL.md#create-a-task-in-this-conversation). Use `task create --repo ALIAS --preview --json` with the title and details. Show the exact destination and contents. Wait for the developer's explicit yes to this preview before repeating the exact same title, description and labels with `task create --repo ALIAS --apply ID --json`. If in-tool creation is off, keep the draft and offer browser or terminal approval. Never start delivery or link the branch as part of creation.
+For “file this bug” or “create a task”, follow [Create a task in this conversation](../wade-ask/SKILL.md#create-a-task-in-this-conversation). Use `task create --repo ALIAS --preview --json` with the title and details. Show the exact destination and contents. Wait for the developer's explicit yes to this preview before repeating the exact same title, description and labels with `task create --repo ALIAS --apply ID --json`. If in-tool creation is off, keep the draft and offer browser or terminal approval. Never start delivery or link the branch as part of creation.
 
 ## Configure a project
 

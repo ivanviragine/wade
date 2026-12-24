@@ -13,7 +13,7 @@ from wade.models.activity import Host, HostInstall, PersonalSkills
 from wade.services.personal import PersonalError
 from wade.utils.templates import get_templates_dir
 
-_INTENTS = ("", "status", "today", "next", "standup", "frankie")
+_INTENTS = ("", "status", "today", "next", "standup", "ask")
 _RETIRED = ("oracle",)  # Earlier names. A refresh removes our unmodified copies.
 
 
@@ -47,20 +47,20 @@ def _usage_command() -> str:
     return shlex.join([str(beside) if beside.is_file() else "crossby", "usage"])
 
 
-def frankie_skill(host: Host | None = None) -> str:
+def ask_skill(host: Host | None = None) -> str:
     """Only an in-tool shortcut carries its own first read. The workspace is scope-neutral."""
-    text = (get_templates_dir() / "personal" / "frankie.md").read_text(encoding="utf-8")
+    text = (get_templates_dir() / "personal" / "ask.md").read_text(encoding="utf-8")
     args = [sys.executable, "-I", "-m", "wade"]
     if host:
-        args += ["frankie", "--json"]
-    name = _name(host, "frankie") if host else "wade-frankie"
+        args += ["ask", "--json"]
+    name = _name(host, "ask") if host else "wade-ask"
     text = text.replace("{name}", name).replace("{usage}", _usage_command())
     return text.replace("{command}", shlex.join(args))
 
 
 def _render(host: Host, intent: str) -> bytes:
-    if intent == "frankie":
-        return frankie_skill(host).encode()
+    if intent == "ask":
+        return ask_skill(host).encode()
     folder = get_templates_dir() / "personal"
     file = folder / ("shortcut.md" if intent else "wade/SKILL.md")
     command = shlex.join([sys.executable, "-I", "-m", "wade"])

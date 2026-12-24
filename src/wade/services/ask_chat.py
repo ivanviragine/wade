@@ -1,4 +1,4 @@
-"""Read-only Frankie turns. The browser owns the transcript and any editable draft."""
+"""Read-only chat turns. The browser owns the transcript and any editable draft."""
 
 from __future__ import annotations
 
@@ -15,9 +15,8 @@ from pydantic import ValidationError
 from wade.config.loader import ConfigError
 from wade.config.recipes import recipe_names, resolve_recipe
 from wade.models.activity import Registration
-from wade.models.cockpit import Outcome
-from wade.models.frankie import FrankieChoice
-from wade.models.frankie_chat import (
+from wade.models.ask import AskChoice
+from wade.models.ask_chat import (
     REQUEST,
     Busy,
     Draft,
@@ -29,14 +28,15 @@ from wade.models.frankie_chat import (
     Stop,
     Turn,
 )
+from wade.models.cockpit import Outcome
 from wade.models.run import Attempt
 from wade.models.task import Complexity
 from wade.services import (
     account_limits,
+    ask,
     cockpit_actions,
     cockpit_targets,
     daily,
-    frankie,
     personal,
     project_tasks,
 )
@@ -51,14 +51,14 @@ _USAGE_AGE = 300.0  # Limits move slowly. A chat should not wait for them at eve
 _PROJECTS = 5
 
 
-def _ask(choice: FrankieChoice, prompt: str, cancel: threading.Event) -> Response:
+def _ask(choice: AskChoice, prompt: str, cancel: threading.Event) -> Response:
     """One fresh read-only call. Only a final, validated response can become a draft."""
     if cancel.is_set():
         raise ConfigError("Stopped.")
-    with TemporaryDirectory(prefix="wade-frankie-") as folder:
+    with TemporaryDirectory(prefix="wade-ask-") as folder:
         request = runtime.request(choice, Path(folder), prompt, schema=Response)
         request = request.model_copy(update={"timeout_seconds": 180.0})
-        attempt = Attempt(stage="frankie_chat", participant=choice, material="")
+        attempt = Attempt(stage="ask_chat", participant=choice, material="")
         try:
             return runtime.collect(attempt, Response, lambda: api.ask(request, cancel=cancel))
         except DeliveryError:
@@ -70,7 +70,7 @@ def _ask(choice: FrankieChoice, prompt: str, cancel: threading.Event) -> Respons
             ) from None
         finally:
             attempt.finished = datetime.now(UTC)
-            root = Path.home() / ".wade" / "frankie"
+            root = Path.home() / ".wade" / "ask"
             runtime.record_usage(root, root, attempt)
 
 
@@ -155,7 +155,7 @@ def answer(repo: str | None, turn: Turn, cancel: threading.Event, limits: Limits
         raise ConfigError("Choose Claude Code or Codex for chat.")
     if not turn.question.strip():
         raise ConfigError("Enter a question.")
-    frankie.adapter_for(turn.choice)
+    ask.adapter_for(turn.choice)
     fixed = daily.selection(repo).alias if repo else None
     if fixed and turn.repo and fixed != turn.repo:
         raise ConfigError("Use this page's repository.")
@@ -165,13 +165,13 @@ def answer(repo: str | None, turn: Turn, cancel: threading.Event, limits: Limits
         raise ConfigError("This page belongs to another project. Check the scope.")
     # Reapply local exclusions. Reuse the tracker's cache from Today for ordinary turns.
     view = daily.collect(scope, offline=True)
-    summary = frankie.summarize(view)
+    summary = ask.summarize(view)
     facts = turn.model_dump(mode="json", include={"question", "history", "page", "draft"})
     facts["projects"] = sorted(projects)
     facts["today"] = summary.model_dump(mode="json", exclude_none=True)
     facts["recipes"] = _recipes(projects, turn.page.project)
     facts["usage"] = _usage(limits)
-    prompt = load_prompt_template("frankie-chat.md") + "\n" + json.dumps(facts, ensure_ascii=False)
+    prompt = load_prompt_template("ask-chat.md") + "\n" + json.dumps(facts, ensure_ascii=False)
     response = _ask(turn.choice, prompt, cancel)
     if response.lookup and not cancel.is_set():
         on_tasks = turn.page.project_tracker and response.lookup.project == turn.page.project
@@ -182,7 +182,9 @@ def answer(repo: str | None, turn: Turn, cancel: threading.Event, limits: Limits
     if cancel.is_set():
         raise ConfigError("Stopped.")
     if not response.answer.strip() or len(response.answer) > 16000 or response.lookup:
-        raise ConfigError("Frankie returned an incomplete answer. Try a more specific question.")
+        raise ConfigError(
+            "The assistant returned an incomplete answer. Try a more specific question."
+        )
     draft = None
     if item := response.draft:
         try:
@@ -196,12 +198,12 @@ def answer(repo: str | None, turn: Turn, cancel: threading.Event, limits: Limits
             )
         except ValidationError:
             raise ConfigError(
-                "Frankie returned an invalid draft. Ask for a shorter task."
+                "The assistant returned an invalid draft. Ask for a shorter task."
             ) from None
         if not project_tasks.one_line(draft.title) or any(
             not project_tasks.one_line(label) for label in draft.labels
         ):
-            raise ConfigError("Ask Frankie for a single-line title and labels.")
+            raise ConfigError("Ask for a single-line title and labels.")
     refs = []
     for index in dict.fromkeys(response.references):
         if 0 <= index < len(summary.candidates):

@@ -129,7 +129,7 @@ def test_unresolvable_task_never_creates_a_replacement(
     assert not clickup.state()["tasks"] and not _read_gh_log(mock_gh_cli["log_file"])
 
 
-def test_frankie_draft_targets_the_project_list_and_returns_the_native_id(
+def test_ask_draft_targets_the_project_list_and_returns_the_native_id(
     e2e_repo: Path, mock_gh_cli: MockGhCli, clickup: ClickUp
 ) -> None:
     _ok(

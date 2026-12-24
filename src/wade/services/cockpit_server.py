@@ -28,15 +28,15 @@ from wade.models.cockpit_launch import Ready, Selected
 from wade.models.cockpit_settings import SetupOperation, StatusRequest
 from wade.services import (
     approval,
+    ask_chat,
     cockpit,
     cockpit_actions,
-    cockpit_frankie,
+    cockpit_ask,
     cockpit_launch,
     cockpit_plans,
     cockpit_settings,
     cockpit_targets,
     cockpit_tasks,
-    frankie_chat,
     job_views,
     jobs,
     registration,
@@ -68,7 +68,7 @@ _ASSETS = {
             "graph",
             "jobs",
             "launch",
-            "frankie",
+            "ask",
             "plans",
             "recipes",
             "settings",
@@ -85,7 +85,7 @@ _ASSETS = {
 
 
 _JOBS = ("/api/jobs", "/api/answer", "/api/job")
-_WORK = ("/api/plans", "/api/tasks", "/api/launch", "/api/frankie", "/api/chat", "/api/alerts")
+_WORK = ("/api/plans", "/api/tasks", "/api/launch", "/api/ask", "/api/chat", "/api/alerts")
 _LIMITS = {
     "/api/today": 4096,
     "/api/report": 4096,
@@ -100,7 +100,7 @@ _LIMITS = {
     "/api/plans": 4_500_000,  # A complete imported plan, escaped.
     "/api/tasks": 512 * 1024,  # A long description, escaped.
     "/api/launch": 64 * 1024,
-    "/api/frankie": 64 * 1024,
+    "/api/ask": 64 * 1024,
     "/api/alerts": 4096,
     "/api/chat": 2 * 1024 * 1024,  # Eight exchanges and one draft, including JSON escaping.
     "/api/status": 4096,
@@ -120,7 +120,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.account_lock = threading.Lock()
         self.trials = threading.BoundedSemaphore(3)
         self.limits = Limits()
-        self.chat = frankie_chat.Chat(self.limits)
+        self.chat = ask_chat.Chat(self.limits)
         self.alerts = usage_alerts.Watch(self.limits)
         # A developer opened this server in a terminal, so its page can approve work.
         self.attended = approval.can_confirm()
@@ -212,8 +212,8 @@ class CockpitServer(ThreadingHTTPServer):
             result = cockpit_plans.respond(repo, offered, self.plannable, body, offline=offline)
         elif path == "/api/tasks":
             result = cockpit_tasks.respond(repo, offered, body, offline=offline)
-        elif path == "/api/frankie":
-            result = cockpit_frankie.respond(repo, body, offline=offline)
+        elif path == "/api/ask":
+            result = cockpit_ask.respond(repo, body, offline=offline)
         elif path == "/api/chat":
             if offline or not self.attended:
                 raise ConfigError("Run wade ui online in your own terminal to chat.")

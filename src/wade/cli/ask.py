@@ -10,7 +10,7 @@ from crossby.models.ai import AIToolID, EffortLevel
 
 from wade.cli.activity import personal_errors
 from wade.cli.daily import Offline, Repo
-from wade.services import frankie, usage_alerts
+from wade.services import ask, usage_alerts
 from wade.ui.console import literal
 
 Tool = Annotated[AIToolID | None, typer.Option("--tool", help="Interactive AI tool.")]
@@ -18,30 +18,30 @@ Model = Annotated[str | None, typer.Option("--model", help="Model ID for the sel
 Effort = Annotated[EffortLevel | None, typer.Option("--effort", help="Reasoning effort.")]
 
 
-def config_frankie(
+def config_ask(
     tool: Tool = None,
     model: Model = None,
     effort: Effort = None,
     as_json: bool = typer.Option(False, "--json", help="Inspect personal preferences."),
 ) -> None:
-    """Show or replace your personal Frankie default. Only --tool is required to save."""
+    """Show or replace the assistant that answers for WADE. Only --tool is required to save."""
     with personal_errors():
         if tool is not None:
             if as_json:
-                raise typer.BadParameter("Use --json alone to inspect Frankie settings.")
-            if frankie.configure(frankie.select(tool, model, effort)):
-                typer.echo("Saved your personal Frankie default.")
+                raise typer.BadParameter("Use --json alone to inspect your default assistant.")
+            if ask.configure(ask.select(tool, model, effort)):
+                typer.echo("Saved your default assistant.")
             else:
-                typer.echo("Cancelled. Frankie settings unchanged.")
+                typer.echo("Cancelled. Your default assistant is unchanged.")
             return
         if model is not None or effort is not None:
             raise typer.BadParameter("Supply --tool with --model or --effort.")
-        view = frankie.settings()
+        view = ask.settings()
         if as_json:
             typer.echo(view.model_dump_json())
             return
-        selected = frankie.describe(view.default) if view.default else "choose on first launch"
-        typer.echo(literal(f"Frankie · {selected}"))
+        selected = ask.describe(view.default) if view.default else "choose on first launch"
+        typer.echo(literal(f"Default assistant · {selected}"))
         typer.echo("Available tools · " + (", ".join(view.tools) or "none"))
 
 
@@ -52,7 +52,7 @@ def config_usage_alerts(
     off: bool = typer.Option(False, "--off", help="Stop the alerts."),
     as_json: bool = typer.Option(False, "--json", help="Inspect the current choice."),
 ) -> None:
-    """Choose when Frankie tells you that an AI account nears its limit."""
+    """Choose when WADE tells you that an AI account nears its limit."""
     with personal_errors():
         if sum((at is not None, off, as_json)) > 1:
             raise typer.BadParameter("Use one of --at, --off or --json.")
@@ -64,10 +64,10 @@ def config_usage_alerts(
         elif percent is None:
             typer.echo("Usage alerts are off. Turn them on with wade config usage-alerts --at 80.")
         else:
-            typer.echo(f"Frankie tells you at {percent}% of a limit, while wade ui is open.")
+            typer.echo(f"WADE tells you at {percent}% of a limit, while wade ui is open.")
 
 
-def frankie_cmd(
+def ask_cmd(
     question: str | None = typer.Argument(None, help="Opening question for the assistant."),
     repo: Repo = None,
     tool: Tool = None,
@@ -81,22 +81,22 @@ def frankie_cmd(
         if as_json:
             if any(value is not None for value in (tool, model, effort, question)):
                 raise typer.BadParameter("Use --json with only --repo or --offline.")
-            typer.echo(frankie.briefing(repo, offline=offline).model_dump_json(exclude_none=True))
+            typer.echo(ask.briefing(repo, offline=offline).model_dump_json(exclude_none=True))
             return
         if offline:
             raise typer.BadParameter("Use --offline with --json to read without launching AI.")
-        alias = frankie.launch_scope(repo)
-        view = frankie.settings() if tool is None else None
+        alias = ask.launch_scope(repo)
+        view = ask.settings() if tool is None else None
         if view and not view.default:
             if not view.tools:
                 raise typer.BadParameter("Install an interactive AI tool first.")
             typer.echo("Available tools · " + ", ".join(view.tools))
-            tool = typer.prompt("Frankie tool", default=next(iter(view.tools)).value, type=AIToolID)
-            frankie.adapter_for(frankie.select(tool, model, effort))
+            tool = typer.prompt("Assistant", default=next(iter(view.tools)).value, type=AIToolID)
+            ask.adapter_for(ask.select(tool, model, effort))
             typer.echo("Choose No to use this tool just once. Ctrl+C cancels the launch.")
-            frankie.configure(frankie.select(tool, None, None))
-        choice = frankie.select(tool, model, effort, view.default if view else None)
+            ask.configure(ask.select(tool, None, None))
+        choice = ask.select(tool, model, effort, view.default if view else None)
         typer.echo(
-            literal(f"Frankie · {frankie.describe(choice)} · {alias or 'all registered projects'}")
+            literal(f"WADE · via {ask.describe(choice)} · {alias or 'all registered projects'}")
         )
-        raise typer.Exit(frankie.launch(choice, alias, question))
+        raise typer.Exit(ask.launch(choice, alias, question))

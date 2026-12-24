@@ -148,10 +148,10 @@ def check(readings: Readings, now: datetime) -> tuple[tuple[UsageAlert, ...], li
 
 def _notify(alerts: list[UsageAlert]) -> None:
     if len(alerts) == 1:
-        desktop.notify(f"Frankie · {alerts[0].title}", alerts[0].body)
+        desktop.notify(f"WADE · {alerts[0].title}", alerts[0].body)
     else:
         text = " ".join(f"{alert.title}." for alert in alerts)
-        desktop.notify(f"Frankie · {len(alerts)} limits need your attention", text)
+        desktop.notify(f"WADE · {len(alerts)} limits need your attention", text)
 
 
 class Watch:
@@ -212,6 +212,6 @@ class Watch:
         if not told:
             # Proves that notifications reach this desktop before the first real one.
             desktop.notify(
-                "Frankie", f"I will tell you when an AI account reaches {percent}% of a limit."
+                "WADE", f"I will tell you when an AI account reaches {percent}% of a limit."
             )
-        return f"Frankie will tell you at {percent}%. WADE checks every 5 minutes while it is open."
+        return f"WADE will tell you at {percent}%. It checks every 5 minutes while wade ui is open."

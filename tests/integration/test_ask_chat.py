@@ -73,7 +73,7 @@ def test_native_conversation_is_read_only_and_shows_only_real_references(
     monkeypatch.setattr(api, "record_usage_attempt", usage)
     with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui) as tab:
         ui.attended = True
-        settings = tab.post("/api/frankie", json={"action": "read"}).json()
+        settings = tab.post("/api/ask", json={"action": "read"}).json()
         assert settings["chat_tools"] == ["claude"]
         cards = tab.post("/api/today").raise_for_status().json()["cards"]
         payload = TURN | {
@@ -96,7 +96,7 @@ def test_native_conversation_is_read_only_and_shows_only_real_references(
         assert "Settings" in request.prompt and "Theme resets" in request.prompt
         assert "Fix retries" in request.prompt and "Only after timeout" not in request.prompt
         assert str(project) not in request.prompt and "Hidden" not in request.prompt
-        assert usage.call_args.args[0].workflow == "wade.frankie_chat"
+        assert usage.call_args.args[0].workflow == "wade.ask_chat"
         assert "Make the draft shorter" not in test_daily.files()
         assert "Theme resets" not in (project / "tasks.md").read_text()
         assert not jobs.history([Path.home()])

@@ -8,12 +8,12 @@ from pathlib import Path
 import typer
 from crossby.api import under_agent
 
-from wade.models.cockpit_frankie import FrankieOperation
+from wade.models.cockpit_ask import AskOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.job import Job, PlanOperation, TaskOperation
 from wade.services import (
     cockpit_actions,
-    cockpit_frankie,
+    cockpit_ask,
     cockpit_launch,
     cockpit_plans,
     cockpit_settings,
@@ -32,8 +32,8 @@ def perform(job: Job) -> None:
             job.message = cockpit_plans.perform(job.request)
         elif isinstance(job.request, TaskOperation):
             job.message = cockpit_tasks.perform(job.request)
-        elif isinstance(job.request, FrankieOperation):
-            job.message = cockpit_frankie.perform(job.request)
+        elif isinstance(job.request, AskOperation):
+            job.message = cockpit_ask.perform(job.request)
         elif job.request.kind in ("start", "adopt"):
             job.message = cockpit_launch.perform(job.request)
         else:

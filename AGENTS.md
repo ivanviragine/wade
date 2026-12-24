@@ -135,16 +135,17 @@ numeric sync. Verify project, card, issue, field and choice on readback.
 
 ### Delivery and personal workflows
 
-Frankie is the assistant's name everywhere. Keep reading what was saved under
-its earlier name, Oracle.
-Frankie uses `services/frankie.py` for a compact daily view, personal tool
-selection and interactive Crossby launch. Keep `frankie --json` independent
-of AI tools. Use `templates/personal/frankie.md` for both the installed
+The assistant has no name or face of its own. It answers as WADE, and each
+answer names the AI tool behind it. Keep reading what was saved under the
+earlier name, Oracle.
+`wade ask` uses `services/ask.py` for a compact daily view, personal tool
+selection and interactive Crossby launch. Keep `ask --json` independent
+of AI tools. Use `templates/personal/ask.md` for both the installed
 shortcut and standalone prompt. Keep questions and project-specific
 facts out of the shared workspace files. The browser launches a terminal and saves
-preferences as jobs through `services/cockpit_frankie.py`. Their records stay
+preferences as jobs through `services/cockpit_ask.py`. Their records stay
 in the developer's home, because a conversation belongs to no repository.
-Native browser chat uses `services/frankie_chat.py` and Crossby's structured
+Native browser chat uses `services/ask_chat.py` and Crossby's structured
 read-only calls in temporary directories. Keep the transcript in the tab.
 Use the same scoped evidence as Today, respect Tasks' project tracker and
 render model output as text. Only the developer answering the Tasks job's
@@ -284,7 +285,7 @@ original time and source and check DALE and WADE exclusions before preview
 and apply. Keep imported evidence separate from current task links, live
 sessions and verification. Test against temporary DALE and WADE homes.
 
-The personal WADE skill, Frankie and four read-only shortcuts are rendered from
+The personal WADE skill, `wade-ask` and four read-only shortcuts are rendered from
 `templates/personal/` by `services/personal_skills.py` at registration.
 Keep them independent of session methodology and hook collection. Run
 their pinned command from the developer's checkout, including in tests.

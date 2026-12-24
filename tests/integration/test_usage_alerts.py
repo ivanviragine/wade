@@ -114,7 +114,7 @@ def test_two_open_pages_send_one_notification_and_share_a_dismissal(
     assert chosen.percent == 90 and "90%" in chosen.message
     second.check()
     sent.assert_called_once()
-    assert sent.call_args.args[0] == "Frankie · Codex is at 91%"
+    assert sent.call_args.args[0] == "WADE · Codex is at 91%"
     assert first.shown == second.shown and len(first.shown) == 1
     key = first.shown[0].key
     first.respond(json.dumps({"action": "dismiss", "key": key}).encode())

@@ -216,9 +216,7 @@ def describe(change: PersonalChange, *, only: Path | None = None) -> list[str]:
             if old.directory not in requested
         ]
     if change.skill_targets:
-        lines.append(
-            "Personal WADE skill · Frankie, status, today, next and standup across projects."
-        )
+        lines.append("Personal WADE skill · ask, status, today, next and standup across projects.")
         lines += [f"  {target.host} · {target.directory}" for target in change.skill_targets]
         lines.append("Works with hooks off. The tool sees requested task and PR details.")
     if change.refresh_hosts and change.after.installed:

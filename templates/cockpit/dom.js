@@ -9,7 +9,6 @@ const paths = {
   today: "M4 5h16v15H4z M8 3v4m8-4v4M4 10h16M8 14h3v2H8z",
   tasks: "M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6h9m-9 6h9m-9 6h9",
   plans: "M6 3h9l4 4v14H6z M14 3v5h5 M9 12h7m-7 4h5",
-  frankie: "M6.3 8.5v2M17.7 8.5v2M7.3 15.3c1 1.5 2.7 2.4 4.7 2.4s3.7-.9 4.7-2.4",
   standup: "M5 3h14v18H5z M9 8h6m-6 4h6m-6 4h3",
   usage: "M4 20h16M6 16v-5m6 5V4m6 12V8",
   sources: "M3 12h4l3-8 4 16 3-8h4",
@@ -41,12 +40,9 @@ const paths = {
   task: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M9 12h6M12 9v6",
 };
 
-// Shapes that read better filled. Frankie has a side parting, a handlebar moustache and a bow tie.
+// Shapes that read better filled. This is the mask in the logo, with the eyes cut out.
 const solids = {
-  frankie: "M5.3 8.8C4.5 4 7.5 1.5 12 1.5s7.5 2.5 6.7 7.3C16.2 8.5 14.1 7.4 12.9 5.5 11.4 7.6 8.8 8.7 5.3 8.8Z"
-    + "M12 11.7c-1.2-1-3.3-.8-4.5.6-.9 1-2.4 1-3.4-.6-.7 2.7 1 4.5 3.5 4.3 1.9-.1 3.5-1 4.4-2.3.9 1.3 2.5 2.2 4.4 2.3"
-    + " 2.5.2 4.2-1.6 3.5-4.3-1 1.6-2.5 1.6-3.4.6-1.2-1.4-3.3-1.6-4.5-.6Z"
-    + "M12 20.4 7.6 18v4.8ZM12 20.4l4.4-2.4v4.8Z",
+  wade: "M12 1.8 5.8 3.8 3.6 10.4l1.2 5.9 4 5.9h6.4l4-5.9 1.2-5.9-2.2-6.6ZM6 9.5l4.7 1.5v2.6L7.1 14ZM18 9.5 16.9 14l-3.6-.4V11Z",
 };
 
 export function icon(name) {

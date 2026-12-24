@@ -9,7 +9,7 @@ from crossby.models.usage import UsageStatus
 from pydantic import AwareDatetime, Field, TypeAdapter
 
 from wade.models.activity import Alias
-from wade.models.frankie import FrankieChoice
+from wade.models.ask import AskChoice
 from wade.models.recipe import Settings
 from wade.models.task_creation import TaskDraft
 
@@ -39,7 +39,7 @@ class Draft(TaskDraft):
 class Turn(Settings):
     action: Literal["send"]
     id: str = Field(pattern=r"^[a-f0-9]{32}$")
-    choice: FrankieChoice
+    choice: AskChoice
     repo: Alias | None = None
     page: Page
     question: str = Field(min_length=1, max_length=8000)

@@ -1,4 +1,4 @@
-"""Ask Frankie from the page. The server sets the scope and the developer approves each launch."""
+"""Ask WADE from the page. The server sets the scope and the developer approves each launch."""
 
 from __future__ import annotations
 
@@ -9,42 +9,42 @@ from crossby.models.ai import AIToolID
 from pydantic import Field, TypeAdapter
 
 from wade.models.activity import Alias, Registration
-from wade.models.frankie import FrankieChoice, FrankieSettings
+from wade.models.ask import AskChoice, AskSettings
 from wade.models.recipe import Settings
 
 
-class ReadFrankie(Settings):
+class ReadAsk(Settings):
     action: Literal["read"]
 
 
-class ChooseFrankie(Settings):
+class AskRequest(Settings):
     action: Literal["ask", "save"]
-    choice: FrankieChoice
+    choice: AskChoice
     repo: Alias | None = None
     question: str = Field("", max_length=8000)
 
 
-REQUEST: TypeAdapter[ReadFrankie | ChooseFrankie] = TypeAdapter(
-    Annotated[ReadFrankie | ChooseFrankie, Field(discriminator="action")]
+REQUEST: TypeAdapter[ReadAsk | AskRequest] = TypeAdapter(
+    Annotated[ReadAsk | AskRequest, Field(discriminator="action")]
 )
 
 
-class FrankiePanel(Settings):
+class AskPanel(Settings):
     version: str
-    settings: FrankieSettings
+    settings: AskSettings
     repo: Alias | None  # Fixed when `wade ui --repo` shows one project.
     chat_tools: tuple[AIToolID, ...]
 
 
-class FrankieOperation(Settings):
+class AskOperation(Settings):
     """Personal work. Its record stays in the developer's home, outside every repository."""
 
     # Conversations saved before the rename stay listed until they expire.
-    kind: Literal["frankie", "oracle"] = "frankie"
+    kind: Literal["ask", "oracle"] = "ask"
     root: Path
     common_dir: Path
     project: Registration | None = None  # An alias alone could name another repository later.
-    choice: FrankieChoice
+    choice: AskChoice
     question: str = ""
     save: bool = False  # Remember the assistant instead of opening it.
 
