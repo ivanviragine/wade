@@ -33,7 +33,7 @@ from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
 from wade.services import associations, personal, requirements
-from wade.services.continuity import task_key
+from wade.services.continuity import task_key, task_scope
 from wade.services.delivery import plan_input, records
 from wade.services.project_setup import preferred_settings, resolve_target
 from wade.utils.http import APIError
@@ -157,25 +157,35 @@ def plan_visible(plan: PlanRun, rules: Exclusions) -> bool | None:
     return True
 
 
-def check_visibility(plan: PlanRun, *, extra: Exclusions | None = None) -> None:
+def _check_task_file(path: Path, key: TaskKey, rules: Exclusions) -> None:
+    if not personal.visible_file(primary_checkout(path), Path(key.scope), rules):
+        raise ConfigError("The task file is excluded.")
+
+
+def check_visibility(
+    plan: PlanRun, *, extra: Exclusions | None = None, retire: bool = True
+) -> None:
     """Withhold even recovery instructions until all saved task links are visible.
 
     `extra` holds filters that are not committed yet, for a page that already honors them.
+    `retire` is explained in `resolve_target`.
     """
     tasks = plan_links(plan)
     if not tasks:
         return
-    current = resolve_target(plan.root, explicit=plan.target.base)
+    current = resolve_target(plan.root, explicit=plan.target.base, retire=retire)
     rules = personal.delivery_rules(plan.common, current.config.exclude)
     if extra:
         rules = personal.combine(rules, extra)
     # A split bundle is displayed as a whole. Respect every participating base.
     for base in plan_bases(plan) - {current.base}:
-        if extra := resolve_target(plan.root, explicit=base).config.exclude:
-            rules = personal.combine(rules, extra)
+        if more := resolve_target(plan.root, explicit=base, retire=retire).config.exclude:
+            rules = personal.combine(rules, more)
     for key, alias in tasks.items():
         if key.task_id in rules.tasks or alias in rules.tasks:
             raise ConfigError("A task in this plan is excluded.")
+        if extra is not None and key.provider == ProviderID.MARKDOWN:
+            _check_task_file(plan.root, key, rules)
         if key.provider == ProviderID.CLICKUP and (rules.lists or rules.tasks):
             read_task(plan.root, plan.target.config.provider, key, rules=rules)
 
@@ -186,8 +196,14 @@ def saved_plan(
     explicit: DeliveryTarget | None,
     *,
     reuse: bool,
+    extra: Exclusions | None = None,
+    retire: bool = True,
 ) -> PlanMatch | None:
-    """Look up the most recent decision for this task in the selected tracker."""
+    """Look up the most recent decision for this task in the selected tracker.
+
+    `retire` applies to every lookup here. With `extra`, each plan that supplies the answer, its
+    draft PR or recovery steps has to be visible as a whole. Older plans stay out of it.
+    """
     history = records.plans(checkout.common_dir)
     if not history:
         return None
@@ -203,6 +219,10 @@ def saved_plan(
             not settings or task_key(checkout, settings.provider, key.task_id) == key
         )
 
+    def shown(plan: PlanRun) -> None:
+        if extra is not None:
+            check_visibility(plan, extra=extra, retire=retire)
+
     for plan in history:
         if plan.origin != origin:
             continue
@@ -216,17 +236,24 @@ def saved_plan(
                 or any(matches(item.task, item.custom_id) for item in plan.accepted.values())
             )
         ):
-            check_visibility(plan)
+            check_visibility(plan, extra=extra, retire=retire)
             raise ConfigError(f"Finish publication with wade plan --resume {plan.id} --publish.")
         for item in plan.accepted.values():
             if (not explicit or item.base_branch == explicit.base) and matches(
                 item.task, item.custom_id
             ):
+                shown(plan)
+                scaffold = records.scaffold(history, origin, item.task, item.base_branch)
+                for owner in history:
+                    if (
+                        scaffold
+                        and owner.id != plan.id
+                        and owner.publication
+                        and scaffold in owner.publication.drafts.values()
+                    ):
+                        shown(owner)
                 return PlanMatch(
-                    task=item.task,
-                    base=item.base_branch,
-                    plan=item,
-                    scaffold=records.scaffold(history, origin, item.task, item.base_branch),
+                    task=item.task, base=item.base_branch, plan=item, scaffold=scaffold
                 )
         if (
             progress
@@ -235,6 +262,7 @@ def saved_plan(
             and matches(progress.offer.parent, plan.custom_id)
         ):
             # The split is not a plan for delivering the whole parent.
+            shown(plan)
             return PlanMatch(task=progress.offer.parent, base=plan.target.base)
         if (
             reuse
@@ -245,7 +273,7 @@ def saved_plan(
             and matches(plan.task, plan.custom_id)
             and (plan.bundle or plan_input.pending(plan) is not None)
         ):
-            check_visibility(plan)
+            check_visibility(plan, extra=extra, retire=retire)
             raise ConfigError(
                 f"A revised plan awaits review. Continue with wade plan --resume {plan.id}."
             )
@@ -253,11 +281,19 @@ def saved_plan(
 
 
 def resolve_task(
-    checkout: Checkout, config: DeliveryConfig, task_id: str
+    checkout: Checkout, config: DeliveryConfig, task_id: str, *, extra: Exclusions | None = None
 ) -> tuple[Task, TaskKey, str | None, str | None]:
-    """Resolve aliases and verify the actual task and list before using their contents."""
+    """Resolve aliases and verify the actual task and list before using their contents.
+
+    `extra` holds filters that are not committed yet, for a page that already honors them.
+    Such a page also withholds a task file that its task browser would not open.
+    """
     key = task_key(checkout, config.provider, task_id)
     rules = personal.delivery_rules(checkout.common_dir, config.exclude)
+    if extra is not None:
+        rules = personal.combine(rules, extra)
+        if key.provider == ProviderID.MARKDOWN:
+            _check_task_file(checkout.path, key, rules)
     if task_id in rules.tasks:
         raise ConfigError("This task is excluded by the project or personal settings.")
     custom_id = list_id = None
@@ -276,6 +312,15 @@ def resolve_task(
     return task, key, custom_id, list_id
 
 
+# A draft can change the work. The approved base decides what WADE may read, and where.
+APPROVED = ("provider", "github_projects", "exclude", "knowledge")
+
+
+def _trying(target: DeliveryTarget, draft: DeliveryConfig) -> DeliveryTarget:
+    config = draft.model_copy(update={name: getattr(target.config, name) for name in APPROVED})
+    return target.model_copy(update={"config": config})
+
+
 def preview(
     path: Path,
     task_id: str,
@@ -285,15 +330,32 @@ def preview(
     use_brief: bool = False,
     accepted: AcceptedPlan | None = None,
     plan_requested: bool = False,
+    draft: DeliveryConfig | None = None,
+    extra: Exclusions | None = None,
+    listed: ProviderConfig | None = None,
 ) -> Preview:
+    """`draft` tries unsaved settings. Only the settings page passes one, to show the result.
+
+    That page also passes the filters (`extra`) and tracker (`listed`) its task list goes by.
+    """
     checkout = snapshot(path).checkout
-    explicit = resolve_target(path, explicit=base) if base is not None else None
+    retire = draft is None
+    explicit = resolve_target(path, explicit=base, retire=retire) if base is not None else None
     prior = (
         PlanMatch(task=accepted.task, base=accepted.base_branch, plan=accepted)
         if accepted
-        else saved_plan(checkout, task_id, explicit, reuse=not (use_brief or plan_requested))
+        else saved_plan(
+            checkout,
+            task_id,
+            explicit,
+            reuse=not (use_brief or plan_requested),
+            extra=extra,
+            retire=retire,
+        )
     )
-    target = explicit or resolve_target(path, plan_base=prior.base if prior else None)
+    target = explicit or resolve_target(
+        path, plan_base=prior.base if prior else None, retire=retire
+    )
     if (
         not accepted
         and not use_brief
@@ -302,8 +364,22 @@ def preview(
         and prior.base == target.base
     ):
         accepted = prior.plan
+    if draft:
+        target = _trying(target, draft)
     config = target.config
-    task, key, custom_id, list_id = resolve_task(checkout, config, task_id)
+    if listed and (listed.name, task_scope(checkout, listed)) != (
+        config.provider.name,
+        task_scope(checkout, config.provider),
+    ):
+        # The same ID can be another task there. Say so before reading it.
+        raise ConfigError(
+            f"origin/{target.base} uses another tracker than this checkout. "
+            "Publish these settings there before trying a task."
+        )
+    task, key, custom_id, list_id = resolve_task(checkout, config, task_id, extra=extra)
+    if listed and listed.name == ProviderID.CLICKUP and list_id != listed.settings.get("list_id"):
+        # A ClickUp ID reaches every list in the workspace. The page only shows one of them.
+        raise ConfigError("This task is not in the ClickUp list this checkout uses.")
     if (
         prior
         and (accepted or prior.scaffold or target.reason == "accepted plan")
@@ -314,7 +390,7 @@ def preview(
         )
     if task.state == TaskState.CLOSED:
         raise ConfigError(f"Task {task_id!r} is closed. Check its status before implementation.")
-    documents = requirements.read(path, target, task.body)
+    documents = requirements.read(path, target, task.body, extra=extra)
     digest = scope_digest(task, documents)
     if accepted and accepted.scope_digest != digest:
         change = requirements.changes(accepted.requirements, documents)

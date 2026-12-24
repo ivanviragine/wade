@@ -374,8 +374,12 @@ def resolve_target(
     *,
     explicit: str | None = None,
     plan_base: str | None = None,
+    retire: bool = True,
 ) -> DeliveryTarget:
-    """Choose a branch once, then read its rules. Never follow a second base preference."""
+    """Choose a branch once, then read its rules. Never follow a second base preference.
+
+    Published rules retire the approval of the initial setup. A look at a draft leaves it alone.
+    """
     _, common = checkout_locations(path)
     root = primary_checkout(path)
     data = safe_state.read_state_file(common, _APPROVAL, _RECORD)
@@ -405,7 +409,7 @@ def resolve_target(
     content = project_file(root, revision)
     from_base = content is not None
     if from_base:
-        if receipt and not receipt.base_configured:
+        if retire and receipt and not receipt.base_configured:
             retired = receipt.model_copy(update={"base_configured": True})
             _save_approval(common, retired.model_dump_json().encode(), previous=data)
     elif receipt:

@@ -741,6 +741,14 @@ Check edited aliases for conflicting stages even without an event rule.
 The terminal confirms settings because they can introduce executable
 commands. Committed delivery rules keep their precedence.
 
+**Draw recipes from the resolver.** People who never read the YAML still
+need to know what a recipe will do. The recipe page asks the same resolver
+as a launch and shows its answer as fixed stages with their ways back.
+Nobody can move a stage or draw a path, because the engine would not follow
+it. Trying a task or an accepted plan changes only the preview. Keep
+skipped stages visible, since that is where someone turns them on. When the
+project refuses a recipe, keep the stages open beside the reason.
+
 **Keep registration personal.** Activity and skill installation are separate
 from project changes. Show any personal tracker override and require an
 explicit choice to clear it. This lets someone configure a different

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
 from wade.config.loader import ConfigError
-from wade.config.recipes import parse_settings, resolve_recipe
-from wade.models.recipe import DeliveryConfig, ResolvedRecipe
+from wade.config.recipes import copy_recipe, parse_settings, resolve_recipe
+from wade.models.recipe import DeliveryConfig, Recipe, ResolvedRecipe
 from wade.models.task import Complexity, Label, Task
 
 
@@ -314,3 +315,75 @@ recipes:
 def test_invalid_alternatives_fail_at_setup(value: str) -> None:
     with pytest.raises(ConfigError, match="alternatives"):
         settings(f"recipes:\n  defaults:\n    alternatives: {value}\n")
+
+
+SHARED = {
+    "none": "",
+    "limits": "implementation_review: {max_rounds: 4}, plan_review: {runner: comitia}",
+    "direct": "planning: direct, writer: codex",
+    "planned": "planning: if_missing, pr_review: {runner: magoo, profile: deep}",
+    "skipped": "implementation_review: false, pr_review: {bots: [codex]}",
+    "magoo": "implementation_review: {runner: magoo}, pr_review: {reviewers: [pat]}",
+}
+OWN = {
+    "none": "",
+    "rounds": "implementation_review: {max_rounds: 1}, pr_review: {runner: magoo}",
+    "off": "plan_review: false, pr_review: {runner: magoo}, max_repairs: 5",
+}
+
+
+@pytest.mark.parametrize("source", ["quick-fix", "feature", "rigorous", "pr-only", "ours"])
+@pytest.mark.parametrize("own", OWN)
+@pytest.mark.parametrize("shared", SHARED)
+def test_a_copied_recipe_runs_like_its_source(source: str, own: str, shared: str) -> None:
+    if source == "pr-only" and own != "none":
+        own = "none"  # That name accepts no internal stages.
+    extra = (
+        f"recipes: {{defaults: {{{SHARED[shared]}}}, definitions: {{ours: {{}}, "
+        f"{source}: {{{OWN[own]}}}}}}}\n"
+    ).replace("{ours: {}, ours:", "{ours:")
+    config = settings(extra)
+    copied = copy_recipe(config, source)
+    recipes = config.recipes.model_copy(
+        update={"definitions": {**config.recipes.definitions, "copy": copied}}
+    )
+    # The copy has to survive the settings file too.
+    raw = config.model_copy(update={"recipes": recipes}).model_dump(mode="json", exclude_none=True)
+    saved = parse_settings(json.dumps(raw).encode())
+
+    def resolved(name: str, **situation: bool) -> dict[str, object] | str:
+        try:
+            result = resolve_recipe(saved, task("complex"), explicit=name, **situation)
+        except ConfigError as exc:
+            return str(exc).partition(".")[0].removeprefix(name)
+        found = result.model_dump(exclude={"name"})
+        if source == "quick-fix" and found["pr_review"]:
+            del found["pr_review"]["optional"]  # Only the built-in name leaves this review open.
+        return found
+
+    for situation in ({}, {"has_plan": True}, {"use_brief": True}):
+        assert resolved("copy", **situation) == resolved(source, **situation)
+
+
+def test_copying_keeps_inherited_choices_out_of_the_new_recipe() -> None:
+    config = settings("recipes: {defaults: {writer: codex, plan_review: {max_rounds: 2}}}")
+    assert copy_recipe(config, "feature") == Recipe()
+    rigorous = copy_recipe(config, "rigorous").model_dump(exclude_none=True)
+    # Two rounds of plan review come from the defaults either way.
+    assert rigorous == {"implementation_review": {"max_rounds": 3}}
+    with pytest.raises(ConfigError, match="Unknown recipe"):
+        copy_recipe(config, "missing")
+
+
+def test_a_copy_of_the_shortcut_keeps_skipping_when_the_defaults_change() -> None:
+    before = settings(
+        "recipes: {defaults: {planning: direct, implementation_review: false,"
+        " pr_review: {bots: [codex]}}}"
+    )
+    copied = copy_recipe(before, "pr-only").model_dump_json(exclude_none=True)
+    after = settings(
+        "recipes: {defaults: {planning: if_missing, implementation_review: {runner: magoo},"
+        f" pr_review: {{bots: [codex]}}}}, definitions: {{mine: {copied}}}}}"
+    )
+    mine = resolve_recipe(after, task(), explicit="mine")
+    assert mine.planner is None and mine.implementation_review is None

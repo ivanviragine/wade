@@ -282,6 +282,24 @@ effort fields from that answer. Other listed values use `combo` in `dom.js`,
 which always allows an unlisted one. Branches come from local refs. Comitia
 names its own recipes; Magoo cannot, so its profile is typed.
 
+The recipe builder draws a recipe and never decides one. `services/recipe_builder.py`
+merges the tab's draft in memory through `preferences.draft`, and `resolve_recipe`
+answers as it does for a launch. `services/delivery/workflow.py` names the stages
+and the ways back in engine order. Add a stage or a repair path there when the
+engine gains one. If the resolver refuses a recipe, the page shows the reason and
+the bare stages. A way back names the stage that takes over in `to`, and
+`templates/cockpit/graph.js` draws it as an edge. That module measures the nodes
+the styles placed, so a new stage needs a grid cell in `settings.css` and an icon
+there, not coordinates. `copy_recipe` writes down only what a new name would otherwise
+lose from its source. A task preview passes the draft to `delivery_preview.preview`,
+which keeps the tracker, exclusions and base of the approved settings. It also
+passes the rules and tracker of the page's own task list, so a preview never shows
+what that list withholds. Both are checked before the first read and again after
+it, including when the read is refused, because a refusal can quote requirements.
+A ClickUp ID reaches the whole workspace, so its task must also be in the list
+the page shows. These reads run outside the page's lock, three at a time. A draft
+is never stored or trusted by any of them.
+
 A job is one browser action in its own process, so it outlives the page and
 the server. `services/jobs.py` holds both sides.
 

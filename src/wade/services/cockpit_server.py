@@ -5,7 +5,8 @@ from __future__ import annotations
 import secrets
 import threading
 from collections import deque
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 
@@ -61,10 +62,12 @@ _ASSETS = {
             "chat-task",
             "dom",
             "evidence",
+            "graph",
             "jobs",
             "launch",
             "oracle",
             "plans",
+            "recipes",
             "settings",
             "state",
             "tasks",
@@ -111,6 +114,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.view: Overview | None = None
         self.lock = threading.Lock()
         self.account_lock = threading.Lock()
+        self.trials = threading.BoundedSemaphore(3)
         self.chat = oracle_chat.Chat()
         # A developer opened this server in a terminal, so its page can approve work.
         self.attended = approval.can_confirm()
@@ -128,6 +132,16 @@ class CockpitServer(ThreadingHTTPServer):
         self.origin = "http://" + self.host
         # URL fragments stay in the browser. The page removes it from history.
         self.url = f"{self.origin}/#{self.token}"
+
+    @contextmanager
+    def trial(self) -> Iterator[None]:
+        """Reading a task can take minutes, and the page may have moved on. Keep only a few."""
+        if not self.trials.acquire(blocking=False):
+            raise ConfigError("Earlier previews are still reading. Try again when one finishes.")
+        try:
+            yield
+        finally:
+            self.trials.release()
 
     def server_close(self) -> None:
         self.chat.stop()
@@ -331,7 +345,8 @@ class _Request(BaseHTTPRequestHandler):
         # A browser can pre-open idle connections. Serve these independently,
         # but run the synchronous local services once per explicit action.
         # Running work needn't wait for a tracker or report.
-        with nullcontext() if self.path in _JOBS else ui.lock:
+        trial = self.path == "/api/settings" and cockpit_settings.reads_a_task(body)
+        with nullcontext() if trial or self.path in _JOBS else ui.lock:
             try:
                 if self.path == "/api/today":
                     payload = ui.refresh().model_dump_json()
@@ -343,7 +358,8 @@ class _Request(BaseHTTPRequestHandler):
                 elif ui.view is None:
                     return self._reply(409)
                 elif self.path == "/api/settings":
-                    result = cockpit_settings.respond(ui.repo, body, offline=ui.offline)
+                    with ui.trial() if trial else nullcontext():
+                        result = cockpit_settings.respond(ui.repo, body, offline=ui.offline)
                     if isinstance(result, SetupOperation):
                         payload = ui.setup(result).model_dump_json()
                     else:

@@ -159,6 +159,40 @@ def recipe_names(config: DeliveryConfig) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*_BUILTINS, *config.recipes.definitions)))
 
 
+def copy_recipe(config: DeliveryConfig, source: str) -> Recipe:
+    """Settings that make a new name behave like `source`.
+
+    A new name starts from feature, so write down where another built-in differs.
+    Whatever the source inherits from the shared defaults keeps following them. A copy of
+    pr-only always says what it skips, since only that name is exempt from the defaults.
+    A shared default that hides a built-in difference also hides it from the copy.
+    """
+    if source not in recipe_names(config):
+        raise ConfigError(f"Unknown recipe {source!r}. Check recipes.definitions or use feature.")
+    feature = _BUILTINS["feature"]
+    named, defaults = config.recipes.definitions.get(source, Recipe()), config.recipes.defaults
+    # The same settings under a name that WADE does not know.
+    plain = config.model_copy(
+        update={"recipes": Recipes(defaults=defaults, definitions={"copy": named})}
+    )
+    only_pr = source == "pr-only"  # Never plans or reviews before publishing.
+    changes: dict[str, object] = {}
+    given = named.planning or defaults.planning
+    planning = "direct" if only_pr else given or _BUILTINS.get(source, feature).planning
+    if only_pr or planning != (given or feature.planning):
+        changes["planning"] = planning
+    for stage in _RUNNERS:
+        skipped = only_pr and stage == "implementation_review"
+        wanted = None if skipped else _review(config, source, stage)
+        if not skipped and wanted == _review(plain, "copy", stage):
+            continue
+        own = getattr(named, stage) or Review()
+        changes[stage] = (
+            own.model_copy(update={"max_rounds": wanted.max_rounds}) if wanted else False
+        )
+    return named.model_copy(update=changes)
+
+
 def resolve_recipe(
     config: DeliveryConfig,
     task: Task | None,
