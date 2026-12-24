@@ -4,7 +4,7 @@ import {
   tag, textField, when,
 } from "./dom.js";
 import {describe, jobById, openJob, planJob} from "./jobs.js";
-import {begin, launcher, load} from "./launch.js";
+import {begin, hold, launcher, load} from "./launch.js";
 import {cardFor, go, projects, state} from "./state.js";
 
 const levels = {easy: "Easy", medium: "Medium", complex: "Complex", very_complex: "Very complex"};
@@ -101,8 +101,11 @@ function planning(id, alias, target) {
   }
   if (!target && !names.includes(kept.project)) kept.project = names[0];
   const body = div("", muted("Reading the choices for this repository…"));
-  const choose = () => load(body, "plans", {action: "form", project: kept.project, task: target},
-    info => planForm(info, kept, target));
+  const last = div("");
+  const choose = () => load(body, "plans", {action: "form", project: kept.project, task: target}, info => {
+    queueMicrotask(() => update());
+    return planForm(info, kept, target);
+  });
   const place = !target && names.length > 1 && field("Repository", select(names.map(name => [name, name]), kept.project,
     name => {
       Object.assign(kept, {project: name, base: "", recipe: ""});
@@ -113,11 +116,13 @@ function planning(id, alias, target) {
   // The plan has its own page as soon as WADE saves it, behind the open panel.
   update = () => {
     const job = jobById(kept.job);
+    const form = body.querySelector("fieldset");
+    if (job && !job.plan && form) hold(form, last, job);
     if (!body.isConnected || !job?.plan) return;
     forms.delete(id);
     go("plan/" + job.project + "/" + job.plan);
   };
-  return el("section", "panel panel-body plan-form", place, body);
+  return el("section", "panel panel-body plan-form", place, body, last);
 }
 
 function planForm(info, kept, target) {

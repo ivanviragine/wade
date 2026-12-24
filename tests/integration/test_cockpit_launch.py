@@ -386,6 +386,29 @@ def test_existing_work_offers_another_task_or_recipe(
     assert "42" in tab.ask("launch", **read, task="42", recipe="quick-fix")["task"]
 
 
+def test_an_exclusion_covers_the_task_named_for_existing_work(source: Host, tab: Tab) -> None:
+    other = tracker(source).create_task("Private plans", "Say why.", [])
+    git(source.root, "commit", "-qam", "Track")
+    target = tab.control("adopt")
+    read = {"action": "adoption", "target": target, "task": other.id}
+    seen = tab.ask("launch", **read)["seen"]
+    begin = {**read, "action": "adopt", "seen": seen}
+    waiting = tab.ask("launch", **begin)["job"]
+    start = tab.ask("launch", action="start", target=tab.task("42")["target"])["job"]
+    config = source.root / ".wade.yml"
+    # Only this checkout has the filter. The base does not know it yet.
+    config.write_text(config.read_text() + f"\nexclude: {{tasks: ['{other.id}', '42']}}\n")
+    refused = tab.ask("launch", **read)
+    assert "excluded" in refused["problem"] and "Private" not in str(refused)
+    assert "excluded" in tab.ask("launch", **begin)["message"]
+    # Both actions were ready before the filter. Neither asks for approval now.
+    common = personal.by_alias("client").common_dir
+    for job in (waiting, start):
+        tab.run(job)
+        assert "excluded" in jobs.load(common, job).message
+    assert not records.history(common)
+
+
 def test_one_checkout_becomes_one_delivery(source: Host, tab: Tab) -> None:
     other = tracker(source).create_task("Explain retries", "Say why.", [])
     git(source.root, "commit", "-qam", "Track")

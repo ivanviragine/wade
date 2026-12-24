@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from wade.config.loader import ConfigError
 from wade.config.recipes import recipe_names
 from wade.git.checkout import checkout_locations, origin_repository
+from wade.models.activity import Registration
 from wade.models.cockpit import Operation, Overview
 from wade.models.cockpit_launch import (
     LAUNCH,
@@ -33,12 +34,14 @@ from wade.models.launch import ExistingWork, LaunchChoice
 from wade.models.recipe import DeliveryTarget, Preview, ResolvedRecipe
 from wade.models.run import Reply
 from wade.services import (
+    associations,
     cockpit_actions,
     cockpit_targets,
     daily_views,
     delivery_preview,
     jobs,
     launch_options,
+    personal,
     task_status,
 )
 from wade.services.cockpit_targets import Offered
@@ -152,8 +155,17 @@ def _source(op: Operation, request: Adoption, seen: str = "") -> ExistingWork:
     return ExistingWork(path=path, pr=number, task=request.task, title=request.title, seen=seen)
 
 
-def _inspect(source: ExistingWork, recipe: str | None, use_brief: bool) -> adoption.Offer:
-    return adoption.inspect(
+def _permit(project: Registration, preview: Preview) -> None:
+    """The page also honors filters in this checkout that its base does not have yet."""
+    rules = personal.exclusions(project)
+    if not associations.allowed(preview.key, preview.custom_id, preview.list_id, rules):
+        raise DeliveryError("This task is excluded.")
+
+
+def _inspect(
+    project: Registration, source: ExistingWork, recipe: str | None, use_brief: bool
+) -> adoption.Offer:
+    offer = adoption.inspect(
         source.path,
         source.task,
         pr=source.pr,
@@ -163,6 +175,11 @@ def _inspect(source: ExistingWork, recipe: str | None, use_brief: bool) -> adopt
         use_brief=use_brief,
         diff=False,
     )
+    if offer.task:
+        _permit(project, offer.task)
+    elif offer.target.config.provider.settings.get("list_id") in personal.exclusions(project).lists:
+        raise DeliveryError("The list for new tasks is excluded.")
+    return offer
 
 
 def _seen(offer: adoption.Offer) -> str:
@@ -197,8 +214,9 @@ def _listed(entries: Sequence[str]) -> Listed:
 
 def _read_adoption(op: Operation, request: ReadAdoption) -> AdoptionView | AdoptionHelp:
     source = _source(op, request)
+    project = op.work.registrations[op.control.project]
     try:
-        offer = _inspect(source, request.recipe, request.use_brief)
+        offer = _inspect(project, source, request.recipe, request.use_brief)
     except (DeliveryError, ConfigError) as exc:
         # For example a PR that closes an issue, or a default recipe that needs a test writer.
         names = recipe_names(resolve_target(source.path).config)
@@ -229,14 +247,15 @@ def _read_adoption(op: Operation, request: ReadAdoption) -> AdoptionView | Adopt
 
 def _adopt(op: Operation, request: StartAdoption) -> Ready:
     source = _source(op, request, request.seen)
-    offer = _inspect(source, request.choice.recipe, request.choice.use_brief)
+    project = op.work.registrations[op.control.project]
+    offer = _inspect(project, source, request.choice.recipe, request.choice.use_brief)
     if _seen(offer) != request.seen:
         raise DeliveryError(_CHANGED)
     task = offer.task
     return Ready(
         request=JobRequest(
             kind="adopt",
-            registration=op.work.registrations[op.control.project],
+            registration=project,
             task=task.key if task else None,
             custom_id=task.custom_id if task else None,
             list_id=task.list_id if task else None,
@@ -283,6 +302,7 @@ def _launch(
     adopted: adoption.Offer | None = None,
 ) -> Reply:
     """The same approval as the CLI, with the developer's choices beside it."""
+    _permit(target.registration, preview)
     choice = target.choice or LaunchChoice()
     moves = launch_options.accept(launch_options.offered(preview.target, preview.recipe), choice)
     extra = launch_options.included(preview, moves, choice.reviewers)
@@ -326,7 +346,7 @@ def _deliver(target: JobRequest) -> Reply:
     assert source
     if checkout_locations(source.path)[1] != target.registration.common_dir:
         raise DeliveryError(_CHANGED)
-    offer = _inspect(source, choice.recipe, choice.use_brief)
+    offer = _inspect(target.registration, source, choice.recipe, choice.use_brief)
     if _seen(offer) != source.seen:
         raise DeliveryError(_CHANGED)
     if branch := offer.changes.material.source.branch:

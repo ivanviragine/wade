@@ -11,6 +11,7 @@ const problem = error => error.cause === "workflow" ? error.message
 
 // WADE checks the request and opens the action, or hands over the command to run yourself.
 export async function begin(route, payload, form, output, kept) {
+  let sent = false;
   form.disabled = true;
   output.className = "muted";
   output.textContent = "Checking…";
@@ -18,6 +19,7 @@ export async function begin(route, payload, form, output, kept) {
     const result = await request(route, payload);
     if (result.job) {
       if (kept) kept.job = result.job;
+      sent = Boolean(kept);
       output.textContent = "";
       openJob(result.job);
     } else {
@@ -29,8 +31,17 @@ export async function begin(route, payload, form, output, kept) {
     output.className = "gap";
     output.textContent = problem(error);
   } finally {
-    form.disabled = false;
+    form.disabled = sent;
   }
+}
+
+// The action has its own copy of this text, so an edit made meanwhile would reach nobody.
+export function hold(form, note, job) {
+  form.disabled = Boolean(job?.live);
+  note.replaceChildren(...job?.live ? [muted("WADE is working with this text."),
+    div("actions", action("secondary", () => openJob(job.id), icon("arrow"), "Open"))]
+    // A tracker can create a task and lose its answer. Say how an attempt ended before the next one.
+    : job ? [el("p", job.state === "stopped" ? "muted" : "gap", job.message)] : []);
 }
 
 // Draws what a request returns. A page the developer already left stays as it is.

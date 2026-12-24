@@ -3,7 +3,7 @@ import {
   action, area, div, el, field, heading, icon, link, muted, select, span, status, subhead, tag, textField, when,
 } from "./dom.js";
 import {jobById} from "./jobs.js";
-import {begin, launcher, load} from "./launch.js";
+import {begin, hold, launcher, load} from "./launch.js";
 import {cardFor, go, projects, state} from "./state.js";
 
 const shown = {project: "", state: "open", filter: ""};
@@ -138,12 +138,8 @@ export function newTaskPage() {
   // The task has its own page as soon as the tracker confirms its number.
   update = () => {
     const job = jobById(kept.job);
-    if (!job?.task) {
-      // A tracker can create the task and lose its answer. Say how the last attempt ended before another.
-      last.replaceChildren(...job && !job.live ? [el("p", job.state === "stopped" ? "muted" : "gap", job.message)] : []);
-      return;
-    }
-    if (!page.isConnected) return;
+    if (job && !job.task) hold(form, last, job);
+    if (!job?.task || !page.isConnected) return;
     kept = blank();
     go("task/" + taskPath(job.project, job.task));
   };

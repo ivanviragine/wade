@@ -357,6 +357,10 @@ def test_write_a_task_and_choose_how_to_start_it(
             expect(web.locator("#view")).to_contain_text("No tracker changes")
             web.get_by_role("button", name="Create task").click()
             expect(panel.locator("dl")).to_contain_text("Say why a timeout is tried again.")
+            # Nothing typed now could reach the running action, so its form waits.
+            panel.get_by_role("button", name="Close panel").click()
+            expect(web.get_by_label("Title")).to_be_disabled()
+            web.locator("#view").get_by_role("button", name="Open", exact=True).click()
             panel.get_by_role("button", name="Create", exact=True).click()
             expect(panel).to_contain_text("Created #")
             panel.get_by_role("button", name="Open task").click()
