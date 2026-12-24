@@ -21,12 +21,14 @@ export const planJobsChanged = () => update();
 
 const typed = kept => Boolean(kept.brief || kept.text || (kept.note || "") !== (kept.saved || "")
   || Object.keys({...kept.members, ...kept.levels}).length);
-const lost = old => {
-  const job = jobById(old.job);
-  return !job || !(job.live || job.applied);
+// A running action holds the text that it was sent. Afterwards only the plan does.
+const unsaved = (kept, saved) => {
+  const job = jobById(kept.job);
+  return typed(kept) && !(job && (job.live || job[saved]));
 };
 addEventListener("beforeunload", e => {
-  if ([...forms.values(), ...edits.values()].some(kept => typed(kept) && !kept.job || kept.stale?.some(lost))) {
+  if ([...forms.values()].some(kept => unsaved(kept, "plan"))
+    || [...edits.values()].flatMap(kept => [kept, ...kept.stale]).some(kept => unsaved(kept, "applied"))) {
     e.preventDefault();
   }
 });
