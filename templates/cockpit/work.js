@@ -91,7 +91,8 @@ function controls(options, lead) {
     const [name, hint] = entries[control.kind] || [];
     let entry = null;
     if (control.kind === "link") {
-      entry = taskPicker(control.project, "", () => {}, {name: hint, blank: "Choose a task", hint});
+      entry = taskPicker(control.project, "", () => {},
+        {purpose: "link", name: hint, blank: "Choose a task", hint});
     } else if (name) {
       entry = el("input", "task-id");
       entry.placeholder = hint;

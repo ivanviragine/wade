@@ -1133,8 +1133,12 @@ Use **Change status** to correct an open task on ClickUp or a GitHub project
 board. Choosing a destination previews it. **Move** writes it after WADE
 rechecks the task. Opening a page or refreshing never moves a task.
 
-Open a checkout to **Link task** by ID or recover its parked notes. **Start**
-or **Resume** a task, save settings or set up activity straight from the page.
+Open a checkout to **Link task** or recover its parked notes. The list uses
+the same personal tracker as `wade task list --repo .`. If you use ClickUp
+personally and your project uses GitHub, **Link task** offers ClickUp tasks
+and **Deliver this work** offers GitHub issues. You can also enter an ID.
+
+**Start** or **Resume** a task, save settings or set up activity straight from the page.
 WADE shows what will happen and asks there before anything starts. It also
 brings later questions to the page, such as another review round. Closing
 the panel leaves a question open, and **No** declines it. If two tabs answer,
@@ -1358,6 +1362,10 @@ provider:
 | The whole change merges | Done | WADE hands the open task to Ready for QA |
 
 Rules default to `suggest`. A `status` names a destination just for that event.
+In **Settings → Task statuses**, you can choose the action and destination
+in either order. Resetting the action keeps a custom destination. For a QA
+handoff, check that **Review changes** shows the intended status under
+`merged` before saving.
 Keep open QA handoffs out of `done`. WADE checks the actual list before
 applying rules. Blockers, exclusions and missing or conflicting evidence
 can prevent a move.

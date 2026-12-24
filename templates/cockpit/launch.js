@@ -60,25 +60,28 @@ export async function load(node, route, payload, draw, reset) {
   }
 }
 
-// One read a minute serves every field of the same repository.
-const reads = new Map();
-function openTasks(project) {
-  if (!reads.has(project)) {
-    reads.set(project, request("tasks", {action: "list", project, state: "open"})
+// Refreshing the page data can change the personal tracker or its exclusions.
+const taskLists = new WeakMap();
+function openTasks(project, purpose) {
+  if (!taskLists.has(state.data)) taskLists.set(state.data, new Map());
+  const reads = taskLists.get(state.data);
+  const key = purpose + ":" + project;
+  if (!reads.has(key)) {
+    reads.set(key, request("tasks", {action: "list", project, state: "open", purpose})
       .then(page => page.tasks.map(task => [task.id, task.label + " · " + task.title])));
-    setTimeout(() => reads.delete(project), 60000);
+    setTimeout(() => reads.delete(key), 60000);
   }
-  return reads.get(project);
+  return reads.get(key);
 }
 
 // Offers the open tasks. Until they arrive, or when they cannot, the ID is typed.
-export function taskPicker(project, value, change, options) {
+export function taskPicker(project, value, change, {purpose = "project", ...options} = {}) {
   let now = value;
   const picker = items => combo(items, now, next => { now = next; change(next); },
     {...options, other: "Other task ID…"});
   const box = div("", picker([]));
   if (project && !state.data.offline) {
-    openTasks(project).then(items => {
+    openTasks(project, purpose).then(items => {
       if (!box.contains(document.activeElement)) box.replaceChildren(picker(items));
     }, () => {});
   }

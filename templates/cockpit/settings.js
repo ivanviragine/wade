@@ -495,7 +495,8 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       const options = {"":provider() === "github" && close ? "GitHub default" : "Default · suggest",
         suggest:"Suggest",automatic:"Automatic",off:"Off"};
       const picker = select(options,mode,value => {
-        set(path,value ? {...rule,mode:value} : undefined);
+        if (value || get(...path,"status")) set([...path,"mode"],value || "suggest");
+        else set(path,undefined);
         showSection();
       },title + " action");
       let target = hint(provider() === "github" ? "Close issue" : "Close task");

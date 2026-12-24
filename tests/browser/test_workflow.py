@@ -34,6 +34,7 @@ from tests.integration.test_jobs import Page as Api
 from tests.integration.test_jobs import deliver, reload, until
 from tests.integration.test_plan_publication import tracker
 from tests.integration.test_pr_coordination import GitHub
+from wade.config.recipes import parse_settings
 from wade.models.job import Job
 from wade.providers import delivery as github
 from wade.services import approval, job_worker, jobs, personal
@@ -394,6 +395,31 @@ def test_write_a_task_and_choose_how_to_start_it(
     assert len(tracker(host).list_tasks()) == 3
 
 
+def test_link_and_delivery_offer_their_own_trackers(source: Host, page: Api, tab: Any) -> None:
+    # The same number exists on both trackers. Keep their choices separate on the same page.
+    personal_file = source.root / "personal.md"
+    personal_file.write_text("## #42 Original title\n")
+    test_daily.cli(
+        "repo", "add", "--as", "client", "--provider", "markdown", "--tasks-file", "personal.md"
+    )
+    with tab(page.server) as web:
+        web.get_by_role("button", name="manual").first.click()
+        link = web.get_by_label("Task ID", exact=True)
+        expect(link.locator("option[value='42']")).to_contain_text("Original title")
+        personal_file.write_text("## #42 Personal task\n")
+        web.get_by_role("button", name="Refresh", exact=True).click()
+        expect(link.locator("option[value='42']")).to_contain_text("Personal task")
+        link.select_option("42")
+        expect(link.locator("option:checked")).to_contain_text("Personal task")
+        web.get_by_role("button", name="Deliver this work").click()
+        web.get_by_text("Use another task or title").click()
+        existing = web.get_by_label("Existing task")
+        expect(existing.locator("option[value='42']")).to_contain_text("Duplicate retries")
+        web.get_by_role("button", name="Link task").click()
+        web.get_by_role("button", name="Refresh view").click()
+        expect(web.get_by_role("heading", level=1)).to_contain_text("Personal task")
+
+
 def test_deliver_work_that_started_outside_wade(
     source: Host, page: Api, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -566,16 +592,28 @@ def test_choose_a_listed_model_or_type_another(
         expect(web.get_by_label("Complex model", exact=True)).to_be_disabled()
 
 
+@pytest.mark.parametrize("status_first", [True, False])
 def test_choose_a_status_from_the_tracker_list(
-    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch, status_first: bool
 ) -> None:
+    monkeypatch.setattr(
+        jobs,
+        "_command",
+        lambda job: [sys.executable, str(CHILD), str(job.common), job.id, "real", ""],
+    )
     monkeypatch.setenv("CLICKUP_API_TOKEN", "not-a-real-token")
-    listed = [{"status": "open", "type": "open"}, {"status": "building", "type": "custom"}]
+    listed = [
+        {"status": "open", "type": "open"},
+        {"status": "building", "type": "custom"},
+        {"status": "qa", "type": "custom"},
+    ]
     monkeypatch.setattr(HTTPClient, "get", Mock(return_value={"id": "900", "statuses": listed}))
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        ui.hosts = ui.attended = True
         web.get_by_role("button", name="Set up a project").click()
         web.get_by_role("button", name="Task tracker").click()
         web.get_by_label("Provider").select_option("clickup")
+        web.get_by_label("Workspace ID").fill("700")
         web.get_by_label("List ID").fill("900")
         web.get_by_role("button", name="Task statuses", exact=True).click()
         web.get_by_role("button", name="Load statuses").click()
@@ -587,8 +625,31 @@ def test_choose_a_status_from_the_tracker_list(
         expect(web.get_by_label("Work starts status").locator("option").first).to_have_text(
             "Default · building"
         )
-        web.get_by_label("PR merged status").select_option("open")
-        expect(web.get_by_label("PR merged action")).to_have_value("suggest")
+        handoff = web.get_by_label("PR merged status")
+        mode = web.get_by_label("PR merged action")
+        if status_first:
+            handoff.select_option("qa")
+            expect(mode).to_have_value("suggest")
+            mode.select_option("automatic")
+        else:
+            mode.select_option("automatic")
+            handoff.select_option("qa")
+        expect(mode).to_have_value("automatic")
+        expect(handoff).to_have_value("qa")
+        if status_first:
+            # Resetting just the action must keep the custom destination too.
+            mode.select_option("")
+            expect(mode).to_have_value("suggest")
+            expect(handoff).to_have_value("qa")
+            mode.select_option("automatic")
+        web.get_by_role("button", name="Review changes").click()
+        expect(web.locator(".settings-diff")).to_contain_text("mode: automatic")
+        expect(web.locator(".settings-diff")).to_contain_text("status: qa")
+        web.get_by_role("button", name="Continue").click()
+        web.locator("#job").get_by_role("button", name="Yes").click()
+        expect(web.locator(".settings-feedback")).to_contain_text("Settings confirmed")
+    merged = parse_settings((project / ".wade.yml").read_bytes()).provider.rule("merged")
+    assert (merged.mode, merged.status) == ("automatic", "qa")
 
 
 def test_choose_feedback_without_losing_what_was_typed(

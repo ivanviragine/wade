@@ -1,4 +1,4 @@
-"""Tasks of one repository, read from its own tracker. Creating one runs as a job."""
+"""List personal tasks for branch links. Read and create project tasks for delivery."""
 
 from __future__ import annotations
 
@@ -61,7 +61,11 @@ def _row(source: project_tasks.Project, task: Task, key: TaskKey, custom_id: str
 
 
 def _list(project: Registration, request: ListTasks) -> TaskList:
-    with project_tasks.access(project.root, extra=personal.exclusions(project)) as source:
+    # A branch link follows the personal tracker. Delivery follows the project.
+    repo = project.alias if request.purpose == "link" else None
+    with project_tasks.access(
+        project.root, repo=repo, extra=personal.exclusions(project)
+    ) as source:
         found = project_tasks.tasks(source, request.state, _LIMIT + 1)
         provider = source.config.provider
         rows = [
