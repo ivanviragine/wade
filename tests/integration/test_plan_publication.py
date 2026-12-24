@@ -564,6 +564,9 @@ def test_trying_a_draft_recipe_respects_every_task_in_an_unfinished_split(
         hidden = Exclusions(tasks=(child.task_id,))
         delivery_preview.preview(host.root, "42", draft=draft, extra=hidden)
     assert saved(host).id not in str(refusal.value)
+    with pytest.raises(ConfigError, match="task file is excluded"):
+        hidden = Exclusions(paths=("ISSUES.md",))
+        delivery_preview.preview(host.root, "42", draft=draft, extra=hidden)
     # Looking never retires the approval of an initial setup.
     assert lookup.call_args_list
     assert all(call.kwargs["retire"] is False for call in lookup.call_args_list)

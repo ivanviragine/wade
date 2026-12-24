@@ -66,7 +66,7 @@ def _check_current(root: Path, request: TryTask, source: project_tasks.Project) 
     """A tracker can take minutes. A filter added since the question applies to the answer."""
     preferences.validate_revision(root, request.revision)
     now = _task_list(root)
-    if (now.rules, now.scope) != (source.rules, source.scope):
+    if (now.rules, now.config.provider) != (source.rules, source.config.provider):
         raise ConfigError("The task list changed. Preview the task again.")
 
 
@@ -130,6 +130,7 @@ def try_task(root: Path, request: TryTask) -> TaskTrial:
             Fact(label="Rules", value="your unsaved settings") if fact.label == "Rules" else fact
             for fact in summary.facts(preview)
         ),
+        stages=workflow.draw(target.config, recipe),
         base=target.base,
         command=command if _repeatable(draft, preview, source) else None,
     )

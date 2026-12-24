@@ -65,5 +65,6 @@ class TaskTrial(Settings):
     complexity: Complexity | None
     plan: PlanState
     facts: tuple[Fact, ...]
+    stages: tuple[WorkflowStage, ...]
     base: str
     command: str | None  # Unset when the draft changes what the preview may read.

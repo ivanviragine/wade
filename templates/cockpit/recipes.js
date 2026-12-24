@@ -289,7 +289,10 @@ export function createRecipes(kit) {
         scenario.plan = plan.value = found.plan;
         trial = found;
         showTrial();
-        schedule(0);
+        // Draw what the preview used. The approved settings can differ from the draft.
+        clearTimeout(timer);
+        turn++;
+        show({stages: found.stages});
       } catch (error) {
         if (current()) say(errorText(error));
       } finally {
@@ -394,7 +397,7 @@ export function createRecipes(kit) {
     toggle(open);
     if (recipe && view) show(view);
     showTrial();
-    schedule(0);
+    if (!trial) schedule(0);
     return [
       panel("Select by complexity", "You can always override this choice when launching a run.",
         div("tier-grid", ...mapping())),

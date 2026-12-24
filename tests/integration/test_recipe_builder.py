@@ -386,6 +386,35 @@ def test_a_task_in_another_clickup_list_is_not_shown(
         trial = settings(tab, "try_task", task="01A", recipe="feature", **ask)
         assert "Sensitive" in trial["task"]
 
+        # Committing the edited settings leaves the file alone and moves the page to another list.
+        (project / ".wade.yml").write_text(rules.replace("ours", "moved"))
+        ask["revision"] = settings(tab, "inspect")["config"]["revision"]
+
+        def moving(*args: Any, **kwargs: Any) -> Any:
+            git(project, "commit", "-am", "Use another list")
+            return task
+
+        monkeypatch.setattr(HTTPClient, "get", moving)
+        said = refused(tab, "try_task", task="01A", recipe="feature", **ask)
+        assert "changed" in said and "Sensitive" not in said
+
+
+def test_a_task_is_drawn_with_the_settings_its_preview_used(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish_config(project, RULES)
+    approve(project, monkeypatch)
+    (project / ".wade.yml").write_text(RULES + "knowledge: {enabled: true}\n")
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
+        drawn = settings(tab, "recipe", recipe="feature", complexity="easy", **ask)
+        trial = settings(tab, "try_task", task="42", recipe="feature", **ask)
+        assert "Knowledge history" in json.dumps(by_key(drawn)["checks"])
+        # origin/trunk has not enabled it yet, so this task would run without it.
+        assert "Knowledge history" not in json.dumps(by_key(trial)["checks"])
+        assert list(by_key(trial)) == list(by_key(drawn))
+
 
 def test_only_a_few_previews_read_at_once(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     publish_config(project, RULES)

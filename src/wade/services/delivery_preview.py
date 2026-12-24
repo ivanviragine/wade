@@ -157,6 +157,11 @@ def plan_visible(plan: PlanRun, rules: Exclusions) -> bool | None:
     return True
 
 
+def _check_task_file(path: Path, key: TaskKey, rules: Exclusions) -> None:
+    if not personal.visible_file(primary_checkout(path), Path(key.scope), rules):
+        raise ConfigError("The task file is excluded.")
+
+
 def check_visibility(
     plan: PlanRun, *, extra: Exclusions | None = None, retire: bool = True
 ) -> None:
@@ -179,6 +184,8 @@ def check_visibility(
     for key, alias in tasks.items():
         if key.task_id in rules.tasks or alias in rules.tasks:
             raise ConfigError("A task in this plan is excluded.")
+        if extra is not None and key.provider == ProviderID.MARKDOWN:
+            _check_task_file(plan.root, key, rules)
         if key.provider == ProviderID.CLICKUP and (rules.lists or rules.tasks):
             read_task(plan.root, plan.target.config.provider, key, rules=rules)
 
@@ -285,10 +292,8 @@ def resolve_task(
     rules = personal.delivery_rules(checkout.common_dir, config.exclude)
     if extra is not None:
         rules = personal.combine(rules, extra)
-        if key.provider == ProviderID.MARKDOWN and not personal.visible_file(
-            primary_checkout(checkout.path), Path(key.scope), rules
-        ):
-            raise ConfigError("The task file is excluded.")
+        if key.provider == ProviderID.MARKDOWN:
+            _check_task_file(checkout.path, key, rules)
     if task_id in rules.tasks:
         raise ConfigError("This task is excluded by the project or personal settings.")
     custom_id = list_id = None
