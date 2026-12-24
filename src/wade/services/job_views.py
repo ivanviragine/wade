@@ -13,7 +13,7 @@ from wade.models.activity import Exclusions, Registration
 from wade.models.cockpit import JobAnswer, JobCommand, JobList, JobView, Outcome
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import TaskKey
-from wade.models.job import Job, PlanOperation, Question
+from wade.models.job import Job, PlanOperation, Question, TaskOperation
 from wade.models.run import Run
 from wade.services import (
     associations,
@@ -117,7 +117,9 @@ def _withheld(job: Job, rules: Exclusions | None) -> bool:
         if not (rules.tasks or rules.lists):
             return False
         tasks = {key: (alias, plan.list_id) for key, alias in plan.tasks} if plan else {}
-        if target.task:
+        if job.created_task:
+            tasks[job.created_task] = (job.created_custom_id, job.created_list)
+        if not isinstance(target, TaskOperation) and target.task:
             tasks[target.task] = (target.custom_id, target.list_id)
         return any(
             not associations.allowed(key, *known, rules)
@@ -147,6 +149,7 @@ def _hidden(job: Job) -> JobView:
         + (" Stop it or change the exclusion." if live else ""),
         run_id=None,
         plan=None,
+        task=None,
         applied=False,
         phase=None,
         branch=None,
@@ -221,6 +224,10 @@ def _view(job: Job, *, full: bool) -> JobView:
         message=message,
         run_id=job.run_id,
         plan=_plan_id(job) if isinstance(job.request, PlanOperation) else None,
+        # Existing work can go to the tracker of another base, where this ID means another task.
+        task=job.created_task.task_id
+        if job.created_task and isinstance(job.request, TaskOperation)
+        else None,
         applied=job.applied,
         phase=run.phase if run else "planning" if live and job.plan_id else None,
         branch=run.branch if run else None,

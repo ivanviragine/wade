@@ -157,13 +157,18 @@ def plan_visible(plan: PlanRun, rules: Exclusions) -> bool | None:
     return True
 
 
-def check_visibility(plan: PlanRun) -> None:
-    """Withhold even recovery instructions until all saved task links are visible."""
+def check_visibility(plan: PlanRun, *, extra: Exclusions | None = None) -> None:
+    """Withhold even recovery instructions until all saved task links are visible.
+
+    `extra` holds filters that are not committed yet, for a page that already honors them.
+    """
     tasks = plan_links(plan)
     if not tasks:
         return
     current = resolve_target(plan.root, explicit=plan.target.base)
     rules = personal.delivery_rules(plan.common, current.config.exclude)
+    if extra:
+        rules = personal.combine(rules, extra)
     # A split bundle is displayed as a whole. Respect every participating base.
     for base in plan_bases(plan) - {current.base}:
         if extra := resolve_target(plan.root, explicit=base).config.exclude:

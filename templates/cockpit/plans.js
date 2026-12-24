@@ -1,9 +1,10 @@
 // Plans say what to build. WADE can review one before any code and create its tasks.
-import {request} from "./api.js";
 import {
-  $, action, copyButton, countOf, div, el, heading, icon, label, link, muted, span, subhead, tag, when,
+  action, area, check, copyButton, countOf, div, el, field, heading, icon, link, muted, select, span, status, subhead,
+  tag, textField, when,
 } from "./dom.js";
 import {describe, jobById, openJob, planJob} from "./jobs.js";
+import {begin, hold, launcher, load} from "./launch.js";
 import {cardFor, go, projects, state} from "./state.js";
 
 const levels = {easy: "Easy", medium: "Medium", complex: "Complex", very_complex: "Very complex"};
@@ -32,81 +33,6 @@ addEventListener("beforeunload", e => {
   }
 });
 
-const problem = error => error.cause === "workflow" ? error.message
-  : "WADE did not confirm this. Refresh before trying again.";
-
-// Only the latest request may fill an area. Another repository can be chosen before this one answers.
-const latest = new WeakMap();
-async function read(area, payload, draw) {
-  latest.set(area, payload);
-  const late = () => !area.isConnected || latest.get(area) !== payload;
-  try {
-    const result = await request("plans", payload);
-    if (!late()) area.replaceChildren(...draw(result).filter(Boolean));
-  } catch (error) {
-    if (late()) return;
-    area.replaceChildren(el("p", "gap", error.cause === "workflow" ? error.message : "Could not read this."),
-      action("text-button", () => read(area, payload, draw), "Try again"));
-  }
-}
-
-// WADE checks the request, then asks for approval in the action's own panel.
-async function launch(payload, area, output, kept) {
-  area.disabled = true;
-  output.className = "muted";
-  output.textContent = "Checking…";
-  try {
-    const result = await request("plans", payload);
-    if (result.job) {
-      if (kept) kept.job = result.job;
-      output.textContent = "";
-      openJob(result.job);
-    } else {
-      output.className = "callout";
-      output.replaceChildren(el("p", "", result.message), el("code", "", result.command),
-        copyButton(result.command, "Copy command"));
-    }
-  } catch (error) {
-    output.className = "gap";
-    output.textContent = problem(error);
-  } finally {
-    area.disabled = false;
-  }
-}
-
-function status() {
-  const node = div("muted");
-  node.setAttribute("role", "status");
-  return node;
-}
-
-function field(name, input, hint) {
-  return el("label", "form-field", span("field-name", name), input, hint && muted(hint));
-}
-
-function area(value, rows, change) {
-  const input = el("textarea");
-  input.rows = rows;
-  input.value = value;
-  input.oninput = () => change(input.value);
-  return input;
-}
-
-function select(names, value, change) {
-  const input = el("select", "", ...names.map(([key, text]) => new Option(text, key)));
-  input.value = value;
-  input.onchange = () => change(input.value);
-  return input;
-}
-
-function check(on, change, text) {
-  const input = el("input");
-  input.type = "checkbox";
-  input.checked = on;
-  input.onchange = () => change(input.checked);
-  return el("label", "option", input, span("", text));
-}
-
 export function plansPage() {
   const list = div("", muted("Reading your plans…"));
   update = () => {};
@@ -115,7 +41,7 @@ export function plansPage() {
       muted("Register a repository first."),
       action("primary", () => go("settings"), icon("settings"), "Set up a project"));
   }
-  read(list, {action: "list"}, ({plans}) => {
+  load(list, "plans", {action: "list"}, ({plans}) => {
     if (!plans.length) {
       return [div("panel panel-body", el("h2", "", "No plans yet"),
         muted("Describe a change. WADE plans it, reviews the plan and can create its tasks."))];
@@ -144,26 +70,43 @@ function planRow(plan) {
         plan.tasks > 0 && tag(countOf(plan.tasks, "task")), muted(when(plan.updated)))), icon("right"));
 }
 
+// Any task by its exact ID, including one that Today does not show.
+export function planTaskPage(alias, task) {
+  update = () => {};
+  if (state.data.offline) return muted("Run wade ui online to plan a change.");
+  const body = div("", muted("Reading this task…"));
+  load(body, "tasks", {action: "read", project: alias, task: task || ""}, page => [page.target
+    ? planning("task/" + alias + "/" + page.task.id, alias, page.target) : muted("This task is closed.")]);
+  return body;
+}
+
 export function newPlanPage(key, alias) {
   update = () => {};
   const card = key && cardFor(key);
   const control = card?.controls.find(c => c.kind === "plan" && c.project === alias);
   if (state.data.offline) return muted("Run wade ui online to plan a change.");
   if (key && !control) return muted("This task has no plan to start right now. Open it from Today to see why.");
+  if (!projects().length) return plansPage();
+  return planning(key ? key + "/" + alias : "", alias, control?.id);
+}
+
+// `target` selects the task on the server. Without one, the developer writes the brief.
+function planning(id, alias, target) {
   const names = projects().map(s => s.project);
-  if (!names.length) return plansPage();
-  const id = key ? key + "/" + alias : "";
   let kept = forms.get(id);
   if (!kept || jobById(kept.job)?.plan) {
-    kept = {project: key ? alias : names[0], brief: "", base: "", recipe: "", options: "", text: "", publish: false,
+    kept = {project: target ? alias : names[0], brief: "", base: "", recipe: "", options: "", text: "", publish: false,
       drafts: false, job: null};
     forms.set(id, kept);
   }
-  if (!key && !names.includes(kept.project)) kept.project = names[0];
+  if (!target && !names.includes(kept.project)) kept.project = names[0];
   const body = div("", muted("Reading the choices for this repository…"));
-  const choose = () => read(body, {action: "form", project: kept.project, task: control?.id},
-    info => planForm(info, kept, control));
-  const place = !key && names.length > 1 && field("Repository", select(names.map(name => [name, name]), kept.project,
+  const last = div("");
+  const choose = () => load(body, "plans", {action: "form", project: kept.project, task: target}, info => {
+    queueMicrotask(() => update());
+    return planForm(info, kept, target);
+  });
+  const place = !target && names.length > 1 && field("Repository", select(names.map(name => [name, name]), kept.project,
     name => {
       Object.assign(kept, {project: name, base: "", recipe: ""});
       body.replaceChildren(muted("Reading the choices for this repository…"));
@@ -173,14 +116,16 @@ export function newPlanPage(key, alias) {
   // The plan has its own page as soon as WADE saves it, behind the open panel.
   update = () => {
     const job = jobById(kept.job);
+    const form = body.querySelector("fieldset");
+    if (job && !job.plan && form) hold(form, last, job);
     if (!body.isConnected || !job?.plan) return;
     forms.delete(id);
     go("plan/" + job.project + "/" + job.plan);
   };
-  return el("section", "panel panel-body plan-form", place, body);
+  return el("section", "panel panel-body plan-form", place, body, last);
 }
 
-function planForm(info, kept, control) {
+function planForm(info, kept, target) {
   const output = status();
   const auto = info.recipe ? "Automatic · " + info.recipe : "Automatic";
   const people = muted("");
@@ -191,10 +136,7 @@ function planForm(info, kept, control) {
   };
   if (!info.recipes.some(r => r.name === kept.recipe)) kept.recipe = "";
   show();
-  const base = el("input");
-  base.value = kept.base;
-  base.placeholder = info.base;
-  base.oninput = () => { kept.base = base.value; };
+  const base = textField(kept.base, value => { kept.base = value; }, info.base);
   const brief = area(kept.brief, 7, value => { kept.brief = value; });
   brief.maxLength = 64_000;
   const own = el("details", "", el("summary", "", "Use a plan you already have"),
@@ -212,7 +154,7 @@ function planForm(info, kept, control) {
   drafts.hidden = !kept.publish;
   const submit = action("primary", () => {
     if (!info.task && !kept.brief.trim() && !kept.text.trim()) return brief.focus();
-    launch({action: "start", project: info.project, task: control?.id, brief: info.task ? "" : kept.brief,
+    begin("plans", {action: "start", project: info.project, task: target, brief: info.task ? "" : kept.brief,
       base: kept.base.trim() || null, recipe: kept.recipe || null,
       options: kept.options.split("\n").map(line => line.trim()).filter(Boolean),
       text: kept.text.trim() ? kept.text : null, publish: kept.publish, drafts: kept.publish && kept.drafts,
@@ -229,7 +171,7 @@ function planForm(info, kept, control) {
 export function planPage(alias, id) {
   update = () => {};
   const body = div("", muted("Reading this plan…"));
-  read(body, {action: "read", project: alias, plan: id}, plan => [drawPlan(plan)]);
+  load(body, "plans", {action: "read", project: alias, plan: id}, plan => [drawPlan(plan)]);
   return body;
 }
 
@@ -266,7 +208,7 @@ function drawPlan(plan) {
   const tasks = div("stack");
   const showTasks = () => {
     const editing = canEdit && kept.open && plan.tasks.length > 0;
-    tasks.replaceChildren(...plan.tasks.map(task => planTask(plan, task, kept, editing, target)),
+    tasks.replaceChildren(...plan.tasks.map(task => planTask(plan, task, kept, editing)),
       ...canEdit ? [revision(plan, kept, target, editing, showTasks)] : []);
     lock();
   };
@@ -339,13 +281,13 @@ function nextStep(plan, kept, offers, target) {
   const lines = [];
   if (offers.has("continue")) {
     lines.push(muted("The planner continues from the saved plan and the open findings, with the tools you approved."));
-    buttons.append(action("primary", () => launch({action: "continue", ...target}, buttons, output),
+    buttons.append(action("primary", () => begin("plans", {action: "continue", ...target}, buttons, output),
       icon("arrow"), "Continue planning"));
   }
   if (offers.has("publish")) {
     const resumed = plan.state === "publishing";
     const missing = plan.tasks.filter(task => !task.task).map(task => task.title);
-    const single = !resumed && plan.tasks.some(task => task.startable);
+    const single = !resumed && plan.tasks.some(task => task.target);
     lines.push(resumed
       ? el("p", "gap", missing.length ? "Still missing · " + missing.join(", ")
         : "The tasks exist. Their links or draft PRs still need a check.")
@@ -356,19 +298,15 @@ function nextStep(plan, kept, offers, target) {
       buttons.append(check(kept.drafts, on => { kept.drafts = on; }, "Also open an empty draft PR for each task"));
     }
     buttons.append(action(single ? "secondary" : "primary",
-      () => launch({action: "publish", ...target, drafts: kept.drafts}, buttons, output), icon("task"),
+      () => begin("plans", {action: "publish", ...target, drafts: kept.drafts}, buttons, output), icon("task"),
       resumed ? "Resume publication" : single ? "Publish this plan" : "Create tasks"));
   }
   return el("section", "panel panel-body", ...lines, buttons, output);
 }
 
-function planTask(plan, task, kept, editing, target) {
-  const output = status();
-  const start = el("fieldset", "actions");
-  if (task.startable && !state.data.offline && !editing) {
-    start.append(action("primary", () => launch({action: "implement", ...target,
-      filename: task.filename}, start, output), icon("arrow"), "Start implementation"));
-  }
+function planTask(plan, task, kept, editing) {
+  const start = task.target && !state.data.offline && !editing
+    && launcher(task.target, plan.id + " " + task.filename, "Start implementation");
   const now = kept.members[task.filename] ?? task.markdown;
   const level = kept.levels[task.filename] ?? task.complexity;
   const waits = task.after.length ? "Start after " + task.after.join(", ") + (task.after.length > 1 ? " are" : " is")
@@ -381,7 +319,7 @@ function planTask(plan, task, kept, editing, target) {
   return el("section", "panel panel-body plan-form", subhead("task", task.title),
     span("meta", tag(levels[task.complexity]), span("repo", task.base), task.task && tag(task.task, "teal"),
       task.draft && link("Draft PR", task.draft)),
-    waits && muted(waits), start.childElementCount > 0 && start, output,
+    waits && muted(waits), start,
     editing ? el("fieldset", "plan-fields", field("Estimate", select(Object.entries(levels), level, value => {
       if (value === task.complexity) delete kept.levels[task.filename];
       else kept.levels[task.filename] = value;
@@ -403,7 +341,7 @@ function revision(plan, kept, target, editing, redraw) {
     if (pasted && !kept.text.trim()) return input.focus();
     const members = plan.tasks.map(task => ({filename: task.filename,
       markdown: kept.members[task.filename] ?? task.markdown, complexity: kept.levels[task.filename] || null}));
-    launch({action: "revise", ...target, ...pasted ? {text: kept.text} : {members, note: kept.note}}, form, output, kept);
+    begin("plans", {action: "revise", ...target, ...pasted ? {text: kept.text} : {members, note: kept.note}}, form, output, kept);
   }, icon("check"), pasted ? "Use this plan" : "Review these changes");
   const form = el("fieldset", "plan-fields", field(pasted ? "Use a plan you already have" : "Note for the reviewers", input,
     pasted ? "" : "Explain why a finding does not apply, or leave it empty."),

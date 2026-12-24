@@ -1,6 +1,6 @@
 // Actions run in their own processes. This page only watches, answers and asks them to stop.
 import {linked, request} from "./api.js";
-import {$, action, countOf, div, el, icon, label, link, muted, span, stepList, tag} from "./dom.js";
+import {$, action, countOf, div, el, factList, icon, link, muted, span, stepList, tag} from "./dom.js";
 import {go} from "./state.js";
 import {embed} from "./terminal.js";
 
@@ -21,7 +21,8 @@ const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|C
 // Keep no details from an earlier read. An exclusion may be why it left the list.
 const unlisted = {
   project: "WADE", label: "Action", subject: "No longer listed", live: false, state: "interrupted",
-  question: null, terminal: null, facts: [], steps: [], work: "", plan: null, applied: false, branch: null, pr: null,
+  question: null, terminal: null, facts: [], steps: [], work: "", plan: null, applied: false, task: null, branch: null,
+  pr: null,
   message: "WADE no longer lists this action. Check the task for its current state.",
 };
 const followers = new Map();
@@ -182,25 +183,27 @@ function showPanel() {
   const job = jobs.find(item => item.id === current);
   if (!dialog.open || !job) return;
   $("#job-kind").textContent = job.project + " · " + job.label;
-  const openPlan = () => { leave(); go("plan/" + job.project + "/" + job.plan); };
-  redraw("head", JSON.stringify([job.subject, status(job), job.branch, job.pr, job.plan]), $("#job-head"), () => [
+  const place = job.plan ? "plan/" + job.project + "/" + job.plan
+    : job.task && "task/" + job.project + "/" + encodeURIComponent(job.task);
+  const visit = () => { leave(); go(place); };
+  const name = job.plan ? "Open plan" : "Open task";
+  redraw("head", JSON.stringify([job.subject, status(job), job.branch, job.pr, place]), $("#job-head"), () => [
     Object.assign(el("h2", "", job.subject), {id: "job-subject"}),
     span("meta", tag(status(job), tone(job)), job.branch && span("repo", job.branch),
       job.pr && link("PR #" + job.pr.split("/").pop(), job.pr),
-      job.live && job.plan && action("text-button", openPlan, "Open plan", icon("arrow"))),
+      job.live && place && action("text-button", visit, name, icon("arrow"))),
   ]);
   redraw("question", job.question?.id, $("#job-question"), () => [job.question && questionForm(job)]);
-  redraw("message", job.message + job.live, $("#job-message"), () => [
+  redraw("message", JSON.stringify([job.message, job.live, place]), $("#job-message"), () => [
     job.message && el("p", "callout prose", job.message),
-    !job.live && action("primary", job.plan ? openPlan : leave, job.plan ? "Open plan" : "Back to work"),
+    !job.live && action("primary", place ? visit : leave, place ? name : "Back to work"),
   ]);
   redraw("commands", JSON.stringify([job.live, job.terminal, job.can_finish, job.ready]), $("#job-commands"),
     () => [job.live && commands(job)]);
   redraw("steps", JSON.stringify(job.steps), $("#job-steps"), () => [job.steps.length > 0 && stepList(job.steps)]);
   redraw("facts", JSON.stringify([job.facts, Boolean(job.question)]), $("#job-facts"), () => {
     if (!job.facts.length) return [];
-    const list = el("details", "", el("summary", "", "What this action will do"),
-      el("dl", "", ...job.facts.flatMap(fact => [el("dt", "", label(fact.label)), el("dd", "", fact.value)])));
+    const list = el("details", "", el("summary", "", "What this action will do"), factList(job.facts));
     list.open = Boolean(job.question);
     return [list];
   });

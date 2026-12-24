@@ -11,13 +11,14 @@ from wade.config.recipes import resolve_recipe
 from wade.git import adoption, candidate, delivery_work
 from wade.git.checkout import primary_checkout, snapshot
 from wade.git.delivery import origin_fingerprint
+from wade.models.activity import Exclusions
 from wade.models.config import ProviderID
 from wade.models.continuity import Checkout, PullRequestKey, TaskKey
-from wade.models.recipe import DeliveryTarget, Preview
+from wade.models.recipe import DeliveryTarget, Preview, ResolvedRecipe
 from wade.models.run import Pull, Run
 from wade.models.task import Complexity
 from wade.providers import delivery as github
-from wade.services import approval, associations, delivery_preview, personal
+from wade.services import approval, associations, delivery_preview, jobs, personal
 from wade.services.continuity import task_scope
 from wade.services.daily_sources import PROVIDER_ERRORS
 from wade.services.delivery import gates, planned_tasks, preparation, publication, records
@@ -42,19 +43,24 @@ class Offer(BaseModel):
     pull: Pull | None = Field(exclude=True)
     pr: int | None
     target: DeliveryTarget
+    recipe: ResolvedRecipe = Field(exclude=True)
     task: Preview | None
     proposed: Proposal | None = None
     created: TaskKey | None = Field(default=None, exclude=True)
 
 
 def _proposal(
-    place: Checkout, target: DeliveryTarget, changes: adoption.Changes, title: str | None
+    place: Checkout,
+    target: DeliveryTarget,
+    changes: adoption.Changes,
+    title: str | None,
+    rules: Exclusions,
 ) -> Proposal:
     provider = target.config.provider
     destination = task_scope(place, provider)
     if provider.name == ProviderID.CLICKUP:
         group = provider.settings["list_id"]
-        if group in personal.delivery_rules(place.common_dir, target.config.exclude).lists:
+        if group in rules.lists:
             raise DeliveryError("The selected list is excluded.")
         destination += f", list {group}"
     subject = changes.commits[0].partition(" ")[2] if changes.commits else ""
@@ -107,7 +113,9 @@ def inspect(
     recipe: str | None,
     use_brief: bool,
     diff: bool,
+    extra: Exclusions | None = None,
 ) -> Offer:
+    """`extra` holds filters that are not committed yet, for a page that already honors them."""
     place = snapshot(path).checkout
     repo = place.repository
     if not repo:
@@ -160,6 +168,10 @@ def inspect(
     if pull and task and task.scaffold and task.scaffold.pr != pull.key:
         raise DeliveryError("This task already has a different planning draft.")
     rules = personal.delivery_rules(place.common_dir, target.config.exclude)
+    if extra:
+        rules = personal.combine(rules, extra)
+    if task and not associations.allowed(task.key, task.custom_id, task.list_id, rules):
+        raise DeliveryError("This task is excluded.")
     source = place.model_copy(update={"branch": pull.branch}) if pull else place
     if not personal.observes(source, rules):
         raise DeliveryError("This checkout is excluded.")
@@ -184,8 +196,9 @@ def inspect(
         pull=pull,
         pr=pull.key.number if pull else None,
         target=target,
+        recipe=selected.model_copy(update={"alternatives": None}),
         task=existing_work(task) if task else None,
-        proposed=None if task else _proposal(place, target, change, title),
+        proposed=None if task else _proposal(place, target, change, title, rules),
     )
 
 
@@ -235,11 +248,13 @@ def create(offer: Offer, *, recipe: str | None, use_brief: bool, edit: bool) -> 
             raise DeliveryError("The tracker changed. Refresh the proposal.")
         # Only a lost response warrants a search through the whole tracker.
         receipt = (place.common_dir, _CREATIONS, item.token)
-        prior = (
-            safe_state.read_state_file_strict(*receipt)
-            if safe_state.state_file_present(*receipt)
-            else None
-        )
+        try:
+            prior = safe_state.read_state_file_strict(*receipt)
+        except safe_state.StateFileError as exc:
+            # Earlier deliveries create the parent directory without this one.
+            if not isinstance(exc.__cause__, FileNotFoundError):
+                raise
+            prior = None
         key = None
         if prior is not None and prior != b"pending":
             try:
@@ -266,6 +281,7 @@ def create(offer: Offer, *, recipe: str | None, use_brief: bool, edit: bool) -> 
                     repository=repo,
                     repository_id=repo_id,
                 )
+            jobs.created(key, config.settings.get("list_id"))
         except (DeliveryError, approval.NeedsTerminalError):
             raise
         except PROVIDER_ERRORS as exc:

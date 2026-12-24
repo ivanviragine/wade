@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from wade.models.job import JobRequest
-from wade.services import approval, cockpit_actions, job_worker
+from wade.services import approval, cockpit_actions, cockpit_launch, job_worker
 from wade.services.delivery import terminal
 from wade.ui import prompts
 
@@ -52,5 +52,5 @@ def perform(_: JobRequest) -> str:
 # The suite itself often runs under a coding agent.
 job_worker.under_agent = approval.under_agent = lambda: False
 if action != "real":
-    cockpit_actions.perform = perform
+    cockpit_actions.perform = cockpit_launch.perform = perform
 job_worker.main(common, job_id)

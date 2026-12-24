@@ -166,7 +166,7 @@ def start(
         request = adoption.existing_work(request)
     run = preparation.propose(path, request)
     run.status_actions = (
-        task_status.automatic(request) if status_actions is None else status_actions
+        task_status.automatic(request.target) if status_actions is None else status_actions
     )
     if adopted:
         if request.recipe.test_writer:

@@ -172,9 +172,12 @@ def test_new_markdown_task_is_separate_and_idempotent(
     assert candidate.branch_tip(root, saved.branch) == saved.head
 
 
+@pytest.mark.parametrize("delivered", [True, False])
 def test_lost_creation_response_recovers_the_same_task(
-    source: Host, monkeypatch: pytest.MonkeyPatch
+    source: Host, monkeypatch: pytest.MonkeyPatch, delivered: bool
 ) -> None:
+    if delivered:  # WADE has worked in this repository, but never adopted anything.
+        (source.root / ".git/.wade/delivery/runs").mkdir(parents=True)
     create = planned_tasks.create_in
     args = ("adopt", "--title", "Keep this change", "--recipe", "quick-fix")
     tracker = source.root / "ISSUES.md"

@@ -306,12 +306,32 @@ keeps only its digest, and the job reads the text from a private file beside
 its other requests. `require_confirmation` makes a page ask before it
 publishes, even with a saved `--publish-up-to` permission.
 
+`/api/tasks` reads a repository's tracker, and `/api/launch` prepares a start
+or an adoption. Both run outside the view lock. A page cannot name a launch
+target by itself. `cockpit_targets.Offered` keeps the registration and the
+exact task key behind each ID it hands out, and `pick` also accepts a control
+from Today. Every use checks the registration and exclusions again.
+
+`launch_options` resolves the recipe, status updates and reviewers for
+`wade implement --edit` and the page. A `LaunchChoice` without `moves` keeps
+the project's automatic updates, and an empty list keeps none. The job resolves
+the offer again and stops if a chosen item is gone.
+
+For existing work, `AdoptionView.seen` covers the commits, files, base and task
+on screen. The request and the job each inspect the source again and refuse a
+different digest. Creating the task and starting the delivery stay two
+questions. A new task's text travels like a plan's, in a private file named by
+its digest. `jobs.created` records the new key before anything else can fail,
+so the page opens that task instead of offering to create it twice.
+
 The page uses ES modules without a build step. `dom.js` builds plain-text
 nodes, `api.js` holds the key and `state.js` the last reading. `app.js`
-follows the address, such as `#/work/KEY` or `#/plan/ALIAS/ID`. The server makes the keys, and the
-page drops any other fragment. `today.js`, `work.js`, `plans.js`, `evidence.js`,
-`usage.js` and `settings.js` draw one page each. `jobs.js` watches running
-actions from local files, and `terminal.js` embeds a Crossby terminal.
+follows the address, such as `#/work/KEY`, `#/plan/ALIAS/ID` or
+`#/task/ALIAS/ID`. The server makes the work keys. The page encodes a tracker's
+ID, because it can hold a slash, and drops any other fragment. `today.js`,
+`work.js`, `tasks.js`, `plans.js`, `evidence.js`, `usage.js` and `settings.js`
+draw one page each. `launch.js` has the forms that start work, `jobs.js` watches
+running actions from local files, and `terminal.js` embeds a Crossby terminal.
 
 `services/cockpit.py` projects attempt metadata from the same filtered
 `outcomes.collect` result as the review reports. Only current cards receive

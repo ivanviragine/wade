@@ -460,6 +460,27 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 **Keep large text out of the record.** The page reads every action's record on each poll. A pasted plan can reach 2 MB. Save it once in a private file and check its digest before use.
 
 
+## U9 · Bring in any task and existing work
+
+**Read tasks from the tracker, not from Today.** Today shows what needs attention, so an old or unassigned task is missing on purpose. A separate page lists 50 tasks in the tracker's own order and opens any other by its exact ID. A search across thousands of tasks belongs to the tracker. The filter says that it covers this list only.
+
+**Select on the server.** A task ID typed into the page can be read, never launched. Reading returns an ID for that exact task and registration, and the launch checks both again. Several tabs can hold different tasks without sharing a selection.
+
+**One set of launch options.** `--edit` had its own logic for recipes, status updates and reviewers. Moving it to a service gives the page the same choices. Leaving updates alone differs from removing them all, so the request keeps that distinction. If the project's rules change before the job runs, it stops and says so.
+
+**Adopt what was read.** Work outside WADE keeps changing while someone reads the page. Bind the approval to the commits, files, base and task on screen, and check again in the job. Creating a task needs its own approval, because declining the delivery should not undo a task that a team can already see.
+
+**Leave the patch in the terminal.** A diff viewer is a product of its own, and editors already have one. List the commits and paths, and offer the command that prints the patch.
+
+**Ask one person, once.** The page offers **Ask on GitHub** only for a parked question that nobody has posted. Resume looks for the reply. Checking a parked change against its scope stays with `wade scope-check`.
+
+**Count work in progress as open.** Only a Markdown task file keeps the two apart. Its open list left out a task as soon as someone started it, so the page and `wade task list` now include it.
+
+**Say how an attempt ended.** A tracker can create a task and lose its answer. WADE never repeats that request by itself. The form keeps the text and shows the last result beside it, so the developer checks the tracker first.
+
+**Treat a missing folder as empty.** Adoption refused to create a task in any repository with an earlier delivery, because it read an absent folder as damaged state. Only an unreadable receipt stops it now.
+
+
 ## P5 · Keep the handoff usable
 
 **Keep operator edits in the task checkout.** The installed CLI could collect an observation, but only the old runner could establish authorship. Use the existing parked delivery and the operator's terminal. Confirm the proposal, recheck ownership under the same lock as resume and leave the receipt in the working tree. This keeps one path through edit reconciliation, commit, checks and review. The tracker and the primary checkout stay untouched.

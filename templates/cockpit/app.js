@@ -4,7 +4,8 @@ import {coverage, standup} from "./evidence.js";
 import {follow, watchJobs} from "./jobs.js";
 import {createSettings} from "./settings.js";
 import {cardFor, go, projects, state} from "./state.js";
-import {newPlanPage, planJobsChanged, planPage, plansPage} from "./plans.js";
+import {newPlanPage, planJobsChanged, planPage, plansPage, planTaskPage} from "./plans.js";
+import {leaveTasks, newTaskPage, taskJobsChanged, taskPage, tasksPage} from "./tasks.js";
 import {resetToday, today} from "./today.js";
 import {syncAccounts, usage} from "./usage.js";
 import {jobsChanged, leaveWork, restoreTerminal, workPage} from "./work.js";
@@ -38,10 +39,12 @@ const view = $("#view");
 const notice = $("#notice");
 const title = $("#title");
 const editor = createSettings({el, div, span, tag, muted, action, icon, copyButton, request, follow});
-const pages = {today, plans: plansPage, standup, usage, sources: coverage, settings: () => editor.render(state.data.offline)};
+const pages = {today, tasks: tasksPage, plans: plansPage, standup, usage, sources: coverage, settings: () => editor.render(state.data.offline)};
 
 // Pages without a tab of their own, and the tab they belong to.
-const parents = {work: "today", plan: "plans", "new-plan": "plans"};
+const parents = {
+  work: "today", plan: "plans", "new-plan": "plans", "plan-task": "plans", task: "tasks", "new-task": "tasks",
+};
 const inside = {
   work: key => {
     const card = cardFor(key);
@@ -52,6 +55,15 @@ const inside = {
       : muted("This work is no longer in the current view. It may be finished, moved or filtered out.");
   },
   plan: planPage,
+  "plan-task": (project, id) => {
+    heading("New plan");
+    return planTaskPage(project, id);
+  },
+  task: taskPage,
+  "new-task": () => {
+    heading("New task");
+    return newTaskPage();
+  },
   "new-plan": (key, project) => {
     heading("New plan");
     return newPlanPage(key, project);
@@ -60,7 +72,11 @@ const inside = {
 
 // Back, forward and reload all follow the address. Anything else in it is dropped.
 function address() {
-  const [page, key, more] = location.hash.startsWith("#/") ? location.hash.slice(2).split("/") : [];
+  let page, key, more;
+  try {
+    // A tracker's ID can hold a slash, so each part is encoded on its own.
+    if (location.hash.startsWith("#/")) [page, key, more] = location.hash.slice(2).split("/").map(decodeURIComponent);
+  } catch { /* A mistyped address opens Today. */ }
   if (location.hash && !page) history.replaceState(null, "", "/");
   return Object.hasOwn(parents, page) || Object.hasOwn(pages, page) ? {page, key, more} : {page: "today"};
 }
@@ -79,9 +95,10 @@ function render() {
     } else item.removeAttribute("aria-current");
   }
   $("#back").hidden = !parent;
-  $("#date").hidden = Boolean(parent) || ["settings", "plans"].includes(page);
+  $("#date").hidden = Boolean(parent) || ["settings", "plans", "tasks"].includes(page);
   $("#filters").hidden = page !== "today";
   leaveWork();
+  leaveTasks();
   view.replaceChildren(parent ? inside[page](key, more) : pages[page]());
   syncAccounts();
 }
@@ -175,7 +192,7 @@ function settled() {
 
 async function boot() {
   // A slow tracker must not hold back an action that waits for an answer.
-  const watching = watchJobs({ended: settled, changed: () => { jobsChanged(); planJobsChanged(); }});
+  const watching = watchJobs({ended: settled, changed: () => { jobsChanged(); planJobsChanged(); taskJobsChanged(); }});
   await refresh();
   await watching;
   await restoreTerminal();

@@ -58,6 +58,12 @@ class Plans:
         body: dict[str, Any] = reply.json()
         return body
 
+    def launch(self, action: str, **values: Any) -> dict[str, Any]:
+        reply = self.tab.post("/api/launch", json={"action": action, **values})
+        assert reply.status_code in (200, 400), reply.text
+        body: dict[str, Any] = reply.json()
+        return body
+
     def act(self, action: str, *answers: bool, **values: Any) -> dict[str, Any]:
         started = self.ask(action, **values)
         assert started.get("job"), started
@@ -134,18 +140,16 @@ def test_a_brief_becomes_tasks_and_then_a_delivery(host: Host, plans: Plans) -> 
 
     plan = plans.read()
     assert plan["state"] == "ready" and plan["offers"] == ["publish", "revise"]
-    assert not any(task["startable"] for task in plan["tasks"])
-    refused = plans.ask("implement", **change(plan), filename="PLAN-copy.md")
-    assert "Finish this plan" in refused["message"]
+    assert not any(task["target"] for task in plan["tasks"])
     done = plans.act("publish", True, **change(plan))
     assert done["state"] == "done" and "Tasks created" in done["message"]
     assert host.review.call_count == 1  # Publishing never repeats the review.
     plan = plans.read()
     cap, copy = plan["tasks"]
     assert plan["state"] == "published" and not plan["offers"]
-    assert cap["after"] == [copy["task"]] and cap["startable"] and copy["startable"]
+    assert cap["after"] == [copy["task"]] and cap["target"] and copy["target"]
     assert "past that step" in plans.ask("publish", **change(plan))["message"]
-    begun = plans.ask("implement", **change(plan), filename="PLAN-copy.md")
+    begun = plans.launch("start", target=copy["target"])
     [job] = [
         j for j in jobs.history([personal.by_alias("client").common_dir]) if j.id == begun["job"]
     ]
@@ -183,8 +187,13 @@ def test_edit_a_blocked_plan_and_reject_an_older_version(host: Host, plans: Plan
     assert "a rollback" in only["markdown"] and only["complexity"] == "complex"
     assert plan["note"] == "Added one." and len(plan["history"]) == 2
     # An existing task needs no publication. Its implementation can start at once.
-    assert plan["state"] == "ready" and only["startable"] and only["task"]
-    begun = plans.ask("implement", **change(plan), filename=only["filename"])["job"]
+    assert plan["state"] == "ready" and only["target"] and only["task"]
+    # Another tab can add a draft PR to this plan. An old button must not promote it.
+    records.save(saved(host))
+    old = plans.launch("start", target=only["target"], choice={"use_brief": True})
+    assert "This plan changed" in old["message"]
+    [only] = plans.read()["tasks"]
+    begun = plans.launch("start", target=only["target"])["job"]
     # A newer plan for the same task arrives before that action starts.
     with plans.patch.context() as terminal:
         terminal.setattr(approval, "confirm_action", host.prompt)
@@ -258,13 +267,13 @@ def test_an_interrupted_publication_only_adds_what_is_missing(
     assert failed["state"] == "failed" and len(created) == 1
     plan = plans.read()
     assert plan["state"] == "publishing" and plan["offers"] == ["publish"]
-    assert not any(task["startable"] for task in plan["tasks"])
+    assert not any(task["target"] for task in plan["tasks"])
     refused = plans.ask("revise", **change(plan), members=members(plan), note="Too late")
     assert "past that step" in refused["message"]
     # The approved offer continues without asking for the same tasks twice.
     done = plans.act("publish", **change(plan))
     assert done["state"] == "done" and len(created) == 2
-    assert all(task["startable"] for task in plans.read()["tasks"])
+    assert all(task["target"] for task in plans.read()["tasks"])
 
 
 def test_a_large_plan_stays_out_of_the_record_and_its_text_is_checked(
@@ -287,6 +296,17 @@ def test_a_large_plan_stays_out_of_the_record_and_its_text_is_checked(
     assert len(plans.read()["tasks"]) == 6
 
 
+def test_an_exclusion_stops_a_planner_that_has_not_started(host: Host, plans: Plans) -> None:
+    started = plans.ask("start", task=plans.control(), text=PLAN)["job"]
+    config = host.root / ".wade.yml"
+    config.write_text(config.read_text() + "\nexclude: {tasks: ['42']}\n")  # Not committed.
+    common = personal.by_alias("client").common_dir
+    job_worker.main(str(common), started)
+    job = jobs.load(common, started)
+    assert job.state == "failed" and "excluded" in job.message
+    assert not records.plans(common)
+
+
 def test_exclusions_hide_the_whole_plan_and_its_action(host: Host, plans: Plans) -> None:
     early = plans.act("start", True, brief="Safer retries", text=PAIR)
     done = plans.act("publish", True, **change(plans.read()))
@@ -296,8 +316,12 @@ def test_exclusions_hide_the_whole_plan_and_its_action(host: Host, plans: Plans)
     config.write_text(config.read_text() + f"\nexclude: {{tasks: ['{child}']}}\n")
     assert not plans.ask("list")["plans"]
     assert "excluded" in plans.ask("read", plan=plan["id"])["message"]
-    refused = plans.ask("implement", **change(plan), filename="PLAN-copy.md")
-    assert "excluded" in refused["message"]
+    # A page that stayed open can still offer the other task of this plan.
+    for task in plan["tasks"]:
+        assert "excluded" in plans.launch("start", target=task["target"])["message"]
+    # An exclusion also stops a page that still shows the task.
+    refused = plans.launch("start", target=plan["tasks"][0]["target"])
+    assert "excluded" in refused["message"] and not refused["job"]
     # The first action ended, and was read, before these tasks existed.
     opened = {"open": [early["id"], done["id"]]}
     listed = plans.tab.post("/api/jobs", json=opened).json()["jobs"]

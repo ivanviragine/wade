@@ -28,7 +28,19 @@ class Control(Settings):
 
     id: str = Field(default_factory=lambda: uuid4().hex)
     kind: (
-        Literal["start", "link", "task", "pr", "resume", "status", "terminal", "move", "plan"]
+        Literal[
+            "start",
+            "adopt",
+            "link",
+            "task",
+            "pr",
+            "resume",
+            "ask",
+            "status",
+            "terminal",
+            "move",
+            "plan",
+        ]
         | Offer
     )
     label: str
@@ -39,6 +51,7 @@ class Control(Settings):
 class Click(Settings):
     id: str
     task_id: str | None = Field(None, min_length=1)
+    recipient: str | None = Field(None, min_length=1, max_length=100)
     follow_up: FollowUp | None = None
 
 
@@ -46,6 +59,7 @@ class Operation(Settings):
     control: Control
     work: Work
     task_id: str | None
+    recipient: str | None = None
     follow_up: FollowUp | None = None
 
 
@@ -81,6 +95,7 @@ class JobView(Settings):
     message: str
     run_id: str | None
     plan: str | None  # The standalone plan this action works on.
+    task: str | None  # The new task, when this project's Tasks page can open it.
     applied: bool  # Whether that plan now holds the edit this action carried.
     phase: str | None
     branch: str | None

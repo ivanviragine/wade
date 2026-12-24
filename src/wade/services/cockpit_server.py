@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 
 from crossby import api
+from pydantic import BaseModel
 
 from wade.config.loader import ConfigError
 from wade.models.cockpit import (
@@ -22,15 +23,19 @@ from wade.models.cockpit import (
     Overview,
     ReportRequest,
 )
-from wade.models.cockpit_plans import PlanLaunch
+from wade.models.cockpit_launch import Ready, Selected
 from wade.models.cockpit_settings import SetupOperation, StatusRequest
 from wade.services import (
     approval,
     cockpit,
     cockpit_actions,
+    cockpit_launch,
     cockpit_plans,
     cockpit_settings,
+    cockpit_targets,
+    cockpit_tasks,
     job_views,
+    jobs,
     registration,
 )
 from wade.services.delivery.records import DeliveryError
@@ -51,9 +56,11 @@ _ASSETS = {
             "dom",
             "evidence",
             "jobs",
+            "launch",
             "plans",
             "settings",
             "state",
+            "tasks",
             "terminal",
             "today",
             "usage",
@@ -65,6 +72,7 @@ _ASSETS = {
 
 
 _JOBS = ("/api/jobs", "/api/answer", "/api/job")
+_WORK = ("/api/plans", "/api/tasks", "/api/launch")
 _LIMITS = {
     "/api/today": 4096,
     "/api/report": 4096,
@@ -77,6 +85,8 @@ _LIMITS = {
     "/api/answer": 256 * 1024,  # A long written answer, escaped.
     "/api/settings": 64 * 1024,
     "/api/plans": 4_500_000,  # A complete imported plan, escaped.
+    "/api/tasks": 512 * 1024,  # A long description, escaped.
+    "/api/launch": 64 * 1024,
     "/api/status": 4096,
 }
 
@@ -98,6 +108,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.launches = self.hosts and not offline
         # Another tab's refresh must not disable the buttons this one still shows.
         self.earlier: deque[Overview] = deque(maxlen=8)
+        self.offered = cockpit_targets.Offered()
         root = get_templates_dir().parent
         self.assets = {
             route: ((root / name).read_bytes(), mime) for route, (name, mime) in _ASSETS.items()
@@ -120,7 +131,7 @@ class CockpitServer(ThreadingHTTPServer):
         assert self.view is not None
         # Every action checks its exact target again, whichever view offered it.
         op = cockpit_actions.select(self.view, click, self.earlier)
-        if op.control.kind in ("move", "status", "plan"):
+        if op.control.kind in ("move", "status", "plan", "adopt"):
             raise ValueError("This control has its own form.")
         if local := cockpit_actions.local_action(op):
             return local
@@ -148,23 +159,44 @@ class CockpitServer(ThreadingHTTPServer):
             )
         return Outcome(message="Review these changes.", job=cockpit_settings.launch(op).id)
 
-    def plan(self, ready: PlanLaunch) -> Outcome:
-        """The request was checked outside the view lock, where the tracker can take its time."""
+    def plannable(self, name: str) -> Selected:
+        return cockpit_targets.pick(self.offered, self._views(), name, "plan")
+
+    def _views(self) -> tuple[Overview, ...]:
+        return (*((self.view,) if self.view else ()), *self.earlier)
+
+    def work(self, path: str, body: bytes) -> BaseModel:
+        """Outside the view lock, because Git, GitHub or a tracker can take its time."""
+        repo, offered, offline = self.repo, self.offered, self.offline
+        result: BaseModel
+        if path == "/api/plans":
+            result = cockpit_plans.respond(repo, offered, self.plannable, body, offline=offline)
+        elif path == "/api/tasks":
+            result = cockpit_tasks.respond(repo, offered, body, offline=offline)
+        else:
+            result = cockpit_launch.respond(self._views(), offered, body, offline=offline)
+        return self.begin(result) if isinstance(result, Ready) else result
+
+    def begin(self, ready: Ready) -> Outcome:
         if self.launches:
-            return Outcome(message=ready.label, job=cockpit_plans.launch(ready).id)
+            job = jobs.launch(
+                ready.request,
+                label=ready.label,
+                subject=ready.subject,
+                work=ready.work,
+                material=ready.material.encode() if ready.material else None,
+            )
+            return Outcome(message=ready.label, job=job.id)
         if not ready.command:
             raise ConfigError("Run wade ui in your own terminal to send this text. It stays here.")
-        message = "Continue in a separate interactive terminal. " + ready.note
+        message = "Continue in a separate interactive terminal. " + ready.first
         return Outcome(message=message.strip(), command=ready.command)
 
 
-def _plans(ui: CockpitServer, body: bytes) -> tuple[int, str]:
+def _work(ui: CockpitServer, path: str, body: bytes) -> tuple[int, str]:
     """Every refusal here is WADE's own wording. The page keeps the developer's text."""
     try:
-        views = (*((ui.view,) if ui.view else ()), *ui.earlier)
-        result = cockpit_plans.respond(ui.repo, views, body, offline=ui.offline)
-        shown = ui.plan(result) if isinstance(result, PlanLaunch) else result
-        return 200, shown.model_dump_json()
+        return 200, ui.work(path, body).model_dump_json()
     except SETUP_ERRORS as exc:
         return 400, Outcome(message=str(exc)[:1200]).model_dump_json()
 
@@ -270,10 +302,9 @@ class _Request(BaseHTTPRequestHandler):
             except Exception:
                 return self._reply(500)
             return self._reply(200, payload.encode(), "application/json")
-        if self.path == "/api/plans":
-            # Resolving a base or a task can wait for Git or the tracker.
+        if self.path in _WORK:
             try:
-                code, payload = _plans(ui, body)
+                code, payload = _work(ui, self.path, body)
             except Exception:
                 return self._reply(500)
             return self._reply(code, payload.encode(), "application/json")

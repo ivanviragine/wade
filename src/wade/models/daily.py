@@ -160,6 +160,7 @@ class DeliveryFact(_Fact):
     magoo_base: str | None = None
     local_findings: int = 0
     question_action: str | None = None
+    askable: bool = Field(False, exclude=True)  # Its question can go to the task on GitHub.
 
     def matches_pr(self, pull: PullFact) -> bool:
         """A task can independently link another PR with the same number."""

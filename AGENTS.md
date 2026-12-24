@@ -326,6 +326,13 @@ Keep the rules for starting, resuming and publishing a plan in
 `services/cockpit_plans.py` turns a browser request into its `PlanOrder`.
 Check exclusions with `delivery_preview.plan_visible`, which covers every
 task in the plan. Refuse a change made on an older version of a plan.
+Keep the choices beside a launch in `services/launch_options.py`, shared by
+`--edit` and the page. `services/cockpit_targets.py` holds the exact task
+behind each ID that a page shows. Never accept a task, path or PR from the
+browser as a launch target. `services/cockpit_launch.py` starts tasks and
+delivers existing work, and `services/cockpit_tasks.py` lists, reads and
+creates tasks. Return explicit view models from them, never a `Preview`, an
+adoption `Offer` or a run.
 For interactive writers use Crossby's public terminal API through
 `services/delivery/terminal.py` on PTY hosts. A job always gives its tool a
 browser terminal and fails if it can't. The CLI uses the ordinary subprocess
