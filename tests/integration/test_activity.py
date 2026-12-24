@@ -561,6 +561,28 @@ def test_refusal_or_broken_host_file_preserves_settings(
     assert json.loads(path.read_text())["hooks"]["afterFileEdit"][0]["timeout"] == 2
 
 
+@pytest.mark.parametrize("during_removal", [False, True])
+def test_duplicate_host_settings_survive_registration(home: Path, during_removal: bool) -> None:
+    settings = home / ".claude/settings.json"
+    if during_removal:
+        cli("repo", "add", "--as", "client")
+        existing = settings.read_text()
+    else:
+        settings.parent.mkdir()
+        existing = '{"hooks": {"Stop": []}}'
+    # The host may ignore one entry, but WADE cannot decide which one to delete.
+    original = '{"hooks": {"SessionStart": []},' + existing[1:]
+    settings.write_text(original)
+    command = ["repo", "remove", "client"] if during_removal else ["repo", "add", "--as", "client"]
+    result = runner.invoke(app, command)
+    assert result.exit_code == 0, result.output
+    assert "Duplicate JSON keys" in result.stderr
+    assert str(settings) in result.stderr
+    assert settings.read_text() == original
+    expected = {"claude"} if during_removal else {"codex", "cursor"}
+    assert {row.host for row in personal.registry().installed} == expected
+
+
 def test_excluded_branch_and_nested_clone(home: Path) -> None:
     root = Path.cwd()
     nested = root / "embedded"
