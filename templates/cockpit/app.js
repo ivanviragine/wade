@@ -45,8 +45,7 @@ const title = $("#title");
 const editor = createSettings({el, div, span, tag, muted, action, icon, copyButton, request, follow, edited(on) {
   const button = $("[data-page=settings]");
   button.classList.toggle("unsaved", on);
-  if (on) button.setAttribute("aria-label", "Settings, unsaved changes");
-  else button.removeAttribute("aria-label");
+  button.title = on ? "Unsaved changes" : "";
 }});
 const pages = {today, tasks: tasksPage, plans: plansPage, standup, usage, sources: coverage, settings: () => editor.render(state.data.offline)};
 
