@@ -5,7 +5,7 @@ import {
   $, action, clock, copyButton, countOf, div, el, group, icon, link, muted, span, subhead, tag, track, when,
 } from "./dom.js";
 import {describe, openJob, running, waits} from "./jobs.js";
-import {failing, go, issues, opener, parked, projects, repos, state} from "./state.js";
+import {chosen, failing, go, issues, opener, parked, projects, repos, state} from "./state.js";
 
 let shown = "";
 const unfolded = new Set(); // The folded lists someone opened. Back returns to a row among them.
@@ -14,7 +14,6 @@ const live = () => JSON.stringify(state.data.cards.map(running).map(job => job &
 export const workMoved = () => live() !== shown;
 
 export function resetToday() {
-  $("#search").value = "";
   $("#repo").value = "";
 }
 
@@ -124,23 +123,10 @@ function hero(card) {
 const leads = card => !running(card) && card.action?.actionable && (card.group === "you" || Boolean(card.work.task));
 
 function queue() {
-  const search = $("#search").value.trim().toLowerCase();
-  const repo = $("#repo").value;
-  const found = state.data.cards.filter(({work, subject}) =>
-    (!repo || repos(work).includes(repo)) &&
-    (!search || [subject, ...repos(work), work.task?.key.task_id,
-      ...work.local.flatMap(r => [r.location.branch, r.location.path]),
-      ...work.pulls.flatMap(p => [p.title, p.branch, "#" + p.key.number])]
-      .some(v => v && v.toLowerCase().includes(search))));
+  const found = state.data.cards.filter(({work}) => !chosen() || repos(work).includes(chosen()));
   const section = el("section", "queue");
   const list = (name, cards) => section.append(el("h2", "group", name, span("", cards.length)),
     div("panel list", ...cards.map(workRow)));
-  if (search) {
-    if (found.length) list("Results", found);
-    else section.append(div("panel panel-body", el("h2", "", "No matching work"),
-      muted("Try other words, or look for a task under Tasks.")));
-    return section;
-  }
   const next = found.find(card => leads(card) && card.group === "you") || found.find(leads);
   if (next) section.append(hero(next));
   const placed = {};

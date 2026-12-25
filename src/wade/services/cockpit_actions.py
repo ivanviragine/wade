@@ -15,7 +15,7 @@ from wade.models.config import ProviderID
 from wade.models.continuity import TaskKey, WorkLinks
 from wade.models.daily import LocalWork, Work
 from wade.models.job import Fact, Job, JobRequest
-from wade.models.recipe import AcceptedPlan
+from wade.models.recipe import AcceptedPlan, Preview
 from wade.models.run import Feedback, Pull, Reply, Run
 from wade.services import (
     associations,
@@ -36,6 +36,7 @@ from wade.services.delivery import (
     records,
     summary,
     terminal,
+    workflow,
 )
 from wade.ui.console import literal
 
@@ -499,6 +500,15 @@ def _numbered(selection: Feedback) -> str:
     return "\n".join(lines)
 
 
+def _again(preview: Preview, *asked: Fact, draft: bool = False) -> None:
+    """Another round of writing on a PR that exists already, so nothing opens one."""
+    drawn = workflow.draw(preview.target.config, preview.recipe)
+    jobs.show(
+        (*asked, *summary.facts(preview, reuse=True, draft=draft)),
+        tuple(stage for stage in drawn if stage.key != "publish"),
+    )
+
+
 def _correct(run: Run, pr: Pull, target: JobRequest) -> Reply:
     """Send only the findings the developer read, in the words they read."""
     more, root = target.follow_up, target.registration.root
@@ -520,11 +530,8 @@ def _correct(run: Run, pr: Pull, target: JobRequest) -> Reply:
         run,
         feedback.instructions(selection),
         shlex.join(["wade", "feedback", "--repo", str(root), "--pr", str(pr.key.number), "--edit"]),
-        show=lambda preview: jobs.show(
-            (
-                Fact(label="Findings", value=_numbered(selection)),
-                *summary.facts(preview, reuse=True, draft=inbox.draft),
-            )
+        show=lambda preview: _again(
+            preview, Fact(label="Findings", value=_numbered(selection)), draft=inbox.draft
         ),
         selection=selection,
         reviewed=inbox.head,
@@ -553,7 +560,10 @@ def _published(target: JobRequest) -> Reply:
             run,
             text,
             shlex.join(["wade", "resume", "--repo", str(root), "--pr", number, *args]),
-            show=lambda preview: jobs.show((*asked, *summary.facts(preview, reuse=True))),
+            # An update writes only when something breaks, so its details say enough.
+            show=lambda preview: (
+                _again(preview, *asked) if text else jobs.show(summary.facts(preview, reuse=True))
+            ),
         )
     elif target.kind == "ci":
         failed = ci.to_fix(health)
@@ -562,7 +572,7 @@ def _published(target: JobRequest) -> Reply:
             run,
             ci.instructions(failed),
             shlex.join(["wade", "resume", "--repo", str(root), "--pr", number, "--fix-ci"]),
-            show=lambda preview: jobs.show((covered, *summary.facts(preview, reuse=True))),
+            show=lambda preview: _again(preview, covered),
             repairs=failed.head,
         )
     elif target.kind == "feedback":

@@ -7,7 +7,7 @@ import {describe, jobById, openJob, planJob} from "./jobs.js";
 import {swap} from "./place.js";
 import {begin, hold, launcher, load} from "./launch.js";
 import {prose} from "./rich.js";
-import {cardFor, go, opener, projects, state} from "./state.js";
+import {cardFor, chosen, go, opener, projects, state} from "./state.js";
 
 const levels = {easy: "Easy", medium: "Medium", complex: "Complex", very_complex: "Very complex"};
 const stages = {
@@ -44,17 +44,18 @@ export function plansPage() {
       action("primary", () => go("settings"), icon("settings"), "Set up a project"));
   }
   load(list, "plans", {action: "list"}, ({plans}) => {
-    if (!plans.length) {
+    const found = plans.filter(plan => !chosen() || plan.project === chosen());
+    if (!found.length) {
       return [div("panel panel-body", el("h2", "", "No plans yet"),
         muted("Describe a change. WADE plans it, reviews the plan and can create its tasks."))];
     }
     const rows = div("panel list");
     let drawn;
     update = () => {
-      const now = JSON.stringify(plans.map(plan => planJob(plan.id)).map(job => job && describe(job)));
+      const now = JSON.stringify(found.map(plan => planJob(plan.id)).map(job => job && describe(job)));
       if (now === drawn) return;
       drawn = now;
-      swap(rows, () => rows.replaceChildren(...plans.map(planRow)));
+      swap(rows, () => rows.replaceChildren(...found.map(planRow)));
     };
     update();
     return [rows];
@@ -101,6 +102,8 @@ function planning(id, alias, target) {
       drafts: false, job: null};
     forms.set(id, kept);
   }
+  // Text that someone already wrote stays with its repository.
+  if (!target && !typed(kept)) kept.project = chosen() || kept.project;
   if (!target && !names.includes(kept.project)) kept.project = names[0];
   const body = div("", muted("Reading the choices for this repository…"));
   const last = div("");

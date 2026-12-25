@@ -166,6 +166,8 @@ def test_launch_options_match_the_terminal_and_are_checked_again(
     assert offer["recipe"] == "quick-fix" and "feature" in offer["recipes"]
     assert "codex" in offer["reviewers"] and not offer["may_skip_plan"]
     assert {fact["label"] for fact in offer["facts"]} >= {"Task", "Recipe", "Writer"}
+    stages = {stage["key"]: stage for stage in offer["stages"]}
+    assert stages["write"]["tools"] == ["claude"] and stages["plan"]["state"] == "skipped"
     assert "digest" not in str(offer) and "attempts" not in offer
     planned = tab.ask("launch", action="options", target=target, recipe="feature")
     assert planned["recipe"] == "feature" and planned["may_skip_plan"]

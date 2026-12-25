@@ -38,6 +38,7 @@ from wade.models.job import (
     TaskOperation,
 )
 from wade.models.run import PlanRun, Run
+from wade.models.stage import WorkflowStage
 from wade.utils import safe_state
 
 _JOBS = ("delivery", "jobs")
@@ -492,10 +493,10 @@ def current() -> Job | None:
     return _current
 
 
-def show(facts: tuple[Fact, ...]) -> None:
+def show(facts: tuple[Fact, ...], stages: tuple[WorkflowStage, ...] = ()) -> None:
     """Keep the full launch summary beside the question that approves it."""
     if _current:
-        _current.facts = facts
+        _current.facts, _current.stages = facts, stages
         save(_current)
 
 

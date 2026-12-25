@@ -1,6 +1,7 @@
 // Actions run in their own processes. This page only watches, answers and asks them to stop.
 import {linked, request} from "./api.js";
 import {$, action, check, countOf, div, el, factList, icon, link, muted, span, stepList, tag} from "./dom.js";
+import {outline} from "./outline.js";
 import {go} from "./state.js";
 import {embed} from "./terminal.js";
 
@@ -21,7 +22,7 @@ const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|C
 // Keep no details from an earlier read. An exclusion may be why it left the list.
 const unlisted = {
   project: "WADE", label: "Action", subject: "No longer listed", live: false, state: "interrupted",
-  question: null, sign_in: null, terminal: null, facts: [], steps: [], work: "", plan: null, applied: false, unfinished: false, task: null, branch: null,
+  question: null, sign_in: null, terminal: null, facts: [], stages: [], steps: [], work: "", plan: null, applied: false, unfinished: false, task: null, branch: null,
   pr: null,
   message: "WADE no longer lists this action. Check the task for its current state.",
 };
@@ -139,11 +140,12 @@ function signIn(url) {
 export function questionForm(job) {
   const asked = job.question;
   const area = el("fieldset", "question");
+  const {picture, warnings} = outline(job.stages);
   const output = muted("");
   output.setAttribute("role", "status");
   const reply = value => send("answer", {job: job.id, answer: {question: asked.id, ...value}}, area, output);
   area.append(el("legend", "", "WADE needs your answer"),
-    ...asked.notes.map(note => el("pre", "note", note)), el("p", "ask", asked.text),
+    ...asked.notes.map(note => el("pre", "note", note)), el("p", "ask", asked.text), picture,
     asked.details && el("details", "exact", el("summary", "", "Exact details"), el("p", "ask", asked.details)));
   if (asked.kind === "confirm") {
     area.append(div("actions",
@@ -176,7 +178,7 @@ export function questionForm(job) {
       }, "Continue"),
       action("secondary", () => reply({approved: false}), "Cancel this action")));
   }
-  area.append(muted("Closing this panel keeps the question open."), output);
+  area.append(warnings, muted("Closing this panel keeps the question open."), output);
   return area;
 }
 
@@ -278,8 +280,9 @@ function showPanel() {
   redraw("notify", job.live && notify !== "none", $("#job-notify"), () => [job.live && notify !== "none" && notices()]);
   redraw("facts", JSON.stringify([job.facts, Boolean(job.question)]), $("#job-facts"), () => {
     if (!job.facts.length) return [];
-    const list = el("details", "", el("summary", "", "What this action will do"), factList(job.facts));
-    list.open = Boolean(job.question);
+    const drawn = job.stages.length > 0;
+    const list = el("details", "", el("summary", "", drawn ? "Every detail" : "What this action will do"), factList(job.facts));
+    list.open = Boolean(job.question) && !drawn;
     return [list];
   });
   showTerminal(job);

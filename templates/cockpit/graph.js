@@ -3,14 +3,15 @@
 import {tools} from "./ai.js";
 import {action, div, el, icon, span, tag} from "./dom.js";
 
-const looks = {
+export const looks = {
   prepare: ["plan", "branch"], plan: ["plan", "plans"], plan_review: ["plan", "review"],
   test_first: ["build", "flask"], compare: ["build", "compare"], write: ["build", "edit"], checks: ["build", "check"],
   implementation_review: ["review", "search"], docs: ["review", "standup"],
   publish: ["ship", "pr"], pr_review: ["ship", "review"], merge: ["ship", "merge"],
 };
-const phases = {plan: "Plan", build: "Build", review: "Review", ship: "Ship"};
+export const phases = {plan: "Plan", build: "Build", review: "Review", ship: "Ship"};
 const runners = {wade: "WADE", comitia: "Comitia", magoo: "Magoo", github: "GitHub"};
+export const whoIs = name => tools[name] || runners[name] || name;
 // A recipe can make the PR review optional. The writer waits for a choice between proposals.
 export const ifNeeded = stage => stage.key === "write" ? "If needed" : "Optional";
 export const stageIcon = key => span("node-icon for-" + looks[key][0], icon(looks[key][1]));
@@ -146,7 +147,7 @@ export function createGraph(choose) {
         card.replaceChildren(
           span("node-head", stageIcon(stage.key), el("strong", "", stage.label), span("sr", ". ")),
           ...stage.tools.length || stage.note ? [span("node-who",
-            ...stage.tools.map(name => span("node-tool", tools[name] || runners[name] || name)),
+            ...stage.tools.map(name => span("node-tool", whoIs(name))),
             stage.note && span("node-note", stage.note))] : [],
           ...facts.length ? [span("node-facts", ...facts)] : [],
           ...stage.routes.filter(route => route.to && returns(stage.key, route.to)).map(route =>

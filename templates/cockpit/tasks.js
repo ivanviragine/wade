@@ -1,23 +1,23 @@
 // The tasks of each repository, read from its own tracker.
 import {request} from "./api.js";
 import {
-  action, area, div, el, field, heading, icon, link, muted, select, sentence, span, status, subhead, tag, textField, when,
+  action, area, countOf, div, el, field, heading, icon, link, muted, select, sentence, span, status, subhead, tag, textField, when,
 } from "./dom.js";
 import {describe, jobById, openJob, running, runningTag} from "./jobs.js";
 import {begin, hold, launcher, load} from "./launch.js";
 import {swap} from "./place.js";
 import {prose} from "./rich.js";
-import {cardFor, go, opener, projects, state} from "./state.js";
+import {cardFor, chosen, go, inView, opener, projects, state} from "./state.js";
 
-const shown = {project: "", state: "open", filter: ""};
+const shown = {state: "open", filter: ""};
 const blank = () => ({project: "", title: "", body: "", labels: "", job: null});
 let kept = blank();
 let update = () => {};
-// The last list, so that going back shows it while WADE reads the tracker again.
+// The last lists, so that going back shows it while WADE reads the tracker again.
 let last = null;
 export const forgetTasks = () => { last = null; };
 export const taskJobsChanged = () => update();
-export const taskProject = () => state.page === "new-task" ? kept.project : shown.project;
+export const taskProject = () => state.page === "new-task" ? kept.project : chosen();
 export const leaveTasks = () => { update = () => {}; };
 
 const typed = () => Boolean(kept.title || kept.body || kept.labels);
@@ -36,8 +36,7 @@ function register() {
 
 const names = () => projects().map(s => s.project);
 const registered = name => names().includes(name) ? name : names()[0];
-const repository = (project, change) => names().length > 1
-  && field("Repository", select(names().map(name => [name, name]), project, change));
+const listed = project => last?.pages.find(page => page.project === project);
 
 export function tasksPage() {
   if (!projects().length) return register();
@@ -45,12 +44,12 @@ export function tasksPage() {
   const list = div("");
   let draw = () => {};
   let rows;
-  const show = page => {
+  const show = pages => {
     const node = rows = div("");
     let live;
-    draw = () => node.replaceChildren(...taskList(page));
+    draw = () => node.replaceChildren(...taskList(pages, read));
     update = () => {
-      const now = JSON.stringify(page.tasks.map(task => running({key: task.work})).map(job => job && describe(job)));
+      const now = JSON.stringify(pages.flatMap(page => page.tasks).map(task => running({key: task.work})).map(job => job && describe(job)));
       if (now === live) return;
       live = now;
       swap(node, draw);
@@ -58,43 +57,60 @@ export function tasksPage() {
     update();
     return [node];
   };
-  const read = () => {
-    const wanted = shown.project + " " + shown.state;
-    list.replaceChildren(...last?.wanted === wanted ? show(last.page) : [muted("Reading tasks…")]);
-    load(list, "tasks", {action: "list", project: shown.project, state: shown.state}, page => {
-      // Replacing identical rows could swallow a click or a scroll that is under way.
-      const same = rows?.isConnected && last?.wanted === wanted && JSON.stringify(last.page) === JSON.stringify(page);
-      last = {wanted, page};
-      return same ? null : show(page);
-    });
-  };
+  const places = inView().map(({project}) => project);
+  let turn = 0;
+  async function read() {
+    const mine = ++turn;
+    const wanted = JSON.stringify([places, shown.state]);
+    list.replaceChildren(...last?.wanted === wanted ? show(last.pages) : [muted("Reading tasks…")]);
+    // One tracker that fails must not hide the tasks of the others.
+    const pages = await Promise.all(places.map(project => request("tasks", {action: "list", project, state: shown.state})
+      .catch(error => ({project, tasks: [], problem: error.cause === "workflow" ? error.message : "Could not read this."}))));
+    if (mine !== turn || !list.isConnected) return;
+    // Replacing identical rows could swallow a click or a scroll that is under way.
+    const same = rows?.isConnected && last?.wanted === wanted && JSON.stringify(last.pages) === JSON.stringify(pages);
+    last = {wanted, pages};
+    if (!same) swap(list, () => list.replaceChildren(...show(pages)));
+  }
   const filter = textField(shown.filter, value => { shown.filter = value; draw(); });
   filter.type = "search";
-  shown.project = registered(shown.project);
-  const place = repository(shown.project, name => { shown.project = name; read(); });
   const exact = textField("", () => {});
   exact.required = true;
   exact.placeholder = "Task ID";
-  const open = () => { if (exact.reportValidity()) go("task/" + taskPath(shown.project, exact.value.trim())); };
+  const open = () => { if (exact.reportValidity()) go("task/" + taskPath(places[0], exact.value.trim())); };
   exact.onkeydown = e => { if (e.key === "Enter") open(); };
-  read();
+  // The page has to hold the list before an answer may replace it.
+  queueMicrotask(read);
   return div("stack", div("between", muted("Pick a task to plan or start, or write a new one."),
     action("primary", () => go("new-task"), icon("task"), "New task")),
-  el("section", "panel panel-body plan-form task-filters", place,
+  el("section", "panel panel-body plan-form task-filters",
     field("Show", select([["open", "Open tasks"], ["closed", "Closed tasks"], ["all", "All tasks"]], shown.state,
       value => { shown.state = value; read(); })),
     field("Filter this list", filter),
-    div("form-field", field("Open by ID", exact), action("secondary", open, "Open"))), list);
+    // An ID alone names no repository.
+    places.length === 1 && div("form-field", field("Open by ID", exact), action("secondary", open, "Open"))), list);
 }
 
-function taskList({project, tracker, tasks, more}) {
-  if (!tasks.length) return [div("panel panel-body", el("h2", "", "No tasks here"), muted(tracker))];
+function taskList(pages, again) {
+  const several = pages.length > 1;
+  const failed = pages.filter(page => page.problem).map(({project, problem}) => div("callout",
+    el("p", "gap", (several ? project + " · " : "") + problem), action("text-button", again, "Try again")));
+  const tasks = pages.flatMap(({project, tasks}) => tasks.map(task => ({project, ...task})));
+  const read = pages.filter(page => !page.problem);
+  if (!read.length) return failed;
+  // Each tracker sorts its own tasks. Together, the latest change comes first.
+  if (several) tasks.sort((a, b) => (Date.parse(b.updated) || 0) - (Date.parse(a.updated) || 0));
+  const from = several ? countOf(read.length, "repository").replace(/ys$/, "ies") + " · Latest change first" : read[0].tracker;
+  if (!tasks.length) return [...failed, div("panel panel-body", el("h2", "", "No tasks here"), muted(from))];
   const search = shown.filter.trim().toLowerCase();
-  const found = tasks.filter(task => [task.id, task.label, task.title, ...task.labels]
+  const found = tasks.filter(task => [task.id, task.label, task.title, task.project, ...task.labels]
     .some(text => text.toLowerCase().includes(search)));
-  return [muted(tracker + (more ? " · The first " + tasks.length + ". Open any other task by its ID." : "")),
-    div("panel list", ...found.length ? found.map(task => taskRow(project, task))
-      : [div("panel-body", muted(more ? "None of these " + tasks.length + " tasks match. Open an older one by its ID." : "None of these tasks match."))])];
+  const long = read.filter(page => page.more).map(page => page.project);
+  const more = long.length && (several ? " · Not every task of " + long.join(", ") : " · The first " + tasks.length)
+    + ". Press / to open any other task by its ID.";
+  return [...failed, muted(from + (more || "")),
+    div("panel list", ...found.length ? found.map(task => taskRow(task.project, task, several))
+      : [div("panel-body", muted("None of these tasks match." + (long.length ? " Press / to open an older one by its ID." : "")))])];
 }
 
 // Notes that WADE's tools leave on a task. They say nothing about the work itself.
@@ -111,20 +127,20 @@ function labelTags(labels) {
   return [...kept.slice(0, MOST_LABELS).map(labelTag), more];
 }
 
-function taskRow(project, task) {
+function taskRow(project, task, several) {
   const job = running({key: task.work});
   return opener("work", "task/" + taskPath(project, task.id), span("badge" + (job ? " live" : ""), icon(job ? "refresh" : task.state === "closed" ? "check" : "task")),
     span("summary", span("work-title", task.title),
-      span("meta", runningTag(job), span("repo", task.label), task.state === "closed" && tag("Closed"),
+      span("meta", runningTag(job), several && span("repo", project), span("repo", task.label), task.state === "closed" && tag("Closed"),
         cardFor(task.work) && tag("In Today", "teal"), ...labelTags(task.labels),
         task.updated && muted(when(task.updated)))), icon("right"));
 }
 
 export function taskPage(alias, id) {
   // The list or Today may know the title already. The tracker confirms it.
-  const listed = last?.page.project === alias && last.page.tasks.find(task => task.id === id);
+  const known = listed(alias)?.tasks.find(task => task.id === id);
   const card = state.data.cards.find(({work}) => work.task?.key.task_id === id && work.project === alias);
-  heading(listed?.title || card?.work.task.title || "Task");
+  heading(known?.title || card?.work.task.title || "Task");
   const body = div("", muted("Reading this task…"));
   load(body, "tasks", {action: "read", project: alias, task: id || ""}, page => [drawTask(page)]);
   return body;
@@ -196,7 +212,7 @@ function labelField() {
     draw();
   };
   const project = kept.project;
-  if (last?.page.project === project) count(last.page.tasks);
+  if (listed(project)) count(listed(project).tasks);
   else {
     request("tasks", {action: "list", project, state: "open"})
       .then(page => { if (kept.project === project) count(page.tasks); }, () => {});
@@ -210,7 +226,7 @@ export function newTaskPage() {
   // The tracker confirmed it while another page was open.
   if (jobById(kept.job)?.task) kept = blank();
   // A draft stays with its repository while the list shows another one.
-  kept.project = registered(typed() ? kept.project : shown.project);
+  kept.project = registered(typed() ? kept.project : chosen());
   const output = status();
   const last = div("");
   const title = textField(kept.title, value => { kept.title = value; });
@@ -227,12 +243,12 @@ export function newTaskPage() {
         labels: kept.labels.split(",").map(name => name.trim()).filter(Boolean)}}, form, output, kept);
     }, icon("arrow"), "Create task")), muted("WADE shows the tracker and asks before it creates anything."));
   const page = el("section", "panel panel-body plan-form",
-    repository(kept.project, name => {
+    names().length > 1 && field("Repository", select(names().map(name => [name, name]), kept.project, name => {
       kept.project = name;
       const other = labelField();
       labels.replaceWith(other);
       labels = other;
-    }), form, last, output);
+    })), form, last, output);
   // The task has its own page as soon as the tracker confirms its number.
   update = () => {
     const job = jobById(kept.job);

@@ -111,6 +111,9 @@ def test_a_failed_check_is_read_and_fixed_from_the_page(
 
             web.get_by_role("button", name="Fix CI").click()
             panel = web.locator("#job")
+            expect(panel.locator(".outline ol > li", has_text="Write")).to_contain_text("Claude")
+            expect(panel.locator(".outline")).not_to_contain_text("Pull request")
+            panel.get_by_text("Every detail").click()
             expect(panel).to_contain_text("tests failed")
             site.ci, ran.failed = "SUCCESS", {}
             panel.locator(".question .primary").click()

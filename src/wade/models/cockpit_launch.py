@@ -14,6 +14,7 @@ from wade.models.job import Fact, JobRequest, PlanOperation, TaskOperation
 from wade.models.launch import LaunchChoice
 from wade.models.recipe import Settings
 from wade.models.run import StatusAction
+from wade.models.stage import WorkflowStage
 
 
 class Selected(Settings):
@@ -108,6 +109,7 @@ class LaunchView(Settings):
     moves: tuple[Move, ...]
     reviewers: str
     warnings: tuple[str, ...]
+    stages: tuple[WorkflowStage, ...]
     facts: tuple[Fact, ...]
 
 

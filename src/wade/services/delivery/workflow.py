@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import get_args
 
 from wade.models.recipe import DeliveryConfig, Participant, ResolvedRecipe, ReviewChoice
-from wade.models.workflow import Route, StageKey, WorkflowStage
+from wade.models.stage import Route, StageKey, WorkflowStage
 from wade.services.delivery import summary
 
 _LABELS: dict[StageKey, str] = {

@@ -169,6 +169,51 @@
   .edge.is-back.is-lit path:first-child {animation:flow-back .8s linear infinite}
   @keyframes flow-back {to {stroke-dashoffset:-8}}
 }
+/* A launch in short. The phases stand side by side, or below each other where there is no room. */
+.outline-box {container-type:inline-size; margin:18px 0 14px}
+.outline,.outline ol {list-style:none; margin:0; padding:0; display:grid; gap:8px}
+.outline {gap:16px}
+.outline-phase {display:flex; align-items:center; gap:8px; margin-bottom:8px; font-size:11px; font-weight:700;
+  letter-spacing:1.2px; text-transform:uppercase; color:var(--muted)}
+.outline ol > li {position:relative; display:flex; align-items:flex-start; gap:9px; padding:9px 10px; font-size:13px;
+  line-height:1.35; background:var(--panel); border:1px solid var(--control); border-radius:11px}
+.outline ol > li > div {min-width:0}
+.outline ol > li:not(:last-child)::after {content:""; position:absolute; left:23px; top:100%; height:8px;
+  border-left:2px solid var(--sky-edge-hover)}
+.outline li strong {display:block; font-weight:620}
+.outline-who {display:flex; flex-wrap:wrap; gap:0 6px; color:var(--sub); overflow-wrap:anywhere}
+.outline-who b {font-weight:500; color:var(--ink)}
+.outline ol > li > .tag {position:absolute; top:-9px; right:8px; font-size:11px; padding:1px 7px}
+.outline .node-icon {width:26px; height:26px}
+.outline-box > .muted {margin:10px 0 0; font-size:13px}
+.callout.tight {margin-top:14px; background:var(--amber-bg)}
+.callout.tight strong {color:var(--amber)}
+.callout.tight p {margin:3px 0 0}
+@container (min-width:460px) {
+  .outline {grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:14px; align-items:start}
+  .outline > li:not(:last-child) > .outline-phase::after {content:""; flex:1; margin-right:-6px;
+    border-top:2px solid var(--sky-edge-hover)}
+  .outline ol > li {flex-direction:column; gap:6px}
+}
+#find kbd {padding:0 6px; font:600 12px/18px var(--mono, ui-monospace, monospace); color:var(--muted);
+  border:1px solid var(--control); border-radius:5px}
+#finder {width:min(640px,calc(100% - 28px)); height:fit-content; max-height:min(620px,80dvh); margin:10vh auto auto; padding:0;
+  border:1px solid var(--line); border-radius:16px; overflow:hidden}
+#finder[open] {display:flex; flex-direction:column}
+#finder .search {flex:none; height:56px; padding:0 18px; border:0; border-bottom:1px solid var(--line); border-radius:0}
+#finder .search input {flex:1; font-size:17px; outline:0}
+#finder .search input::-webkit-search-cancel-button {display:none}
+#finder .search:focus-within {border-color:var(--teal)}
+#find-list {overflow:auto; padding:4px 10px 10px}
+#find-list .group {margin:12px 8px 5px; font-size:12px}
+.find-option {display:flex; align-items:center; gap:11px; padding:9px 10px; border-radius:9px; cursor:pointer; font-size:15px}
+.find-option .icon {flex:none; color:var(--muted)}
+.find-option .find-name {flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.find-option .meta {flex:none; margin:0; font-size:12px}
+.find-option[aria-selected=true] {background:var(--teal-bg)}
+.find-option[aria-selected=true] .icon {color:var(--teal)}
+#find-note {margin:0; padding:9px 20px; font-size:13px; border-top:1px solid var(--line)}
+#find-note:empty {display:none}
 .task-controls select {max-width:100%}
 
 @media(max-width:1100px){

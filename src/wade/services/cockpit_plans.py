@@ -54,6 +54,7 @@ from wade.services.delivery import (
     plan_session,
     records,
     summary,
+    workflow,
 )
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import resolve_target
@@ -431,7 +432,9 @@ def perform(op: PlanOperation) -> str:
         )
     # The task can move after the page read it, and the page honors this checkout's own filters.
     delivery_preview.check_visibility(plan, extra=personal.exclusions(project))
-    jobs.show(summary.plan_facts(session.display))
+    drawn = workflow.draw(session.display.target.config, session.display.recipe)
+    planning = tuple(stage for stage in drawn if stage.key in ("plan", "plan_review"))
+    jobs.show(summary.plan_facts(session.display), planning)
 
     def present(plan: PlanRun, offer: PlanOffer) -> None:
         reviewed = "reviewed" if plan.recipe.plan_review else "ready, without a plan review"

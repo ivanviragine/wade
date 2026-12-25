@@ -2,7 +2,7 @@
 import {request} from "./api.js";
 import {action, countOf, div, el, field, group, icon, label, muted, select, span, subhead, tag, when} from "./dom.js";
 import {poll} from "./jobs.js";
-import {projects, state} from "./state.js";
+import {inView, state} from "./state.js";
 import {modelQuota} from "./today.js";
 
 const dollars = n => n == null ? "Unknown" : "$" + n.toFixed(4);
@@ -265,12 +265,12 @@ function accountPanel() {
 
 export function usage() {
   const list = div("stack");
-  for (const source of projects()) {
+  for (const source of inView()) {
     const body = div("", muted("Reading delivery history…"));
     list.append(el("section","panel panel-body",subhead("branch",source.project),body));
     if (source.state === "current") showReport(source.project,body);
     else body.replaceChildren(muted("Repository unavailable."));
   }
   if (!list.childElementCount) list.append(muted("No registered repositories."));
-  return div("stack", accountPanel(), el("h2", "group", "Delivery history", span("", projects().length)), list);
+  return div("stack", accountPanel(), el("h2", "group", "Delivery history", span("", inView().length)), list);
 }
