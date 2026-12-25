@@ -17,7 +17,8 @@ let update = () => {};
 let last = null;
 export const forgetTasks = () => { last = null; };
 export const taskJobsChanged = () => update();
-export const taskProject = () => state.page === "new-task" ? kept.project : chosen();
+export const taskProject = () => state.page === "new-task" ? kept.project
+  : chosen() || (state.data && names().length === 1 ? names()[0] : "");
 export const leaveTasks = () => { update = () => {}; };
 
 const typed = () => Boolean(kept.title || kept.body || kept.labels);

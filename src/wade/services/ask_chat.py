@@ -192,7 +192,9 @@ def answer(repo: str | None, turn: Turn, cancel: threading.Event, limits: Limits
     prompt = load_prompt_template("ask-chat.md") + "\n" + json.dumps(facts, ensure_ascii=False)
     response = _ask(turn.choice, prompt, cancel)
     if response.lookup and not cancel.is_set():
-        on_tasks = turn.page.project_tracker and response.lookup.project == turn.page.project
+        # Tasks can show every repository. Each of them then reads its own project tracker.
+        shown = turn.page.project or response.lookup.project
+        on_tasks = turn.page.project_tracker and response.lookup.project == shown
         prompt += "\nProject tracker lookup " if on_tasks else "\nPersonal tracker lookup "
         prompt += response.lookup.model_dump_json()
         prompt += "\nResult " + _lookup(response.lookup, projects, on_tasks=on_tasks)

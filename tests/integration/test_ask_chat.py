@@ -271,8 +271,13 @@ def test_stop_only_interrupts_the_active_turn(monkeypatch: pytest.MonkeyPatch) -
         tab.post("/api/chat", json=TURN).raise_for_status()
 
 
+@pytest.mark.parametrize(
+    "page",
+    [{"project": "demo", "task": "007", "name": "Task"}, {"project": None, "name": "Tasks"}],
+    ids=["one task", "tasks of every repository"],
+)
 def test_task_page_looks_up_the_displayed_project_task_even_with_a_personal_override(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    page: dict[str, str | None], project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (project / ".wade.yml").write_text("version: 3\nprovider: {name: markdown}\n")
     (project / "ISSUES.md").write_text("## #007 Delivery issue\n\nDetails of the delivery.\n")
@@ -282,9 +287,7 @@ def test_task_page_looks_up_the_displayed_project_task_even_with_a_personal_over
     monkeypatch.setattr(api, "ask", ask)
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
         ui.attended = True
-        body = TURN | {
-            "page": {"project": "demo", "task": "007", "name": "Task", "project_tracker": True}
-        }
+        body = TURN | {"page": page | {"project_tracker": True}}
         tab.post("/api/chat", json=body).raise_for_status()
     prompt = ask.call_args.args[0].prompt
     assert "Details of the delivery." in prompt and "Only after timeout." not in prompt
