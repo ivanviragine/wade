@@ -79,6 +79,8 @@ def test_going_back_returns_to_the_same_row(host: Host, page: Api, tab: Any) -> 
     with tab(page.server) as web:
         web.set_viewport_size({"width": 1200, "height": 520})
         web.get_by_role("button", name="Tasks", exact=True).click()
+        # Today can list as many rows. Wait for the page that was asked for.
+        expect(web.locator("#title")).to_have_text("Tasks")
         rows = web.locator(".list .work")
         expect(rows).to_have_count(18)
         for leave in (web.go_back, web.locator("#back").click):
