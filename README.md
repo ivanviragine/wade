@@ -1127,6 +1127,8 @@ update only puts text on your clipboard.
 
 **Sources** lists timestamps, gaps and cached observations. Use **Refresh**
 to read the sources again. A connected calendar shows today's free blocks.
+**Connect calendar** beside them guides you through the
+[setup](#fit-work-into-your-day) and opens Google's approval page.
 Open **Usage** for each repository's delivery history, PR outcomes and
 Crossby usage. Expand the attempts to see the tool, model, stage, result,
 reported tokens and cost. Open a managed run under **Today** for its own
@@ -1271,10 +1273,17 @@ unavailable or unverified balance stays unknown. Provider-only readings
 show usage without promising capacity for a specific model. No model is launched or
 switched. `--offline` skips calendar and quota requests.
 
-To connect your primary Google calendar, enable the Calendar API in a
-Google Cloud project you control. [Create a Desktop app client](https://developers.google.com/identity/protocols/oauth2/native-app)
-and download its JSON file outside the repository. If the authorization
-app is in testing, add your account as a test user.
+To connect your primary Google calendar, create a client of your own.
+Google's [personal setup](https://console.cloud.google.com/auth/overview/personal)
+makes a project that only your account can use. Choose a Desktop app and
+download its JSON file outside the repository, because Google offers it only
+once. Then [enable the Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com)
+in that project. An existing project works too. If Google lists its app as in
+testing, add your account as a test user. That permission
+[ends after seven days](https://support.google.com/cloud/answer/15549945).
+
+Open **Connect calendar** under **Today** in `wade ui` and choose the file, or
+use a terminal:
 
 ```bash
 wade calendar connect --credentials ~/Downloads/client_secret.json
@@ -1286,7 +1295,8 @@ wade calendar disconnect
 
 Open the link from `connect` on the same machine and approve [free/busy access](https://developers.google.com/workspace/calendar/api/v3/reference/freebusy/query).
 WADE saves the connection in a private `~/.wade/personal/calendar.json`.
-It doesn't request event titles, store meetings or book time. Disconnect
+It doesn't request event titles, store meetings or book time. If a permission
+ends, **Reconnect** on the same page uses the saved client again. Disconnect
 removes the local connection. Revoke access separately in your Google Account.
 
 `--free` uses the current or next free block today. Add `--hours 10:00-18:00`

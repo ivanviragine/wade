@@ -23,6 +23,7 @@ from pydantic import ValidationError
 
 from wade.models.activity import Registration
 from wade.models.cockpit_ask import AskOperation
+from wade.models.cockpit_calendar import CalendarOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import TaskKey
 from wade.models.job import (
@@ -143,22 +144,26 @@ def _command(job: Job) -> list[str]:
     return [sys.executable, "-I", "-m", "wade.services.job_worker", str(job.common), job.id]
 
 
-def _place(request: Request) -> Registration | SetupOperation | AskOperation:
-    if isinstance(request, SetupOperation | AskOperation):
+def _place(request: Request) -> Registration | SetupOperation | AskOperation | CalendarOperation:
+    if isinstance(request, SetupOperation | AskOperation | CalendarOperation):
         return request
     return request.registration
 
 
 def local(request: Request) -> bool:
     """Settings on this computer need no network and move no delivery forward."""
+    if isinstance(request, CalendarOperation):
+        return request.action == "disconnect"
     return isinstance(request, SetupOperation) or (
         isinstance(request, AskOperation) and request.save
     )
 
 
 def reads(job: Job, common: Path) -> bool:
-    """Whether a personal conversation is about this one repository."""
+    """Whether personal work belongs on the page of this one repository."""
     asked = job.request
+    if isinstance(asked, CalendarOperation):
+        return True  # Free time is the same on every page.
     if not isinstance(asked, AskOperation) or not asked.project:
         return False
     return asked.project.common_dir == common
@@ -171,6 +176,8 @@ def launching(common: Path) -> AbstractContextManager[None]:
 
 def _claims(request: Request) -> set[str]:
     """The work that only one action may own. A task keeps its key when its list changes."""
+    if isinstance(request, CalendarOperation):
+        return {"calendar"}  # Two sign-ins would replace each other's result.
     if isinstance(request, SetupOperation | TaskOperation | AskOperation):
         return set()
     owned = request.run_id if isinstance(request, JobRequest) else request.plan_id
@@ -193,6 +200,8 @@ def _covers(job: Job, asked: Request) -> bool:
         # The plan's version can move on while the same request runs.
         return isinstance(job.request, PlanOperation) and job.request.order == asked.order
     old = job.request
+    if isinstance(asked, CalendarOperation):
+        return False  # Another file, or a disconnect while a sign-in waits.
     if not isinstance(asked, JobRequest) or not isinstance(old, JobRequest):
         return True
     if asked.accepted and asked.accepted != old.accepted:
@@ -241,6 +250,7 @@ def _never_started(job: Job) -> None:
     job.state = "failed"
     job.message = "WADE could not start this action. Run wade status in a terminal."
     save(job)
+    _forget(job)
 
 
 def _reap(child: subprocess.Popen[bytes], job: Job) -> None:
@@ -260,9 +270,12 @@ def start(
     for old in history([project.common_dir]):
         if not live(old) and datetime.now(UTC) - old.updated > _KEEP:
             _discard(old)
+    if isinstance(request, CalendarOperation):
+        name = "Personal"
+    else:
+        name = "All repositories" if isinstance(request, AskOperation) else project.root.name
     job = Job(
-        project=project.alias
-        or ("All repositories" if isinstance(request, AskOperation) else project.root.name),
+        project=project.alias or name,
         label=label,
         subject=subject,
         work=work,
@@ -297,12 +310,19 @@ def _supplied(job_id: str) -> str:
     return job_id + "-material.json"
 
 
+def _forget(job: Job) -> None:
+    """A Google client is a credential. Its copy goes once it was read or the action ended."""
+    if isinstance(job.request, CalendarOperation):
+        safe_state.delete_state_file(job.common, _REQUESTS, _supplied(job.id))
+
+
 def material(digest: str) -> bytes:
     """The request text this process was started with, and nothing written since."""
     assert _current
     data = safe_state.read_state_file(
         _current.common, _REQUESTS, _supplied(_current.id), max_bytes=_MATERIAL
     )
+    _forget(_current)
     if data is None or hashlib.sha256(data).hexdigest() != digest:
         raise JobError("Cannot read this request. Send it again from the page.")
     return data
@@ -416,8 +436,9 @@ def owned(common: Path, job_id: str) -> Iterator[Job]:
         finally:
             _current = None
             _shielded = _deferred = False
-            job.question = job.terminal = None
+            job.question = job.terminal = job.sign_in = None
             save(job)
+            _forget(job)
             signal.signal(signal.SIGTERM, previous)
 
 
@@ -470,6 +491,13 @@ def show(facts: tuple[Fact, ...]) -> None:
     """Keep the full launch summary beside the question that approves it."""
     if _current:
         _current.facts = facts
+        save(_current)
+
+
+def sign_in(url: str) -> None:
+    """Show where to approve. The link works once, and only while this process waits."""
+    if _current:
+        _current.sign_in = url
         save(_current)
 
 

@@ -112,6 +112,17 @@ h1 {font-size:35px; letter-spacing:-1.25px; line-height:1.2; font-weight:680}
 .steps .is-failed .mark {color:var(--red); background:var(--red-bg)}
 .steps strong {font-weight:620}
 .steps .is-next strong {font-weight:500; color:var(--muted)}
+.setup-steps {margin:18px 0 0}
+.setup-steps > li {padding-bottom:22px}
+.setup-steps .mark {font-size:12px; font-weight:650; color:var(--teal); background:var(--teal-bg)}
+.setup-steps li > div {min-width:0}
+.setup-steps .muted {margin:4px 0 6px; font-size:14px}
+.setup-steps .actions {margin:14px 0 0}
+.file-row {display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:10px}
+.file-row .muted {margin:0; overflow-wrap:anywhere}
+.file {display:inline-flex; align-items:center; gap:8px; cursor:pointer}
+.file-row input:focus-visible + .file {outline:3px solid var(--focus); outline-offset:3px}
+a.primary {display:inline-flex; align-items:center; gap:6px; text-decoration:none; color:var(--contrast); font-size:14px}
 .steps .detail {margin-left:9px; color:var(--sub); font-size:14px}
 .steps ul {margin:5px 0 0; padding:0 0 0 17px; color:var(--sub); font-size:13px}
 .checked {display:flex; align-items:baseline; gap:12px; font-size:13px}

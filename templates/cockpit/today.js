@@ -121,7 +121,8 @@ function digest() {
     action("text-button", () => go("standup"), "View standup", icon("arrow")));
 }
 
-export function capacity() {
+// The calendar's own page leaves out the way to get there.
+export function capacity(linked = true) {
   const {availability: calendar, quota} = state.data;
   const panel = el("section", "panel panel-body", subhead("time","Availability"));
   if (calendar.state === "current") {
@@ -129,10 +130,16 @@ export function capacity() {
     for (const slot of calendar.blocks) panel.append(div("slot", clock(slot.start), " – ", clock(slot.end),
       span("", Math.floor((Date.parse(slot.end)-Date.parse(slot.start))/60000) + " min")));
     if (!calendar.blocks.length) panel.append(muted("No free time left in working hours."));
+    if (linked) panel.append(action("text-button", () => go("calendar"), "Calendar settings"));
   } else if (calendar.state === "disconnected") {
-    panel.append(muted("Calendar disconnected. Connect to see free time between meetings."),
-      el("code", "", "wade calendar connect --credentials FILE"));
-  } else panel.append(muted(calendar.gap || "Calendar unavailable."));
+    panel.append(muted("Connect your calendar to see the free time between meetings."),
+      div("actions", action("secondary", () => go("calendar"), icon("link"), "Connect calendar")));
+  } else {
+    panel.append(muted(calendar.gap || "Calendar unavailable."));
+    if (linked && calendar.state === "unavailable") {
+      panel.append(action("text-button", () => go("calendar"), "Check the connection"));
+    }
+  }
   if (!quota) return panel;
   const rows = group(quota.target, muted("Quota · " + quota.state + " · " + when(quota.observed_at)));
   for (const window of quota.windows) {

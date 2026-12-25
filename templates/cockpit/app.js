@@ -1,5 +1,6 @@
 import {showAlerts} from "./alerts.js";
 import {linked, request} from "./api.js";
+import {calendarPage} from "./calendar.js";
 import {initChat} from "./chat.js";
 import {$, action, clock, copyButton, div, el, heading, icon, muted, span, tag} from "./dom.js";
 import {coverage, standup} from "./evidence.js";
@@ -51,7 +52,7 @@ const pages = {today, tasks: tasksPage, plans: plansPage, standup, usage, source
 
 // Pages without a tab of their own, and the tab they belong to.
 const parents = {
-  work: "today", ask: "today", plan: "plans", "new-plan": "plans", "plan-task": "plans", task: "tasks", "new-task": "tasks",
+  work: "today", ask: "today", calendar: "today", plan: "plans", "new-plan": "plans", "plan-task": "plans", task: "tasks", "new-task": "tasks",
 };
 const inside = {
   work: key => {
@@ -65,6 +66,10 @@ const inside = {
   ask: () => {
     heading("Ask WADE");
     return askPage();
+  },
+  calendar: () => {
+    heading("Calendar");
+    return calendarPage();
   },
   plan: planPage,
   "plan-task": (project, id) => {

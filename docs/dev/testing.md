@@ -56,7 +56,7 @@ Tests in this table are under `tests/integration/`. Use the setup in
 | PR requests, cleanup and status | `test_pr_coordination.py`, `test_delivery_status.py` |
 | Specialist edits, two approaches and adoption | `test_specialists.py`, `test_alternatives.py`, `test_adopt.py` |
 | Evidence and resumable work | `test_knowledge_evidence.py`, `test_knowledge_delivery.py`, `test_scope_check.py`, `test_scope_recovery.py` |
-| Time, usage, alerts and existing DALE work | `test_calendar.py`, `test_time_planning.py`, `test_stats.py`, `test_usage_alerts.py`, `test_dale_import.py` |
+| Time, usage, alerts and existing DALE work | `test_calendar.py`, `test_cockpit_calendar.py`, `test_time_planning.py`, `test_stats.py`, `test_usage_alerts.py`, `test_dale_import.py` |
 | Browser and remote questions | `test_cockpit.py`, `test_cockpit_actions.py`, `test_cockpit_settings.py`, `test_work_page.py`, `test_cockpit_plans.py`, `test_cockpit_launch.py`, `test_cockpit_ask.py`, `test_jobs.py`, `test_terminal.py`, `test_questions.py` |
 
 When checking an interrupted step, assert what remains on disk and at the

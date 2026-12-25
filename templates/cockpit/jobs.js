@@ -17,11 +17,11 @@ const states = {
   failed: "Failed", stopped: "Stopped", interrupted: "Interrupted",
 };
 // Most WADE questions open with what happens next. Name the button after it.
-const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|Close|Create|Adopt|Update|Apply|Save)\b/;
+const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|Close|Create|Adopt|Update|Apply|Save|Connect)\b/;
 // Keep no details from an earlier read. An exclusion may be why it left the list.
 const unlisted = {
   project: "WADE", label: "Action", subject: "No longer listed", live: false, state: "interrupted",
-  question: null, terminal: null, facts: [], steps: [], work: "", plan: null, applied: false, task: null, branch: null,
+  question: null, sign_in: null, terminal: null, facts: [], steps: [], work: "", plan: null, applied: false, task: null, branch: null,
   pr: null,
   message: "WADE no longer lists this action. Check the task for its current state.",
 };
@@ -55,9 +55,10 @@ function leave() {
   dialog.close();
 }
 
-const status = job => job.question ? "Waiting for you" : job.live && phases[job.phase] || states[job.state];
+const waits = job => Boolean(job.question || job.sign_in);
+const status = job => waits(job) ? "Waiting for you" : job.live && phases[job.phase] || states[job.state];
 const tones = {interrupted: "amber", failed: "red", stopped: ""};
-const tone = job => job.question ? "amber" : tones[job.state] ?? "teal";
+const tone = job => waits(job) ? "amber" : tones[job.state] ?? "teal";
 export const describe = job => ({text: status(job), tone: tone(job)});
 // Running first, then the latest result.
 export const jobById = id => jobs.find(job => job.id === id);
@@ -70,7 +71,7 @@ export function observeJob(id, show) {
 }
 export const planJob = plan => jobs.find(job => job.live && job.plan === plan);
 export const jobsFor = ({key, aliases = []}) => jobs.filter(job => job.work === key || aliases.includes(job.work))
-  .sort((a, b) => b.live - a.live || Boolean(b.question) - Boolean(a.question));
+  .sort((a, b) => b.live - a.live || waits(b) - waits(a));
 // Work in progress looks different on every page that lists it.
 export const running = card => jobsFor(card).find(job => job.live);
 export const runningTag = job => job && tag(status(job), tone(job));
@@ -83,17 +84,17 @@ function redraw(name, key, node, content) {
 }
 
 function showStrip() {
-  const live = jobs.filter(job => job.live).sort((a, b) => Boolean(b.question) - Boolean(a.question));
+  const live = jobs.filter(job => job.live).sort((a, b) => waits(b) - waits(a));
   const ended = unseen.map(jobById).filter(Boolean);
   const lost = failures > 1;
   strip.hidden = !live.length && !lost && !ended.length;
-  const waiting = live.filter(job => job.question).length;
+  const waiting = live.filter(waits).length;
   const count = waiting + ended.length;
   document.title = (count ? "(" + count + ") " : "") + document.title.replace(/^\(\d+\) /, "");
   redraw("strip", JSON.stringify([lost, [...ended, ...live].map(job => [job.id, job.subject, status(job)])]), strip, () => [
     lost && el("p", "gap", "WADE stopped responding. Running actions continue. Run wade ui again to reach them."),
     live.length > 0 && el("strong", "", waiting ? countOf(waiting, "question") + " for you" : "Running"),
-    ...live.map(job => action("running" + (job.question ? " waiting" : ""), () => openJob(job.id),
+    ...live.map(job => action("running" + (waits(job) ? " waiting" : ""), () => openJob(job.id),
       span("", el("strong", "", job.subject), span("reason", job.project + " · " + job.label)),
       tag(status(job), tone(job)))),
     ended.length > 0 && el("strong", "", "Ended"),
@@ -122,6 +123,15 @@ async function send(route, payload, area, output) {
     output.className = "gap";
     output.textContent = "WADE did not confirm this. Try again.";
   }
+}
+
+// The answer belongs to another service, so only its own page can take it.
+function signIn(url) {
+  const open = link("Continue to Google", url);
+  open.classList.add("primary");
+  return div("question", el("strong", "", "Approve in your Google account"),
+    muted("Come back here afterwards. WADE waits three minutes and connects nothing before you approve."),
+    div("actions", open));
 }
 
 export function questionForm(job) {
@@ -220,7 +230,8 @@ function showPanel() {
       job.pr && link("PR #" + job.pr.split("/").pop(), job.pr),
       job.live && place && action("text-button", visit, name, icon("arrow"))),
   ]);
-  redraw("question", job.question?.id, $("#job-question"), () => [job.question && questionForm(job)]);
+  redraw("question", job.question?.id || job.sign_in, $("#job-question"),
+    () => [job.question ? questionForm(job) : job.sign_in && signIn(job.sign_in)]);
   redraw("message", JSON.stringify([job.message, job.live, place]), $("#job-message"), () => [
     job.message && el("p", "callout prose", job.message),
     !job.live && action("primary", place ? visit : leave, place ? name : "Back to work"),
