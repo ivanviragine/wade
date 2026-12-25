@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import Mock
@@ -16,7 +18,7 @@ from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_daily import cli, git
 from tests.integration.test_jobs import Page, reload, until
 from wade.models.job import Job
-from wade.models.page import PageChange
+from wade.models.page import PageChange, PageSettings
 from wade.services import cockpit, daily, job_alerts, job_views, jobs, page_settings
 from wade.services.cockpit_server import CockpitServer
 from wade.services.job_alerts import Watch
@@ -125,6 +127,27 @@ def test_a_watched_page_or_a_switch_keeps_the_desktop_quiet(
     watch.check(now[0])
     watch.check(now[0] + 5)
     assert sent.call_args.args[0] == "2 WADE actions need a look"
+
+
+def test_two_tabs_can_change_different_choices(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    both, read = threading.Barrier(2), page_settings.load
+
+    def load() -> PageSettings:
+        found = read()
+        with suppress(threading.BrokenBarrierError):
+            both.wait(timeout=0.5)  # Without a lock, both read before either writes.
+        return found
+
+    monkeypatch.setattr(page_settings, "load", load)
+    wishes = (PageChange(theme="dark"), PageChange(notify=False))
+    tabs = [threading.Thread(target=page_settings.change, args=(wish,)) for wish in wishes]
+    for tab in tabs:
+        tab.start()
+    for tab in tabs:
+        tab.join()
+    assert read() == PageSettings(theme="dark", notify=False)
 
 
 def test_page_choices_survive_a_new_address_and_a_damaged_file(

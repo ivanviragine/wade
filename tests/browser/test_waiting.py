@@ -55,6 +55,8 @@ def test_the_page_opens_with_known_work_and_keeps_what_someone_types(
         expect(fresh).to_have_text("Updating…")
         expect(web.locator(".health")).to_contain_text("Checking")
         until(lambda: held or web.wait_for_timeout(50))
+        web.wait_for_timeout(300)
+        assert len(held) == 1  # Drawing the saved work does not ask for a second reading.
 
         # The full reading arrives while someone writes. It leaves the page to them.
         web.evaluate("location.hash = '#/new-task'")
