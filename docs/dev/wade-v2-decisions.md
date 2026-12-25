@@ -1029,6 +1029,8 @@ nothing about the work is saved twice and a new exclusion applies at once. An
 event without a time of its own, such as a CI result, is left out. The list below
 already shows it.
 
-**Check a written dependency after a merge.** GitHub needs one request for each
-"Depends on" line. Reading all of them every few minutes is not worth it while
-most still wait. A recent merge of one of them is the moment to look.
+**Check written dependencies after a merge.** The daily reading does not know the
+state of what a "Depends on" line names. Most of it is still open, so an ordinary
+reading does not ask. After a recent merge of something named, one more request
+answers for all of these tasks. A limit on their number would always skip the
+same ones.

@@ -360,6 +360,33 @@ def github(
     )
 
 
+def closed_issues(repository: str, numbers: Iterable[str], deadline: float) -> dict[str, bool]:
+    """Read many issues in one request. An unknown number or a PR stays out of the answer."""
+    host, owner, name = repository.split("/")
+    wanted = [n for n in dict.fromkeys(numbers) if re.fullmatch(r"[1-9][0-9]{0,8}", n)]
+    found: dict[str, bool] = {}
+    for start in range(0, len(wanted), 100):
+        rows = " ".join(f"i{n}: issue(number:{n}) {{number state}}" for n in wanted[start:][:100])
+        response = run(
+            [
+                *("gh", "api", "graphql", "--hostname", host),
+                *("-f", "owner=" + owner, "-f", "name=" + name, "-f"),
+                "query=query($owner:String!, $name:String!) "
+                f"{{ repository(owner:$owner, name:$name) {{nameWithOwner {rows}}} }}",
+            ],
+            timeout=remaining(deadline),
+            check=False,  # gh fails for one unknown number and still prints the others.
+        )
+        repo = (json.loads(response.stdout).get("data") or {}).get("repository") or {}
+        if repo.get("nameWithOwner", "").lower() != f"{owner}/{name}":
+            raise ValueError("Could not verify the repository.")
+        for number in wanted[start:][:100]:
+            row = repo.get(f"i{number}")
+            if row and str(row["number"]) == number:
+                found[number] = row["state"] == "CLOSED"
+    return found
+
+
 def blocked_by(ids: list[str], completed: dict[str, bool] | None) -> bool | None:
     """A missing prerequisite is unknown. An observed open one blocks the task."""
     states = completed or {}

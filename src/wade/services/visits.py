@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -74,7 +75,9 @@ class Log:
                 return Visit(looked=now, left=visit.looked, back=now)
             return visit.model_copy(update={"looked": now})
 
-        self._set(seen)
+        # The page learns about its running actions from the same request. That must go on.
+        with suppress(OSError):
+            self._set(seen)
 
     def absence(self, now: datetime) -> tuple[datetime, datetime] | None:
         """The first reading can come before the page reports that someone is back."""

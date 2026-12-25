@@ -49,7 +49,6 @@ PROVIDER_ERRORS = (
 )
 DEFAULT_SECONDS = 10
 NEWS = timedelta(days=3)  # A task that could start last week is no news.
-_MERGE_CHECKS = 3  # Tasks in one reading. The next one takes the others.
 _TIMEOUTS = (TimeoutError, subprocess.TimeoutExpired, httpx.TimeoutException)
 
 
@@ -130,33 +129,34 @@ def _with_prerequisites(
     return item.model_copy(update={"blocked": False})
 
 
-def _after_merges(
-    feed: Feed,
-    facts: ProjectFacts,
-    tracker: Tracker,
-    checkout: Checkout,
-    deadline: float,
-) -> Feed:
-    """Check a written dependency once something it names was merged, and only then.
+def _after_merges(feed: Feed, facts: ProjectFacts, repository: str, deadline: float) -> Feed:
+    """Check written dependencies once something they name was merged, and only then.
 
-    GitHub needs one request for each of them. Most open tasks wait for work that is still open.
+    Most open tasks wait for work that is still open, so an ordinary reading asks for nothing.
     """
     since = datetime.now(UTC) - NEWS
     merged = {p.key: p for p in feed.pulls if p.merged_at and p.merged_at >= since}
     done = {key for pull in merged.values() for key in pull.tasks}
     # A PR for another branch than the default one closes nothing, but WADE knows its task.
     done |= {link.task.key for link in facts.links.values() if link.task and link.pr in merged}
-    ready = [
-        task.key
+    ready = {
+        task.key: list(task.prerequisites)
         for task in feed.tasks
         if task.blocked is None
         and not task.closed
+        and associations.permitted(task, facts.rules)
         and any(task.key.model_copy(update={"task_id": i}) in done for i in task.prerequisites)
-    ][:_MERGE_CHECKS]
-    if not ready:
+    }
+    # An excluded prerequisite stays unknown, and so does the task that waits for it.
+    asked = [i for ids in ready.values() for i in ids if i not in facts.rules.tasks]
+    if not asked:
         return feed
+    try:
+        closed = sources.closed_issues(repository, asked, deadline)
+    except (*PROVIDER_ERRORS, *_TIMEOUTS):
+        return feed  # The tasks themselves were read. Only this about them stays unknown.
     tasks = tuple(
-        _with_prerequisites(task, facts.project, tracker, checkout, facts.rules, deadline)
+        task.model_copy(update={"blocked": sources.blocked_by(ready[task.key], closed)})
         if task.key in ready
         else task
         for task in feed.tasks
@@ -467,8 +467,8 @@ def refresh(
                             gaps.append("linked task unavailable")
                     if timed_out:
                         break
-                if source == ProviderID.GITHUB and not offline and not timed_out:
-                    feed = _after_merges(feed, facts, tracker, place, deadline)
+                if source == ProviderID.GITHUB and place.repository and not offline:
+                    feed = _after_merges(feed, facts, place.repository, deadline)
             feed = feed.model_copy(
                 update={"tasks": (*feed.tasks, *extra), "gaps": tuple(dict.fromkeys(gaps))}
             )

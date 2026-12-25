@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -52,6 +53,29 @@ def read(away: tuple[datetime, datetime] | None = None) -> Brief:
     )
 
 
+def lookups(
+    monkeypatch: pytest.MonkeyPatch,
+    prs: list[dict[str, Any]],
+    issues: list[dict[str, Any]],
+    states: dict[int, str],
+) -> Mock:
+    """GitHub answers the daily reading, and then the state of single issues."""
+    page = github(monkeypatch, prs, issues).return_value
+
+    def answer(command: list[str], **_: Any) -> Any:
+        asked = {int(n) for n in re.findall(r"issue\(number:(\d+)\)", " ".join(command))}
+        if not asked:
+            return page
+        rows = {f"i{n}": {"number": n, "state": states[n]} if n in states else None for n in asked}
+        data = {"data": {"repository": {"nameWithOwner": "Acme/Client", **rows}}}
+        # gh fails for one unknown number and still prints the others.
+        return Mock(returncode=int(None in rows.values()), stdout=json.dumps(data))
+
+    run = Mock(side_effect=answer)
+    monkeypatch.setattr("wade.providers.daily.run", run)
+    return run
+
+
 @pytest.mark.parametrize("reference", ["native", "text", "linked"])
 def test_a_merge_by_anyone_says_which_task_can_start(
     project: Path, monkeypatch: pytest.MonkeyPatch, reference: str
@@ -64,10 +88,6 @@ def test_a_merge_by_anyone_says_which_task_can_start(
         waiting["blockedBy"] = {"nodes": [before]}
     else:
         waiting["body"] = f"**Depends on:** #{number}"
-    url = f"{test_daily.ORIGIN}/issues/{number}"
-    closed = {"number": number, "title": "Retry store", "html_url": url, "state": "closed"}
-    lookup = Mock(return_value=Mock(returncode=0, stdout=json.dumps(closed)))
-    monkeypatch.setattr("wade.providers.github.run", lookup)
     # A teammate's PR that asked nothing of this developer.
     merged = pull(
         7,
@@ -84,8 +104,13 @@ def test_a_merge_by_anyone_says_which_task_can_start(
         merged = pull(7, state="MERGED", mergedAt=datetime.now(UTC).isoformat())
         github(monkeypatch, [merged], [waiting])
         read()
+        # The linked task itself has left the list of open ones.
+        url = f"{test_daily.ORIGIN}/issues/42"
+        row = {"number": 42, "title": "Fix payment", "html_url": url, "state": "closed"}
+        one = Mock(return_value=Mock(returncode=0, stdout=json.dumps(row)))
+        monkeypatch.setattr("wade.providers.github.run", one)
     issues = [waiting] if reference == "linked" else [issue, waiting]
-    github(monkeypatch, [merged], issues)
+    lookups(monkeypatch, [merged], issues, {number: "CLOSED"})
     [tip] = read().tips
     assert (tip.kind, tip.title) == ("unblocked", "“Retry queue” can start")
     assert "PR #7 merged" in tip.text and tip.work
@@ -100,14 +125,12 @@ def test_a_merge_by_anyone_says_which_task_can_start(
     assert read().tips
 
     if reference != "native":
+        lookups(monkeypatch, [merged], issues, {number: "OPEN"})
+        assert not read().tips
         # Without such a merge, nobody pays for a request about each written dependency.
-        lookup.reset_mock()
-        github(monkeypatch, [{**merged, "mergedAt": ago(days=9)}], issues)
-        assert not read().tips
-        assert reference == "linked" or not any("issues/41" in str(c) for c in lookup.mock_calls)
-        lookup.return_value.stdout = json.dumps({**closed, "state": "open"})
-        github(monkeypatch, [merged], issues)
-        assert not read().tips
+        old = {**merged, "mergedAt": ago(days=9)}
+        lookup = lookups(monkeypatch, [old], issues, {number: "CLOSED"})
+        assert not read().tips and lookup.call_count == 1
         return
 
     # Still blocked by something else, or an old merge: nothing to say.
@@ -117,6 +140,27 @@ def test_a_merge_by_anyone_says_which_task_can_start(
     waiting["blockedBy"] = {"nodes": [before]}
     github(monkeypatch, [{**merged, "mergedAt": ago(days=9)}], [issue, waiting])
     assert not read().tips
+
+
+def test_one_merge_can_free_many_tasks(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    issue = link_github_issue(monkeypatch)
+    merged = pull(
+        7,
+        state="MERGED",
+        headRefName="store",
+        mergedAt=ago(hours=2),
+        closingIssuesReferences=closes(41),
+    )
+    waiting = [
+        {**issue, "number": number, "title": f"Task {number}", "body": "**Depends on:** #41"}
+        for number in range(50, 56)
+    ]
+    waiting[-1]["body"] = "**Depends on:** #41, #40"  # Which is still open.
+    waiting[-2]["body"] = "**Depends on:** #41, #9000"  # Which nobody can read.
+    lookup = lookups(monkeypatch, [merged], waiting, {41: "CLOSED", 40: "OPEN"})
+    found = [tip.title for tip in read().tips]
+    assert sorted(found) == [f"“Task {number}” can start" for number in range(50, 54)]
+    assert lookup.call_count == 2  # The daily reading, and one more for all of them.
 
 
 def test_two_open_prs_that_change_the_same_files(
@@ -276,3 +320,6 @@ def test_only_a_real_absence_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert one.absence(later) is None and not visits.dismissed()
     one.look(later + timedelta(minutes=5))
     assert one.absence(later + timedelta(hours=1))
+    # A full disk costs this summary. It must not cost the page its running actions.
+    monkeypatch.setattr(visits, "file_lock", Mock(side_effect=OSError))
+    one.look(later + timedelta(hours=1))
