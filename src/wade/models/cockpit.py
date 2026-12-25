@@ -19,6 +19,7 @@ from wade.models.outcomes import Counts, Review
 from wade.models.published import ReviewSignal
 from wade.models.recipe import Settings
 from wade.models.run import FeedbackItem
+from wade.models.stage import WorkflowStage
 from wade.models.steps import Step
 from wade.models.usage_alerts import UsageAlert
 
@@ -94,6 +95,7 @@ class JobView(Settings):
     question: Question | None
     sign_in: str | None = None  # A page of another service that waits for the developer.
     facts: tuple[Fact, ...]
+    stages: tuple[WorkflowStage, ...] = ()  # Until the run has steps of its own.
     steps: tuple[Step, ...]
     message: str
     run_id: str | None

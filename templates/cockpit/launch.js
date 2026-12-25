@@ -6,6 +6,7 @@ import {
 } from "./dom.js";
 import {changedFile, counts} from "./diff.js";
 import {openJob} from "./jobs.js";
+import {outline} from "./outline.js";
 import {swap} from "./place.js";
 import {prose} from "./rich.js";
 import {state} from "./state.js";
@@ -67,13 +68,12 @@ export async function load(node, route, payload, draw, reset) {
 
 // Refreshing the page data can change the personal tracker or its exclusions.
 const taskLists = new WeakMap();
-function openTasks(project, purpose) {
+export function openTasks(project, purpose) {
   if (!taskLists.has(state.data)) taskLists.set(state.data, new Map());
   const reads = taskLists.get(state.data);
   const key = purpose + ":" + project;
   if (!reads.has(key)) {
-    reads.set(key, request("tasks", {action: "list", project, state: "open", purpose})
-      .then(page => page.tasks.map(task => [task.id, task.label + " · " + task.title])));
+    reads.set(key, request("tasks", {action: "list", project, state: "open", purpose}));
     setTimeout(() => reads.delete(key), 60000);
   }
   return reads.get(key);
@@ -86,7 +86,8 @@ export function taskPicker(project, value, change, {purpose = "project", ...opti
     {...options, other: "Other task ID…"});
   const box = div("", picker([]));
   if (project && !state.data.offline) {
-    openTasks(project, purpose).then(items => {
+    openTasks(project, purpose).then(({tasks}) => {
+      const items = tasks.map(task => [task.id, task.label + " · " + task.title]);
       if (!box.contains(document.activeElement)) box.replaceChildren(picker(items));
     }, () => {});
   }
@@ -124,6 +125,7 @@ function choices(view, kept, again) {
     view.reviewers && check(Boolean(kept.reviewers), on => { kept.reviewers = on ? view.reviewers : ""; },
       "Request " + view.reviewers + " when the PR is ready"),
   ].filter(Boolean);
+  const {picture, warnings} = outline(view.stages, {offers: true});
   return [
     field("Recipe", select(view.recipes.map(name => [name, name]), view.recipe, value => {
       Object.assign(kept, {recipe: value, use_brief: false});
@@ -133,7 +135,8 @@ function choices(view, kept, again) {
       "Use the task as it is and skip planning"),
     ...view.warnings.map(text => el("p", "gap", text)),
     optional.length > 0 && el("p", "field-name optional", "Optional actions"), ...optional,
-    view.facts.length > 0 && el("details", "", el("summary", "", "What this launch includes"), factList(view.facts)),
+    picture, warnings,
+    view.facts.length > 0 && el("details", "", el("summary", "", "Every detail"), factList(view.facts)),
   ].filter(Boolean);
 }
 

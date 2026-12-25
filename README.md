@@ -1132,8 +1132,12 @@ such as **Merge**, **Answer**, **Watch** or **See what failed**. Your PR leads a
 **ready to merge** once GitHub allows the merge, the checks pass and the
 reviews are done.
 
-Filter by repository, search with `/`, or select a row to open its page. Back
-returns you to the same row.
+Select a row to open its page. Back returns you to the same row.
+
+Press `/` on any page, or select **Find**, to open a task, PR, branch, plan or
+page by any words in it. An exact task ID works even when no list shows the
+task. With several repositories, choose one next to the title of **Today**,
+**Tasks**, **Plans** or **Usage**, and the others follow.
 
 The page opens at once with what this computer already knows. **Updating…** at
 the top means that GitHub and your trackers are still being read.
@@ -1232,9 +1236,10 @@ If another tab changed a plan while you were editing it, WADE refuses the
 older version and shows your text and estimates beside the current one. The page doesn't
 offer `--publish-up-to`, which approves tasks before they exist.
 
-**Tasks** lists the open tasks of one repository, straight from its tracker.
-It shows up to 50, and **Open by ID** reads any other, such as `42` or `#42`. **New task** creates one
-after you confirm it. From a task you can **Start task** or **Plan first**.
+**Tasks** lists the open tasks of every repository, straight from their
+trackers, with the latest change first. It shows up to 50 of each. Choose one
+repository to get **Open by ID**, which reads any other task, such as `42` or
+`#42`. **New task** creates one after you confirm it. From a task you can **Start task** or **Plan first**.
 Open **Recipe and optional actions** to pick another recipe, skip planning
 where the project allows it, or include tracker updates and a review request.
 These are the choices of `wade implement --edit`.
@@ -1261,7 +1266,11 @@ personally and your project uses GitHub, **Link task** offers ClickUp tasks
 and **Deliver this work** offers GitHub issues. You can also enter an ID.
 
 **Start** or **Resume** a task, save settings or set up activity straight from the page.
-WADE shows what will happen and asks there before anything starts. It also
+WADE shows what will happen and asks there before anything starts. A picture
+of the launch names each stage and the tool that does it. Once you choose an
+alert level under **Usage**, a tool that has reached it is marked, and WADE
+says when it resets and which tools have more room. **Every detail** has
+the full list, as in the terminal. WADE also
 brings later questions to the page, such as another review round. Closing
 the panel leaves a question open, and **No** declines it. If two tabs answer,
 the first one counts. `wade resume` can answer the same delivery question.

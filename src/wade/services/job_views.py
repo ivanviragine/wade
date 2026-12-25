@@ -249,6 +249,7 @@ def _view(job: Job, *, full: bool) -> JobView:
         question=question,
         sign_in=sign_in,
         facts=job.facts if full or question else (),  # Nobody can approve what is not shown.
+        stages=job.stages if question and not run else (),
         steps=steps.build(run) if run else (),
         message=message,
         run_id=job.run_id,

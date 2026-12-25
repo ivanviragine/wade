@@ -13,7 +13,7 @@ from pathlib import Path
 
 from crossby.ai_tools import account_usage
 from crossby.models.ai import AIToolID
-from crossby.models.usage import QuotaWindow, UsageStatus
+from crossby.models.usage import AccountUsage, QuotaWindow, UsageStatus
 from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
@@ -22,7 +22,10 @@ from wade.models.usage_alerts import (
     AlertRecord,
     AlertSettings,
     ReadAlerts,
+    ReadRoom,
+    Room,
     SetAlerts,
+    Tight,
     Told,
     UsageAlert,
 )
@@ -121,6 +124,44 @@ def _roomier(readings: Readings, tool: AIToolID, percent: int, now: datetime) ->
     return f" {listed} {'has' if len(names) == 1 else 'have'} more room."
 
 
+def _describe(
+    readings: Readings,
+    tool: AIToolID,
+    usage: AccountUsage,
+    window: QuotaWindow,
+    used: float,
+    percent: int,
+    now: datetime,
+) -> tuple[str, str]:
+    name = account_usage.usage_tool_name(tool)
+    limit = account_limits.label(usage, window)
+    part = account_limits.only_for(usage, window)
+    reset = ""
+    if window.resets_at:
+        reset = f" resets {_when(window.resets_at, now)}"
+    elif day := account_limits.reset_day(window):
+        reset = f" resets on {day.day} {day:%b}"
+    title = f"{name} is at {int(used)}%"
+    if used >= 100:
+        title = f"{name} has no quota left" + (f" for {part}" if part else "")
+    body = f"Its {limit}{reset}." if reset else f"This is its {limit}."
+    return title, body + _roomier(readings, tool, percent, now)
+
+
+def tight(
+    readings: Readings, tools: tuple[AIToolID, ...], percent: int, now: datetime
+) -> tuple[Tight, ...]:
+    """The fullest limit of each of these tools that has reached the level."""
+    found = []
+    for tool, usage in readings:
+        known = account_limits.windows(usage, now) if tool in tools else []
+        window, used = max(known, key=lambda item: item[1], default=(None, 0.0))
+        if window and used >= percent:
+            title, body = _describe(readings, tool, usage, window, used, percent, now)
+            found.append(Tight(tool=tool, used=int(used), title=title, body=body))
+    return tuple(found)
+
+
 def check(readings: Readings, now: datetime) -> tuple[tuple[UsageAlert, ...], list[UsageAlert]]:
     """Every current warning, and the ones nobody has been told about since the last reset."""
     with _locked() as record:
@@ -137,28 +178,13 @@ def check(readings: Readings, now: datetime) -> tuple[tuple[UsageAlert, ...], li
                     if used < percent - _DIP:
                         told.pop(key, None)
                     continue
-                name = account_usage.usage_tool_name(tool)
-                limit = account_limits.label(usage, window)
-                part = account_limits.only_for(usage, window)
-                reset = ""
-                if window.resets_at:
-                    reset = f" resets {_when(window.resets_at, now)}"
-                elif day := account_limits.reset_day(window):
-                    reset = f" resets on {day.day} {day:%b}"
                 if known := key in told:
                     since = told[key].at
                 else:
                     since = now
                     told[key] = Told(until=_until(window, now), at=now)
-                alert = UsageAlert(
-                    key=key,
-                    at=since,
-                    title=f"{name} has no quota left" + (f" for {part}" if part else "")
-                    if used >= 100
-                    else f"{name} is at {int(used)}%",
-                    body=(f"Its {limit}{reset}." if reset else f"This is its {limit}.")
-                    + _roomier(readings, tool, percent, now),
-                )
+                title, body = _describe(readings, tool, usage, window, used, percent, now)
+                alert = UsageAlert(key=key, at=since, title=title, body=body)
                 if not known:
                     new.append(alert)
                 if not told[key].dismissed:
@@ -211,11 +237,13 @@ class Watch:
         self._unsent = set() if sent else {alert.key for alert in due}
         return sent
 
-    def respond(self, body: bytes) -> AlertSettings:
+    def respond(self, body: bytes) -> AlertSettings | Room:
         try:
             request = REQUEST.validate_json(body)
         except ValidationError:
             raise ConfigError("Choose a level from 1 to 100 percent.") from None
+        if isinstance(request, ReadRoom):
+            return self._room(request.tools)
         message = ""
         if isinstance(request, SetAlerts):
             message = self._choose(request.percent)
@@ -224,6 +252,13 @@ class Watch:
                 dismiss(request.key)
                 self.shown = tuple(item for item in self.shown if item.key != request.key)
         return AlertSettings(percent=level(), desktop=desktop.supported(), message=message)
+
+    def _room(self, tools: tuple[AIToolID, ...]) -> Room:
+        percent = level()
+        if percent is None:
+            return Room(percent=None)  # Reading an account starts with the developer's choice.
+        readings = self._limits.read(_RECENT)
+        return Room(percent=percent, tight=tight(readings, tools, percent, datetime.now(UTC)))
 
     def _choose(self, percent: int | None) -> str:
         choose(percent)

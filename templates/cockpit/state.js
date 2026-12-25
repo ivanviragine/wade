@@ -1,4 +1,4 @@
-import {action} from "./dom.js";
+import {$, action} from "./dom.js";
 
 // What the pages share. A failed refresh drops everything that came from the last one.
 // `moved` says that a page saw something newer than the rest of the data.
@@ -16,6 +16,9 @@ export function opener(cls, path, ...content) {
 export const sources = () => state.data.standup.coverage;
 export const issues = () => sources().filter(s => s.state !== "current" || s.gaps.length);
 export const projects = () => sources().filter(s => s.source === "local");
+// The one repository that every page shows. Empty for all of them.
+export const chosen = () => $("#repo").value;
+export const inView = () => projects().filter(s => !chosen() || s.project === chosen());
 export const repos = work => [...new Set([work.project, ...work.local.map(row => row.project)])];
 export const parked = work => work.local.some(row => row.checkpoint || row.delivery?.phase === "parked");
 export const failing = p => ["FAILURE", "ERROR"].includes(p.checks);

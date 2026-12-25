@@ -986,3 +986,27 @@ and tell the writer to fix the cause without loosening the check. Name the
 checks that fail on the base as well, so nobody pays to repair another change's
 failure. Bind the repair to the commit those checks ran on. A cancelled job is
 listed only when nothing really failed.
+
+**Draw a launch before it starts.** Fifteen lines of settings are complete, and
+nobody reads them before pressing Start. The question shows the stages that the
+recipe builder already draws, with the tool that does each one. The server
+names them from the resolved recipe, so the picture cannot promise something
+that the engine does not run. The full list stays one click away, in the words
+of the CLI.
+
+**Warn about quota where someone can still choose.** An alert at 80% is easy to
+forget by the time the next task starts. The start question reads the limits of
+its own tools and marks the ones that are nearly out. It never refuses, because
+a reading can be old and the developer may know better. Without a chosen alert
+level WADE reads no account, and the launch form offers to choose one. The answer can take
+seconds, so it appears below the buttons and moves nothing under the pointer.
+
+**One way to find things.** Today had a search box that knew only Today. `/`
+now works on every page and covers work, tasks, plans and pages. `⌘K` stays
+with Ask WADE, which had it first, and a search that finds nothing can go
+there.
+
+**One repository choice for every page.** Someone who works on one repository
+means it for the tasks and plans too. The choice lasts as long as the page and
+is never saved, because a forgotten filter hides work. Without a choice, Tasks
+reads every tracker at once, and one that fails does not hide the others.

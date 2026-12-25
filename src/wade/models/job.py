@@ -16,6 +16,7 @@ from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import TaskKey
 from wade.models.launch import ExistingWork, LaunchChoice
 from wade.models.recipe import Settings
+from wade.models.stage import WorkflowStage
 
 
 class Question(Settings):
@@ -162,6 +163,7 @@ class Job(BaseModel):
     state: JobState = "starting"
     question: Question | None = None
     facts: tuple[Fact, ...] = ()
+    stages: tuple[WorkflowStage, ...] = ()  # The same launch as a picture.
     sign_in: str | None = None  # Where the developer has to approve before it can go on.
     terminal: JobTerminal | None = None
     run_id: str | None = None

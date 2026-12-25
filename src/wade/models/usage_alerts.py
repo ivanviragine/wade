@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
+from crossby.models.ai import AIToolID
 from pydantic import AwareDatetime, Field, TypeAdapter
 
 from wade.models.recipe import Settings
@@ -48,9 +49,31 @@ class DismissAlert(Settings):
     key: Key
 
 
-REQUEST: TypeAdapter[ReadAlerts | SetAlerts | DismissAlert] = TypeAdapter(
-    Annotated[ReadAlerts | SetAlerts | DismissAlert, Field(discriminator="action")]
-)
+class ReadRoom(Settings):
+    """Asked once for the tools of one launch, before it starts."""
+
+    action: Literal["room"]
+    tools: tuple[AIToolID, ...] = Field(min_length=1, max_length=12)
+
+
+Request = Annotated[ReadAlerts | SetAlerts | DismissAlert | ReadRoom, Field(discriminator="action")]
+REQUEST: TypeAdapter[Request] = TypeAdapter(Request)
+
+
+class Tight(Settings):
+    """A tool that could run out during the work it is about to get."""
+
+    tool: AIToolID
+    used: int  # Percent of its fullest limit.
+    title: str
+    body: str
+
+
+class Room(Settings):
+    """Without a chosen level WADE reads no account, so `tight` then says nothing."""
+
+    percent: Percent | None
+    tight: tuple[Tight, ...] = ()
 
 
 class AlertSettings(Settings):

@@ -18,6 +18,8 @@ from crossby.models.usage import AccountUsage, QuotaWindow, UsageStatus
 from tests.integration import test_daily
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_daily import cli
+from wade.config.loader import ConfigError
+from wade.models.usage_alerts import Room
 from wade.services import account_limits, usage_alerts
 from wade.services.account_limits import Limits, Readings
 from wade.services.cockpit_server import CockpitServer
@@ -209,6 +211,31 @@ def test_one_reading_serves_every_reader_until_it_is_old(monkeypatch: pytest.Mon
     assert "PRIVATE" not in codex.model_dump_json()
     assert account_limits.percent(window(None, used=0, limit=10)) == 0
     assert account_limits.percent(window(None, limit=10)) is None
+
+
+def test_a_launch_hears_only_about_its_own_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = [*readings(97), (AIToolID.CLAUDE, account(window(95))), (AIToolID.GROK, missing())]
+    probe = Mock(return_value=found)
+    monkeypatch.setattr(account_usage, "read_account_usage", probe)
+    watch = usage_alerts.Watch(Limits())
+
+    def tight(*tools: str) -> list[tuple[str, int]]:
+        body = json.dumps({"action": "room", "tools": tools}).encode()
+        reply = watch.respond(body)
+        assert isinstance(reply, Room)
+        assert "PRIVATE" not in reply.model_dump_json()
+        return [(item.tool, item.used) for item in reply.tight]
+
+    # Nobody chose a level, so opening a launch reads no account.
+    assert tight("codex", "grok") == [] and not probe.called
+    usage_alerts.choose(80)
+    assert tight("codex", "grok") == [("codex", 97)]
+    assert tight("grok") == [] and watch.shown == ()
+    usage_alerts.choose(96)
+    assert tight("claude", "codex") == [("codex", 97)]
+    assert probe.call_count == 1
+    with pytest.raises(ConfigError):
+        watch.respond(b'{"action": "room", "tools": ["sh"]}')
 
 
 def missing() -> AccountUsage:

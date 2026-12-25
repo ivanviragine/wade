@@ -386,7 +386,7 @@ echo corrected > fix.py
 """,
     )
     shown: list[Fact] = []
-    monkeypatch.setattr(jobs, "show", shown.extend)
+    monkeypatch.setattr(jobs, "show", lambda facts, stages=(): shown.extend(facts))
     message = act("feedback", follow)
     asked = site.host.prompt.call_args_list[0].args[0]
     assert "Investigate 2 selected findings" in asked and "threads 1." in asked
@@ -413,7 +413,7 @@ def test_more_work_continues_the_pr_in_the_developers_words(
         f"printf '%s' \"$*\" > ../prompt\necho more >> fix.py\n{SUBMIT} > ../answer\n",
     )
     shown: list[Fact] = []
-    monkeypatch.setattr(jobs, "show", shown.extend)
+    monkeypatch.setattr(jobs, "show", lambda facts, stages=(): shown.extend(facts))
     text = "Cover the empty case\nand the last one"
     assert "/pull/107" in act("work", FollowUp(text=text))
     assert shown[0] == Fact(label="Your request", value=text)

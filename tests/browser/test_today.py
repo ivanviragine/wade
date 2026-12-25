@@ -284,6 +284,9 @@ def test_the_count_leaves_out_idle_checkouts(project: Path, tab: Any) -> None:
         web.go_back()
         expect(row).to_be_visible()
         expect(row).to_be_focused()
-        web.locator("#search").fill("second")
-        expect(web.locator(".group")).to_have_text("Results1")
-        expect(web.locator(".list .work")).to_have_count(1)
+        # An idle checkout stays folded, and is still easy to find by its branch.
+        web.keyboard.press("/")
+        web.keyboard.type("second")
+        expect(web.get_by_role("group", name="Your work").get_by_role("option")).to_have_count(1)
+        web.keyboard.press("Enter")
+        expect(web.get_by_role("heading", level=1)).to_have_text("second")

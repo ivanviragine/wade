@@ -209,7 +209,7 @@ def test_a_task_page_guides_the_published_pr_to_its_merge(
             web.reload()
             expect(steps.filter(has_text="Pull request")).to_contain_text("#107")
             web.get_by_role("link", name="Today").click()
-            expect(web.locator("#filters")).to_be_visible()
+            expect(web.get_by_role("heading", level=1)).to_have_text("Today")
             web.go_back()
             site.codex(site.head)
             web.get_by_role("button", name="Check again").click()

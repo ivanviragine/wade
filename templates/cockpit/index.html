@@ -24,6 +24,7 @@
       </nav>
       <div class="controls">
         <span id="fresh"></span>
+        <button type="button" id="find" class="secondary" aria-haspopup="dialog" aria-keyshortcuts="/" aria-label="Find"><span>Find</span><kbd>/</kbd></button>
         <label class="theme secondary" title="Color theme">
           <select id="theme" aria-label="Color theme">
             <option value="system">System</option>
@@ -42,8 +43,7 @@
       <div class="title"><a id="back" href="#/today" hidden>Today</a><h1 id="title" tabindex="-1">Today</h1><span id="date"></span></div>
       <div class="page-actions">
         <div class="filters" id="filters" hidden>
-          <label class="search"><input id="search" type="search" placeholder="Find work" aria-label="Find work"></label>
-          <select id="repo" aria-label="Filter work by repository"></select>
+          <select id="repo" aria-label="Repository"></select>
         </div>
         <button type="button" id="ask-setup" class="text-button" hidden>Assistant settings</button>
         <button type="button" id="ask" class="secondary" data-chat hidden>Ask WADE</button>
@@ -79,6 +79,11 @@
       <button class="secondary" id="detach" title="Leave the writer running">Detach</button>
     </header>
     <div id="screen" class="screen"></div>
+  </dialog>
+  <dialog id="finder" aria-label="Find">
+    <label class="search"><input id="find-text" type="search" role="combobox" aria-expanded="true" aria-controls="find-list" aria-autocomplete="list" aria-label="Find anything" placeholder="Find a task, PR, branch, plan or page" autocomplete="off" spellcheck="false" autofocus></label>
+    <div id="find-list" role="listbox" aria-label="Results"></div>
+    <p id="find-note" class="muted" role="status"></p>
   </dialog>
   <dialog id="chat" aria-labelledby="chat-title">
     <div class="sheet-head">

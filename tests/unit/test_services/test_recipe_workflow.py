@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from wade.config.recipes import parse_settings, resolve_recipe
-from wade.models.workflow import WorkflowStage
+from wade.models.stage import WorkflowStage
 from wade.services.delivery import summary, workflow
 
 

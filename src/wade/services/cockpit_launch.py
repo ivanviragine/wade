@@ -48,7 +48,7 @@ from wade.services import (
     task_status,
 )
 from wade.services.cockpit_targets import Offered
-from wade.services.delivery import adoption, flow, gates, summary
+from wade.services.delivery import adoption, flow, gates, summary, workflow
 from wade.services.delivery.records import DeliveryError
 from wade.services.personal import PersonalError
 from wade.services.project_setup import resolve_target
@@ -78,6 +78,7 @@ def _view(target: DeliveryTarget, recipe: ResolvedRecipe, preview: Preview | Non
         ),
         reviewers=offer.reviewers,
         warnings=offer.warnings,
+        stages=workflow.draw(target.config, recipe),
         facts=summary.facts(preview) if preview else (),
     )
 
@@ -320,7 +321,10 @@ def _launch(
     choice = target.choice or LaunchChoice()
     moves = launch_options.accept(launch_options.offered(preview.target, preview.recipe), choice)
     extra = launch_options.included(preview, moves, choice.reviewers)
-    jobs.show((*found, *summary.facts(preview), *extra))
+    jobs.show(
+        (*found, *summary.facts(preview), *extra),
+        workflow.draw(preview.target.config, preview.recipe),
+    )
     return flow.start(
         target.source.path if target.source else target.registration.root,
         preview,

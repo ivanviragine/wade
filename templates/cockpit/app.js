@@ -4,10 +4,11 @@ import {calendarPage} from "./calendar.js";
 import {initChat} from "./chat.js";
 import {$, action, clock, copyButton, div, el, heading, icon, muted, span, tag} from "./dom.js";
 import {coverage, standup} from "./evidence.js";
+import {finderChanged, initFinder} from "./find.js";
 import {currentJob, follow, watchJobs} from "./jobs.js";
 import {arrive, redraw} from "./place.js";
 import {createSettings} from "./settings.js";
-import {cardFor, go, projects, state} from "./state.js";
+import {cardFor, chosen, go, projects, state} from "./state.js";
 import {askWade, askPage} from "./ask.js";
 import {newPlanPage, planJobsChanged, planPage, plansPage, planTaskPage} from "./plans.js";
 import {forgetTasks, leaveTasks, newTaskPage, taskJobsChanged, taskPage, taskProject, tasksPage} from "./tasks.js";
@@ -118,7 +119,7 @@ function render() {
   }
   $("#back").hidden = !parent;
   $("#date").hidden = Boolean(parent) || ["settings", "plans", "tasks"].includes(page);
-  $("#filters").hidden = page !== "today";
+  $("#filters").hidden = projects().length < 2 || !["today", "tasks", "plans", "usage"].includes(page);
   $("#ask").hidden = false;
   $("#ask-setup").hidden = page !== "settings";
   leaveWork();
@@ -158,7 +159,6 @@ $(".brand").onclick = () => {
   go("today");
   render();
 };
-$(".search").prepend(icon("search"));
 $("#refresh").prepend(icon("refresh"));
 $("#ask-setup").onclick = () => askWade();
 // Give the chat the page's identity without scraping a form, private address or terminal.
@@ -176,20 +176,14 @@ const ask = initChat(() => {
   if (page === "task" || page === "plan-task") return {name: "Task", project: key, task: more, subject: title.textContent, project_tracker: true};
   if (page === "plan") return {name: "Plan", project: key, subject: title.textContent};
   if (page === "tasks" || page === "new-task") return {name: title.textContent, project: taskProject(), project_tracker: true};
-  return {name: title.textContent, project: page === "today" ? $("#repo").value : null};
+  return {name: title.textContent, project: ["today", "plans", "usage"].includes(page) ? chosen() : null};
 });
 $("#refresh").onclick = () => {
   if (state.page === "settings" && !editor.reset()) return;
   refresh();
 };
-$("#repo").onchange = $("#search").oninput = render;
-document.addEventListener("keydown", e => {
-  if (e.key === "/" && state.page === "today" && !document.querySelector("dialog[open]") &&
-      !e.target.matches("input, textarea") && !e.ctrlKey && !e.metaKey) {
-    e.preventDefault();
-    $("#search").focus();
-  }
-});
+$("#repo").onchange = render;
+initFinder(ask);
 
 const showAge = () => $("#fresh").replaceChildren(state.data.offline ? "Offline " : "Updated ",
   el("time", "", clock(state.data.refreshed)));
@@ -207,6 +201,7 @@ function accept(next) {
   if (projects().some(s => s.project === selected)) selector.value = selected;
   $("#date").textContent = new Date(next.day + "T12:00:00").toLocaleDateString([], {weekday:"long", month:"long", day:"numeric"});
   notice.textContent = "";
+  finderChanged();
 }
 
 // What this computer already knows fills the page at once. The full reading follows behind it.
@@ -253,6 +248,7 @@ async function refresh(unasked = false) {
     // Individual stale feeds still have a timestamp. A failed snapshot has no
     // verified scope, so its previous work and reports must go away together.
     state.data = null;
+    finderChanged();
     state.reports = new Map();
     $("#filters").hidden = $("#ask").hidden = $("#ask-setup").hidden = true;
     $("#repo").replaceChildren();
