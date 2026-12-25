@@ -1,119 +1,160 @@
 // The queue of work and what surrounds it today.
+import {request} from "./api.js";
 import {
-  $, action, clock, countOf, div, el, group, icon, muted, span, subhead, tag, when,
+  $, action, clock, countOf, div, el, group, icon, link, muted, span, subhead, tag, track, when,
 } from "./dom.js";
-import {describe, running, runningTag} from "./jobs.js";
-import {changed, failing, go, isOpen, issues, opener, parked, projects, repos, state} from "./state.js";
+import {describe, openJob, running, waits} from "./jobs.js";
+import {failing, go, issues, opener, parked, projects, repos, state} from "./state.js";
 
-let filter = "Current";
 let shown = "";
-let others = false; // Whether the other checkouts are unfolded. Back returns to a row among them.
-const live = () => JSON.stringify(state.data.cards.map(running).map(job => job && [job.id, describe(job)]));
+const unfolded = new Set(); // The folded lists someone opened. Back returns to a row among them.
+const live = () => JSON.stringify(state.data.cards.map(running).map(job => job && [job.id, describe(job), job.steps]));
 // An action started, asked something or ended since this page was drawn.
 export const workMoved = () => live() !== shown;
 
 export function resetToday() {
-  filter = "Current";
   $("#search").value = "";
   $("#repo").value = "";
 }
 
-export function workTags(work) {
-  const meta = [span("repo", repos(work).join(", "))];
-  if (work.task) meta.push(tag(work.task.board_status || work.task.status));
+const lists = [["you", "Waiting for you"], ["working", "WADE is working"], ["started", "In progress"],
+  ["todo", "To do"], ["others", "Open PRs from others"], ["done", "Done today"]];
+const folds = {quiet: "other checkout", earlier: "earlier PR"};
+
+const only = work => work.pulls.length === 1 && work.pulls[0];
+export const nameOf = ({work, subject}) => work.task?.title || only(work)?.title || subject;
+const place = card => {
+  const job = running(card);
+  return job ? waits(job) ? "you" : "working" : card.group;
+};
+
+// Which task, PR and repository this is. The stages say how it is going.
+export function workFacts({work, subject}, ...more) {
+  const id = work.task && subject.slice(0, -work.task.title.length - 3);
+  const [pull] = work.pulls;
+  const meta = [id && span("repo", id), only(work) && span("repo", "PR #" + pull.key.number),
+    span("repo", repos(work).join(", "))];
+  if (only(work) && pull.opened_by && !pull.author) meta.push(span("", "by " + pull.opened_by));
+  const status = work.task && (work.task.board_status || work.task.status);
+  if (status && !["open", "closed", "last seen open"].includes(status)) meta.push(tag(status));
   if (work.uncertain) meta.push(tag("Verify link", "amber"));
   if (parked(work)) meta.push(tag("Parked", "amber"));
-  if (work.suggestion) meta.push(tag("Suggested → " + work.suggestion, "teal"));
-  for (const p of work.pulls) {
+  if (work.pulls.length > 1) for (const p of work.pulls) {
     meta.push(tag("#" + p.key.number + " · " + p.state, p.state === "merged" ? "violet" : "blue"));
     if (failing(p)) meta.push(tag("CI failed", "red"));
     if (p.open_threads) meta.push(tag(countOf(p.open_threads, "open thread"), "amber"));
   }
-  return span("meta", ...meta);
+  return span("meta", ...meta, ...more);
 }
 
-function workButton(card, next) {
-  const {work, subject, action: choice} = card;
+// One sentence. A delivery in progress says its own stage.
+function reasonFor(card, job) {
+  const {work, action: choice} = card;
+  if (job) return job.label + " · " + describe(job).text;
+  const merged = work.pulls.filter(p => p.state === "merged").map(p => "Merged into " + p.base);
+  if (choice && !(choice.kind === "task" && card.headline)) return (choice.actionable || choice.kind === "waiting" ? "" : "Blocked · ") + choice.reason;
+  if (card.headline && !merged.length) return card.headline;
+  if (work.commits.length) merged.push(countOf(work.commits.length, "commit"));
+  if (!merged.length && work.local.length) merged.push(work.local.length === 1 ? work.local[0].location.path : work.local.length + " checkouts");
+  return merged.join(" · ") || "View details";
+}
+
+// The next step, when one click can take it. Everything else is on the work's own page.
+function nextStep(card, tone, note) {
+  const {work, action: choice} = card;
   const job = running(card);
-  const mode = job ? "live" : work.pulls.some(failing) ? "fail" : parked(work) ? "pause" : work.pulls.length ? "pr" : work.task ? "task" : "branch";
-  let reason = job ? (job.question ? "WADE needs your answer · " : "WADE is working on it · ") + job.label : choice?.reason;
-  if (!reason) {
-    const facts = work.pulls.filter(p => p.state === "merged").map(p => "Merged into " + p.base);
-    if (work.commits.length) facts.push(countOf(work.commits.length, "commit"));
-    if (theirs(card)) facts.push("Opened by " + (work.pulls[0].opened_by || "someone else"));
-    if (!facts.length && work.local.length) facts.push(work.local.length === 1 ? work.local[0].location.path : work.local.length + " checkouts");
-    reason = facts.join(" · ") || "View evidence";
+  if (job) return action(tone, () => openJob(job.id), waits(job) ? "Answer" : "Watch");
+  const pull = only(work);
+  const page = text => action(tone, () => go("work/" + card.key), text);
+  const outside = (text, path) => {
+    const node = link(text, pull.url + path);
+    node.classList.add(tone);
+    return node;
+  };
+  if (choice?.kind === "merge") {
+    const control = card.controls.find(c => c.kind === "merge");
+    if (!control) return outside("Open on GitHub", "");
+    const button = action(tone, async () => {
+      button.disabled = true;
+      try {
+        const result = await request("action", {id: control.id});
+        if (result.job) openJob(result.job);
+        else if (result.command) go("work/" + card.key);
+        else note.textContent = result.message;
+      } catch {
+        note.textContent = "Could not confirm this action. Refresh before retrying.";
+      } finally {
+        button.disabled = false;
+      }
+    }, "Merge");
+    return button;
   }
-  return opener(next ? "work next" : "work", "work/" + card.key,
-    next ? $("#landscape").content.cloneNode(true) : span("badge " + mode, icon(job ? "refresh" : mode)),
-    span("summary",
-      next && span("eyebrow", icon("arrow"), "Up next"),
-      span("work-title", subject),
-      span("reason", !job && choice && !choice.actionable && "Blocked · ", reason),
-      span("meta", runningTag(job), ...workTags(work).childNodes)
-    ), !next && icon("right")
-  );
+  if (choice?.kind === "checks" && pull) return outside("See what failed", "/checks");
+  if (choice?.kind === "review" && pull) return outside("Review", "/files");
+  if (choice?.kind === "feedback") return work.local.some(row => row.delivery) || !pull ? page("Read feedback") : outside("Read feedback", "");
+  if (choice?.kind === "continue") return page("Continue");
+  return null;
 }
 
-// Someone else's open PR that asks nothing of the developer.
-function theirs(card) {
-  const w = card.work;
-  return !card.action && !w.task && !w.local.length && !w.commits.length && w.pulls.length > 0 &&
-    w.pulls.every(p => isOpen(p) && !p.author && !p.requested);
+function workRow(card) {
+  const job = running(card);
+  const steps = job?.steps.length ? job.steps : card.steps;
+  const mode = job ? "live" : card.work.pulls.some(failing) ? "fail" : parked(card.work) ? "pause" : card.work.pulls.length ? "pr" : card.work.task ? "task" : "branch";
+  const note = el("p", "gap");
+  note.setAttribute("role", "status");
+  const act = nextStep(card, "secondary", note);
+  return div("row", opener("work", "work/" + card.key, !steps.length && span("badge " + mode, icon(job ? "refresh" : mode)),
+    span("summary", span("work-title", nameOf(card)), workFacts(card),
+      span("reason", steps.length > 0 && track(steps), span("", reasonFor(card, job)))), !act && icon("right")), act, note);
+}
+
+function hero(card) {
+  const note = el("p", "gap");
+  note.setAttribute("role", "status");
+  const start = card.controls.some(c => c.kind === "start") && action("primary", () => go("work/" + card.key), "Start");
+  const act = nextStep(card, "primary", note) || start;
+  return div("hero", $("#landscape").content.cloneNode(true), opener("work next", "work/" + card.key,
+    span("summary", span("eyebrow", icon("arrow"), "Up next"), span("work-title", nameOf(card)),
+      span("reason", reasonFor(card)), card.steps.length > 0 && track(card.steps), workFacts(card))),
+  act && div("actions", act), note);
 }
 
 // Loose edits can wait. A task, a PR or saved work says what the next step is about.
-const leads = ({action: choice, work}) => choice?.actionable &&
-  Boolean(work.task || work.pulls.length || work.local.some(row => row.checkpoint || row.delivery));
-
-// A clean checkout that nothing happened in. It can wait below the queue.
-function idle(card) {
-  const w = card.work;
-  return !running(card) && !card.action && !w.task && !w.pulls.length && !w.commits.length &&
-    !changed(w) && w.local.length > 0 && w.local.every(row => !row.checkpoint && !row.delivery && !row.events.length);
-}
+const leads = card => !running(card) && card.action?.actionable && (card.group === "you" || Boolean(card.work.task));
 
 function queue() {
   const search = $("#search").value.trim().toLowerCase();
   const repo = $("#repo").value;
-  const matches = state.data.cards.filter(({work, subject}) =>
+  const found = state.data.cards.filter(({work, subject}) =>
     (!repo || repos(work).includes(repo)) &&
     (!search || [subject, ...repos(work), work.task?.key.task_id,
       ...work.local.flatMap(r => [r.location.branch, r.location.path]),
       ...work.pulls.flatMap(p => [p.title, p.branch, "#" + p.key.number])]
       .some(v => v && v.toLowerCase().includes(search))));
-  const filters = {
-    "Current": c => search || !c.ended_earlier,
-    "Changes": c => changed(c.work), "Parked": c => parked(c.work), "PRs": c => c.work.pulls.length,
-  };
-  const filtered = matches.filter(filters[filter]);
-  const tabs = div("tabs", ...Object.entries(filters).map(([name, include]) => {
-    const count = matches.filter(card => include(card) && (search || !idle(card))).length;
-    const label = search && name === "Current" ? "All results" : name;
-    const tab = action("chip", () => {filter = name; $("#view").replaceChildren(today()); $(".chip[aria-pressed=true]").focus();}, label, span("", count));
-    tab.setAttribute("aria-pressed", filter === name);
-    tab.dataset.spot = name;
-    return tab;
-  }));
-  const section = el("section", "queue", tabs);
-  // Suggest something that is not already running.
-  const busy = filtered.filter(running);
-  const rest = filtered.filter(card => !running(card));
-  const first = rest.findIndex(leads);
-  const next = first >= 0 && rest.splice(first, 1)[0];
-  if (next) section.append(workButton(next, true));
-  const active = [], quiet = [];
-  for (const card of [...busy, ...rest]) (!search && idle(card) ? quiet : active).push(workButton(card, false));
-  if (active.length) section.append(div("panel list", ...active));
-  if (!next && !active.length) section.append(div("panel panel-body",
-    el("h2", "", quiet.length ? "No work needs attention" : "No matching work"),
-    muted(quiet.length ? "Check your sources for gaps." : "Try a different filter or check your sources.")));
-  if (quiet.length) {
-    const list = el("details", "quiet",
-      el("summary", "", countOf(quiet.length, "other checkout")), div("panel list", ...quiet));
-    list.open = others;
-    list.ontoggle = () => { others = list.open; };
-    section.append(list);
+  const section = el("section", "queue");
+  const list = (name, cards) => section.append(el("h2", "group", name, span("", cards.length)),
+    div("panel list", ...cards.map(workRow)));
+  if (search) {
+    if (found.length) list("Results", found);
+    else section.append(div("panel panel-body", el("h2", "", "No matching work"),
+      muted("Try other words, or look for a task under Tasks.")));
+    return section;
+  }
+  const next = found.find(card => leads(card) && card.group === "you") || found.find(leads);
+  if (next) section.append(hero(next));
+  const placed = {};
+  for (const card of found) if (card !== next) (placed[place(card)] ??= []).push(card);
+  for (const [key, name] of lists) if (placed[key]) list(name, placed[key]);
+  if (!section.childElementCount) section.append(div("panel panel-body", el("h2", "", "Nothing waits for you"),
+    muted("Start a task, or check that WADE can read your repositories."),
+    div("actions", action("primary", () => go("tasks"), icon("tasks"), "Choose a task"))));
+  for (const [key, noun] of Object.entries(folds)) {
+    if (!placed[key]) continue;
+    const fold = el("details", "quiet", el("summary", "", countOf(placed[key].length, noun)),
+      div("panel list", ...placed[key].map(workRow)));
+    fold.open = unfolded.has(key);
+    fold.ontoggle = () => fold.open ? unfolded.add(key) : unfolded.delete(key);
+    section.append(fold);
   }
   return section;
 }

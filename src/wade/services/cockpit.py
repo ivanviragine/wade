@@ -9,12 +9,14 @@ from datetime import UTC, datetime
 from crossby.ai_tools import account_usage
 
 from wade.git.checkout import checkout_locations
+from wade.git.repo import changed_files
 from wade.models.activity import Registration
 from wade.models.cockpit import (
     AccountReading,
     Accounts,
     AccountWindow,
     Card,
+    ChangedFile,
     Findings,
     Guide,
     GuideRequest,
@@ -40,6 +42,7 @@ from wade.services import (
     daily_views,
     outcomes,
     personal,
+    standing,
     time_planning,
 )
 from wade.services.account_limits import Readings
@@ -52,6 +55,8 @@ from wade.services.delivery import (
 )
 from wade.services.project_setup import SETUP_ERRORS
 
+_FILES = 60  # Enough to read on the page. The PR has the rest.
+
 
 def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
     view = daily.collect(repo, offline=offline, every_open_pull=True)
@@ -63,6 +68,8 @@ def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
     keys: set[str] = set()
     for index in order:
         work = view.work[index]
+        action = ranked.get(index)
+        stages = standing.track(work)
         key, *others = cockpit_actions.addresses(work)
         while key in keys:  # Two rows can describe the same task or detached checkout.
             key = hashlib.sha256(key.encode()).hexdigest()[:16]
@@ -73,9 +80,11 @@ def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
                 aliases=tuple(others),
                 work=work,
                 subject=daily_views.subject(work),
-                ended_earlier=index in earlier,
+                group=standing.group(work, action, ended=index in earlier),
+                steps=stages,
+                headline=steps.headline(stages) if stages else "",
                 feedback=daily_views.local_feedback(work),
-                action=ranked.get(index),
+                action=action,
                 controls=cockpit_actions.controls(work, offline=offline),
             )
         )
@@ -278,9 +287,31 @@ def findings(view: Overview, selected: GuideRequest) -> Findings:
     )
 
 
+def _files(project: Registration, run: Run) -> tuple[tuple[ChangedFile, ...], int]:
+    """What this delivery changed, from local Git. An excluded path stays out."""
+    if not run.head:
+        return (), 0
+    rules = personal.exclusions(project)
+    base = (run.trusted or run.preview.target).revision
+    found = [
+        ChangedFile(path=path, added=added, deleted=deleted)
+        for path, added, deleted in changed_files(project.root, base, run.head)
+        if personal.visible_file(project.root, project.root / path, rules)
+    ]
+    return tuple(found[:_FILES]), max(0, len(found) - _FILES)
+
+
 def guide(view: Overview, selected: GuideRequest) -> Guide:
     """Read one delivery's place in its recipe again. Changes nothing here or on GitHub."""
-    _, run, work = _selected(view, selected)
+    project, run, work = _selected(view, selected)
+    files, more = _files(project, run)
+    found = _stages(view, run, work)
+    return found.model_copy(
+        update={"headline": steps.headline(found.steps), "files": files, "more_files": more}
+    )
+
+
+def _stages(view: Overview, run: Run, work: Work) -> Guide:
     checked = datetime.now(UTC)
     if view.offline or run.phase != "published" or not run.pr:
         stopped = run.phase == "parked" and run.next_action

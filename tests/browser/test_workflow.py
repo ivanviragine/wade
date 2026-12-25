@@ -176,7 +176,10 @@ def test_a_task_page_guides_the_published_pr_to_its_merge(
             expect(web.get_by_role("heading", level=1)).to_contain_text("Duplicate retries")
             steps = web.locator(".steps > li")
             expect(steps.filter(has_text="PR review")).to_contain_text("Waiting for codex")
-            expect(steps.filter(has_text="Merge")).to_contain_text("Waiting for the current head")
+            expect(steps.filter(has_text="Merge")).to_have_class("is-next")
+            expect(web.locator(".lead-panel h2")).to_have_text("Waiting for codex")
+            expect(web.locator("#view")).to_contain_text("Keep one retry per call.")
+            expect(web.locator(".file-line")).to_contain_text("fix.py")
             expect(web.get_by_role("button", name="Merge")).to_be_hidden()
             # The page has its own address. The private link never comes back into it.
             assert "#/work/" in web.url and ui.token not in web.url

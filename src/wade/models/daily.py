@@ -76,6 +76,9 @@ class PullFact(_Fact):
     decision: str | None
     merge_state: str | None = None  # Whether GitHub's own rules allow the merge.
     open_threads: int | None
+    files: int | None = None
+    added: int | None = None
+    deleted: int | None = None
     tasks: tuple[TaskKey, ...] = ()
     reviews: tuple[ReviewFact, ...] = ()
     signals: tuple[ReviewSignal, ...] = ()
@@ -254,6 +257,25 @@ class Work(BaseModel):
         return tuple(dict.fromkeys([self.project, *(row.project for row in self.local)]))
 
 
+ActionKind = Literal[
+    "checks",
+    "feedback",
+    "review",
+    "merge",
+    "continue",
+    "link",
+    "due",
+    "status",
+    "follow_up",
+    "waiting",
+    "blocked",
+    "prerequisites",
+    "resume",
+    "changes",
+    "task",
+]
+
+
 class Action(_Fact):
     # Join a recommendation to its exact row within this snapshot, even for
     # two detached checkouts with identical names. Never use as a task ID.
@@ -263,6 +285,7 @@ class Action(_Fact):
     projects: tuple[str, ...]
     subject: str
     reason: str
+    kind: ActionKind
     task: TaskKey | None = None
     pr: PullRequestKey | None = None
     actionable: bool = True

@@ -733,6 +733,30 @@ def diff_stat_between(repo_root: Path, base: str, head: str) -> str:
     return result.stdout if result.returncode == 0 else ""
 
 
+def changed_files(repo_root: Path, base: str, head: str) -> list[tuple[str, int, int]]:
+    """Return each path of ``base...head`` with its added and deleted lines.
+
+    A binary file counts no lines. A rename appears under its new path. Returns
+    an empty list when git cannot compute the diff.
+    """
+    result = _run_git("diff", "--numstat", "-z", f"{base}...{head}", cwd=repo_root, check=False)
+    if result.returncode:
+        return []
+    found = []
+    parts = iter(result.stdout.split("\0"))
+    for part in parts:
+        if not part:
+            continue
+        added, deleted, path = part.split("\t", 2)
+        if not path:  # A rename lists the old and the new path as fields of their own.
+            next(parts, "")
+            path = next(parts, "")
+        found.append(
+            (path, int(added) if added != "-" else 0, int(deleted) if deleted != "-" else 0)
+        )
+    return found
+
+
 def diff_between(repo_root: Path, base: str, head: str) -> str:
     """Return ``git diff base...head`` output (full diff, not stat).
 

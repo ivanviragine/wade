@@ -51,7 +51,8 @@ def test_a_ready_pr_leads_and_its_page_follows_github(
         first.click()
         merge = web.get_by_role("button", name="Merge", exact=True)
         expect(merge).to_be_visible()
-        expect(web.locator("#view")).to_contain_text("PR #107 is ready to merge")
+        lead = web.locator(".lead-panel")
+        expect(lead).to_contain_text("Ready to merge into")
         expect(web.locator("#view")).to_contain_text("CI passed")
 
         # Another tab loses its reading. This one keeps its own.
@@ -66,9 +67,9 @@ def test_a_ready_pr_leads_and_its_page_follows_github(
         site.ci = "FAILURE"
         web.get_by_role("button", name="Check again").click()
         expect(merge).to_be_hidden()
-        expect(web.locator("#view")).to_contain_text("Checks failed on PR #107")
-        expect(web.locator("#view")).to_contain_text("CI failed")
-        expect(web.locator("#view")).not_to_contain_text("ready to merge")
+        expect(lead.locator("h2")).to_have_text("CI failed")
+        expect(lead.get_by_role("link", name="See what failed")).to_be_visible()
+        expect(lead).not_to_contain_text("Ready to merge")
         # Only a new reading can rank the work again.
         with web.expect_response("**/api/today"):
             web.go_back()
@@ -105,14 +106,14 @@ def test_today_follows_the_work_by_itself(
     with CockpitServer("client", offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
         rows = web.locator(".list .work")
         # Edits without a task are listed. They are not what to do next.
-        expect(rows.filter(has_text="Inspect unlinked changes")).to_be_visible()
+        expect(rows.filter(has_text="Uncommitted changes without a task")).to_be_visible()
         expect(web.locator(".work.next")).to_have_count(0)
-        expect(rows.filter(has_text="Bump the actions")).to_contain_text("Opened by update-bot")
+        expect(rows.filter(has_text="Bump the actions")).to_contain_text("by update-bot")
 
         # The page of a PR without a checkout here has its details in the main column.
         rows.filter(has_text="Keep one retry").click()
         expect(web.locator(".layout")).to_have_count(0)
-        expect(web.locator(".stack .panel")).to_contain_text("acme/client #6")
+        expect(web.locator("#view")).to_contain_text("#6 on GitHub")
         back, title = web.locator("#back").bounding_box(), web.locator("#title").bounding_box()
         assert back and title and back["height"] < 30 and back["y"] < title["y"]
         web.go_back()
@@ -133,7 +134,7 @@ def test_today_follows_the_work_by_itself(
         web.evaluate("dispatchEvent(new Event('focus'))")
         expect(web.locator("#fresh")).to_have_text("Updating…")
         rows.filter(has_text="Bump the actions").click()
-        web.locator(".stack").evaluate("node => { node.dataset.kept = ''; }")
+        web.locator(".work-page").evaluate("node => { node.dataset.kept = ''; }")
         held.pop().continue_()
         expect(web.locator("#fresh")).to_contain_text("Updated")
         expect(web.locator("[data-kept]")).to_be_visible()
@@ -219,8 +220,11 @@ def test_running_and_finished_work_is_marked_everywhere(
         ui.launches = True
         # Up next is something else to do.
         row = web.locator(".list .work").first
-        expect(row).to_contain_text("WADE is working on it · Start task")
-        expect(row).to_contain_text("Working")
+        expect(web.locator(".group").first).to_contain_text("WADE is working")
+        expect(row).to_contain_text("Start task · Working")
+        web.get_by_role("button", name="Watch").click()
+        expect(web.locator("#job")).to_be_visible()
+        web.get_by_role("button", name="Close panel").click()
         expect(web.locator(".work.next")).not_to_contain_text("Duplicate retries")
         web.get_by_role("button", name="Tasks", exact=True).click()
         listed = web.locator(".list .work", has_text="Duplicate retries")
@@ -261,9 +265,8 @@ def test_the_count_leaves_out_idle_checkouts(project: Path, tab: Any) -> None:
         git("worktree", "add", "-q", "-b", name, str(project.parent / name))
     (project / "change.py").write_text("work\n")
     with CockpitServer("client", offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
-        current = web.locator(".chip", has_text="Current")
         expect(web.locator(".quiet summary")).to_have_text("2 other checkouts")
-        expect(current.locator("span")).to_have_text("1")
+        expect(web.locator(".group")).to_have_text("In progress1")
         web.locator(".quiet summary").click()
         row = web.locator(".quiet .work").nth(1)
         row.click()
@@ -272,6 +275,5 @@ def test_the_count_leaves_out_idle_checkouts(project: Path, tab: Any) -> None:
         expect(row).to_be_visible()
         expect(row).to_be_focused()
         web.locator("#search").fill("second")
-        found = web.locator(".chip", has_text="All results")
-        expect(found.locator("span")).to_have_text("1")
+        expect(web.locator(".group")).to_have_text("Results1")
         expect(web.locator(".list .work")).to_have_count(1)

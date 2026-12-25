@@ -20,7 +20,7 @@ from wade.utils.process import run
 # partial or inaccessible review history as complete.
 _PULL_FIELDS = """fragment DailyPull on PullRequest {
         id number title url headRefName headRefOid baseRefName baseRefOid state isDraft
-        createdAt updatedAt mergedAt closedAt mergeStateStatus
+        createdAt updatedAt mergedAt closedAt mergeStateStatus changedFiles additions deletions
         viewerDidAuthor author { login } headRepository { nameWithOwner }
         closingIssuesReferences(first:5) {
           pageInfo{hasNextPage} nodes {number repository{nameWithOwner}}
@@ -255,6 +255,9 @@ def _pull(
         checks=checks,
         decision=row.get("reviewDecision"),
         merge_state=row.get("mergeStateStatus"),
+        files=row.get("changedFiles"),
+        added=row.get("additions"),
+        deleted=row.get("deletions"),
         tasks=refs,
         reviews=tuple(reviews),
         signals=signals(submitted, comments),

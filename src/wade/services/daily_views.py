@@ -9,7 +9,16 @@ from datetime import date
 from wade.config.status import EVENT_STAGE, destination, meaning
 from wade.models.activity import Evidence
 from wade.models.config import ProviderID, StatusEvent, Tracker
-from wade.models.daily import Action, Daily, LocalWork, ReportLine, Standup, TaskFact, Work
+from wade.models.daily import (
+    Action,
+    ActionKind,
+    Daily,
+    LocalWork,
+    ReportLine,
+    Standup,
+    TaskFact,
+    Work,
+)
 
 
 def task_name(task: TaskFact) -> str:
@@ -228,47 +237,53 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
     for index, work in enumerate(groups):
         task = work.task
         blocked = bool(task and task.blocked and not task.closed)
-        reasons = [(1, note) for note in local_feedback(work)]
+        reasons: list[tuple[int, str, ActionKind]] = [
+            (1, note, "feedback") for note in local_feedback(work)
+        ]
         for p in work.pulls:
             if p.state not in ("draft", "ready"):
                 continue
             if p.requested and p.state == "ready":
-                reasons.append((2, f"Your review was requested on PR #{p.key.number}"))
+                reasons.append((2, f"Your review was requested on PR #{p.key.number}", "review"))
             if p.author and p.checks in ("FAILURE", "ERROR"):
-                reasons.append((0, f"Checks failed on PR #{p.key.number}"))
+                reasons.append((0, f"Checks failed on PR #{p.key.number}", "checks"))
             if p.author and (p.open_threads or p.decision == "CHANGES_REQUESTED" or p.rejected):
-                reasons.append((1, f"Review feedback on PR #{p.key.number}"))
+                reasons.append((1, f"Review feedback on PR #{p.key.number}", "feedback"))
         if work.mergeable:
-            reasons.append((2, f"PR #{work.pulls[0].key.number} is ready to merge"))
+            reasons.append((2, f"PR #{work.pulls[0].key.number} is ready to merge", "merge"))
         if work.waiting_for:
-            reasons.append((6, "Waiting for review from " + ", ".join(work.waiting_for)))
+            reasons.append((6, "Waiting for review from " + ", ".join(work.waiting_for), "waiting"))
         if work.uncertain and not reasons:
-            reasons.append((1, "Check the task or PR link before continuing"))
+            reasons.append((1, "Check the task or PR link before continuing", "link"))
         if blocked:
-            reasons.append((0, "Blocked by task status or prerequisites"))
+            reasons.append((0, "Blocked by task status or prerequisites", "blocked"))
         elif task and not task.closed and task.blocked is None:
-            reasons.append((3, "Check unresolved prerequisites"))
+            reasons.append((3, "Check unresolved prerequisites", "prerequisites"))
         if task and not task.closed and task.due and task.due <= day:
-            reasons.append((1, f"Due {task.due}"))
+            reasons.append((1, f"Due {task.due}", "due"))
         if work.follow_ups and not work.suggestion:
-            reasons.append((3, "Review a follow-up"))
+            reasons.append((3, "Review a follow-up", "follow_up"))
         if work.suggestion and task:
             verb = (
                 "Automatic move pending" if work.status_mode == "automatic" else "Consider moving"
             )
-            reasons.append((3, f"{verb} from {task.current_status} to {work.suggestion}"))
+            reasons.append((3, f"{verb} from {task.current_status} to {work.suggestion}", "status"))
         for row in work.local:
             if row.delivery and row.delivery.phase in ("parked", "decision"):
-                reasons.append((1, f"Resume {row.delivery.recipe} · {row.delivery.phase}"))
+                reasons.append(
+                    (1, f"Resume {row.delivery.recipe} · {row.delivery.phase}", "continue")
+                )
             elif row.checkpoint and not row.delivery:
-                reasons.append((4, "Resume · " + (row.checkpoint.next_action or "parked checkout")))
+                note = row.checkpoint.next_action or "parked checkout"
+                reasons.append((4, f"Resume · {note}", "resume"))
         if _changed(work):
-            reasons.append((5, "Continue changed files" if task else "Inspect unlinked changes"))
+            text = "Continue changed files" if task else "Uncommitted changes without a task"
+            reasons.append((5, text, "changes"))
         if task and not task.closed and task.assigned is not False and not work.waiting_for:
-            reasons.append((6, "Urgent task" if task.priority == 1 else "Open task"))
+            reasons.append((6, "Urgent task" if task.priority == 1 else "Open task", "task"))
         if not reasons:
             continue
-        rank, reason = min(reasons)
+        rank, reason, kind = min(reasons)
         for row in work.local:
             if row.delivery and row.delivery.question_action:
                 reason += " · " + row.delivery.question_action
@@ -297,6 +312,7 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
             projects=work.projects,
             subject=subject(work),
             reason=reason,
+            kind=kind,
             task=task.key if task else None,
             pr=work.pulls[0].key if len(work.pulls) == 1 else None,
             actionable=not blocked,

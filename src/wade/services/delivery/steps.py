@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
-
+from wade.models.daily import PullFact
 from wade.models.published import PullHealth, ReviewStatus
 from wade.models.run import Attempt, Run
 from wade.models.steps import Step, StepState
@@ -105,7 +104,7 @@ def _writing(run: Run, *, written: bool, now: StepState) -> list[Step]:
     return steps
 
 
-def _local(run: Run, health: PullHealth | None) -> list[Step]:
+def _local(run: Run, *, draft: bool | None = None) -> list[Step]:
     """Everything this computer knows, from the plan to the pull request."""
     phase = run.phase
     # A stopped run keeps its place in the list, but nothing is moving.
@@ -117,7 +116,9 @@ def _local(run: Run, health: PullHealth | None) -> list[Step]:
     checks = _checks(run, written=written, now=now)
     review = _review(run, ready=written and checks.state == "done", now=now)
     steps += [checks, review]
-    pr = health.pr if health else run.publication.confirmed
+    pr = run.publication.confirmed
+    if draft is None and pr:
+        draft = pr.draft
     number = f"#{run.pr.number}" if run.pr else ""
     state: StepState = "next"
     if phase == "published":
@@ -126,7 +127,7 @@ def _local(run: Run, health: PullHealth | None) -> list[Step]:
         state = "done"
     elif written and review.state == "done":
         state = now
-    kind = "draft" if pr and pr.draft else "ready" if pr and phase == "published" else ""
+    kind = "draft" if draft else "ready" if draft is False and phase == "published" else ""
     steps.append(
         Step(
             label="Pull request",
@@ -137,13 +138,13 @@ def _local(run: Run, health: PullHealth | None) -> list[Step]:
     return steps
 
 
-def _ci(health: PullHealth) -> Step:
+def _ci(checks: str | None) -> Step:
     state: StepState = "active"
-    if health.checks in (None, "SUCCESS"):
+    if checks in (None, "SUCCESS"):
         state = "done"
-    elif health.checks in _FAILED:
+    elif checks in _FAILED:
         state = "failed"
-    detail = {None: "No CI checks", "SUCCESS": "Passed"}.get(health.checks)
+    detail = {None: "No CI checks", "SUCCESS": "Passed"}.get(checks)
     return Step(
         label="CI", state=state, detail=detail or ("Failed" if state == "failed" else "Running")
     )
@@ -190,7 +191,7 @@ def build(
     left: bool = False,
 ) -> tuple[Step, ...]:
     """The recipe's stages in order. GitHub's part needs a fresh reading."""
-    steps = _local(run, health)
+    steps = _local(run, draft=health.pr.draft if health else None)
     cleanup = [Step(label="Clean up", state="next")] if left or run.checkout != run.root else []
     if not health or not review:
         return (
@@ -206,21 +207,124 @@ def build(
             reviewed = reviewed.model_copy(update={"state": "done", "detail": detail})
         return (
             *steps,
-            _ci(health),
+            _ci(health.checks),
             reviewed,
             Step(label="Merge", state="done", detail=f"Into {health.pr.base}"),
             *(step.model_copy(update={"state": cleared}) for step in cleanup),
         )
-    state: Literal["failed", "waiting"] = "failed" if health.pr.state == "CLOSED" else "waiting"
-    return (
-        *steps,
-        _ci(health),
-        _pr_review(review, health),
-        Step(
-            label="Merge",
-            state=state,
-            detail="" if blockers else f"Ready to merge into {health.pr.base}",
-            lines=blockers,
-        ),
-        *cleanup,
+    before = (_ci(health.checks), _pr_review(review, health))
+    merge = _merge(
+        health.pr.base,
+        health.merge_state,
+        closed=health.pr.state == "CLOSED",
+        draft=health.pr.draft,
+        ready=not blockers,
+        reached=all(step.state == "done" for step in before),
     )
+    return (*steps, *before, merge.model_copy(update={"lines": blockers}), *cleanup)
+
+
+def _merge(
+    base: str, status: str | None, *, closed: bool, draft: bool, ready: bool, reached: bool
+) -> Step:
+    """The merge of an open or closed PR. It waits only once CI and the reviews are done."""
+    state: StepState = "waiting" if ready or reached else "next"
+    detail = {"BEHIND": f"Behind {base}", "DIRTY": f"Conflicts with {base}"}.get(status or "", "")
+    if closed:
+        state, detail = "failed", "Closed without merging"
+    elif draft:
+        state, detail = "next", "Still a draft"
+    elif ready:
+        detail = f"Ready to merge into {base}"
+    elif reached and status == "BLOCKED":
+        detail = "GitHub's rules block the merge"
+    return Step(label="Merge", state=state, detail=detail)
+
+
+def _seen_review(pull: PullFact, waiting: tuple[str, ...]) -> Step:
+    """The same words as on the PR's own page, from what the daily reading keeps."""
+    state: StepState = "waiting"
+    if pull.rejected or pull.decision == "CHANGES_REQUESTED":
+        state, detail = "failed", "Changes requested"
+    elif waiting:
+        detail = "Waiting for " + ", ".join(waiting)
+    elif pull.decision == "REVIEW_REQUIRED":
+        detail = "GitHub requires a review"
+    elif pull.open_threads:
+        detail = _count(pull.open_threads, "open thread")
+    else:
+        approved = pull.decision == "APPROVED" or any(
+            s.head == pull.head and s.result in ("approved", "clean") for s in pull.signals
+        )
+        state, detail = "done", "Approved" if approved else "Not required"
+    return Step(label="PR review", state=state, detail=detail)
+
+
+def overview(
+    run: Run | None, pull: PullFact | None, waiting: tuple[str, ...], *, mergeable: bool
+) -> tuple[Step, ...]:
+    """The same stages as `build`, without asking GitHub again."""
+    if run and not pull:
+        return build(run)
+    assert pull
+    draft = pull.state == "draft"
+    steps = (
+        _local(run, draft=draft)
+        if run
+        else [
+            Step(
+                label="Pull request",
+                state="done",
+                detail=f"#{pull.key.number}" + (" · draft" if draft else ""),
+            )
+        ]
+    )
+    left = bool(run and leftover(run))
+    cleanup = [Step(label="Clean up", state="next")] if run and run.checkout != run.root else []
+    reviewed = _seen_review(pull, waiting)
+    if pull.state == "merged":
+        return (
+            *steps,
+            _ci(pull.checks),
+            reviewed.model_copy(update={"state": "done"}),
+            Step(label="Merge", state="done", detail=f"Into {pull.base}"),
+            *(s.model_copy(update={"state": "waiting" if left else "done"}) for s in cleanup),
+        )
+    before = (_ci(pull.checks), reviewed)
+    merge = _merge(
+        pull.base,
+        pull.merge_state,
+        closed=pull.state == "closed",
+        draft=draft,
+        ready=mergeable,
+        reached=all(step.state == "done" for step in before),
+    )
+    return (*steps, *before, merge, *cleanup)
+
+
+_WORDS = {
+    ("Plan", "active"): "Planning",
+    ("Write", "active"): "Writing the change",
+    ("Checks", "active"): "Checks are running",
+    ("Review", "active"): "Reviewing the change",
+    ("Pull request", "active"): "Publishing the pull request",
+    ("CI", "active"): "CI is running",
+    ("CI", "failed"): "CI failed",
+    ("Checks", "failed"): "Checks failed",
+    ("Clean up", "waiting"): "Merged. The local checkout can go",
+}
+
+
+def headline(steps: tuple[Step, ...]) -> str:
+    """What the first unfinished stage says, in a few words."""
+    now = next((step for step in steps if step.state != "done"), None)
+    if not now:
+        return "Merged" if any(step.label == "Merge" for step in steps) else "Done"
+    if now.label == "Merge":
+        return now.detail or ("Not ready to merge" if now.lines else "Open")
+    if words := _WORDS.get((now.label, now.state)):
+        return words
+    if now.label == "PR review" and now.detail:
+        return now.detail
+    said = {"active": "in progress", "waiting": "paused", "failed": "needs attention"}
+    return f"{now.label} {said[now.state]}" if now.state in said else f"{now.label} is next"

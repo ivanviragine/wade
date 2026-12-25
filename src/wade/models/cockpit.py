@@ -130,13 +130,20 @@ class JobCommand(Settings):
     terminal: str | None = None  # The session on screen. The next tool never inherits a click.
 
 
+Group = Literal[
+    "you", "working", "started", "todo", "others", "done", "quiet", "earlier"
+]  # What Today lists together. The last two stay folded.
+
+
 class Card(Settings):
     key: str  # The page address. It selects nothing on the server.
     aliases: tuple[str, ...] = ()  # Its address before it gained a task or a PR.
     work: Work
     subject: str
     action: Action | None
-    ended_earlier: bool = False
+    group: Group
+    steps: tuple[Step, ...] = ()
+    headline: str = ""  # What the first unfinished stage says.
     feedback: tuple[str, ...]
     controls: tuple[Control, ...]
 
@@ -160,10 +167,17 @@ class GuideRequest(Settings):
     run: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 
+class ChangedFile(Settings):
+    path: str
+    added: int
+    deleted: int
+
+
 class Guide(Settings):
     """The stages of one delivery, and the actions that make sense now, best first."""
 
     steps: tuple[Step, ...]
+    headline: str = ""
     offers: tuple[Offer, ...] = ()
     notes: tuple[str, ...] = ()
     state: str | None = None  # GitHub's current PR state, when it could be read.
@@ -176,6 +190,8 @@ class Guide(Settings):
     action: Action | None = None
     waiting_for: tuple[str, ...] = ()
     signals: tuple[ReviewSignal, ...] = ()
+    files: tuple[ChangedFile, ...] = ()
+    more_files: int = 0
 
 
 class Findings(Settings):

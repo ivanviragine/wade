@@ -4,11 +4,11 @@ import {
   $, action, check, ciLabel, clock, copyButton, countOf, div, el, icon, label, link, muted, sentence, short, span,
   stepList, subhead, tag, when,
 } from "./dom.js";
-import {describe, jobsFor, openJob} from "./jobs.js";
+import {describe, jobsFor, openJob, waits} from "./jobs.js";
 import {adoption, launcher, taskPicker} from "./launch.js";
 import {failing, go, state} from "./state.js";
 import {embed} from "./terminal.js";
-import {workTags} from "./today.js";
+import {workFacts} from "./today.js";
 import {showReport} from "./usage.js";
 
 const RECHECK = 45_000;
@@ -117,6 +117,13 @@ function controls(options, lead) {
   return div("commands", buttons, feedback);
 }
 
+// What to know and do first, above the stages that lead there.
+function leadPanel(cls, title, text, buttons, steps, ...more) {
+  return el("section", "panel lead-panel " + cls,
+    div("lead-head", div("", el("h2", "", title), ...text), buttons),
+    steps.length > 0 && stepList(steps, "pipe"), ...more);
+}
+
 // The action running for this work, or how the last one ended.
 function jobBox(card) {
   const box = div("");
@@ -129,12 +136,14 @@ function jobBox(card) {
     drawn = next;
     box.replaceChildren();
     if (!job) return;
-    const open = job.live && action("primary", () => openJob(job.id), icon("arrow"), job.question ? "Answer" : "Open");
-    box.append(el("section", "panel panel-body" + (job.question ? " asking" : ""),
-      div("between", el("h2", "", job.label), tag(text, tone)),
-      job.message && el("p", "prose muted", job.message),
-      job.live && job.steps.length > 0 && stepList(job.steps),
-      open ? div("actions", open) : muted(when(job.updated))));
+    if (!job.live) {
+      box.append(el("section", "panel ended-note", div("between", el("strong", "", job.label), tag(text, tone),
+        muted(when(job.updated))), job.message && el("p", "prose muted", job.message)));
+      return;
+    }
+    box.append(leadPanel(waits(job) ? "asking" : "", waits(job) ? "WADE needs your answer" : "WADE is working",
+      [span("meta", span("", job.label), tag(text, tone)), job.message && el("p", "prose muted", job.message)],
+      div("actions", action("primary", () => openJob(job.id), icon("arrow"), waits(job) ? "Answer" : "Open")), job.steps));
   });
   return box;
 }
@@ -234,7 +243,7 @@ function corrections(card, row, control) {
     }
   }
   read();
-  const box = el("section", "follow-up", el("h3", "", "Feedback"), body);
+  const box = el("section", "panel panel-body", subhead("review", "Feedback"), body);
   box.reread = read;
   return box;
 }
@@ -257,7 +266,7 @@ function moreWork(card, row, control) {
   const button = action("primary", async () => {
     kept.sent = await runControl(control, collect, output, button) || kept.sent;
   }, icon("arrow"), control.label);
-  const box = el("details", "follow-up", el("summary", "", "Ask for more changes"),
+  const box = el("details", "panel panel-body follow-up", el("summary", "", "Ask for more changes"),
     muted("Describe what to add or change. WADE continues this PR and checks the result again."), input,
     div("actions", button), output);
   box.open = Boolean(kept.text);
@@ -278,17 +287,33 @@ function whenIdle(card, draw) {
   return node;
 }
 
+const FILES = 8;
+function changedFiles({files, more_files: more}) {
+  if (!files.length) return [];
+  const row = ({path, added, deleted}) => div("file-line", span("path", path),
+    span("", span("plus", "+" + added), " ", span("minus", "−" + deleted)));
+  const rest = files.slice(FILES);
+  return [el("section", "panel panel-body", subhead("compare", "What changed"),
+    muted(countOf(files.length + more, "file") + " in this delivery"), ...files.slice(0, FILES).map(row),
+    rest.length > 0 && el("details", "", el("summary", "", countOf(rest.length + more, "more file")), ...rest.map(row),
+      more > 0 && muted("The PR lists the other " + more + ".")))];
+}
+
+// `lead` goes above the page's columns, `extra` into the main one.
 function guide(card, row, options) {
   const run = row.delivery.run_id;
-  const body = div("", muted("Reading the current stage…"));
-  const extra = div("");
+  const lead = div("", muted("Reading the current stage…"));
+  const extra = div("stack");
+  const files = div("");
   const forms = {feedback: corrections, work: moreWork};
   let shown = "";
   let timer;
   let latest;
   let asked = 0;
+  const more = options.filter(c => ["task", "pr", "resume", "ask", "plan"].includes(c.kind));
   function draw() {
     if (!latest) return;
+    const [job] = jobsFor(card);
     // A running action shows its own stages above. Offer nothing else until it ends.
     const idle = !busy(card);
     const offered = latest.offers.map(kind => options.find(c => c.kind === kind)).filter(Boolean);
@@ -300,13 +325,16 @@ function guide(card, row, options) {
       shown = key;
       extra.replaceChildren(...follow.map(c => forms[c.kind](card, row, c)));
     }
-    const rest = options.filter(c => ["task", "pr", "resume", "ask", "plan"].includes(c.kind));
-    const all = [...offers, ...rest];
-    body.replaceChildren(stepList(latest.steps),
-      ...latest.notes.map(note => el("p", "gap", note)),
-      idle && all.length ? controls(all, all[0]) : "",
+    files.replaceChildren(...changedFiles(latest));
+    if (!idle && job?.steps.length) return lead.replaceChildren();
+    const all = [...offers, ...more];
+    const failed = latest.steps.some(step => step.label === "CI" && step.state === "failed");
+    const checks = failed && card.work.pulls.length === 1 && link("See what failed", card.work.pulls[0].url + "/checks");
+    if (checks) checks.classList.add("secondary");
+    lead.replaceChildren(leadPanel("", latest.headline, reasons(card, latest.steps, latest.notes),
+      div("lead-actions", checks, idle && all.length > 0 && controls(all, all[0])), latest.steps,
       div("checked", muted("Checked " + clock(latest.checked)),
-        !state.data.offline && action("text-button", read, "Check again")));
+        !state.data.offline && action("text-button", read, "Check again"))));
   }
   async function read() {
     clearTimeout(timer);
@@ -314,7 +342,7 @@ function guide(card, row, options) {
     try {
       const next = await request("guide", {project: row.project, run});
       // A slow answer must not replace a newer one.
-      if (!body.isConnected || turn !== asked) return;
+      if (!lead.isConnected || turn !== asked) return;
       const moved = latest && latest.open_threads !== next.open_threads;
       latest = next;
       draw();
@@ -333,8 +361,8 @@ function guide(card, row, options) {
         state.refresh();
       }
     } catch {
-      if (!body.isConnected || turn !== asked) return;
-      body.replaceChildren(muted("Could not read the current stage."), action("text-button", read, "Try again"));
+      if (!lead.isConnected || turn !== asked) return;
+      lead.replaceChildren(muted("Could not read the current stage."), action("text-button", read, "Try again"));
     }
     schedule();
   }
@@ -342,7 +370,7 @@ function guide(card, row, options) {
     clearTimeout(timer);
     if (!latest?.pending) return;
     timer = setTimeout(() => {
-      if (body.isConnected) document.hidden ? schedule() : read();
+      if (lead.isConnected) document.hidden ? schedule() : read();
     }, RECHECK);
   }
   let idle = !busy(card);
@@ -355,26 +383,51 @@ function guide(card, row, options) {
     draw();
   });
   read();
-  return div("", body, extra);
+  return {lead, extra, files};
+}
+
+// Why the work stands there: the unfinished stage in detail, then anything else about the task.
+function reasons(card, steps, notes = []) {
+  const at = steps.find(step => step.state !== "done");
+  const merge = steps.find(step => step.label === "Merge");
+  const why = at?.lines || [];
+  const other = card.action && ["due", "link", "follow_up", "blocked", "prerequisites", "resume"].includes(card.action.kind);
+  const passed = steps.filter(step => ["CI", "PR review"].includes(step.label) && step.state === "done");
+  return [
+    !why.length && at === merge && passed.length > 0 && muted(passed.map(s => s.label + ": " + s.detail.toLowerCase()).join(" · ")),
+    why.length > 0 && el("ul", "why", ...why.map(text => el("li", "", text))),
+    other && muted(card.action.reason),
+    ...notes.map(note => el("p", "gap", note)),
+  ];
+}
+
+const named = (name, value) => value ? [el("dt", "", name), el("dd", "", value)] : [];
+
+// Everything a developer rarely needs: names, places and past reports.
+function details(row) {
+  const d = row.delivery;
+  const history = div("", muted("Reading review reports…"));
+  const reports = el("details", "", el("summary", "", "Reviews and usage"), history);
+  reports.ontoggle = () => { if (reports.open) showReport(row.project, history, d.run_id); };
+  return el("section", "panel panel-body", subhead("branch", "Details"),
+    el("dl", "facts", ...named("Recipe", d.recipe), ...named("Stage", sentence(label(d.phase).toUpperCase())),
+      ...named("Branch", d.destination_branch + " → " + d.base), ...named("Commit", short(d.head)),
+      ...named("Folder", row.location.path)), reports, ...evidence(row));
 }
 
 function delivery(card, row, options) {
-  const d = row.delivery;
-  const panel = el("section", "panel panel-body", subhead("branch", "Delivery"),
-    span("meta", span("repo", d.destination_branch + " → " + d.base), tag(d.recipe), tag(label(d.phase), "teal")),
-    d.question_action && el("p", "callout", d.question_action));
   const live = !busy(card) && options.find(c => c.kind === "terminal");
-  if (live) panel.append(div("actions", action("primary", () => attach(live, row), icon("terminal"), live.label)));
-  panel.append(guide(card, row, options));
-  const history = div("", muted("Reading review reports…"));
-  const details = el("details", "", el("summary", "", "Reviews and usage"), history);
-  details.ontoggle = () => { if (details.open) showReport(row.project, history, d.run_id); };
-  panel.append(details, ...evidence(row));
-  return panel;
+  const parts = guide(card, row, options);
+  const asked = row.delivery.question_action;
+  return {
+    lead: div("stack", asked && el("p", "callout", asked),
+      live && div("actions", action("primary", () => attach(live, row), icon("terminal"), live.label)), parts.lead),
+    main: [parts.extra, parts.files], rail: details(row),
+  };
 }
 
 function evidence(row) {
-  const found = [muted(row.location.path)];
+  const found = [];
   if (row.snapshot?.changes.length) {
     const changes = row.snapshot;
     found.push(el("details","",el("summary","", countOf(changes.changes.length, "changed path")),
@@ -401,7 +454,7 @@ function checkout(card, row, all) {
       el("p","", c.next_action || "Resume this checkout"), c.last_check && muted("Last check · " + c.last_check)));
   }
   if (options.length) panel.append(controls(options));
-  panel.append(...evidence(row));
+  panel.append(...evidence(row), muted(row.location.path));
   if (deliver) panel.append(whenIdle(card, () => adoption(deliver.id, card.key + " " + row.location.path,
     deliver.project)));
   return panel;
@@ -409,30 +462,48 @@ function checkout(card, row, all) {
 
 function pullDetails(p, named) {
   const moved = p.merged_at ? "Merged " + when(p.merged_at) : p.closed_at ? "Closed " + when(p.closed_at) : "Opened " + when(p.created_at);
-  const block = el("section", "panel panel-body", subhead("pr", "Pull request"), !named && p.title && el("p", "", p.title), div("between",link(p.key.repository + " #" + p.key.number,p.url),tag(p.state)),
-    muted(moved + (p.opened_by && !p.author ? " · by " + p.opened_by : "")),
-    muted(p.branch + " → " + p.base + " · " + short(p.head)),
-    div("meta",tag(ciLabel(p.checks),failing(p) ? "red" : ""),
-      tag(p.open_threads == null ? "Unknown threads" : countOf(p.open_threads, "open thread")),p.decision && tag(sentence(p.decision))));
-  for (const signal of p.signals) {
-    if (signal.head === p.head) block.append(muted(signal.name + " · " + signal.result + " · " + when(signal.at)));
-  }
-  return block;
+  const size = p.files != null && countOf(p.files, "file") + " · +" + p.added + " −" + p.deleted;
+  const tones = {merged: "violet", closed: "", ready: "teal", draft: "amber"};
+  return el("section", "panel panel-body", div("between", subhead("pr", "Pull request"),
+    tag(p.state === "ready" ? "Open" : sentence(p.state.toUpperCase()), tones[p.state])),
+  !named && p.title && el("p", "", p.title), link("#" + p.key.number + " on GitHub", p.url),
+  el("dl", "facts", ...pullFacts(p, moved, size)));
+}
+
+const pullFacts = (p, moved, size) => [
+  ...named("Date", moved + (p.opened_by && !p.author ? " by " + p.opened_by : "")),
+  ...named("Branch", p.branch + " → " + p.base), ...named("Size", size), ...named("CI", ciLabel(p.checks)),
+  ...named("Comments", p.open_threads == null ? "Unknown" : countOf(p.open_threads, "open thread")),
+  ...named("Decision", p.decision && sentence(p.decision)),
+  ...p.signals.filter(signal => signal.head === p.head).flatMap(signal => named(signal.name, signal.result + " · " + when(signal.at))),
+];
+
+// A PR that WADE did not deliver itself. GitHub has the rest.
+function pullLead(card) {
+  const [pull] = card.work.pulls;
+  const failed = card.steps.some(step => step.label === "CI" && step.state === "failed");
+  const open = link(failed ? "See what failed" : "Open on GitHub", pull.url + (failed ? "/checks" : ""));
+  open.classList.add("primary");
+  return leadPanel("", card.headline, reasons(card, card.steps), div("actions", open), card.steps);
 }
 
 function start(card) {
   const {work, action: choice} = card;
   const options = card.controls.filter(c => c.kind === "start");
   const plans = card.controls.filter(c => c.kind === "plan" && c.row == null);
+  const staged = card.steps.length > 0;
+  const said = choice?.reason || "";
   const notes = [
-    ...(work.task?.due ? [muted("Due " + work.task.due)] : []),
-    ...(work.task && work.task.blocked !== false
+    ...(work.task?.due && !said.startsWith("Due") ? [muted("Due " + work.task.due)] : []),
+    ...(work.task && work.task.blocked !== false && !["blocked", "prerequisites"].includes(choice?.kind)
       ? [muted(work.task.blocked ? "Blocked" : "Prerequisites unknown")] : []),
     ...card.feedback.map(note => el("p","gap",note)),
-    ...(work.waiting_for.length && !choice?.reason.includes("Waiting for") ? [muted("Waiting for " + work.waiting_for.join(", "))] : []),
+    ...(work.waiting_for.length && !staged && !said.includes("Waiting for") ? [muted("Waiting for " + work.waiting_for.join(", "))] : []),
   ];
-  if (!options.length && !plans.length && !notes.length && !choice) return "";
-  const panel = el("section", "panel panel-body", choice && el("p", "", choice.reason), ...notes);
+  const title = staged || !choice ? null
+    : el("h2", "", choice.kind === "task" && options.length ? "Ready to start" : said);
+  if (!options.length && !plans.length && !notes.length && !title) return "";
+  const panel = el("section", "panel panel-body", title, ...notes);
   if (options.length || plans.length) {
     panel.append(...options.map((c, i) =>
       launcher(c.id, card.key + " " + c.project, c.label, i ? "secondary" : "primary")),
@@ -440,6 +511,18 @@ function start(card) {
   }
   if (options.length) panel.append(muted("WADE shows the plan, tools and checks first. Nothing starts before you approve it."));
   return panel;
+}
+
+// The tracker keeps the text. It is read for this page only, and left out when it cannot be read.
+function brief({key, work: {project, task}}) {
+  const box = div("");
+  if (task && !state.data.offline) {
+    request("tasks", {action: "read", project, task: task.key.task_id}).then(page => {
+      if (page.task.work !== key || !page.body.trim()) return;
+      box.append(el("section", "panel panel-body", subhead("task", "The task"), el("p", "prose brief", page.body)));
+    }, () => {});
+  }
+  return box;
 }
 
 // A move happens on its own button and nowhere else. WADE checks the task again first.
@@ -499,15 +582,15 @@ function taskStatus(work, options) {
 
 export function workPage(card) {
   const {work} = card;
-  const main = div("stack");
-  const tags = div("", workTags(work));
+  const facts = () => workFacts(card, work.task?.url?.startsWith("https:") && link("Open task", work.task.url));
+  const head = div("work-head", facts());
   // Without a task, the page is already named after its PR.
-  const details = pull => pullDetails(pull, !work.task && pull === work.pulls[0]);
-  const pulls = work.pulls.map(details);
-  let lead = whenIdle(card, () => start(card));
-  // Without a checkout here, the PR is what this page is about.
-  const alone = !work.local.length;
-  const rail = el("aside", "rail", taskStatus(work, card.controls), ...alone ? [] : pulls);
+  const pullPanel = pull => pullDetails(pull, !work.task && pull === work.pulls[0]);
+  const pulls = work.pulls.map(pullPanel);
+  let next = whenIdle(card, () => start(card));
+  const rows = work.local.map((row, i) => [row, card.controls.filter(c => c.row === i)]);
+  const delivered = rows.filter(([row]) => row.delivery).map(([row, options]) => delivery(card, row, options));
+  const lead = !delivered.length && card.steps.length ? pullLead(card) : "";
   // The stages read GitHub more often than the page. Keep the summary beside them in step.
   observed = (pull, now, {action: choice, waiting_for}) => {
     const before = JSON.stringify([pull, card.action, work.waiting_for]);
@@ -519,34 +602,36 @@ export function workPage(card) {
     if (before === JSON.stringify([pull, card.action, work.waiting_for])) return;
     state.moved = true;
     const fresh = whenIdle(card, () => start(card));
-    lead.replaceWith(fresh);
-    lead = fresh;
+    next.replaceWith(fresh);
+    next = fresh;
     jobsChanged();
     const index = work.pulls.indexOf(pull);
-    const panel = details(pull);
+    const panel = pullPanel(pull);
     pulls[index].replaceWith(panel);
     pulls[index] = panel;
-    tags.replaceChildren(workTags(work));
+    head.replaceChildren(facts());
   };
-  const refs = work.task && div("refs",
-    link(work.task.key.provider + " · " + work.task.key.task_id, work.task.url), span("", when(work.task.observed_at)));
-  main.append(jobBox(card), lead, ...alone ? pulls : []);
-  work.local.forEach((row, i) => {
-    const options = card.controls.filter(c => c.row === i);
-    main.append(row.delivery ? delivery(card, row, options) : checkout(card, row, options));
-  });
+  const top = div("stack", jobBox(card), ...delivered.map(part => part.lead), lead);
+  // Without a checkout here, the PR is what this page is about.
+  const alone = !work.local.length;
+  const text = brief(card);
+  const main = div("stack", next, ...delivered.flatMap(part => part.main),
+    ...rows.filter(([row]) => !row.delivery).map(([row, options]) => checkout(card, row, options)),
+    ...alone ? pulls : [], delivered.length ? "" : text);
+  const rail = el("aside", "rail", taskStatus(work, card.controls), delivered.length ? text : null,
+    ...alone ? [] : pulls, ...delivered.map(part => part.rail));
   // The developer's own PR, without a checkout of it on this computer.
   const deliver = card.controls.find(c => c.kind === "adopt" && c.row == null);
   if (deliver) {
     main.append(el("section", "panel panel-body", subhead("pr", "Work on GitHub"),
-      whenIdle(card, () => adoption(deliver.id, card.key, deliver.project))));
+      whenIdle(card, () => adoption(deliver.id, card.key, deliver.project, "Made this PR outside WADE? It can check and review it."))));
   }
   if (work.commits.length) rail.append(el("section", "panel panel-body", subhead("time", "Local commits"),
     ...work.commits.map(e => muted(when(e.at) + " · " + e.source + " · " + short(e.location.head)))));
   for (const note of work.follow_ups) rail.append(el("section", "panel panel-body",
     subhead("link", "Follow-up · " + note.title), muted(note.evidence), el("code","",note.command)));
   jobsChanged();
-  return div("", div("work-head", tags, refs), rail.childElementCount ? div("layout", main, rail) : main);
+  return div("work-page", head, top, rail.childElementCount ? div("layout", main, rail) : main);
 }
 
 const terminal = $("#terminal");
