@@ -46,4 +46,4 @@ def test_a_task_waits_for_the_developer_only_when_they_must_act(
     row = Work(project="client", task=fact, **work)
     action = next(iter(daily_views.actions((row,), TODAY)), None)
     assert standing.group(row, action, ended=False) == expected
-    assert standing.track(row) == ()
+    assert standing.track(row, lambda _: []) == ()

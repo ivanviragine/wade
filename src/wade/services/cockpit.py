@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Iterable
 from datetime import UTC, datetime
+from functools import cache
 
 from crossby.ai_tools import account_usage
 
@@ -66,10 +67,11 @@ def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
     order = dict.fromkeys([*ranked, *range(len(view.work))])
     cards = []
     keys: set[str] = set()
+    history = cache(records.history)  # Read each repository once, however many PRs it has.
     for index in order:
         work = view.work[index]
         action = ranked.get(index)
-        stages = standing.track(work)
+        stages = standing.track(work, history)
         key, *others = cockpit_actions.addresses(work)
         while key in keys:  # Two rows can describe the same task or detached checkout.
             key = hashlib.sha256(key.encode()).hexdigest()[:16]

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from pathlib import Path
+
 from wade.models.cockpit import Group
 from wade.models.daily import Action, LocalWork, Work
+from wade.models.run import Run
 from wade.models.steps import Step
 from wade.services import daily_delivery
 from wade.services.delivery import records, steps
@@ -49,8 +53,11 @@ def group(work: Work, action: Action | None, *, ended: bool) -> Group:
     return "done" if work.commits else "quiet"
 
 
-def track(work: Work) -> tuple[Step, ...]:
-    """The stages of one delivery or PR. Several PRs have no common place to show."""
+def track(work: Work, history: Callable[[Path], list[Run]]) -> tuple[Step, ...]:
+    """The stages of one delivery or PR. Several PRs have no common place to show.
+
+    `history` reads a repository's runs. Today asks for many deliveries, so it keeps the answer.
+    """
     pull = work.pulls[0] if len(work.pulls) == 1 else None
     refused = bool(pull and daily_delivery.refused(work, pull))
     delivered = [row for row in work.local if row.delivery]
@@ -58,12 +65,19 @@ def track(work: Work) -> tuple[Step, ...]:
         [row] = delivered
         assert row.delivery
         try:
-            run = records.load(row.location.common_dir, row.delivery.run_id)
+            saved = history(row.location.common_dir)
         except records.DeliveryError:
             return ()
+        run = next((run for run in saved if run.id == row.delivery.run_id), None)
+        if not run:
+            return ()
         same = pull if pull and row.delivery.matches_pr(pull) else None
+        try:
+            left = bool(same and same.state == "merged" and steps.leftover(run, saved))
+        except records.DeliveryError:
+            left = True  # A comparison was moved by hand. Its own page says so.
         return steps.overview(
-            run, same, work.waiting_for, mergeable=work.mergeable, refused=refused
+            run, same, work.waiting_for, mergeable=work.mergeable, refused=refused, left=left
         )
     if not pull:
         return ()

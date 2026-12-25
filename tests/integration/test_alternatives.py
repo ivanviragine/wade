@@ -13,6 +13,7 @@ from crossby.models.ai import AIToolID
 
 from tests.integration import (
     test_delivery,
+    test_delivery_status,
     test_feedback,
     test_pr_coordination,
     test_specialists,
@@ -22,7 +23,7 @@ from tests.integration.delivery_project import PASS, PR, fake_writer, git
 from tests.integration.test_delivery import SUBMIT, Host, invoke, response
 from wade.git import candidate
 from wade.providers import delivery as github
-from wade.services import approval
+from wade.services import approval, cockpit, standing
 from wade.services.delivery import alternatives, records, steps
 from wade.ui import prompts
 
@@ -307,6 +308,29 @@ def test_comparison_cleanup_skips_a_different_pr_with_the_same_number(
         update={"node_id": "replacement"}
     )
     assert not alternatives.retained(replacement)
+
+
+def test_today_shows_a_leftover_comparison_from_one_history_read(
+    site: test_pr_coordination.GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = site.host
+    setup(host, monkeypatch)
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(host, monkeypatch)
+    assert "Ready for review" in invoke(*START)
+    host.prompt.side_effect = [True, True, False]  # Keep only the comparison.
+    assert "Kept the comparison branches" in invoke(*test_pr_coordination.MERGE, "--cleanup")
+    (card,) = [c for c in cockpit.overview("client", offline=False, quota=None).cards if c.steps]
+    assert card.steps[-1].label == "Clean up" and card.steps[-1].state == "waiting"
+
+    saved = records.history(host.saved().common)
+    monkeypatch.setattr(records, "history", Mock(side_effect=AssertionError("Read again")))
+    assert standing.track(card.work, lambda _: saved) == card.steps
+    # Someone moved it by hand. The other work on Today must still show.
+    (run,) = saved
+    assert run.comparison
+    run.comparison.options[0].branch = "elsewhere"
+    assert standing.track(card.work, lambda _: saved) == card.steps
 
 
 def test_retained_branches_require_separate_merge_cleanup_approval(

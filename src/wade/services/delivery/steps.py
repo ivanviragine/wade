@@ -177,9 +177,11 @@ def _pr_review(status: ReviewStatus, health: PullHealth) -> Step:
     return Step(label="PR review", state=state, detail=detail, lines=rounds)
 
 
-def leftover(run: Run) -> bool:
+def leftover(run: Run, history: list[Run] | None = None) -> bool:
     """Whether a cleanup still has a checkout to remove, of the task or of a comparison."""
-    return (run.checkout != run.root and run.checkout.exists()) or bool(alternatives.retained(run))
+    if run.checkout != run.root and run.checkout.exists():
+        return True
+    return bool(alternatives.retained(run, history))
 
 
 def build(
@@ -267,10 +269,12 @@ def overview(
     *,
     mergeable: bool,
     refused: bool = False,
+    left: bool = False,
 ) -> tuple[Step, ...]:
     """The same stages as `build`, without asking GitHub again.
 
-    `refused` says that a local review of this revision holds blocking findings.
+    `refused` says that a local review of this revision holds blocking findings,
+    `left` that a merged delivery still has a checkout to remove.
     """
     if run and not pull:
         return build(run)
@@ -287,7 +291,6 @@ def overview(
             )
         ]
     )
-    left = bool(run and leftover(run))
     cleanup = [Step(label="Clean up", state="next")] if run and run.checkout != run.root else []
     reviewed = _seen_review(pull, waiting, refused)
     if pull.state == "merged":

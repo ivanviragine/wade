@@ -66,8 +66,8 @@ def claims_pr(run: Run, pr: Pull) -> bool:
     )
 
 
-def pr_runs(common: Path, pr: Pull) -> Iterator[Run]:
-    return (run for run in history(common) if claims_pr(run, pr))
+def pr_runs(common: Path, pr: Pull, saved: list[Run] | None = None) -> Iterator[Run]:
+    return (run for run in (history(common) if saved is None else saved) if claims_pr(run, pr))
 
 
 def plan(common: Path, plan_id: str) -> PlanRun | None:
