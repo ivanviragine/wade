@@ -1142,6 +1142,22 @@ task. With several repositories, choose one next to the title of **Today**,
 The page opens at once with what this computer already knows. **Updating…** at
 the top means that GitHub and your trackers are still being read.
 
+After a break of half an hour or more, **Since you left** opens **Today** with
+what happened meanwhile: merged, closed and new PRs, answers to yours, tasks that
+can start and actions that ended. Select **Got it** when you are done with it.
+
+**Tips** shows up to three things worth a look, each with a button to the page
+about it:
+
+- An open AI tool has written nothing for ten minutes, so it may be waiting for you.
+- A merge finished the last thing that a task waited for.
+- Two open PRs change the same files.
+- A merged delivery still has its checkout.
+
+Both come from what WADE already reads. They use no AI tool and change nothing.
+A tip that you dismiss stays away until its facts change. WADE keeps only the
+time of your last look and the dismissed tips, in `~/.wade/personal/visits.json`.
+
 The **Standup** panel beside the work covers your last working day and today,
 ready to copy. It looks back up to a week, and on Monday it includes the
 weekend. The link below it opens the evidence for each observation.

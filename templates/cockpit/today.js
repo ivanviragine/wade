@@ -1,5 +1,6 @@
 // The queue of work and what surrounds it today.
 import {request} from "./api.js";
+import {briefing} from "./brief.js";
 import {dayName, pastDays, update} from "./evidence.js";
 import {
   $, action, clock, copyButton, countOf, div, el, group, icon, link, muted, span, subhead, tag, track, when,
@@ -158,12 +159,15 @@ export function today() {
     return state.data.availability.state === "disconnected" ? setup
       : div("layout", setup, el("aside", "rail", capacity()));
   }
-  const rail = el("aside", "rail", digest(), capacity());
+  const {summary, tips} = briefing();
+  const rail = el("aside", "rail", tips, digest(), capacity());
   const gaps = issues().length;
   rail.append(action("panel health", () => go("sources"), icon("sources"),
     state.data.saved ? "Checking GitHub and your tasks…" : gaps ? gaps + (gaps === 1 ? " source needs attention" : " sources need attention") : "All sources current",
     icon("right")));
-  return div("layout", queue(), rail);
+  const work = queue();
+  work.prepend(summary);
+  return div("layout", work, rail);
 }
 
 // Early in the day the last working day is what a standup needs.

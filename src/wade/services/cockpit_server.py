@@ -7,6 +7,7 @@ import threading
 from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 
@@ -14,6 +15,7 @@ from crossby import api
 from pydantic import BaseModel
 
 from wade.config.loader import ConfigError
+from wade.models.brief import Brief, BriefRequest
 from wade.models.cockpit import (
     Click,
     GuideRequest,
@@ -31,6 +33,7 @@ from wade.models.page import PageChange
 from wade.services import (
     approval,
     ask_chat,
+    briefing,
     cockpit,
     cockpit_actions,
     cockpit_ask,
@@ -47,6 +50,7 @@ from wade.services import (
     page_settings,
     registration,
     usage_alerts,
+    visits,
 )
 from wade.services.account_limits import Limits
 from wade.services.delivery.records import DeliveryError
@@ -67,6 +71,7 @@ _ASSETS = {
             "alerts",
             "api",
             "app",
+            "brief",
             "calendar",
             "chat",
             "chat-task",
@@ -113,6 +118,7 @@ _LIMITS = {
     "/api/today": 4096,
     "/api/standup": 4096,
     "/api/page": 4096,
+    "/api/brief": 4096,
     "/api/report": 4096,
     "/api/guide": 4096,
     "/api/feedback": 4096,
@@ -151,6 +157,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.chat = ask_chat.Chat(self.limits)
         self.alerts = usage_alerts.Watch(self.limits)
         self.actions = job_alerts.Watch(repo)
+        self.visits = visits.Log(repo)
         # A developer opened this server in a terminal, so its page can approve work.
         self.attended = approval.can_confirm()
         self.hosts = self.attended and api.pty_supported()
@@ -193,13 +200,13 @@ class CockpitServer(ThreadingHTTPServer):
         if self.offline:
             return self.refresh()
         if view := self.view:
-            return view.model_copy(update={"saved": True})
+            return view.model_copy(update={"saved": True, "brief": self.brief(view)})
         found = cockpit.overview(self.repo, offline=True, quota=None)
         found = found.model_copy(update={"offline": False, "saved": True})
         with self.lock:
             # Another tab can have finished a full reading meanwhile.
             self.view = self.view or found
-        return found
+        return found.model_copy(update={"brief": self.brief(found)})
 
     def refresh(self) -> Overview:
         # Other tabs keep reading the last view meanwhile, and after a failure. It selects
@@ -211,7 +218,22 @@ class CockpitServer(ThreadingHTTPServer):
                 if self.view:
                     self.earlier.append(self.view)
                 self.view = view
-        return view
+        return view.model_copy(update={"brief": self.brief(view)})
+
+    def brief(self, view: Overview) -> Brief:
+        """Drawn from the last reading and the actions as they are now, so it asks nobody."""
+        now = datetime.now(UTC)
+        try:
+            running = job_views.recent(self.repo).jobs
+        except PersonalError:
+            return Brief()  # The page already says what is wrong with this registration.
+        return briefing.brief(
+            view.cards,
+            running,
+            hidden=visits.dismissed(),
+            absence=self.visits.absence(now),
+            now=now,
+        )
 
     def act(self, click: Click) -> Outcome:
         """Called under the view lock. Work runs in its own process, never in this one."""
@@ -414,7 +436,13 @@ class _Request(BaseHTTPRequestHandler):
         # but run the synchronous local services once per explicit action.
         # Running work needn't wait for a tracker or report.
         trial = self.path == "/api/settings" and cockpit_settings.reads_a_task(body)
-        own = trial or self.path in ("/api/today", "/api/standup", "/api/page", *_JOBS)
+        own = trial or self.path in (
+            "/api/today",
+            "/api/standup",
+            "/api/page",
+            "/api/brief",
+            *_JOBS,
+        )
         with nullcontext() if own else ui.lock:
             try:
                 if self.path == "/api/today":
@@ -428,6 +456,8 @@ class _Request(BaseHTTPRequestHandler):
                 elif self.path == "/api/jobs":
                     query = JobQuery.model_validate_json(body)
                     ui.actions.look(query.viewer, query.watching)
+                    if query.watching:
+                        ui.visits.look(datetime.now(UTC))
                     shown = job_views.recent(ui.repo, query.open)
                     # The page already polls this route. A warning needs no request of its own.
                     shown = shown.model_copy(update={"alerts": ui.alerts.shown})
@@ -436,6 +466,13 @@ class _Request(BaseHTTPRequestHandler):
                     payload = _control(ui, self.path, body).model_dump_json()
                 elif ui.view is None:
                     return self._reply(409)
+                elif self.path == "/api/brief":
+                    told = BriefRequest.model_validate_json(body)
+                    if told.dismiss:
+                        visits.dismiss(told.dismiss)
+                    if told.read:
+                        ui.visits.read(datetime.now(UTC))
+                    payload = ui.brief(ui.view).model_dump_json()
                 elif self.path == "/api/settings":
                     with ui.trial() if trial else nullcontext():
                         result = cockpit_settings.respond(ui.repo, body, offline=ui.offline)

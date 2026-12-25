@@ -37,6 +37,9 @@ const paths = {
   edit: "M4 20l1-5L16 4l4 4L9 19zM13 7l4 4",
   merge: "M6 9a3 3 0 1 1 .1 0M6 9v6m0 0a3 3 0 1 1-.1 0M6 9q1 5 9 5m0 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
   return: "M9 5 4 10l5 5M4 10h10a5 5 0 0 1 0 10h-3",
+  unlock: "M6 11h12v9H6z M9 11V7a3.5 3.5 0 0 1 6.8-1.2 M12 14.5v2",
+  overlap: "M4 4h11v11H4z M9 9h11v11H9z",
+  box: "M3 4h18v4H3z M5 8v12h14V8 M10 12h4",
   task: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M9 12h6M12 9v6",
 };
 

@@ -835,6 +835,31 @@ def _add_open_pulls(
                 groups.setdefault(pull.key, Work(project=facts.project.alias, pulls=[pull]))
 
 
+def _mark_unblocked(
+    projects: list[ProjectFacts], groups: dict[TaskKey | PullRequestKey | str, Work]
+) -> None:
+    """Name the merge that finished the last thing a task waited for, whoever merged it."""
+    closers = [(key, p) for f in projects for p in f.pulls.values() for key in p.tasks]
+    closers += [
+        (work.task.key, p)
+        for work in groups.values()
+        if work.task and not work.uncertain
+        for p in work.pulls
+    ]
+    merges: dict[TaskKey, tuple[datetime, PullFact]] = {}
+    for key, pull in closers:
+        if pull.merged_at and (key not in merges or merges[key][0] < pull.merged_at):
+            merges[key] = (pull.merged_at, pull)
+    for work in groups.values():
+        task = work.task
+        if not task or task.closed or task.blocked is not False:
+            continue
+        waited = {task.key.model_copy(update={"task_id": i}) for i in task.prerequisites}
+        found = [merges[key] for key in waited | set(task.cleared) if key in merges]
+        if found:
+            work.unblocked = max(found, key=lambda row: row[0])[1]
+
+
 def selection(alias: str, state: Registry | None = None) -> Registration:
     if alias != ".":
         return personal.by_alias(alias, state)
@@ -939,6 +964,7 @@ def collect(
     _drop_empty(groups)
     if every_open_pull:
         _add_open_pulls(valid, groups)
+    _mark_unblocked(valid, groups)
     by_alias = {f.project.alias: f for f in valid}
     for item in groups.values():
         item.registrations = {alias: by_alias[alias].project for alias in item.projects}

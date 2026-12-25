@@ -1,5 +1,6 @@
 import {showAlerts} from "./alerts.js";
 import {linked, request} from "./api.js";
+import {quietChanged} from "./brief.js";
 import {calendarPage} from "./calendar.js";
 import {initChat} from "./chat.js";
 import {$, action, clock, copyButton, div, el, heading, icon, muted, span, tag} from "./dom.js";
@@ -294,6 +295,7 @@ async function boot() {
       planJobsChanged();
       taskJobsChanged();
       if (state.data && state.page === "today" && workMoved()) redraw(render);
+      else quietChanged();
     },
   });
   await glance();

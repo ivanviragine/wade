@@ -53,7 +53,9 @@ _GITHUB = """query($owner:String!, $name:String!) {
     # An open PR can be quieter than the last 25 that ended.
     open: pullRequests(
       first:25, states:[OPEN], orderBy:{field:UPDATED_AT, direction:DESC}
-    ) { pageInfo{hasNextPage} nodes { ...DailyPull } }
+    ) { pageInfo{hasNextPage} nodes {
+      ...DailyPull files(first:100) {pageInfo{hasNextPage} nodes{path}}
+    } }
     ended: pullRequests(
       first:25, states:[CLOSED, MERGED], orderBy:{field:UPDATED_AT, direction:DESC}
     ) { pageInfo{hasNextPage} nodes { ...DailyPull } }
@@ -124,6 +126,7 @@ def estimate_minutes(labels: Iterable[str], milliseconds: object = None) -> int 
 
 
 def _github_issue(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> TaskFact:
+    host = repository.split("/")[0]
     labels = {str(item["name"]).casefold() for item in _nodes(row, "labels", gaps)}
     dependencies = _nodes(row, "blockedBy", gaps)
     blocked: bool | None = "blocked" in labels or any(
@@ -148,6 +151,15 @@ def _github_issue(repository: str, row: dict[str, Any], viewer: str, gaps: set[s
         assigned=any(a["login"] == viewer for a in _nodes(row, "assignees", gaps)),
         blocked=None if refs else blocked,
         prerequisites=tuple(refs),
+        cleared=tuple(
+            TaskKey(
+                provider=ProviderID.GITHUB,
+                scope=f"{host}/{item['repository']['nameWithOwner']}".lower(),
+                task_id=str(item["number"]),
+            )
+            for item in dependencies
+            if item.get("state") == "CLOSED" and item.get("repository")
+        ),
         due=date.fromisoformat(due[:10]) if due else None,
         estimate_minutes=None
         if ((row.get("labels") or {}).get("pageInfo") or {}).get("hasNextPage")
@@ -232,6 +244,9 @@ def _pull(
     changes = _nodes(
         row, "changes", gaps, enough=lambda c: _before(c["commit"].get("committedDate"), since)
     )
+    # Part of the list says nothing about the rest, and nobody has to hear about that.
+    partial: set[str] = set()
+    files = _nodes(row, "files", partial)
     if state in ("draft", "ready") or not _before(row.get("updatedAt"), since):
         # Nothing from this day can be missing in a PR that ended before it.
         noticed |= gaps
@@ -258,6 +273,7 @@ def _pull(
         files=row.get("changedFiles"),
         added=row.get("additions"),
         deleted=row.get("deletions"),
+        paths=() if partial else tuple(item["path"] for item in files),
         tasks=refs,
         reviews=tuple(reviews),
         signals=signals(submitted, comments),
@@ -342,6 +358,33 @@ def github(
         pulls=pulls,
         gaps=tuple(sorted(gaps)),
     )
+
+
+def closed_issues(repository: str, numbers: Iterable[str], deadline: float) -> dict[str, bool]:
+    """Read many issues in one request. An unknown number or a PR stays out of the answer."""
+    host, owner, name = repository.split("/")
+    wanted = [n for n in dict.fromkeys(numbers) if re.fullmatch(r"[1-9][0-9]{0,8}", n)]
+    found: dict[str, bool] = {}
+    for start in range(0, len(wanted), 100):
+        rows = " ".join(f"i{n}: issue(number:{n}) {{number state}}" for n in wanted[start:][:100])
+        response = run(
+            [
+                *("gh", "api", "graphql", "--hostname", host),
+                *("-f", "owner=" + owner, "-f", "name=" + name, "-f"),
+                "query=query($owner:String!, $name:String!) "
+                f"{{ repository(owner:$owner, name:$name) {{nameWithOwner {rows}}} }}",
+            ],
+            timeout=remaining(deadline),
+            check=False,  # gh fails for one unknown number and still prints the others.
+        )
+        repo = (json.loads(response.stdout).get("data") or {}).get("repository") or {}
+        if repo.get("nameWithOwner", "").lower() != f"{owner}/{name}":
+            raise ValueError("Could not verify the repository.")
+        for number in wanted[start:][:100]:
+            row = repo.get(f"i{number}")
+            if row and str(row["number"]) == number:
+                found[number] = row["state"] == "CLOSED"
+    return found
 
 
 def blocked_by(ids: list[str], completed: dict[str, bool] | None) -> bool | None:

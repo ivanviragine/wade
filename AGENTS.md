@@ -326,6 +326,10 @@ through `services/account_limits.py`. Only three things may read them: the
 visible online Usage view, a chat turn, and `services/usage_alerts.py` once the
 developer has set a level. Never return or store account or pool identifiers.
 An unknown reading is never free capacity.
+`services/briefing.py` turns the current view and jobs into Today's tips and
+the summary of an absence. Use only facts that already carry their evidence.
+Never call an AI tool, a tracker or an action from it. `services/visits.py`
+saves times and dismissed keys, never anything about the work.
 Resolve browser selections against the current view in
 `services/cockpit_actions.py`. It binds each launch or resume to a typed
 `JobRequest`. A single status action uses `task_status` with the displayed

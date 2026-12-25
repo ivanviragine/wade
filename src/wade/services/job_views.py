@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
 from functools import lru_cache, reduce
 from pathlib import Path
@@ -29,9 +30,12 @@ from wade.services import (
 )
 from wade.services.delivery import handoff, plan_input, records, steps
 from wade.services.delivery.records import DeliveryError
+from wade.utils.terminal_output import last_output
 
 _SHOWN = 20  # Older results stay in the delivery history.
 _FRESH = 5  # Seconds before a fetched exclusion applies to running actions.
+# A working AI tool redraws its screen all the time. One that waits for a person does not.
+_QUIET = timedelta(minutes=10)
 
 
 def _projects(repo: str | None) -> list[tuple[Path, Registration | None]]:
@@ -232,6 +236,12 @@ def _view(job: Job, *, full: bool) -> JobView:
         message = run.next_action or (run.reply.message if run.reply else "")
     elif not live and not job.ended:
         message = "This action stopped unexpectedly. Work preserved. Resume it from the task."
+    ready = planned or bool(
+        terminal and run and run.phase == "published" and records.alive(run.writer)
+    )
+    wrote = None
+    if terminal and not (question or sign_in or ready):
+        wrote = last_output(terminal.pid, terminal.id)
     return JobView(
         id=job.id,
         project=job.project,
@@ -265,8 +275,8 @@ def _view(job: Job, *, full: bool) -> JobView:
         pr=f"https://{run.pr.repository}/pull/{run.pr.number}" if run and run.pr else None,
         terminal=terminal.id if terminal else None,
         can_finish=terminal is not None and terminal.can_finish,
-        ready=planned
-        or bool(terminal and run and run.phase == "published" and records.alive(run.writer)),
+        ready=ready,
+        quiet=wrote if wrote and datetime.now(UTC) - wrote >= _QUIET else None,
     )
 
 

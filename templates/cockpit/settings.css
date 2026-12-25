@@ -302,3 +302,34 @@
 .task-filters input,.task-filters select {width:100%}
 .list + .list,.muted + .list {margin-top:12px}
 .optional {margin:0}
+
+/* Tips, and what happened while nobody was looking. */
+.tips,.away {padding:20px 22px}
+.tips[hidden],.away[hidden] {display:none}
+.tip {display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:2px 12px; align-items:start; padding:14px 0; font-size:14px}
+.tip + .tip {border-top:1px solid var(--row-line)}
+.tip:last-child {padding-bottom:0}
+.tip strong {display:block; font-weight:640; overflow-wrap:anywhere}
+.tip p {margin:3px 0 4px; color:var(--sub); font-size:13.5px; line-height:1.45}
+.tip .close {margin:-6px -8px 0 0}
+.tip .text-button {margin-top:2px; min-height:32px}
+.tip .badge,.event .badge {width:32px; height:32px; border-radius:50%}
+.tip .badge .icon,.event .badge .icon {width:16px; height:16px}
+.away .between {align-items:center; gap:10px}
+.away .between h2 {margin:0}
+.since {margin-right:auto; color:var(--muted); font-size:13px}
+.events {list-style:none; margin:12px 0 0; padding:0}
+.events li {position:relative}
+.events li + li::before {content:""; position:absolute; left:23px; top:-10px; height:20px; border-left:2px solid var(--line)}
+.event {display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:12px; align-items:center; width:100%; padding:9px 8px; border-radius:10px; text-align:left; font-size:14px}
+.event:hover {background:var(--hover)}
+.event .badge {position:relative; z-index:1}
+.event-text strong {display:block; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.event-text span {color:var(--sub); font-size:13px; overflow-wrap:anywhere}
+.event time {color:var(--muted); font-size:12.5px; white-space:nowrap}
+.away > .text-button {margin:6px 0 0 8px}
+@media(max-width:560px){
+  .tips,.away {padding:18px}
+  .event {align-items:start}
+  .event-text strong {white-space:normal; overflow-wrap:anywhere}
+}

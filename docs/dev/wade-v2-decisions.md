@@ -1010,3 +1010,27 @@ there.
 means it for the tasks and plans too. The choice lasts as long as the page and
 is never saved, because a forgotten filter hides work. Without a choice, Tasks
 reads every tracker at once, and one that fails does not hide the others.
+
+**A tip is a checked fact with one button.** Today points out what is easy to
+miss, and stays quiet otherwise: at most three tips, one of each kind. Each comes
+from facts that the page already reads, so it costs no AI call and can say
+exactly why it appears. A tip opens the page where the action is. It never acts.
+Dismissing one hides that fact and not its kind. An assistant that writes its own
+advice would be wrong sometimes, and people stop reading a panel that is wrong.
+
+**Recognise a waiting tool by its silence.** A working AI tool redraws its
+screen all the time, and one that asks something does not. The time of the last
+write to its terminal shows that for every tool alike, without reading what it
+wrote. Silence is no proof, so the tip says that the tool may be waiting.
+
+**Sum up an absence from times, not from a copy.** Merges, reviews and actions
+carry their own times. WADE only has to remember when someone last looked, so
+nothing about the work is saved twice and a new exclusion applies at once. An
+event without a time of its own, such as a CI result, is left out. The list below
+already shows it.
+
+**Check written dependencies after a merge.** The daily reading does not know the
+state of what a "Depends on" line names. Most of it is still open, so an ordinary
+reading does not ask. After a recent merge of something named, one more request
+answers for all of these tasks. A limit on their number would always skip the
+same ones.

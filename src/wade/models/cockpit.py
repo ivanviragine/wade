@@ -12,6 +12,7 @@ from pydantic import AwareDatetime, Field
 
 from wade.models.activity import Alias
 from wade.models.availability import Availability, Quota
+from wade.models.brief import Brief
 from wade.models.continuity import Recovery
 from wade.models.daily import Action, ReportLine, Standup, Work
 from wade.models.job import MOST_FINDINGS, Answer, Fact, FollowUp, JobState, Question
@@ -109,6 +110,7 @@ class JobView(Settings):
     terminal: str | None  # Changes when the job opens another tool.
     can_finish: bool
     ready: bool  # The open tool handed over its result. Finishing it continues the work.
+    quiet: AwareDatetime | None = None  # Since when an open tool wrote nothing, after a while.
 
 
 class JobQuery(Settings):
@@ -167,6 +169,7 @@ class Overview(Settings):
     standup: Standup
     availability: Availability
     quota: Quota | None
+    brief: Brief = Brief()
 
 
 class PastDay(Settings):
