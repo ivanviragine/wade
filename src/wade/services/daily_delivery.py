@@ -12,6 +12,7 @@ from wade.models.daily import (
     DeliveryFact,
     LocalWork,
     ProjectFacts,
+    PullFact,
     TaskFact,
     Work,
 )
@@ -52,6 +53,12 @@ def outstanding(work: Work) -> tuple[str, ...]:
     return tuple(dict.fromkeys(waiting))
 
 
+def refused(work: Work, pull: PullFact) -> bool:
+    """A local review of this revision found something that stops the merge."""
+    saved = (row.delivery for row in work.local)
+    return any(run and run.local_blockers and run.reviewed(pull) for run in saved)
+
+
 def mergeable(work: Work) -> bool:
     """Suggest a merge only on positive evidence. The merge itself checks everything again."""
     if work.uncertain or work.waiting_for or len(work.pulls) != 1:
@@ -64,6 +71,7 @@ def mergeable(work: Work) -> bool:
         or pull.checks not in (None, "SUCCESS")
         or pull.open_threads != 0
         or pull.rejected
+        or refused(work, pull)
     ):
         return False
     if pull.decision:
@@ -124,6 +132,7 @@ def progress(run: Run) -> DeliveryFact:
         magoo_pending=local and not report,
         magoo_base=report.base if report else None,
         local_findings=len(report.findings) if report else 0,
+        local_blockers=sum(f.blocking for f in report.findings) if report else 0,
         phase=run.phase,
         base=run.preview.target.base,
         destination_branch=run.destination_branch,

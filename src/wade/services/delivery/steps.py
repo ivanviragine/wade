@@ -241,10 +241,10 @@ def _merge(
     return Step(label="Merge", state=state, detail=detail)
 
 
-def _seen_review(pull: PullFact, waiting: tuple[str, ...]) -> Step:
+def _seen_review(pull: PullFact, waiting: tuple[str, ...], refused: bool) -> Step:
     """The same words as on the PR's own page, from what the daily reading keeps."""
     state: StepState = "waiting"
-    if pull.rejected or pull.decision == "CHANGES_REQUESTED":
+    if refused or pull.rejected or pull.decision == "CHANGES_REQUESTED":
         state, detail = "failed", "Changes requested"
     elif waiting:
         detail = "Waiting for " + ", ".join(waiting)
@@ -261,9 +261,17 @@ def _seen_review(pull: PullFact, waiting: tuple[str, ...]) -> Step:
 
 
 def overview(
-    run: Run | None, pull: PullFact | None, waiting: tuple[str, ...], *, mergeable: bool
+    run: Run | None,
+    pull: PullFact | None,
+    waiting: tuple[str, ...],
+    *,
+    mergeable: bool,
+    refused: bool = False,
 ) -> tuple[Step, ...]:
-    """The same stages as `build`, without asking GitHub again."""
+    """The same stages as `build`, without asking GitHub again.
+
+    `refused` says that a local review of this revision holds blocking findings.
+    """
     if run and not pull:
         return build(run)
     assert pull
@@ -281,7 +289,7 @@ def overview(
     )
     left = bool(run and leftover(run))
     cleanup = [Step(label="Clean up", state="next")] if run and run.checkout != run.root else []
-    reviewed = _seen_review(pull, waiting)
+    reviewed = _seen_review(pull, waiting, refused)
     if pull.state == "merged":
         return (
             *steps,

@@ -5,6 +5,7 @@ from __future__ import annotations
 from wade.models.cockpit import Group
 from wade.models.daily import Action, LocalWork, Work
 from wade.models.steps import Step
+from wade.services import daily_delivery
 from wade.services.delivery import records, steps
 
 # Reasons that only the developer can clear. Everything else can continue or wait by itself.
@@ -51,6 +52,7 @@ def group(work: Work, action: Action | None, *, ended: bool) -> Group:
 def track(work: Work) -> tuple[Step, ...]:
     """The stages of one delivery or PR. Several PRs have no common place to show."""
     pull = work.pulls[0] if len(work.pulls) == 1 else None
+    refused = bool(pull and daily_delivery.refused(work, pull))
     delivered = [row for row in work.local if row.delivery]
     if len(delivered) == 1 and not work.uncertain:
         [row] = delivered
@@ -60,7 +62,9 @@ def track(work: Work) -> tuple[Step, ...]:
         except records.DeliveryError:
             return ()
         same = pull if pull and row.delivery.matches_pr(pull) else None
-        return steps.overview(run, same, work.waiting_for, mergeable=work.mergeable)
+        return steps.overview(
+            run, same, work.waiting_for, mergeable=work.mergeable, refused=refused
+        )
     if not pull:
         return ()
-    return steps.overview(None, pull, work.waiting_for, mergeable=work.mergeable)
+    return steps.overview(None, pull, work.waiting_for, mergeable=work.mergeable, refused=refused)

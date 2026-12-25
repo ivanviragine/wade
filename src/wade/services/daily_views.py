@@ -217,14 +217,7 @@ def local_feedback(work: Work) -> tuple[str, ...]:
             continue
         for row in work.local:
             saved = row.delivery
-            if (
-                saved
-                and saved.local_findings
-                and saved.matches_pr(pull)
-                and saved.base == pull.base
-                and saved.head == pull.head
-                and (not pull.base_head or saved.magoo_base == pull.base_head)
-            ):
+            if saved and saved.local_findings and saved.reviewed(pull):
                 args = ["wade", "feedback", "--repo", row.project, "--pr", str(pull.key.number)]
                 notes.append(f"Review local findings · {shlex.join(args)}")
                 break

@@ -176,6 +176,7 @@ class DeliveryFact(_Fact):
     magoo_pending: bool = False
     magoo_base: str | None = None
     local_findings: int = 0
+    local_blockers: int = 0  # Those findings that stop a merge.
     question_action: str | None = None
     askable: bool = Field(False, exclude=True)  # Its question can go to the task on GitHub.
 
@@ -183,6 +184,14 @@ class DeliveryFact(_Fact):
         """A task can independently link another PR with the same number."""
         return (
             self.pr == pull.key and self.pr_node_id is not None and self.pr_node_id == pull.node_id
+        )
+
+    def reviewed(self, pull: PullFact) -> bool:
+        """Its local review findings still describe this exact revision of the PR."""
+        return (
+            self.matches_pr(pull)
+            and (self.head, self.base) == (pull.head, pull.base)
+            and (not pull.base_head or self.magoo_base == pull.base_head)
         )
 
 
