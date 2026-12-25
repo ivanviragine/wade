@@ -945,3 +945,25 @@ stopped, not as failed.
 **Keep five places in the navigation.** Today, Tasks, Plans, Usage and Settings
 are where a developer goes to do something. Standup and the source timestamps
 explain Today, so they open from its panels. Their addresses did not change.
+
+**Keep page choices with WADE, not the browser.** Every `wade ui` has a new
+port, and a browser keeps storage per address, so a chosen palette was lost at
+the next start. Save it in the personal folder and write it into the document,
+so that the first paint is already right.
+
+**Show saved work first.** GitHub and trackers take seconds, and most of the
+answer has not changed. Draw the local reading at once, say that it is
+updating, and replace it when the full one arrives. Actions stay with a full
+reading. Never draw the page again under someone who is typing, and keep the
+sections they opened.
+
+**Notify only when nobody is looking.** An action can take an hour, so the page
+cannot expect someone to wait. Each tab reports whether it has focus. A question
+or an end that no tab showed goes to the desktop once, even with two servers
+open. Stopping an action is the developer's own doing and stays quiet. The text
+names the work and never repeats a question's details, because a notification
+can appear on a shared screen.
+
+**A standup starts with the last working day.** Early in the day there is
+nothing to say about today. Read earlier days from local records only, so they
+cost no request.

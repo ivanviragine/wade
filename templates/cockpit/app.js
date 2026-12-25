@@ -15,7 +15,8 @@ import {nameOf, resetToday, today, workMoved} from "./today.js";
 import {syncAccounts, usage} from "./usage.js";
 import {jobsChanged, leaveWork, restoreTerminal, workPage} from "./work.js";
 
-// Only save the palette for this browser origin.
+// Every start of wade ui has a new address, which no browser connects with the last one. WADE
+// keeps the palette and writes it into the document.
 const theme = $("#theme");
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 function showTheme() {
@@ -26,18 +27,12 @@ function showTheme() {
   picker.querySelector("svg")?.remove();
   picker.prepend(icon(theme.value));
 }
-try {
-  const saved = localStorage.getItem("wade-theme");
-  if (saved === "dark" || saved === "light") theme.value = saved;
-} catch { /* Storage is optional. */ }
+theme.value = document.documentElement.dataset.palette || "system";
 showTheme();
 systemDark.onchange = showTheme;
 theme.onchange = () => {
   showTheme();
-  try {
-    if (theme.value === "system") localStorage.removeItem("wade-theme");
-    else localStorage.setItem("wade-theme", theme.value);
-  } catch { /* The selected palette still applies in this tab. */ }
+  request("page", {theme: theme.value}).catch(() => { /* The choice still applies in this tab. */ });
 };
 
 const view = $("#view");
@@ -59,9 +54,9 @@ const inside = {
     const card = cardFor(key);
     // The work gained a task or a PR since this address was made.
     if (card && card.key !== key) history.replaceState(history.state, "", "#/work/" + card.key);
-    heading(card ? nameOf(card) : "Work not found");
-    return card ? workPage(card)
-      : muted("This work is no longer in the current view. It may be finished, moved or filtered out.");
+    heading(card ? nameOf(card) : state.data.saved ? "Work" : "Work not found");
+    return card ? workPage(card) : muted(state.data.saved ? "Reading your work…"
+      : "This work is no longer in the current view. It may be finished, moved or filtered out.");
   },
   ask: () => {
     heading("Assistant");
@@ -108,6 +103,8 @@ function address() {
 
 function render() {
   if (!state.data) return;
+  if (waiting === again) waiting = null;
+  touched = false;
   const {page, key, more} = address();
   const parent = Object.hasOwn(parents, page) && parents[page];
   state.page = page;
@@ -148,7 +145,10 @@ setInterval(() => recheck(WATCHED), 15_000);
 document.addEventListener("visibilitychange", () => recheck(RETURNED));
 addEventListener("focus", () => recheck(RETURNED));
 
-window.onhashchange = () => arrive(render);
+window.onhashchange = () => {
+  arrive(render);
+  resume();
+};
 for (const item of document.querySelectorAll("[data-page]")) {
   item.prepend(icon(item.dataset.page));
   item.onclick = () => go(item.dataset.page);
@@ -194,6 +194,32 @@ document.addEventListener("keydown", e => {
 const showAge = () => $("#fresh").replaceChildren(state.data.offline ? "Offline " : "Updated ",
   el("time", "", clock(state.data.refreshed)));
 
+// A reading becomes what every page shows.
+function accept(next) {
+  state.data = next;
+  state.moved = false;
+  // A new exclusion can apply to a title in the list. On its own page, the list reads itself again.
+  if (state.page !== "tasks") forgetTasks();
+  state.reports = new Map();
+  const selector = $("#repo");
+  const selected = selector.value;
+  selector.replaceChildren(new Option("All repositories", ""), ...projects().map(s => new Option(s.project, s.project)));
+  if (projects().some(s => s.project === selected)) selector.value = selected;
+  $("#date").textContent = new Date(next.day + "T12:00:00").toLocaleDateString([], {weekday:"long", month:"long", day:"numeric"});
+  notice.textContent = "";
+}
+
+// What this computer already knows fills the page at once. The full reading follows behind it.
+async function glance() {
+  if (!linked()) return;
+  $("#fresh").textContent = "Updating…";
+  try {
+    accept(await request("today", {saved: true}));
+    render();
+    if (!state.data.saved) showAge();
+  } catch { /* The full reading explains what is wrong. */ }
+}
+
 // `unasked` is Today's own reading. It never changes a page that someone opened meanwhile.
 async function refresh(unasked = false) {
   if (!linked()) {
@@ -206,9 +232,10 @@ async function refresh(unasked = false) {
   button.classList.add("busy");
   notice.textContent = "";
   $("#fresh").textContent = "Updating…";
-  // The buttons on screen belong to the previous reading.
-  for (const area of view.querySelectorAll("fieldset")) area.disabled = true;
+  // The buttons on screen belong to the previous reading. Nobody asked for the one behind a quick start.
+  if (!state.data?.saved) for (const area of view.querySelectorAll("fieldset")) area.disabled = true;
   readAt = Date.now();
+  const quick = state.data?.saved;
   const left = () => unasked && state.page !== "today";
   try {
     const next = await request("today");
@@ -216,19 +243,10 @@ async function refresh(unasked = false) {
       readAt = 0;
       return showAge();
     }
-    state.data = next;
-    state.moved = false;
-    // A new exclusion can apply to a title in the list. On its own page, the list reads itself again.
-    if (state.page !== "tasks") forgetTasks();
-    state.reports = new Map();
-    const selector = $("#repo");
-    const selected = selector.value;
-    selector.replaceChildren(new Option("All repositories", ""), ...projects().map(s => new Option(s.project, s.project)));
-    if (projects().some(s => s.project === selected)) selector.value = selected;
+    accept(next);
     showAge();
-    $("#date").textContent = new Date(state.data.day + "T12:00:00").toLocaleDateString([], {weekday:"long", month:"long", day:"numeric"});
-    notice.textContent = "";
-    redraw(render);
+    // Someone already chose or typed something on the page that opened first. Leave it to them.
+    if (!(quick && touched)) whenFree(again);
   } catch (error) {
     if (left()) return showAge();
     // Individual stale feeds still have a timestamp. A failed snapshot has no
@@ -253,19 +271,22 @@ async function refresh(unasked = false) {
 }
 state.refresh = () => refresh();
 
-// An action ended somewhere. Wait with the new reading while someone is filling in a field here.
-let waiting = false;
-function settled() {
+// Never draw the page again under someone who is filling in a field.
+let waiting = null;
+function whenFree(next) {
   const field = document.activeElement;
-  if (!view.contains(field) || !field.matches("textarea, select, input:not([type=checkbox])")) return refresh();
-  if (waiting) return;
-  waiting = true;
-  // The next click can be this form's own button. Let it land before the page is drawn again.
-  field.addEventListener("blur", () => setTimeout(() => {
-    waiting = false;
-    settled();
-  }, 500), {once: true});
+  const typing = view.contains(field) && field.matches("textarea, select, input:not([type=checkbox])");
+  waiting = typing ? next : null;
+  if (!typing) next();
 }
+const resume = () => { if (waiting) whenFree(waiting); };
+// The next click can be this form's own button. Let it land before the page is drawn again.
+view.addEventListener("focusout", () => setTimeout(resume, 500));
+const again = () => redraw(render);
+let touched = false; // Since this page was drawn.
+view.addEventListener("input", () => { touched = true; });
+// An action ended somewhere.
+const settled = () => whenFree(() => refresh());
 
 async function boot() {
   // A slow tracker must not hold back an action that waits for an answer.
@@ -278,7 +299,8 @@ async function boot() {
       if (state.data && state.page === "today" && workMoved()) redraw(render);
     },
   });
-  await refresh();
+  await glance();
+  if (!state.data || state.data.saved) await refresh();
   await watching;
   await restoreTerminal();
 }

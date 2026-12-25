@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from functools import cache
 
 from crossby.ai_tools import account_usage
@@ -23,6 +23,8 @@ from wade.models.cockpit import (
     GuideRequest,
     Offer,
     Overview,
+    PastDay,
+    PastDays,
     Report,
     TokenCount,
     Usage,
@@ -57,6 +59,7 @@ from wade.services.delivery import (
 from wade.services.project_setup import SETUP_ERRORS
 
 _FILES = 60  # Enough to read on the page. The PR has the rest.
+_BACK = 7  # Days to look back for something to report.
 
 
 def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
@@ -104,6 +107,22 @@ def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
         quota=capacity,
         refreshed=datetime.now(UTC),
     )
+
+
+def past_days(repo: str | None) -> PastDays:
+    """The last working day with something to report, and any weekend work since.
+
+    The daily reading keeps GitHub's part on this computer, so this asks nobody again.
+    """
+    found: list[PastDay] = []
+    for back in range(1, _BACK + 1):
+        day = date.today() - timedelta(days=back)
+        lines = daily_views.standup(daily.collect(repo, day=day, offline=True), ()).observed
+        if lines:
+            found.append(PastDay(day=day, observed=lines))
+            if day.weekday() < 5:
+                break
+    return PastDays(days=tuple(reversed(found)))
 
 
 def accounts(readings: Readings) -> Accounts:
