@@ -173,6 +173,7 @@ def _hidden(job: Job) -> JobView:
         plan=None,
         task=None,
         applied=False,
+        unfinished=False,
         phase=None,
         branch=None,
         pr=None,
@@ -257,6 +258,7 @@ def _view(job: Job, *, full: bool) -> JobView:
         if job.created_task and isinstance(job.request, TaskOperation)
         else None,
         applied=job.applied,
+        unfinished=job.unfinished,
         phase=run.phase if run else "planning" if live and job.plan_id else None,
         branch=run.branch if run else None,
         pr=f"https://{run.pr.repository}/pull/{run.pr.number}" if run and run.pr else None,

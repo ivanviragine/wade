@@ -169,6 +169,7 @@ class Job(BaseModel):
     created_list: str | None = None  # Where a ClickUp task went.
     created_custom_id: str | None = None
     applied: bool = False  # The plan now holds the edit that this action carried.
+    unfinished: bool = False  # It ended without an error, but its delivery or plan is still open.
     branch: str | None = None
     message: str = ""
 

@@ -21,7 +21,7 @@ const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|C
 // Keep no details from an earlier read. An exclusion may be why it left the list.
 const unlisted = {
   project: "WADE", label: "Action", subject: "No longer listed", live: false, state: "interrupted",
-  question: null, sign_in: null, terminal: null, facts: [], steps: [], work: "", plan: null, applied: false, task: null, branch: null,
+  question: null, sign_in: null, terminal: null, facts: [], steps: [], work: "", plan: null, applied: false, unfinished: false, task: null, branch: null,
   pr: null,
   message: "WADE no longer lists this action. Check the task for its current state.",
 };
@@ -56,9 +56,11 @@ function leave() {
 }
 
 export const waits = job => Boolean(job.question || job.sign_in);
-const status = job => waits(job) ? "Waiting for you" : job.live && phases[job.phase] || states[job.state];
+const paused = job => job.state === "done" && job.unfinished;
+const status = job => waits(job) ? "Waiting for you" : job.live && phases[job.phase]
+  || (paused(job) ? "Paused" : states[job.state]);
 const tones = {interrupted: "amber", failed: "red", stopped: ""};
-const tone = job => waits(job) ? "amber" : tones[job.state] ?? "teal";
+const tone = job => waits(job) || paused(job) ? "amber" : tones[job.state] ?? "teal";
 export const describe = job => ({text: status(job), tone: tone(job)});
 // Running first, then the latest result.
 export const jobById = id => jobs.find(job => job.id === id);
@@ -241,9 +243,9 @@ function toast(job) {
   fade();
 }
 
-// A failure or parked work holds something to read, so its panel stays open. Whoever said no
+// A failure or paused work holds something to read, so its panel stays open. Whoever said no
 // or pressed Stop knows how it ended.
-const settledWell = job => job.state === "stopped" || job.state === "done" && !["parked", "decision"].includes(job.phase);
+const settledWell = job => job.state === "stopped" || job.state === "done" && !job.unfinished;
 function finish(job) {
   const place = job.state === "done" && placeOf(job);
   leave();

@@ -90,6 +90,29 @@ def test_start_type_and_finish_a_task_without_leaving_the_page(
     assert (host.saved().checkout / "fix.py").read_text() == "typed in the page\n"
 
 
+def test_paused_work_keeps_its_reason_on_screen(
+    host: Host, page: Api, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_writer(host.root, monkeypatch, "echo first > fix.py\n")  # It never submits.
+
+    def visit(job_id: str) -> None:
+        with tab(page.server) as web:
+            web.locator("#running button").click()
+            panel = web.locator("#job")
+            panel.get_by_role("button", name="Start").click()
+            expect(panel.locator("#job-head")).to_contain_text("Paused")
+            assert not page.job(job_id)["live"]
+            expect(panel.locator("#job-message .callout")).to_contain_text("wade resume")
+            web.wait_for_timeout(1500)  # Another poll later it is still there.
+            expect(panel.locator("#job-message .callout")).to_be_visible()
+            expect(web.locator("#toast")).to_be_hidden()
+            panel.get_by_role("button", name="Back to work").click()
+            expect(panel).to_be_hidden()
+
+    job = deliver(page, monkeypatch, visit)
+    assert job.state == "done" and job.unfinished and host.saved().phase == "parked"
+
+
 def test_two_tasks_run_while_one_waits_and_the_other_is_stopped(
     host: Host, start: Callable[[str], Job], tab: Any
 ) -> None:
