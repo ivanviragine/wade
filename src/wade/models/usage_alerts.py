@@ -70,7 +70,10 @@ class Tight(Settings):
 
 
 class Room(Settings):
-    tight: tuple[Tight, ...]
+    """Without a chosen level WADE reads no account, so `tight` then says nothing."""
+
+    percent: Percent | None
+    tight: tuple[Tight, ...] = ()
 
 
 class AlertSettings(Settings):

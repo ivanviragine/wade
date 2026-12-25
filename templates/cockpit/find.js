@@ -16,6 +16,7 @@ const pages = [["Today", "today"], ["Tasks", "tasks"], ["Plans", "plans"], ["Usa
   ["New plan", "new-plan", "plans"], ["Assistant settings", "ask", "wade"]];
 let ask = () => {};
 let tasks = [], plans = [], options = [], at = 0, turn = 0;
+let scope = null; // The reading that these lists belong to. An exclusion can come with the next one.
 
 const item = (name, look, details, path, ...words) => ({name, look, details: details.filter(Boolean), open: () => go(path),
   words: [name, ...details, ...words].filter(Boolean).map(word => String(word).toLowerCase())});
@@ -42,12 +43,13 @@ function groups(text) {
   if (!asked.length) return [["Your work", work().slice(0, Math.min(MOST, waiting || 3))], ["Go to", goTo]];
   const best = items => items.map(found => [rank(found, asked), found]).filter(([score]) => score)
     .sort((a, b) => b[0] - a[0]).slice(0, MOST).map(([, found]) => found);
-  // Lists hold the recent open tasks. Any other one still opens by its exact ID.
-  const id = /^#?[\w.-]*\d[\w.-]*$/.test(text) && text.replace(/^#/, "");
-  const exact = id ? projects().filter(({project}) => !tasks.some(task => task.project === project && task.id === id))
-    .map(({project}) => item("Open task " + id, "task", [project], "task/" + taskPath(project, id))) : [];
-  return [["Your work", best(work())], ["Tasks", best(tasks.map(task => task.item))], ["Plans", best(plans)], ["Go to", best(goTo)],
-    ["By ID", exact], ["Ask", [{name: "Ask WADE: " + text, look: "wade", details: [], open: () => ask(text)}]]];
+  const found = [["Your work", best(work())], ["Tasks", best(tasks.map(task => task.item))], ["Plans", best(plans)], ["Go to", best(goTo)]];
+  // Lists hold the recent open tasks. Any other one still opens by its exact ID, which is any text
+  // that the tracker chose. An ordinary word is offered as one only when it finds nothing else.
+  const maybe = asked.length === 1 && (/[^a-z]/i.test(text) || !found.some(([, items]) => items.length));
+  const exact = maybe ? projects().filter(({project}) => !tasks.some(task => task.project === project && [task.id, "#" + task.id].includes(text)))
+    .map(({project}) => item("Open task " + text, "task", [project], "task/" + taskPath(project, text))) : [];
+  return [...found, ["By ID", exact], ["Ask", [{name: "Ask WADE: " + text, look: "wade", details: [], open: () => ask(text)}]]];
 }
 
 function point(index) {
@@ -64,6 +66,9 @@ function choose(index) {
 
 function draw() {
   if (!state.data) return dialog.close();
+  if (scope !== state.data) read();
+  // What someone pointed at stays there while the slower trackers answer.
+  const held = at && options[at];
   options = [];
   list.replaceChildren(...groups(entry.value.trim()).filter(([, found]) => found.length).map(([name, found]) => {
     const box = div("", el("h3", "group", name), ...found.map(choice => {
@@ -80,8 +85,12 @@ function draw() {
     box.setAttribute("aria-label", name);
     return box;
   }));
-  point(0);
+  const same = held ? options.findIndex(({name, details}) => name === held.name && String(details) === String(held.details)) : 0;
+  point(Math.max(0, same));
 }
+
+// The page has newer data, or lost it.
+export const finderChanged = () => { if (dialog.open) draw(); };
 
 async function read() {
   const mine = ++turn;
@@ -92,16 +101,15 @@ async function read() {
     if (mine !== turn) return;
     note.replaceChildren(left ? "Reading tasks…" : missing.length ? "Could not read the tasks of " + missing.join(", ") + "." : "");
   };
-  // What someone pointed at stays there while the slower trackers answer.
   const add = change => {
-    if (mine !== turn || !dialog.open) return;
-    const held = at && options[at];
+    if (mine !== turn || !dialog.open || scope !== state.data) return;
     change();
     draw();
-    const same = held ? options.findIndex(({name, details}) => name === held.name && String(details) === String(held.details)) : 0;
-    if (same > 0) point(same);
   };
+  scope = state.data;
   tasks = [];
+  plans = [];
+  note.replaceChildren();
   if (state.data.offline) return;
   tell();
   request("plans", {action: "list"}).then(({plans: found}) => add(() => {
@@ -117,9 +125,10 @@ async function read() {
 export function openFinder() {
   if (!state.data || dialog.open) return;
   entry.value = "";
+  scope = null;
+  at = 0;
   dialog.showModal();
   draw();
-  read();
 }
 
 export function initFinder(chat) {
@@ -127,7 +136,7 @@ export function initFinder(chat) {
   $("#find").prepend(icon("search"));
   $("#find").onclick = openFinder;
   $("#finder .search").prepend(icon("search"));
-  entry.oninput = draw;
+  entry.oninput = () => { at = 0; draw(); };
   entry.onkeydown = event => {
     const moves = {ArrowDown: at + 1, ArrowUp: at - 1};
     if (event.key in moves) {

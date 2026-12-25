@@ -997,7 +997,8 @@ of the CLI.
 **Warn about quota where someone can still choose.** An alert at 80% is easy to
 forget by the time the next task starts. The start question reads the limits of
 its own tools and marks the ones that are nearly out. It never refuses, because
-a reading can be old and the developer may know better. The answer can take
+a reading can be old and the developer may know better. Without a chosen alert
+level WADE reads no account, and the launch form offers to choose one. The answer can take
 seconds, so it appears below the buttons and moves nothing under the pointer.
 
 **One way to find things.** Today had a search box that knew only Today. `/`

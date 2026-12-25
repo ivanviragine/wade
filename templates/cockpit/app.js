@@ -4,7 +4,7 @@ import {calendarPage} from "./calendar.js";
 import {initChat} from "./chat.js";
 import {$, action, clock, copyButton, div, el, heading, icon, muted, span, tag} from "./dom.js";
 import {coverage, standup} from "./evidence.js";
-import {initFinder} from "./find.js";
+import {finderChanged, initFinder} from "./find.js";
 import {currentJob, follow, watchJobs} from "./jobs.js";
 import {arrive, redraw} from "./place.js";
 import {createSettings} from "./settings.js";
@@ -201,6 +201,7 @@ function accept(next) {
   if (projects().some(s => s.project === selected)) selector.value = selected;
   $("#date").textContent = new Date(next.day + "T12:00:00").toLocaleDateString([], {weekday:"long", month:"long", day:"numeric"});
   notice.textContent = "";
+  finderChanged();
 }
 
 // What this computer already knows fills the page at once. The full reading follows behind it.
@@ -247,6 +248,7 @@ async function refresh(unasked = false) {
     // Individual stale feeds still have a timestamp. A failed snapshot has no
     // verified scope, so its previous work and reports must go away together.
     state.data = null;
+    finderChanged();
     state.reports = new Map();
     $("#filters").hidden = $("#ask").hidden = $("#ask-setup").hidden = true;
     $("#repo").replaceChildren();

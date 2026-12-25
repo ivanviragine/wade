@@ -186,6 +186,8 @@
 .outline ol > li > .tag {position:absolute; top:-9px; right:8px; font-size:11px; padding:1px 7px}
 .outline .node-icon {width:26px; height:26px}
 .outline-box > .muted {margin:10px 0 0; font-size:13px}
+.outline-offer {display:flex; flex-wrap:wrap; align-items:center; gap:2px 10px; margin-top:12px; font-size:13px}
+.outline-offer .muted {margin:0; font-size:13px}
 .callout.tight {margin-top:14px; background:var(--amber-bg)}
 .callout.tight strong {color:var(--amber)}
 .callout.tight p {margin:3px 0 0}

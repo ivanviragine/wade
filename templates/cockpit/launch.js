@@ -125,7 +125,7 @@ function choices(view, kept, again) {
     view.reviewers && check(Boolean(kept.reviewers), on => { kept.reviewers = on ? view.reviewers : ""; },
       "Request " + view.reviewers + " when the PR is ready"),
   ].filter(Boolean);
-  const {picture, warnings} = outline(view.stages);
+  const {picture, warnings} = outline(view.stages, {offers: true});
   return [
     field("Recipe", select(view.recipes.map(name => [name, name]), view.recipe, value => {
       Object.assign(kept, {recipe: value, use_brief: false});

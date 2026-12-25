@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from tests.integration.delivery_project import fake_writer
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_daily import cli, git, github
 from tests.integration.test_delivery import SUBMIT
+from wade.services import usage_alerts
 from wade.services.cockpit_server import CockpitServer
 
 project = test_daily.project
@@ -44,6 +46,12 @@ def test_a_start_shows_who_does_what_and_who_is_nearly_out(
             steps = web.locator(".outline ol > li")
             expect(steps.filter(has_text="Write")).to_contain_text("Claude Code")
             expect(steps.filter(has_text="Merge")).to_contain_text("When you confirm")
+            # Nobody chose a level yet, so WADE reads no account and offers to start.
+            expect(web.locator(".outline-offer")).to_be_visible()
+            assert not reading.called
+            usage_alerts.choose(90)
+            web.reload()
+            web.get_by_text("Recipe and optional actions").click()
             expect(steps.filter(has_text="Write")).to_contain_text("97% used")
             web.get_by_role("button", name="Start task").click()
 
@@ -129,7 +137,7 @@ def test_anything_is_a_few_keys_away(
     test_delivery_status.github_view(host, monkeypatch)
 
     def visit(ui: CockpitServer) -> None:
-        with tab(ui) as web:
+        with tab(ui, refusals=2) as web:
             box, title = web.locator("#finder"), web.get_by_role("heading", level=1)
             web.get_by_role("button", name="Settings", exact=True).click()
             expect(title).to_have_text("Settings")
@@ -147,11 +155,29 @@ def test_anything_is_a_few_keys_away(
             # Any task by its exact ID, even one that no list shows.
             web.get_by_role("button", name="Find").click()
             web.keyboard.type("#4242")
-            expect(option).to_contain_text("Open task 4242")
+            expect(option).to_contain_text("Open task #4242")
+            web.get_by_label("Find anything").fill("a/b")
+            expect(option).to_contain_text("Open task a/b")
+            web.keyboard.press("Enter")
+            expect(web).to_have_url(re.compile(r"#/task/client/a%2Fb$"))
+            expect(web.locator("#view .gap")).to_be_visible()  # This tracker has no such task.
+
+            # A plan that is gone or excluded never comes back from the last search.
+            row = {"id": "a" * 32, "project": "client", "title": "Old plan", "tasks": 0}
+            row |= {"state": "ready", "updated": "2026-12-24T10:00:00Z"}
+            plans: list[dict[str, Any]] = [{"status": 200, "json": {"plans": [row]}}]
+            web.route("**/api/plans", lambda route: route.fulfill(**plans[-1]))
+            web.keyboard.press("/")
+            web.keyboard.type("old pl")
+            expect(option).to_contain_text("Old plan")
             web.keyboard.press("Escape")
             expect(box).to_be_hidden()
+            plans.append({"status": 400, "json": {"message": "Try again."}})
             web.keyboard.press("/")
             expect(web.get_by_label("Find anything")).to_have_value("")
+            web.keyboard.type("old pl")
+            expect(option).to_contain_text("Ask WADE: old pl")
+            web.get_by_label("Find anything").fill("")
             web.keyboard.type("new ta")
             web.keyboard.press("Enter")
             expect(title).to_have_text("New task")

@@ -39,7 +39,6 @@ _SHOWN = f"~/.wade/personal/{_FILE}"
 EVERY = 300.0  # Seconds between checks while `wade ui` runs.
 _RECENT = 60.0
 _UNKNOWN_RESET = timedelta(days=1)
-_FULL = 90  # Worth saying before a start, even to someone who chose no level.
 _DIP = 5  # A rolling limit can hover around the chosen level. Warn again only after a real drop.
 _ROOM = 10  # Suggest a tool only when it is clearly further from its own limits.
 
@@ -244,8 +243,7 @@ class Watch:
         except ValidationError:
             raise ConfigError("Choose a level from 1 to 100 percent.") from None
         if isinstance(request, ReadRoom):
-            readings = self._limits.read(_RECENT)
-            return Room(tight=tight(readings, request.tools, level() or _FULL, datetime.now(UTC)))
+            return self._room(request.tools)
         message = ""
         if isinstance(request, SetAlerts):
             message = self._choose(request.percent)
@@ -254,6 +252,13 @@ class Watch:
                 dismiss(request.key)
                 self.shown = tuple(item for item in self.shown if item.key != request.key)
         return AlertSettings(percent=level(), desktop=desktop.supported(), message=message)
+
+    def _room(self, tools: tuple[AIToolID, ...]) -> Room:
+        percent = level()
+        if percent is None:
+            return Room(percent=None)  # Reading an account starts with the developer's choice.
+        readings = self._limits.read(_RECENT)
+        return Room(percent=percent, tight=tight(readings, tools, percent, datetime.now(UTC)))
 
     def _choose(self, percent: int | None) -> str:
         choose(percent)

@@ -226,7 +226,9 @@ def test_a_launch_hears_only_about_its_own_tools(monkeypatch: pytest.MonkeyPatch
         assert "PRIVATE" not in reply.model_dump_json()
         return [(item.tool, item.used) for item in reply.tight]
 
-    # Nobody chose a level, and this still warns. It is an answer, never a notification.
+    # Nobody chose a level, so opening a launch reads no account.
+    assert tight("codex", "grok") == [] and not probe.called
+    usage_alerts.choose(80)
     assert tight("codex", "grok") == [("codex", 97)]
     assert tight("grok") == [] and watch.shown == ()
     usage_alerts.choose(96)

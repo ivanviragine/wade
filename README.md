@@ -1267,9 +1267,9 @@ and **Deliver this work** offers GitHub issues. You can also enter an ID.
 
 **Start** or **Resume** a task, save settings or set up activity straight from the page.
 WADE shows what will happen and asks there before anything starts. A picture
-of the launch names each stage and the tool that does it. A tool that has
-reached 90% of a limit, or the level that you chose for alerts, is marked, and
-WADE says when it resets and which tools have more room. **Every detail** has
+of the launch names each stage and the tool that does it. Once you choose an
+alert level under **Usage**, a tool that has reached it is marked, and WADE
+says when it resets and which tools have more room. **Every detail** has
 the full list, as in the terminal. WADE also
 brings later questions to the page, such as another review round. Closing
 the panel leaves a question open, and **No** declines it. If two tabs answer,
