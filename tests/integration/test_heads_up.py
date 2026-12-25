@@ -294,9 +294,7 @@ def test_only_an_attended_page_online_can_run_it(asked: Mock) -> None:
     assert asked.call_count == 0
 
 
-def test_it_uses_the_chosen_assistant_or_none(
-    asked: Mock, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_it_uses_the_chosen_assistant_or_none(asked: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
     def saved(tool: str) -> Mock:
         choice = ask.AskChoice(tool=AIToolID(tool))
         return Mock(default=choice, tools={AIToolID.CLAUDE: Mock()})
@@ -403,9 +401,7 @@ def test_idle_time_comes_from_the_computer(monkeypatch: pytest.MonkeyPatch) -> N
 def test_dismissed_work_is_never_offered_again(asked: Mock) -> None:
     choose(topics=("ci",))
     with server() as ui:
-        [subject] = heads_up.subjects(
-            ui.refresh().cards, [], ("ci",), datetime.now(UTC)
-        )
+        [subject] = heads_up.subjects(ui.refresh().cards, [], ("ci",), datetime.now(UTC))
         visits.dismiss(subject.key)
         ui.check.run(asked=True)
         assert ui.check.status().note == "Nothing new." and asked.call_count == 0
