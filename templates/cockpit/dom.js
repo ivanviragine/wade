@@ -114,8 +114,8 @@ export function link(text, url) {
 const marks = {done: "check", failed: "fail", active: "refresh", waiting: "time"};
 const words = {done: "Done", failed: "Needs attention", active: "In progress", waiting: "Waiting", next: "Not started"};
 
-export function stepList(steps) {
-  return el("ol", "steps", ...steps.map(({label: name, state, detail, lines}) => {
+export function stepList(steps, cls = "") {
+  return el("ol", "steps " + cls, ...steps.map(({label: name, state, detail, lines}) => {
     const item = el("li", "is-" + state, span("mark", marks[state] && icon(marks[state])),
       div("", el("strong", "", name), span("sr", ". " + words[state] + "."), detail && span("detail", detail),
         !["done", "next"].includes(state) && lines.length > 0 &&
@@ -123,6 +123,18 @@ export function stepList(steps) {
     if (state === "active" || state === "waiting") item.setAttribute("aria-current", "step");
     return item;
   }));
+}
+
+// The same stages in one short line, for a row in a list.
+export function track(steps) {
+  const at = steps.findIndex(step => step.state !== "done");
+  const dots = steps.map((step, i) => {
+    const dot = el("i", "is-" + (step.state === "done" || i === at ? step.state : "later"));
+    dot.title = step.label + (step.detail ? " · " + step.detail : "");
+    return dot;
+  });
+  return span("track", ...dots,
+    span("sr", at < 0 ? "All stages done. " : "Stage " + (at + 1) + " of " + steps.length + ", " + steps[at].label + ". "));
 }
 
 export function copyButton(value, text) {

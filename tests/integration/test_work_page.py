@@ -93,10 +93,11 @@ def test_guide_follows_the_pr_to_its_merge_and_cleanup(
     ]
     found = states(guide)
     assert found["Pull request"] == "done" and found["CI"] == "active"
-    assert found["PR review"] == "waiting" and found["Merge"] == "waiting"
+    assert found["PR review"] == "waiting" and found["Merge"] == "next"
+    assert guide.headline == "CI is running"
     assert guide.pending and guide.offers == ("work",)
     [merge] = [step for step in guide.steps if step.label == "Merge"]
-    assert "CI is PENDING." in merge.lines
+    assert "CI is still running." in merge.lines
     assert "Not ready to merge" in act("merge") and site.host.pull["state"] == "OPEN"
 
     site.ci = "SUCCESS"

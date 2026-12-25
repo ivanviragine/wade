@@ -361,8 +361,14 @@ cannot hold up another tab. It reuses `coordination.lookup`, `verify` and
 stays in the merge job. The page repeats this read every 45 seconds while it
 is visible and something still blocks the merge, or GitHub did not answer. Each
 read applies the current exclusions, which can be newer than the view. It also
-returns the reason shown at the top of the page, from the same
-`daily_views.actions` as Today.
+returns the same `daily_views.actions` as Today, the headline from
+`steps.headline`, and the files the delivery changed from local Git, without
+excluded paths.
+
+Today's rows use `steps.overview`, which builds the same stages from the saved
+run and the daily `PullFact`, without another request. `services/standing.py`
+picks the group of each card. Give a new reason in `daily_views.actions` an
+`ActionKind`, and add it to `standing._YOURS` if only the developer can clear it.
 
 A card's `key` comes from its task, then its PR, then its checkout. `aliases`
 keeps the earlier addresses, so a page and its running action survive a new

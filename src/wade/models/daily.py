@@ -76,6 +76,9 @@ class PullFact(_Fact):
     decision: str | None
     merge_state: str | None = None  # Whether GitHub's own rules allow the merge.
     open_threads: int | None
+    files: int | None = None
+    added: int | None = None
+    deleted: int | None = None
     tasks: tuple[TaskKey, ...] = ()
     reviews: tuple[ReviewFact, ...] = ()
     signals: tuple[ReviewSignal, ...] = ()
@@ -173,6 +176,7 @@ class DeliveryFact(_Fact):
     magoo_pending: bool = False
     magoo_base: str | None = None
     local_findings: int = 0
+    local_blockers: int = 0  # Those findings that stop a merge.
     question_action: str | None = None
     askable: bool = Field(False, exclude=True)  # Its question can go to the task on GitHub.
 
@@ -180,6 +184,14 @@ class DeliveryFact(_Fact):
         """A task can independently link another PR with the same number."""
         return (
             self.pr == pull.key and self.pr_node_id is not None and self.pr_node_id == pull.node_id
+        )
+
+    def reviewed(self, pull: PullFact) -> bool:
+        """Its local review findings still describe this exact revision of the PR."""
+        return (
+            self.matches_pr(pull)
+            and (self.head, self.base) == (pull.head, pull.base)
+            and (not pull.base_head or self.magoo_base == pull.base_head)
         )
 
 
@@ -254,6 +266,25 @@ class Work(BaseModel):
         return tuple(dict.fromkeys([self.project, *(row.project for row in self.local)]))
 
 
+ActionKind = Literal[
+    "checks",
+    "feedback",
+    "review",
+    "merge",
+    "continue",
+    "link",
+    "due",
+    "status",
+    "follow_up",
+    "waiting",
+    "blocked",
+    "prerequisites",
+    "resume",
+    "changes",
+    "task",
+]
+
+
 class Action(_Fact):
     # Join a recommendation to its exact row within this snapshot, even for
     # two detached checkouts with identical names. Never use as a task ID.
@@ -263,6 +294,7 @@ class Action(_Fact):
     projects: tuple[str, ...]
     subject: str
     reason: str
+    kind: ActionKind
     task: TaskKey | None = None
     pr: PullRequestKey | None = None
     actionable: bool = True

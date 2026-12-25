@@ -232,7 +232,8 @@ function offer(target, view, kept, again) {
   return [form, output];
 }
 
-export function adoption(target, key, project) {
+export function adoption(target, key, project,
+  why = "Made these changes outside WADE? It can check, review and open a PR for them.") {
   const kept = draft(key);
   const box = div("follow-up plan-form");
   const read = () => {
@@ -244,7 +245,7 @@ export function adoption(target, key, project) {
     restart(kept, read));
   };
   const closed = () => box.replaceChildren(
-    muted("Made these changes outside WADE? It can check, review and open a PR for them."),
+    muted(why),
     div("actions", action("secondary", () => { kept.open = true; read(); }, icon("arrow"), "Deliver this work")));
   if (kept.open) queueMicrotask(read);
   else closed();

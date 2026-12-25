@@ -11,7 +11,7 @@ import {cardFor, go, projects, state} from "./state.js";
 import {askWade, askPage} from "./ask.js";
 import {newPlanPage, planJobsChanged, planPage, plansPage, planTaskPage} from "./plans.js";
 import {forgetTasks, leaveTasks, newTaskPage, taskJobsChanged, taskPage, taskProject, tasksPage} from "./tasks.js";
-import {resetToday, today, workMoved} from "./today.js";
+import {nameOf, resetToday, today, workMoved} from "./today.js";
 import {syncAccounts, usage} from "./usage.js";
 import {jobsChanged, leaveWork, restoreTerminal, workPage} from "./work.js";
 
@@ -59,7 +59,7 @@ const inside = {
     const card = cardFor(key);
     // The work gained a task or a PR since this address was made.
     if (card && card.key !== key) history.replaceState(history.state, "", "#/work/" + card.key);
-    heading(card ? card.subject : "Work not found");
+    heading(card ? nameOf(card) : "Work not found");
     return card ? workPage(card)
       : muted("This work is no longer in the current view. It may be finished, moved or filtered out.");
   },

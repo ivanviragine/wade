@@ -55,7 +55,7 @@ function leave() {
   dialog.close();
 }
 
-const waits = job => Boolean(job.question || job.sign_in);
+export const waits = job => Boolean(job.question || job.sign_in);
 const status = job => waits(job) ? "Waiting for you" : job.live && phases[job.phase] || states[job.state];
 const tones = {interrupted: "amber", failed: "red", stopped: ""};
 const tone = job => waits(job) ? "amber" : tones[job.state] ?? "teal";

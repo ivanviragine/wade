@@ -319,6 +319,12 @@ def test_advice_is_visible_and_blockers_still_count(
     assert review["result"] == "findings"
     assert review["blockers"] == int(mode == "held")
     assert review["advisory"] == int(mode != "held")
+    # GitHub would merge it. Today follows the local review, like the PR's own page.
+    dev.pull.update(reviewDecision="APPROVED", mergeStateStatus="CLEAN")
+    (card,) = [c for c in cockpit.overview("client", offline=False, quota=None).cards if c.steps]
+    ready = "Ready to merge into integration"
+    assert card.headline == ("Changes requested" if mode == "held" else ready)
+    assert card.work.mergeable == (mode != "held")
     dev.pull["id"] = "replacement"
     assert "local findings" not in invoke("status")
     assert "local findings" not in invoke("today", "--offline")

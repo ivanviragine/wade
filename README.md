@@ -1074,8 +1074,8 @@ posted. The four commands support `--repo ALIAS`, `--offline` and `--json`.
 Use `--repo .` to see just this repository from any of its worktrees.
 
 Today keeps earlier merges out of the current queue unless there is new activity,
-an open task, parked work or another reason to act. Search the cockpit, select
-**PRs**, or use `wade status` to inspect the full observed list. Standup still
+an open task, parked work or another reason to act. Search the cockpit, open
+**earlier PRs**, or use `wade status` to inspect the full observed list. Standup still
 includes the evidence for the date you choose.
 
 WADE reads the tracker in the primary checkout's v3 settings, or GitHub
@@ -1119,11 +1119,20 @@ browser allows storage, your choice survives reloads at that local address.
 Select the WADE logo to return to **Today** and clear the filters.
 
 Open **Today** for the same queue as `wade today`, including changes made
-outside a WADE run. Your PR leads as **ready to merge** once GitHub allows the
-merge, the checks pass and the reviews are done. Filter by repository, search
-with `/`, or select a row to open its page with the checkout, parked notes, PR
-checks, status suggestion and review results. Back returns you to the same row.
-Other people's open PRs are listed too, after the work that waits for you.
+outside a WADE run. The first card says what to do next. Below it the work is
+in groups: **Waiting for you**, **WADE is working**, **In progress**, **To do**,
+**Open PRs from others** and **Done today**. Other checkouts and earlier PRs
+stay folded at the end.
+
+A line of dots shows how far each delivery or PR is, from the first change to
+the merge. Green stages are done, blue ones run, amber ones wait and red ones
+failed. When one click can take the next step, the row has a button for it,
+such as **Merge**, **Answer**, **Watch** or **See what failed**. Your PR leads as
+**ready to merge** once GitHub allows the merge, the checks pass and the
+reviews are done.
+
+Filter by repository, search with `/`, or select a row to open its page. Back
+returns you to the same row.
 **Standup** shows the evidence for each observation. Copying an
 update only puts text on your clipboard.
 
@@ -1150,9 +1159,10 @@ a new reading. Run history and token counts update with the main **Refresh**
 button. Start with `--quota TOOL/MODEL` for a model-specific capacity preview.
 `--offline` keeps local history available and skips account and capacity checks.
 
-A task's page lists the stages of its recipe, from the plan to cleanup, with
-the checks, findings and reviewers that each one waits for. The page offers
-only what fits the current stage. On a published PR that can be
+A task's page starts with where the work stands and what to do about it. Below
+that are the stages of its recipe, from the plan to cleanup, then the files that
+changed and the text of the task. Branches, commits and folders come last. The
+page offers only what fits the current stage. On a published PR that can be
 **Request review**, **Merge**, **Update and recheck** or **Clean up**. The
 stages after the PR come from GitHub. While the page is open and something
 is pending, it checks again every 45 seconds. Each task has its own address,

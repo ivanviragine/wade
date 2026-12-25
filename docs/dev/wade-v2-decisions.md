@@ -860,6 +860,23 @@ fewer readings. The CLI and every other page still read on demand.
 one behind newer merges. Open PRs of other people are listed on the page without
 an action. The terminal views keep to the developer's own work.
 
+**Group work by who has to act.** A ranked list with filters made the developer
+work out what was theirs. Today now says it: waiting for you, WADE is working, in
+progress, to do, done. The groups come from the kind of action that the shared
+ranking already picks, so the page and `wade today` cannot disagree. The filters
+went, because the groups answer the same questions.
+
+**Draw the stages from what Today already read.** A line of stages on each row
+shows how far the work is. It uses the saved run and the daily GitHub reading, so
+it costs no extra request. A work page still asks GitHub again before it offers a
+merge.
+
+**Say the reason, then the evidence.** A work page starts with one sentence and
+its button. The stages, the changed files and the task follow. Branches, commits
+and folders come last, since a developer needs them only when something is odd.
+Blockers use plain words in the terminal too: "CI is still running", not a GitHub
+status name.
+
 **Say ready to merge only when the merge agrees.** GitHub's own decision can be
 an approval while someone's latest review of the same commit asks for changes.
 `wade merge` stops there, so Today does too. A page of review threads that isn't

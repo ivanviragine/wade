@@ -21,6 +21,13 @@ from wade.services.project_setup import SETUP_ERRORS, resolve_target
 from wade.utils.filelock import file_lock
 from wade.utils.safe_state import state_file_present
 
+_REFUSED = {
+    "BEHIND": "The branch is behind its target.",
+    "BLOCKED": "GitHub's rules block the merge.",
+    "DIRTY": "The branch conflicts with its target.",
+    "UNKNOWN": "GitHub has not said yet whether this can merge.",
+}
+
 
 def blockers(health: PullHealth, review: ReviewStatus) -> list[str]:
     """What GitHub and the reviews still hold back. The task and target need `preview`."""
@@ -32,14 +39,22 @@ def blockers(health: PullHealth, review: ReviewStatus) -> list[str]:
         if pr.draft:
             blocked.append("A ready, open PR is required.")
         if health.checks not in (None, "SUCCESS"):
-            blocked.append(f"CI is {health.checks}.")
+            running = health.checks in ("PENDING", "EXPECTED")
+            blocked.append("CI is still running." if running else "CI failed.")
         if health.decision not in (None, "APPROVED"):
-            blocked.append(f"GitHub review decision is {health.decision}.")
+            asked = health.decision == "CHANGES_REQUESTED"
+            blocked.append(
+                "GitHub shows requested changes." if asked else "GitHub requires a review."
+            )
         if health.merge_state != "CLEAN" or health.mergeable != "MERGEABLE" or not health.method:
-            blocked.append(f"GitHub merge status is {health.merge_state}. Check host rules.")
+            status = str(health.merge_state)
+            blocked.append(
+                _REFUSED.get(status, f"GitHub does not allow the merge yet (status {status}).")
+            )
         if review.required:
             if review.missing:
-                blocked.append("Waiting for the current head from " + ", ".join(review.missing))
+                names = ", ".join(review.missing)
+                blocked.append(f"Waiting for {names} to review the latest commit.")
             if review.local_blockers:
                 blocked.append("Address the blocking Magoo findings in this PR's feedback.")
             if health.unresolved or health.truncated:

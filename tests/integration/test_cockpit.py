@@ -6,6 +6,7 @@ import json
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -78,7 +79,8 @@ def test_today_separates_old_merges_but_keeps_fresh_evidence_and_parked_work(
     assert "Check the rollout" in today["attention"][0]["reason"]
     assert "/pull/101" in cli("status", "--offline")
     view = cockpit.overview(".", offline=True, quota=None)
-    assert [p.key.number for c in view.cards if c.ended_earlier for p in c.work.pulls] == [101, 107]
+    earlier = [c for c in view.cards if c.group == "earlier"]
+    assert [p.key.number for c in earlier for p in c.work.pulls] == [101, 107]
     assert view.cards[0].action and "Check the rollout" in view.cards[0].action.reason
     assert "PR #102 merged" in view.standup.model_dump_json()
     assert "PR #101 merged" in cli("standup", "--offline", "--date", yesterday[:10])
@@ -118,8 +120,68 @@ def test_old_merge_with_unparked_edits_is_current(
     assert any(p["key"]["number"] == 107 for w in today["work"] for p in w["pulls"])
     view = cockpit.overview(".", offline=True, quota=None)
     (card,) = [c for c in view.cards if c.work.pulls]
-    assert not card.ended_earlier and card.action and "changes" in card.action.reason
+    assert card.group == "started" and card.action and "changes" in card.action.reason
     assert not any(r.events or r.checkpoint for r in card.work.local)
+
+
+def test_today_groups_the_work_and_shows_its_stage(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    git("switch", "-qc", "loose")
+    cli("repo", "add", "--as", "client")
+    now = datetime.now().astimezone().isoformat()
+
+    def opened(number: int, checks: str | None = "SUCCESS", **fields: Any) -> dict[str, Any]:
+        head = f"{number:040x}"
+        rollup = {"state": checks} if checks else None
+        return test_daily.pull(
+            number,
+            headRefName=f"b{number}",
+            headRefOid=head,
+            commits={"nodes": [{"commit": {"oid": head, "statusCheckRollup": rollup}}]},
+            changes={"nodes": []},
+            **fields,
+        )
+
+    peer = {"viewerDidAuthor": False, "author": {"login": "peer"}}
+    asked = {"nodes": [{"requestedReviewer": {"login": "dev"}}]}
+    test_daily.github(
+        monkeypatch,
+        [
+            opened(1, mergeStateStatus="CLEAN", reviewDecision="APPROVED"),
+            opened(2, "FAILURE"),
+            opened(3, "PENDING"),
+            opened(4, None, reviewDecision="REVIEW_REQUIRED"),
+            opened(5, isDraft=True),
+            opened(6, mergeStateStatus="DIRTY"),
+            opened(7, reviewRequests=asked, **peer),
+            opened(8, **peer),
+            opened(9, state="MERGED", mergedAt=now),
+            opened(10, state="CLOSED", closedAt=now),
+        ],
+    )
+    view = cockpit.overview("client", offline=False, quota=None)
+    found = {c.work.pulls[0].key.number: c for c in view.cards if c.work.pulls}
+    assert {n: (c.group, c.headline) for n, c in sorted(found.items())} == {
+        1: ("you", "Ready to merge into feature/payments"),
+        2: ("you", "CI failed"),
+        3: ("started", "CI is running"),
+        4: ("started", "GitHub requires a review"),
+        5: ("started", "Still a draft"),
+        6: ("started", "Conflicts with feature/payments"),
+        7: ("you", "Open"),
+        8: ("others", "Open"),
+        9: ("done", "Merged"),
+        10: ("done", "Closed without merging"),
+    }
+    names = ("Pull request", "CI", "PR review", "Merge")
+    assert all(tuple(s.label for s in c.steps) == names for c in found.values())
+    assert [s.state for s in found[2].steps] == ["done", "failed", "done", "next"]
+    assert [s.state for s in found[1].steps] == ["done", "done", "done", "waiting"]
+    # Today's commit in a checkout is done work, without stages of its own.
+    (loose,) = [c for c in view.cards if not c.work.pulls]
+    assert loose.group == "done" and not loose.steps
 
 
 def test_mixed_daily_work_matches_cli_without_launch_or_write(

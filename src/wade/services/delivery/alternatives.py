@@ -248,13 +248,16 @@ def compare(run: Run) -> Reply | None:
     return None
 
 
-def retained(run: Run) -> list[Run]:
-    """Collect only the option checkouts created for this PR, including earlier deliveries."""
+def retained(run: Run, history: list[Run] | None = None) -> list[Run]:
+    """Collect only the option checkouts created for this PR, including earlier deliveries.
+
+    Pass the repository's `history` when it was just read for several deliveries.
+    """
     pr = run.publication.confirmed
     if not pr or pr.key != run.pr:
         return []
     result = []
-    for saved in records.pr_runs(run.common, pr):
+    for saved in records.pr_runs(run.common, pr, history):
         if saved.phase != "published" or not saved.comparison:
             continue
         for choice in saved.comparison.options:

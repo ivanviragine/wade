@@ -335,7 +335,7 @@ def test_merge_requires_live_named_evidence_and_host_rules(
     assert "PENDING" in invoke(*MERGE, code=1)
     site.ci = "SUCCESS"
     site.state = "BLOCKED"
-    assert "BLOCKED" in invoke(*MERGE, code=1)
+    assert "GitHub's rules block the merge" in invoke(*MERGE, code=1)
     site.state = "CLEAN"
     site.decision = "REVIEW_REQUIRED"
     assert "REVIEW_REQUIRED" in invoke(*MERGE, code=1)
@@ -758,7 +758,7 @@ def test_feedback_rerequests_only_with_fresh_authority_and_room(
         assert "Requested codex" in invoke(*REVIEW, "--request")
     assert records.pr_budget(PR, None).heads == (old, site.head)
     assert len(site.requests) == 2
-    assert "current head" in invoke(*MERGE, code=1)
+    assert "review the latest commit" in invoke(*MERGE, code=1)
     site.codex(site.head)
     assert not json.loads(invoke(*MERGE, "--json"))["blockers"]
     assert len(json.loads(invoke(*REVIEW, "--json"))["reviews"]) == 2
