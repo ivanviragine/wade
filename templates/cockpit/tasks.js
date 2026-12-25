@@ -42,25 +42,28 @@ export function tasksPage() {
   if (state.data.offline) return muted("Run wade ui online to read your tasks.");
   const list = div("");
   let draw = () => {};
+  let rows;
   const show = page => {
-    const rows = div("");
+    const node = rows = div("");
     let live;
-    draw = () => rows.replaceChildren(...taskList(page));
+    draw = () => node.replaceChildren(...taskList(page));
     update = () => {
       const now = JSON.stringify(page.tasks.map(task => running({key: task.work})).map(job => job && describe(job)));
       if (now === live) return;
       live = now;
-      swap(rows, draw);
+      swap(node, draw);
     };
     update();
-    return [rows];
+    return [node];
   };
   const read = () => {
     const wanted = shown.project + " " + shown.state;
     list.replaceChildren(...last?.wanted === wanted ? show(last.page) : [muted("Reading tasks…")]);
     load(list, "tasks", {action: "list", project: shown.project, state: shown.state}, page => {
+      // Replacing identical rows could swallow a click or a scroll that is under way.
+      const same = rows?.isConnected && last?.wanted === wanted && JSON.stringify(last.page) === JSON.stringify(page);
       last = {wanted, page};
-      return show(page);
+      return same ? null : show(page);
     });
   };
   const filter = textField(shown.filter, value => { shown.filter = value; draw(); });

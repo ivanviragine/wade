@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 
 from tests.integration import (
     test_daily,
@@ -89,9 +89,18 @@ def test_going_back_returns_to_the_same_row(host: Host, page: Api, tab: Any) -> 
             rows.nth(12).click()
             expect(web.get_by_role("button", name="Start task")).to_be_visible()
             assert scrolled(web) == 0
+            held: list[Route] = []
+            web.route("**/api/tasks", held.append)
             leave()
             expect(rows.nth(12)).to_be_focused()
             assert scrolled(web) == place
+            # The tracker answers with the same tasks. The row stays under the pointer.
+            row = rows.nth(12).element_handle()
+            with web.expect_response("**/api/tasks"):
+                held.pop().continue_()
+            web.unroute("**/api/tasks")
+            web.wait_for_timeout(100)
+            assert row.evaluate("node => node === document.activeElement")
         # A new visit starts at the top.
         web.get_by_role("button", name="Today", exact=True).click()
         expect(web.locator("#title")).to_be_focused()
@@ -107,7 +116,9 @@ def test_going_back_returns_to_the_same_row(host: Host, page: Api, tab: Any) -> 
         expect(rows.nth(12)).to_be_focused()
         assert scrolled(web) == place
 
+        tracker(host).create_task("Added meanwhile", "One more.", [])
         web.get_by_role("button", name="Tasks", exact=True).click()
+        expect(rows).to_have_count(19)
         web.get_by_label("Open by ID").fill("#42")
         web.get_by_role("button", name="Open", exact=True).click()
         expect(web.locator("#title")).to_have_text("Duplicate retries")
