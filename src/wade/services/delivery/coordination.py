@@ -297,6 +297,13 @@ def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
             f"{action} a full review of {pr.url} at {pr.head[:10]} → {pr.base}{follow}? "
             f"{spent}/{budget.limit} used. {magoo.describe(plan.method())}",
             _command(run),
+            f"Run a full review of PR #{pr.key.number} on this computer? "
+            + (
+                f"All {budget.limit} rounds are used, so this adds one."
+                if extend
+                else f"This is round {spent + 1} of {budget.limit}."
+            )
+            + f" {magoo.describe(plan.method())}",
         ):
             return "Review declined. The PR stays ready."
     before = published.inspect(pr.key)
@@ -347,6 +354,8 @@ def request(run: Run, health: PullHealth, *, launch: bool = False) -> str:
             f"{action} {names} on {pr.url} at {pr.head[:10]} → {pr.base} "
             f"({view.rounds}/{view.limit} rounds used)?",
             _command(run),
+            f"Request a review of PR #{pr.key.number} from {names}?"
+            + (f" All {view.limit} rounds are used, so this adds one." if extend else ""),
         ):
             return "Review request declined. The PR stays ready."
     sent: list[str] = []

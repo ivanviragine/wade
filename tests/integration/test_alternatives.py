@@ -350,7 +350,7 @@ def test_retained_branches_require_separate_merge_cleanup_approval(
     assert a.checkout.exists() and b.checkout.exists() and not run.checkout.exists()
     assert b.head and b.head in host.prompt.call_args.args[0]
 
-    def edit(prompt: str, continuation: str) -> bool:
+    def edit(prompt: str, continuation: str, *_: str) -> bool:
         assert "comparison" in prompt and "--cleanup" in continuation
         (a.checkout / "personal.txt").write_text("mine")
         return True

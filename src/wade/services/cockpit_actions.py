@@ -598,4 +598,6 @@ def settle(project: Registration, reply: Reply) -> str:
     job = jobs.current()
     while reply.kind == "decision" and job and job.run_id:
         reply = flow.resume(records.load(project.common_dir, job.run_id))
+    if job and job.run_id:  # Declining the launch leaves no run behind.
+        job.unfinished = reply.kind != "published"
     return reply.message

@@ -267,6 +267,13 @@ def test_the_count_leaves_out_idle_checkouts(project: Path, tab: Any) -> None:
     with CockpitServer("client", offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
         expect(web.locator(".quiet summary")).to_have_text("2 other checkouts")
         expect(web.locator(".group")).to_have_text("In progress1")
+        # Standup explains Today, so it opens from there and leads back.
+        places = web.get_by_role("navigation", name="Workspace").get_by_role("button")
+        expect(places).to_have_text(["Today", "Tasks", "Plans", "Usage", "Settings"])
+        web.get_by_role("button", name="View standup").click()
+        expect(web.get_by_role("heading", level=1)).to_have_text("Standup")
+        expect(places.first).to_have_attribute("aria-current", "true")
+        web.locator("#back").click()
         web.locator(".quiet summary").click()
         row = web.locator(".quiet .work").nth(1)
         row.click()

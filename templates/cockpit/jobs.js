@@ -21,7 +21,7 @@ const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|C
 // Keep no details from an earlier read. An exclusion may be why it left the list.
 const unlisted = {
   project: "WADE", label: "Action", subject: "No longer listed", live: false, state: "interrupted",
-  question: null, sign_in: null, terminal: null, facts: [], steps: [], work: "", plan: null, applied: false, task: null, branch: null,
+  question: null, sign_in: null, terminal: null, facts: [], steps: [], work: "", plan: null, applied: false, unfinished: false, task: null, branch: null,
   pr: null,
   message: "WADE no longer lists this action. Check the task for its current state.",
 };
@@ -56,9 +56,11 @@ function leave() {
 }
 
 export const waits = job => Boolean(job.question || job.sign_in);
-const status = job => waits(job) ? "Waiting for you" : job.live && phases[job.phase] || states[job.state];
+const paused = job => job.state === "done" && job.unfinished;
+const status = job => waits(job) ? "Waiting for you" : job.live && phases[job.phase]
+  || (paused(job) ? "Paused" : states[job.state]);
 const tones = {interrupted: "amber", failed: "red", stopped: ""};
-const tone = job => waits(job) ? "amber" : tones[job.state] ?? "teal";
+const tone = job => waits(job) || paused(job) ? "amber" : tones[job.state] ?? "teal";
 export const describe = job => ({text: status(job), tone: tone(job)});
 // Running first, then the latest result.
 export const jobById = id => jobs.find(job => job.id === id);
@@ -141,7 +143,8 @@ export function questionForm(job) {
   output.setAttribute("role", "status");
   const reply = value => send("answer", {job: job.id, answer: {question: asked.id, ...value}}, area, output);
   area.append(el("legend", "", "WADE needs your answer"),
-    ...asked.notes.map(note => el("pre", "note", note)), el("p", "ask", asked.text));
+    ...asked.notes.map(note => el("pre", "note", note)), el("p", "ask", asked.text),
+    asked.details && el("details", "exact", el("summary", "", "Exact details"), el("p", "ask", asked.details)));
   if (asked.kind === "confirm") {
     area.append(div("actions",
       action("primary", () => reply({approved: true}), (asked.text.match(verbs) || ["Yes"])[0]),
@@ -216,12 +219,45 @@ async function showTerminal(job) {
   }
 }
 
+// The page of what an action made.
+const placeOf = job => job.plan ? "plan/" + job.project + "/" + job.plan
+  : job.task && "task/" + job.project + "/" + encodeURIComponent(job.task);
+
+let fading;
+function hideToast() {
+  clearTimeout(fading);
+  $("#toast").hidden = true;
+}
+
+// Say how it ended without asking for one more click.
+function toast(job) {
+  const box = $("#toast");
+  const close = action("close", hideToast, icon("close"));
+  close.setAttribute("aria-label", "Dismiss");
+  box.replaceChildren(icon(job.state === "done" ? "check" : "close"), div("", el("strong", "", job.label + " · " + status(job)),
+    job.message && el("p", "prose muted", job.message)), close);
+  box.hidden = false;
+  const fade = () => { clearTimeout(fading); fading = setTimeout(hideToast, 12_000); };
+  box.onmouseenter = box.onfocusin = () => clearTimeout(fading);
+  box.onmouseleave = box.onfocusout = fade;
+  fade();
+}
+
+// A failure or paused work holds something to read, so its panel stays open. Whoever said no
+// or pressed Stop knows how it ended.
+const settledWell = job => job.state === "stopped" || job.state === "done" && !job.unfinished;
+function finish(job) {
+  const place = job.state === "done" && placeOf(job);
+  leave();
+  if (place && location.hash !== "#/" + place) go(place);
+  toast(job);
+}
+
 function showPanel() {
   const job = jobs.find(item => item.id === current);
   if (!dialog.open || !job) return;
   $("#job-kind").textContent = job.project + " · " + job.label;
-  const place = job.plan ? "plan/" + job.project + "/" + job.plan
-    : job.task && "task/" + job.project + "/" + encodeURIComponent(job.task);
+  const place = placeOf(job);
   const visit = () => { leave(); go(place); };
   const name = job.plan ? "Open plan" : "Open task";
   redraw("head", JSON.stringify([job.subject, status(job), job.branch, job.pr, place]), $("#job-head"), () => [
@@ -273,6 +309,8 @@ export async function poll() {
     jobs = next;
     failures = 0;
     showPanel();
+    const over = ended.find(job => job.id === current);
+    if (over && dialog.open && settledWell(over) && !observers.has(over.id) && !followers.has(over.id)) finish(over);
     changed();
     for (const [id, show] of observers) {
       const job = jobById(id);
@@ -305,12 +343,13 @@ export async function openJob(id) {
   await poll();
 }
 
-// Resolve with the finished action, whether or not its panel stays open.
+// Resolve with the finished action, whether or not its panel stays open. The caller shows how it
+// ended, so the panel closes unless it holds the reason for a failure.
 export async function follow(id) {
   const ended = new Promise(resolve => followers.set(id, resolve));
   await openJob(id);
   const job = await ended;
-  if (job.state === "done" && current === id) leave();
+  if (settledWell(job) && current === id) leave();
   return job;
 }
 

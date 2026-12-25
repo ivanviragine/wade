@@ -443,6 +443,8 @@ def perform(op: PlanOperation) -> str:
     if session.declined:
         raise jobs.DeclinedError("No tasks created. The plan stays on this computer.")
     if plan.phase != "ready":
+        if job := jobs.current():
+            job.unfinished = True
         return plan.feedback or "The plan is saved. Continue it when you are ready."
     if plan.publication:
         return "Tasks created. Start them from the plan."

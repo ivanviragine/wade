@@ -24,6 +24,7 @@ class Question(Settings):
     id: str = Field(default_factory=lambda: uuid4().hex, pattern=r"^[a-f0-9]{32}$")
     kind: Literal["confirm", "text", "choose", "pick"]
     text: str
+    details: str = ""  # The exact wording of an approval that `text` says in plain words.
     options: tuple[str, ...] = ()
     selected: tuple[int, ...] = ()
     optional: bool = False
@@ -168,6 +169,7 @@ class Job(BaseModel):
     created_list: str | None = None  # Where a ClickUp task went.
     created_custom_id: str | None = None
     applied: bool = False  # The plan now holds the edit that this action carried.
+    unfinished: bool = False  # It ended without an error, but its delivery or plan is still open.
     branch: str | None = None
     message: str = ""
 

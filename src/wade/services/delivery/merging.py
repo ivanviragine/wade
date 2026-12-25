@@ -186,6 +186,8 @@ def remove_checkout(run: Run, *, continuation: str) -> str:
         f"Remove clean task checkout {run.checkout} and its local branch {run.branch} "
         f"at {run.head}?{warning} Keep the remote branch and run history.",
         continuation,
+        f"Remove the local copy of this merged work?{warning} "
+        "The branch on GitHub and the history stay.",
     ):
         return "Kept the local checkout."
     # Finish network reads first. Serialize the last local checks and removal
@@ -226,6 +228,8 @@ def _cleanup_options(run: Run) -> str:
         "Remove these clean comparison checkouts and local branches? "
         "This includes work you chose not to publish.\n" + names,
         _command(run, True),
+        "Remove the proposals you did not choose? Their local copies and branches go. "
+        "Nothing else has that work.",
     ):
         return " Kept the comparison branches."
     _merged(run)
@@ -248,10 +252,14 @@ def merge(run: Run, health: PullHealth, offer: MergePreview, *, cleanup: bool) -
             extra = f" GitHub allows merging with {health.unresolved} open discussions."
         if health.truncated:
             extra += " Partial GitHub history. Inspect earlier review activity before approving."
+        closes = offer.reference if not offer.reference.startswith("Refs ") else ""
         if not approval.confirm_action(
             f"Merge {pr.url} at {pr.head} into {pr.base} at {offer.base_head} "
             f"using {offer.method} ({offer.reference})?{extra}",
             _command(run, cleanup),
+            f"Merge PR #{pr.key.number} into {pr.base}?"
+            + (f" {closes}." if closes else "")
+            + extra,
         ):
             return "Merge declined."
         current = published.inspect(pr.key)

@@ -70,10 +70,11 @@ class Plans:
         replies = iter(answers)
         self.asked = []
 
-        def confirm(question: str, default: bool = False) -> bool:
+        def confirm(question: str, default: bool = False, details: str = "") -> bool:
             job = jobs.current()
             assert job
-            self.asked.append((question, {fact.label: fact.value for fact in job.facts}))
+            asked = f"{question}\n{details}".strip()  # The page shows both.
+            self.asked.append((asked, {fact.label: fact.value for fact in job.facts}))
             return next(replies)
 
         common = personal.by_alias("client").common_dir

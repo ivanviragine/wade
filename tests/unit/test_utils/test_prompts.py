@@ -12,6 +12,7 @@ import typer
 from questionary.prompts.common import InquirerControl
 
 from wade.models.job import Answer, Question
+from wade.services import approval
 from wade.ui import prompts
 from wade.ui.prompts import _enable_choice_wrapping, confirm, select
 
@@ -192,3 +193,14 @@ class TestRemoteAnswers:
         self.reply(asked)
         prompts.confirm("Merge?")
         assert not asked[-1].notes and not capsys.readouterr().out
+
+    def test_the_page_leads_with_a_plain_question_and_keeps_the_exact_one(
+        self, asked: list[Question], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(approval, "under_agent", lambda: False)
+        self.reply(asked)
+        exact = "Merge PR 107 at abc123 into main?"
+        assert approval.confirm_action(exact, "wade merge", "Merge PR #107?")
+        assert (asked[-1].text, asked[-1].details) == ("Merge PR #107?", exact)
+        assert approval.confirm_action(exact, "wade merge")
+        assert (asked[-1].text, asked[-1].details) == (exact, "")

@@ -1,6 +1,7 @@
 // The tasks of each repository, read from its own tracker.
+import {request} from "./api.js";
 import {
-  action, area, div, el, field, heading, icon, link, muted, select, span, status, subhead, tag, textField, when,
+  action, area, div, el, field, heading, icon, link, muted, select, sentence, span, status, subhead, tag, textField, when,
 } from "./dom.js";
 import {describe, jobById, openJob, running, runningTag} from "./jobs.js";
 import {begin, hold, launcher, load} from "./launch.js";
@@ -95,16 +96,34 @@ function taskList({project, tracker, tasks, more}) {
       : [div("panel-body", muted(more ? "None of these " + tasks.length + " tasks match. Open an older one by its ID." : "None of these tasks match."))])];
 }
 
+// Notes that WADE's tools leave on a task. They say nothing about the work itself.
+const internal = /^(planned|implemented|review-addressed)-(by|model):/i;
+const labelTag = name => tag(/^complexity:\s*\S/i.test(name)
+  ? sentence(name.replace(/^complexity:\s*/i, "").replace(/[-_]/g, " ").toUpperCase()) : name);
+const shownLabels = labels => labels.filter(name => !internal.test(name));
+const MOST_LABELS = 3;
+function labelTags(labels) {
+  const kept = shownLabels(labels);
+  const rest = kept.slice(MOST_LABELS);
+  const more = rest.length > 0 && tag("+" + rest.length);
+  if (more) more.title = rest.join(", ");
+  return [...kept.slice(0, MOST_LABELS).map(labelTag), more];
+}
+
 function taskRow(project, task) {
   const job = running({key: task.work});
-  return opener("work", "task/" + taskPath(project, task.id), span("badge", icon(job ? "refresh" : "task")),
+  return opener("work", "task/" + taskPath(project, task.id), span("badge" + (job ? " live" : ""), icon(job ? "refresh" : task.state === "closed" ? "check" : "task")),
     span("summary", span("work-title", task.title),
       span("meta", runningTag(job), span("repo", task.label), task.state === "closed" && tag("Closed"),
-        cardFor(task.work) && tag("In Today", "teal"), ...task.labels.map(name => tag(name)),
+        cardFor(task.work) && tag("In Today", "teal"), ...labelTags(task.labels),
         task.updated && muted(when(task.updated)))), icon("right"));
 }
 
 export function taskPage(alias, id) {
+  // The list or Today may know the title already. The tracker confirms it.
+  const listed = last?.page.project === alias && last.page.tasks.find(task => task.id === id);
+  const card = state.data.cards.find(({work}) => work.task?.key.task_id === id && work.project === alias);
+  heading(listed?.title || card?.work.task.title || "Task");
   const body = div("", muted("Reading this task…"));
   load(body, "tasks", {action: "read", project: alias, task: id || ""}, page => [drawTask(page)]);
   return body;
@@ -115,19 +134,20 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target}
   const card = cardFor(task.work);
   const busy = card?.work.local.some(row => row.delivery);
   const next = el("section", "panel panel-body");
-  const today = tone => div("actions", action(tone, () => go("work/" + card.key), icon("today"), "Open in Today"));
+  const today = tone => action(tone, () => go("work/" + card.key), icon("today"), "Open in Today");
+  const plan = () => action("secondary", () => go("plan-task/" + taskPath(project, task.id)), icon("plans"), "Plan first");
   // Offer nothing else while an action already works on this task.
   const inProgress = job => [
     div("between", el("h2", "", job.label), runningTag(job)), muted("WADE is already working on this task."),
     div("actions", action("primary", () => openJob(job.id), icon("arrow"), job.question ? "Answer" : "Open")),
   ];
   const idle = () => [
-    ...card ? [el("p", "", busy ? "WADE is already delivering this task." : "This task is part of today's work."),
-      today(busy ? "primary" : "secondary")] : [],
-    ...!target ? [muted("This task is closed. Reopen it in the tracker to work on it.")] : busy ? []
-      : [launcher(target, project + " " + task.id, "Start task"),
-        div("actions", action("secondary", () => go("plan-task/" + taskPath(project, task.id)), icon("plans"), "Plan first")),
-        muted("WADE shows the plan, tools and checks first. Nothing starts before you approve it.")],
+    el("h2", "", busy ? "WADE is delivering this task" : target ? "Ready to start" : "This task is closed"),
+    ...busy ? [div("actions", today("primary"))]
+      : !target ? [muted("Reopen it in the tracker to work on it.")]
+        : [launcher(target, project + " " + task.id, "Start task", "primary", plan()),
+          muted("WADE shows the plan, tools and checks first. Nothing starts before you approve it.")],
+    ...card && !busy ? [div("actions", today("text-button"))] : [],
   ];
   let live;
   update = () => {
@@ -139,11 +159,48 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target}
   };
   update();
   return div("", div("work-head", span("meta", span("repo", project), tag(task.state === "closed" ? "Closed" : "Open"),
-    ...task.labels.map(name => tag(name))), url && div("refs", link(tracker + " · " + task.label, url))),
-  div("layout", div("stack", next, el("section", "panel panel-body", subhead("task", "Description"),
-    body.trim() ? el("p", "prose", body) : muted("No description."))),
-  needs.length > 0 && el("aside", "rail", el("section", "panel panel-body", subhead("link", "Depends on"),
+    ...shownLabels(task.labels).map(labelTag)), url && div("refs", link(tracker + " · " + task.label, url))),
+  div("layout task-layout", el("section", "panel panel-body", subhead("task", "Description"),
+    body.trim() ? el("p", "prose", body) : muted("No description.")),
+  el("aside", "rail", next, needs.length > 0 && el("section", "panel panel-body", subhead("link", "Depends on"),
     ...needs.map(ref => muted(ref))))));
+}
+
+// The labels that open tasks already use. Typing still works for any other.
+function labelField() {
+  const names = () => kept.labels.split(",").map(name => name.trim()).filter(Boolean);
+  const input = textField(kept.labels, value => { kept.labels = value; draw(); });
+  const box = div("label-choices");
+  let known = [];
+  function draw() {
+    const picked = new Set(names());
+    box.replaceChildren(...known.map(name => {
+      const chip = action("label-choice", () => {
+        const on = picked.has(name);
+        kept.labels = (on ? names().filter(other => other !== name) : [...names(), name]).join(", ");
+        input.value = kept.labels;
+        draw();
+        [...box.children].find(node => node.textContent === name)?.focus();
+      }, name);
+      chip.setAttribute("aria-pressed", String(picked.has(name)));
+      return chip;
+    }));
+  }
+  const count = tasks => {
+    const uses = new Map();
+    // A comma separates two labels here, so a name that has one can only be set in the tracker.
+    const names = tasks.flatMap(task => shownLabels(task.labels)).filter(name => !name.includes(","));
+    for (const name of names) uses.set(name, (uses.get(name) || 0) + 1);
+    known = [...uses].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([name]) => name);
+    draw();
+  };
+  const project = kept.project;
+  if (last?.page.project === project) count(last.page.tasks);
+  else {
+    request("tasks", {action: "list", project, state: "open"})
+      .then(page => { if (kept.project === project) count(page.tasks); }, () => {});
+  }
+  return div("", field("Labels", input, "Pick below or type them, separated by commas."), box);
 }
 
 export function newTaskPage() {
@@ -160,15 +217,21 @@ export function newTaskPage() {
   title.required = true;
   const text = area(kept.body, 10, value => { kept.body = value; });
   text.maxLength = 64_000;
+  let labels = labelField();
   const form = el("fieldset", "plan-fields", field("Title", title), field("Description", text),
-    field("Labels", textField(kept.labels, value => { kept.labels = value; }), "Separate them with commas."),
+    labels,
     div("actions", action("primary", () => {
       if (!title.reportValidity()) return;
       begin("tasks", {action: "create", project: kept.project, draft: {title: kept.title, body: kept.body,
         labels: kept.labels.split(",").map(name => name.trim()).filter(Boolean)}}, form, output, kept);
     }, icon("arrow"), "Create task")), muted("WADE shows the tracker and asks before it creates anything."));
   const page = el("section", "panel panel-body plan-form",
-    repository(kept.project, name => { kept.project = name; }), form, last, output);
+    repository(kept.project, name => {
+      kept.project = name;
+      const other = labelField();
+      labels.replaceWith(other);
+      labels = other;
+    }), form, last, output);
   // The task has its own page as soon as the tracker confirms its number.
   update = () => {
     const job = jobById(kept.job);

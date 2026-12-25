@@ -81,13 +81,36 @@ def test_start_type_and_finish_a_task_without_leaving_the_page(
             expect(panel).to_contain_text("Ready for review")
             assert web.evaluate("!location.hash && !document.cookie")
             panel.get_by_role("button", name="Finish session").click()
-            expect(panel.locator("#job-head")).to_contain_text("Finished")
-            panel.get_by_role("button", name="Back to work").click()
+            expect(web.locator("#toast")).to_contain_text("Finished")
+            expect(panel).to_be_hidden()
             expect(web.locator("#running")).to_be_hidden()
 
     job = deliver(page, monkeypatch, visit)
     assert job.state == "done"
     assert (host.saved().checkout / "fix.py").read_text() == "typed in the page\n"
+
+
+def test_paused_work_keeps_its_reason_on_screen(
+    host: Host, page: Api, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_writer(host.root, monkeypatch, "echo first > fix.py\n")  # It never submits.
+
+    def visit(job_id: str) -> None:
+        with tab(page.server) as web:
+            web.locator("#running button").click()
+            panel = web.locator("#job")
+            panel.get_by_role("button", name="Start").click()
+            expect(panel.locator("#job-head")).to_contain_text("Paused")
+            assert not page.job(job_id)["live"]
+            expect(panel.locator("#job-message .callout")).to_contain_text("wade resume")
+            web.wait_for_timeout(1500)  # Another poll later it is still there.
+            expect(panel.locator("#job-message .callout")).to_be_visible()
+            expect(web.locator("#toast")).to_be_hidden()
+            panel.get_by_role("button", name="Back to work").click()
+            expect(panel).to_be_hidden()
+
+    job = deliver(page, monkeypatch, visit)
+    assert job.state == "done" and job.unfinished and host.saved().phase == "parked"
 
 
 def test_two_tasks_run_while_one_waits_and_the_other_is_stopped(
@@ -115,10 +138,10 @@ def test_two_tasks_run_while_one_waits_and_the_other_is_stopped(
         expect(field).to_have_value("Keep / what I typed")
         expect(field).to_be_focused()
         web.get_by_role("button", name="Continue").click()
-        for page in (web, other):
-            expect(page.locator("#job")).to_contain_text("Finished")
+        for page in (web, other):  # Nobody has to close a panel that has nothing left to ask.
+            expect(page.locator("#toast")).to_contain_text("Finished")
+            expect(page.locator("#job")).to_be_hidden()
         assert (host.root.parent / "answer").read_text() == "Keep / what I typed"
-        web.get_by_role("button", name="Back to work").click()
         expect(strip).to_have_count(1)
         strip.click()
         expect(web.locator("#job-screen iframe")).to_be_visible()
@@ -127,8 +150,8 @@ def test_two_tasks_run_while_one_waits_and_the_other_is_stopped(
         assert jobs.live(reload(busy))
         web.get_by_role("button", name="Stop", exact=True).click()
         web.locator("#job .danger").click()
-        expect(web.locator("#job-head")).to_contain_text("Stopped")
-        expect(web.locator("#job-screen")).to_be_hidden()
+        expect(web.locator("#toast")).to_contain_text("Stopped")
+        expect(web.locator("#job")).to_be_hidden()
     assert reload(busy).state == "stopped"
 
 
@@ -194,11 +217,19 @@ def test_a_task_page_guides_the_published_pr_to_its_merge(
             web.get_by_role("button", name="Merge").click()
             panel = web.locator("#job")
             expect(panel).to_contain_text("What this action will do")
+            expect(panel.locator("dl")).to_contain_text("Passed")
+            # The question is one plain sentence. The exact commits are one click away.
+            asked = panel.locator(".question > .ask")
+            expect(asked).to_have_text("Merge PR #107 into integration?")
+            exact = panel.get_by_text("https://github.com/example/test/pull/107 at")
+            expect(exact).to_be_hidden()
+            panel.get_by_text("Exact details").click()
+            expect(exact).to_contain_text(site.head)
             panel.get_by_role("button", name="Merge").click()
             expect(panel).to_contain_text("Remove clean task checkout")
             panel.get_by_role("button", name="No").click()
-            expect(panel).to_contain_text("Kept the local checkout")
-            panel.get_by_role("button", name="Back to work").click()
+            expect(web.locator("#toast")).to_contain_text("Kept the local checkout")
+            expect(panel).to_be_hidden()
             # The finished action refreshes the page by itself.
             expect(steps.filter(has_text="Clean up")).to_have_class("is-waiting")
             expect(web.get_by_role("button", name="Clean up")).to_be_visible()
@@ -233,15 +264,15 @@ def test_plan_a_task_then_build_and_merge_it(
             panel.get_by_role("button", name="Plan", exact=True).click()
             expect(web.locator("#job-screen iframe")).to_be_visible()
             panel.get_by_role("button", name="Finish session").click()
-            expect(panel).to_contain_text("Plan reviewed.")
-            panel.get_by_role("button", name="Open plan").click()
-            assert "#/plan/client/" in web.url
+            expect(web.locator("#toast")).to_contain_text("Plan reviewed.")
+            expect(panel).to_be_hidden()
+            web.wait_for_url("**/#/plan/client/**")
             # The task already exists, so nothing needs to be published first.
             expect(web.locator("#view")).to_contain_text("#107" if host.pull else "Ready")
             web.get_by_role("button", name="Start implementation").click()
             panel.get_by_role("button", name="Start", exact=True).click()
-            expect(panel).to_contain_text("Ready for review")
-            panel.get_by_role("button", name="Back to work").click()
+            expect(web.locator("#toast")).to_contain_text("Ready for review")
+            expect(panel).to_be_hidden()
             web.get_by_role("button", name="Today").click()
             web.get_by_role("button", name="Duplicate retries").first.click()
             site.codex(site.head)
@@ -251,7 +282,7 @@ def test_plan_a_task_then_build_and_merge_it(
             web.get_by_role("button", name="Merge").click()
             panel.get_by_role("button", name="Merge").click()
             panel.get_by_role("button", name="Remove").click()
-            expect(panel).to_contain_text("Finished")
+            expect(web.locator("#toast")).to_contain_text("Finished")
 
     work_through(monkeypatch, visit)
     assert host.pull["state"] == "MERGED"
@@ -274,13 +305,13 @@ def test_write_edit_and_publish_a_plan(
             expect(web.get_by_label("What should this accomplish?")).to_have_value("Safer retries")
             web.get_by_role("button", name="Plan", exact=True).click()
             panel.get_by_role("button", name="No", exact=True).click()
-            panel.get_by_role("button", name="Back to work").click()
+            expect(panel).to_be_hidden()
             leaving = "dispatchEvent(new Event('beforeunload', {cancelable: true}))"
             assert not web.evaluate(leaving)  # Declined, so the brief is still unsent.
             web.get_by_role("button", name="Plan", exact=True).click()
             panel.get_by_role("button", name="Plan", exact=True).click()
-            expect(panel).to_contain_text("Plan reviewed.")
-            panel.get_by_role("button", name="Open plan").click()
+            expect(web.locator("#toast")).to_contain_text("Plan reviewed.")
+            expect(panel).to_be_hidden()
             expect(web.get_by_role("heading", level=1)).to_have_text("Safer retries")
             other = web.context.new_page()  # A second tab edits the same version.
             other.goto(ui.url)
@@ -294,8 +325,8 @@ def test_write_edit_and_publish_a_plan(
             field.fill(field.input_value().replace("a cap", "a strict cap"))
             web.get_by_role("button", name="Review these changes").click()
             panel.get_by_role("button", name="Yes").click()  # The recipe has only one round.
-            expect(panel).to_contain_text("Plan reviewed.")
-            panel.get_by_role("button", name="Open plan").click()
+            expect(web.locator("#toast")).to_contain_text("Plan reviewed.")
+            expect(panel).to_be_hidden()
             web.get_by_text("Full plan").first.click()
             expect(web.locator(".plan-text").first).to_contain_text("a strict cap")
             # A refused edit comes back beside the plan, even though the action saved a new version.
@@ -328,8 +359,8 @@ def test_write_edit_and_publish_a_plan(
             expect(row).to_contain_text("Waiting for you")
             other.close()
             panel.get_by_role("button", name="Create").click()
-            expect(panel).to_contain_text("Tasks created")
-            panel.get_by_role("button", name="Open plan").click()
+            expect(web.locator("#toast")).to_contain_text("Tasks created")
+            expect(panel).to_be_hidden()
             expect(web.locator("#view")).to_contain_text("Start after")
             expect(web.get_by_role("button", name="Start implementation")).to_have_count(2)
 
@@ -341,6 +372,8 @@ def test_write_a_task_and_choose_how_to_start_it(
     host: Host, page: Api, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(github, "find", lambda *_: None)
+    labels = ["planned-model:opus", "complexity:easy", "bug", "docs", "later"]
+    tracker(host).create_task("Trim the log", "Keep one week.", labels)
 
     def visit(ui: CockpitServer) -> None:
         with tab(ui) as web:
@@ -349,19 +382,26 @@ def test_write_a_task_and_choose_how_to_start_it(
             web.get_by_role("button", name="Tasks", exact=True).click()
             rows = web.locator(".list .work")
             expect(rows.first).to_be_visible()
+            # Only labels that say something about the work, and only a few of them.
+            row = rows.filter(has_text="Trim the log")
+            expect(row).to_contain_text("Easy")
+            expect(row).to_contain_text("+1")
+            expect(row).not_to_contain_text("planned-model")
             web.get_by_label("Filter this list").fill("nothing like this")
             expect(web.locator("#view")).to_contain_text("None of these tasks match")
             web.get_by_label("Filter this list").fill("")
             web.get_by_role("button", name="New task").click()
             web.get_by_label("Title").fill("Explain retries")
             web.get_by_label("Description").fill("Say why a timeout is tried again.")
-            web.get_by_label("Labels").fill("complexity:easy")
+            # Labels that other tasks use are one click away. Any other can be typed.
+            web.get_by_role("button", name="complexity:easy").click()
+            expect(web.get_by_label("Labels")).to_have_value("complexity:easy")
             web.get_by_role("button", name="Refresh", exact=True).click()
             expect(web.locator("#fresh")).to_contain_text("Updated")
             expect(web.get_by_label("Title")).to_have_value("Explain retries")
             web.get_by_role("button", name="Create task").click()
             panel.get_by_role("button", name="No", exact=True).click()
-            panel.get_by_role("button", name="Back to work").click()
+            expect(panel).to_be_hidden()
             expect(web.locator("#view")).to_contain_text("No tracker changes")
             web.get_by_role("button", name="Create task").click()
             expect(panel.locator("dl")).to_contain_text("Say why a timeout is tried again.")
@@ -370,10 +410,10 @@ def test_write_a_task_and_choose_how_to_start_it(
             expect(web.get_by_label("Title")).to_be_disabled()
             web.locator("#view").get_by_role("button", name="Open", exact=True).click()
             panel.get_by_role("button", name="Create", exact=True).click()
-            expect(panel).to_contain_text("Created #")
-            panel.get_by_role("button", name="Open task").click()
+            expect(web.locator("#toast")).to_contain_text("Created #")
+            expect(panel).to_be_hidden()
             expect(title).to_have_text("Explain retries")
-            assert "#/task/client/" in web.url
+            web.wait_for_url("**/#/task/client/**")
             web.reload()
             expect(title).to_have_text("Explain retries")
             web.get_by_text("Recipe and optional actions").click()
@@ -389,13 +429,13 @@ def test_write_a_task_and_choose_how_to_start_it(
             expect(panel).to_contain_text("Start feature on wade/")
             expect(panel.locator("dl")).to_contain_text("work from the brief")
             panel.get_by_role("button", name="No", exact=True).click()
-            panel.get_by_role("button", name="Back to work").click()
+            expect(panel).to_be_hidden()
             web.get_by_role("button", name="Plan first").click()
             expect(title).to_have_text("New plan")
             expect(web.locator(".plan-form")).to_contain_text("Explain retries")
 
     work_through(monkeypatch, visit)
-    assert len(tracker(host).list_tasks()) == 3
+    assert len(tracker(host).list_tasks()) == 4
 
 
 def test_link_and_delivery_offer_their_own_trackers(source: Host, page: Api, tab: Any) -> None:
@@ -482,8 +522,8 @@ def test_ask_ask_and_answer_it_in_the_page(
             web.get_by_label("Model ID").select_option("claude-opus-5.6")
             web.get_by_role("button", name="Save as default").click()
             panel.get_by_role("button", name="Yes").click()
-            expect(panel).to_contain_text("Saved your default assistant.")
-            panel.get_by_role("button", name="Back to work").click()
+            expect(web.locator("#toast")).to_contain_text("Saved your default assistant.")
+            expect(panel).to_be_hidden()
             expect(web.get_by_label("Model ID")).to_have_value("claude-opus-5.6")
             expect(web.get_by_label("Your question")).to_have_value(
                 "What can I finish before lunch?"
@@ -501,8 +541,8 @@ def test_ask_ask_and_answer_it_in_the_page(
             web.get_by_label("Your question").fill("And after lunch?")
             web.locator("#running").get_by_role("button").click()
             panel.get_by_role("button", name="Close session").click()
-            expect(panel).to_contain_text("Conversation ended.")
-            panel.get_by_role("button", name="Back to work").click()
+            expect(web.locator("#toast")).to_contain_text("Conversation ended.")
+            expect(panel).to_be_hidden()
             expect(web.get_by_label("Your question")).to_have_value("And after lunch?")
 
     work_through(monkeypatch, visit)
@@ -549,8 +589,9 @@ def test_set_up_a_new_checkout_in_settings(
             panel = web.locator("#job")
             expect(panel.locator("dl")).to_contain_text("base_branch: integration")
             panel.get_by_role("button", name="No", exact=True).click()
-            expect(panel).to_contain_text("Local settings unchanged")
-            panel.get_by_role("button", name="Back to work").click()
+            expect(web.locator(".settings-feedback")).to_contain_text("Local settings unchanged")
+            expect(problem).to_have_count(0)
+            expect(panel).to_be_hidden()
             # A declined approval keeps the draft.
             web.get_by_role("button", name="Continue").click()
             panel.get_by_role("button", name="Yes").click()
@@ -711,7 +752,7 @@ def test_choose_feedback_without_losing_what_was_typed(
             expect(panel).to_contain_text("Investigate 2 selected findings")
             expect(panel).to_contain_text("unchanged threads 1.")
             panel.get_by_role("button", name="No", exact=True).click()
-            panel.get_by_role("button", name="Back to work").click()
+            expect(panel).to_be_hidden()
             # Nothing started, so the same choices are still there.
             expect(more).to_have_value("Cover the empty case")
             expect(findings.nth(1).get_by_label("Check case 2")).not_to_be_checked()
@@ -721,8 +762,8 @@ def test_choose_feedback_without_losing_what_was_typed(
                 web.get_by_role("button", name=name).click()
                 expect(panel.locator("dl")).to_contain_text(detail)
                 panel.get_by_role("button", name="Start").click()
-                expect(panel.locator("#job-head")).to_contain_text("Finished", timeout=60_000)
-                panel.get_by_role("button", name="Back to work").click()
+                expect(web.locator("#toast")).to_contain_text("Finished", timeout=60_000)
+                expect(panel).to_be_hidden()
 
             approve("Address selected", "1. reviewer: Check case 1")
             assert talk.writes == ["T1"]

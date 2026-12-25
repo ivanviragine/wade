@@ -322,7 +322,7 @@ _WORDS = {
     ("CI", "active"): "CI is running",
     ("CI", "failed"): "CI failed",
     ("Checks", "failed"): "Checks failed",
-    ("Clean up", "waiting"): "Merged. The local checkout can go",
+    ("Clean up", "waiting"): "Merged. You can remove the local copy",
 }
 
 

@@ -125,7 +125,7 @@ def test_guide_follows_the_pr_to_its_merge_and_cleanup(
 def test_review_request_is_offered_only_while_one_is_outstanding(
     site: GitHub, act: Act, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    site.host.prompt.side_effect = lambda text, _: not text.startswith("Request")
+    site.host.prompt.side_effect = lambda text, *_: not text.startswith("Request")
     deliver(site, monkeypatch)
     assert not site.requests
     guide = read(site)

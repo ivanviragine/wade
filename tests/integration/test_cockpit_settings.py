@@ -49,7 +49,7 @@ def finish(monkeypatch: pytest.MonkeyPatch) -> Answer:
         assert job.live and job.project == job_views.find(None, job.id).project
         shown = []
 
-        def confirm(question: str, default: bool = False) -> bool:
+        def confirm(question: str, default: bool = False, details: str = "") -> bool:
             current = jobs.current()
             assert current
             shown.append((question, current.facts))

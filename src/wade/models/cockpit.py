@@ -100,6 +100,7 @@ class JobView(Settings):
     plan: str | None  # The standalone plan this action works on.
     task: str | None  # The new task, when this project's Tasks page can open it.
     applied: bool  # Whether that plan now holds the edit this action carried.
+    unfinished: bool  # Whether it ended without an error while its work is still open.
     phase: str | None
     branch: str | None
     pr: str | None
