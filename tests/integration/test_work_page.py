@@ -68,6 +68,7 @@ def live_view(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
                 },
                 reviewDecision=site.decision,
                 mergeStateStatus=site.state,
+                reviewThreads={"nodes": [], "pageInfo": {"hasNextPage": site.truncated}},
                 commits={"nodes": [{"commit": commit}]},
             )
         reply.stdout = json.dumps(body)
@@ -600,6 +601,10 @@ def test_the_page_and_today_give_the_same_reason(
     assert "ready to merge" not in " ".join(reasons())
     site.reviews.clear()
     site.decision = None
+    site.truncated = True  # A later page can hold an open thread.
+    assert "ready to merge" not in " ".join(reasons())
+    site.truncated = False
+    assert reasons() == ("PR #107 is ready to merge",) * 2
     site.state = "BLOCKED"
     assert reasons() == ("Open task",) * 2
     site.ci = "FAILURE"
