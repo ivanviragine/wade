@@ -1,7 +1,8 @@
 import {showAlerts} from "./alerts.js";
 import {linked, request} from "./api.js";
-import {quietChanged} from "./brief.js";
+import {newsChanged} from "./brief.js";
 import {calendarPage} from "./calendar.js";
+import {checkPage} from "./check.js";
 import {initChat} from "./chat.js";
 import {$, action, clock, copyButton, div, el, heading, icon, muted, span, tag} from "./dom.js";
 import {coverage, standup} from "./evidence.js";
@@ -49,7 +50,7 @@ const pages = {today, tasks: tasksPage, plans: plansPage, usage, settings: () =>
 
 // Pages without a tab of their own, and the tab they belong to.
 const parents = {
-  work: "today", ask: "today", calendar: "today", standup: "today", sources: "today", plan: "plans", "new-plan": "plans", "plan-task": "plans", task: "tasks", "new-task": "tasks",
+  work: "today", ask: "today", calendar: "today", check: "today", standup: "today", sources: "today", plan: "plans", "new-plan": "plans", "plan-task": "plans", task: "tasks", "new-task": "tasks",
 };
 const inside = {
   work: key => {
@@ -75,6 +76,10 @@ const inside = {
   calendar: () => {
     heading("Calendar");
     return calendarPage();
+  },
+  check: () => {
+    heading("WADE check");
+    return checkPage();
   },
   plan: planPage,
   "plan-task": (project, id) => {
@@ -295,7 +300,7 @@ async function boot() {
       planJobsChanged();
       taskJobsChanged();
       if (state.data && state.page === "today" && workMoved()) redraw(render);
-      else quietChanged();
+      else newsChanged();
     },
   });
   await glance();

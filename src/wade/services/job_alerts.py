@@ -76,6 +76,7 @@ class Watch:
         self._next = 0.0
         self._known: set[str] | None = None
         self._due: dict[str, float] = {}
+        self._seen = time.monotonic()  # Someone just opened it.
 
     def look(self, viewer: str | None, watching: bool) -> None:
         if not viewer:
@@ -85,9 +86,13 @@ class Watch:
             self._viewers = {k: at for k, at in self._viewers.items() if now - at < _LOOKING}
             self._viewers.pop(viewer, None)
             if watching:
-                self._viewers[viewer] = now
+                self._viewers[viewer] = self._seen = now
 
-    def _watched(self, now: float) -> bool:
+    def unseen(self, now: float) -> float:
+        """Seconds since someone last had a page in front of them."""
+        return now - self._seen
+
+    def watched(self, now: float) -> bool:
         with self._lock:
             return any(now - at < _LOOKING for at in self._viewers.values())
 
@@ -120,7 +125,7 @@ class Watch:
         for key in events.keys() - self._known:
             self._due.setdefault(key, now)
         self._known &= events.keys()
-        watched = self._watched(now)
+        watched = self.watched(now)
         ripe = [key for key, at in self._due.items() if watched or now - at >= _SETTLE]
         if not ripe:
             return

@@ -27,25 +27,25 @@ _BOTS[BOT_LOGINS["bugbot"]] = "Bugbot"
 _ENDS = {"done": "finished", "failed": "failed", "interrupted": "stopped unexpectedly"}
 
 
-def _key(*parts: object) -> str:
+def digest(*parts: object) -> str:
     return hashlib.sha256("\n".join(map(str, parts)).encode()).hexdigest()[:16]
 
 
-def _name(work: Work, subject: str) -> str:
+def name_of(work: Work, subject: str) -> str:
     if work.task:
         return work.task.title
     return (work.pulls[0].title or subject) if len(work.pulls) == 1 else subject
 
 
 def _quoted(card: Card) -> str:
-    return f"“{_name(card.work, card.subject)}”"
+    return f"“{name_of(card.work, card.subject)}”"
 
 
 def _quiet(jobs: Iterable[JobView]) -> Iterator[Tip]:
     for job in jobs:
         if job.quiet:
             yield Tip(
-                key=_key("quiet", job.id, job.terminal, int(job.quiet.timestamp())),
+                key=digest("quiet", job.id, job.terminal, int(job.quiet.timestamp())),
                 kind="quiet",
                 projects=(job.project,),
                 title=f"“{job.subject}” may be waiting for you",
@@ -68,7 +68,7 @@ def _unblocked(cards: Iterable[Card], now: datetime) -> Iterator[Tip]:
             found.append((merge.merged_at, merge, work.task, card))
     for at, merge, task, card in sorted(found, key=lambda row: row[0], reverse=True):
         yield Tip(
-            key=_key("unblocked", task.key.model_dump_json(), at),
+            key=digest("unblocked", task.key.model_dump_json(), at),
             kind="unblocked",
             projects=card.work.projects,
             title=f"{_quoted(card)} can start",
@@ -99,7 +99,7 @@ def _overlaps(cards: Iterable[Card], hidden: frozenset[str]) -> Iterator[Tip]:
         for pair in combinations(found.values(), 2):
             # The developer's own PR comes first, because that is the one they can change.
             (card, mine), (other, theirs) = sorted(pair, key=lambda row: not row[1].author)
-            key = _key("overlap", repository, *sorted((mine.key.number, theirs.key.number)))
+            key = digest("overlap", repository, *sorted((mine.key.number, theirs.key.number)))
             if not mine.author or key in hidden:
                 continue
             both = {
@@ -140,7 +140,7 @@ def _cleanups(cards: Iterable[Card]) -> Iterator[Tip]:
         start = "" if count == 1 else f"Start with {_quoted(first)}. "
         yield Tip(
             # Another finished delivery is worth a new tip. Cleaning one up is not.
-            key=_key("cleanup", project, rows[-1][0]),
+            key=digest("cleanup", project, rows[-1][0]),
             kind="cleanup",
             projects=(project,),
             title=f"{_quoted(first)} is done"
@@ -161,7 +161,13 @@ def tips(
     return tuple(tip for tip in found if tip.key not in hidden)
 
 
-def _said(pull: PullFact, heard: list[ReviewSignal]) -> tuple[datetime, str, str] | None:
+def answers(pull: PullFact) -> list[ReviewSignal]:
+    """What others said. A team's name repeats the answer of its member."""
+    author = (pull.opened_by or "").lower()
+    return [s for s in pull.signals if s.name != author and "/" not in s.name]
+
+
+def said(pull: PullFact, heard: list[ReviewSignal]) -> tuple[datetime, str, str] | None:
     """The one answer that matters most. A PR gets one line, however much was written."""
     latest = {signal.name: signal for signal in sorted(heard, key=lambda signal: signal.at)}
     for result, kind, text in (
@@ -190,17 +196,7 @@ def _pull(pull: PullFact, left: datetime, back: datetime) -> tuple[datetime, str
         if left < pull.closed_at <= back:
             return pull.closed_at, "closed", f"{number} closed without a merge"
     elif pull.author:
-        return _said(
-            pull,
-            [
-                signal
-                for signal in pull.signals
-                # A team's name repeats the answer of its member.
-                if left < signal.at <= back
-                and signal.name != (pull.opened_by or "").lower()
-                and "/" not in signal.name
-            ],
-        )
+        return said(pull, [s for s in answers(pull) if left < s.at <= back])
     elif left < pull.created_at <= back:
         who = pull.opened_by or "Someone"
         asks = " and asks for your review" if pull.requested else ""
@@ -226,7 +222,7 @@ def events(
                         "kind": kind,
                         "at": at,
                         "projects": card.work.projects,
-                        "title": _name(card.work, card.subject),
+                        "title": name_of(card.work, card.subject),
                         "text": text,
                         "work": card.key,
                     }

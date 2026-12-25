@@ -322,14 +322,20 @@ The local `wade ui` server lives in `services/cockpit_server.py`. Keep
 daily data and registered-project report selection in `services/cockpit.py`.
 Project usage from filtered outcomes. Only sum explicit invocation counters.
 Keep cumulative session snapshots separate. Read Crossby account quotas
-through `services/account_limits.py`. Only three things may read them: the
-visible online Usage view, a chat turn, and `services/usage_alerts.py` once the
-developer has set a level. Never return or store account or pool identifiers.
+through `services/account_limits.py`. Only four things may read them: the
+visible online Usage view, a chat turn, `services/usage_alerts.py` once the
+developer has set a level, and `services/heads_up.py` once they have turned on
+the WADE check. Never return or store account or pool identifiers.
 An unknown reading is never free capacity.
 `services/briefing.py` turns the current view and jobs into Today's tips and
 the summary of an absence. Use only facts that already carry their evidence.
 Never call an AI tool, a tracker or an action from it. `services/visits.py`
 saves times and dismissed keys, never anything about the work.
+`services/heads_up.py` runs the optional WADE check, the only AI call that no
+click starts. It needs an attended online server and the interval and topics that
+the developer saved. Send it facts from the current view, never bodies, comments,
+logs or paths. Accept only the number of a subject that was sent, check exclusions
+and facts again after the call, and never save the text of an answer.
 Resolve browser selections against the current view in
 `services/cockpit_actions.py`. It binds each launch or resume to a typed
 `JobRequest`. A single status action uses `task_status` with the displayed

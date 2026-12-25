@@ -7,10 +7,11 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal, TypeVar
 
 from crossby import api
 from crossby.models.ai import AIToolID
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from wade.config.loader import ConfigError
 from wade.config.recipes import recipe_names, resolve_recipe
@@ -51,18 +52,25 @@ from wade.utils.templates import load_prompt_template
 SUPPORTED = (AIToolID.CLAUDE, AIToolID.CODEX)
 _USAGE_AGE = 300.0  # Limits move slowly. A chat should not wait for them at every turn.
 _PROJECTS = 5
+_Reply = TypeVar("_Reply", bound=BaseModel)
 
 
-def _ask(choice: AskChoice, prompt: str, cancel: threading.Event) -> Response:
-    """One fresh read-only call. Only a final, validated response can become a draft."""
+def consult(
+    choice: AskChoice,
+    prompt: str,
+    schema: type[_Reply],
+    cancel: threading.Event,
+    stage: Literal["ask_chat", "heads_up"] = "ask_chat",
+) -> _Reply:
+    """One fresh read-only call. Only a final, validated response comes back."""
     if cancel.is_set():
         raise ConfigError("Stopped.")
     with TemporaryDirectory(prefix="wade-ask-") as folder:
-        request = runtime.request(choice, Path(folder), prompt, schema=Response)
+        request = runtime.request(choice, Path(folder), prompt, schema=schema)
         request = request.model_copy(update={"timeout_seconds": 180.0})
-        attempt = Attempt(stage="ask_chat", participant=choice, material="")
+        attempt = Attempt(stage=stage, participant=choice, material="")
         try:
-            return runtime.collect(attempt, Response, lambda: api.ask(request, cancel=cancel))
+            return runtime.collect(attempt, schema, lambda: api.ask(request, cancel=cancel))
         except DeliveryError:
             if cancel.is_set():
                 raise ConfigError("Stopped.") from None
@@ -190,7 +198,7 @@ def answer(repo: str | None, turn: Turn, cancel: threading.Event, limits: Limits
     facts["recipes"] = _recipes(projects, turn.page.project)
     facts["usage"] = _usage(limits)
     prompt = load_prompt_template("ask-chat.md") + "\n" + json.dumps(facts, ensure_ascii=False)
-    response = _ask(turn.choice, prompt, cancel)
+    response = consult(turn.choice, prompt, Response, cancel)
     if response.lookup and not cancel.is_set():
         # Tasks can show every repository. Each of them then reads its own project tracker.
         shown = turn.page.project or response.lookup.project
@@ -198,7 +206,7 @@ def answer(repo: str | None, turn: Turn, cancel: threading.Event, limits: Limits
         prompt += "\nProject tracker lookup " if on_tasks else "\nPersonal tracker lookup "
         prompt += response.lookup.model_dump_json()
         prompt += "\nResult " + _lookup(response.lookup, projects, on_tasks=on_tasks)
-        response = _ask(turn.choice, prompt, cancel)
+        response = consult(turn.choice, prompt, Response, cancel)
     if cancel.is_set():
         raise ConfigError("Stopped.")
     if not response.answer.strip() or len(response.answer) > 16000 or response.lookup:

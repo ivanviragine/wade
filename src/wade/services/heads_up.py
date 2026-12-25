@@ -1,0 +1,517 @@
+"""The WADE check. At a chosen interval, an AI tool may point at one thing worth attention.
+
+Code decides when it runs, which facts it reads and what its answer may point at. The answer is an
+opinion about work that the page already shows. It opens a page there and starts nothing.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from crossby.ai_tools import account_usage
+from pydantic import ValidationError
+
+from wade.config.loader import ConfigError
+from wade.models.activity import Exclusions
+from wade.models.ask import AskChoice
+from wade.models.cockpit import Card, JobView, Overview
+from wade.models.daily import PullFact
+from wade.models.heads_up import (
+    REQUEST,
+    Answer,
+    CheckChoice,
+    CheckPanel,
+    CheckRecord,
+    CheckStatus,
+    HeadsUp,
+    Note,
+    RunCheck,
+    SaveCheck,
+    Subject,
+    Topic,
+)
+from wade.services import (
+    account_limits,
+    ask,
+    ask_chat,
+    briefing,
+    cockpit_actions,
+    daily_views,
+    job_alerts,
+    job_views,
+    page_settings,
+    personal,
+    project_tasks,
+    visits,
+)
+from wade.services.account_limits import Limits
+from wade.services.project_setup import SETUP_ERRORS
+from wade.utils import desktop, safe_state
+from wade.utils.filelock import file_lock
+from wade.utils.templates import load_prompt_template
+
+_FILE = "heads-up.json"
+_SHOWN = f"~/.wade/personal/{_FILE}"
+_EVERY = 30.0  # Seconds between looks at the clock while `wade ui` runs.
+_AWAY = 3600.0  # Seconds without anyone at this computer or its page.
+_FULL = 80  # Percent of an AI account. The rest is for work.
+_USAGE_AGE = 300.0
+_MOST = 30  # Pieces of work in one check.
+_KEPT = 200
+_HEADS_UPS = 3
+_LAST_RESULT = timedelta(days=1)
+
+Facts = list[tuple[Topic, str]]
+
+
+def _load() -> CheckRecord:
+    try:
+        data = safe_state.read_state_file_strict(Path.home(), personal.PERSONAL, _FILE)
+        return CheckRecord.model_validate_json(data)
+    except safe_state.StateFileError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return CheckRecord()
+        raise personal.PersonalError(f"Cannot read {_SHOWN}.") from exc
+    except ValidationError:
+        raise personal.PersonalError(f"Invalid settings for the check. See {_SHOWN}.") from None
+
+
+@contextmanager
+def _locked() -> Iterator[CheckRecord]:
+    """Two pages can be open. Only one of them may start the next check."""
+    path = Path.home() / ".wade" / Path(*personal.PERSONAL) / _FILE
+    with file_lock(path):
+        yield _load()
+
+
+def _save(record: CheckRecord) -> None:
+    if not safe_state.atomic_write_state_file(
+        Path.home(), personal.PERSONAL, _FILE, record.model_dump_json().encode()
+    ):
+        raise personal.PersonalError(f"Cannot save {_SHOWN}.")
+
+
+def _choose(choice: CheckChoice) -> None:
+    with _locked() as record:
+        _save(record.model_copy(update={"choice": choice}))
+
+
+def _due(record: CheckRecord, now: datetime) -> bool:
+    if record.choice.every is None:
+        return False
+    # A clock that went back must not stop the checks until it catches up.
+    spent = now - record.started if record.started else None
+    return spent is None or not timedelta() <= spent < timedelta(minutes=record.choice.every)
+
+
+def _claim(now: datetime, *, asked: bool) -> bool:
+    """Before the call, so that a failure counts as well and nothing repeats it at once."""
+    with _locked() as record:
+        if not asked and not _due(record, now):
+            return False
+        _save(record.model_copy(update={"started": now}))
+        return True
+
+
+def _remember(key: str) -> bool:
+    with _locked() as record:
+        if key in record.told:
+            return False
+        _save(record.model_copy(update={"told": (*record.told, key)[-_KEPT:]}))
+        return True
+
+
+def assistant() -> tuple[AskChoice | None, str]:
+    """Whoever answers for WADE in the chat. Never quietly send work to another company."""
+    settings = ask.settings()
+    chosen = settings.default
+    if not chosen:
+        tool = next((tool for tool in ask_chat.SUPPORTED if tool in settings.tools), None)
+        if not tool:
+            return None, "Install Claude Code or Codex first."
+        return AskChoice(tool=tool), ""
+    name = account_usage.usage_tool_name(chosen.tool)
+    if chosen.tool not in ask_chat.SUPPORTED:
+        return None, f"{name} cannot run this. Choose Claude Code or Codex as your assistant."
+    if chosen.tool not in settings.tools:
+        return None, f"{name} is not installed. Choose another assistant."
+    return chosen, ""
+
+
+def _pull(card: Card, pull: PullFact) -> Facts:
+    number = f"PR #{pull.key.number}"
+    if pull.state not in ("draft", "ready"):
+        return []
+    if not pull.author:
+        who = pull.opened_by or "Someone"
+        asks = pull.requested and pull.state == "ready"
+        return [("reviews", f"{who} asks for your review of {number}")] if asks else []
+    found: Facts = []
+    if pull.checks in ("FAILURE", "ERROR"):
+        found.append(("ci", f"CI failed on {number}"))
+    heard = briefing.said(pull, [s for s in briefing.answers(pull) if s.head == pull.head])
+    if heard:
+        found.append(("reviews", heard[2]))
+    elif pull.decision == "CHANGES_REQUESTED" or pull.rejected:
+        found.append(("reviews", f"Changes requested on {number}"))
+    if pull.open_threads:
+        threads = "1 open thread" if pull.open_threads == 1 else f"{pull.open_threads} open threads"
+        found.append(("reviews", f"{threads} on {number}"))
+    if card.work.mergeable:
+        found.append(("merge", f"{number} is ready to merge into {pull.base}"))
+    elif held := {"DIRTY": "conflicts with", "BEHIND": "is behind"}.get(pull.merge_state or ""):
+        found.append(("merge", f"{number} {held} {pull.base}"))
+    return found
+
+
+def _task(card: Card) -> Facts:
+    task = card.work.task
+    if not task or card.group not in ("you", "todo") or task.closed or task.assigned is False:
+        return []
+    if task.blocked is not False or card.work.waiting_for or card.work.pulls:
+        return []
+    found: Facts = [("tasks", "Ready to start")]
+    if task.due:
+        found.append(("tasks", f"Due {task.due}"))
+    if task.priority == 1:
+        found.append(("tasks", "Urgent"))
+    if merge := card.work.unblocked:
+        found.append(("tasks", f"Nothing blocks it since PR #{merge.key.number} merged"))
+    return found
+
+
+def _card(card: Card, *, busy: bool) -> Facts:
+    work = card.work
+    found = [fact for pull in work.pulls for fact in _pull(card, pull)]
+    if work.waiting_for:
+        found.append(("reviews", "Waiting for a review from " + ", ".join(work.waiting_for)))
+    if daily_views.local_feedback(work):
+        found.append(("reviews", "WADE's own review has findings to read"))
+    if not busy:
+        if any(row.delivery and row.delivery.phase in ("parked", "decision") for row in work.local):
+            found.append(("agents", "The work is paused"))
+        found.extend(_task(card))
+    return found
+
+
+def _details(card: Card) -> dict[str, str | int]:
+    found: dict[str, str | int] = {}
+    if task := card.work.task:
+        found["task"] = task.key.task_id
+        found["status"] = task.current_status
+        if task.estimate_minutes:
+            found["estimate_minutes"] = task.estimate_minutes
+    if len(card.work.pulls) == 1:
+        [pull] = card.work.pulls
+        found["pr_opened"] = pull.created_at.isoformat()
+        if pull.added is not None and pull.deleted is not None:
+            found["changed_lines"] = pull.added + pull.deleted
+        if heard := briefing.said(pull, briefing.answers(pull)):
+            found["last_answer"] = heard[0].isoformat()
+    return found
+
+
+def _job(job: JobView, now: datetime) -> str | None:
+    if job.live:
+        if job.question or job.sign_in:
+            return "WADE waits for your answer"
+        if job.ready:
+            return "The AI tool is done and waits for you to finish"
+        if job.quiet:
+            return f"The AI tool has written nothing since {job.quiet.astimezone():%H:%M}"
+        return None
+    if now - job.updated > _LAST_RESULT:
+        return None
+    if job.state in ("failed", "interrupted"):
+        return f"{job.label} " + ("failed" if job.state == "failed" else "stopped unexpectedly")
+    return f"{job.label} paused before the work was done" if job.unfinished else None
+
+
+def subjects(
+    cards: Sequence[Card], jobs: Sequence[JobView], topics: Sequence[Topic], now: datetime
+) -> tuple[Subject, ...]:
+    """Everything under the chosen topics, in the words of the page and with its order."""
+    found = []
+    for job in jobs if "agents" in topics else ():
+        if fact := _job(job, now):
+            found.append(
+                Subject(
+                    key=briefing.digest("job", job.id, fact),
+                    projects=(job.project,),
+                    title=job.subject,
+                    facts=(fact,),
+                    details={"action": job.label, "since": job.updated.isoformat()},
+                    label="Take a look",
+                    job=job.id,
+                )
+            )
+    live = {job.work for job in jobs if job.live}
+    for card in cards:
+        busy = bool(live & {card.key, *card.aliases})
+        facts = tuple(text for topic, text in _card(card, busy=busy) if topic in topics)
+        if facts:
+            number = card.work.pr_number
+            found.append(
+                Subject(
+                    key=briefing.digest("work", card.work.project, card.key, *facts),
+                    projects=card.work.projects,
+                    title=briefing.name_of(card.work, card.subject),
+                    facts=facts,
+                    details=_details(card),
+                    label=f"Open PR #{number}" if number else "Open task",
+                    work=card.key,
+                )
+            )
+    return tuple(found)
+
+
+def _rules(view: Overview) -> dict[str, Exclusions]:
+    """What this work was filtered by. An answer about work that is hidden since then is lost."""
+    found = {}
+    for card in view.cards:
+        for alias, project in card.work.registrations.items():
+            if alias not in found:
+                cockpit_actions.verify_registration(project)
+                found[alias] = personal.exclusions(project)
+    return found
+
+
+def _prompt(
+    found: Sequence[Subject], told: set[str], choice: CheckChoice, tips: Sequence[str]
+) -> str:
+    rows = [
+        {
+            "number": number,
+            "project": item.projects[0],
+            "title": item.title[:300],
+            "facts": item.facts,
+            "details": item.details,
+            "told": item.key in told,
+        }
+        for number, item in enumerate(found[:_MOST])
+    ]
+    data = {
+        "now": datetime.now().astimezone().isoformat(timespec="minutes"),
+        "wish": choice.wish,
+        "tips": tips,
+        "subjects": rows,
+        "omitted": max(0, len(found) - _MOST),
+    }
+    return load_prompt_template("heads-up.md") + "\n" + json.dumps(data, ensure_ascii=False)
+
+
+def _checked(note: Note, found: Sequence[Subject], told: set[str]) -> Subject | None:
+    """The work it points at. Anything that WADE did not send, or already said, is dropped."""
+    title, text = note.title.strip(), note.text.strip()
+    if not 0 <= note.subject < min(len(found), _MOST) or found[note.subject].key in told:
+        return None
+    if not (0 < len(title) <= 160 and 0 < len(text) <= 600):
+        return None
+    if not project_tasks.one_line(title) or not project_tasks.one_line(text.replace("\n", " ")):
+        return None
+    return found[note.subject]
+
+
+class Watch:
+    """Runs inside `wade ui`. It asks nobody before the developer turned it on."""
+
+    def __init__(
+        self,
+        repo: str | None,
+        limits: Limits,
+        page: job_alerts.Watch,
+        *,
+        refresh: Callable[[], Overview],
+        latest: Callable[[], Overview | None],
+    ) -> None:
+        self._repo = repo
+        self._limits = limits
+        self._page = page
+        self._refresh = refresh
+        self._latest = latest
+        self._running = threading.Lock()
+        self._cancel = threading.Event()
+        self._lock = threading.Lock()
+        self._kept: tuple[HeadsUp, ...] = ()  # Never saved. A new exclusion leaves no copy.
+        self._next = 0.0
+        self._at: datetime | None = None
+        self._note = ""
+
+    def tick(self) -> None:
+        """The server calls this about twice a second. It must return at once."""
+        if time.monotonic() >= self._next:
+            self._next = time.monotonic() + _EVERY
+            threading.Thread(target=self._scheduled, daemon=True).start()
+
+    def stop(self) -> None:
+        self._cancel.set()
+
+    def status(self) -> CheckStatus:
+        try:
+            every = _load().choice.every
+        except personal.PersonalError as exc:
+            return CheckStatus(note=str(exc))
+        return CheckStatus(
+            every=every, at=self._at, note=self._note, running=self._running.locked()
+        )
+
+    def stamp(self) -> str:
+        """Cheap enough for every poll. The page then asks for the rest."""
+        return f"{self._running.locked()} {self._at} {self._note}"
+
+    def shown(
+        self, view: Overview, jobs: Sequence[JobView], hidden: frozenset[str]
+    ) -> tuple[HeadsUp, ...]:
+        """Only while everything it was about is still so."""
+        with self._lock:
+            kept = self._kept
+        if not kept:
+            return ()
+        try:
+            topics = _load().choice.topics
+        except personal.PersonalError:
+            return ()
+        now = {item.key for item in subjects(view.cards, jobs, topics, datetime.now(UTC))}
+        return tuple(item for item in kept if item.key in now and item.key not in hidden)
+
+    def _nobody(self) -> bool:
+        """Someone can work in an editor all afternoon without a look at this page."""
+        away = self._page.unseen(time.monotonic())
+        if away > _AWAY and (idle := desktop.idle()) is not None:
+            away = min(away, idle.total_seconds())
+        return away > _AWAY
+
+    def _full(self, choice: AskChoice) -> str:
+        """An account without known limits, such as one with an API key, does not wait."""
+        readings = dict(self._limits.read(_USAGE_AGE))
+        usage = readings.get(choice.tool)
+        for window, used in account_limits.windows(usage, datetime.now(UTC)) if usage else ():
+            part = account_limits.only_for(usage, window) if usage else ""
+            if used >= _FULL and (not part or part.lower() in (choice.model or "").lower()):
+                name = account_usage.usage_tool_name(choice.tool)
+                return f"Paused. {name} has used {int(used)}% of a limit."
+        return ""
+
+    def _scheduled(self) -> None:
+        try:
+            record = _load()
+            if not _due(record, datetime.now(UTC)):
+                return
+            # A wait does not use up the check.
+            if self._nobody():
+                self._note = "Waiting until you are back."
+                return
+            choice, problem = assistant()
+            if waits := problem or (self._full(choice) if choice else ""):
+                self._note = waits
+                return
+            self.run(asked=False)
+        except SETUP_ERRORS as exc:
+            self._note = str(exc)[:300]
+        except Exception:
+            self._note = "The last check did not finish."
+
+    def run(self, *, asked: bool) -> None:
+        if not self._running.acquire(blocking=False):
+            if asked:
+                raise ConfigError("A check is already running.")
+            return
+        try:
+            choice, problem = assistant()
+            if not choice:
+                raise ConfigError(problem)
+            if _claim(datetime.now(UTC), asked=asked):
+                self._note = self._look(choice)
+                self._at = datetime.now(UTC)
+        finally:
+            self._running.release()
+
+    def _look(self, choice: AskChoice) -> str:
+        """One call at most. What it returns says why there is no heads-up."""
+        view, record = self._refresh(), _load()
+        jobs, now = job_views.recent(self._repo).jobs, datetime.now(UTC)
+        found = subjects(view.cards, jobs, record.choice.topics, now)
+        hidden = visits.dismissed()
+        told = {*record.told, *hidden}
+        if all(item.key in told for item in found[:_MOST]):
+            return "Nothing new." if found else "Nothing to look at."
+        rules = _rules(view)
+        tips = [f"{tip.title}. {tip.text}" for tip in briefing.tips(view.cards, jobs, hidden, now)]
+        answer = ask_chat.consult(
+            choice,
+            _prompt(found, told, record.choice, tips),
+            Answer,
+            self._cancel,
+            stage="heads_up",
+        )
+        if not (note := answer.heads_up):
+            return "Nothing needs you."
+        subject = _checked(note, found, told)
+        if not subject:
+            return "Nothing needs you."
+        if not self._holds(subject, view, rules):
+            return "Your work changed during the check."
+        if not _remember(subject.key):
+            return "Nothing new."
+        item = HeadsUp(
+            key=subject.key,
+            at=datetime.now(UTC),
+            by=choice.tool,
+            projects=subject.projects,
+            title=note.title.strip(),
+            text=" ".join(note.text.split()),
+            about=subject.title,
+            facts=subject.facts,
+            label=subject.label,
+            work=subject.work,
+            job=subject.job,
+        )
+        with self._lock:
+            self._kept = (item, *self._kept)[:_HEADS_UPS]
+        if note.notify and not self._page.watched(time.monotonic()) and page_settings.load().notify:
+            # The first line is WADE's own fact. The opinion follows it.
+            desktop.notify(f"WADE · {subject.facts[0]}", f"{item.title}\n{item.text}"[:240])
+        return ""
+
+    def _holds(self, subject: Subject, view: Overview, rules: dict[str, Exclusions]) -> bool:
+        """An action, another tab or another choice can have changed it during the call."""
+        try:
+            if _rules(view) != rules:
+                return False
+        except SETUP_ERRORS:
+            return False  # A repository was registered again or moved.
+        cards, jobs = (self._latest() or view).cards, job_views.recent(self._repo).jobs
+        topics = _load().choice.topics
+        return subject.key in {
+            item.key for item in subjects(cards, jobs, topics, datetime.now(UTC))
+        }
+
+    def respond(self, body: bytes, *, runs: bool) -> CheckPanel:
+        try:
+            request = REQUEST.validate_json(body)
+        except ValidationError:
+            raise ConfigError("Choose how often to check and at least one thing.") from None
+        choice, problem = assistant()
+        if isinstance(request, SaveCheck):
+            if request.choice.every and not choice:
+                raise ConfigError(problem)
+            _choose(request.choice)
+            self._note = ""
+        elif isinstance(request, RunCheck):
+            if not runs:
+                raise ConfigError("Run wade ui online in your own terminal to check now.")
+            self.run(asked=True)
+        return CheckPanel(
+            choice=_load().choice,
+            status=self.status(),
+            tool=choice.tool if choice else None,
+            assistant=ask.describe(choice) if choice else "",
+            problem=problem,
+            desktop=desktop.supported() and page_settings.load().notify,
+        )

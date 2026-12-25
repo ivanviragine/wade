@@ -333,3 +333,54 @@
   .event {align-items:start}
   .event-text strong {white-space:normal; overflow-wrap:anywhere}
 }
+
+/* The WADE check: what it looks at, how often, and what it said. */
+.check {display:grid; gap:22px; align-content:start}
+.check > * {margin:0}
+.check h2 {margin:0}
+.check fieldset {margin:0; padding:0; border:0; min-width:0}
+.check legend {padding:0; margin-bottom:9px}
+.check .actions {margin:0}
+.check > :empty {display:none}
+.tiles {display:grid; grid-template-columns:repeat(auto-fill,minmax(248px,1fr)); gap:12px}
+.tile,.pill {position:relative}
+.tile {display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:12px; align-items:center; padding:14px; border:1px solid var(--line);
+  border-radius:14px; cursor:pointer; font-size:13.5px; line-height:1.4; color:var(--sub)}
+.tile:hover {border-color:var(--control-hover)}
+.tile strong {display:block; color:var(--ink); font-size:14.5px; font-weight:620}
+.tile > .badge {filter:grayscale(1); opacity:.6}
+.tile .mark {display:grid; place-items:center; width:20px; height:20px; border-radius:50%; border:1.5px solid var(--input-border); color:transparent}
+.tile .mark .icon {width:12px; height:12px; stroke-width:3}
+.tile:has(:checked) {background:var(--hover); border-color:var(--focus)}
+.tile:has(:checked) > .badge {filter:none; opacity:1}
+.tile:has(:checked) .mark {background:var(--teal); border-color:var(--teal); color:var(--contrast)}
+.tile:has(:disabled) {cursor:default}
+.tile.own {grid-template-columns:auto minmax(0,1fr); cursor:text}
+.tile.own > .badge {filter:none; opacity:1}
+.tile.own input {width:100%; min-height:34px; margin-top:5px; padding:5px 10px; font-size:13.5px}
+.tile:has(:focus-visible),.pill:has(:focus-visible) {outline:3px solid var(--focus); outline-offset:2px}
+.pills {display:flex; flex-wrap:wrap; gap:8px}
+.pill {padding:8px 15px; border:1px solid var(--control); border-radius:99px; font-size:14px; font-weight:560; color:var(--sub); cursor:pointer}
+.pill:hover {border-color:var(--control-hover)}
+.pill:has(:checked) {background:var(--teal); border-color:var(--teal); color:var(--contrast)}
+.how {list-style:none; margin:14px 0 6px; padding:0}
+.how li {position:relative; display:grid; grid-template-columns:auto minmax(0,1fr); gap:12px; padding-bottom:18px; font-size:14px}
+.how li + li::before {content:""; position:absolute; left:15px; top:-17px; height:16px; border-left:2px solid var(--line)}
+.how .badge {width:32px; height:32px; border-radius:50%}
+.how .badge .icon {width:16px; height:16px}
+.how strong {font-weight:620}
+.how .muted {margin:2px 0 0; font-size:13.5px; overflow-wrap:anywhere}
+.heads-up .badge {background:var(--teal); color:var(--contrast)}
+.heads-up .proof {list-style:none; margin:8px 0 4px; padding:9px 12px; border-radius:10px; background:var(--code); color:var(--sub); font-size:13px; line-height:1.5}
+.heads-up .proof .about {color:var(--ink); font-weight:560; overflow-wrap:anywhere}
+.heads-up .proof .icon {width:12px; height:12px; margin-right:6px; color:var(--done); stroke-width:3}
+.heads-up .by {display:block; margin-top:2px; color:var(--muted); font-size:12.5px}
+.tips.found {padding:4px 18px 16px; border:1px solid var(--focus); border-radius:14px}
+.check-foot {display:flex; flex-wrap:wrap; align-items:center; gap:4px 9px; margin-top:14px; padding-top:12px; border-top:1px solid var(--row-line); color:var(--muted); font-size:13px}
+.check-foot > .icon {width:15px; height:15px; color:var(--teal)}
+.check-foot > span {flex:1 1 130px}
+.check-foot .text-button {margin:0}
+.tips > h2 + .check-foot {margin-top:6px; padding-top:0; border-top:0}
+@media(max-width:560px){
+  .tiles {grid-template-columns:minmax(0,1fr)}
+}

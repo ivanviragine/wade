@@ -1158,6 +1158,33 @@ Both come from what WADE already reads. They use no AI tool and change nothing.
 A tip that you dismiss stays away until its facts change. WADE keeps only the
 time of your last look and the dismissed tips, in `~/.wade/personal/visits.json`.
 
+**WADE check** adds a heads-up from an AI tool. It is off until you select **Set
+up** under **Tips** and choose:
+
+- What it looks at: CI failures, reviews and approvals, merging, AI tools at work
+  and next tasks, plus one line in your own words, such as “PRs that wait more
+  than a day”.
+- How often: every 15 or 30 minutes, or every 1, 2 or 4 hours. **Check now** runs
+  one at once.
+
+Each check sends the titles, dates and states of that work to the assistant that
+you use for **Ask WADE**, which has to be Claude Code or Codex. It never sends
+code, comments, logs or excluded work. The answer is one heads-up at most, and
+usually none. It appears under **Tips** with the facts that WADE checked and the
+name of the tool that suggested it, and leaves when those facts change. WADE
+drops an answer about anything that it did not send, never repeats a heads-up,
+and never acts on one.
+
+If the heads-up can't wait and you are not looking at the page, it also arrives
+as a desktop notification. The switch for notifications about actions covers it.
+
+Checks run only while `wade ui` is open online. A check without anything to look
+at uses no AI tool. The next one waits while nobody has used the computer for an
+hour, and while that AI account has used 80% of a limit that it reports. On Linux,
+only a look at the page counts as use. WADE saves your choices, the time of the
+last check and which heads-ups you had, but not their text, in
+`~/.wade/personal/heads-up.json`.
+
 The **Standup** panel beside the work covers your last working day and today,
 ready to copy. It looks back up to a week, and on Monday it includes the
 weekend. The link below it opens the evidence for each observation.
