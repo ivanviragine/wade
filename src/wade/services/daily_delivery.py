@@ -7,7 +7,14 @@ from datetime import date
 from wade.models.activity import Location
 from wade.models.config import ProviderID
 from wade.models.continuity import Checkout
-from wade.models.daily import Association, DeliveryFact, LocalWork, ProjectFacts, TaskFact, Work
+from wade.models.daily import (
+    Association,
+    DeliveryFact,
+    LocalWork,
+    ProjectFacts,
+    TaskFact,
+    Work,
+)
 from wade.models.run import Run
 from wade.services import associations, personal, status_hints
 from wade.services.delivery import coordination, questions, records, terminal
@@ -56,6 +63,7 @@ def mergeable(work: Work) -> bool:
         or pull.merge_state != "CLEAN"
         or pull.checks not in (None, "SUCCESS")
         or pull.open_threads != 0
+        or pull.rejected
     ):
         return False
     if pull.decision:

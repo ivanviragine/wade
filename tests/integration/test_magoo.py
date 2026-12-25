@@ -14,11 +14,12 @@ from tests.integration import test_delivery, test_delivery_status, test_pr_coord
 from tests.integration.delivery_project import PR, fake_writer, git
 from tests.integration.test_delivery import CONFIG, SUBMIT, Host, change_base, invoke
 from tests.integration.test_pr_coordination import MERGE, REVIEW, GitHub
+from wade.models.cockpit import GuideRequest
 from wade.models.magoo import MagooReview
 from wade.models.run import Attempt, FeedbackItem, Finding
 from wade.providers import delivery as github
 from wade.providers import published
-from wade.services import jobs
+from wade.services import cockpit, jobs
 from wade.services.delivery import coordination, magoo, records
 from wade.ui import prompts
 
@@ -611,9 +612,12 @@ def test_shared_base_advances_after_review_without_changing_the_pr(
     assert current["rounds"] == 1 and current["limit"] == 2
     assert json.loads(invoke(*MERGE, "--json"))["blockers"]
     assert "Waiting for review from Magoo" in invoke("status")
+    earlier = cockpit.overview("client", offline=False, quota=None)
     assert "local findings" not in invoke("today", "--offline")
     assert not json.loads(invoke("feedback", "--pr", "107", "--json"))["items"]
     assert "Local Magoo review 52" in invoke(*REVIEW, "--request")
+    asked = GuideRequest(project="client", run=dev.saved().id)
+    assert "Magoo" not in cockpit.guide(earlier, asked).waiting_for  # The page is older.
     assert "--prior" in reviews(panel)[1]
     budget = records.pr_budget(PR, None)
     assert budget.heads == (before, before)

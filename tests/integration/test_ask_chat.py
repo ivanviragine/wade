@@ -18,7 +18,7 @@ from crossby.models.usage import AccountUsage, QuotaWindow, UsageStatus
 from tests.integration import test_daily
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_daily import cli
-from wade.services import jobs, personal
+from wade.services import ask_chat, jobs, personal
 from wade.services.cockpit_server import CockpitServer
 
 project = test_daily.project
@@ -135,7 +135,10 @@ def test_advice_can_weigh_account_limits_against_the_tools_in_each_recipe(
 ) -> None:
     (project / ".wade.yml").write_text(
         "version: 3\nprovider: {name: markdown, settings: {path: tasks.md}}\n"
-        "ai: {default_tool: codex}\nrecipes: {definitions: {spare: {writer: grok}}}\n"
+        "ai: {default_tool: codex}\nchecks: {code: ['true']}\n"
+        "recipes: {definitions: {spare: {writer: grok},\n"
+        "  double: {writer: codex, alternatives: [claude, grok], test_writer: cursor,\n"
+        "    docs_writer: opencode}}}\n"
     )
     test_daily.git("add", ".wade.yml")
     test_daily.git("commit", "-qm", "Set up WADE")
@@ -170,6 +173,9 @@ def test_advice_can_weigh_account_limits_against_the_tools_in_each_recipe(
         assert codex["limits"][0]["name"] == "weekly limit" and "PRIVATE" not in prompt
         recipes = facts["recipes"]["demo"]
         assert recipes["spare"]["writer"] == "grok" and recipes["feature"]["writer"] == "codex"
+        double = recipes["double"]
+        assert double["compares"] == ["claude", "grok"] and "compares" not in recipes["spare"]
+        assert double["test_writer"] == "cursor" and double["docs_writer"] == "opencode"
         monkeypatch.setattr(account_usage, "read_account_usage", Mock(side_effect=OSError))
         ui.limits._readings = None
         assert tab.post("/api/chat", json=TURN).raise_for_status().json()["answer"]
@@ -282,3 +288,16 @@ def test_task_page_looks_up_the_displayed_project_task_even_with_a_personal_over
         tab.post("/api/chat", json=body).raise_for_status()
     prompt = ask.call_args.args[0].prompt
     assert "Details of the delivery." in prompt and "Only after timeout." not in prompt
+
+
+def test_settings_of_a_replaced_checkout_stay_out(project: Path) -> None:
+    (project / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: markdown, settings: {path: tasks.md}}\n"
+        "ai: {default_tool: codex}\nrecipes: {definitions: {private-name: {writer: grok}}}\n"
+    )
+    test_daily.git("add", ".wade.yml")
+    test_daily.git("commit", "-qm", "Set up WADE")
+    [known] = personal.registry().projects
+    assert "private-name" in ask_chat._recipes({"demo": known}, None)["demo"]
+    moved = known.model_copy(update={"common_dir": project.parent / "elsewhere"})
+    assert not ask_chat._recipes({"demo": moved}, None)

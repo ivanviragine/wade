@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import threading
 import time
-from datetime import datetime
+from datetime import date, datetime
 
 from crossby.ai_tools import account_usage
 from crossby.models.ai import AIToolID
@@ -14,6 +14,7 @@ from crossby.models.usage import AccountUsage, QuotaWindow, UsageStatus
 from wade.models.ask_chat import Limit, ToolLimits
 
 Readings = list[tuple[AIToolID, AccountUsage]]
+_PART = re.compile(r"\(([^()]+)\)$")
 _SPAN = re.compile(r"(\d+)\s*(h|hours?|d|days?)")
 
 
@@ -67,11 +68,37 @@ def _span(window: QuotaWindow) -> str:
     return f"{minutes // 60}-hour" if minutes % 60 == 0 else f"{minutes}-minute"
 
 
+def _group(usage: AccountUsage, window: QuotaWindow) -> str:
+    """What a limit covers when the account has several of them. Empty for the only one."""
+    alike = {item.name for item in usage.windows if _span(item) == _span(window)}
+    if len({item.pool_id for item in usage.windows}) < 2 and len(alike) < 2:
+        return ""
+    if usage.source.startswith("codex") and window.name == window.pool_id:
+        # Codex names some groups only by their ID, which is nobody else's business.
+        return "" if window.pool_id == "codex" else "a model group without a name"
+    # Claude Code says "Current week (Opus)".
+    return match[1] if (match := _PART.search(window.name)) else window.name
+
+
 def label(usage: AccountUsage, window: QuotaWindow) -> str:
     """Name the model group only when the account has several."""
     text = f"{_span(window)} limit".strip()
-    several = len({item.pool_id for item in usage.windows}) > 1
-    return f"{text} for {window.name}" if several else text
+    group = _group(usage, window)
+    return f"{text} for {group}" if group else text
+
+
+def only_for(usage: AccountUsage, window: QuotaWindow) -> str:
+    """The part of the account that this limit stops. Empty when it stops everything."""
+    group = _group(usage, window)
+    return "" if group == "all models" else group
+
+
+def reset_day(window: QuotaWindow) -> date | None:
+    """Some providers give the day of a reset and no time."""
+    try:
+        return date.fromisoformat(window.reset_label or "")
+    except ValueError:
+        return None
 
 
 def summary(readings: Readings, now: datetime) -> tuple[ToolLimits, ...]:

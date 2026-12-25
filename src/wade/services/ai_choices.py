@@ -14,6 +14,7 @@ from wade.models.preferences import ToolChoices
 
 # Recording warnings changes process-wide state, and the page server runs threads.
 _WARNINGS = threading.Lock()
+_READING = threading.Lock()  # Two pages share one answer, so neither keeps an emptier one.
 
 
 def _takes(adapter: AbstractAITool, model: str | None, effort: EffortLevel) -> bool:
@@ -54,10 +55,11 @@ def _registry(tool: AIToolID, minute: int) -> ToolChoices:
 def catalog() -> dict[AIToolID, ToolChoices]:
     installed = AbstractAITool.detect_installed()
     minute = int(time.monotonic() // 60)
-    return {
-        tool: _registry(tool, minute).model_copy(update={"installed": tool in installed})
-        for tool in AIToolID
-    }
+    with _READING:
+        return {
+            tool: _registry(tool, minute).model_copy(update={"installed": tool in installed})
+            for tool in AIToolID
+        }
 
 
 def interactive() -> list[AIToolID]:

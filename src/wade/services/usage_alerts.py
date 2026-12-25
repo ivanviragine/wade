@@ -8,11 +8,12 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
+from datetime import time as clock
 from pathlib import Path
 
 from crossby.ai_tools import account_usage
 from crossby.models.ai import AIToolID
-from crossby.models.usage import QuotaWindow
+from crossby.models.usage import QuotaWindow, UsageStatus
 from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
@@ -94,12 +95,24 @@ def _when(moment: datetime, now: datetime) -> str:
     return f"{local:%a} {local.day} {local:%b} at {local:%H:%M}"
 
 
+def _until(window: QuotaWindow, now: datetime) -> datetime:
+    """When this warning is over. A day without a time ends after that whole day."""
+    if window.resets_at:
+        return window.resets_at
+    if day := account_limits.reset_day(window):
+        after = datetime.combine(day + timedelta(days=1), clock(), UTC)
+        if after > now:
+            return after
+    return now + _UNKNOWN_RESET
+
+
 def _roomier(readings: Readings, tool: AIToolID, percent: int, now: datetime) -> str:
     """Name up to three other tools whose every known limit is well below the chosen level."""
     found = []
     for other, usage in readings:
         levels = [used for _, used in account_limits.windows(usage, now)]
-        if other != tool and levels and max(levels) <= percent - _ROOM:
+        whole = usage.status == UsageStatus.AVAILABLE  # A partial reading can miss a full limit.
+        if other != tool and whole and levels and max(levels) <= percent - _ROOM:
             found.append((max(levels), account_usage.usage_tool_name(other)))
     names = [name for _, name in sorted(found)[:3]]
     if not names:
@@ -126,17 +139,27 @@ def check(readings: Readings, now: datetime) -> tuple[tuple[UsageAlert, ...], li
                     continue
                 name = account_usage.usage_tool_name(tool)
                 limit = account_limits.label(usage, window)
-                reset = f" resets {_when(window.resets_at, now)}" if window.resets_at else ""
+                part = account_limits.only_for(usage, window)
+                reset = ""
+                if window.resets_at:
+                    reset = f" resets {_when(window.resets_at, now)}"
+                elif day := account_limits.reset_day(window):
+                    reset = f" resets on {day.day} {day:%b}"
+                if known := key in told:
+                    since = told[key].at
+                else:
+                    since = now
+                    told[key] = Told(until=_until(window, now), at=now)
                 alert = UsageAlert(
                     key=key,
-                    title=f"{name} has no quota left"
+                    at=since,
+                    title=f"{name} has no quota left" + (f" for {part}" if part else "")
                     if used >= 100
                     else f"{name} is at {int(used)}%",
                     body=(f"Its {limit}{reset}." if reset else f"This is its {limit}.")
                     + _roomier(readings, tool, percent, now),
                 )
-                if key not in told:
-                    told[key] = Told(until=window.resets_at or now + _UNKNOWN_RESET)
+                if not known:
                     new.append(alert)
                 if not told[key].dismissed:
                     shown.append(alert)
@@ -146,12 +169,11 @@ def check(readings: Readings, now: datetime) -> tuple[tuple[UsageAlert, ...], li
         return tuple(shown), new
 
 
-def _notify(alerts: list[UsageAlert]) -> None:
+def _notify(alerts: list[UsageAlert]) -> bool:
     if len(alerts) == 1:
-        desktop.notify(f"WADE · {alerts[0].title}", alerts[0].body)
-    else:
-        text = " ".join(f"{alert.title}." for alert in alerts)
-        desktop.notify(f"WADE · {len(alerts)} limits need your attention", text)
+        return desktop.notify(f"WADE · {alerts[0].title}", alerts[0].body)
+    text = " ".join(f"{alert.title}." for alert in alerts)
+    return desktop.notify(f"WADE · {len(alerts)} limits need your attention", text)
 
 
 class Watch:
@@ -159,6 +181,7 @@ class Watch:
 
     def __init__(self, limits: Limits) -> None:
         self.shown: tuple[UsageAlert, ...] = ()
+        self._unsent: set[str] = set()  # This desktop refused them. The next check tries again.
         self._limits = limits
         self._lock = threading.Lock()  # A slow check must not bring back a dismissed alert.
         self._next = 0.0
@@ -175,16 +198,18 @@ class Watch:
             self.check()
 
     def check(self) -> bool:
-        """Whether this check sent a notification."""
+        """Whether this check put a notification on this desktop."""
         if level() is None:
             self.shown = ()
             return False
         readings = self._limits.read(_RECENT)
         with self._lock:
             self.shown, new = check(readings, datetime.now(UTC))
-        if new:
-            _notify(new)
-        return bool(new)
+            keys = self._unsent | {alert.key for alert in new}
+            due = [alert for alert in self.shown if alert.key in keys]
+        sent = bool(due) and _notify(due)
+        self._unsent = set() if sent else {alert.key for alert in due}
+        return sent
 
     def respond(self, body: bytes) -> AlertSettings:
         try:
@@ -209,9 +234,13 @@ class Watch:
         told = False
         with suppress(Exception):
             told = self.check()
-        if not told:
-            # Proves that notifications reach this desktop before the first real one.
-            desktop.notify(
-                "WADE", f"I will tell you when an AI account reaches {percent}% of a limit."
-            )
-        return f"WADE will tell you at {percent}%. It checks every 5 minutes while wade ui is open."
+        if level() != percent:
+            return ""  # Another page chose something else while the tools answered.
+        # Proves that notifications reach this desktop before the first real one.
+        told = told or desktop.notify(
+            "WADE", f"I will tell you when an AI account reaches {percent}% of a limit."
+        )
+        text = f"WADE will tell you at {percent}%. It checks every 5 minutes while wade ui is open."
+        if desktop.supported() and not told:
+            text += " This computer refused a test notification, so watch for it in this page."
+        return text

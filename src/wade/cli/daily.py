@@ -367,7 +367,9 @@ def calendar_connect(
     """Connect the primary calendar on this machine. Request free/busy only."""
     with personal_errors():
 
-        def present(url: str) -> None:
+        def present(url: str | None) -> None:
+            if not url:
+                return
             typer.echo(
                 "Open this link on this machine to allow free/busy reads for your primary calendar."
             )

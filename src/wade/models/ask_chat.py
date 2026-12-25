@@ -73,6 +73,10 @@ class RecipeTools(Settings):
     writer: AIToolID
     planner: AIToolID | None
     reviewer: AIToolID | None
+    plan_reviewer: AIToolID | None = None
+    compares: tuple[AIToolID, ...] | None = None  # Both write a version before the writer starts.
+    test_writer: AIToolID | None = None
+    docs_writer: AIToolID | None = None  # Only when a review finds missing documentation.
 
 
 class Busy(Settings):

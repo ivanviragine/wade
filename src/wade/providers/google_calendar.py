@@ -23,7 +23,9 @@ class CalendarError(ValueError):
     """Display only a bounded message. Never echo an authorization response."""
 
 
-def _authorize(client: DesktopClient, present: Callable[[str], None]) -> tuple[str, str, str]:
+def _authorize(
+    client: DesktopClient, present: Callable[[str | None], None]
+) -> tuple[str, str, str]:
     verifier = secrets.token_urlsafe(48)
     challenge = (
         base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -74,6 +76,7 @@ def _authorize(client: DesktopClient, present: Callable[[str], None]) -> tuple[s
             if listener.timeout <= 0:
                 raise CalendarError("Google Calendar authorization timed out.")
             listener.handle_request()
+    present(None)  # The link works once.
     if not code:
         raise CalendarError("Google Calendar permission was not granted.")
     return code, verifier, redirect
@@ -96,7 +99,7 @@ def _exchange(client: DesktopClient, **fields: str) -> dict[str, str]:
     return payload
 
 
-def connect(client: DesktopClient, present: Callable[[str], None]) -> CalendarGrant:
+def connect(client: DesktopClient, present: Callable[[str | None], None]) -> CalendarGrant:
     try:
         code, verifier, redirect = _authorize(client, present)
         token = _exchange(

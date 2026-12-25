@@ -16,6 +16,7 @@ class Told(Settings):
     """One warning per limit until it resets."""
 
     until: AwareDatetime
+    at: AwareDatetime | None = None  # Tells this warning from the next one about the same limit.
     dismissed: bool = False
 
 
@@ -28,6 +29,7 @@ class UsageAlert(Settings):
     """Display text only. The key is a digest, never a provider's account or pool ID."""
 
     key: Key
+    at: AwareDatetime | None
     title: str
     body: str
 

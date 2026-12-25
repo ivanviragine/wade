@@ -7,6 +7,7 @@ import {changed, failing, go, issues, opener, parked, projects, repos, state} fr
 
 let filter = "Current";
 let shown = "";
+let others = false; // Whether the other checkouts are unfolded. Back returns to a row among them.
 const live = () => JSON.stringify(state.data.cards.map(running).map(job => job && [job.id, describe(job)]));
 // An action started, asked something or ended since this page was drawn.
 export const workMoved = () => live() !== shown;
@@ -94,17 +95,27 @@ function queue() {
   if (!next && !active.length) section.append(div("panel panel-body",
     el("h2", "", quiet.length ? "No work needs attention" : "No matching work"),
     muted(quiet.length ? "Check your sources for gaps." : "Try a different filter or check your sources.")));
-  if (quiet.length) section.append(el("details", "quiet",
-    el("summary", "", countOf(quiet.length, "other checkout")), div("panel list", ...quiet)));
+  if (quiet.length) {
+    const list = el("details", "quiet",
+      el("summary", "", countOf(quiet.length, "other checkout")), div("panel list", ...quiet));
+    list.open = others;
+    list.ontoggle = () => { others = list.open; };
+    section.append(list);
+  }
   return section;
 }
 
 export function today() {
   shown = live();
-  if (!projects().length) return div("panel panel-body", subhead("branch","Connect your first repository"),
-    muted("Open WADE in a checkout to choose a tracker, models and recipes. Register it to see your work here."),
-    action("primary", () => go("settings"), icon("settings"), "Set up a project"),
-    el("code", "", "wade repo add ."));
+  if (!projects().length) {
+    const setup = div("panel panel-body", subhead("branch","Connect your first repository"),
+      muted("Open WADE in a checkout to choose a tracker, models and recipes. Register it to see your work here."),
+      div("actions", action("primary", () => go("settings"), icon("settings"), "Set up a project")),
+      el("code", "", "wade repo add ."));
+    // A saved calendar can outlive the last repository. Its settings stay within reach.
+    return state.data.availability.state === "disconnected" ? setup
+      : div("layout", setup, el("aside", "rail", capacity()));
+  }
   const rail = el("aside", "rail", digest(), capacity());
   const gaps = issues().length;
   rail.append(action("panel health", () => go("sources"), icon("sources"),
@@ -136,8 +147,9 @@ export function capacity(linked = true) {
       div("actions", action("secondary", () => go("calendar"), icon("link"), "Connect calendar")));
   } else {
     panel.append(muted(calendar.gap || "Calendar unavailable."));
-    if (linked && calendar.state === "unavailable") {
-      panel.append(action("text-button", () => go("calendar"), "Check the connection"));
+    if (linked) {
+      panel.append(action("text-button", () => go("calendar"),
+        calendar.state === "offline" ? "Calendar settings" : "Check the connection"));
     }
   }
   if (!quota) return panel;

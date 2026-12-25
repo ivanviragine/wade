@@ -1505,3 +1505,17 @@ def test_an_approved_pr_is_suggested_for_merging(
     github(monkeypatch, [pull(**{**approved, **change})])
     reasons = [a["reason"] for a in result("status")["attention"]]
     assert ("PR #107 is ready to merge" in reasons) == ready
+
+
+def test_an_offline_copy_read_for_a_later_day_says_so(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add", "--as", "client")
+    github(monkeypatch, [pull()])
+    cli("status")
+    yesterday = datetime.now().astimezone().date() - timedelta(days=1)
+    assert "read for a later day" not in cli("standup", "--offline")
+    assert "read for a later day" in json.dumps(
+        daily.collect(day=yesterday, offline=True).model_dump(mode="json")["coverage"]
+    )

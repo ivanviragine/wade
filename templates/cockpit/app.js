@@ -120,6 +120,11 @@ function render() {
   leaveTasks();
   view.replaceChildren(parent ? inside[page](key, more) : pages[page]());
   syncAccounts();
+  // A pull request changed while its own page was open. Only a new reading can rank it again.
+  if (page === "today" && state.moved) {
+    state.moved = false;
+    refresh();
+  }
 }
 
 window.onhashchange = () => arrive(render);
@@ -179,6 +184,9 @@ async function refresh() {
   for (const area of view.querySelectorAll("fieldset")) area.disabled = true;
   try {
     state.data = await request("today");
+    state.moved = false;
+    // A new exclusion can apply to a title in the list. On its own page, the list reads itself again.
+    if (state.page !== "tasks") forgetTasks();
     state.reports = new Map();
     const selector = $("#repo");
     const selected = selector.value;

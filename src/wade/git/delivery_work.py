@@ -88,6 +88,21 @@ def ancestor(root: Path, expected: str, tip: str) -> bool:
     )
 
 
+def includes(root: Path, tip: str, commit: str) -> bool:
+    """Whether a fetched tip has a commit that this computer may never have seen."""
+    found = _read(
+        root,
+        "--no-replace-objects",
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "--end-of-options",
+        f"{commit}^{{commit}}",
+        optional=True,
+    ).strip()
+    return bool(found) and ancestor(root, found, tip)
+
+
 def correction_base(run: Run, base: str) -> str:
     """Compute the PR with only the base integrated, leaving the checkout untouched."""
     if ancestor(run.checkout, base, run.start):

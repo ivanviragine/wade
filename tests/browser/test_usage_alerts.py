@@ -80,10 +80,18 @@ def test_a_level_brings_a_warning_that_leads_to_advice(
         chat.get_by_role("button", name="Close chat").click()
         alerts.get_by_role("button", name="Dismiss").click()
         expect(alerts).to_be_hidden()
+        # The same limit can fill up again next week, in a tab that stayed open.
+        for level_now in (10, 97):
+            found[1] = (AIToolID.CODEX, account("codex", level_now))
+            page.server.limits._readings = None
+            page.server.alerts.check()
+        expect(alerts).to_contain_text("Codex is at 97%")
+        alerts.get_by_role("button", name="Dismiss").click()
+        expect(alerts).to_be_hidden()
         web.reload()
         expect(web.get_by_role("heading", name="Tasks", exact=True)).to_be_visible()
         web.wait_for_timeout(500)
         expect(alerts).to_be_hidden()
         web.get_by_role("button", name="Usage", exact=True).click()
         expect(level).to_have_value("80")
-    notify.assert_called_once()
+    assert notify.call_count == 2

@@ -846,7 +846,22 @@ start. The local server sends a desktop notification instead, which also works
 with the tab closed. Reading limits runs the installed tools, so nothing is
 checked until the developer picks a level. One notification per limit
 until it resets keeps a limit that stays at 96% for days from becoming noise.
-A warning never blocks, pauses or reroutes work.
+A warning never blocks, pauses or reroutes work. It says which model a limit
+covers, because an empty limit for one model leaves the rest of the account
+usable, and it recommends only tools whose complete reading shows room.
+
+**Say ready to merge only when the merge agrees.** GitHub's own decision can be
+an approval while someone's latest review of the same commit asks for changes.
+`wade merge` stops there, so Today does too. A page of review threads that isn't
+the last one can prove an open thread, never the absence of one.
+
+**The later calendar decision wins.** Google's consent can take minutes. A
+disconnect in a terminal meanwhile is newer than the click that opened the
+consent, so the sign-in saves nothing and says why.
+
+**Never ask without the facts.** The list of actions leaves out details to stay
+small, but a page can draw a question from that list. An action that waits for
+an approval therefore always carries what the approval covers.
 
 **Return the terminal on interrupt.** A disposable terminal test reproduced
 Ctrl+C closing the entire cockpit while an assistant was running. Use

@@ -1012,7 +1012,8 @@ wade config usage-alerts --off
 
 While `wade ui` is open online, WADE checks every five minutes. It sends one
 desktop notification for each limit until that limit resets, and shows it
-above every page with **Ask WADE**. Notifications use `osascript` on macOS and
+above every page with **Ask WADE**. If this computer refuses a notification,
+the next check tries again. Notifications use `osascript` on macOS and
 `notify-send` on Linux. On other systems the alert appears in the page only.
 Nothing is checked until you set a level.
 

@@ -14,7 +14,8 @@ from playwright.sync_api import Route, expect
 from tests.browser.test_workflow import work_through
 from tests.integration import test_daily
 from tests.integration.test_calendar import CLIENT
-from tests.integration.test_cockpit_calendar import FILE, google
+from tests.integration.test_cockpit_actions import browser
+from tests.integration.test_cockpit_calendar import FILE, google, save
 from tests.integration.test_daily import cli
 from wade.services import approval
 from wade.services.cockpit_server import CockpitServer
@@ -83,3 +84,17 @@ def test_connect_from_today_and_disconnect(
             expect(page.get_by_text("No file chosen")).to_be_visible()
 
     work_through(monkeypatch, visit)
+
+
+@pytest.mark.parametrize("registered", [True, False])
+def test_an_offline_page_still_leads_to_the_calendar(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch, registered: bool
+) -> None:
+    if registered:
+        cli("repo", "add", "--as", "client")
+    save(monkeypatch)
+    with CockpitServer(None, offline=True, quota=None) as ui, browser(ui), tab(ui) as page:
+        page.get_by_role("button", name="Calendar settings").click()
+        expect(page.get_by_role("button", name="Disconnect")).to_be_enabled()
+        expect(page.get_by_role("button", name="Reconnect")).to_be_disabled()
+        expect(page.get_by_text("To reconnect, run wade ui online.")).to_be_visible()

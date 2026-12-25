@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -91,3 +93,21 @@ def test_lists_comitia_profiles_or_leaves_the_field_open(
         subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, code, output)
     )
     assert comitia.profiles(tmp_path) == names
+
+
+def test_two_pages_share_one_reading(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A second reading at the same time could fail and leave its empty list for the minute."""
+    adapter = type(AbstractAITool.get(AIToolID.CODEX))
+    full = AbstractAITool.get(AIToolID.CODEX).get_models()
+    monkeypatch.setattr(ai_choices, "time", Mock(monotonic=Mock(return_value=-360.0)))
+    calls: list[int] = []
+
+    def slow(_: object) -> object:
+        calls.append(1)
+        time.sleep(0.2)
+        return full if len(calls) == 1 else []
+
+    monkeypatch.setattr(adapter, "get_models", slow)
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(lambda _: ai_choices.catalog()[AIToolID.CODEX].models, range(4)))
+    assert len(calls) == 1 and all(len(models) == len(full) for models in found)

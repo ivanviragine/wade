@@ -80,9 +80,20 @@ class PullFact(_Fact):
     signals: tuple[ReviewSignal, ...] = ()
     commits: tuple[str, ...] = ()
 
+    @property
+    def rejected(self) -> bool:
+        """Whether anyone's latest review of this commit asks for changes. A merge checks it too."""
+        results = {
+            (item.name, item.bot): item.result
+            for item in self.signals
+            if item.head == self.head and item.result != "commented"
+        }
+        return "changes requested" in results.values()
+
 
 class Feed(_Fact):
     observed_at: AwareDatetime
+    since: AwareDatetime | None = None  # The start of the day whose gaps it lists.
     default_branch: str | None = None
     tasks: tuple[TaskFact, ...] = ()
     pulls: tuple[PullFact, ...] = ()
