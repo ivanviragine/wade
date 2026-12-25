@@ -139,6 +139,8 @@ def test_anything_is_a_few_keys_away(
     def visit(ui: CockpitServer) -> None:
         with tab(ui, refusals=2) as web:
             box, title = web.locator("#finder"), web.get_by_role("heading", level=1)
+            # The first full reading draws the open page again, which would ask the tracker twice.
+            expect(web.locator("#fresh")).to_contain_text("Updated")
             web.get_by_role("button", name="Settings", exact=True).click()
             expect(title).to_have_text("Settings")
             web.keyboard.press("/")
