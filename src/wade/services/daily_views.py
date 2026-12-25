@@ -36,7 +36,7 @@ def _changed(work: Work) -> bool:
     return any(bool(row.snapshot and row.snapshot.changes) for row in work.local)
 
 
-def earlier_merges(view: Daily) -> set[int]:
+def ended_earlier(view: Daily) -> set[int]:
     """Keep finished PRs in history unless there is still work or evidence for this day."""
     attention = {action.work_index for action in view.attention}
     earlier = set()
@@ -65,9 +65,9 @@ def earlier_merges(view: Daily) -> set[int]:
         ):
             continue
         if all(
-            pull.state == "merged"
-            and pull.merged_at
-            and pull.merged_at.astimezone().date() < view.date
+            pull.state in ("merged", "closed")
+            and (ended := pull.merged_at or pull.closed_at)
+            and ended.astimezone().date() < view.date
             and all(r.submitted_at.astimezone().date() < view.date for r in pull.reviews)
             and all(s.at.astimezone().date() < view.date for s in pull.signals)
             for pull in work.pulls

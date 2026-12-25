@@ -824,6 +824,17 @@ def _drop_empty(groups: dict[TaskKey | PullRequestKey | str, Work]) -> None:
             del groups[key]
 
 
+def _add_open_pulls(
+    projects: list[ProjectFacts], groups: dict[TaskKey | PullRequestKey | str, Work]
+) -> None:
+    """Open PRs that ask nothing of the viewer. They say where the project stands."""
+    shown = {pull.key for work in groups.values() for pull in work.pulls}
+    for facts in projects:
+        for pull in facts.pulls.values():
+            if pull.state in ("draft", "ready") and pull.key not in shown:
+                groups.setdefault(pull.key, Work(project=facts.project.alias, pulls=[pull]))
+
+
 def selection(alias: str, state: Registry | None = None) -> Registration:
     if alias != ".":
         return personal.by_alias(alias, state)
@@ -882,6 +893,7 @@ def collect(
     day: date | None = None,
     seconds: float = daily_sources.DEFAULT_SECONDS,
     include_declined: bool = False,
+    every_open_pull: bool = False,
 ) -> Daily:
     day = day or date.today()
     state = personal.registry()
@@ -925,6 +937,8 @@ def collect(
     _distinct_pulls(groups)
     _assign_activity(groups, valid)
     _drop_empty(groups)
+    if every_open_pull:
+        _add_open_pulls(valid, groups)
     by_alias = {f.project.alias: f for f in valid}
     for item in groups.values():
         item.registrations = {alias: by_alias[alias].project for alias in item.projects}

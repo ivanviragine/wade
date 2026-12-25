@@ -54,8 +54,8 @@ from wade.services.project_setup import SETUP_ERRORS
 
 
 def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
-    view = daily.collect(repo, offline=offline)
-    earlier = daily_views.earlier_merges(view)
+    view = daily.collect(repo, offline=offline, every_open_pull=True)
+    earlier = daily_views.ended_earlier(view)
     ranked = {a.work_index: a for a in view.attention if a.work_index is not None}
     # Include observed work without an immediate action after the ranked rows.
     order = dict.fromkeys([*ranked, *range(len(view.work))])
@@ -73,7 +73,7 @@ def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
                 aliases=tuple(others),
                 work=work,
                 subject=daily_views.subject(work),
-                earlier_merge=index in earlier,
+                ended_earlier=index in earlier,
                 feedback=daily_views.local_feedback(work),
                 action=ranked.get(index),
                 controls=cockpit_actions.controls(work, offline=offline),

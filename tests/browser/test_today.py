@@ -16,7 +16,7 @@ from tests.integration import (
     test_work_page,
 )
 from tests.integration.test_cockpit_actions import browser
-from tests.integration.test_daily import cli, git
+from tests.integration.test_daily import cli, git, github, pull
 from tests.integration.test_delivery import Host
 from tests.integration.test_jobs import Page as Api
 from tests.integration.test_jobs import reload, until
@@ -83,6 +83,62 @@ def test_a_ready_pr_leads_and_its_page_follows_github(
         assert not asked  # Nothing changed this time.
 
 
+def test_today_follows_the_work_by_itself(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    cli("repo", "add", "--as", "client")
+    (project / "notes.txt").write_text("Loose edits")
+    bump = pull(
+        7,
+        title="Bump the actions",
+        headRefName="bump",
+        headRefOid="b" * 40,
+        viewerDidAuthor=False,
+        author={"login": "update-bot"},
+    )
+    long = "Keep one retry per checkout " * 5
+    done = pull(6, title=long, headRefName="done", headRefOid="c" * 40, state="MERGED")
+    done["mergedAt"] = done["createdAt"]
+    done["changes"] = bump["changes"] = {"nodes": []}
+    github(monkeypatch, [bump, done])
+    with CockpitServer("client", offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        rows = web.locator(".list .work")
+        # Edits without a task are listed. They are not what to do next.
+        expect(rows.filter(has_text="Inspect unlinked changes")).to_be_visible()
+        expect(web.locator(".work.next")).to_have_count(0)
+        expect(rows.filter(has_text="Bump the actions")).to_contain_text("Opened by update-bot")
+
+        # The page of a PR without a checkout here has its details in the main column.
+        rows.filter(has_text="Keep one retry").click()
+        expect(web.locator(".layout")).to_have_count(0)
+        expect(web.locator(".stack .panel")).to_contain_text("acme/client #6")
+        back, title = web.locator("#back").bounding_box(), web.locator("#title").bounding_box()
+        assert back and title and back["height"] < 30 and back["y"] < title["y"]
+        web.go_back()
+
+        github(monkeypatch, [pull(8, title="Opened meanwhile", headRefOid="d" * 40), bump])
+        web.evaluate("dispatchEvent(new Event('focus'))")
+        web.wait_for_timeout(300)
+        expect(rows.filter(has_text="Opened meanwhile")).to_have_count(0)  # Read a moment ago.
+        web.clock.install()
+        web.clock.fast_forward(6 * 60_000)
+        web.evaluate("dispatchEvent(new Event('focus'))")
+        expect(web.locator(".work", has_text="Opened meanwhile")).to_be_visible()
+
+        # Its own reading never replaces a page that someone opened meanwhile.
+        held: list[Route] = []
+        web.route("**/api/today", held.append)
+        web.clock.fast_forward(6 * 60_000)
+        web.evaluate("dispatchEvent(new Event('focus'))")
+        expect(web.locator("#fresh")).to_have_text("Updating…")
+        rows.filter(has_text="Bump the actions").click()
+        web.locator(".stack").evaluate("node => { node.dataset.kept = ''; }")
+        held.pop().continue_()
+        expect(web.locator("#fresh")).to_contain_text("Updated")
+        expect(web.locator("[data-kept]")).to_be_visible()
+
+
 def test_going_back_returns_to_the_same_row(host: Host, page: Api, tab: Any) -> None:
     for number in range(16):
         tracker(host).create_task(f"Task {number}", "One more.", [])
@@ -124,7 +180,7 @@ def test_going_back_returns_to_the_same_row(host: Host, page: Api, tab: Any) -> 
         place = scrolled(web)
         assert place > 200
         web.evaluate("document.querySelector('#refresh').click()")
-        expect(web.locator("#notice")).to_have_text("")
+        expect(web.locator("#fresh")).to_contain_text("Updated")
         expect(rows.nth(12)).to_be_focused()
         assert scrolled(web) == place
 

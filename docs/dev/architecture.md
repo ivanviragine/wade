@@ -242,7 +242,7 @@ confirmed PR ID before attributing a merge or review to that delivery.
 Keep coverage, cached times and failures visible. A GitHub page limit is a gap
 only when it can hide something from the viewed day or an open PR. `status`, `today`,
 `standup` and `services/cockpit.py` reuse the same evidence. Use
-`daily_views.earlier_merges` for the current queue only. Keep the full observation
+`daily_views.ended_earlier` for the current queue only. Keep the full observation
 available for search, status and dated reports. Use
 `services/time_planning.py` for calendar and quota constraints. Join
 outcomes and usage in `services/outcomes.py` and `services/statistics.py`.

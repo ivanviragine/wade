@@ -1123,11 +1123,14 @@ outside a WADE run. Your PR leads as **ready to merge** once GitHub allows the
 merge, the checks pass and the reviews are done. Filter by repository, search
 with `/`, or select a row to open its page with the checkout, parked notes, PR
 checks, status suggestion and review results. Back returns you to the same row.
+Other people's open PRs are listed too, after the work that waits for you.
 **Standup** shows the evidence for each observation. Copying an
 update only puts text on your clipboard.
 
-**Sources** lists timestamps, gaps and cached observations. Use **Refresh**
-to read the sources again. A connected calendar shows today's free blocks.
+**Today** reads its sources again about every five minutes while you look at
+it, and when you come back to it. With many repositories it does so less often.
+Use **Refresh** to read them at once.
+**Sources** lists timestamps, gaps and cached observations. A connected calendar shows today's free blocks.
 **Connect calendar** beside them guides you through the
 [setup](#fit-work-into-your-day) and opens Google's approval page.
 Open **Usage** for each repository's delivery history, PR outcomes and

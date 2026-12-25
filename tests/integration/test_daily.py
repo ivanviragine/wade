@@ -83,23 +83,31 @@ def pull(number: int = 107, **overrides: object) -> dict[str, Any]:
     }
 
 
+def listed(prs: list[dict[str, Any]], *more: str) -> dict[str, Any]:
+    """GitHub's open and ended PRs, each a page of its own. `more` names those that go on."""
+    return {
+        name: {
+            "nodes": [pr for pr in prs if (pr.get("state", "OPEN") == "OPEN") == (name == "open")],
+            "pageInfo": {"hasNextPage": name in more},
+        }
+        for name in ("open", "ended")
+    }
+
+
 def github(
     monkeypatch: pytest.MonkeyPatch,
     prs: list[dict[str, Any]],
     issues: list[dict[str, Any]] | None = None,
     *,
     default_branch: str = "main",
-    page: dict[str, Any] | None = None,
+    more: tuple[str, ...] = (),
 ) -> Mock:
     repo: dict[str, Any] = {
         "nameWithOwner": "acme/client",
         "defaultBranchRef": {"name": default_branch},
-        "pullRequests": {"nodes": prs},
+        **listed(prs, *more),
         "issues": {"nodes": issues or []},
     }
-    if page:
-        repo["pullRequests"]["pageInfo"] = {"hasNextPage": True}
-        repo["open"] = page
     data = {"data": {"viewer": {"login": "dev"}, "repository": repo}}
     request = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(data)))
     monkeypatch.setattr("wade.providers.daily.run", request)
@@ -1430,9 +1438,9 @@ def test_a_limit_is_mentioned_only_when_it_can_hide_something(
     more = {"hasNextPage": True}
     ended = {"state": "MERGED", "mergedAt": before, "updatedAt": before}
     mine, last = pull(updatedAt=now.isoformat()), pull(106, headRefName="done", **ended)
-    listed = 1
+    pages = ("ended",)
     if case == "an open PR is left out":
-        listed = 2
+        pages = ("open", "ended")
     elif case == "more PRs from today":
         last["updatedAt"] = now.isoformat()
     elif "commits" in case:
@@ -1447,7 +1455,7 @@ def test_a_limit_is_mentioned_only_when_it_can_hide_something(
     elif case == "comments on my open PR":
         old = {"author": {"login": "peer"}, "body": "", "createdAt": before}
         mine["comments"] = {"nodes": [old], "pageInfo": {"hasPreviousPage": True}}
-    github(monkeypatch, [mine, last], page={"totalCount": listed})
+    github(monkeypatch, [mine, last], more=pages)
     [source] = [s for s in result("status")["coverage"] if s["source"] == "github"]
     assert source["state"] == "current" and source["gaps"] == ([gap] if gap else [])
 

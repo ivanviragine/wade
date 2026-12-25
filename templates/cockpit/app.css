@@ -96,7 +96,11 @@ select {max-width:225px}
 h1 {font-size:35px; letter-spacing:-1.25px; line-height:1.2; font-weight:680}
 #date {color:var(--sub)}
 #title:focus {outline:0}
-#back {font-size:14px; gap:4px}
+#back {font-size:14px; gap:4px; white-space:nowrap}
+.heading:has(#back:not([hidden])) {flex-wrap:nowrap; align-items:flex-end; margin-top:26px}
+.heading:has(#back:not([hidden])) .title {flex-wrap:wrap; gap:4px; min-width:0}
+.heading:has(#back:not([hidden])) h1 {flex-basis:100%; font-size:29px; letter-spacing:-.9px; overflow-wrap:anywhere}
+.heading:has(#back:not([hidden])) .page-actions {flex:none}
 .work-head {margin:-10px 0 22px}
 .asking {border-color:var(--amber)}
 .steps {list-style:none; margin:20px 0 6px; padding:0}

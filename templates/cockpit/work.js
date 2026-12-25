@@ -408,7 +408,9 @@ function checkout(card, row, all) {
 }
 
 function pullDetails(p, named) {
+  const moved = p.merged_at ? "Merged " + when(p.merged_at) : p.closed_at ? "Closed " + when(p.closed_at) : "Opened " + when(p.created_at);
   const block = el("section", "panel panel-body", subhead("pr", "Pull request"), !named && p.title && el("p", "", p.title), div("between",link(p.key.repository + " #" + p.key.number,p.url),tag(p.state)),
+    muted(moved + (p.opened_by && !p.author ? " · by " + p.opened_by : "")),
     muted(p.branch + " → " + p.base + " · " + short(p.head)),
     div("meta",tag(ciLabel(p.checks),failing(p) ? "red" : ""),
       tag(p.open_threads == null ? "Unknown threads" : countOf(p.open_threads, "open thread")),p.decision && tag(sentence(p.decision))));
@@ -503,7 +505,9 @@ export function workPage(card) {
   const details = pull => pullDetails(pull, !work.task && pull === work.pulls[0]);
   const pulls = work.pulls.map(details);
   let lead = whenIdle(card, () => start(card));
-  const rail = el("aside", "rail", taskStatus(work, card.controls), ...pulls);
+  // Without a checkout here, the PR is what this page is about.
+  const alone = !work.local.length;
+  const rail = el("aside", "rail", taskStatus(work, card.controls), ...alone ? [] : pulls);
   // The stages read GitHub more often than the page. Keep the summary beside them in step.
   observed = (pull, now, {action: choice, waiting_for}) => {
     const before = JSON.stringify([pull, card.action, work.waiting_for]);
@@ -526,7 +530,7 @@ export function workPage(card) {
   };
   const refs = work.task && div("refs",
     link(work.task.key.provider + " · " + work.task.key.task_id, work.task.url), span("", when(work.task.observed_at)));
-  main.append(jobBox(card), lead);
+  main.append(jobBox(card), lead, ...alone ? pulls : []);
   work.local.forEach((row, i) => {
     const options = card.controls.filter(c => c.row === i);
     main.append(row.delivery ? delivery(card, row, options) : checkout(card, row, options));
