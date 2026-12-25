@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from crossby.ai_tools import AbstractAITool
@@ -22,12 +23,19 @@ def test_lists_every_known_model_of_a_tool() -> None:
         assert list(offered[tool].models) == [model.id for model in known]
 
 
-def test_a_later_sign_in_updates_the_models(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_live_list_is_read_once_a_minute(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tool that hangs must not slow down every request. A later sign-in still shows up."""
     adapter = type(AbstractAITool.get(AIToolID.CODEX))
     full = AbstractAITool.get(AIToolID.CODEX).get_models()
-    monkeypatch.setattr(adapter, "get_models", lambda _: [])
-    assert not ai_choices.catalog()[AIToolID.CODEX].models
+    clock = Mock(monotonic=Mock(return_value=-120.0))  # No other test reads in this minute.
+    monkeypatch.setattr(ai_choices, "time", clock)
+    signed_out = Mock(return_value=[])
+    monkeypatch.setattr(adapter, "get_models", signed_out)
+    for _ in range(3):
+        assert not ai_choices.catalog()[AIToolID.CODEX].models
+    assert signed_out.call_count == 1
     monkeypatch.setattr(adapter, "get_models", lambda _: full)
+    clock.monotonic.return_value += 60
     assert list(ai_choices.catalog()[AIToolID.CODEX].models) == [model.id for model in full]
 
 

@@ -92,6 +92,7 @@ class JobView(Settings):
     live: bool
     state: JobState | Literal["interrupted"]
     question: Question | None
+    sign_in: str | None = None  # A page of another service that waits for the developer.
     facts: tuple[Fact, ...]
     steps: tuple[Step, ...]
     message: str

@@ -50,7 +50,7 @@ def _authorize(client: DesktopClient, present: Callable[[str], None]) -> tuple[s
             self.send_header("Content-Type", "text/plain")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(b"Return to WADE in your terminal.")
+            self.wfile.write(b"Return to WADE to finish.")
 
     with HTTPServer(("127.0.0.1", 0), Callback) as listener:
         redirect = f"http://127.0.0.1:{listener.server_port}/callback"

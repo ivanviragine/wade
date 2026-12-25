@@ -373,7 +373,7 @@ def calendar_connect(
             )
             typer.echo(url)
 
-        availability.connect(credentials, present)
+        availability.connect_file(credentials, present)
         typer.echo("Google Calendar connected. Test availability with wade day-plan.")
 
 

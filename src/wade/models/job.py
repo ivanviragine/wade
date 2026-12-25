@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from wade.models.activity import Registration
 from wade.models.cockpit_ask import AskOperation
+from wade.models.cockpit_calendar import CalendarOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import TaskKey
 from wade.models.launch import ExistingWork, LaunchChoice
@@ -135,7 +136,9 @@ class JobTerminal(Settings):
     can_finish: bool  # Whether closing it early still leaves a usable result.
 
 
-Request = JobRequest | PlanOperation | TaskOperation | AskOperation | SetupOperation
+Request = (
+    JobRequest | PlanOperation | TaskOperation | AskOperation | CalendarOperation | SetupOperation
+)
 JobState = Literal["starting", "working", "waiting", "done", "failed", "stopped"]
 
 
@@ -157,6 +160,7 @@ class Job(BaseModel):
     state: JobState = "starting"
     question: Question | None = None
     facts: tuple[Fact, ...] = ()
+    sign_in: str | None = None  # Where the developer has to approve before it can go on.
     terminal: JobTerminal | None = None
     run_id: str | None = None
     plan_id: str | None = None

@@ -307,8 +307,10 @@ offering completion and refresh the evidence before applying it.
 Use `services/time_planning.py` to fit existing daily priorities into free
 blocks. Keep user-granted Google Calendar settings private in
 `services/availability.py` and free/busy transport in
-`providers/google_calendar.py`. Never cache event details or include credentials
-in output. Unknown capacity is distinct from zero. Calendar suggestions
+`providers/google_calendar.py`. The page connects through a personal job in
+`services/cockpit_calendar.py`. The client file reaches it as private material,
+never in the job's record, and is deleted when read. Never cache event details
+or include credentials in output. Unknown capacity is distinct from zero. Calendar suggestions
 and Crossby quota previews never authorize actions or add standup plans.
 
 Use `services/outcomes.py` to join run, plan and PR receipts with public

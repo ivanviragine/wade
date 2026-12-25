@@ -336,6 +336,8 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Ask for availability only.** Follow DALE's personal Google Desktop setup with one free/busy grant for the primary calendar. Use a local callback, per-request state and proof key. Keep the refresh credential in a separate owner-only file. Read working hours on demand in local time. No connection, an offline request or an incomplete calendar response leaves capacity unknown. An explicit `--minutes` budget remains useful in all three cases.
 
+**Connect from the page with the same client.** A client that WADE ships would save the setup in Google Cloud, but Google verifies apps that read calendars for the public. Google's personal projects need no verification and no weekly approval, so the page guides the developer to one. It reads the chosen file in the browser and passes only the client's ID and secret to a personal job as private material. The job deletes that copy as soon as it reads it, asks once, and then shows the link to Google. The link leaves the record when the sign-in ends. A second sign-in cannot start meanwhile. An offline page can still disconnect.
+
 **Prefer understandable schedules.** Starting with the highest priority, take the earliest continuous gap that fits. Skip elapsed time, combine overlapping meetings and round free time inward. A large task can remain unscheduled even when total free minutes exceed demand. Show the reason and let smaller tasks fit. Leave bookings, tracker changes and standup commitments to the developer.
 
 

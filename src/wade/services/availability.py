@@ -34,17 +34,42 @@ def connected() -> bool:
     return _grant() is not None
 
 
-def connect(file: Path, present: Callable[[str], None]) -> None:
+def client() -> DesktopClient:
+    """The saved Google client. Its permission can end while the client stays valid."""
+    if grant := _grant():
+        return DesktopClient(client_id=grant.client_id, client_secret=grant.client_secret)
+    raise personal.PersonalError("No calendar is connected on this computer.")
+
+
+def desktop(content: bytes) -> DesktopClient:
+    """Read the file that Google offers for a Desktop app client."""
+    try:
+        data = json.loads(content)
+        web = "web" in data and "installed" not in data
+        if not web:
+            return DesktopClient.model_validate(data["installed"])
+    except (ValueError, KeyError, TypeError):
+        raise personal.PersonalError(
+            "Choose the downloaded Google Desktop app JSON file."
+        ) from None
+    raise personal.PersonalError(
+        "This file belongs to a web app. Create a Desktop app client and choose its file."
+    )
+
+
+def connect_file(file: Path, present: Callable[[str], None]) -> None:
+    try:
+        content = file.read_bytes()
+    except OSError:
+        content = b""
+    connect(desktop(content), present)
+
+
+def connect(client: DesktopClient, present: Callable[[str], None]) -> None:
     if not approval.can_confirm():
         raise personal.PersonalError(
             "Run wade calendar connect --credentials FILE in a separate terminal."
         )
-    try:
-        client = DesktopClient.model_validate(json.loads(file.read_bytes())["installed"])
-    except (OSError, ValueError, KeyError, TypeError):
-        raise personal.PersonalError(
-            "Choose the downloaded Google Desktop app JSON file."
-        ) from None
     grant = google_calendar.connect(client, present)
     if not safe_state.atomic_write_state_file(
         Path.home(), personal.PERSONAL, CALENDAR, grant.model_dump_json().encode()

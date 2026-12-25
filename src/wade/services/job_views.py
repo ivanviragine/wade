@@ -13,6 +13,7 @@ from typing import NamedTuple
 from wade.models.activity import Exclusions, Registration
 from wade.models.cockpit import JobAnswer, JobCommand, JobList, JobView, Outcome
 from wade.models.cockpit_ask import AskOperation
+from wade.models.cockpit_calendar import CalendarOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import TaskKey
 from wade.models.job import Job, PlanOperation, Question, TaskOperation
@@ -47,9 +48,15 @@ def _histories(repo: str | None) -> Iterator[tuple[Registration | None, list[Job
     for common, project in _projects(repo):
         yield project, jobs.history([common])
     # Conversations are personal. A page for one repository shows only the conversations about it.
+    # The calendar is the same on every page.
     mine = jobs.history([Path.home()])
     if repo:
-        mine = [job for job in mine if jobs.reads(job, daily.selection(repo).common_dir)]
+        here = daily.selection(repo).common_dir
+        mine = [
+            job
+            for job in mine
+            if isinstance(job.request, CalendarOperation) or jobs.reads(job, here)
+        ]
     yield None, mine
 
 
@@ -96,7 +103,7 @@ def _on_base(root: Path, common: Path, base: str, moment: int) -> Exclusions:
 
 def _on_bases(job: Job, plan: _Plan, rules: Exclusions) -> Exclusions:
     """Every base that a split plan uses can exclude its work, as on the plan's own page."""
-    if isinstance(job.request, SetupOperation | AskOperation):
+    if isinstance(job.request, SetupOperation | AskOperation | CalendarOperation):
         return rules
     root, moment = job.request.registration.root, int(time.monotonic() // _FRESH)
     found = (_on_base(root, job.common, base, moment) for base in plan.bases)
@@ -118,8 +125,8 @@ def _plan(job: Job) -> _Plan | None:
 def _withheld(job: Job, rules: Exclusions | None) -> bool:
     """An exclusion added while an action runs applies to it at once."""
     target = job.request
-    if isinstance(target, SetupOperation | AskOperation):
-        return False  # Neither names any work to exclude.
+    if isinstance(target, SetupOperation | AskOperation | CalendarOperation):
+        return False  # None of them names any work to exclude.
     if rules is None or any(fnmatchcase(job.branch or "", glob) for glob in rules.branches):
         return True
     try:
@@ -211,6 +218,7 @@ def _view(job: Job, *, full: bool) -> JobView:
     run = _run(job) if live else None
     question = (job.question or _decision(run)) if live else None
     terminal = job.terminal if live else None
+    sign_in = job.sign_in if live else None
     message = job.message
     # Once the writer opens, the plan no longer changes what this page shows.
     planned = terminal is not None and not (run and run.writer) and _planned(job)
@@ -229,8 +237,13 @@ def _view(job: Job, *, full: bool) -> JobView:
         created=job.created,
         updated=job.updated,
         live=live,
-        state="waiting" if question else job.state if live or job.ended else "interrupted",
+        state="waiting"
+        if question or sign_in
+        else job.state
+        if live or job.ended
+        else "interrupted",
         question=question,
+        sign_in=sign_in,
         facts=job.facts if full else (),
         steps=steps.build(run) if run else (),
         message=message,
