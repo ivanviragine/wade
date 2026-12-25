@@ -197,6 +197,11 @@
 }
 #find kbd {padding:0 6px; font:600 12px/18px var(--mono, ui-monospace, monospace); color:var(--muted);
   border:1px solid var(--control); border-radius:5px}
+@media(max-width:640px) {
+  .controls {gap:6px}
+  #find span,#find kbd {display:none}
+}
+.work .meta .muted {margin:0}
 #finder {width:min(640px,calc(100% - 28px)); height:fit-content; max-height:min(620px,80dvh); margin:10vh auto auto; padding:0;
   border:1px solid var(--line); border-radius:16px; overflow:hidden}
 #finder[open] {display:flex; flex-direction:column}
