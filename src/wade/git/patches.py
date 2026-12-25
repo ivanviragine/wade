@@ -18,16 +18,21 @@ def _only(path: str) -> str:
     return f":(top,literal){path}"
 
 
+def _changed(root: Path, since: str, path: str) -> str:
+    """Git reads a folder's name as every file in it, and the caller allowed only one file."""
+    names = _run_git("diff", "--name-only", "-z", since, "--", _only(path), cwd=root).stdout
+    if names != f"{path}\0":
+        return ""
+    return _run_git(*_DIFF, since, "--", _only(path), cwd=root, errors="replace").stdout
+
+
 def committed(root: Path, base: str, head: str, path: str) -> str:
-    return _run_git(
-        *_DIFF, f"{base}...{head}", "--", _only(path), cwd=root, errors="replace"
-    ).stdout
+    return _changed(root, f"{base}...{head}", path)
 
 
 def working(root: Path, path: str) -> str:
     """Staged and unstaged edits since the last commit. A new file counts as all of its lines."""
-    changed = _run_git(*_DIFF, "HEAD", "--", _only(path), cwd=root, errors="replace").stdout
-    if changed:
+    if changed := _changed(root, "HEAD", path):
         return changed
     listed = _run_git(
         "ls-files", "--others", "--exclude-standard", "-z", "--", _only(path), cwd=root
