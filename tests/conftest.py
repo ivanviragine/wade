@@ -45,6 +45,7 @@ def _isolate_accounts(request: pytest.FixtureRequest, monkeypatch: pytest.Monkey
     if request.path.is_relative_to(Path(__file__).parent / "live"):
         return
     monkeypatch.setattr("crossby.ai_tools.account_usage.read_account_usage", lambda _tools: [])
+    monkeypatch.setattr("crossby.ai_tools.grok_build._model_ids", lambda *_: ())
     monkeypatch.setattr("wade.utils.desktop.notify", lambda _title, _body: False)
 
 
