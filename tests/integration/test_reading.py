@@ -52,6 +52,7 @@ class Checks:
         self.failed: dict[str, list[str]] = {}
         self.log: str | Exception = LOG
         self.asked: list[str] = []
+        self.passed = 1  # Checks before the failed ones.
         self.broken = ""  # A commit that GitHub does not answer for.
         monkeypatch.setattr(checks, "run", self)
 
@@ -71,7 +72,8 @@ class Checks:
         if "/status" in path:
             row = {"context": "vercel", "state": "failure", "description": "Out of memory"}
             return Mock(stdout=json.dumps({"statuses": [row] if "vercel" in names else []}))
-        rows: list[dict[str, Any]] = [{"name": "lint", "conclusion": "success", "id": 1}]
+        good: dict[str, Any] = {"name": "lint", "conclusion": "success", "id": 1}
+        rows = [good] * self.passed
         rows += [
             {
                 "name": name,
@@ -82,7 +84,8 @@ class Checks:
             for name in names
             if name != "vercel"
         ]
-        return Mock(stdout=json.dumps({"check_runs": rows}))
+        page = int(path.partition("&page=")[2] or 1)
+        return Mock(stdout=json.dumps({"check_runs": rows[(page - 1) * 100 : page * 100]}))
 
 
 def test_fix_ci_gives_the_writer_what_failed(
@@ -157,6 +160,12 @@ def test_checks_without_a_log_or_an_answer(monkeypatch: pytest.MonkeyPatch) -> N
     many = FailedChecks(head="a", checks=(check,) * 12)
     assert ci.instructions(many).count("### tests") == 8
     assert "These failed as well: tests, tests, tests, tests" in ci.instructions(many)
+    # One more than GitHub puts on a page.
+    ran.failed = {"a": ["tests"], "base": ["tests"]}
+    ran.passed = 100
+    [check] = checks.failures("github.com/acme/client", "a", "base")
+    assert check.name == "tests" and check.on_base
+    ran.passed = 1
     # A cancelled job matters only when nothing really failed.
     ran.failed = {"a": ["later 1", "tests"], "b": ["later 1"]}
     assert [c.name for c in checks.failures("github.com/acme/client", "a", None)] == ["tests"]
@@ -220,6 +229,8 @@ def test_patches_keep_lines_that_look_like_headers() -> None:
 def test_read_only_work_in_this_view(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (project / "kept.py").write_text("one\ntwo\n")
     (project / "latin.txt").write_bytes(b"caf\xe9\n")
+    (project / "conf").mkdir()
+    (project / "conf/secret.env").write_text("TOKEN=0\n")
     git("add", ".")
     git("commit", "-qm", "Start")
     cli("repo", "add", "--as", "client", "--no-hooks")
@@ -227,6 +238,7 @@ def test_read_only_work_in_this_view(project: Path, monkeypatch: pytest.MonkeyPa
     (project / "latin.txt").write_bytes(b"caf\xe9s\n")
     (project / "new.py").write_text("fresh\n")
     (project / "secret.env").write_text("TOKEN=1\n")
+    (project / "conf/secret.env").write_text("TOKEN=2\n")
     outside = project.parent / "outside.txt"
     outside.write_text("PRIVATE")
     (project / "link.txt").symlink_to(outside)
@@ -254,7 +266,10 @@ def test_read_only_work_in_this_view(project: Path, monkeypatch: pytest.MonkeyPa
             assert lines(path) == 400
         rules = Exclusions(paths=["*.env"])
         monkeypatch.setattr(personal, "exclusions", lambda _: rules)
-        assert lines("secret.env") == 400
+        assert lines("secret.env") == 400 and lines("conf/secret.env") == 400
+        # A folder would bring every file in it, including the ones that a filter hides.
+        for folder in ("conf", "conf/", "conf/.", "."):
+            assert lines(folder) == []
         elsewhere = {"action": "file", "project": "client", "folder": "/", "path": "kept.py"}
         assert ask(**elsewhere).status_code == 400
         assert ask(action="checks", project="client", number=7).status_code == 400

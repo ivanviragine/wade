@@ -19,6 +19,7 @@ _FAILED = {
     "action_required": "needs approval on GitHub",
     "cancelled": "was cancelled",
 }
+_PAGE, _PAGES = 100, 10  # GitHub gives a commit's checks 100 at a time.
 _LOGS = 4  # Matrix jobs mostly repeat one failure.
 
 
@@ -39,8 +40,16 @@ def _get(repository: str, path: str) -> str:
 
 
 def _rows(repository: str, path: str, field: str) -> list[dict[str, Any]]:
+    """Every page, because the only failure can be on the last one."""
+    rows: list[dict[str, Any]] = []
     try:
-        return [dict(row) for row in json.loads(_get(repository, path))[field]]
+        for page in range(1, _PAGES + 1):
+            text = _get(repository, f"{path}per_page={_PAGE}&page={page}")
+            found = [dict(row) for row in json.loads(text)[field]]
+            rows += found
+            if len(found) < _PAGE:
+                break
+        return rows
     except (
         *(CommandError, subprocess.TimeoutExpired, OSError),
         *(ValueError, KeyError, TypeError),
@@ -49,8 +58,8 @@ def _rows(repository: str, path: str, field: str) -> list[dict[str, Any]]:
 
 
 def _names(repository: str, head: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    runs = _rows(repository, f"commits/{head}/check-runs?filter=latest&per_page=100", "check_runs")
-    statuses = _rows(repository, f"commits/{head}/status?per_page=100", "statuses")
+    runs = _rows(repository, f"commits/{head}/check-runs?filter=latest&", "check_runs")
+    statuses = _rows(repository, f"commits/{head}/status?", "statuses")
     red = [row for row in runs if row.get("conclusion") in _FAILED]
     # One failure or a newer push cancels the rest. Those say nothing about this change.
     real = [row for row in red if row["conclusion"] != "cancelled"]
