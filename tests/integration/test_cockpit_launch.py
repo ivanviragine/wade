@@ -267,8 +267,9 @@ def test_deliver_existing_work_from_its_card(source: Host, tab: Tab) -> None:
     assert "begin in a separate editor" in offer["commits"]["shown"][0]
     assert offer["paths"] == {"total": 1, "shown": ["fix.py"]}
     assert offer["uncommitted"]["total"] and "42" in offer["task"] and not offer["proposed"]
-    assert "wade adopt --preview --diff -- 42" in offer["patch"]
-    assert "+final" not in str(offer)  # The patch itself stays in the terminal.
+    assert "+final" not in str(offer)  # The lines arrive when someone asks for them.
+    [file] = tab.ask("launch", **{**read, "action": "changes", "seen": offer["seen"]})["files"]
+    assert file["path"] == "fix.py" and "+final" in file["hunks"][0]["lines"]
 
     begin = {**read, "action": "adopt", "seen": offer["seen"]}
     (root / "fix.py").write_text("later\n")

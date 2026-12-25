@@ -967,3 +967,22 @@ can appear on a shared screen.
 **A standup starts with the last working day.** Early in the day there is
 nothing to say about today. Read earlier days from local records only, so they
 cost no request.
+
+**Read code where the decision is.** Approving a merge or a finding means
+reading lines, and the page listed only file names. Open each file in place,
+from local Git and through the project's exclusions. The browser can name only
+work in the current view and paths inside it. Longer changes belong in an
+editor, so offer the folder there instead of building one.
+
+**Send formatted text as known pieces, not as HTML.** The server parses Markdown
+into a tree with a fixed list of names, and the page builds elements from those
+names. Raw HTML becomes its words, images become links and only `https`
+addresses open. Text shows at once and gains its shape a moment later, so a
+failed reading loses nothing.
+
+**Treat a CI log as evidence.** A log can hold anything a dependency prints.
+Fence it so that it cannot continue as instructions, keep only the failed step,
+and tell the writer to fix the cause without loosening the check. Name the
+checks that fail on the base as well, so nobody pays to repair another change's
+failure. Bind the repair to the commit those checks ran on. A cancelled job is
+listed only when nothing really failed.

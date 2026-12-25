@@ -2,6 +2,7 @@
 import {request} from "./api.js";
 import {$, action, area, copyButton, div, el, factList, field, icon, muted, select, span, status, tag, textField} from "./dom.js";
 import {observeJob, questionForm} from "./jobs.js";
+import {prose} from "./rich.js";
 import {projects, state} from "./state.js";
 
 export function taskCard(changed, created) {
@@ -49,7 +50,7 @@ export function taskCard(changed, created) {
     }, "Separate with commas");
     const parts = editing
       ? [field("Title", title), field("Description", body), !report && field("Labels", labels)]
-      : [el("h3", "", draft.title), draft.body && el("p", "prose", draft.body),
+      : [el("h3", "", draft.title), draft.body && prose(draft.body),
         !report && draft.labels.length > 0 && div("meta", ...draft.labels.map(label => tag(label)))];
     const review = action("primary", () => {
       if (editing && !title.reportValidity()) return;

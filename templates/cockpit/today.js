@@ -90,7 +90,7 @@ function nextStep(card, tone, note) {
     }, "Merge");
     return button;
   }
-  if (choice?.kind === "checks" && pull) return outside("See what failed", "/checks");
+  if (choice?.kind === "checks" && pull) return page("See what failed");
   if (choice?.kind === "review" && pull) return outside("Review", "/files");
   if (choice?.kind === "feedback") return work.local.some(row => row.delivery) || !pull ? page("Read feedback") : outside("Read feedback", "");
   if (choice?.kind === "continue") return page("Continue");

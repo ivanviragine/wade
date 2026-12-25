@@ -37,6 +37,7 @@ from wade.services import (
     cockpit_calendar,
     cockpit_launch,
     cockpit_plans,
+    cockpit_reading,
     cockpit_settings,
     cockpit_targets,
     cockpit_tasks,
@@ -69,7 +70,10 @@ _ASSETS = {
             "calendar",
             "chat",
             "chat-task",
+            "checks",
+            "diff",
             "dom",
+            "editor",
             "evidence",
             "graph",
             "jobs",
@@ -78,6 +82,7 @@ _ASSETS = {
             "place",
             "plans",
             "recipes",
+            "rich",
             "settings",
             "state",
             "tasks",
@@ -100,6 +105,7 @@ _WORK = (
     "/api/chat",
     "/api/alerts",
     "/api/calendar",
+    "/api/read",
 )
 _LIMITS = {
     "/api/today": 4096,
@@ -118,6 +124,7 @@ _LIMITS = {
     "/api/tasks": 512 * 1024,  # A long description, escaped.
     "/api/launch": 64 * 1024,
     "/api/ask": 64 * 1024,
+    "/api/read": 3 * 1024 * 1024,  # A long plan to format, escaped.
     "/api/alerts": 4096,
     "/api/calendar": 64 * 1024,
     "/api/chat": 2 * 1024 * 1024,  # Eight exchanges and one draft, including JSON escaping.
@@ -255,6 +262,8 @@ class CockpitServer(ThreadingHTTPServer):
             result = cockpit_ask.respond(repo, body, offline=offline)
         elif path == "/api/calendar":
             result = cockpit_calendar.respond(body, offline=offline)
+        elif path == "/api/read":
+            result = cockpit_reading.respond(self.view, body)
         elif path == "/api/chat":
             if offline or not self.attended:
                 raise ConfigError("Run wade ui online in your own terminal to chat.")

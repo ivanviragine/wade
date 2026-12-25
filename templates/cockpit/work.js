@@ -1,11 +1,15 @@
 // One task, pull request or checkout: where it stands and what comes next.
 import {request} from "./api.js";
+import {failedChecks} from "./checks.js";
+import {changedFile, counts, fileOf} from "./diff.js";
 import {
   $, action, check, ciLabel, clock, copyButton, countOf, div, el, icon, label, link, muted, sentence, short, span,
   stepList, subhead, tag, when,
 } from "./dom.js";
+import {takeAway} from "./editor.js";
 import {describe, jobsFor, openJob, waits} from "./jobs.js";
 import {adoption, launcher, taskPicker} from "./launch.js";
+import {prose} from "./rich.js";
 import {failing, go, state} from "./state.js";
 import {embed} from "./terminal.js";
 import {workFacts} from "./today.js";
@@ -196,7 +200,7 @@ function finding(item, kept) {
     check(!kept.skip.has(item.id), on => toggle(kept.skip, item.id, !on), first),
     span("meta", muted(where), kept.added.has(item.id) && tag("New since you chose", "amber"), item.outdated && tag("Outdated"), item.resolved && tag("Resolved, look again", "amber"),
       item.url && link("Open thread", item.url)),
-    text && el("details", "", el("summary", "", "Full text"), el("pre", "note", text)),
+    text && el("details", "", el("summary", "", "Full text"), prose(text, "scroll")),
     item.can_resolve && !item.resolved && check(!kept.keep.has(item.id), on => toggle(kept.keep, item.id, !on),
       "Resolve the thread after a verified fix"));
 }
@@ -288,10 +292,9 @@ function whenIdle(card, draw) {
 }
 
 const FILES = 8;
-function changedFiles({files, more_files: more}) {
+function changedFiles({files, more_files: more}, read) {
   if (!files.length) return [];
-  const row = ({path, added, deleted}) => div("file-line", span("path", path),
-    span("", span("plus", "+" + added), " ", span("minus", "−" + deleted)));
+  const row = file => changedFile(file.path, counts(file), read(file.path));
   const rest = files.slice(FILES);
   return [el("section", "panel panel-body", subhead("compare", "What changed"),
     muted(countOf(files.length + more, "file") + " in this delivery"), ...files.slice(0, FILES).map(row),
@@ -305,6 +308,9 @@ function guide(card, row, options) {
   const lead = div("", muted("Reading the current stage…"));
   const extra = div("stack");
   const files = div("");
+  const why = div("");
+  let failure;
+  let listed;
   const forms = {feedback: corrections, work: moreWork};
   let shown = "";
   let timer;
@@ -325,14 +331,18 @@ function guide(card, row, options) {
       shown = key;
       extra.replaceChildren(...follow.map(c => forms[c.kind](card, row, c)));
     }
-    files.replaceChildren(...changedFiles(latest));
+    // The same list again would close a file that someone is reading.
+    const now = JSON.stringify([latest.files, latest.more_files]);
+    if (now !== listed) files.replaceChildren(...changedFiles(latest, fileOf(row.project, {run})));
+    listed = now;
+    const failed = latest.steps.some(step => step.label === "CI" && step.state === "failed");
+    const pull = failed && !state.data.offline && card.work.pulls.find(p => p.key.number === row.delivery.pr?.number);
+    if (failure !== (pull && pull.head)) why.replaceChildren(pull ? failedChecks(row.project, pull) : "");
+    failure = pull && pull.head;
     if (!idle && job?.steps.length) return lead.replaceChildren();
     const all = [...offers, ...more];
-    const failed = latest.steps.some(step => step.label === "CI" && step.state === "failed");
-    const checks = failed && card.work.pulls.length === 1 && link("See what failed", card.work.pulls[0].url + "/checks");
-    if (checks) checks.classList.add("secondary");
     lead.replaceChildren(leadPanel("", latest.headline, reasons(card, latest.steps, latest.notes),
-      div("lead-actions", checks, idle && all.length > 0 && controls(all, all[0])), latest.steps,
+      div("lead-actions", idle && all.length > 0 && controls(all, all[0])), latest.steps,
       div("checked", muted("Checked " + clock(latest.checked)),
         !state.data.offline && action("text-button", read, "Check again"))));
   }
@@ -383,7 +393,7 @@ function guide(card, row, options) {
     draw();
   });
   read();
-  return {lead, extra, files};
+  return {lead, extra, files, why};
 }
 
 // Why the work stands there: the unfinished stage in detail, then anything else about the task.
@@ -412,7 +422,7 @@ function details(row) {
   return el("section", "panel panel-body", subhead("branch", "Details"),
     el("dl", "facts", ...named("Recipe", d.recipe), ...named("Stage", sentence(label(d.phase).toUpperCase())),
       ...named("Branch", d.destination_branch + " → " + d.base), ...named("Commit", short(d.head)),
-      ...named("Folder", row.location.path)), reports, ...evidence(row));
+      ...named("Folder", row.location.path)), takeAway(row.project, row.location.path, d.destination_branch), reports, ...evidence(row));
 }
 
 function delivery(card, row, options) {
@@ -422,16 +432,20 @@ function delivery(card, row, options) {
   return {
     lead: div("stack", asked && el("p", "callout", asked),
       live && div("actions", action("primary", () => attach(live, row), icon("terminal"), live.label)), parts.lead),
-    main: [parts.extra, parts.files], rail: details(row),
+    main: [parts.why, parts.extra, parts.files], rail: details(row),
   };
 }
+
+// How Git names a change, in words.
+const states = {A: "New", D: "Deleted", M: "Edited", R: "Renamed", C: "Copied", "?": "New", U: "Conflict"};
 
 function evidence(row) {
   const found = [];
   if (row.snapshot?.changes.length) {
     const changes = row.snapshot;
     found.push(el("details","",el("summary","", countOf(changes.changes.length, "changed path")),
-      ...changes.changes.map(change => el("code","", change.status + "  " + change.path)),
+      ...changes.changes.map(change => changedFile(change.path, span("counts", states[change.status.replace(".", "")[0]] || change.status),
+        fileOf(row.project, {folder: row.location.path})(change.path))),
       changes.omitted_paths > 0 && muted(changes.omitted_paths + " more paths omitted")));
   }
   if (row.events.length) {
@@ -454,7 +468,8 @@ function checkout(card, row, all) {
       el("p","", c.next_action || "Resume this checkout"), c.last_check && muted("Last check · " + c.last_check)));
   }
   if (options.length) panel.append(controls(options));
-  panel.append(...evidence(row), muted(row.location.path));
+  panel.append(...evidence(row), muted(row.location.path),
+    row.checkpoint ? "" : takeAway(row.project, row.location.path, row.location.branch));
   if (deliver) panel.append(whenIdle(card, () => adoption(deliver.id, card.key + " " + row.location.path,
     deliver.project)));
   return panel;
@@ -481,8 +496,7 @@ const pullFacts = (p, moved, size) => [
 // A PR that WADE did not deliver itself. GitHub has the rest.
 function pullLead(card) {
   const [pull] = card.work.pulls;
-  const failed = card.steps.some(step => step.label === "CI" && step.state === "failed");
-  const open = link(failed ? "See what failed" : "Open on GitHub", pull.url + (failed ? "/checks" : ""));
+  const open = link("Open on GitHub", pull.url);
   open.classList.add("primary");
   return leadPanel("", card.headline, reasons(card, card.steps), div("actions", open), card.steps);
 }
@@ -519,7 +533,7 @@ function brief({key, work: {project, task}}) {
   if (task && !state.data.offline) {
     request("tasks", {action: "read", project, task: task.key.task_id}).then(page => {
       if (page.task.work !== key || !page.body.trim()) return;
-      box.append(el("section", "panel panel-body", subhead("task", "The task"), el("p", "prose brief", page.body)));
+      box.append(el("section", "panel panel-body", subhead("task", "The task"), prose(page.body, "brief")));
     }, () => {});
   }
   return box;
@@ -615,7 +629,9 @@ export function workPage(card) {
   // Without a checkout here, the PR is what this page is about.
   const alone = !work.local.length;
   const text = brief(card);
-  const main = div("stack", next, ...delivered.flatMap(part => part.main),
+  const red = lead && !state.data.offline && work.pulls.length === 1 &&
+    card.steps.some(step => step.label === "CI" && step.state === "failed");
+  const main = div("stack", next, red ? failedChecks(work.project, work.pulls[0]) : "", ...delivered.flatMap(part => part.main),
     ...rows.filter(([row]) => !row.delivery).map(([row, options]) => checkout(card, row, options)),
     ...alone ? pulls : [], delivered.length ? "" : text);
   const rail = el("aside", "rail", taskStatus(work, card.controls), delivered.length ? text : null,

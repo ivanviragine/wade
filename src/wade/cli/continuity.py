@@ -96,6 +96,9 @@ def resume_cmd(
     update: bool = typer.Option(
         False, "--update", help="Merge the latest base into this PR and recheck it."
     ),
+    fix_ci: bool = typer.Option(
+        False, "--fix-ci", help="Give the writer this PR's failed checks and their logs."
+    ),
     offline: bool = typer.Option(
         False,
         "--offline",
@@ -105,11 +108,11 @@ def resume_cmd(
 ) -> None:
     """Continue a managed session or find local work after parking."""
     from wade.cli.delivery import display_preview, display_reply
-    from wade.services.delivery import controller, flow, plan_drafts, records
+    from wade.services.delivery import ci, controller, coordination, flow, plan_drafts, records
 
-    if offline and (ask is not None or work is not None or update):
+    if offline and (ask is not None or work is not None or update or fix_ci):
         raise typer.BadParameter(
-            "Use --offline without --ask, --work or --update.", param_hint="--offline"
+            "Use --offline without --ask, --work, --update or --fix-ci.", param_hint="--offline"
         )
     if ask is not None and (as_json or work is not None):
         raise typer.BadParameter("Use --ask without --json or --work.", param_hint="--ask")
@@ -118,6 +121,10 @@ def resume_cmd(
     if update and (not pr or as_json or work is not None or ask is not None):
         raise typer.BadParameter(
             "Use --update with only --pr in a terminal.", param_hint="--update"
+        )
+    if fix_ci and (not pr or as_json or work is not None or ask is not None or update):
+        raise typer.BadParameter(
+            "Use --fix-ci with only --pr in a terminal.", param_hint="--fix-ci"
         )
     if repo == "":
         raise typer.BadParameter("Specify a checkout path.", param_hint="--repo")
@@ -187,19 +194,28 @@ def resume_cmd(
                 )
             if offline:
                 return
-            if work is not None or update:
+            if work is not None or update or fix_ci:
                 args = ["wade", "resume", "--pr", str(pr)]
-                args.extend(["--update"] if work is None else ["--work", work])
+                args.extend(
+                    ["--work", work] if work is not None else ["--fix-ci" if fix_ci else "--update"]
+                )
                 if repo:
                     args.extend(["--repo", repo])
                 if work is not None:
                     typer.echo("Work    " + _literal(work))
+                failed = None
+                if fix_ci:
+                    if not run.pr:
+                        raise continuity.ContinuityError("No published PR for this delivery.")
+                    failed = ci.to_fix(coordination.lookup(run.root, run.pr.number)[0])
+                    typer.echo("Failed checks\n" + ci.named(failed))
                 display_reply(
                     flow.continue_pr(
                         run,
-                        work,
+                        ci.instructions(failed) if failed else work,
                         shlex.join(args),
                         current=current,
+                        repairs=failed.head if failed else None,
                         show=lambda result: display_preview(result, reuse=True),
                     )
                 )
@@ -208,7 +224,7 @@ def resume_cmd(
             return
         if ask is not None:
             raise continuity.ContinuityError("No managed writer with a parked question here.")
-        if work is not None or update:
+        if work is not None or update or fix_ci:
             raise continuity.ContinuityError("No managed delivery found for this PR.")
         try:
             result = continuity.resume(

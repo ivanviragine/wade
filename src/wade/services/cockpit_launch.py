@@ -23,6 +23,7 @@ from wade.models.cockpit_launch import (
     Move,
     NewTask,
     ReadAdoption,
+    ReadChanges,
     ReadLaunch,
     Ready,
     Selected,
@@ -31,6 +32,7 @@ from wade.models.cockpit_launch import (
 )
 from wade.models.job import Fact, JobRequest
 from wade.models.launch import ExistingWork, LaunchChoice
+from wade.models.reading import Patches
 from wade.models.recipe import DeliveryTarget, Preview, ResolvedRecipe
 from wade.models.run import Reply
 from wade.services import (
@@ -41,6 +43,7 @@ from wade.services import (
     delivery_preview,
     jobs,
     launch_options,
+    patches,
     personal,
     task_status,
 )
@@ -163,7 +166,12 @@ def _permit(project: Registration, preview: Preview) -> None:
 
 
 def _inspect(
-    project: Registration, source: ExistingWork, recipe: str | None, use_brief: bool
+    project: Registration,
+    source: ExistingWork,
+    recipe: str | None,
+    use_brief: bool,
+    *,
+    diff: bool = False,
 ) -> adoption.Offer:
     return adoption.inspect(
         source.path,
@@ -173,7 +181,7 @@ def _inspect(
         title=source.title,
         recipe=recipe,
         use_brief=use_brief,
-        diff=False,
+        diff=diff,
         extra=personal.exclusions(project),
     )
 
@@ -237,8 +245,16 @@ def _read_adoption(op: Operation, request: ReadAdoption) -> AdoptionView | Adopt
         if item
         else None,
         launch=_view(offer.target, offer.recipe, task),
-        patch=_adopt_command(source, "--preview", "--diff"),
     )
+
+
+def _read_changes(op: Operation, request: ReadChanges) -> Patches:
+    source = _source(op, request)
+    project = op.work.registrations[op.control.project]
+    offer = _inspect(project, source, request.recipe, request.use_brief, diff=True)
+    if _seen(offer) != request.seen:
+        raise DeliveryError(_CHANGED)
+    return patches.parse(offer.changes.patch or "")
 
 
 def _adopt(op: Operation, request: StartAdoption) -> Ready:
@@ -268,7 +284,7 @@ def _adopt(op: Operation, request: StartAdoption) -> Ready:
 
 def respond(
     views: tuple[Overview, ...], offered: Offered, body: bytes, *, offline: bool
-) -> LaunchView | AdoptionView | AdoptionHelp | Ready:
+) -> LaunchView | AdoptionView | AdoptionHelp | Patches | Ready:
     try:
         request = LAUNCH.validate_json(body)
     except ValidationError:
@@ -277,6 +293,8 @@ def respond(
         raise ConfigError("Run wade ui online to start work.")
     if isinstance(request, ReadAdoption):
         return _read_adoption(_existing(views, request.target), request)
+    if isinstance(request, ReadChanges):
+        return _read_changes(_existing(views, request.target), request)
     if isinstance(request, StartAdoption):
         return _adopt(_existing(views, request.target), request)
     task = cockpit_targets.pick(offered, views, request.target, "start")

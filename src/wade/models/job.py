@@ -90,6 +90,7 @@ class JobRequest(Settings):
         "ask",
         "review",
         "update",
+        "ci",
         "merge",
         "cleanup",
         "feedback",

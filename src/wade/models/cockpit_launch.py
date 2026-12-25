@@ -76,8 +76,18 @@ class StartAdoption(Adoption):
     choice: LaunchChoice = LaunchChoice()
 
 
+class ReadChanges(Adoption):
+    """Every line of what the page offers to deliver."""
+
+    action: Literal["changes"]
+    seen: str = Field(pattern=r"^[a-f0-9]{64}$")
+    recipe: str | None = Field(None, min_length=1)
+    use_brief: bool = False
+
+
 LaunchRequest = Annotated[
-    ReadLaunch | StartTask | ReadAdoption | StartAdoption, Field(discriminator="action")
+    ReadLaunch | StartTask | ReadAdoption | ReadChanges | StartAdoption,
+    Field(discriminator="action"),
 ]
 LAUNCH = TypeAdapter[LaunchRequest](LaunchRequest)
 
@@ -136,4 +146,3 @@ class AdoptionView(Settings):
     task: str | None
     proposed: NewTask | None
     launch: LaunchView
-    patch: str  # The command that prints the whole patch.

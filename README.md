@@ -449,6 +449,7 @@ wade resume --pr 107 --json                 # may refresh and save a verified PR
 wade resume --pr 107 --offline --json       # inspect only what is saved locally
 wade resume --pr 107 --work 'Add a test'    # new work on a delivered PR
 wade resume --pr 107 --update               # merge the latest base and recheck
+wade resume --pr 107 --fix-ci               # give the writer the failed checks and logs
 ```
 
 Close the parked writer before resuming in another terminal. If it is still
@@ -1170,8 +1171,8 @@ A task's page starts with where the work stands and what to do about it. Below
 that are the stages of its recipe, from the plan to cleanup, then the files that
 changed and the text of the task. Branches, commits and folders come last. The
 page offers only what fits the current stage. On a published PR that can be
-**Request review**, **Merge**, **Update and recheck** or **Clean up**. The
-stages after the PR come from GitHub. While the page is open and something
+**Request review**, **Merge**, **Update and recheck**, **Fix CI** or **Clean
+up**. The stages after the PR come from GitHub. While the page is open and something
 is pending, it checks again every 45 seconds. Each task has its own address,
 so the browser's back button and a reload keep your place.
 
@@ -1186,6 +1187,18 @@ asks a question, waits for you or ends, unless you are looking at the page.
 Turn this off with **Notify me on this computer** in the action's panel. It
 needs `wade ui` running, and uses the same system tools as the
 [limit alerts](#use-the-ai-tool-with-room-left).
+
+Select a changed file to read its lines, in a delivery, in uncommitted work or
+in work you are about to deliver. **Open in** takes the folder to an editor
+installed on this computer and remembers which one. **Copy branch** and **Copy
+folder** are for the terminal. Tasks, plans and findings show their Markdown.
+
+When CI fails, **Why CI failed** lists the failed checks with the end of their
+GitHub Actions logs. It marks a check that also fails on the base branch,
+because then the cause may be outside this PR. **Fix CI** gives a writer that
+evidence and asks before it starts. The result goes through the checks and
+review again and updates the same PR. It is the same as
+`wade resume --pr 107 --fix-ci`.
 
 **Update and recheck** merges the latest base into the PR, then runs the
 checks and review again. The question at the start also covers a writer for
@@ -1230,7 +1243,7 @@ For changes you made without WADE, open the checkout or your PR in **Today**
 and select **Deliver this work**. The page lists the commits and files, and the
 task they belong to. You can name another task or have WADE create one. It asks
 about the new task and the delivery separately. The original checkout stays as
-it is. To read the whole patch, copy the `wade adopt --preview --diff` command.
+it is. **Read every change** opens the whole patch on the page.
 Once a PR has merged that work, WADE offers this again only after new changes.
 
 When a writer parks with a question, **Ask on GitHub** posts it to the task's

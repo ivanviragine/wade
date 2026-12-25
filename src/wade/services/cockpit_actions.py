@@ -27,6 +27,7 @@ from wade.services import (
     task_status,
 )
 from wade.services.delivery import (
+    ci,
     controller,
     coordination,
     feedback,
@@ -44,6 +45,7 @@ _PUBLISHED: dict[Offer, str] = {
     "review": "Request review",
     "update": "Update and recheck",
     "cleanup": "Clean up",
+    "ci": "Fix CI",
     "feedback": "Address selected",
     "work": "Start this work",
 }
@@ -416,6 +418,7 @@ def continuation(op: Operation) -> str:
             "cleanup": ("merge", "--cleanup"),
             "review": ("review", "pr", "--request"),
             "update": ("resume", "--update"),
+            "ci": ("resume", "--fix-ci"),
             "feedback": ("feedback", "--edit"),
             "work": ("resume", "--work", (op.follow_up and op.follow_up.text) or ""),
         }[op.control.kind]
@@ -551,6 +554,16 @@ def _published(target: JobRequest) -> Reply:
             text,
             shlex.join(["wade", "resume", "--repo", str(root), "--pr", number, *args]),
             show=lambda preview: jobs.show((*asked, *summary.facts(preview, reuse=True))),
+        )
+    elif target.kind == "ci":
+        failed = ci.to_fix(health)
+        covered = Fact(label="Failed checks", value=ci.named(failed))
+        return flow.continue_pr(
+            run,
+            ci.instructions(failed),
+            shlex.join(["wade", "resume", "--repo", str(root), "--pr", number, "--fix-ci"]),
+            show=lambda preview: jobs.show((covered, *summary.facts(preview, reuse=True))),
+            repairs=failed.head,
         )
     elif target.kind == "feedback":
         return _correct(run, health.pr, target)
