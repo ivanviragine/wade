@@ -215,6 +215,7 @@ async function glance() {
   $("#fresh").textContent = "Updating…";
   try {
     accept(await request("today", {saved: true}));
+    readAt = Date.now(); // The full reading comes next. Drawing this must not ask for another.
     render();
     if (!state.data.saved) showAge();
   } catch { /* The full reading explains what is wrong. */ }

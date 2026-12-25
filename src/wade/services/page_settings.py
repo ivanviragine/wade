@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from wade.models.page import PageChange, PageSettings
 from wade.services import personal
 from wade.utils import desktop, safe_state
+from wade.utils.filelock import file_lock
 
 _FILE = "page.json"
 
@@ -23,11 +24,13 @@ def load() -> PageSettings:
 
 
 def change(update: PageChange) -> PageSettings:
-    saved = load().model_copy(update=update.model_dump(exclude_none=True))
-    if not safe_state.atomic_write_state_file(
-        Path.home(), personal.PERSONAL, _FILE, saved.model_dump_json().encode()
-    ):
-        raise personal.PersonalError(f"Cannot save ~/.wade/personal/{_FILE}.")
+    path = Path.home() / ".wade" / Path(*personal.PERSONAL) / _FILE
+    with file_lock(path):  # Another tab can change another choice at the same time.
+        saved = load().model_copy(update=update.model_dump(exclude_none=True))
+        if not safe_state.atomic_write_state_file(
+            Path.home(), personal.PERSONAL, _FILE, saved.model_dump_json().encode()
+        ):
+            raise personal.PersonalError(f"Cannot save ~/.wade/personal/{_FILE}.")
     return saved
 
 
