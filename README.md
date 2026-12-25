@@ -1243,7 +1243,7 @@ For changes you made without WADE, open the checkout or your PR in **Today**
 and select **Deliver this work**. The page lists the commits and files, and the
 task they belong to. You can name another task or have WADE create one. It asks
 about the new task and the delivery separately. The original checkout stays as
-it is. To read the whole patch, copy the `wade adopt --preview --diff` command.
+it is. **Read every change** opens the whole patch on the page.
 Once a PR has merged that work, WADE offers this again only after new changes.
 
 When a writer parks with a question, **Ask on GitHub** posts it to the task's
