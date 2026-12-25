@@ -80,14 +80,14 @@ def test_an_opened_section_and_the_palette_stay(
     with CockpitServer("client", offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
         web.locator(".work", has_text="Uncommitted changes").click()
         section = web.locator("details", has_text="changed path")
-        section.locator("summary").click()
+        section.locator("> summary").click()
         expect(web.get_by_text("notes.txt")).to_be_visible()
         section.evaluate("node => { node.dataset.old = ''; }")
         (project / "more.txt").write_text("Another one")
         web.get_by_role("button", name="Refresh", exact=True).click()
         expect(web.locator("[data-old]")).to_have_count(0)
         expect(web.get_by_text("more.txt")).to_be_visible()  # The count in its name changed.
-        section.locator("summary").click()
+        section.locator("> summary").click()
         web.get_by_role("button", name="Refresh", exact=True).click()
         expect(web.locator("#fresh")).to_contain_text("Offline")
         expect(web.get_by_text("more.txt")).to_be_hidden()
