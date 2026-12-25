@@ -236,7 +236,8 @@ can read the remote base and tracker.
 `services/daily.py` combines local sources and bounded provider reads.
 The GitHub feed caches `PullFact.node_id`. Match it to the delivery's
 confirmed PR ID before attributing a merge or review to that delivery.
-Keep coverage, cached times and failures visible. `status`, `today`,
+Keep coverage, cached times and failures visible. A GitHub page limit is a gap
+only when it can hide something from the viewed day or an open PR. `status`, `today`,
 `standup` and `services/cockpit.py` reuse the same evidence. Use
 `daily_views.earlier_merges` for the current queue only. Keep the full observation
 available for search, status and dated reports. Use
@@ -276,8 +277,9 @@ and the shared `assets/wade.png` logo. The header and tab icon work offline.
 Use `services/cockpit_actions.py` to validate choices in the current view,
 then start a job. For an explicit status action, pass the displayed task and
 evidence to `task_status`. Reread the current tracker and PR before a move.
-Expire the view after a change. Keep private links, user content and full
-responses out of logs.
+Expire the view after a change. A refresh keeps the last view until the new one
+is ready, so another tab can go on working. Keep private links, user content
+and full responses out of logs.
 
 `services/cockpit_settings.py` resolves the project server-side from the
 requested scope. An unscoped launch also offers the primary checkout of
@@ -355,7 +357,9 @@ cannot hold up another tab. It reuses `coordination.lookup`, `verify` and
 `merging.blockers`. The full merge preview also fetches the target, so it
 stays in the merge job. The page repeats this read every 45 seconds while it
 is visible and something still blocks the merge, or GitHub did not answer. Each
-read applies the current exclusions, which can be newer than the view.
+read applies the current exclusions, which can be newer than the view. It also
+returns the reason shown at the top of the page, from the same
+`daily_views.actions` as Today.
 
 A card's `key` comes from its task, then its PR, then its checkout. `aliases`
 keeps the earlier addresses, so a page and its running action survive a new
@@ -424,6 +428,8 @@ ID, because it can hold a slash, and drops any other fragment. `today.js`,
 `work.js`, `tasks.js`, `plans.js`, `evidence.js`, `usage.js` and `settings.js`
 draw one page each. `launch.js` has the forms that start work, `jobs.js` watches
 running actions from local files, and `terminal.js` embeds a Crossby terminal.
+`place.js` keeps the scroll position and focus of each history entry. Use
+`opener` from `state.js` for a row that opens a page, so Back can find it.
 
 `services/cockpit.py` projects attempt metadata from the same filtered
 `outcomes.collect` result as the review reports. Only current cards receive

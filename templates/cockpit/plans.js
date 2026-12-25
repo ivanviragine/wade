@@ -4,8 +4,9 @@ import {
   tag, when,
 } from "./dom.js";
 import {describe, jobById, openJob, planJob} from "./jobs.js";
+import {swap} from "./place.js";
 import {begin, hold, launcher, load} from "./launch.js";
-import {cardFor, go, projects, state} from "./state.js";
+import {cardFor, go, opener, projects, state} from "./state.js";
 
 const levels = {easy: "Easy", medium: "Medium", complex: "Complex", very_complex: "Very complex"};
 const stages = {
@@ -52,7 +53,7 @@ export function plansPage() {
       const now = JSON.stringify(plans.map(plan => planJob(plan.id)).map(job => job && describe(job)));
       if (now === drawn) return;
       drawn = now;
-      rows.replaceChildren(...plans.map(planRow));
+      swap(rows, () => rows.replaceChildren(...plans.map(planRow)));
     };
     update();
     return [rows];
@@ -64,7 +65,7 @@ export function plansPage() {
 function planRow(plan) {
   const job = planJob(plan.id);
   const {text, tone} = job ? describe(job) : {text: stages[plan.state][0], tone: stages[plan.state][1]};
-  return action("work", () => go("plan/" + plan.project + "/" + plan.id), span("badge", icon("plans")),
+  return opener("work", "plan/" + plan.project + "/" + plan.id, span("badge", icon("plans")),
     span("summary", span("work-title", plan.title || "Open to read this plan"),
       span("meta", span("repo", plan.project), tag(text, tone),
         plan.tasks > 0 && tag(countOf(plan.tasks, "task")), muted(when(plan.updated)))), icon("right"));

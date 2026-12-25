@@ -9,7 +9,8 @@ export function coverage() {
   for (const s of sources()) {
     rows.append(div("source", div("", el("strong","",s.project + " · " + s.source), muted(when(s.at)),
       ...s.gaps.map(gap => el("p", "gap", gap))),
-      tag(s.state, s.state === "current" ? "teal" : "amber")));
+      tag(s.state === "current" && s.gaps.length ? "incomplete" : s.state,
+        s.state === "current" && !s.gaps.length ? "teal" : "amber")));
   }
   return rows;
 }

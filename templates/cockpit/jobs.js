@@ -36,6 +36,8 @@ let failures = 0;
 let timer;
 let reading;
 let drawn = {};
+// Actions that ended while their panel was closed, until someone looks.
+let unseen = [];
 
 // Forget the panel at once. The close event can arrive after a quick reload.
 function remember(id) {
@@ -46,13 +48,16 @@ function remember(id) {
   } catch { /* Storage is optional. */ }
 }
 
+const seen = id => { unseen = unseen.filter(other => other !== id); };
+
 function leave() {
   remember(null);
   dialog.close();
 }
 
 const status = job => job.question ? "Waiting for you" : job.live && phases[job.phase] || states[job.state];
-const tone = job => job.question || job.state === "interrupted" ? "amber" : job.state === "failed" ? "red" : "teal";
+const tones = {interrupted: "amber", failed: "red", stopped: ""};
+const tone = job => job.question ? "amber" : tones[job.state] ?? "teal";
 export const describe = job => ({text: status(job), tone: tone(job)});
 // Running first, then the latest result.
 export const jobById = id => jobs.find(job => job.id === id);
@@ -64,8 +69,11 @@ export function observeJob(id, show) {
   poll();
 }
 export const planJob = plan => jobs.find(job => job.live && job.plan === plan);
-export const jobsFor = ({key, aliases}) => jobs.filter(job => job.work === key || aliases.includes(job.work))
-  .sort((a, b) => b.live - a.live);
+export const jobsFor = ({key, aliases = []}) => jobs.filter(job => job.work === key || aliases.includes(job.work))
+  .sort((a, b) => b.live - a.live || Boolean(b.question) - Boolean(a.question));
+// Work in progress looks different on every page that lists it.
+export const running = card => jobsFor(card).find(job => job.live);
+export const runningTag = job => job && tag(status(job), tone(job));
 
 // Keep focus, typed text and the live terminal in place while the rest of the panel changes.
 function redraw(name, key, node, content) {
@@ -76,16 +84,26 @@ function redraw(name, key, node, content) {
 
 function showStrip() {
   const live = jobs.filter(job => job.live).sort((a, b) => Boolean(b.question) - Boolean(a.question));
+  const ended = unseen.map(jobById).filter(Boolean);
   const lost = failures > 1;
-  strip.hidden = !live.length && !lost;
+  strip.hidden = !live.length && !lost && !ended.length;
   const waiting = live.filter(job => job.question).length;
-  document.title = (waiting ? "(" + waiting + ") " : "") + document.title.replace(/^\(\d+\) /, "");
-  redraw("strip", JSON.stringify([lost, live.map(job => [job.id, job.subject, status(job)])]), strip, () => [
+  const count = waiting + ended.length;
+  document.title = (count ? "(" + count + ") " : "") + document.title.replace(/^\(\d+\) /, "");
+  redraw("strip", JSON.stringify([lost, [...ended, ...live].map(job => [job.id, job.subject, status(job)])]), strip, () => [
     lost && el("p", "gap", "WADE stopped responding. Running actions continue. Run wade ui again to reach them."),
     live.length > 0 && el("strong", "", waiting ? countOf(waiting, "question") + " for you" : "Running"),
     ...live.map(job => action("running" + (job.question ? " waiting" : ""), () => openJob(job.id),
       span("", el("strong", "", job.subject), span("reason", job.project + " · " + job.label)),
       tag(status(job), tone(job)))),
+    ended.length > 0 && el("strong", "", "Ended"),
+    ...ended.map(job => {
+      const close = action("close", () => { seen(job.id); showStrip(); }, icon("close"));
+      close.setAttribute("aria-label", "Dismiss · " + job.subject);
+      return div("ended", action("running", () => openJob(job.id),
+        span("", el("strong", "", job.subject), span("reason", job.project + " · " + job.label)),
+        tag(status(job), tone(job))), close);
+    }),
   ]);
 }
 
@@ -236,8 +254,10 @@ export async function poll() {
       if (!next.some(job => job.id === id)) next.push({...unlisted, id});
     }
     // A quick action can end before any read sees it running.
-    const ended = next.some(job => !job.live &&
+    const ended = next.filter(job => !job.live &&
       (jobs.find(old => old.id === job.id)?.live ?? open.includes(job.id)));
+    // Say so unless its panel or its own form already shows the result.
+    unseen = [...unseen, ...ended.map(job => job.id).filter(id => !open.includes(id))].slice(-3);
     jobs = next;
     failures = 0;
     showPanel();
@@ -248,7 +268,7 @@ export async function poll() {
       if (!job.live) observers.delete(id);
       show(job);
     }
-    if (ended) settled();
+    if (ended.length) settled();
     for (const [id, resolve] of followers) {
       const job = jobs.find(item => item.id === id && !item.live);
       if (job && followers.delete(id)) resolve(job);
@@ -264,6 +284,7 @@ export async function poll() {
 
 export async function openJob(id) {
   remember(id);
+  seen(id);
   drawn = {strip: drawn.strip};
   for (const part of body.children) part.replaceChildren();
   screenPane.replaceChildren();

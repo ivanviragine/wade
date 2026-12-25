@@ -1,0 +1,182 @@
+"""What the page says about work in progress, and where it leaves the reader."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from playwright.sync_api import Page, Route, expect
+
+from tests.integration import (
+    test_daily,
+    test_delivery_status,
+    test_pr_coordination,
+    test_work_page,
+)
+from tests.integration.test_cockpit_actions import browser
+from tests.integration.test_daily import cli, git
+from tests.integration.test_delivery import Host
+from tests.integration.test_jobs import Page as Api
+from tests.integration.test_jobs import reload, until
+from tests.integration.test_plan_publication import tracker
+from tests.integration.test_pr_coordination import GitHub
+from wade.models.job import Job
+from wade.services import cockpit, jobs
+from wade.services.cockpit_server import CockpitServer
+
+site = test_pr_coordination.site
+project = test_daily.project
+
+
+def scrolled(web: Page) -> int:
+    return round(web.evaluate("scrollY"))
+
+
+def test_a_ready_pr_leads_and_its_page_follows_github(
+    site: GitHub, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_work_page.live_view(site, monkeypatch)
+    test_pr_coordination.deliver(site, monkeypatch)
+    site.codex(site.head)
+    with (
+        CockpitServer("client", offline=False, quota=None) as ui,
+        browser(ui),
+        tab(ui) as web,
+    ):
+        first = web.locator(".work.next")
+        expect(first).to_contain_text("PR #107 is ready to merge")
+        first.click()
+        merge = web.get_by_role("button", name="Merge", exact=True)
+        expect(merge).to_be_visible()
+        expect(web.locator("#view")).to_contain_text("PR #107 is ready to merge")
+        expect(web.locator("#view")).to_contain_text("CI passed")
+
+        # Another tab loses its reading. This one keeps its own.
+        with monkeypatch.context() as broken:
+            other = web.context.new_page()
+            other.goto(ui.url)
+            expect(other.locator(".work.next")).to_be_visible()
+            broken.setattr(cockpit, "overview", lambda *_, **__: (_ for _ in ()).throw(ValueError))
+            other.locator("#refresh").click()
+            expect(other.locator("#notice")).to_contain_text("Refresh failed")
+        web.bring_to_front()
+        site.ci = "FAILURE"
+        web.get_by_role("button", name="Check again").click()
+        expect(merge).to_be_hidden()
+        expect(web.locator("#view")).to_contain_text("Checks failed on PR #107")
+        expect(web.locator("#view")).to_contain_text("CI failed")
+        expect(web.locator("#view")).not_to_contain_text("ready to merge")
+        web.go_back()
+        expect(first).to_contain_text("Checks failed on PR #107")
+
+
+def test_going_back_returns_to_the_same_row(host: Host, page: Api, tab: Any) -> None:
+    for number in range(16):
+        tracker(host).create_task(f"Task {number}", "One more.", [])
+    with tab(page.server) as web:
+        web.set_viewport_size({"width": 1200, "height": 520})
+        web.get_by_role("button", name="Tasks", exact=True).click()
+        # Today can list as many rows. Wait for the page that was asked for.
+        expect(web.locator("#title")).to_have_text("Tasks")
+        rows = web.locator(".list .work")
+        expect(rows).to_have_count(18)
+        for leave in (web.go_back, web.locator("#back").click):
+            rows.nth(12).scroll_into_view_if_needed()
+            web.wait_for_timeout(100)
+            place = scrolled(web)
+            assert place > 200
+            rows.nth(12).click()
+            expect(web.get_by_role("button", name="Start task")).to_be_visible()
+            assert scrolled(web) == 0
+            held: list[Route] = []
+            web.route("**/api/tasks", held.append)
+            leave()
+            expect(rows.nth(12)).to_be_focused()
+            assert scrolled(web) == place
+            # The tracker answers with the same tasks. The row stays under the pointer.
+            row = rows.nth(12).element_handle()
+            with web.expect_response("**/api/tasks"):
+                held.pop().continue_()
+            web.unroute("**/api/tasks")
+            web.wait_for_timeout(100)
+            assert row.evaluate("node => node === document.activeElement")
+        # A new visit starts at the top.
+        web.get_by_role("button", name="Today", exact=True).click()
+        expect(web.locator("#title")).to_be_focused()
+        assert scrolled(web) == 0
+
+        # Fresh data keeps the place and the row someone is on.
+        rows.nth(12).focus()
+        web.wait_for_timeout(100)
+        place = scrolled(web)
+        assert place > 200
+        web.evaluate("document.querySelector('#refresh').click()")
+        expect(web.locator("#notice")).to_have_text("")
+        expect(rows.nth(12)).to_be_focused()
+        assert scrolled(web) == place
+
+        tracker(host).create_task("Added meanwhile", "One more.", [])
+        web.get_by_role("button", name="Tasks", exact=True).click()
+        expect(rows).to_have_count(19)
+        web.get_by_label("Open by ID").fill("#42")
+        web.get_by_role("button", name="Open", exact=True).click()
+        expect(web.locator("#title")).to_have_text("Duplicate retries")
+
+
+def test_running_and_finished_work_is_marked_everywhere(
+    host: Host, start: Callable[..., Job], tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.github_view(host, monkeypatch)
+    view = cockpit.overview("client", offline=False, quota=None)
+    [key] = [c.key for c in view.cards if c.work.task and c.work.task.key.task_id == "42"]
+    busy = start("stubborn", work=key)
+    until(lambda: reload(busy).terminal)
+    with (
+        CockpitServer("client", offline=False, quota=None) as ui,
+        browser(ui),
+        tab(ui) as web,
+    ):
+        ui.launches = True
+        # Up next is something else to do.
+        row = web.locator(".list .work").first
+        expect(row).to_contain_text("WADE is working on it · Start task")
+        expect(row).to_contain_text("Working")
+        expect(web.locator(".work.next")).not_to_contain_text("Duplicate retries")
+        web.get_by_role("button", name="Tasks", exact=True).click()
+        listed = web.locator(".list .work", has_text="Duplicate retries")
+        expect(listed).to_contain_text("Working")
+        listed.click()
+        expect(web.get_by_role("button", name="Open", exact=True)).to_be_visible()
+        for offer in ("Start task", "Plan first"):
+            expect(web.locator("#view").get_by_role("button", name=offer)).to_have_count(0)
+
+        web.get_by_role("button", name="Usage", exact=True).click()
+        jobs.request(reload(busy), "stop")
+        ended = web.locator("#running .ended")
+        expect(ended).to_contain_text("Stopped")
+        expect(web).to_have_title("(1) Usage · WADE")
+        ended.locator(".running").click()
+        expect(web.locator("#job-head")).to_contain_text("Stopped")
+        web.get_by_role("button", name="Close panel").click()
+        expect(web.locator("#running")).to_be_hidden()
+        expect(web).to_have_title("Usage · WADE")
+        web.get_by_role("button", name="Today", exact=True).click()
+        expect(web.locator(".work", has_text="Duplicate retries")).to_contain_text("Open task")
+
+
+def test_the_count_leaves_out_idle_checkouts(project: Path, tab: Any) -> None:
+    cli("repo", "add", "--as", "client")
+    for name in ("first", "second"):
+        git("worktree", "add", "-q", "-b", name, str(project.parent / name))
+    (project / "change.py").write_text("work\n")
+    with CockpitServer("client", offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
+        current = web.locator(".chip", has_text="Current")
+        expect(web.locator(".quiet summary")).to_have_text("2 other checkouts")
+        expect(current.locator("span")).to_have_text("1")
+        web.locator("#search").fill("second")
+        found = web.locator(".chip", has_text="All results")
+        expect(found.locator("span")).to_have_text("1")
+        expect(web.locator(".list .work")).to_have_count(1)

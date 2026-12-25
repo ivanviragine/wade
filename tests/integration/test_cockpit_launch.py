@@ -101,6 +101,7 @@ def test_find_read_and_start_a_task_that_today_does_not_show(host: Host, tab: Ta
     assert listed["tracker"] == "Markdown tasks"
     found = tab.task(f" {other.id} ")
     assert found["body"].startswith("Say why.") and found["depends_on"] == ["#42"]
+    assert tab.task("#42")["task"]["id"] == "42"  # As the list shows it.
     # The same task keeps its button when another tab reads it again.
     assert found["target"] and tab.task(other.id)["target"] == found["target"]
     begun = tab.ask("launch", action="start", target=found["target"])

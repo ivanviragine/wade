@@ -1,8 +1,8 @@
 // One task, pull request or checkout: where it stands and what comes next.
 import {request} from "./api.js";
 import {
-  $, action, check, clock, copyButton, countOf, div, el, icon, label, link, muted, short, span, stepList, subhead,
-  tag, when,
+  $, action, check, ciLabel, clock, copyButton, countOf, div, el, icon, label, link, muted, sentence, short, span,
+  stepList, subhead, tag, when,
 } from "./dom.js";
 import {describe, jobsFor, openJob} from "./jobs.js";
 import {adoption, launcher, taskPicker} from "./launch.js";
@@ -266,7 +266,7 @@ function moreWork(card, row, control) {
 
 const busy = card => jobsFor(card).some(job => job.live);
 
-// Offer nothing else while an action already works on this card.
+// Say and offer nothing else while an action already works on this card.
 function whenIdle(card, draw) {
   const node = div("");
   let idle;
@@ -324,8 +324,8 @@ function guide(card, row, options) {
       const known = pull?.state;
       const mark = run + next.state;
       if (pull && next.state) {
-        const {checks, decision, open_threads} = next;
-        observed(pull, {checks, decision, open_threads, state: next.state === "open" ? "ready" : next.state});
+        const {checks, decision, open_threads, signals} = next;
+        observed(pull, {checks, decision, open_threads, signals, state: next.state === "open" ? "ready" : next.state}, next);
       }
       // GitHub moved on since the last refresh. Read the rest of the page again, once.
       if (["merged", "closed"].includes(next.state) && known && known !== next.state && !refreshed.has(mark)) {
@@ -407,11 +407,11 @@ function checkout(card, row, all) {
   return panel;
 }
 
-function pullDetails(p) {
-  const block = el("section", "panel panel-body", subhead("pr", "Pull request"),div("between",link(p.key.repository + " #" + p.key.number,p.url),tag(p.state)),
+function pullDetails(p, named) {
+  const block = el("section", "panel panel-body", subhead("pr", "Pull request"), !named && p.title && el("p", "", p.title), div("between",link(p.key.repository + " #" + p.key.number,p.url),tag(p.state)),
     muted(p.branch + " → " + p.base + " · " + short(p.head)),
-    div("meta",tag("CI " + (p.checks || "unknown"),failing(p) ? "red" : ""),
-      tag(p.open_threads == null ? "Unknown threads" : countOf(p.open_threads, "open thread")),p.decision && tag(label(p.decision))));
+    div("meta",tag(ciLabel(p.checks),failing(p) ? "red" : ""),
+      tag(p.open_threads == null ? "Unknown threads" : countOf(p.open_threads, "open thread")),p.decision && tag(sentence(p.decision))));
   for (const signal of p.signals) {
     if (signal.head === p.head) block.append(muted(signal.name + " · " + signal.result + " · " + when(signal.at)));
   }
@@ -432,9 +432,9 @@ function start(card) {
   if (!options.length && !plans.length && !notes.length && !choice) return "";
   const panel = el("section", "panel panel-body", choice && el("p", "", choice.reason), ...notes);
   if (options.length || plans.length) {
-    panel.append(whenIdle(card, () => div("", ...options.map((c, i) =>
+    panel.append(...options.map((c, i) =>
       launcher(c.id, card.key + " " + c.project, c.label, i ? "secondary" : "primary")),
-    plans.length ? controls(plans) : "")));
+    plans.length ? controls(plans) : "");
   }
   if (options.length) panel.append(muted("WADE shows the plan, tools and checks first. Nothing starts before you approve it."));
   return panel;
@@ -499,21 +499,33 @@ export function workPage(card) {
   const {work} = card;
   const main = div("stack");
   const tags = div("", workTags(work));
-  const pulls = work.pulls.map(pullDetails);
+  // Without a task, the page is already named after its PR.
+  const details = pull => pullDetails(pull, !work.task && pull === work.pulls[0]);
+  const pulls = work.pulls.map(details);
+  let lead = whenIdle(card, () => start(card));
   const rail = el("aside", "rail", taskStatus(work, card.controls), ...pulls);
   // The stages read GitHub more often than the page. Keep the summary beside them in step.
-  observed = (pull, now) => {
-    if (Object.entries(now).every(([name, value]) => pull[name] === value)) return;
+  observed = (pull, now, {action: choice, waiting_for}) => {
+    const before = JSON.stringify([pull, card.action, work.waiting_for]);
     Object.assign(pull, now);
+    if (["ready", "draft"].includes(now.state)) {
+      card.action = choice;
+      work.waiting_for = waiting_for;
+    }
+    if (before === JSON.stringify([pull, card.action, work.waiting_for])) return;
+    const fresh = whenIdle(card, () => start(card));
+    lead.replaceWith(fresh);
+    lead = fresh;
+    jobsChanged();
     const index = work.pulls.indexOf(pull);
-    const panel = pullDetails(pull);
+    const panel = details(pull);
     pulls[index].replaceWith(panel);
     pulls[index] = panel;
     tags.replaceChildren(workTags(work));
   };
   const refs = work.task && div("refs",
     link(work.task.key.provider + " · " + work.task.key.task_id, work.task.url), span("", when(work.task.observed_at)));
-  main.append(jobBox(card), start(card));
+  main.append(jobBox(card), lead);
   work.local.forEach((row, i) => {
     const options = card.controls.filter(c => c.row === i);
     main.append(row.delivery ? delivery(card, row, options) : checkout(card, row, options));

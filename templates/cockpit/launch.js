@@ -5,6 +5,7 @@ import {
   subhead, textField,
 } from "./dom.js";
 import {openJob} from "./jobs.js";
+import {swap} from "./place.js";
 import {state} from "./state.js";
 
 const problem = error => error.cause === "workflow" ? error.message
@@ -45,13 +46,15 @@ export function hold(form, note, job) {
     : job ? [el("p", job.state === "stopped" ? "muted" : "gap", job.message)] : []);
 }
 
-// Draws what a request returns. A page the developer already left stays as it is.
+// Draws what a request returns. A page the developer already left stays as it is. So does one
+// that already shows this result, which `draw` tells by returning nothing.
 export async function load(node, route, payload, draw, reset) {
   const turn = node.turn = (node.turn || 0) + 1;
   const current = () => node.isConnected && node.turn === turn;
   try {
     const result = await request(route, payload);
-    if (current()) node.replaceChildren(...draw(result).filter(Boolean));
+    const parts = current() && draw(result);
+    if (parts) swap(node, () => node.replaceChildren(...parts.filter(Boolean)));
   } catch (error) {
     if (!current()) return;
     node.replaceChildren(el("p", "gap", error.cause === "workflow" ? error.message : "Could not read this."),

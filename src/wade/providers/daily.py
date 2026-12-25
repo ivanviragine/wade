@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime
 from typing import Any, Literal
 
@@ -19,8 +19,8 @@ from wade.utils.process import run
 # One request per repository. Surface truncation rather than presenting a
 # partial or inaccessible review history as complete.
 _PULL_FIELDS = """fragment DailyPull on PullRequest {
-        id number url headRefName headRefOid baseRefName baseRefOid state isDraft
-        createdAt mergedAt closedAt
+        id number title url headRefName headRefOid baseRefName baseRefOid state isDraft
+        createdAt updatedAt mergedAt closedAt mergeStateStatus
         viewerDidAuthor headRepository { nameWithOwner }
         closingIssuesReferences(first:5) {
           pageInfo{hasNextPage} nodes {number repository{nameWithOwner}}
@@ -41,7 +41,7 @@ _PULL_FIELDS = """fragment DailyPull on PullRequest {
           }
         }
         reviewThreads(first:30) {pageInfo{hasNextPage} nodes {isResolved isOutdated}}
-        changes: commits(last:50) {pageInfo{hasPreviousPage} nodes{commit{oid}}}
+        changes: commits(last:50) {pageInfo{hasPreviousPage} nodes{commit{oid committedDate}}}
         commits(last:1) {nodes{commit { oid statusCheckRollup{state} }}}
 }"""
 
@@ -54,6 +54,7 @@ _GITHUB = """query($owner:String!, $name:String!) {
       pageInfo{hasNextPage}
       nodes { ...DailyPull }
     }
+    open: pullRequests(states:[OPEN]) { totalCount }
     issues(first:25, states:[OPEN], orderBy:{field:UPDATED_AT, direction:DESC}) {
       pageInfo{hasNextPage}
       nodes {
@@ -77,7 +78,18 @@ def remaining(deadline: float) -> float:
     return left
 
 
-def _nodes(raw: dict[str, Any], field: str, gaps: set[str]) -> list[dict[str, Any]]:
+def _before(value: object, since: datetime | None) -> bool:
+    return bool(since and isinstance(value, str) and datetime.fromisoformat(value) < since)
+
+
+def _nodes(
+    raw: dict[str, Any],
+    field: str,
+    gaps: set[str],
+    *,
+    enough: Callable[[dict[str, Any]], bool] | None = None,
+) -> list[dict[str, Any]]:
+    """`enough` reads the oldest entry of a list that ends with the newest one."""
     connection = raw.get(field)
     label = {
         "pullRequests": "pull requests",
@@ -90,9 +102,10 @@ def _nodes(raw: dict[str, Any], field: str, gaps: set[str]) -> list[dict[str, An
     if not isinstance(connection, dict) or not isinstance(connection.get("nodes"), list):
         gaps.add(f"{label} unavailable")
         return []
-    if any(connection.get("pageInfo", {}).values()):
+    rows = [value for value in connection["nodes"] if isinstance(value, dict)]
+    if any(connection.get("pageInfo", {}).values()) and not (enough and rows and enough(rows[0])):
         gaps.add(f"partial {label}")
-    return [value for value in connection["nodes"] if isinstance(value, dict)]
+    return rows
 
 
 def estimate_minutes(labels: Iterable[str], milliseconds: object = None) -> int | None:
@@ -140,18 +153,32 @@ def _github_issue(repository: str, row: dict[str, Any], viewer: str, gaps: set[s
     )
 
 
-def _pull(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> PullFact:
+def _pull(
+    repository: str,
+    row: dict[str, Any],
+    viewer: str,
+    noticed: set[str],
+    since: datetime | None = None,
+) -> PullFact:
     host = repository.split("/")[0]
     reviews = []
-    submitted = _nodes(row, "reviews", gaps)
+    gaps: set[str] = set()
+    # An older review or bot comment can still decide what an open PR of the viewer waits for.
+    mine = row["viewerDidAuthor"] and row["state"] == "OPEN"
+    submitted = _nodes(
+        row, "reviews", gaps, enough=lambda r: not mine and _before(r.get("submittedAt"), since)
+    )
     for item in submitted:
         if not item.get("submittedAt") or item.get("state") == "PENDING":
             continue
         if item["state"] == "COMMENTED" and not (item.get("body") or "").strip():
             # GitHub also records a review when someone only replies in a thread.
             # A summary or an original inline comment is positive evidence.
-            comments = _nodes(item, "comments", gaps)
+            unread: set[str] = set()
+            comments = _nodes(item, "comments", unread)
             if not any("replyTo" in c and c["replyTo"] is None for c in comments):
+                if not _before(item["submittedAt"], since):
+                    gaps |= unread
                 continue
         author = item.get("author") or {}
         reviews.append(
@@ -180,7 +207,8 @@ def _pull(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> 
         for ref in _nodes(row, "closingIssuesReferences", gaps)
     )
     head_repo = (row.get("headRepository") or {}).get("nameWithOwner")
-    threads = _nodes(row, "reviewThreads", gaps)
+    # Only the author is told about open threads.
+    threads = _nodes(row, "reviewThreads", gaps if mine else set())
     state: Literal["draft", "ready", "closed", "merged"]
     if row["state"] == "MERGED":
         state = "merged"
@@ -190,9 +218,20 @@ def _pull(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> 
         state = "draft" if row["isDraft"] else "ready"
     else:
         raise ValueError("Unrecognized pull request state.")
+    requests = _nodes(row, "reviewRequests", gaps)
+    comments = _nodes(
+        row, "comments", gaps, enough=lambda c: not mine and _before(c.get("createdAt"), since)
+    )
+    changes = _nodes(
+        row, "changes", gaps, enough=lambda c: _before(c["commit"].get("committedDate"), since)
+    )
+    if state in ("draft", "ready") or not _before(row.get("updatedAt"), since):
+        # Nothing from this day can be missing in a PR that ended before it.
+        noticed |= gaps
     return PullFact(
         key=PullRequestKey(repository=repository, number=row["number"]),
         node_id=row["id"],
+        title=row.get("title"),
         url=row["url"],
         branch=row["headRefName"],
         head=row["headRefOid"],
@@ -204,16 +243,14 @@ def _pull(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> 
         closed_at=row.get("closedAt"),
         state=state,
         author=row["viewerDidAuthor"],
-        requested=any(
-            (r.get("requestedReviewer") or {}).get("login") == viewer
-            for r in _nodes(row, "reviewRequests", gaps)
-        ),
+        requested=any((r.get("requestedReviewer") or {}).get("login") == viewer for r in requests),
         checks=checks,
         decision=row.get("reviewDecision"),
+        merge_state=row.get("mergeStateStatus"),
         tasks=refs,
         reviews=tuple(reviews),
-        signals=signals(submitted, _nodes(row, "comments", gaps)),
-        commits=tuple(c["commit"]["oid"] for c in _nodes(row, "changes", gaps)),
+        signals=signals(submitted, comments),
+        commits=tuple(c["commit"]["oid"] for c in changes),
         open_threads=sum(not t["isResolved"] and not t["isOutdated"] for t in threads)
         if (row.get("reviewThreads") or {}).get("nodes") is not None
         else None,
@@ -224,7 +261,14 @@ class PullNotFoundError(ValueError):
     """The requested PR was unavailable in an otherwise accessible repository."""
 
 
-def github(repository: str, deadline: float, *, requested: int | None = None) -> Feed:
+def github(
+    repository: str,
+    deadline: float,
+    *,
+    requested: int | None = None,
+    since: datetime | None = None,
+) -> Feed:
+    """`since` is where the viewed day starts. Mention only gaps that could change that day."""
     host, owner, name = repository.split("/")
     # A parked PR can fall outside the recent page. Keep both in the same
     # read so that discovery cannot evict the project's normal offline view.
@@ -266,11 +310,17 @@ def github(repository: str, deadline: float, *, requested: int | None = None) ->
     tasks = tuple(
         _github_issue(repository, row, viewer, gaps) for row in _nodes(repo, "issues", gaps)
     )
-    pulls = tuple(
-        _pull(repository, row, viewer, gaps) for row in _nodes(repo, "pullRequests", gaps)
-    )
+    rows = _nodes(repo, "pullRequests", gaps)
+    # The most recent update comes first. Older PRs matter only while they are open.
+    if (
+        rows
+        and _before(rows[-1].get("updatedAt"), since)
+        and (repo.get("open") or {}).get("totalCount") == sum(r["state"] == "OPEN" for r in rows)
+    ):
+        gaps.discard("partial pull requests")
+    pulls = tuple(_pull(repository, row, viewer, gaps, since) for row in rows)
     if requested and repo.get("requested"):
-        specific = _pull(repository, repo["requested"], viewer, gaps)
+        specific = _pull(repository, repo["requested"], viewer, gaps, since)
         if specific.key.number != requested:
             raise ValueError("GitHub returned a different PR.")
         if not any(p.key == specific.key for p in pulls):

@@ -114,6 +114,10 @@ class Host:
             if name == self.drop:
                 raise subprocess.TimeoutExpired(args, timeout)
             return Mock(stdout=json.dumps({"data": {name: {"pullRequest": {"number": 107}}}}))
+        if "states:[MERGED]" in query:
+            done = self.pull.get("state") == "MERGED" and self.pull["headRefName"] == values["head"]
+            repo["pullRequests"] = {"nodes": [self.pull] if done else []}
+            return Mock(stdout=json.dumps({"data": {"repository": repo}}))
         if "pullRequests(" in query:
             assert values.pop("head") == self.expected_branch
         assert values == {"owner": "example", "name": "test"}

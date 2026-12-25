@@ -37,6 +37,12 @@
 .form-panel {padding:24px 27px; scroll-margin-top:68px}
 .form-heading h2 {font-size:18px; letter-spacing:-.4px; margin:0}
 .form-heading .muted {font-size:14px; line-height:1.5; margin:4px 0 0; color:var(--sub)}
+.found {display:grid; gap:14px; margin:0; padding:0; list-style:none}
+.found li {display:flex; align-items:flex-start; gap:11px; font-size:14px}
+.found .icon {flex:none; margin-top:2px; color:var(--teal)}
+.found .missing .icon {color:var(--amber)}
+.found strong {overflow-wrap:anywhere}
+.found .muted {margin:2px 0 0}
 .form-hint {color:var(--muted); font-size:13px; margin:0}
 .form-pair,.tier-grid {display:grid; gap:15px 20px; grid-template-columns:repeat(2,minmax(0,1fr))}
 .tier-grid {grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px}

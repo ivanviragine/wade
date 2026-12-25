@@ -248,12 +248,12 @@ def test_declining_in_the_browser_creates_nothing(
 
 
 @pytest.fixture
-def start(host: Host, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], Job]]:
+def start(host: Host, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Job]]:
     """Real detached processes with a scripted action instead of a delivery."""
     test_delivery_status.register(monkeypatch)
     started: list[Job] = []
 
-    def launch(action: str) -> Job:
+    def launch(action: str, *, work: str = "") -> Job:
         folder = str(host.root.parent)
         monkeypatch.setattr(
             jobs,
@@ -262,7 +262,7 @@ def start(host: Host, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str
         )
         task = TaskKey(provider=ProviderID.MARKDOWN, scope="tasks", task_id="42")
         target = JobRequest(kind="start", registration=personal.by_alias("client"), task=task)
-        started.append(jobs.start(target, label="Start task", subject="Example"))
+        started.append(jobs.start(target, label="Start task", subject="Example", work=work))
         return started[-1]
 
     yield launch

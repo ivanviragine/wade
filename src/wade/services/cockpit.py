@@ -25,6 +25,7 @@ from wade.models.cockpit import (
     Usage,
     UsageEntry,
 )
+from wade.models.daily import Work
 from wade.models.outcomes import Execution
 from wade.models.published import PullHealth, ReviewStatus
 from wade.models.run import Run
@@ -35,6 +36,7 @@ from wade.services import (
     availability,
     cockpit_actions,
     daily,
+    daily_delivery,
     daily_views,
     outcomes,
     personal,
@@ -194,33 +196,60 @@ def _offers(
     return (*found, *more)
 
 
-def _selected(view: Overview, selected: GuideRequest) -> tuple[Registration, Run]:
+def _selected(view: Overview, selected: GuideRequest) -> tuple[Registration, Run, Work]:
     project = _project(view, selected.project)
-    place = next(
+    place, work = next(
         (
-            row.location
+            (row.location, card.work)
             for card in view.cards
             for row in card.work.local
             if row.project == project.alias and row.delivery and row.delivery.run_id == selected.run
         ),
-        None,
+        (None, None),
     )
     run = records.load(project.common_dir, selected.run) if place else None
     rules = personal.exclusions(project)
     # An exclusion can be newer than the view on screen.
     if (
         not place
+        or not work
         or not run
         or not personal.observes(place, rules)
         or not associations.permitted(run.preview, rules)
     ):
         raise personal.PersonalError("Refresh this work first.")
-    return project, run
+    return project, run, work
+
+
+def _reread(work: Work, health: PullHealth) -> Work:
+    """The same work with what GitHub says now, so that Today and its own page agree."""
+    pr = health.pr
+    pulls = [
+        pull.model_copy(
+            update={
+                "state": "draft" if pr.draft else "ready",
+                "head": pr.head,
+                "base_head": health.base_head,
+                "checks": health.checks,
+                "decision": health.decision,
+                "merge_state": health.merge_state,
+                "open_threads": health.unresolved,
+                "signals": health.reviews,
+            }
+        )
+        if pull.key == pr.key
+        else pull
+        for pull in work.pulls
+    ]
+    now = work.model_copy(update={"pulls": pulls})
+    now.waiting_for = daily_delivery.outstanding(now)
+    now.mergeable = daily_delivery.mergeable(now)
+    return now
 
 
 def findings(view: Overview, selected: GuideRequest) -> Findings:
     """Every open thread and saved finding on this PR. Reading them starts nothing."""
-    project, run = _selected(view, selected)
+    project, run, _ = _selected(view, selected)
     if view.offline or run.phase != "published" or not run.pr:
         raise personal.PersonalError("Refresh this work first.")
     # The checkout's origin can change. Read the PR this work delivered, and no other.
@@ -242,11 +271,11 @@ def findings(view: Overview, selected: GuideRequest) -> Findings:
 
 def guide(view: Overview, selected: GuideRequest) -> Guide:
     """Read one delivery's place in its recipe again. Changes nothing here or on GitHub."""
-    _, run = _selected(view, selected)
-    now = datetime.now(UTC)
+    _, run, work = _selected(view, selected)
+    checked = datetime.now(UTC)
     if view.offline or run.phase != "published" or not run.pr:
         stopped = run.phase == "parked" and run.next_action
-        return Guide(steps=steps.build(run), notes=(stopped,) if stopped else (), checked=now)
+        return Guide(steps=steps.build(run), notes=(stopped,) if stopped else (), checked=checked)
     try:
         health = published.inspect(run.pr)
         coordination.verify(run, health)
@@ -257,10 +286,12 @@ def guide(view: Overview, selected: GuideRequest) -> Guide:
         offers = _offers(run, health, review, blockers, left=left)
     except records.DeliveryError as exc:
         # A teammate can push to the PR. The saved stages remain true for this computer.
-        return Guide(steps=steps.build(run), notes=(str(exc),), checked=now)
+        return Guide(steps=steps.build(run), notes=(str(exc),), checked=checked)
     except SETUP_ERRORS:
         note = "GitHub did not answer. The stages after the pull request are unknown."
-        return Guide(steps=steps.build(run), notes=(note,), pending=True, checked=now)
+        return Guide(steps=steps.build(run), notes=(note,), pending=True, checked=checked)
+    still_open = health.pr.state == "OPEN"
+    now = _reread(work, health)
     return Guide(
         steps=steps.build(run, health, review, tuple(blockers), left=left),
         offers=offers,
@@ -269,8 +300,12 @@ def guide(view: Overview, selected: GuideRequest) -> Guide:
         checks=review.checks,
         decision=review.decision,
         open_threads=review.open_threads,
-        pending=health.pr.state == "OPEN" and bool(blockers or review.missing),
-        checked=now,
+        pending=still_open and bool(blockers or review.missing),
+        checked=checked,
+        # After a merge or a close, the page reads everything again instead.
+        action=next(iter(daily_views.actions((now,), view.day)), None) if still_open else None,
+        waiting_for=now.waiting_for if still_open else (),
+        signals=health.reviews,
     )
 
 

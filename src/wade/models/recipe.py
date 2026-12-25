@@ -53,7 +53,7 @@ class Project(Settings):
 
 
 class Checks(Settings):
-    timeout_seconds: Limit = 900
+    timeout_seconds: Annotated[StrictInt, Field(gt=0, le=86_400)] = 900  # One day at most.
     code: tuple[Command, ...] = ()
     docs: tuple[Command, ...] = ()
 

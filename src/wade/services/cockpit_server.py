@@ -69,6 +69,7 @@ _ASSETS = {
             "jobs",
             "launch",
             "ask",
+            "place",
             "plans",
             "recipes",
             "settings",
@@ -159,11 +160,13 @@ class CockpitServer(ThreadingHTTPServer):
         super().server_close()
 
     def refresh(self) -> Overview:
+        # Other tabs keep reading the last view meanwhile, and after a failure. It selects
+        # work and proves nothing: each use checks the registration and exclusions again.
+        view = cockpit.overview(self.repo, offline=self.offline, quota=self.quota)
         if self.view:
             self.earlier.append(self.view)
-        self.view = None
-        self.view = cockpit.overview(self.repo, offline=self.offline, quota=self.quota)
-        return self.view
+        self.view = view
+        return view
 
     def act(self, click: Click) -> Outcome:
         """Called under the view lock. Work runs in its own process, never in this one."""
@@ -386,8 +389,7 @@ class _Request(BaseHTTPRequestHandler):
                     status = cockpit_actions.status(
                         ui.view, StatusRequest.model_validate_json(body)
                     )
-                    if status.refresh:
-                        ui.view = None
+                    # Repeating this click checks the task again and finds its status changed.
                     payload = status.model_dump_json()
                 elif self.path == "/api/action":
                     payload = ui.act(Click.model_validate_json(body)).model_dump_json()

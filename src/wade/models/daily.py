@@ -58,6 +58,7 @@ class ReviewFact(_Fact):
 class PullFact(_Fact):
     key: PullRequestKey
     node_id: str | None = Field(default=None, min_length=1)
+    title: str | None = None  # Absent from an older offline copy.
     url: str
     branch: str
     head_repository: str | None
@@ -72,6 +73,7 @@ class PullFact(_Fact):
     requested: bool
     checks: str | None
     decision: str | None
+    merge_state: str | None = None  # Whether GitHub's own rules allow the merge.
     open_threads: int | None
     tasks: tuple[TaskKey, ...] = ()
     reviews: tuple[ReviewFact, ...] = ()
@@ -189,6 +191,7 @@ class ProjectFacts(BaseModel):
     tracker: Tracker | None
     automatic_status: bool = False
     handoff_base: str | None = None
+    since: AwareDatetime | None = None  # The start of the day these facts describe.
     local: dict[str, LocalWork] = Field(default_factory=dict)
     links: dict[str, Association] = Field(default_factory=dict)
     tasks: dict[TaskKey, TaskFact] = Field(default_factory=dict)
@@ -228,6 +231,7 @@ class Work(BaseModel):
     command: str | None = None
     uncertain: bool = False
     waiting_for: tuple[str, ...] = ()
+    mergeable: bool = Field(False, exclude=True)  # Nothing observed holds its PR back.
 
     @property
     def pr_number(self) -> int | None:
