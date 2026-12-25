@@ -22,6 +22,15 @@ def test_lists_every_known_model_of_a_tool() -> None:
         assert list(offered[tool].models) == [model.id for model in known]
 
 
+def test_a_later_sign_in_updates_the_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    adapter = type(AbstractAITool.get(AIToolID.CODEX))
+    full = AbstractAITool.get(AIToolID.CODEX).get_models()
+    monkeypatch.setattr(adapter, "get_models", lambda _: [])
+    assert not ai_choices.catalog()[AIToolID.CODEX].models
+    monkeypatch.setattr(adapter, "get_models", lambda _: full)
+    assert list(ai_choices.catalog()[AIToolID.CODEX].models) == [model.id for model in full]
+
+
 def test_effort_follows_the_model() -> None:
     offered = ai_choices.catalog()
     agy = offered[AIToolID.ANTIGRAVITY_CLI]

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import threading
 import warnings
-from functools import cache
 
 from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID, EffortLevel
@@ -29,8 +28,9 @@ def _takes(adapter: AbstractAITool, model: str | None, effort: EffortLevel) -> b
     return bool(adapter.effort_args(effort)) or used != model or f"-{effort.value}" in (model or "")
 
 
-@cache
 def _registry(tool: AIToolID) -> ToolChoices:
+    # Some tools list their models live, and only once someone has signed in. Crossby keeps
+    # such an answer for a short time. Keeping it here would last until the server stops.
     adapter = AbstractAITool.get(tool)
     caps = adapter.capabilities()
     efforts = tuple(caps.supported_efforts) if caps.supports_effort else ()
