@@ -93,6 +93,8 @@ def test_tasks_of_every_repository_and_one_choice_for_all_pages(
         tab(ui, refusals=1) as web,
     ):
         web.route("**/api/tasks", answer)
+        # The first full reading draws the open page again, which would ask every tracker twice.
+        expect(web.locator("#fresh")).to_contain_text("Updated")
         places = web.get_by_role("navigation", name="Workspace")
         places.get_by_role("button", name="Tasks").click()
         rows = web.locator(".list .work")
