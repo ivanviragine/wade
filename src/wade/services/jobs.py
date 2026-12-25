@@ -160,10 +160,8 @@ def local(request: Request) -> bool:
 
 
 def reads(job: Job, common: Path) -> bool:
-    """Whether personal work belongs on the page of this one repository."""
+    """Whether a personal conversation is about this one repository."""
     asked = job.request
-    if isinstance(asked, CalendarOperation):
-        return True  # Free time is the same on every page.
     if not isinstance(asked, AskOperation) or not asked.project:
         return False
     return asked.project.common_dir == common

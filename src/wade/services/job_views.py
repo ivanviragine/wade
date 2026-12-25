@@ -48,9 +48,15 @@ def _histories(repo: str | None) -> Iterator[tuple[Registration | None, list[Job
     for common, project in _projects(repo):
         yield project, jobs.history([common])
     # Conversations are personal. A page for one repository shows only the conversations about it.
+    # The calendar is the same on every page.
     mine = jobs.history([Path.home()])
     if repo:
-        mine = [job for job in mine if jobs.reads(job, daily.selection(repo).common_dir)]
+        here = daily.selection(repo).common_dir
+        mine = [
+            job
+            for job in mine
+            if isinstance(job.request, CalendarOperation) or jobs.reads(job, here)
+        ]
     yield None, mine
 
 

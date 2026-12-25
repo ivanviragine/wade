@@ -20,7 +20,7 @@ from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_cockpit_settings import Answer
 from tests.integration.test_daily import cli
 from wade.models.availability import CalendarGrant
-from wade.services import availability, job_views, jobs, personal
+from wade.services import availability, job_views, jobs, personal, registration
 from wade.services.cockpit_server import CockpitServer
 from wade.utils import safe_state
 
@@ -119,6 +119,7 @@ def test_connect_reconnect_and_disconnect(
 
         pending = send(action="connect", file=FILE)
         assert send(action="connect", file=FILE)["job"] == pending["job"]
+        registration.remove("demo")  # A sign-in belongs to no repository and holds none back.
         other = json.dumps({"installed": {**CLIENT, "client_id": "another"}})
         assert "Finish it first" in send(400, action="connect", file=other)["message"]
         decide(granted=True)
