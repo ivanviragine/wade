@@ -53,7 +53,7 @@ jobs:
         if: inputs.release_as != ''
         run: >-
           npm install --prefix "$RUNNER_TEMP/release-engine" --ignore-scripts
-          --no-audit --no-fund release-please@17.6.1
+          --no-audit --no-fund release-please@17.13.1
       - name: Prepare the explicitly requested release PR
         if: inputs.release_as != ''
         env:
