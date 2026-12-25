@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import AwareDatetime, Field
 
+from wade.models.activity import Alias
 from wade.models.recipe import Settings
 
 
@@ -56,17 +57,19 @@ class Brief(Settings):
 
 class BriefRequest(Settings):
     dismiss: str | None = Field(None, pattern=r"^[a-f0-9]{16}$")
-    read: bool = False  # Someone is done with what happened while they were away.
+    read: AwareDatetime | None = None  # The start of the absence shown on the page.
+    project: Alias | None = None
 
 
 class Visit(Settings):
     looked: AwareDatetime  # The last time that someone looked at a page.
     left: AwareDatetime | None = None  # Their last absence, until they are done with it.
     back: AwareDatetime | None = None
+    read_projects: tuple[Alias, ...] = ()  # Only for this absence in the combined view.
 
 
 class Visits(Settings):
-    """Only times and dismissed keys, so an exclusion has nothing to remove here."""
+    """Only times, repository aliases and dismissed keys. No work content."""
 
     pages: dict[str, Visit] = Field(default_factory=dict)  # By repository, "" for all of them.
     dismissed: tuple[str, ...] = ()  # Oldest first.

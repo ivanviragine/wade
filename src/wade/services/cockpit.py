@@ -27,8 +27,8 @@ from wade.models.cockpit import (
     Outcome,
     Overview,
     PastDay,
-    PastDays,
     Report,
+    StandupReport,
     TokenCount,
     Usage,
     UsageEntry,
@@ -116,7 +116,17 @@ def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
     )
 
 
-def past_days(repo: str | None) -> PastDays:
+def standup(view: Overview, repo: str | None, project: str | None) -> StandupReport:
+    """Scope before grouping. Two repositories can contribute to the same task."""
+    today = view.standup.observed
+    if project is not None:
+        repo = _project(view, project).alias
+        local = daily.collect(repo, day=view.day, offline=True)
+        today = daily_views.standup(local, ()).observed
+    return StandupReport(today=today, days=past_days(repo))
+
+
+def past_days(repo: str | None) -> tuple[PastDay, ...]:
     """The last working day with something to report, and any weekend work since.
 
     The daily reading keeps GitHub's part on this computer, so this asks nobody again.
@@ -129,7 +139,7 @@ def past_days(repo: str | None) -> PastDays:
             found.append(PastDay(day=day, observed=lines))
             if day.weekday() < 5:
                 break
-    return PastDays(days=tuple(reversed(found)))
+    return tuple(reversed(found))
 
 
 def accounts(readings: Readings) -> Accounts:

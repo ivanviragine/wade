@@ -1137,14 +1137,16 @@ Select a row to open its page. Back returns you to the same row.
 Press `/` on any page, or select **Find**, to open a task, PR, branch, plan or
 page by any words in it. An exact task ID works even when no list shows the
 task. With several repositories, choose one next to the title of **Today**,
-**Tasks**, **Plans** or **Usage**, and the others follow.
+**Standup**, **Tasks**, **Plans** or **Usage**, and the others follow.
 
 The page opens at once with what this computer already knows. **Updating…** at
 the top means that GitHub and your trackers are still being read.
 
 After a break of half an hour or more, **Since you left** opens **Today** with
 what happened meanwhile: merged, closed and new PRs, answers to yours, tasks that
-can start and actions that ended. Select **Got it** when you are done with it.
+can start and actions that ended. With one repository selected, **Got it**
+clears its updates and leaves the others for when you switch back. Choose
+**All repositories** to acknowledge the whole summary.
 
 **Tips** shows up to three things worth a look, each with a button to the page
 about it:
@@ -1155,12 +1157,16 @@ about it:
 - A merged delivery still has its checkout.
 
 Both come from what WADE already reads. They use no AI tool and change nothing.
-A tip that you dismiss stays away until its facts change. WADE keeps only the
-time of your last look and the dismissed tips, in `~/.wade/personal/visits.json`.
+A tip that you dismiss stays away until its facts change. For overlapping PRs,
+a different target branch or set of shared files brings the tip back.
+`~/.wade/personal/visits.json` stores visit times, repository names and
+dismissed tip identifiers. It contains no file names or PR text.
 
 The **Standup** panel beside the work covers your last working day and today,
 ready to copy. It looks back up to a week, and on Monday it includes the
-weekend. The link below it opens the evidence for each observation.
+weekend. Select a repository to see and copy only its update, including its
+own last working day. The link below the panel opens the same update with
+the evidence for each observation.
 
 **Today** reads its sources again about every five minutes while you look at
 it, and when you come back to it. With many repositories it does so less often.
