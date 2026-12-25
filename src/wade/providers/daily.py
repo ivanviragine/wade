@@ -53,7 +53,9 @@ _GITHUB = """query($owner:String!, $name:String!) {
     # An open PR can be quieter than the last 25 that ended.
     open: pullRequests(
       first:25, states:[OPEN], orderBy:{field:UPDATED_AT, direction:DESC}
-    ) { pageInfo{hasNextPage} nodes { ...DailyPull } }
+    ) { pageInfo{hasNextPage} nodes {
+      ...DailyPull files(first:100) {pageInfo{hasNextPage} nodes{path}}
+    } }
     ended: pullRequests(
       first:25, states:[CLOSED, MERGED], orderBy:{field:UPDATED_AT, direction:DESC}
     ) { pageInfo{hasNextPage} nodes { ...DailyPull } }
@@ -124,6 +126,7 @@ def estimate_minutes(labels: Iterable[str], milliseconds: object = None) -> int 
 
 
 def _github_issue(repository: str, row: dict[str, Any], viewer: str, gaps: set[str]) -> TaskFact:
+    host = repository.split("/")[0]
     labels = {str(item["name"]).casefold() for item in _nodes(row, "labels", gaps)}
     dependencies = _nodes(row, "blockedBy", gaps)
     blocked: bool | None = "blocked" in labels or any(
@@ -148,6 +151,15 @@ def _github_issue(repository: str, row: dict[str, Any], viewer: str, gaps: set[s
         assigned=any(a["login"] == viewer for a in _nodes(row, "assignees", gaps)),
         blocked=None if refs else blocked,
         prerequisites=tuple(refs),
+        cleared=tuple(
+            TaskKey(
+                provider=ProviderID.GITHUB,
+                scope=f"{host}/{item['repository']['nameWithOwner']}".lower(),
+                task_id=str(item["number"]),
+            )
+            for item in dependencies
+            if item.get("state") == "CLOSED" and item.get("repository")
+        ),
         due=date.fromisoformat(due[:10]) if due else None,
         estimate_minutes=None
         if ((row.get("labels") or {}).get("pageInfo") or {}).get("hasNextPage")
@@ -232,6 +244,9 @@ def _pull(
     changes = _nodes(
         row, "changes", gaps, enough=lambda c: _before(c["commit"].get("committedDate"), since)
     )
+    # Part of the list says nothing about the rest, and nobody has to hear about that.
+    partial: set[str] = set()
+    files = _nodes(row, "files", partial)
     if state in ("draft", "ready") or not _before(row.get("updatedAt"), since):
         # Nothing from this day can be missing in a PR that ended before it.
         noticed |= gaps
@@ -258,6 +273,7 @@ def _pull(
         files=row.get("changedFiles"),
         added=row.get("additions"),
         deleted=row.get("deletions"),
+        paths=() if partial else tuple(item["path"] for item in files),
         tasks=refs,
         reviews=tuple(reviews),
         signals=signals(submitted, comments),

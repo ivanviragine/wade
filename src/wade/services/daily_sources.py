@@ -8,7 +8,7 @@ import subprocess
 import time
 from collections.abc import Iterator
 from contextlib import closing, suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -48,6 +48,8 @@ PROVIDER_ERRORS = (
     subprocess.TimeoutExpired,
 )
 DEFAULT_SECONDS = 10
+NEWS = timedelta(days=3)  # A task that could start last week is no news.
+_MERGE_CHECKS = 3  # Tasks in one reading. The next one takes the others.
 _TIMEOUTS = (TimeoutError, subprocess.TimeoutExpired, httpx.TimeoutException)
 
 
@@ -126,6 +128,40 @@ def _with_prerequisites(
         if not prerequisite.closed:
             return item.model_copy(update={"blocked": True})
     return item.model_copy(update={"blocked": False})
+
+
+def _after_merges(
+    feed: Feed,
+    facts: ProjectFacts,
+    tracker: Tracker,
+    checkout: Checkout,
+    deadline: float,
+) -> Feed:
+    """Check a written dependency once something it names was merged, and only then.
+
+    GitHub needs one request for each of them. Most open tasks wait for work that is still open.
+    """
+    since = datetime.now(UTC) - NEWS
+    merged = {p.key: p for p in feed.pulls if p.merged_at and p.merged_at >= since}
+    done = {key for pull in merged.values() for key in pull.tasks}
+    # A PR for another branch than the default one closes nothing, but WADE knows its task.
+    done |= {link.task.key for link in facts.links.values() if link.task and link.pr in merged}
+    ready = [
+        task.key
+        for task in feed.tasks
+        if task.blocked is None
+        and not task.closed
+        and any(task.key.model_copy(update={"task_id": i}) in done for i in task.prerequisites)
+    ][:_MERGE_CHECKS]
+    if not ready:
+        return feed
+    tasks = tuple(
+        _with_prerequisites(task, facts.project, tracker, checkout, facts.rules, deadline)
+        if task.key in ready
+        else task
+        for task in feed.tasks
+    )
+    return feed.model_copy(update={"tasks": tasks})
 
 
 def link(
@@ -431,6 +467,8 @@ def refresh(
                             gaps.append("linked task unavailable")
                     if timed_out:
                         break
+                if source == ProviderID.GITHUB and not offline and not timed_out:
+                    feed = _after_merges(feed, facts, tracker, place, deadline)
             feed = feed.model_copy(
                 update={"tasks": (*feed.tasks, *extra), "gaps": tuple(dict.fromkeys(gaps))}
             )

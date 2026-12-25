@@ -77,6 +77,8 @@ export const jobsFor = ({key, aliases = []}) => jobs.filter(job => job.work === 
   .sort((a, b) => b.live - a.live || waits(b) - waits(a));
 // Work in progress looks different on every page that lists it.
 export const running = card => jobsFor(card).find(job => job.live);
+// Which open tools wrote nothing for a while.
+export const quietJobs = () => jobs.filter(job => job.quiet).map(job => job.id + job.terminal).join(" ");
 export const runningTag = job => job && tag(status(job), tone(job));
 
 // Keep focus, typed text and the live terminal in place while the rest of the panel changes.

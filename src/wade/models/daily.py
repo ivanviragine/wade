@@ -33,6 +33,7 @@ class TaskFact(_Fact):
     assigned: bool | None = None
     blocked: bool | None = False
     prerequisites: tuple[str, ...] = Field(default=(), exclude=True)
+    cleared: tuple[TaskKey, ...] = Field(default=(), exclude=True)  # Closed blockers on GitHub.
     due: date | None = None
     priority: int | None = None
     estimate_minutes: int | None = Field(default=None, gt=0)
@@ -79,6 +80,9 @@ class PullFact(_Fact):
     files: int | None = None
     added: int | None = None
     deleted: int | None = None
+    # Only of an open PR, and only when complete. Never saved or sent to the page, because a
+    # project can exclude some of them.
+    paths: tuple[str, ...] = Field(default=(), exclude=True)
     tasks: tuple[TaskKey, ...] = ()
     reviews: tuple[ReviewFact, ...] = ()
     signals: tuple[ReviewSignal, ...] = ()
@@ -256,6 +260,7 @@ class Work(BaseModel):
     uncertain: bool = False
     waiting_for: tuple[str, ...] = ()
     mergeable: bool = Field(False, exclude=True)  # Nothing observed holds its PR back.
+    unblocked: PullFact | None = Field(None, exclude=True)  # The merge its task waited for.
 
     @property
     def pr_number(self) -> int | None:
