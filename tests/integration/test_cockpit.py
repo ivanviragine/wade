@@ -17,7 +17,7 @@ from crossby.models.ai import AIToolID
 from crossby.models.usage import AccountUsage, UsageStatus
 
 from tests.integration import test_daily, test_delivery_status, test_pr_coordination
-from tests.integration.test_daily import cli, git, result
+from tests.integration.test_daily import ORIGIN, cli, git, github, pull, result
 from tests.integration.test_delivery import Host, submitted
 from tests.integration.test_pr_coordination import GitHub, deliver
 from wade.models.run import Attempt
@@ -62,6 +62,13 @@ def test_today_separates_old_merges_but_keeps_fresh_evidence_and_parked_work(
             ),
             test_daily.pull(105, headRefName="open", createdAt=yesterday),
             test_daily.pull(106, headRefName="bot", comments={"nodes": [update]}, **old),
+            test_daily.pull(
+                107,
+                headRefName="dropped",
+                state="CLOSED",
+                createdAt=yesterday,
+                closedAt=yesterday,
+            ),
         ],
     )
     today = result("today")
@@ -71,10 +78,31 @@ def test_today_separates_old_merges_but_keeps_fresh_evidence_and_parked_work(
     assert "Check the rollout" in today["attention"][0]["reason"]
     assert "/pull/101" in cli("status", "--offline")
     view = cockpit.overview(".", offline=True, quota=None)
-    assert [p.key.number for c in view.cards if c.earlier_merge for p in c.work.pulls] == [101]
+    assert [p.key.number for c in view.cards if c.ended_earlier for p in c.work.pulls] == [101, 107]
     assert view.cards[0].action and "Check the rollout" in view.cards[0].action.reason
     assert "PR #102 merged" in view.standup.model_dump_json()
     assert "PR #101 merged" in cli("standup", "--offline", "--date", yesterday[:10])
+
+
+def test_open_prs_of_others_are_listed_without_an_action(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add", "--as", "client")
+    other = {"viewerDidAuthor": False, "headRefOid": "b" * 40, "author": {"login": "peer"}}
+    rows = [
+        pull(7, headRefName="open", **other),
+        pull(8, headRefName="ended", state="CLOSED", **other),
+        pull(9, headRefName="private/x", **other),
+    ]
+    github(monkeypatch, rows)
+    (project / ".wade.yml").write_text("exclude: {branches: ['private/*']}\n")
+    view = cockpit.overview("client", offline=False, quota=None)
+    [card] = [card for card in view.cards if card.work.pulls]
+    assert card.work.pulls[0].key.number == 7 and card.work.pulls[0].opened_by == "peer"
+    assert card.action is None and not card.controls
+    # Terminal views keep to the developer's own work.
+    assert not any(work["pulls"] for work in result("status")["work"])
 
 
 def test_old_merge_with_unparked_edits_is_current(
@@ -90,7 +118,7 @@ def test_old_merge_with_unparked_edits_is_current(
     assert any(p["key"]["number"] == 107 for w in today["work"] for p in w["pulls"])
     view = cockpit.overview(".", offline=True, quota=None)
     (card,) = [c for c in view.cards if c.work.pulls]
-    assert not card.earlier_merge and card.action and "changes" in card.action.reason
+    assert not card.ended_earlier and card.action and "changes" in card.action.reason
     assert not any(r.events or r.checkpoint for r in card.work.local)
 
 

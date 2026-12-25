@@ -124,8 +124,21 @@ function render() {
   if (page === "today" && state.moved) {
     state.moved = false;
     refresh();
-  }
+  } else recheck(RETURNED);
 }
+
+// Today follows this computer and its trackers while someone can see it. More projects cost
+// more of the same hourly allowance at GitHub, so they are read less often.
+const RETURNED = 120_000;
+const WATCHED = 300_000;
+let readAt = 0;
+function recheck(age) {
+  if (state.page !== "today" || !state.data || document.hidden || $("#refresh").disabled) return;
+  if (Date.now() - readAt >= age * Math.max(1, projects().length / 4)) refresh(true);
+}
+setInterval(() => recheck(WATCHED), 15_000);
+document.addEventListener("visibilitychange", () => recheck(RETURNED));
+addEventListener("focus", () => recheck(RETURNED));
 
 window.onhashchange = () => arrive(render);
 for (const item of document.querySelectorAll("[data-page]")) {
@@ -170,7 +183,11 @@ document.addEventListener("keydown", e => {
   }
 });
 
-async function refresh() {
+const showAge = () => $("#fresh").replaceChildren(state.data.offline ? "Offline " : "Updated ",
+  el("time", "", clock(state.data.refreshed)));
+
+// `unasked` is Today's own reading. It never changes a page that someone opened meanwhile.
+async function refresh(unasked = false) {
   if (!linked()) {
     view.replaceChildren(muted("Open the private link printed by wade ui in your terminal."));
     $("#refresh").disabled = true;
@@ -179,11 +196,19 @@ async function refresh() {
   const button = $("#refresh");
   button.disabled = true;
   button.classList.add("busy");
-  notice.textContent = "Refreshing local work and sources…";
+  notice.textContent = "";
+  $("#fresh").textContent = "Updating…";
   // The buttons on screen belong to the previous reading.
   for (const area of view.querySelectorAll("fieldset")) area.disabled = true;
+  readAt = Date.now();
+  const left = () => unasked && state.page !== "today";
   try {
-    state.data = await request("today");
+    const next = await request("today");
+    if (left()) {
+      readAt = 0;
+      return showAge();
+    }
+    state.data = next;
     state.moved = false;
     // A new exclusion can apply to a title in the list. On its own page, the list reads itself again.
     if (state.page !== "tasks") forgetTasks();
@@ -192,11 +217,12 @@ async function refresh() {
     const selected = selector.value;
     selector.replaceChildren(new Option("All repositories", ""), ...projects().map(s => new Option(s.project, s.project)));
     if (projects().some(s => s.project === selected)) selector.value = selected;
-    $("#fresh").replaceChildren(state.data.offline ? "Offline " : "Updated ", el("time", "", clock(state.data.refreshed)));
+    showAge();
     $("#date").textContent = new Date(state.data.day + "T12:00:00").toLocaleDateString([], {weekday:"long", month:"long", day:"numeric"});
     notice.textContent = "";
     redraw(render);
   } catch (error) {
+    if (left()) return showAge();
     // Individual stale feeds still have a timestamp. A failed snapshot has no
     // verified scope, so its previous work and reports must go away together.
     state.data = null;
@@ -217,7 +243,7 @@ async function refresh() {
     button.classList.remove("busy");
   }
 }
-state.refresh = refresh;
+state.refresh = () => refresh();
 
 // An action ended somewhere. Wait with the new reading while someone is filling in a field here.
 let waiting = false;

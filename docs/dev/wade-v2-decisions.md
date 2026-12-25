@@ -850,6 +850,16 @@ A warning never blocks, pauses or reroutes work. It says which model a limit
 covers, because an empty limit for one model leaves the rest of the account
 usable, and it recommends only tools whose complete reading shows room.
 
+**Let Today follow the work.** A page left open said that a PR was waiting long
+after its review arrived. Today now reads its sources again while someone can see
+it, and never replaces another page with that reading. One GitHub request per
+repository costs about 20 of the 5,000 points an hour, so more repositories mean
+fewer readings. The CLI and every other page still read on demand.
+
+**Read open PRs on their own.** One list of the 25 latest PRs hid the only open
+one behind newer merges. Open PRs of other people are listed on the page without
+an action. The terminal views keep to the developer's own work.
+
 **Say ready to merge only when the merge agrees.** GitHub's own decision can be
 an approval while someone's latest review of the same commit asks for changes.
 `wade merge` stops there, so Today does too. A page of review threads that isn't

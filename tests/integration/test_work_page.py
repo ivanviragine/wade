@@ -58,7 +58,8 @@ def live_view(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
     def run(args: list[str], **options: Any) -> Any:
         reply = inner(args, **options)
         body = json.loads(reply.stdout)
-        for row in body["data"]["repository"]["pullRequests"]["nodes"]:
+        repo = body["data"]["repository"]
+        for row in (*repo["open"]["nodes"], *repo["ended"]["nodes"]):
             commit = {"oid": row["headRefOid"], "statusCheckRollup": {"state": site.ci}}
             row.update(
                 title="Keep one retry",

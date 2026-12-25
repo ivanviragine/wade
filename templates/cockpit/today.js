@@ -3,7 +3,7 @@ import {
   $, action, clock, countOf, div, el, group, icon, muted, span, subhead, tag, when,
 } from "./dom.js";
 import {describe, running, runningTag} from "./jobs.js";
-import {changed, failing, go, issues, opener, parked, projects, repos, state} from "./state.js";
+import {changed, failing, go, isOpen, issues, opener, parked, projects, repos, state} from "./state.js";
 
 let filter = "Current";
 let shown = "";
@@ -40,6 +40,7 @@ function workButton(card, next) {
   if (!reason) {
     const facts = work.pulls.filter(p => p.state === "merged").map(p => "Merged into " + p.base);
     if (work.commits.length) facts.push(countOf(work.commits.length, "commit"));
+    if (theirs(card)) facts.push("Opened by " + (work.pulls[0].opened_by || "someone else"));
     if (!facts.length && work.local.length) facts.push(work.local.length === 1 ? work.local[0].location.path : work.local.length + " checkouts");
     reason = facts.join(" · ") || "View evidence";
   }
@@ -53,6 +54,17 @@ function workButton(card, next) {
     ), !next && icon("right")
   );
 }
+
+// Someone else's open PR that asks nothing of the developer.
+function theirs(card) {
+  const w = card.work;
+  return !card.action && !w.task && !w.local.length && !w.commits.length && w.pulls.length > 0 &&
+    w.pulls.every(p => isOpen(p) && !p.author && !p.requested);
+}
+
+// Loose edits can wait. A task, a PR or saved work says what the next step is about.
+const leads = ({action: choice, work}) => choice?.actionable &&
+  Boolean(work.task || work.pulls.length || work.local.some(row => row.checkpoint || row.delivery));
 
 // A clean checkout that nothing happened in. It can wait below the queue.
 function idle(card) {
@@ -71,7 +83,7 @@ function queue() {
       ...work.pulls.flatMap(p => [p.title, p.branch, "#" + p.key.number])]
       .some(v => v && v.toLowerCase().includes(search))));
   const filters = {
-    "Current": c => search || !c.earlier_merge,
+    "Current": c => search || !c.ended_earlier,
     "Changes": c => changed(c.work), "Parked": c => parked(c.work), "PRs": c => c.work.pulls.length,
   };
   const filtered = matches.filter(filters[filter]);
@@ -87,7 +99,8 @@ function queue() {
   // Suggest something that is not already running.
   const busy = filtered.filter(running);
   const rest = filtered.filter(card => !running(card));
-  const next = rest[0]?.action?.actionable && rest.shift();
+  const first = rest.findIndex(leads);
+  const next = first >= 0 && rest.splice(first, 1)[0];
   if (next) section.append(workButton(next, true));
   const active = [], quiet = [];
   for (const card of [...busy, ...rest]) (!search && idle(card) ? quiet : active).push(workButton(card, false));

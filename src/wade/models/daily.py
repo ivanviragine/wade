@@ -70,6 +70,7 @@ class PullFact(_Fact):
     merged_at: AwareDatetime | None = None
     closed_at: AwareDatetime | None = None
     author: bool
+    opened_by: str | None = None
     requested: bool
     checks: str | None
     decision: str | None

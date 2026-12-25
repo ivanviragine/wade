@@ -129,6 +129,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(32)
         self.view: Overview | None = None
         self.lock = threading.Lock()
+        self.reading = threading.Lock()
         self.account_lock = threading.Lock()
         self.trials = threading.BoundedSemaphore(3)
         self.limits = Limits()
@@ -139,7 +140,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.hosts = self.attended and api.pty_supported()
         self.launches = self.hosts and not offline
         # Another tab's refresh must not disable the buttons this one still shows.
-        self.earlier: deque[Overview] = deque(maxlen=8)
+        self.earlier: deque[Overview] = deque(maxlen=24)
         self.offered = cockpit_targets.Offered()
         root = get_templates_dir().parent
         self.assets = {
@@ -173,10 +174,13 @@ class CockpitServer(ThreadingHTTPServer):
     def refresh(self) -> Overview:
         # Other tabs keep reading the last view meanwhile, and after a failure. It selects
         # work and proves nothing: each use checks the registration and exclusions again.
-        view = cockpit.overview(self.repo, offline=self.offline, quota=self.quota)
-        if self.view:
-            self.earlier.append(self.view)
-        self.view = view
+        with self.reading:
+            view = cockpit.overview(self.repo, offline=self.offline, quota=self.quota)
+            # Today reads again by itself. A click must not wait for GitHub because of that.
+            with self.lock:
+                if self.view:
+                    self.earlier.append(self.view)
+                self.view = view
         return view
 
     def act(self, click: Click) -> Outcome:
@@ -377,7 +381,8 @@ class _Request(BaseHTTPRequestHandler):
         # but run the synchronous local services once per explicit action.
         # Running work needn't wait for a tracker or report.
         trial = self.path == "/api/settings" and cockpit_settings.reads_a_task(body)
-        with nullcontext() if trial or self.path in _JOBS else ui.lock:
+        own = trial or self.path == "/api/today" or self.path in _JOBS
+        with nullcontext() if own else ui.lock:
             try:
                 if self.path == "/api/today":
                     payload = ui.refresh().model_dump_json()

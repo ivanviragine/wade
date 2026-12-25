@@ -136,7 +136,7 @@ class Card(Settings):
     work: Work
     subject: str
     action: Action | None
-    earlier_merge: bool = False
+    ended_earlier: bool = False
     feedback: tuple[str, ...]
     controls: tuple[Control, ...]
 

@@ -21,7 +21,7 @@ from wade.utils.process import run
 _PULL_FIELDS = """fragment DailyPull on PullRequest {
         id number title url headRefName headRefOid baseRefName baseRefOid state isDraft
         createdAt updatedAt mergedAt closedAt mergeStateStatus
-        viewerDidAuthor headRepository { nameWithOwner }
+        viewerDidAuthor author { login } headRepository { nameWithOwner }
         closingIssuesReferences(first:5) {
           pageInfo{hasNextPage} nodes {number repository{nameWithOwner}}
         }
@@ -50,11 +50,13 @@ _GITHUB = """query($owner:String!, $name:String!) {
   repository(owner:$owner, name:$name) {
     nameWithOwner
     defaultBranchRef { name }
-    pullRequests(first:25, orderBy:{field:UPDATED_AT, direction:DESC}) {
-      pageInfo{hasNextPage}
-      nodes { ...DailyPull }
-    }
-    open: pullRequests(states:[OPEN]) { totalCount }
+    # An open PR can be quieter than the last 25 that ended.
+    open: pullRequests(
+      first:25, states:[OPEN], orderBy:{field:UPDATED_AT, direction:DESC}
+    ) { pageInfo{hasNextPage} nodes { ...DailyPull } }
+    ended: pullRequests(
+      first:25, states:[CLOSED, MERGED], orderBy:{field:UPDATED_AT, direction:DESC}
+    ) { pageInfo{hasNextPage} nodes { ...DailyPull } }
     issues(first:25, states:[OPEN], orderBy:{field:UPDATED_AT, direction:DESC}) {
       pageInfo{hasNextPage}
       nodes {
@@ -92,7 +94,8 @@ def _nodes(
     """`enough` reads the oldest entry of a list that ends with the newest one."""
     connection = raw.get(field)
     label = {
-        "pullRequests": "pull requests",
+        "open": "pull requests",
+        "ended": "pull requests",
         "reviewThreads": "review threads",
         "closingIssuesReferences": "issue links",
         "changes": "PR commits",
@@ -247,6 +250,7 @@ def _pull(
         closed_at=row.get("closedAt"),
         state=state,
         author=row["viewerDidAuthor"],
+        opened_by=(row.get("author") or {}).get("login"),
         requested=any((r.get("requestedReviewer") or {}).get("login") == viewer for r in requests),
         checks=checks,
         decision=row.get("reviewDecision"),
@@ -313,15 +317,14 @@ def github(
     tasks = tuple(
         _github_issue(repository, row, viewer, gaps) for row in _nodes(repo, "issues", gaps)
     )
-    rows = _nodes(repo, "pullRequests", gaps)
-    # The most recent update comes first. Older PRs matter only while they are open.
-    if (
-        rows
-        and _before(rows[-1].get("updatedAt"), since)
-        and (repo.get("open") or {}).get("totalCount") == sum(r["state"] == "OPEN" for r in rows)
-    ):
-        gaps.discard("partial pull requests")
-    pulls = tuple(_pull(repository, row, viewer, gaps, since) for row in rows)
+    earlier: set[str] = set()
+    ended = _nodes(repo, "ended", earlier)
+    # The most recent update comes first, so this page can already reach past the viewed day.
+    if not (ended and _before(ended[-1].get("updatedAt"), since)):
+        gaps |= earlier
+    pulls = tuple(
+        _pull(repository, row, viewer, gaps, since) for row in (*_nodes(repo, "open", gaps), *ended)
+    )
     if requested and repo.get("requested"):
         specific = _pull(repository, repo["requested"], viewer, gaps, since)
         if specific.key.number != requested:

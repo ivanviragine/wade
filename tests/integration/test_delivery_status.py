@@ -13,6 +13,7 @@ import pytest
 from tests.integration import test_delivery
 from tests.integration.delivery_project import PR, TASKS, fake_writer, git
 from tests.integration.test_activity import fire
+from tests.integration.test_daily import listed
 from tests.integration.test_delivery import (
     CONFIG,
     SUBMIT,
@@ -62,7 +63,7 @@ def github_view(
                         "viewer": {"login": "user"},
                         "repository": {
                             "nameWithOwner": "example/test",
-                            "pullRequests": {"nodes": rows},
+                            **listed(rows),
                             "issues": {"nodes": issues or []},
                         },
                     }
@@ -321,7 +322,7 @@ def test_next_day_reads_closed_issue_missing_from_open_page(
         (index,) = [i for i, w in enumerate(view.work) if any(p.key == PR for p in w.pulls)]
         item = view.work[index]
         assert item.task and item.task.closed and any(r.delivery for r in item.local)
-        assert index in daily_views.earlier_merges(view)
+        assert index in daily_views.ended_earlier(view)
     assert not writes
 
 
