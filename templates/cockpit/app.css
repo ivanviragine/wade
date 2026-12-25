@@ -407,6 +407,8 @@ dialog::backdrop {background:#18292747}
   border:1px solid var(--input-border); border-radius:8px}
 .option {display:flex; align-items:baseline; gap:10px; margin-top:10px; cursor:pointer}
 .option input {width:auto; height:auto; flex:none}
+.notify {margin-top:18px; font-size:14px}
+.notify .muted:empty {display:none}
 .danger {border-radius:9px; background:var(--red); color:var(--panel); min-height:39px; padding:0 14px; font-size:14px}
 dl {margin:10px 0 0; font-size:13px}
 dt {color:var(--muted); margin-top:10px}

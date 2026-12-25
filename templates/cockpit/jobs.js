@@ -1,6 +1,6 @@
 // Actions run in their own processes. This page only watches, answers and asks them to stop.
 import {linked, request} from "./api.js";
-import {$, action, countOf, div, el, factList, icon, link, muted, span, stepList, tag} from "./dom.js";
+import {$, action, check, countOf, div, el, factList, icon, link, muted, span, stepList, tag} from "./dom.js";
 import {go} from "./state.js";
 import {embed} from "./terminal.js";
 
@@ -275,6 +275,7 @@ function showPanel() {
   redraw("commands", JSON.stringify([job.live, job.terminal, job.can_finish, job.ready]), $("#job-commands"),
     () => [job.live && commands(job)]);
   redraw("steps", JSON.stringify(job.steps), $("#job-steps"), () => [job.steps.length > 0 && stepList(job.steps)]);
+  redraw("notify", job.live && notify !== "none", $("#job-notify"), () => [job.live && notify !== "none" && notices()]);
   redraw("facts", JSON.stringify([job.facts, Boolean(job.question)]), $("#job-facts"), () => {
     if (!job.facts.length) return [];
     const list = el("details", "", el("summary", "", "What this action will do"), factList(job.facts));
@@ -284,9 +285,11 @@ function showPanel() {
   showTerminal(job);
 }
 
+// WADE sends a notification about an action only while nobody looks at one of its pages.
+const viewer = crypto.randomUUID().replaceAll("-", "");
 async function read() {
   const open = [...new Set([current, ...followers.keys(), ...observers.keys()])].filter(Boolean);
-  const {jobs: next, alerts} = await request("jobs", {open});
+  const {jobs: next, alerts} = await request("jobs", {open, viewer, watching: !document.hidden && document.hasFocus()});
   return {open, next, alerts};
 }
 
@@ -364,7 +367,26 @@ export async function watchJobs(on) {
   if (jobs.some(job => job.id === saved && job.live)) await openJob(saved);
 }
 
-document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+// Say at once that someone left or came back. A read under way still holds the earlier answer.
+async function look() {
+  if (reading) await reading.catch(() => {});
+  if (jobs.some(job => job.live) || !document.hidden) poll();
+}
+document.addEventListener("visibilitychange", look);
+addEventListener("blur", look);
+addEventListener("focus", look);
+
+// One choice for every action, offered where someone is about to leave one alone.
+let notify = document.documentElement.dataset.notify;
+function notices() {
+  const said = muted("");
+  said.setAttribute("role", "status");
+  return div("notify", check(notify === "on", async on => {
+    notify = on ? "on" : "off";
+    said.textContent = "";
+    try { await request("page", {notify: on}); } catch { said.textContent = "Could not save this choice."; }
+  }, "Notify me on this computer when an action needs me or ends"), said);
+}
 $("#job-close").replaceChildren(icon("close"));
 $("#job-close").onclick = leave;
 dialog.onclose = () => {

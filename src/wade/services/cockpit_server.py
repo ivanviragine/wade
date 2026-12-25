@@ -23,9 +23,11 @@ from wade.models.cockpit import (
     Outcome,
     Overview,
     ReportRequest,
+    TodayRequest,
 )
 from wade.models.cockpit_launch import Ready, Selected
 from wade.models.cockpit_settings import SetupOperation, StatusRequest
+from wade.models.page import PageChange
 from wade.services import (
     approval,
     ask_chat,
@@ -38,8 +40,10 @@ from wade.services import (
     cockpit_settings,
     cockpit_targets,
     cockpit_tasks,
+    job_alerts,
     job_views,
     jobs,
+    page_settings,
     registration,
     usage_alerts,
 )
@@ -99,6 +103,8 @@ _WORK = (
 )
 _LIMITS = {
     "/api/today": 4096,
+    "/api/standup": 4096,
+    "/api/page": 4096,
     "/api/report": 4096,
     "/api/guide": 4096,
     "/api/feedback": 4096,
@@ -135,6 +141,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.limits = Limits()
         self.chat = ask_chat.Chat(self.limits)
         self.alerts = usage_alerts.Watch(self.limits)
+        self.actions = job_alerts.Watch(repo)
         # A developer opened this server in a terminal, so its page can approve work.
         self.attended = approval.can_confirm()
         self.hosts = self.attended and api.pty_supported()
@@ -164,12 +171,26 @@ class CockpitServer(ThreadingHTTPServer):
 
     def service_actions(self) -> None:
         super().service_actions()
+        self.actions.tick()
         if not self.offline:
             self.alerts.tick()
 
     def server_close(self) -> None:
         self.chat.stop()
         super().server_close()
+
+    def glance(self) -> Overview:
+        """What this computer already knows, while the trackers answer the full reading."""
+        if self.offline:
+            return self.refresh()
+        if view := self.view:
+            return view.model_copy(update={"saved": True})
+        found = cockpit.overview(self.repo, offline=True, quota=None)
+        found = found.model_copy(update={"offline": False, "saved": True})
+        with self.lock:
+            # Another tab can have finished a full reading meanwhile.
+            self.view = self.view or found
+        return found
 
     def refresh(self) -> Overview:
         # Other tabs keep reading the last view meanwhile, and after a failure. It selects
@@ -322,7 +343,8 @@ class _Request(BaseHTTPRequestHandler):
         asset = self.server.assets.get(self.path)
         if asset is None:
             return self._reply(404)
-        self._reply(200, *asset)
+        data, mime = asset
+        self._reply(200, page_settings.dress(data) if self.path == "/" else data, mime)
 
     def do_POST(self) -> None:
         ui = self.server
@@ -381,13 +403,20 @@ class _Request(BaseHTTPRequestHandler):
         # but run the synchronous local services once per explicit action.
         # Running work needn't wait for a tracker or report.
         trial = self.path == "/api/settings" and cockpit_settings.reads_a_task(body)
-        own = trial or self.path == "/api/today" or self.path in _JOBS
+        own = trial or self.path in ("/api/today", "/api/standup", "/api/page", *_JOBS)
         with nullcontext() if own else ui.lock:
             try:
                 if self.path == "/api/today":
-                    payload = ui.refresh().model_dump_json()
+                    saved = TodayRequest.model_validate_json(body or b"{}").saved
+                    payload = (ui.glance() if saved else ui.refresh()).model_dump_json()
+                elif self.path == "/api/standup":
+                    payload = cockpit.past_days(ui.repo).model_dump_json()
+                elif self.path == "/api/page":
+                    wish = PageChange.model_validate_json(body)
+                    payload = page_settings.change(wish).model_dump_json()
                 elif self.path == "/api/jobs":
                     query = JobQuery.model_validate_json(body)
+                    ui.actions.look(query.viewer, query.watching)
                     shown = job_views.recent(ui.repo, query.open)
                     # The page already polls this route. A warning needs no request of its own.
                     shown = shown.model_copy(update={"alerts": ui.alerts.shown})

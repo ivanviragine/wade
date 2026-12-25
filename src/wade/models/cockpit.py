@@ -13,7 +13,7 @@ from pydantic import AwareDatetime, Field
 from wade.models.activity import Alias
 from wade.models.availability import Availability, Quota
 from wade.models.continuity import Recovery
-from wade.models.daily import Action, Standup, Work
+from wade.models.daily import Action, ReportLine, Standup, Work
 from wade.models.job import MOST_FINDINGS, Answer, Fact, FollowUp, JobState, Question
 from wade.models.outcomes import Counts, Review
 from wade.models.published import ReviewSignal
@@ -113,6 +113,9 @@ class JobQuery(Settings):
     """The results a page has open. They stay listed, with their full details."""
 
     open: tuple[Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")], ...] = Field((), max_length=50)
+    # Which tab asks, and whether someone is looking at it. Otherwise WADE notifies them.
+    viewer: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
+    watching: bool = False
 
 
 class JobList(Settings):
@@ -149,14 +152,28 @@ class Card(Settings):
     controls: tuple[Control, ...]
 
 
+class TodayRequest(Settings):
+    saved: bool = False  # Answer at once with what this computer already knows.
+
+
 class Overview(Settings):
     day: date
     refreshed: AwareDatetime
     offline: bool
+    saved: bool = False  # An earlier reading. The page asks for a fresh one behind it.
     cards: tuple[Card, ...]
     standup: Standup
     availability: Availability
     quota: Quota | None
+
+
+class PastDay(Settings):
+    day: date
+    observed: tuple[ReportLine, ...]
+
+
+class PastDays(Settings):
+    days: tuple[PastDay, ...]  # Oldest first.
 
 
 class ReportRequest(Settings):

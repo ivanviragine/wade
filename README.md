@@ -1114,8 +1114,8 @@ wade ui --quota claude/claude-opus-5.5
 ```
 
 The cockpit follows your device's light or dark appearance. Use the theme
-icon next to **Refresh** to pick **Light**, **Dark** or **System**. If your
-browser allows storage, your choice survives reloads at that local address.
+icon next to **Refresh** to pick **Light**, **Dark** or **System**. WADE keeps
+your choice on this computer for the next `wade ui`.
 Select the WADE logo to return to **Today** and clear the filters.
 
 Open **Today** for the same queue as `wade today`, including changes made
@@ -1134,8 +1134,12 @@ reviews are done.
 Filter by repository, search with `/`, or select a row to open its page. Back
 returns you to the same row.
 
-The **Standup** panel beside the work is ready to copy, which only puts text on
-your clipboard. The link below it opens the evidence for each observation.
+The page opens at once with what this computer already knows. **Updating…** at
+the top means that GitHub and your trackers are still being read.
+
+The **Standup** panel beside the work covers your last working day and today,
+ready to copy. It looks back up to a week, and on Monday it includes the
+weekend. The link below it opens the evidence for each observation.
 
 **Today** reads its sources again about every five minutes while you look at
 it, and when you come back to it. With many repositories it does so less often.
@@ -1176,6 +1180,12 @@ into main?". **Exact details** below it holds the commits and paths that your
 answer covers, as the terminal shows them. When an action works, its panel
 closes and a short message says how it ended. The panel stays open after a
 failure or when the work needs you.
+
+You can leave while an action runs. WADE sends a desktop notification when it
+asks a question, waits for you or ends, unless you are looking at the page.
+Turn this off with **Notify me on this computer** in the action's panel. It
+needs `wade ui` running, and uses the same system tools as the
+[limit alerts](#use-the-ai-tool-with-room-left).
 
 **Update and recheck** merges the latest base into the PR, then runs the
 checks and review again. The question at the start also covers a writer for

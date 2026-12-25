@@ -1,5 +1,6 @@
 // The queue of work and what surrounds it today.
 import {request} from "./api.js";
+import {dayName, pastDays, update} from "./evidence.js";
 import {
   $, action, clock, copyButton, countOf, div, el, group, icon, link, muted, span, subhead, tag, track, when,
 } from "./dom.js";
@@ -145,7 +146,8 @@ function queue() {
   const placed = {};
   for (const card of found) if (card !== next) (placed[place(card)] ??= []).push(card);
   for (const [key, name] of lists) if (placed[key]) list(name, placed[key]);
-  if (!section.childElementCount) section.append(div("panel panel-body", el("h2", "", "Nothing waits for you"),
+  if (!section.childElementCount && state.data.saved) section.append(muted("Reading your work…"));
+  else if (!section.childElementCount) section.append(div("panel panel-body", el("h2", "", "Nothing waits for you"),
     muted("Start a task, or check that WADE can read your repositories."),
     div("actions", action("primary", () => go("tasks"), icon("tasks"), "Choose a task"))));
   for (const [key, noun] of Object.entries(folds)) {
@@ -173,19 +175,30 @@ export function today() {
   const rail = el("aside", "rail", digest(), capacity());
   const gaps = issues().length;
   rail.append(action("panel health", () => go("sources"), icon("sources"),
-    gaps ? gaps + (gaps === 1 ? " source needs attention" : " sources need attention") : "All sources current",
+    state.data.saved ? "Checking GitHub and your tasks…" : gaps ? gaps + (gaps === 1 ? " source needs attention" : " sources need attention") : "All sources current",
     icon("right")));
   return div("layout", queue(), rail);
 }
 
+// Early in the day the last working day is what a standup needs.
 function digest() {
-  const lines = state.data.standup.observed;
-  return el("section", "panel panel-body", div("between", subhead("standup","Standup"),
-    lines.length > 0 && copyButton(lines.map(line => "• " + line.text).join("\n"), "Copy")),
-  lines.length ? el("ul", "digest", ...lines.slice(0, 3).map(line => el("li", "", line.text)))
-      : muted("No changes to report yet."),
-    action("text-button", () => go("standup"),
-      lines.length > 3 ? "View all " + lines.length + " with their sources" : "View standup", icon("arrow")));
+  const today = state.data.standup.observed;
+  const panel = el("section", "panel panel-body");
+  const draw = (days, note) => {
+    const last = !today.length && days.at(-1);
+    const lines = last ? last.observed : today;
+    const text = update(days, today);
+    const total = days.reduce((sum, day) => sum + day.observed.length, today.length);
+    panel.replaceChildren(div("between", subhead("standup", "Standup"), text ? copyButton(text, "Copy") : ""),
+      last ? muted(dayName(last.day)) : "",
+      lines.length ? el("ul", "digest", ...lines.slice(0, 3).map(line => el("li", "", line.text)))
+        : muted(note || "No changes to report yet."),
+      action("text-button", () => go("standup"),
+        total > 3 ? "View all " + total + " with their sources" : "View standup", icon("arrow")));
+  };
+  draw([], "Reading the last working day…");
+  pastDays().then(days => draw(days), () => draw([]));
+  return panel;
 }
 
 // The calendar's own page leaves out the way to get there.
@@ -201,7 +214,8 @@ export function capacity(linked = true) {
   } else if (calendar.state === "disconnected") {
     panel.append(muted("Connect your calendar to see the free time between meetings."),
       div("actions", action("secondary", () => go("calendar"), icon("link"), "Connect calendar")));
-  } else {
+  } else if (state.data.saved) panel.append(muted("Checking your calendar…"));
+  else {
     panel.append(muted(calendar.gap || "Calendar unavailable."));
     if (linked) {
       panel.append(action("text-button", () => go("calendar"),

@@ -66,11 +66,41 @@ export function swap(node, change) {
   if (name) spot(name)?.focus({preventScroll: true});
 }
 
+// Sections the reader opened or closed on this page. A newer reading draws them again, sometimes
+// in the middle of a sentence, so each new copy starts the way the reader left the last one.
+const folds = new Map();
+// "1 changed path" and "2 changed paths" name the same section.
+const words = node => node?.textContent.replace(/\d+/g, "#").replace(/s\b/g, "") || "";
+function foldName(node) {
+  const area = node.parentElement.closest("li, section, .panel, details");
+  const lead = area?.querySelector(area.matches("details") ? "summary" : "h2, h3, label");
+  return words(lead) + " · " + words(node.querySelector("summary"));
+}
+function eachFold(use) {
+  const seen = new Map();
+  for (const node of view.querySelectorAll("details")) {
+    const name = foldName(node);
+    const turn = seen.get(name) || 0;
+    seen.set(name, turn + 1);
+    use(node, name + " " + turn);
+  }
+}
+view.addEventListener("toggle", e => {
+  if (e.target.matches("details")) eachFold((node, name) => { if (node === e.target) folds.set(name, node.open); });
+}, true);
+const placed = new WeakSet();
+new MutationObserver(() => eachFold((node, name) => {
+  if (placed.has(node)) return;
+  placed.add(node);
+  if (folds.has(name) && folds.get(name) !== node.open) node.open = folds.get(name);
+})).observe(view, {childList: true, subtree: true});
+
 // A new page starts at its title. Back returns to the row that opened the page being left.
 export function arrive(render) {
   release();
   const left = shown;
   entry = mark();
+  folds.clear();
   render();
   shown = address();
   const known = entries.get(entry) ?? (linkedBack ? pages.get(shown) : undefined);
