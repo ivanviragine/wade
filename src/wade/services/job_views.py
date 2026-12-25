@@ -45,18 +45,21 @@ def _projects(repo: str | None) -> list[tuple[Path, Registration | None]]:
 
 
 def _histories(repo: str | None) -> Iterator[tuple[Registration | None, list[Job]]]:
-    for common, project in _projects(repo):
+    mine = jobs.history([Path.home()])
+    # The calendar is the same on every page, even on one whose repository has left the registry.
+    calendar = [job for job in mine if isinstance(job.request, CalendarOperation)]
+    try:
+        places = _projects(repo)
+    except personal.PersonalError:
+        if not calendar:
+            raise
+        places = []
+    for common, project in places:
         yield project, jobs.history([common])
     # Conversations are personal. A page for one repository shows only the conversations about it.
-    # The calendar is the same on every page.
-    mine = jobs.history([Path.home()])
     if repo:
-        here = daily.selection(repo).common_dir
-        mine = [
-            job
-            for job in mine
-            if isinstance(job.request, CalendarOperation) or jobs.reads(job, here)
-        ]
+        about = [job for common, _ in places for job in mine if jobs.reads(job, common)]
+        mine = [*calendar, *about]
     yield None, mine
 
 
@@ -244,7 +247,7 @@ def _view(job: Job, *, full: bool) -> JobView:
         else "interrupted",
         question=question,
         sign_in=sign_in,
-        facts=job.facts if full else (),
+        facts=job.facts if full or question else (),  # Nobody can approve what is not shown.
         steps=steps.build(run) if run else (),
         message=message,
         run_id=job.run_id,

@@ -63,9 +63,12 @@ def live_view(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
             row.update(
                 title="Keep one retry",
                 comments={"nodes": site.comments},
-                reviews={"nodes": []},
+                reviews={
+                    "nodes": [{"viewerDidAuthor": False, "url": "x", **r} for r in site.reviews]
+                },
                 reviewDecision=site.decision,
                 mergeStateStatus=site.state,
+                reviewThreads={"nodes": [], "pageInfo": {"hasNextPage": site.truncated}},
                 commits={"nodes": [{"commit": commit}]},
             )
         reply.stdout = json.dumps(body)
@@ -592,6 +595,15 @@ def test_the_page_and_today_give_the_same_reason(
 
     assert reasons() == ("Waiting for review from codex",) * 2
     site.codex(site.head)
+    assert reasons() == ("PR #107 is ready to merge",) * 2
+    site.review("teammate", site.head, "CHANGES_REQUESTED")
+    site.decision = "APPROVED"  # Another reviewer's approval satisfies GitHub's own rule.
+    assert "ready to merge" not in " ".join(reasons())
+    site.reviews.clear()
+    site.decision = None
+    site.truncated = True  # A later page can hold an open thread.
+    assert "ready to merge" not in " ".join(reasons())
+    site.truncated = False
     assert reasons() == ("PR #107 is ready to merge",) * 2
     site.state = "BLOCKED"
     assert reasons() == ("Open task",) * 2

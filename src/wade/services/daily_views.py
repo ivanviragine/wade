@@ -236,7 +236,7 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
                 reasons.append((2, f"Your review was requested on PR #{p.key.number}"))
             if p.author and p.checks in ("FAILURE", "ERROR"):
                 reasons.append((0, f"Checks failed on PR #{p.key.number}"))
-            if p.author and (p.open_threads or p.decision == "CHANGES_REQUESTED"):
+            if p.author and (p.open_threads or p.decision == "CHANGES_REQUESTED" or p.rejected):
                 reasons.append((1, f"Review feedback on PR #{p.key.number}"))
         if work.mergeable:
             reasons.append((2, f"PR #{work.pulls[0].key.number} is ready to merge"))

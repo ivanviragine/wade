@@ -513,6 +513,7 @@ export function workPage(card) {
       work.waiting_for = waiting_for;
     }
     if (before === JSON.stringify([pull, card.action, work.waiting_for])) return;
+    state.moved = true;
     const fresh = whenIdle(card, () => start(card));
     lead.replaceWith(fresh);
     lead = fresh;

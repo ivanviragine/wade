@@ -1,7 +1,8 @@
 import {action} from "./dom.js";
 
 // What the pages share. A failed refresh drops everything that came from the last one.
-export const state = {data: null, page: "today", reports: new Map(), refresh: async () => {}};
+// `moved` says that a page saw something newer than the rest of the data.
+export const state = {data: null, moved: false, page: "today", reports: new Map(), refresh: async () => {}};
 
 // Addresses look like #/work/KEY. The private link's fragment never contains a slash.
 export const go = path => { location.hash = "/" + path; };

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from playwright.sync_api import Page, Route, expect
+from playwright.sync_api import Page, Request, Route, expect
 
 from tests.integration import (
     test_daily,
@@ -69,8 +69,18 @@ def test_a_ready_pr_leads_and_its_page_follows_github(
         expect(web.locator("#view")).to_contain_text("Checks failed on PR #107")
         expect(web.locator("#view")).to_contain_text("CI failed")
         expect(web.locator("#view")).not_to_contain_text("ready to merge")
-        web.go_back()
+        # Only a new reading can rank the work again.
+        with web.expect_response("**/api/today"):
+            web.go_back()
         expect(first).to_contain_text("Checks failed on PR #107")
+        first.click()
+        expect(web.locator("#view")).to_contain_text("CI failed")
+        asked: list[Request] = []
+        web.on("request", lambda sent: asked.append(sent) if "today" in sent.url else None)
+        web.go_back()
+        expect(first).to_be_visible()
+        web.wait_for_timeout(500)
+        assert not asked  # Nothing changed this time.
 
 
 def test_going_back_returns_to_the_same_row(host: Host, page: Api, tab: Any) -> None:
@@ -118,6 +128,17 @@ def test_going_back_returns_to_the_same_row(host: Host, page: Api, tab: Any) -> 
         expect(rows.nth(12)).to_be_focused()
         assert scrolled(web) == place
 
+        # New data can come with a new exclusion, so no earlier title shows in the meantime.
+        waiting: list[Route] = []
+        web.route("**/api/tasks", waiting.append)
+        web.get_by_role("button", name="Tasks", exact=True).click()
+        expect(web.get_by_text("Reading tasks…")).to_be_visible()
+        expect(rows).to_have_count(0)
+        waiting.pop().continue_()
+        web.unroute("**/api/tasks")
+        expect(rows).to_have_count(18)
+        web.get_by_role("button", name="Today", exact=True).click()
+
         tracker(host).create_task("Added meanwhile", "One more.", [])
         web.get_by_role("button", name="Tasks", exact=True).click()
         expect(rows).to_have_count(19)
@@ -154,7 +175,18 @@ def test_running_and_finished_work_is_marked_everywhere(
             expect(web.locator("#view").get_by_role("button", name=offer)).to_have_count(0)
 
         web.get_by_role("button", name="Usage", exact=True).click()
+        # Closing the panel while the result is on its way must not swallow it.
+        web.locator("#running .running").click()
+        expect(web.locator("#job")).to_be_visible()
+        held: list[Route] = []
+        web.route("**/api/jobs", held.append)
+        while not held:
+            web.wait_for_timeout(50)
         jobs.request(reload(busy), "stop")
+        until(lambda: not jobs.live(reload(busy)))
+        web.get_by_role("button", name="Close panel").click()
+        held.pop(0).continue_()
+        web.unroute("**/api/jobs")
         ended = web.locator("#running .ended")
         expect(ended).to_contain_text("Stopped")
         expect(web).to_have_title("(1) Usage · WADE")
@@ -176,6 +208,13 @@ def test_the_count_leaves_out_idle_checkouts(project: Path, tab: Any) -> None:
         current = web.locator(".chip", has_text="Current")
         expect(web.locator(".quiet summary")).to_have_text("2 other checkouts")
         expect(current.locator("span")).to_have_text("1")
+        web.locator(".quiet summary").click()
+        row = web.locator(".quiet .work").nth(1)
+        row.click()
+        expect(web.locator("#back")).to_be_visible()
+        web.go_back()
+        expect(row).to_be_visible()
+        expect(row).to_be_focused()
         web.locator("#search").fill("second")
         found = web.locator(".chip", has_text="All results")
         expect(found.locator("span")).to_have_text("1")

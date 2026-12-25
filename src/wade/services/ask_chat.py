@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
 from wade.config.recipes import recipe_names, resolve_recipe
+from wade.git.checkout import checkout_locations
 from wade.models.activity import Registration
 from wade.models.ask import AskChoice
 from wade.models.ask_chat import (
@@ -29,6 +30,7 @@ from wade.models.ask_chat import (
     Turn,
 )
 from wade.models.cockpit import Outcome
+from wade.models.recipe import Participant, ResolvedRecipe, ReviewChoice
 from wade.models.run import Attempt
 from wade.models.task import Complexity
 from wade.services import (
@@ -122,6 +124,24 @@ def _usage(limits: Limits) -> list[dict[str, object]] | None:
     return [item.model_dump(mode="json", exclude_none=True) for item in tools]
 
 
+def _tools(recipe: ResolvedRecipe) -> RecipeTools:
+    def of(person: Participant | None) -> AIToolID | None:
+        return person.tool if person else None
+
+    def reviewer(review: ReviewChoice | None) -> AIToolID | None:
+        return of(review.reviewer) if review else None
+
+    return RecipeTools(
+        writer=recipe.writer.tool,
+        planner=of(recipe.planner),
+        reviewer=reviewer(recipe.implementation_review),
+        plan_reviewer=reviewer(recipe.plan_review),
+        compares=tuple(p.tool for p in recipe.alternatives) if recipe.alternatives else None,
+        test_writer=of(recipe.test_writer),
+        docs_writer=of(recipe.docs_writer),
+    )
+
+
 def _recipes(
     projects: dict[str, Registration], first: str | None
 ) -> dict[str, dict[str, dict[str, object]]]:
@@ -130,6 +150,9 @@ def _recipes(
     for alias in sorted(projects, key=lambda name: (name != first, name))[:_PROJECTS]:
         project, rows = projects[alias], {}
         try:
+            # Another repository can sit at this path by now.
+            if checkout_locations(project.root) != (project.root, project.common_dir):
+                continue
             config = preferred_settings(project.root, project.common_dir)
         except SETUP_ERRORS:
             continue
@@ -140,12 +163,7 @@ def _recipes(
                 recipe = resolve_recipe(config, None, explicit=name, estimate=Complexity.MEDIUM)
             except ConfigError:
                 continue  # For example a stage that this project requires.
-            review = recipe.implementation_review
-            rows[name] = RecipeTools(
-                writer=recipe.writer.tool,
-                planner=recipe.planner.tool if recipe.planner else None,
-                reviewer=review.reviewer.tool if review and review.reviewer else None,
-            ).model_dump(mode="json", exclude_none=True)
+            rows[name] = _tools(recipe).model_dump(mode="json", exclude_none=True)
         found[alias] = rows
     return found
 

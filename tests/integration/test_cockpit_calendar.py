@@ -19,9 +19,10 @@ from tests.integration.test_calendar import BUSY, CLIENT, SCOPE, TOKEN, reply
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_cockpit_settings import Answer
 from tests.integration.test_daily import cli
-from wade.models.availability import CalendarGrant
-from wade.services import availability, job_views, jobs, personal, registration
+from wade.models.availability import CalendarGrant, DesktopClient
+from wade.services import availability, job_views, job_worker, jobs, personal, registration
 from wade.services.cockpit_server import CockpitServer
+from wade.ui import prompts
 from wade.utils import safe_state
 
 project = test_daily.project
@@ -69,8 +70,10 @@ def decide(monkeypatch: pytest.MonkeyPatch) -> Callable[[bool], list[str]]:
     def when_shown(granted: bool) -> list[str]:
         links: list[str] = []
 
-        def sign_in(url: str) -> None:
+        def sign_in(url: str | None) -> None:
             shown(url)
+            if not url:
+                return
             links.append(url)
             threading.Thread(target=approve, args=(url,), kwargs={"granted": granted}).start()
 
@@ -153,7 +156,7 @@ def test_a_stop_leaves_no_copy_of_the_client(
     kept = Path.home() / ".wade/delivery"
     shown = jobs.sign_in
 
-    def stop(url: str) -> None:
+    def stop(url: str | None) -> None:
         shown(url)
         job = jobs.current()
         assert job and job_views.find(None, job.id).sign_in == url
@@ -199,3 +202,73 @@ def test_an_unreadable_connection_can_be_replaced(
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
         shown = tab.post("/api/calendar", json={"action": "read"}).json()
         assert not shown["saved"] and "Connect it again" in shown["problem"]
+
+
+@pytest.fixture
+def attended(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(availability.approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(availability.approval, "confirm_action", lambda *_: True)
+
+
+def test_a_disconnect_during_the_sign_in_stands(
+    attended: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = save(monkeypatch)
+    shown: list[str | None] = []
+    client = DesktopClient.model_validate(CLIENT, extra="ignore")
+
+    def present(url: str | None) -> None:
+        shown.append(url)
+        if url:
+            availability.disconnect()
+            threading.Thread(target=approve, args=(url,)).start()
+
+    with pytest.raises(personal.PersonalError, match="Nothing saved"):
+        availability.connect(client, present)
+    assert not state.exists()
+    assert len(shown) == 2 and shown[1] is None  # The link works once, so it leaves the page.
+
+
+def test_an_agent_never_has_the_client_file_read(project: Path, tmp_path: Path) -> None:
+    file = tmp_path / "missing.json"
+    with pytest.raises(personal.PersonalError, match="separate terminal"):
+        availability.connect_file(file, lambda _: None)
+
+
+def test_a_copy_of_the_client_that_cannot_be_deleted_is_not_used(
+    project: Path, finish: Answer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(httpx, "post", google)
+    removed = safe_state.delete_state_file
+
+    def refuse(root: Path, folder: tuple[str, ...], name: str) -> bool:
+        return False if name.endswith("-material.json") else removed(root, folder, name)
+
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.hosts = ui.launches = True
+        with monkeypatch.context() as broken:
+            broken.setattr(safe_state, "delete_state_file", refuse)
+            broken.setattr(prompts, "confirm", lambda *_, **__: False)  # Never reached.
+            pending = tab.post("/api/calendar", json={"action": "connect", "file": FILE}).json()
+            job_worker.main(str(Path.home()), pending["job"])
+        ended = job_views.find(None, pending["job"])
+        assert ended.state == "failed" and "Cannot delete the copy" in ended.message
+        # The next action removes what an earlier process left behind.
+        tab.post("/api/calendar", json={"action": "connect", "file": FILE}).raise_for_status()
+        names = safe_state.list_state_files(Path.home(), ("delivery", "job-requests")) or ()
+        assert [name for name in names if name.startswith(pending["job"])] == []
+
+
+def test_a_page_for_a_removed_repository_still_shows_the_sign_in(
+    project: Path, finish: Answer
+) -> None:
+    cli("repo", "add", "--as", "demo")
+    with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.hosts = ui.launches = True
+        sent = tab.post("/api/calendar", json={"action": "connect", "file": FILE}).json()
+        registration.remove("demo")
+        [listed] = job_views.recent("demo").jobs
+        assert listed.id == sent["job"]
+        assert finish(sent, False)["state"] == "stopped"
+        [ended] = job_views.recent("demo").jobs
+        assert "No calendar connected" in ended.message

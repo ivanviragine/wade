@@ -426,7 +426,14 @@ def test_squash_merged_work_is_not_delivered_again(source: Host) -> None:
         "headRefName": "manual",
         "headRefOid": git(root, "rev-parse", "HEAD"),
         "headRepository": {"nameWithOwner": "example/test"},
+        "baseRefName": "main",
+        "mergeCommit": {"oid": "0" * 40},
     }
+    # Another branch took it. The one that this work targets still lacks it.
+    assert "already merged" not in invoke("adopt", "42", "--preview")
+    source.pull["mergeCommit"] = {"oid": git(root, "rev-parse", "origin/integration")}
+    assert "PR #107 already merged" in invoke("adopt", "42", code=1)  # It arrived through main.
+    source.pull.update(baseRefName="integration", mergeCommit=None)
     # GitHub usually removes the branch, so the commits look like work nobody published.
     assert "PR #107 already merged" in invoke("adopt", "42", code=1)
     assert not source.mutations and not source.prompt.called

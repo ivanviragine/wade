@@ -152,7 +152,10 @@ installed skill runs `crossby usage --json` from the same environment as WADE.
 `~/.wade/personal/usage-alerts.json`. The server's loop starts a check every
 five minutes in its own thread, and only when a level is set. The file records
 each warning until its limit resets, under a lock, so two open pages send one
-notification. Save before notifying. `/api/jobs` carries the current warnings,
+notification. Save before notifying. The server that found a warning retries it
+at the next check if this desktop refuses the notification. Each warning keeps
+the time it started, so a dismissal in a tab hides that one and not the next one
+about the same limit. `/api/jobs` carries the current warnings,
 which saves the page another request. `utils/desktop.py` passes text to
 `osascript` or `notify-send` as arguments, never inside a script.
 

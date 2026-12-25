@@ -208,7 +208,11 @@ def _pull(
     )
     head_repo = (row.get("headRepository") or {}).get("nameWithOwner")
     # Only the author is told about open threads.
-    threads = _nodes(row, "reviewThreads", gaps if mine else set())
+    unread_threads: set[str] = set()
+    threads = _nodes(row, "reviewThreads", unread_threads)
+    unresolved = sum(not t["isResolved"] and not t["isOutdated"] for t in threads)
+    if mine:
+        gaps |= unread_threads
     state: Literal["draft", "ready", "closed", "merged"]
     if row["state"] == "MERGED":
         state = "merged"
@@ -251,9 +255,8 @@ def _pull(
         reviews=tuple(reviews),
         signals=signals(submitted, comments),
         commits=tuple(c["commit"]["oid"] for c in changes),
-        open_threads=sum(not t["isResolved"] and not t["isOutdated"] for t in threads)
-        if (row.get("reviewThreads") or {}).get("nodes") is not None
-        else None,
+        # None of the first page being open says nothing about the rest.
+        open_threads=None if unread_threads and not unresolved else unresolved,
     )
 
 
@@ -327,6 +330,7 @@ def github(
             pulls = (*pulls, specific)
     return Feed(
         observed_at=datetime.now(UTC),
+        since=since,
         default_branch=(repo.get("defaultBranchRef") or {}).get("name"),
         tasks=tasks,
         pulls=pulls,

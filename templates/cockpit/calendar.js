@@ -26,13 +26,15 @@ function saved() {
   const output = status();
   const change = name => begin("calendar", {action: name}, form, output);
   const broken = availability.state === "unavailable";
-  const form = el("fieldset", "plan-fields", div("actions",
-    action(broken ? "primary" : "secondary", () => change("reconnect"), icon("refresh"), "Reconnect"),
+  const again = action(broken ? "primary" : "secondary", () => change("reconnect"), icon("refresh"), "Reconnect");
+  again.disabled = state.data.offline;
+  const form = el("fieldset", "plan-fields", div("actions", again,
     action("secondary", () => change("disconnect"), icon("close"), "Disconnect")));
   return [div("layout",
     el("section", "panel panel-body", div("between", subhead("time", "Google Calendar"),
       tag(broken ? "Not answering" : "Connected", broken ? "amber" : "teal")),
-    muted(broken ? "Google did not confirm your free time. Its permission may have ended. Reconnect with the same client."
+    muted(state.data.offline ? "WADE is offline. You can disconnect here. To reconnect, run wade ui online."
+      : broken ? "Google did not confirm your free time. Its permission may have ended. Reconnect with the same client."
       : "WADE reads when your primary calendar is busy, and suggests work that fits in between. It stores no meetings."),
     form, output),
     el("aside", "rail", capacity(false)))];

@@ -221,7 +221,7 @@ def _selected(view: Overview, selected: GuideRequest) -> tuple[Registration, Run
     return project, run, work
 
 
-def _reread(work: Work, health: PullHealth) -> Work:
+def _reread(work: Work, run: Run, health: PullHealth) -> Work:
     """The same work with what GitHub says now, so that Today and its own page agree."""
     pr = health.pr
     pulls = [
@@ -233,7 +233,9 @@ def _reread(work: Work, health: PullHealth) -> Work:
                 "checks": health.checks,
                 "decision": health.decision,
                 "merge_state": health.merge_state,
-                "open_threads": health.unresolved,
+                "open_threads": None
+                if health.truncated and not health.unresolved
+                else health.unresolved,
                 "signals": health.reviews,
             }
         )
@@ -241,7 +243,14 @@ def _reread(work: Work, health: PullHealth) -> Work:
         else pull
         for pull in work.pulls
     ]
-    now = work.model_copy(update={"pulls": pulls})
+    # A review can also have ended on this computer since the page was read.
+    local = [
+        row.model_copy(update={"delivery": daily_delivery.progress(run)})
+        if row.delivery and row.delivery.run_id == run.id
+        else row
+        for row in work.local
+    ]
+    now = work.model_copy(update={"pulls": pulls, "local": local})
     now.waiting_for = daily_delivery.outstanding(now)
     now.mergeable = daily_delivery.mergeable(now)
     return now
@@ -291,7 +300,7 @@ def guide(view: Overview, selected: GuideRequest) -> Guide:
         note = "GitHub did not answer. The stages after the pull request are unknown."
         return Guide(steps=steps.build(run), notes=(note,), pending=True, checked=checked)
     still_open = health.pr.state == "OPEN"
-    now = _reread(work, health)
+    now = _reread(work, run, health)
     return Guide(
         steps=steps.build(run, health, review, tuple(blockers), left=left),
         offers=offers,

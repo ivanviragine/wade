@@ -232,3 +232,93 @@ def test_notification_text_never_becomes_a_script(monkeypatch: pytest.MonkeyPatc
     assert not notify(title, body)
     monkeypatch.setattr(desktop.shutil, "which", lambda _: None)
     assert not desktop.supported() and not notify(title, body)
+
+
+def test_a_limit_for_one_model_never_reads_as_the_whole_account() -> None:
+    usage_alerts.choose(80)
+    claude = account(
+        window(20, name="Current week (all models)"),
+        window(100, name="Current week (Opus)", window_id="opus"),
+        window(5, name="Current session", window_minutes=300),
+    )
+    [alert] = usage_alerts.check([(AIToolID.CLAUDE, claude)], NOW)[0]
+    assert alert.title == "Claude Code has no quota left for Opus"
+    assert alert.body.startswith("Its weekly limit for Opus resets ")
+    names = [
+        limit.name for limit in account_limits.summary([(AIToolID.CLAUDE, claude)], NOW)[0].limits
+    ]
+    assert names == ["weekly limit for all models", "weekly limit for Opus", "5-hour limit"]
+
+
+def test_a_nameless_model_group_keeps_its_id_private() -> None:
+    usage_alerts.choose(80)
+    groups = (
+        window(10, name="codex", pool_id="codex"),
+        window(90, name="PRIVATE_ID", pool_id="PRIVATE_ID"),
+    )
+    codex = account(*groups).model_copy(update={"source": "codex-app-server"})
+    [alert] = usage_alerts.check([(AIToolID.CODEX, codex)], NOW)[0]
+    assert "PRIVATE" not in alert.title + alert.body
+    assert "for a model group without a name" in alert.body
+
+
+def test_a_partial_reading_is_never_recommended() -> None:
+    usage_alerts.choose(80)
+    partial = account(window(5), status=UsageStatus.PARTIAL)
+    [alert] = usage_alerts.check(readings(90, claude=partial), NOW)[0]
+    assert "more room" not in alert.body
+
+
+def test_a_reset_day_without_a_time_warns_once_until_it_passes() -> None:
+    usage_alerts.choose(80)
+    monthly = account(window(92, resets_at=None, reset_label="2027-01-01", window_minutes=None))
+    found = [(AIToolID.COPILOT, monthly)]
+    [alert] = usage_alerts.check(found, NOW)[1]
+    assert "resets on 1 Jan" in alert.body
+    for days in (1, 3, 7):
+        shown, new = usage_alerts.check(found, NOW + timedelta(days=days))
+        assert shown and not new
+    assert usage_alerts.check(found, NOW + timedelta(days=9))[1]
+
+
+def test_each_warning_about_the_same_limit_is_its_own() -> None:
+    usage_alerts.choose(80)
+    [first] = usage_alerts.check(readings(90), NOW)[0]
+    [again] = usage_alerts.check(readings(91), NOW + timedelta(hours=1))[0]
+    assert (first.key, first.at) == (again.key, again.at)
+    usage_alerts.check(readings(10), NOW + timedelta(hours=2))
+    [later] = usage_alerts.check(readings(90), NOW + timedelta(hours=3))[0]
+    assert later.key == first.key and later.at != first.at
+
+
+def test_a_refused_notification_is_sent_at_a_later_check(
+    monkeypatch: pytest.MonkeyPatch, sent: Mock
+) -> None:
+    future = datetime.now(UTC) + timedelta(days=2)
+    probe = Mock(return_value=[(AIToolID.CODEX, account(window(91, resets_at=future)))])
+    monkeypatch.setattr(account_usage, "read_account_usage", probe)
+    monkeypatch.setattr(desktop, "supported", lambda: True)
+    sent.return_value = False
+    watch = usage_alerts.Watch(Limits())
+    chosen = watch.respond(b'{"action": "set", "percent": 90}')
+    assert "refused a test notification" in chosen.message
+    assert sent.call_args_list[0].args[0] == "WADE · Codex is at 91%"
+    sent.reset_mock()
+    sent.return_value = True
+    assert watch.check()
+    sent.assert_called_once()
+    assert not watch.check()
+    sent.assert_called_once()
+
+
+def test_a_level_changed_elsewhere_sends_no_late_confirmation(
+    monkeypatch: pytest.MonkeyPatch, sent: Mock
+) -> None:
+    def slow(_: object) -> Readings:
+        usage_alerts.choose(None)  # Another page picks Off while the tools answer.
+        return readings(10)
+
+    monkeypatch.setattr(account_usage, "read_account_usage", slow)
+    chosen = usage_alerts.Watch(Limits()).respond(b'{"action": "set", "percent": 90}')
+    assert chosen.percent is None and "90%" not in chosen.message
+    sent.assert_not_called()

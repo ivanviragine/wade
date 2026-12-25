@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from wade.models.availability import Availability, CalendarGrant, DesktopClient,
 from wade.providers import google_calendar
 from wade.services import approval, personal
 from wade.utils import safe_state
+from wade.utils.filelock import file_lock
 
 CALENDAR = "calendar.json"
 DEFAULT_HOURS = "09:00-17:00"
@@ -57,7 +59,25 @@ def desktop(content: bytes) -> DesktopClient:
     )
 
 
-def connect_file(file: Path, present: Callable[[str], None]) -> None:
+def _attended() -> None:
+    if not approval.can_confirm():
+        raise personal.PersonalError(
+            "Run wade calendar connect --credentials FILE in a separate terminal."
+        )
+
+
+def _saved() -> bytes | None:
+    return safe_state.read_state_file(Path.home(), personal.PERSONAL, CALENDAR)
+
+
+def _changing() -> AbstractContextManager[None]:
+    """The page and a terminal can both work with the connection."""
+    path = Path.home() / ".wade" / Path(*personal.PERSONAL) / CALENDAR
+    return file_lock(path, create_parent=False)
+
+
+def connect_file(file: Path, present: Callable[[str | None], None]) -> None:
+    _attended()
     try:
         content = file.read_bytes()
     except OSError:
@@ -65,18 +85,23 @@ def connect_file(file: Path, present: Callable[[str], None]) -> None:
     connect(desktop(content), present)
 
 
-def connect(client: DesktopClient, present: Callable[[str], None]) -> None:
-    if not approval.can_confirm():
-        raise personal.PersonalError(
-            "Run wade calendar connect --credentials FILE in a separate terminal."
-        )
+def connect(client: DesktopClient, present: Callable[[str | None], None]) -> None:
+    """`present` gets the link to approve, and then nothing once Google has answered."""
+    _attended()
+    before = _saved()
     grant = google_calendar.connect(client, present)
-    if not safe_state.atomic_write_state_file(
-        Path.home(), personal.PERSONAL, CALENDAR, grant.model_dump_json().encode()
-    ):
-        raise personal.PersonalError(
-            "Cannot store the connection privately under ~/.wade/personal."
-        )
+    with _changing():
+        if _saved() != before:
+            # Someone disconnected or connected meanwhile. That decision came last.
+            raise personal.PersonalError(
+                "The connection changed during this sign-in. Nothing saved. Connect again."
+            )
+        if not safe_state.atomic_write_state_file(
+            Path.home(), personal.PERSONAL, CALENDAR, grant.model_dump_json().encode()
+        ):
+            raise personal.PersonalError(
+                "Cannot store the connection privately under ~/.wade/personal."
+            )
 
 
 def disconnect() -> bool:
@@ -84,8 +109,9 @@ def disconnect() -> bool:
         "Remove the local Google Calendar connection?", "wade calendar disconnect"
     ):
         return False
-    if not safe_state.delete_state_file(Path.home(), personal.PERSONAL, CALENDAR):
-        raise personal.PersonalError("No local calendar connection removed.")
+    with _changing():
+        if not safe_state.delete_state_file(Path.home(), personal.PERSONAL, CALENDAR):
+            raise personal.PersonalError("No local calendar connection removed.")
     return True
 
 

@@ -258,6 +258,7 @@ def _reap(child: subprocess.Popen[bytes], job: Job) -> None:
         latest = load(job.common, job.id)
         if latest.owner is None and not latest.ended:
             _never_started(latest)
+        _forget(latest)  # Its process may have died before it could.
 
 
 def start(
@@ -266,7 +267,10 @@ def start(
     """The caller has checked the selection and that a developer started the server."""
     project = _place(request)
     for old in history([project.common_dir]):
-        if not live(old) and datetime.now(UTC) - old.updated > _KEEP:
+        if live(old):
+            continue
+        _forget(old)
+        if datetime.now(UTC) - old.updated > _KEEP:
             _discard(old)
     if isinstance(request, CalendarOperation):
         name = "Personal"
@@ -308,10 +312,12 @@ def _supplied(job_id: str) -> str:
     return job_id + "-material.json"
 
 
-def _forget(job: Job) -> None:
+def _forget(job: Job) -> bool:
     """A Google client is a credential. Its copy goes once it was read or the action ended."""
-    if isinstance(job.request, CalendarOperation):
-        safe_state.delete_state_file(job.common, _REQUESTS, _supplied(job.id))
+    if not isinstance(job.request, CalendarOperation):
+        return True
+    safe_state.delete_state_file(job.common, _REQUESTS, _supplied(job.id))
+    return _supplied(job.id) not in (safe_state.list_state_files(job.common, _REQUESTS) or ())
 
 
 def material(digest: str) -> bytes:
@@ -320,7 +326,8 @@ def material(digest: str) -> bytes:
     data = safe_state.read_state_file(
         _current.common, _REQUESTS, _supplied(_current.id), max_bytes=_MATERIAL
     )
-    _forget(_current)
+    if not _forget(_current):
+        raise JobError("Cannot delete the copy of your client file under ~/.wade. Remove it there.")
     if data is None or hashlib.sha256(data).hexdigest() != digest:
         raise JobError("Cannot read this request. Send it again from the page.")
     return data
@@ -492,8 +499,8 @@ def show(facts: tuple[Fact, ...]) -> None:
         save(_current)
 
 
-def sign_in(url: str) -> None:
-    """Show where to approve. The link works once, and only while this process waits."""
+def sign_in(url: str | None) -> None:
+    """Show where to approve. The link works once, and only until the other service answers."""
     if _current:
         _current.sign_in = url
         save(_current)

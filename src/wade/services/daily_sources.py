@@ -507,12 +507,13 @@ def refresh(
         except PROVIDER_ERRORS:
             pass
     if cached:
+        later = cached.since and facts.since and facts.since < cached.since
         return cached, Coverage(
             project=project.alias,
             source=source,
             at=cached.observed_at,
             state="cached",
-            gaps=(message, *cached.gaps),
+            gaps=(message, *(["read for a later day"] if later else []), *cached.gaps),
         )
     return None, Coverage(
         project=project.alias, source=source, state="unavailable", gaps=(message,)

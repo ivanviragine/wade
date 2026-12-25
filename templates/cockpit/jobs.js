@@ -267,8 +267,9 @@ export async function poll() {
     // A quick action can end before any read sees it running.
     const ended = next.filter(job => !job.live &&
       (jobs.find(old => old.id === job.id)?.live ?? open.includes(job.id)));
-    // Say so unless its panel or its own form already shows the result.
-    unseen = [...unseen, ...ended.map(job => job.id).filter(id => !open.includes(id))].slice(-3);
+    // Say so unless its panel or its own form shows the result. A panel can close during the read.
+    const watched = id => id === current || observers.has(id) || followers.has(id);
+    unseen = [...unseen, ...ended.map(job => job.id).filter(id => !watched(id))].slice(-3);
     jobs = next;
     failures = 0;
     showPanel();

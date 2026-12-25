@@ -158,28 +158,25 @@ def find(repository: str, branch: str) -> Pull | None:
     return matches[0] if matches else None
 
 
-def merged(repository: str, branch: str, head: str) -> int | None:
-    """The PR that merged this exact commit from this branch, if any."""
+def merged(repository: str, branch: str, head: str) -> tuple[tuple[int, str, str | None], ...]:
+    """Each PR that merged this exact commit from this branch, with its base and merge commit."""
     repo = _repo(
         repository,
         "pullRequests(first:10,states:[MERGED],headRefName:$head,"
         "orderBy:{field:UPDATED_AT,direction:DESC})"
-        "{nodes{number headRefOid headRepository{nameWithOwner}}}",
+        "{nodes{number headRefOid baseRefName mergeCommit{oid} headRepository{nameWithOwner}}}",
         branch=branch,
     )
     rows = (repo.get("pullRequests") or {}).get("nodes")
     if not isinstance(rows, list):
         raise ValueError("Cannot check the merged PRs for this branch.")
     own = repository.split("/", 1)[1].lower()
-    return next(
-        (
-            int(row["number"])
-            for row in rows
-            if row
-            and row["headRefOid"] == head
-            and ((row.get("headRepository") or {}).get("nameWithOwner") or "").lower() == own
-        ),
-        None,
+    return tuple(
+        (int(row["number"]), str(row["baseRefName"]), (row.get("mergeCommit") or {}).get("oid"))
+        for row in rows
+        if row
+        and row["headRefOid"] == head
+        and ((row.get("headRepository") or {}).get("nameWithOwner") or "").lower() == own
     )
 
 

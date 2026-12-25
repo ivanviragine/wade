@@ -192,9 +192,14 @@ def inspect(
         )
         if place.branch and place.head and not pull and not change.working:
             # After a squash merge the base has this change, but not these commits.
-            done = github.merged(repo, place.branch, place.head)
-            if done:
-                raise DeliveryError(f"PR #{done} already merged this work. Nothing new to deliver.")
+            # Another branch can still be missing it.
+            for number, base, commit in github.merged(repo, place.branch, place.head):
+                if base == target.base or (
+                    commit and delivery_work.includes(place.path, target.revision, commit)
+                ):
+                    raise DeliveryError(
+                        f"PR #{number} already merged this work. Nothing new to deliver."
+                    )
     return Offer(
         origin=origin_fingerprint(place.path),
         changes=change,
