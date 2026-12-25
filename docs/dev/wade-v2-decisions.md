@@ -929,3 +929,19 @@ a private title or description after the conversation. Replacing a draft
 invalidates its earlier ID. Consume it before the write so a lost reply
 cannot turn a retry into a duplicate. Changing existing tasks, commenting
 and starting work keep their own permission rules.
+
+**Ask in one sentence and keep the exact terms.** The full approval text names
+commits, branches and folders. That is what the answer covers, but in the page
+it hid the actual question. Show one plain sentence and fold the exact text
+under it. The terminal keeps the exact wording, and both record the same
+approval.
+
+**Close a panel that has nothing left to ask.** Every action used to end on a
+"Finished" panel that needed one more click. Close it and show a short message
+instead, on the plan or task that the action made. Keep the panel after a
+failure or parked work, because it holds the reason. A declined question ends as
+stopped, not as failed.
+
+**Keep five places in the navigation.** Today, Tasks, Plans, Usage and Settings
+are where a developer goes to do something. Standup and the source timestamps
+explain Today, so they open from its panels. Their addresses did not change.

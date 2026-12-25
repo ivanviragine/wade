@@ -1133,15 +1133,18 @@ reviews are done.
 
 Filter by repository, search with `/`, or select a row to open its page. Back
 returns you to the same row.
-**Standup** shows the evidence for each observation. Copying an
-update only puts text on your clipboard.
+
+The **Standup** panel beside the work is ready to copy, which only puts text on
+your clipboard. The link below it opens the evidence for each observation.
 
 **Today** reads its sources again about every five minutes while you look at
 it, and when you come back to it. With many repositories it does so less often.
 Use **Refresh** to read them at once.
-**Sources** lists timestamps, gaps and cached observations. A connected calendar shows today's free blocks.
-**Connect calendar** beside them guides you through the
+The last panel says whether every source is current. Select it for timestamps,
+gaps and cached observations. A connected calendar shows today's free blocks.
+**Connect calendar** guides you through the
 [setup](#fit-work-into-your-day) and opens Google's approval page.
+
 Open **Usage** for each repository's delivery history, PR outcomes and
 Crossby usage. Expand the attempts to see the tool, model, stage, result,
 reported tokens and cost. Open a managed run under **Today** for its own
@@ -1150,7 +1153,7 @@ Session snapshots can overlap, so they appear separately in the attempt list.
 WADE uses local receipts when shared history is missing. A missing value
 stays unknown.
 
-**Crossby accounts** uses the same reader as `crossby usage`. Opening
+**AI limits** at the top of the page uses the same reader as `crossby usage`. Opening
 **Usage** checks current quota windows and reset times across projects,
 even with `--repo`. The panel checks again every minute while the tab is
 visible. A limit turns amber at your [alert level](#use-the-ai-tool-with-room-left),
@@ -1167,6 +1170,12 @@ page offers only what fits the current stage. On a published PR that can be
 stages after the PR come from GitHub. While the page is open and something
 is pending, it checks again every 45 seconds. Each task has its own address,
 so the browser's back button and a reload keep your place.
+
+Before anything changes, WADE asks one plain question, such as "Merge PR #107
+into main?". **Exact details** below it holds the commits and paths that your
+answer covers, as the terminal shows them. When an action works, its panel
+closes and a short message says how it ended. The panel stays open after a
+failure or when the work needs you.
 
 **Update and recheck** merges the latest base into the PR, then runs the
 checks and review again. The question at the start also covers a writer for

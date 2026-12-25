@@ -48,11 +48,11 @@ const editor = createSettings({el, div, span, tag, muted, action, icon, copyButt
   button.classList.toggle("unsaved", on);
   button.title = on ? "Unsaved changes" : "";
 }});
-const pages = {today, tasks: tasksPage, plans: plansPage, standup, usage, sources: coverage, settings: () => editor.render(state.data.offline)};
+const pages = {today, tasks: tasksPage, plans: plansPage, usage, settings: () => editor.render(state.data.offline)};
 
 // Pages without a tab of their own, and the tab they belong to.
 const parents = {
-  work: "today", ask: "today", calendar: "today", plan: "plans", "new-plan": "plans", "plan-task": "plans", task: "tasks", "new-task": "tasks",
+  work: "today", ask: "today", calendar: "today", standup: "today", sources: "today", plan: "plans", "new-plan": "plans", "plan-task": "plans", task: "tasks", "new-task": "tasks",
 };
 const inside = {
   work: key => {
@@ -64,8 +64,16 @@ const inside = {
       : muted("This work is no longer in the current view. It may be finished, moved or filtered out.");
   },
   ask: () => {
-    heading("Ask WADE");
+    heading("Assistant");
     return askPage();
+  },
+  standup: () => {
+    heading("Standup");
+    return standup();
+  },
+  sources: () => {
+    heading("Sources");
+    return coverage();
   },
   calendar: () => {
     heading("Calendar");

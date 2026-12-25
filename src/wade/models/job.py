@@ -24,6 +24,7 @@ class Question(Settings):
     id: str = Field(default_factory=lambda: uuid4().hex, pattern=r"^[a-f0-9]{32}$")
     kind: Literal["confirm", "text", "choose", "pick"]
     text: str
+    details: str = ""  # The exact wording of an approval that `text` says in plain words.
     options: tuple[str, ...] = ()
     selected: tuple[int, ...] = ()
     optional: bool = False

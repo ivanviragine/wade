@@ -273,7 +273,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       }
       notify("Review and approve the exact changes. Reopen them from Running if you close the panel.");
       const job = await follow(result.job);
-      if (job.state !== "done") return notify(job.message || "This action ended. Check the settings again.",true);
+      if (job.state !== "done") return notify(job.message || "This action ended. Check the settings again.",job.state !== "stopped");
       if (kind === "apply" && !project.alias) section = "activity";
       await load(payload.alias || project.key,job.message);
     });

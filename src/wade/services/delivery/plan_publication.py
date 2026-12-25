@@ -224,8 +224,22 @@ def _authorized(plan: PlanRun, request: PlanOffer, *, require_confirmation: bool
         action += f" under {request.parent.task_id} and leave the parent open"
     drafts = "push empty branches and open draft PRs" if request.drafts else "no branches or PRs"
     detail = f"{action} in {request.destination} with these links and targets, {drafts}?"
+    plain = (
+        "Publish this plan on its existing task"
+        if request.tasks[0].existing
+        else f"Create {len(request.tasks)} tasks"
+        if len(request.tasks) > 1
+        else "Create this task"
+    )
+    if request.parent:
+        plain += f" under {request.parent.task_id}"
+    plain += f" in {request.destination}? " + (
+        "WADE also opens a draft PR for each one, on an empty branch."
+        if request.drafts
+        else "No branch or PR is opened."
+    )
     if (require_confirmation or not bounded) and not approval.confirm_action(
-        detail, continuation(plan, request.drafts)
+        detail, continuation(plan, request.drafts), plain
     ):
         return False
     plan.approvals.append(

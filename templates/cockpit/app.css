@@ -126,6 +126,10 @@ h1 {font-size:35px; letter-spacing:-1.25px; line-height:1.2; font-weight:680}
 .lead-actions:empty {display:none}
 .lead-head .commands {max-width:60%}
 .lead-head .meta {margin-top:6px}
+.lead-head button,.lead-head a {white-space:nowrap}
+.launch-options {margin-top:4px}
+.panel-body > .actions:last-child {margin-bottom:0}
+.plan-fields > .actions > .commands .actions {margin:0}
 .lead-head .primary {min-height:42px; padding:0 18px; font-size:15px}
 .why {padding:0 0 0 18px; margin-top:8px; color:var(--sub); font-size:14px}
 .ended-note {padding:12px 20px}
@@ -304,10 +308,13 @@ code {display:block; padding:10px 13px; margin-top:11px; font:12px/1.6 var(--mon
 .usage-entry .between {margin-top:0; text-transform:capitalize}
 .usage-entry .repo {margin-top:4px; font-size:13px}
 .usage-entry .muted {margin-top:3px; font-size:13px}
-.accounts > .between {margin-top:12px}
+.accounts > .between {align-items:flex-start; flex-wrap:wrap; gap:10px 20px}
 .accounts .text-button {margin:0; min-height:32px}
-.accounts .actions {margin:12px 0 0; gap:8px 12px}
-.accounts .actions p {font-size:13px; margin:0}
+.accounts .actions {margin:0; gap:8px 14px}
+.accounts > [role=status] {font-size:13px; margin-top:6px}
+.account-grid {display:grid; grid-template-columns:repeat(auto-fill,minmax(290px,1fr)); gap:16px; margin-top:18px}
+.account-grid > .group,.account-grid > fieldset,.account-grid > section {margin:0}
+.accounts > details {margin-top:14px}
 .account-window {font-size:13px; margin-top:14px}
 .account-window .between {flex-wrap:wrap}
 .account-window .muted {font-size:13px; margin-top:3px}
@@ -368,6 +375,20 @@ dialog::backdrop {background:#18292747}
 .ended .running {padding-right:46px}
 .ended .close {position:absolute; right:6px; top:50%; translate:0 -50%}
 .question {border:1px solid var(--amber); border-radius:12px; padding:14px 18px 16px; margin:18px 0 4px; min-width:0}
+.exact {margin:10px 0 0}
+.exact .ask {font-size:13px; color:var(--sub); overflow-wrap:anywhere; margin-top:8px}
+#toast {position:fixed; z-index:5; left:50%; bottom:26px; translate:-50% 0; width:max-content; max-width:min(560px,calc(100vw - 32px));
+  display:flex; align-items:flex-start; gap:12px; padding:14px 12px 14px 18px; background:var(--panel); border:1px solid var(--line);
+  border-radius:14px; box-shadow:0 12px 34px #0f2a2433}
+#toast[hidden] {display:none}
+#toast > .icon {color:var(--teal); flex:none; margin-top:1px}
+#toast > div {min-width:0; max-height:40vh; overflow:auto}
+#toast .muted {margin-top:3px; font-size:14px; overflow-wrap:anywhere}
+.label-choices {display:flex; flex-wrap:wrap; gap:7px; margin-top:9px}
+.label-choices:empty {display:none}
+.label-choice {font-size:13px; padding:5px 11px; border-radius:99px; border:1px solid var(--control); color:var(--sub)}
+.label-choice:hover {border-color:var(--teal); color:var(--ink)}
+.label-choice[aria-pressed=true] {background:var(--teal-bg); border-color:var(--teal); color:var(--teal)}
 .question legend {padding:0 7px; font-size:13px; font-weight:650; color:var(--amber)}
 .ask {white-space:pre-wrap; font-size:15px}
 .note {margin:0 0 10px; font:12px/1.6 var(--mono); white-space:pre-wrap; overflow-wrap:anywhere; color:var(--sub);
@@ -422,8 +443,7 @@ summary {font-weight:550; color:var(--teal); padding:3px}
   .lead-head .commands {max-width:none}
   .lead-head .actions,.lead-actions {justify-content:flex-start}
   .layout {grid-template-columns:minmax(0,1fr)}
-  .usage-layout .rail {display:contents}
-  .usage-layout .accounts:has(button) {grid-row:1}
+  .task-layout .rail {order:-1}
   .bar {flex-wrap:wrap; height:auto; gap:4px; padding-top:13px}
   nav {order:3; flex-basis:100%; justify-content:space-between; height:48px}
   .heading {flex-wrap:wrap; margin:24px 0 18px; gap:16px}

@@ -3,7 +3,7 @@ import {request} from "./api.js";
 import {action, countOf, div, el, field, group, icon, label, muted, select, span, subhead, tag, when} from "./dom.js";
 import {poll} from "./jobs.js";
 import {projects, state} from "./state.js";
-import {capacity} from "./today.js";
+import {modelQuota} from "./today.js";
 
 const dollars = n => n == null ? "Unknown" : "$" + n.toFixed(4);
 
@@ -121,7 +121,7 @@ function accountWindow(reading) {
 }
 
 function accountReadings({readings}) {
-  const rows = div("");
+  const rows = div("account-grid");
   const missing = [];
   for (const account of readings) {
     if (account.status === "not_installed") {
@@ -191,9 +191,11 @@ function alertChoice(changed) {
 function accountPanel() {
   const {data} = state;
   if (data.accounts) return data.accounts.panel;
-  const panel = el("section", "panel panel-body accounts", subhead("usage", "Crossby accounts"));
+  const panel = el("section", "panel panel-body accounts");
+  const head = subhead("usage", "AI limits");
   if (data.offline) {
-    panel.append(muted("Connect to check account quotas. Local history remains available offline."));
+    panel.append(head, muted("Connect to check account quotas. Local history remains available offline."),
+      data.quota ? modelQuota(data.quota) : "");
     return panel;
   }
   let nextCheck = 0;
@@ -253,8 +255,10 @@ function accountPanel() {
     }
   }
   updateMode();
-  panel.append(div("between", mode, toggle), muted("These limits apply across projects."),
-    div("actions", check, status), alertChoice(show), results);
+  panel.append(div("between", div("", head, muted("Your accounts, across every project.")),
+    div("actions", mode, toggle, check)), status, results, alertChoice(show),
+  data.quota ? modelQuota(data.quota) : el("details", "", el("summary", "", "Watch one model"),
+    muted("Choose the tool and model when you open the cockpit."), el("code", "", "wade ui --quota TOOL/MODEL")));
   data.accounts = {panel, schedule};
   return panel;
 }
@@ -268,8 +272,5 @@ export function usage() {
     else body.replaceChildren(muted("Repository unavailable."));
   }
   if (!list.childElementCount) list.append(muted("No registered repositories."));
-  const aside = el("aside", "rail", accountPanel(), capacity());
-  if (!state.data.quota) aside.append(div("panel panel-body",subhead("usage","Model quota"),
-    muted("Choose a tool and model when opening the cockpit."),el("code","","wade ui --quota TOOL/MODEL")));
-  return div("layout usage-layout", list, aside);
+  return div("stack", accountPanel(), el("h2", "group", "Delivery history", span("", projects().length)), list);
 }

@@ -50,7 +50,9 @@ def group(work: Work, action: Action | None, *, ended: bool) -> Group:
         return "started"
     if work.task:
         return "todo" if not work.task.closed else "done"
-    return "done" if work.commits else "quiet"
+    if work.commits:  # Commits that no PR has yet still need one, unless their checkout is gone.
+        return "started" if work.local else "done"
+    return "quiet"
 
 
 def track(work: Work, history: Callable[[Path], list[Run]]) -> tuple[Step, ...]:

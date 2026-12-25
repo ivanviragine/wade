@@ -506,8 +506,8 @@ function start(card) {
   const panel = el("section", "panel panel-body", title, ...notes);
   if (options.length || plans.length) {
     panel.append(...options.map((c, i) =>
-      launcher(c.id, card.key + " " + c.project, c.label, i ? "secondary" : "primary")),
-    plans.length ? controls(plans) : "");
+      launcher(c.id, card.key + " " + c.project, c.label, i ? "secondary" : "primary",
+        !i && plans.length > 0 && controls(plans))), !options.length && plans.length ? controls(plans) : "");
   }
   if (options.length) panel.append(muted("WADE shows the plan, tools and checks first. Nothing starts before you approve it."));
   return panel;

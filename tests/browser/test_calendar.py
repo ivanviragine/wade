@@ -58,8 +58,8 @@ def test_connect_from_today_and_disconnect(
             panel = page.locator("#job")
             expect(panel.get_by_text("No titles, guests or places.")).to_be_visible()
             panel.get_by_role("button", name="No", exact=True).click()
-            expect(panel.get_by_text("Cancelled. No calendar connected.")).to_be_visible()
-            panel.get_by_role("button", name="Back to work").click()
+            expect(page.locator("#toast")).to_contain_text("Cancelled. No calendar connected.")
+            expect(panel).to_be_hidden()
 
             # The page was drawn again. The chosen file is still there for another try.
             expect(page.get_by_text("client.json")).to_be_visible()
@@ -70,8 +70,8 @@ def test_connect_from_today_and_disconnect(
             opened.value.get_by_role("link", name="Allow").click()
             expect(opened.value.get_by_text("Return to WADE to finish.")).to_be_visible()
             opened.value.close()
-            expect(panel.get_by_text("Google Calendar connected.")).to_be_visible()
-            panel.get_by_role("button", name="Back to work").click()
+            expect(page.locator("#toast")).to_contain_text("Google Calendar connected.")
+            expect(panel).to_be_hidden()
             expect(page.get_by_text("Connected", exact=True)).to_be_visible()
 
             page.get_by_role("link", name="Today").first.click()
@@ -79,8 +79,8 @@ def test_connect_from_today_and_disconnect(
             page.get_by_role("button", name="Calendar settings").click()
             page.get_by_role("button", name="Disconnect").click()
             panel.get_by_role("button", name="Remove", exact=True).click()
-            expect(panel.get_by_text("Disconnected on this computer.")).to_be_visible()
-            panel.get_by_role("button", name="Back to work").click()
+            expect(page.locator("#toast")).to_contain_text("Disconnected on this computer.")
+            expect(panel).to_be_hidden()
             expect(page.get_by_text("No file chosen")).to_be_visible()
 
     work_through(monkeypatch, visit)

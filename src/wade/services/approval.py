@@ -20,7 +20,13 @@ def can_confirm() -> bool:
     return prompts.remote() or (sys.stdin.isatty() and sys.stdout.isatty())
 
 
-def confirm_action(question: str, continuation: str) -> bool:
+def confirm_action(question: str, continuation: str, plain: str = "") -> bool:
+    """Ask with the exact targets. The page leads with `plain` and folds them under it.
+
+    `plain` still names everything that would change someone's mind.
+    """
     if not can_confirm():
         raise NeedsTerminalError(f"Review and confirm in a separate terminal with {continuation}.")
+    if plain and prompts.remote():
+        return prompts.confirm(plain, default=False, details=question)
     return prompts.confirm(question, default=False)

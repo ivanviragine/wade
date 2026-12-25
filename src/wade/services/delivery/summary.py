@@ -162,14 +162,14 @@ def offer_facts(plan: PlanRun, offer: PlanOffer) -> tuple[Fact, ...]:
 def merge_facts(offer: MergePreview) -> tuple[Fact, ...]:
     """What the merge question covers, beside the exact commits it names."""
     review = offer.review
+    how = {"MERGE": "merge commit", "SQUASH": "squash", "REBASE": "rebase"}
+    method = how.get(offer.method or "", offer.method or "no merge method")
+    checks = {"SUCCESS": "Passed", None: "No CI checks"}.get(review.checks, review.checks)
     passed = [f"{r.name} · {r.result}" for r in review.reviews if r.head == review.head]
     found = (
-        (
-            "Target",
-            f"{review.base} at {offer.base_head[:10]} · {offer.method or 'no merge method'}",
-        ),
-        ("Task", offer.reference),
-        ("CI", review.checks or "No CI checks"),
+        ("Target", f"{review.base} at {offer.base_head[:10]} · {method}"),
+        ("Task", offer.reference.replace("Refs ", "Linked to ", 1)),
+        ("CI", checks or "No CI checks"),
         ("Reviews", "\n".join(passed) or "None on this commit"),
         ("Open threads", str(review.open_threads)),
     )

@@ -1,7 +1,7 @@
 // The queue of work and what surrounds it today.
 import {request} from "./api.js";
 import {
-  $, action, clock, countOf, div, el, group, icon, link, muted, span, subhead, tag, track, when,
+  $, action, clock, copyButton, countOf, div, el, group, icon, link, muted, span, subhead, tag, track, when,
 } from "./dom.js";
 import {describe, openJob, running, waits} from "./jobs.js";
 import {failing, go, issues, opener, parked, projects, repos, state} from "./state.js";
@@ -180,10 +180,12 @@ export function today() {
 
 function digest() {
   const lines = state.data.standup.observed;
-  return el("section", "panel panel-body", subhead("standup","Standup"),
-    lines.length ? el("ul", "digest", ...lines.slice(0, 3).map(line => el("li", "", line.text)))
+  return el("section", "panel panel-body", div("between", subhead("standup","Standup"),
+    lines.length > 0 && copyButton(lines.map(line => "• " + line.text).join("\n"), "Copy")),
+  lines.length ? el("ul", "digest", ...lines.slice(0, 3).map(line => el("li", "", line.text)))
       : muted("No changes to report yet."),
-    action("text-button", () => go("standup"), "View standup", icon("arrow")));
+    action("text-button", () => go("standup"),
+      lines.length > 3 ? "View all " + lines.length + " with their sources" : "View standup", icon("arrow")));
 }
 
 // The calendar's own page leaves out the way to get there.
@@ -206,7 +208,11 @@ export function capacity(linked = true) {
         calendar.state === "offline" ? "Calendar settings" : "Check the connection"));
     }
   }
-  if (!quota) return panel;
+  if (quota) panel.append(modelQuota(quota));
+  return panel;
+}
+
+export function modelQuota(quota) {
   const rows = group(quota.target, muted("Quota · " + quota.state + " · " + when(quota.observed_at)));
   for (const window of quota.windows) {
     const remaining = window.unlimited ? "Unlimited" : window.remaining_percent != null
@@ -216,6 +222,5 @@ export function capacity(linked = true) {
   }
   for (const reading of quota.readings) rows.append(muted(
     reading.name + " · " + reading.used_percent.toFixed(1) + "% used on the account. Model capacity unknown."));
-  panel.append(rows);
-  return panel;
+  return rows;
 }

@@ -130,7 +130,13 @@ def _enable_choice_wrapping(question: questionary.Question) -> None:
         logger.debug("prompts.choice_wrap_failed", exc_info=True)
 
 
-def confirm(message: str, default: bool = False, *, cancel_default: bool | None = None) -> bool:
+def confirm(
+    message: str,
+    default: bool = False,
+    *,
+    cancel_default: bool | None = None,
+    details: str = "",
+) -> bool:
     """Ask a yes/no confirmation question.
 
     Returns ``default`` when stdin is not a TTY.
@@ -140,9 +146,11 @@ def confirm(message: str, default: bool = False, *, cancel_default: bool | None 
     runs after an irreversible/finalized operation \u2014 pass ``cancel_default``; that
     value is returned instead of raising, so the caller can treat a cancel as a
     declined offer.
+
+    A browser folds ``details`` under the question. A terminal has no place for them.
     """
     if _responder:
-        return _ask(Asked(kind="confirm", text=message)).approved
+        return _ask(Asked(kind="confirm", text=message, details=details)).approved
     if not is_tty():
         return default
     choices = ["Yes", "No"]

@@ -176,12 +176,13 @@ def authorize(run: Run, continuation: str) -> bool:
         extra = (
             extra + f" Request {reviewers} on the ready head within the remaining rounds."
         ).strip()
+    copied = ""
     if run.adoption:
         source = run.adoption.source
         assert source.head
+        copied = f" at {source.head[:10]} with tree {run.adoption.tree[:10]}"
         extra += (
-            f" Copy {source.branch or 'detached work'} at {source.head[:10]} "
-            f"with tree {run.adoption.tree[:10]}. Start a writer only for repairs."
+            f" Copy {source.branch or 'detached work'}{copied}. Start a writer only for repairs."
         )
         if run.pr_branch:
             ready = (
@@ -220,8 +221,15 @@ def authorize(run: Run, continuation: str) -> bool:
             + (" " + extra if extra else "")
         ),
     )
+    result = f"updates PR #{run.pr.number}" if run.pr else "opens a PR that is ready for review"
+    plain = (
+        "Start this work? WADE uses its own copy of the repository, runs the checks and "
+        f"reviews listed here, then {result} into {request.target.base}."
+    )
+    if extra:
+        plain += " " + (extra.replace(copied, "", 1) if copied else extra).strip()
     jobs.on_branch(run.branch)
-    if not approval.confirm_action(question.description, continuation):
+    if not approval.confirm_action(question.description, continuation, plain):
         return False
     target = resolve_target(run.root, explicit=request.target.base)
     if target.model_copy(update={"reason": request.target.reason}) != request.target:

@@ -693,7 +693,7 @@ def test_cannot_start_new_work_after_remote_changed_during_approval(
     assert "Ready for review" in invoke("implement", "42")
     saved = host.saved()
 
-    def intervene(question: str, command: str) -> bool:
+    def intervene(question: str, *_: str) -> bool:
         (saved.checkout / "fix.py").write_text("human work")
         return True
 

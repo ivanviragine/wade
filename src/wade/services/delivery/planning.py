@@ -14,7 +14,14 @@ from wade.git.delivery import origin_fingerprint
 from wade.git.worktree import create_detached_worktree
 from wade.models.recipe import AcceptedPlan, DeliveryTarget, Preview
 from wade.models.run import Attempt, Authorization, PlanInput, PlanRun, Reply, Run
-from wade.services import approval, delivery_preview, knowledge_proposals, personal, requirements
+from wade.services import (
+    approval,
+    delivery_preview,
+    jobs,
+    knowledge_proposals,
+    personal,
+    requirements,
+)
 from wade.services.delivery import (
     comitia,
     gates,
@@ -350,6 +357,10 @@ def run_local(
             f"Plan on {plan.target.base} with {plan.recipe.name} in {plan.checkout}, "
             "run the displayed plan review and keep the result locally?"
         )
+        plain = (
+            f"Plan this work for {plan.target.base}? WADE writes the plan, reviews it and "
+            "keeps it on this computer."
+        )
         if limit := plan.permission:
             drafts = " and matching draft PRs" if limit.drafts else " without draft PRs"
             question = (
@@ -358,10 +369,16 @@ def run_local(
                 f"on this base{drafts}? Reuse a single existing task or link children to it. "
                 "No comments, PR review requests or merges."
             )
+            plain = (
+                f"Plan this work for {limit.base} and publish it? WADE reviews the plan, then "
+                f"creates up to {limit.limit} tasks in {limit.destination}{drafts}. "
+                "It can reuse one existing task or link children to it."
+            )
         if plan.options:
             question = "Discuss these options with Comitia first. " + question
-        if not approval.confirm_action(question, command):
-            raise DeliveryError("Planning declined. No checkout created.")
+            plain += " Comitia discusses your options first."
+        if not approval.confirm_action(question, command, plain):
+            raise jobs.DeclinedError("Planning declined. No checkout created.")
         plan.approvals.append(
             Authorization(
                 action="plan", evidence=gates.digest(plan.model_dump_json()), description=question

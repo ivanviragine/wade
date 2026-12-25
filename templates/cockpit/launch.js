@@ -135,7 +135,8 @@ function choices(view, kept, again) {
   ].filter(Boolean);
 }
 
-export function launcher(target, key, name, tone = "primary") {
+// `beside` is another way to begin, next to the button that starts the task.
+export function launcher(target, key, name, tone = "primary", beside = null) {
   const kept = draft(key);
   const output = status();
   const body = div("");
@@ -152,7 +153,7 @@ export function launcher(target, key, name, tone = "primary") {
     if (more.open && !body.childElementCount) read();
   };
   const form = el("fieldset", "plan-fields", div("actions", action(tone, () => begin("launch",
-    {action: "start", target, choice: choice(kept)}, form, output), icon("arrow"), name)), more);
+    {action: "start", target, choice: choice(kept)}, form, output), icon("arrow"), name), beside), more);
   return div("plan-form", form, output);
 }
 

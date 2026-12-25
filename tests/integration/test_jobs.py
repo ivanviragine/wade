@@ -148,7 +148,8 @@ def test_browser_approves_a_task_and_finishes_its_writer(
 
     def act(job_id: str) -> None:
         asked = page.question(job_id)
-        assert asked["kind"] == "confirm" and "wade/42" in asked["text"]
+        assert asked["kind"] == "confirm" and asked["text"].startswith("Start this work?")
+        assert "wade/42" in asked["details"]
         # A page that never opened this action still gets what the question approves.
         [listed] = page.tab.post("/api/jobs", json={}).json()["jobs"]
         assert listed["question"] and "Writer" in {fact["label"] for fact in listed["facts"]}

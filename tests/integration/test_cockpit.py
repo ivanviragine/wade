@@ -179,9 +179,9 @@ def test_today_groups_the_work_and_shows_its_stage(
     assert all(tuple(s.label for s in c.steps) == names for c in found.values())
     assert [s.state for s in found[2].steps] == ["done", "failed", "done", "next"]
     assert [s.state for s in found[1].steps] == ["done", "done", "done", "waiting"]
-    # Today's commit in a checkout is done work, without stages of its own.
+    # Today's commit in a checkout has no PR yet, so it is not done. It has no stages either.
     (loose,) = [c for c in view.cards if not c.work.pulls]
-    assert loose.group == "done" and not loose.steps
+    assert loose.group == "started" and not loose.steps
 
 
 def test_mixed_daily_work_matches_cli_without_launch_or_write(
