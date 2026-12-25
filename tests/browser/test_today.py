@@ -22,6 +22,7 @@ from tests.integration.test_jobs import Page as Api
 from tests.integration.test_jobs import reload, until
 from tests.integration.test_plan_publication import tracker
 from tests.integration.test_pr_coordination import GitHub
+from tests.integration.test_reading import Checks
 from wade.models.job import Job
 from wade.services import cockpit, jobs
 from wade.services.cockpit_server import CockpitServer
@@ -65,10 +66,12 @@ def test_a_ready_pr_leads_and_its_page_follows_github(
             expect(other.locator("#notice")).to_contain_text("Refresh failed")
         web.bring_to_front()
         site.ci = "FAILURE"
+        Checks(monkeypatch).failed = {site.head: ["tests"]}
         web.get_by_role("button", name="Check again").click()
         expect(merge).to_be_hidden()
         expect(lead.locator("h2")).to_have_text("CI failed")
-        expect(lead.get_by_role("link", name="See what failed")).to_be_visible()
+        expect(lead.get_by_role("button", name="Fix CI")).to_be_visible()
+        expect(web.locator(".failed-check")).to_contain_text("test_retry.py")
         expect(lead).not_to_contain_text("Ready to merge")
         # Only a new reading can rank the work again.
         with web.expect_response("**/api/today"):

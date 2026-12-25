@@ -4,8 +4,10 @@ import {
   action, check, combo, copyButton, countOf, div, el, factList, field, icon, link, muted, select, short, span, status,
   subhead, textField,
 } from "./dom.js";
+import {changedFile, counts} from "./diff.js";
 import {openJob} from "./jobs.js";
 import {swap} from "./place.js";
+import {prose} from "./rich.js";
 import {state} from "./state.js";
 
 const problem = error => error.cause === "workflow" ? error.message
@@ -161,7 +163,7 @@ const lines = (noun, {total, shown}, open) => {
   if (!total) return null;
   const rest = total - shown.length;
   const list = el("details", "", el("summary", "", countOf(total, noun)),
-    el("pre", "note", shown.join("\n") + (rest ? "\n… and " + rest + " more in the patch" : "")));
+    el("pre", "note", shown.join("\n") + (rest ? "\n… and " + rest + " more in the changes" : "")));
   list.open = open;
   return list;
 };
@@ -192,6 +194,21 @@ function repair(project, view, kept, again) {
     ...destination(project, kept, again, output, "Existing task ID", "")), output];
 }
 
+// The patch can be long, so read it when someone opens it.
+function everyLine(ask) {
+  const body = div("", muted("Reading the changes…"));
+  const box = el("details", "every-line", el("summary", "", "Read every change"), body);
+  let started = false;
+  box.addEventListener("toggle", () => {
+    if (!box.open || started) return;
+    started = true;
+    load(body, "launch", ask, ({files, more}) => [
+      ...files.map(file => changedFile(file.path, counts(file.hunks), async () => ({files: [file]}))),
+      more > 0 && muted(countOf(more, "more file") + ". Open the folder in your editor to read them.")].filter(Boolean));
+  });
+  return box;
+}
+
 // Everything the approval will cover. The job reads it again and stops if any of it changed.
 function offer(target, view, kept, again) {
   const output = status();
@@ -211,12 +228,12 @@ function offer(target, view, kept, again) {
     lines("uncommitted change", view.uncommitted, true),
     view.task ? el("p", "callout", view.task) : view.proposed && div("callout",
       el("strong", "", "New task in " + view.proposed.destination), el("p", "", view.proposed.title),
-      el("details", "", el("summary", "", "Description"), el("pre", "note", view.proposed.body)),
+      el("details", "", el("summary", "", "Description"), prose(view.proposed.body)),
       muted("WADE asks before it creates this task, then asks again before the delivery.")),
     other, el("details", "launch-options", el("summary", "", "Recipe and optional actions"),
       ...choices(view.launch, kept, again)),
-    el("details", "", el("summary", "", "Read the whole patch"), muted("Run this in a terminal."),
-      el("code", "", view.patch), copyButton(view.patch, "Copy command")),
+    everyLine({action: "changes", target, seen: view.seen, task: read.split("\n")[0] || null, title: read.split("\n")[1] || null,
+      recipe: kept.recipe, use_brief: kept.use_brief}),
     div("actions", action("primary", () => {
       if ([kept.task.trim(), kept.title.trim()].join("\n") !== read) {
         // The approval covers what this page shows, and it still shows the earlier one.

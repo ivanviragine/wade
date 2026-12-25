@@ -4,6 +4,7 @@ import {request} from "./api.js";
 import {taskCard} from "./chat-task.js";
 import {$, action, div, el, field, icon, muted, select, span} from "./dom.js";
 import {askWade} from "./ask.js";
+import {prose} from "./rich.js";
 import {cardFor, go, projects, state} from "./state.js";
 import {taskPath} from "./tasks.js";
 
@@ -54,7 +55,7 @@ export function initChat(context) {
   function message(text, {user = false, tool = null} = {}) {
     const via = tool && span("", " · via " + (tools[tool] || tool));
     const node = div(user ? "chat-user" : "chat-reply",
-      user ? span("sr", "You") : span("by", "WADE", via), el("p", "prose", text));
+      user ? span("sr", "You") : span("by", "WADE", via), user ? el("p", "prose", text) : prose(text));
     log.append(node);
     return node;
   }

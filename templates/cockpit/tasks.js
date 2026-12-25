@@ -6,6 +6,7 @@ import {
 import {describe, jobById, openJob, running, runningTag} from "./jobs.js";
 import {begin, hold, launcher, load} from "./launch.js";
 import {swap} from "./place.js";
+import {prose} from "./rich.js";
 import {cardFor, go, opener, projects, state} from "./state.js";
 
 const shown = {project: "", state: "open", filter: ""};
@@ -161,7 +162,7 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target}
   return div("", div("work-head", span("meta", span("repo", project), tag(task.state === "closed" ? "Closed" : "Open"),
     ...shownLabels(task.labels).map(labelTag)), url && div("refs", link(tracker + " · " + task.label, url))),
   div("layout task-layout", el("section", "panel panel-body", subhead("task", "Description"),
-    body.trim() ? el("p", "prose", body) : muted("No description.")),
+    body.trim() ? prose(body) : muted("No description.")),
   el("aside", "rail", next, needs.length > 0 && el("section", "panel panel-body", subhead("link", "Depends on"),
     ...needs.map(ref => muted(ref))))));
 }

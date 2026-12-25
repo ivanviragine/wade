@@ -207,10 +207,12 @@ def continue_pr(
     reviewed: str | None = None,
     request_review: bool = False,
     recipe: str | None = None,
+    repairs: str | None = None,
 ) -> Reply:
     """Start a fresh run against the same verified PR without renewing its review allowance.
 
     Without instructions, sync the base and recheck. A writer opens only for repairs.
+    `repairs` names the commit whose failed checks the instructions describe.
     """
     if saved.phase != "published" or not saved.pr or records.busy(saved):
         raise DeliveryError("Resume the existing writer first.")
@@ -223,6 +225,7 @@ def continue_pr(
     if (
         pr.state != "OPEN"
         or (selection and (pr.head != reviewed or pr.draft != selection.draft))
+        or (repairs and pr.head != repairs)
         or pr.branch != saved.destination_branch
         or pr.base != saved.preview.target.base
         or delivery_work.clean(saved) != pr.head
@@ -237,8 +240,9 @@ def continue_pr(
         use_brief=saved.preview.plan is None,
         accepted=preparation.current_plan(saved, saved.trusted or saved.preview.target),
     )
-    if (selection or update) and (request.recipe.test_writer or request.recipe.alternatives):
-        # Disputed comments and an updated base need no new code to test or compare.
+    fixing = selection or update or repairs
+    if fixing and (request.recipe.test_writer or request.recipe.alternatives):
+        # Disputed comments, failed checks and an updated base need no new code to test or compare.
         request = request.model_copy(
             update={
                 "recipe": request.recipe.model_copy(

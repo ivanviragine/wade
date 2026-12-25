@@ -6,6 +6,7 @@ import {
 import {describe, jobById, openJob, planJob} from "./jobs.js";
 import {swap} from "./place.js";
 import {begin, hold, launcher, load} from "./launch.js";
+import {prose} from "./rich.js";
 import {cardFor, go, opener, projects, state} from "./state.js";
 
 const levels = {easy: "Easy", medium: "Medium", complex: "Complex", very_complex: "Very complex"};
@@ -220,10 +221,10 @@ function drawPlan(plan) {
   };
   main.append(running, ...staleText(kept),
     plan.feedback && el("section", "panel panel-body", subhead("fail", "What to change"),
-      el("p", "prose", plan.feedback)), next, tasks);
+      prose(plan.feedback)), next, tasks);
   showTasks();
   const rail = el("aside", "rail",
-    el("section", "panel panel-body", subhead("task", "Brief"), el("p", "prose", plan.brief),
+    el("section", "panel panel-body", subhead("task", "Brief"), prose(plan.brief),
       plan.approach && el("p", "", "Chosen approach · " + plan.approach)),
     el("section", "panel panel-body", subhead("branch", "Setup"),
       muted("Base · " + plan.base), muted("Recipe · " + plan.recipe), muted("Review · " + plan.review),
@@ -231,7 +232,7 @@ function drawPlan(plan) {
     (plan.history.length || plan.discussion.length) > 0 && el("section", "panel panel-body", subhead("time", "Rounds"),
       ...plan.history.map(muted),
       plan.discussion.length > 0 && el("details", "", el("summary", "", "Reviewers' discussion"),
-        ...plan.discussion.map(line => el("pre", "note", line)))));
+        ...plan.discussion.map(line => prose(line, "said")))));
   let drawn;
   update = () => {
     if (!running.isConnected && drawn !== undefined) return;
@@ -306,6 +307,15 @@ function nextStep(plan, kept, offers, target) {
   return el("section", "panel panel-body", ...lines, buttons, output);
 }
 
+// One task is what this page is about. Several are easier to compare while closed.
+function fullPlan({title, markdown}, open) {
+  const body = markdown.trim().replace(/^# (.+)\n+/, (all, name) => name.trim() === title ? "" : all);
+  const box = el("details", "", el("summary", "", "Full plan"), prose(body, "plan-text", {wrapped: true}),
+    copyButton(markdown, "Copy plan"));
+  box.open = open;
+  return box;
+}
+
 function planTask(plan, task, kept, editing) {
   const start = task.target && !state.data.offline && !editing
     && launcher(task.target, plan.id + " " + task.filename, "Start implementation");
@@ -325,8 +335,7 @@ function planTask(plan, task, kept, editing) {
     editing ? el("fieldset", "plan-fields", field("Estimate", select(Object.entries(levels), level, value => {
       if (value === task.complexity) delete kept.levels[task.filename];
       else kept.levels[task.filename] = value;
-    })), input) : el("details", "", el("summary", "", "Full plan"), el("pre", "note plan-text", task.markdown),
-      copyButton(task.markdown, "Copy plan")));
+    })), input) : fullPlan(task, plan.tasks.length === 1));
 }
 
 // One edited version goes to the reviewers as a whole, like `wade plan --resume ID --from`.

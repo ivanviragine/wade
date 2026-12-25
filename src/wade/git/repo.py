@@ -50,6 +50,7 @@ def _run_git(
     cwd: Path,
     check: bool = True,
     input_text: str | None = None,
+    errors: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run a git command and return the CompletedProcess result.
 
@@ -57,6 +58,7 @@ def _run_git(
         *args: Git subcommand and arguments (e.g., "rev-parse", "--git-dir").
         cwd: Working directory for the command.
         check: If True, raise GitError on non-zero exit.
+        errors: How to decode output that is not UTF-8, such as an older source file.
 
     Returns:
         CompletedProcess with captured stdout/stderr.
@@ -72,6 +74,7 @@ def _run_git(
             cwd=cwd,
             capture_output=True,
             text=True,
+            errors=errors,
             check=check,
             env=git_environment(),
             input=input_text,

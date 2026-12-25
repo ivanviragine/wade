@@ -6,9 +6,11 @@ import hashlib
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 from functools import cache
+from pathlib import Path
 
 from crossby.ai_tools import account_usage
 
+from wade.git import patches as git_patches
 from wade.git.checkout import checkout_locations
 from wade.git.repo import changed_files
 from wade.models.activity import Registration
@@ -22,6 +24,7 @@ from wade.models.cockpit import (
     Guide,
     GuideRequest,
     Offer,
+    Outcome,
     Overview,
     PastDay,
     PastDays,
@@ -33,6 +36,7 @@ from wade.models.cockpit import (
 from wade.models.daily import Work
 from wade.models.outcomes import Execution
 from wade.models.published import PullHealth, ReviewStatus
+from wade.models.reading import FailedChecks, OpenFolder, Patches, ReadChecks, ReadFile
 from wade.models.run import Run
 from wade.providers import delivery as github
 from wade.providers import published
@@ -43,13 +47,16 @@ from wade.services import (
     daily,
     daily_delivery,
     daily_views,
+    editors,
     outcomes,
+    patches,
     personal,
     standing,
     time_planning,
 )
 from wade.services.account_limits import Readings
 from wade.services.delivery import (
+    ci,
     coordination,
     feedback,
     merging,
@@ -215,6 +222,8 @@ def _offers(
     more: tuple[Offer, ...] = (
         ("feedback", "work") if feedback.outstanding(run.common, health) else ("work",)
     )
+    if health.checks in ci.RED:
+        found.insert(0, "ci")
     if health.pr.draft:
         return (*found, *more)
     delivered = (run.trusted or run.preview.target).revision
@@ -320,6 +329,55 @@ def _files(project: Registration, run: Run) -> tuple[tuple[ChangedFile, ...], in
         if personal.visible_file(project.root, project.root / path, rules)
     ]
     return tuple(found[:_FILES]), max(0, len(found) - _FILES)
+
+
+def patch(view: Overview, wanted: ReadFile) -> Patches:
+    """One changed file, only from work in this view and only on a path its filters allow."""
+    if wanted.run:
+        project, run, _ = _selected(view, GuideRequest(project=wanted.project, run=wanted.run))
+        if not run.head or not personal.included(wanted.path, personal.exclusions(project)):
+            raise personal.PersonalError("Refresh this work first.")
+        base = (run.trusted or run.preview.target).revision
+        return patches.parse(git_patches.committed(project.root, base, run.head, wanted.path))
+    project = _project(view, wanted.project)
+    folder = _folder(view, project, wanted.folder)
+    if not personal.included(wanted.path, personal.exclusions(project)):
+        raise personal.PersonalError("Refresh this work first.")
+    return patches.parse(git_patches.working(folder, wanted.path))
+
+
+def _folder(view: Overview, project: Registration, folder: str | None) -> Path:
+    """The browser can only name a checkout that WADE listed itself."""
+    rules = personal.exclusions(project)
+    for card in view.cards:
+        for row in card.work.local:
+            place = row.location
+            if row.project == project.alias and str(place.path) == folder:
+                if personal.observes(place, rules):
+                    return place.path
+                break
+    raise personal.PersonalError("Refresh this work first.")
+
+
+def failed_checks(view: Overview, wanted: ReadChecks) -> FailedChecks:
+    """Why CI failed on a PR in this view, whoever opened it."""
+    _project(view, wanted.project)
+    keys = [
+        pull.key
+        for card in view.cards
+        if wanted.project in card.work.projects
+        for pull in card.work.pulls
+        if pull.key.number == wanted.number
+    ]
+    if view.offline or not keys:
+        raise personal.PersonalError("Refresh this work first.")
+    health = published.inspect(keys[0])
+    return ci.read(health.pr, health.base_head)
+
+
+def open_folder(view: Overview, wanted: OpenFolder) -> Outcome:
+    folder = _folder(view, _project(view, wanted.project), wanted.folder)
+    return Outcome(message=editors.open_folder(folder, wanted.editor))
 
 
 def guide(view: Overview, selected: GuideRequest) -> Guide:

@@ -22,7 +22,7 @@ from wade.models.run import FeedbackItem
 from wade.models.steps import Step
 from wade.models.usage_alerts import UsageAlert
 
-Offer = Literal["merge", "review", "update", "cleanup", "feedback", "work"]
+Offer = Literal["merge", "review", "update", "cleanup", "ci", "feedback", "work"]
 
 
 class Control(Settings):

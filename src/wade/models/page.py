@@ -12,6 +12,7 @@ Theme = Literal["system", "light", "dark"]
 class PageSettings(Settings):
     theme: Theme = "system"
     notify: bool = True  # When an action needs an answer or ends while nobody looks at a page.
+    editor: str | None = None  # What opened a folder last.
 
 
 class PageChange(Settings):
@@ -19,6 +20,7 @@ class PageChange(Settings):
 
     theme: Theme | None = None
     notify: bool | None = None
+    editor: str | None = None
 
 
 class Announced(Settings):
