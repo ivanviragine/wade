@@ -123,7 +123,8 @@ is a `Group` in `models/repo_groups.py`, because `project` in models, JSON and
 owns `~/.wade/personal/projects.json` and `covered(scope)`, the only place that
 turns a scope into registrations. An unknown or empty scope never widens to all
 of them. Membership uses the Git directory and grants nothing. Never read a
-tracker, recipe, exclusion or permission from a project.
+tracker, recipe, exclusion or permission from a project. Take the projects lock
+inside the registry's, never the other way round.
 
 ### GitHub Projects v2
 

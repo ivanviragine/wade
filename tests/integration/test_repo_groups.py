@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import subprocess
-from concurrent.futures import ThreadPoolExecutor, wait
+import sys
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
-from threading import Event
-from types import ModuleType
+from threading import Event, current_thread
 from unittest.mock import Mock
 
 import pytest
@@ -16,6 +18,7 @@ from tests.integration import test_daily
 from tests.integration.delivery_project import fake_writer
 from tests.integration.test_daily import cli
 from wade.cli.main import app
+from wade.models.activity import Registration
 from wade.models.cockpit_settings import ApplySettings, SetupOperation
 from wade.models.job import Job
 from wade.models.repo_groups import Scope
@@ -151,7 +154,8 @@ def test_a_conversation_about_a_project_names_its_repositories(
     sent = (Path.home() / "args").read_text()
     # Its ID, because the name can change or go to another project meanwhile.
     assert f"ask --json --project {repo_groups.find('Mobile app').id}" in sent
-    assert 'the project "Mobile app", with these repositories: shared, web.' in sent
+    assert "That is one project, with these repositories: shared, web." in sent
+    assert repo_groups.find("Mobile app").id in sent and "Mobile app" not in sent
     assert "--repo ALIAS" in sent and "project list --json" in sent
 
 
@@ -244,59 +248,102 @@ def test_a_scope_holds_at_its_edges(
     assert quota.call_args.kwargs["project"] == "api"
 
 
+@pytest.fixture
+def waits(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Future[None]]]:
+    """Start a change elsewhere and return once it stands in front of the lock, held by the test."""
+    real, held, arrived = repo_groups.file_lock, current_thread(), Event()
+
+    @contextmanager
+    def lock(path: Path, **options: bool) -> Iterator[None]:
+        if current_thread() is not held:
+            with pytest.raises(BlockingIOError), real(path, **options, blocking=False):
+                pass
+            arrived.set()
+        with real(path, **options):
+            yield
+
+    def start(change: Callable[[], object]) -> Future[None]:
+        arrived.clear()
+        going = pool.submit(change)
+        assert arrived.wait(20)
+        assert not going.done()
+        return going
+
+    monkeypatch.setattr(repo_groups, "file_lock", lock)
+    with ThreadPoolExecutor(1) as pool:
+        yield start
+
+
 def test_a_view_never_mixes_two_moments(
-    repos: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+    repos: dict[str, Path], waits: Callable[..., Future[None]]
 ) -> None:
-    """Another terminal finishes a change between the two files that a view needs."""
+    """Another terminal cannot finish a change between the two files that a view needs."""
     cli("project", "create", "Payments", "api")
-    registry, load = personal.registry, repo_groups.load
+    registry, under_way = personal.registry, []
 
-    def meanwhile(module: ModuleType, name: str, *commands: tuple[str, ...]) -> None:
-        read = getattr(module, name)
-
+    def change(*command: str) -> None:
         def once() -> object:
-            before = read()
-            monkeypatch.setattr(personal, "registry", registry)
-            monkeypatch.setattr(repo_groups, "load", load)
-            for command in commands:
-                cli(*command)
+            patch.undo()
+            before = registry()
+            under_way.append(waits(lambda: cli(*command)))
             return before
 
-        monkeypatch.setattr(module, name, once)
+        patch.setattr(personal, "registry", once)
 
-    # It leaves while someone asks for the loose ones. It was never one of them.
-    meanwhile(personal, "registry", ("repo", "remove", "api"))
-    assert covered("today", "--project", "none") == {"web", "shared"}
-    # It comes back while someone still holds the earlier list of its project.
-    back = ("repo", "add", str(repos["api"]), "--as", "api")
-    cli(*back)
-    cli("project", "add", "Payments", "api")
-    meanwhile(repo_groups, "load", ("repo", "remove", "api"), back)
+    with pytest.MonkeyPatch.context() as patch:
+        # It leaves its project while someone asks for the loose ones. It was not one of them yet.
+        change("project", "remove", "Payments", "api")
+        assert {p.alias for p in repo_groups.covered(Scope(project="none"))} == {"web", "shared"}
+        under_way[-1].result(20)
+        change("project", "add", "Payments", "web")
+        assert repo_groups.listed().ungrouped == ("api", "web", "shared")
+        under_way[-1].result(20)
+        assert repo_groups.listed().ungrouped == ("api", "shared")
+        # The same for one that leaves WADE and has never been without a project.
+        change("repo", "remove", "web")
+        assert {p.alias for p in repo_groups.covered(Scope(project="none"))} == {"api", "shared"}
+        under_way[-1].result(20)
+        change("repo", "add", str(repos["web"]), "--as", "web")
+        assert repo_groups.covered(Scope(project="Payments")) == ()
+        under_way[-1].result(20)
     assert repo_groups.covered(Scope(project="Payments")) == ()
-    assert "api" in repo_groups.listed().ungrouped
+    assert set(repo_groups.listed().ungrouped) == {"api", "web", "shared"}
 
 
-def test_an_add_under_way_does_not_outlive_its_repository(repos: dict[str, Path]) -> None:
+def test_an_add_under_way_does_not_outlive_its_repository(
+    repos: dict[str, Path], waits: Callable[..., Future[None]]
+) -> None:
     """Unregistering waits for it, so that it clears what the other terminal just saved."""
     cli("project", "create", "Payments")
-    leaving = personal.by_alias("api")
-    inside, going = Event(), Event()
+    leaving, registered, clearing = personal.by_alias("api"), repo_groups._registered, []
 
-    def slow(paths: object) -> tuple[Path, ...]:
-        inside.set()
-        going.wait(1)
-        return (leaving.common_dir,)
+    def slow(found: tuple[Registration, ...]) -> tuple[Path, ...]:
+        paths = registered(found)
+        clearing.append(waits(lambda: repo_groups.forget(paths)))
+        return paths
 
-    with ThreadPoolExecutor(2) as pool, pytest.MonkeyPatch.context() as patch:
+    with pytest.MonkeyPatch.context() as patch:
         patch.setattr(repo_groups, "_registered", slow)
-        adding = pool.submit(repo_groups.add, "Payments", [leaving])
-        assert inside.wait(5)
-        clearing = pool.submit(repo_groups.forget, [leaving.common_dir])
-        assert not wait([clearing], 0.2).done
-        going.set()
-        adding.result(5)
-        clearing.result(5)
+        assert repo_groups.add("Payments", [leaving]).repositories == (leaving.common_dir,)
+    clearing[0].result(20)
     assert repo_groups.find("Payments").repositories == ()
+    # Someone chose "api". A repository that came back as something else is another choice.
+    cli("repo", "remove", "api")
+    cli("repo", "add", str(repos["api"]), "--as", "backend")
+    with pytest.raises(personal.PersonalError, match="Unknown repository 'api'"):
+        repo_groups.add("Payments", [leaving])
+
+
+def test_a_link_to_the_registry_cannot_block_it(repos: dict[str, Path]) -> None:
+    """Registration holds the lock of its own file while it clears projects."""
+    saved().unlink(missing_ok=True)
+    saved().symlink_to(saved().with_name("repositories.json"))
+    script = "from unittest.mock import patch; import sys; from wade.cli.main import app\n"
+    script += "with patch('wade.services.registration.confirm_action', return_value=True): "
+    command = [sys.executable, "-c", script + "app(['repo', 'remove', 'api'])"]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and "Cannot read your projects" in done.stdout + done.stderr
+    assert "api" not in {p.alias for p in personal.registry().projects}
 
 
 def test_stopping_stays_in_the_scope_and_a_name_never_selects_by_id(

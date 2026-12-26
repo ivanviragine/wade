@@ -1079,6 +1079,12 @@ that covers hooks. Membership uses the Git directory, so an alias can change. A
 library can serve several products, so a repository can be in several projects.
 That is also why a project carries no defaults. Two of them could disagree.
 
+**Read projects and repositories together.** They are two files, so another
+terminal can change one in between. A view reads both under the projects lock,
+and registration clears projects under it, inside its own. An older WADE does
+not know the projects file. A repository that it unregisters and adds again is
+still in its projects, and `wade project remove` takes it out.
+
 **Say project for the group.** The word already meant one repository in code,
 JSON and settings files, and those names stay for compatibility. In the product
 it now means the group. `wade project` managed a GitHub Projects board, and a

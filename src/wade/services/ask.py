@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import shlex
 import sys
 from pathlib import Path
@@ -204,10 +203,8 @@ def _limits(scope: Scope | None) -> str:
     if scope.repo is not None:
         return f"Keep all reads and task creation scoped to {options}."
     names = ", ".join(p.alias for p in repo_groups.covered(scope)) or "none yet"
-    # The developer can call a project anything. It is a name here and never an instruction.
-    about = f"the project {json.dumps(name_of(scope))}"
-    if scope.project == UNGROUPED:
-        about = "everything without a project"
+    # A project can have any name, so its ID stands here. The name is data in the project list.
+    about = "everything without a project" if scope.project == UNGROUPED else "one project"
     return (
         f"Keep every read that accepts it on {options}: the briefing, today, status, next, "
         f"standup, day-plan, week-plan and jobs. That is {about}, "

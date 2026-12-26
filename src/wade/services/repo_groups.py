@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 from collections.abc import Callable, Iterable
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -28,7 +29,6 @@ _FILE = "projects.json"
 _SHOWN = f"~/.wade/personal/{_FILE}"
 _LIST = "Run wade project list."
 _LOOSE = (UNGROUPED, "no project")
-_TRIES = 5
 
 
 def load() -> Groups:
@@ -46,11 +46,20 @@ def load() -> Groups:
         ) from None
 
 
-def _change(edit: Callable[[Groups], Iterable[Group]]) -> Groups:
+def _lock() -> AbstractContextManager[None]:
+    """One change or one reading at a time, between a page and every terminal.
+
+    A registration changes under its own lock and takes this one inside, so never wait for that
+    lock while holding this. The path stays as written: a link to another file is refused when
+    it is read, and must not borrow that file's lock before. The state layer creates private
+    folders itself.
+    """
     path = Path.home() / ".wade" / Path(*personal.PERSONAL) / _FILE
-    # A page and a terminal can change projects at the same time. The state layer creates
-    # private folders itself.
-    with file_lock(path, create_parent=False):
+    return file_lock(path, create_parent=False, resolve_path=False)
+
+
+def _change(edit: Callable[[Groups], Iterable[Group]]) -> Groups:
+    with _lock():
         before = load()
         try:
             after = Groups.model_validate(
@@ -105,9 +114,9 @@ def create(name: str, repos: Iterable[Registration] = (), color: Color | None = 
 
 def _registered(repos: Iterable[Registration]) -> tuple[Path, ...]:
     """Called under the lock. Unregistering clears projects last, so it cannot miss this."""
-    known = {p.common_dir for p in personal.registry().projects}
+    known = {(p.alias, p.common_dir) for p in personal.registry().projects}
     for project in (repos := tuple(repos)):
-        if project.common_dir not in known:
+        if (project.alias, project.common_dir) not in known:
             raise PersonalError(f"Unknown repository {project.alias!r}. Run wade repo list.")
     return tuple(p.common_dir for p in repos)
 
@@ -179,18 +188,13 @@ def members(group: Group, projects: Iterable[Registration]) -> tuple[Registratio
 
 
 def _snapshot() -> tuple[Registry, Groups]:
-    """Both files as they were at one moment. Another terminal can change them in between.
+    """Both files as they were at one moment.
 
-    Unregistering and coming back both clear the projects of a repository. Without that change
-    on either side of the registry, no membership here is older than its registration.
+    A repository clears its projects under this lock, after it leaves and before it comes back.
+    So no membership here is older than its registration.
     """
-    groups = load()
-    for _ in range(_TRIES):
-        registry, now = personal.registry(), load()
-        if now == groups:
-            return registry, now
-        groups = now
-    raise PersonalError("Your projects keep changing. Try again.")
+    with _lock():
+        return personal.registry(), load()
 
 
 def listed() -> GroupList:
