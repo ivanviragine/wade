@@ -21,9 +21,9 @@ from wade.git import candidate
 from wade.git import patches as git_patches
 from wade.models.activity import Exclusions
 from wade.models.job import FollowUp
-from wade.models.reading import FailedChecks, Patches, Rich
+from wade.models.reading import FailedCheck, FailedChecks, Patches, Rich
 from wade.providers import checks
-from wade.services import editors, page_settings, patches, personal, rich_text
+from wade.services import editors, heads_up, page_settings, patches, personal, rich_text
 from wade.services.cockpit_server import CockpitServer
 from wade.services.delivery import ci
 from wade.services.delivery.records import DeliveryError
@@ -157,6 +157,20 @@ def test_an_excerpt_keeps_the_command_and_the_end() -> None:
     assert ci.excerpt(after) == ci.excerpt(LOG)
     assert ci.excerpt("only\nthis") == "only\nthis" and ci.excerpt("") == ""
     assert len(ci.excerpt("x" * 50_000)) < 9_000
+
+
+def test_an_excluded_file_before_the_excerpt_still_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    log = "\x1b[1mprivate\x1b[0m/pay.py\n" + "frame\n" * 500 + "Balance: 12345"
+    failed = FailedCheck(name="tests", result="failed", log=log)
+    monkeypatch.setattr(checks, "failures", lambda *_: (failed,))
+    found = ci.read(Mock(head="a"), None)
+    [check] = found.checks
+    assert "Balance: 12345" in check.log and "private" not in check.log
+    assert "whole" not in check.model_dump()  # The page gets the excerpt only.
+    sent = heads_up._evidence(107, found, [Exclusions(paths=("private/**",))])
+    assert sent == {"pr": 107, "checks": [], "not_shown": ["tests"]}
+    [row] = heads_up._evidence(107, found, [Exclusions()])["checks"]
+    assert "whole" not in row and "Balance: 12345" in row["log"]
 
 
 def test_checks_without_a_log_or_an_answer(monkeypatch: pytest.MonkeyPatch) -> None:

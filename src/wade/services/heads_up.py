@@ -392,7 +392,8 @@ def _evidence(number: int, failed: FailedChecks, rules: Sequence[Exclusions]) ->
         name = "A check about private files" if private(check.name) else check.name
         output = f"{check.summary}\n{check.log}"
         size = len(output)
-        if name != check.name or size > left or private(output):
+        # The file can be named long before the end that an excerpt keeps.
+        if name != check.name or size > left or private(output) or private(check.whole):
             more.append(name)
             continue
         left -= size

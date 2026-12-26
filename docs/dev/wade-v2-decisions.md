@@ -1038,8 +1038,9 @@ again to know that, and a source that does not answer confirms nothing.
 step usually names the cause, but it is text from other programs and can hold
 private data. So it has its own switch, off at first. Code picks at most two PRs
 and sends whole excerpts with the names of what did not fit. A log can mention an
-excluded file, so the output of such a check stays here. The assistant cannot look
-up more. Its cause and its instruction belong to one commit and to the runs that
+excluded file, so the output of such a check stays here, even when only an earlier
+part that would not be sent names the file. The assistant cannot look up more. Its
+cause and its instruction belong to one commit and to the runs that
 failed. A new attempt of one of them ends the heads-up and is news. Another check
 that fails later is not, because CI often reports one failure many times. The
 instruction lands in a text field. Only the developer can send it, and the usual

@@ -73,6 +73,8 @@ class FailedCheck(Settings):
     result: str
     summary: str = ""
     log: str = Field("", repr=False)
+    # All of it, to look for excluded files before a part goes anywhere. Never leaves this process.
+    whole: str = Field("", repr=False, exclude=True)
     url: str | None = None
     on_base: bool = False  # It fails without this change as well.
 

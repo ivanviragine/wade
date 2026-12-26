@@ -611,6 +611,7 @@ def test_output_about_an_excluded_file_stays_here(
         FailedCheck(name="deploy", result="failed", summary="Cannot read keys/live.pem"),
         FailedCheck(name="lint", result="failed", log="src/private_api.py:1 unused"),
         FailedCheck(name="tests (private/pay.py)", result="failed", log="Balance: 12345"),
+        FailedCheck(name="types", result="failed", log="12345", whole="in private/pay.py\n12345"),
     )
     choose(topics=("ci",), logs=True)
     with server() as ui:
@@ -618,7 +619,7 @@ def test_output_about_an_excluded_file_stays_here(
         [row] = sent_to(asked)["subjects"]
         assert [check["name"] for check in row["failed"]["checks"]] == ["lint"]
         unnamed = "A check about private files"
-        assert row["failed"]["not_shown"] == ["tests", "deploy", unnamed]
+        assert row["failed"]["not_shown"] == ["tests", "deploy", unnamed, "types"]
         for secret in ("pay.py", "live.pem", "12345"):
             assert secret not in asked.call_args.args[0].prompt
 

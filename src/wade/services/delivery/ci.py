@@ -47,7 +47,13 @@ def read(pr: Pull, base: str | None) -> FailedChecks:
     return FailedChecks(
         head=pr.head,
         checks=tuple(
-            check.model_copy(update={"log": excerpt(check.log), "summary": check.summary[:2000]})
+            check.model_copy(
+                update={
+                    "log": excerpt(check.log),
+                    "summary": check.summary[:2000],
+                    "whole": _STYLE.sub("", f"{check.summary}\n{check.log}"),
+                }
+            )
             for check in found
         ),
     )
