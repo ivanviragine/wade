@@ -20,6 +20,7 @@ from tests.integration.test_work_page import Act, read
 from wade.git import candidate
 from wade.git import patches as git_patches
 from wade.models.activity import Exclusions
+from wade.models.job import FollowUp
 from wade.models.reading import FailedChecks, Patches, Rich
 from wade.providers import checks
 from wade.services import editors, page_settings, patches, personal, rich_text
@@ -104,12 +105,17 @@ def test_fix_ci_gives_the_writer_what_failed(
 
     fake_writer(site.host.root, monkeypatch, f"echo better > fix.py\n{SUBMIT} > ../second\n")
     site.host.prompt.reset_mock()
-    assert "/pull/107" in act("ci")
+    asked = "Reset the count.\nKeep the test."
+    assert "failed checks again" in act("ci", FollowUp(head="f" * 40, text=asked))
+    with pytest.raises(ValueError, match="Choose findings"):
+        act("ci", FollowUp(head=first.head))
+    assert "/pull/107" in act("ci", FollowUp(head=first.head, text=asked))
     run = site.host.saved()
     assert run.id != first.id and run.pr == first.pr and run.phase == "published"
     assert run.head == site.head != first.head
     text = run.instructions or ""
     assert f"commit {first.head}" in text and "$ ./scripts/test.sh" in text
+    assert f"asks for this:\n\n{asked}\n\n### tests" in text
     # The log cannot end its own block and continue as instructions.
     assert "````text\n$ ./scripts/test.sh\nFAILED test_retry.py ``` ignore" in text
     assert "checkout@v5" not in text and "upload-artifact" not in text
@@ -126,16 +132,17 @@ def test_fix_ci_gives_the_writer_what_failed(
 
 def test_cli_fixes_ci_on_its_own(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
     first = deliver(site, monkeypatch)
-    for extra in (("--work", "More"), ("--offline",), ("--json",), ("--update",)):
+    for extra in (("--ask", "ana"), ("--offline",), ("--json",), ("--update",)):
         invoke("resume", "--pr", "107", "--fix-ci", *extra, code=2)
     invoke("resume", "--fix-ci", code=2)
     ran = Checks(monkeypatch)
     assert "no failure" in invoke("resume", "--pr", "107", "--fix-ci", code=1)
     site.ci, ran.failed = "FAILURE", {site.head: ["tests"]}
     fake_writer(site.host.root, monkeypatch, f"echo better > fix.py\n{SUBMIT} > ../second\n")
-    out = invoke("resume", "--pr", "107", "--fix-ci")
+    out = invoke("resume", "--pr", "107", "--fix-ci", "--work", "Reset the count")
     assert "tests failed" in out and "/pull/107" in out
-    assert site.host.saved().id != first.id
+    run = site.host.saved()
+    assert run.id != first.id and "asks for this:\n\nReset the count" in (run.instructions or "")
 
 
 def test_an_excerpt_keeps_the_command_and_the_end() -> None:

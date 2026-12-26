@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from crossby.models.ai import AIToolID
 from pydantic import AwareDatetime, Field, TypeAdapter
 
+from wade.models.reading import Advice
 from wade.models.recipe import Settings
 
 Topic = Literal["ci", "reviews", "merge", "agents", "tasks"]
@@ -19,6 +20,12 @@ class CheckChoice(Settings):
     every: Minutes | None = None  # None turns it off.
     topics: tuple[Topic, ...] = Field(("ci", "reviews", "merge", "agents", "tasks"), min_length=1)
     wish: str = Field("", max_length=300)  # What else to look for, in the developer's own words.
+    logs: bool = False  # Whether the assistant also gets the output of failed checks.
+
+    @property
+    def explains(self) -> bool:
+        """Someone who stopped watching CI does not want its output sent either."""
+        return self.logs and "ci" in self.topics
 
 
 class CheckChange(Settings):
@@ -27,6 +34,7 @@ class CheckChange(Settings):
     every: Minutes | None = None
     topics: tuple[Topic, ...] = Field((), min_length=1)
     wish: str = Field("", max_length=300)
+    logs: bool = False
 
 
 class CheckRecord(Settings):
@@ -54,6 +62,11 @@ Request = Annotated[ReadCheck | SaveCheck | RunCheck, Field(discriminator="actio
 REQUEST: TypeAdapter[Request] = TypeAdapter(Request)
 
 
+class Fix(Settings):
+    cause: str
+    instruction: str
+
+
 class Note(Settings):
     """All fields are required for native structured output."""
 
@@ -61,6 +74,7 @@ class Note(Settings):
     title: str
     text: str
     notify: bool
+    fix: Fix | None  # Only about failed checks that WADE sent with this subject.
 
 
 class Answer(Settings):
@@ -95,6 +109,7 @@ class HeadsUp(Settings):
     label: str
     work: str | None = None
     job: str | None = None
+    advice: Advice | None = None
 
 
 class CheckStatus(Settings):

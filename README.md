@@ -1173,11 +1173,19 @@ up** under **Tips** and choose:
 
 Each check sends the titles, dates and states of that work to the assistant that
 you use for **Ask WADE**, which has to be Claude Code or Codex. It never sends
-code, comments, logs or excluded work. The answer is one heads-up at most, and
+code, comments or excluded work. The answer is one heads-up at most, and
 usually none. It appears under **Tips** with the facts that WADE checked and the
 name of the tool that suggested it, and leaves when that work changes. WADE
 drops an answer about anything that it did not send, repeats a heads-up only
 after such a change, and never acts on one.
+
+**Find out why CI failed** is a separate choice, off at first. The check then also
+sends the end of the output of failed checks, for up to two of your PRs. It
+leaves out the output of a check that mentions an excluded file. With that, the
+heads-up names the likely cause and the PR's page shows a prepared fix. Edit it
+and select **Fix CI with this**, and WADE asks before it starts. On a PR that
+WADE did not deliver, **Copy fix** takes it to another tool. The suggestion
+leaves when the PR gets a new commit or its checks run again.
 
 If the heads-up can't wait and you are not looking at the page, it also arrives
 as a desktop notification. The switch for notifications about actions covers it.
@@ -1252,7 +1260,7 @@ GitHub Actions logs. It marks a check that also fails on the base branch,
 because then the cause may be outside this PR. **Fix CI** gives a writer that
 evidence and asks before it starts. The result goes through the checks and
 review again and updates the same PR. It is the same as
-`wade resume --pr 107 --fix-ci`.
+`wade resume --pr 107 --fix-ci`. Add `--work "…"` to say how to fix it.
 
 **Update and recheck** merges the latest base into the PR, then runs the
 checks and review again. The question at the start also covers a writer for

@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from crossby.ai_tools import account_usage
+from crossby.models.ai import AIToolID
 from crossby.models.usage import UsageStatus
 from pydantic import ValidationError
 
@@ -32,6 +33,7 @@ from wade.models.heads_up import (
     CheckPanel,
     CheckRecord,
     CheckStatus,
+    Fix,
     HeadsUp,
     Note,
     RunCheck,
@@ -39,11 +41,13 @@ from wade.models.heads_up import (
     Subject,
     Topic,
 )
+from wade.models.reading import Advice, FailedChecks, ReadChecks
 from wade.services import (
     account_limits,
     ask,
     ask_chat,
     briefing,
+    cockpit,
     cockpit_actions,
     daily_views,
     job_alerts,
@@ -68,9 +72,12 @@ _USAGE_AGE = 300.0
 _MOST = 30  # Pieces of work in one check.
 _KEPT = 200
 _HEADS_UPS = 3
+_READ = 2  # PRs whose failed checks go along with one check.
+_OUTPUT = 20_000  # Characters of their output, for each PR.
 _LAST_RESULT = timedelta(days=1)
 
 Facts = list[tuple[Topic, str]]
+Evidence = dict[str, object]
 
 
 def _load() -> CheckRecord:
@@ -148,6 +155,11 @@ def assistant() -> tuple[AskChoice | None, str]:
     return chosen, ""
 
 
+def _red(pull: PullFact) -> bool:
+    open_ = pull.author and pull.state in ("draft", "ready")
+    return bool(open_) and pull.checks in ("FAILURE", "ERROR")
+
+
 def _pull(card: Card, pull: PullFact) -> Facts:
     number = f"PR #{pull.key.number}"
     if pull.state not in ("draft", "ready"):
@@ -157,7 +169,7 @@ def _pull(card: Card, pull: PullFact) -> Facts:
         asks = pull.requested and pull.state == "ready"
         return [("reviews", f"{who} asks for your review of {number}")] if asks else []
     found: Facts = []
-    if pull.checks in ("FAILURE", "ERROR"):
+    if _red(pull):
         found.append(("ci", f"CI failed on {number}"))
     heard = briefing.said(pull, [s for s in briefing.answers(pull) if s.head == pull.head])
     if heard:
@@ -261,10 +273,11 @@ def _job(job: JobView, now: datetime) -> str | None:
 
 
 def subjects(
-    cards: Sequence[Card], jobs: Sequence[JobView], topics: Sequence[Topic], now: datetime
+    cards: Sequence[Card], jobs: Sequence[JobView], choice: CheckChoice, now: datetime
 ) -> tuple[Subject, ...]:
     """Everything under the chosen topics, in the words of the page and with its order."""
     found = []
+    topics = choice.topics
     for job in jobs if "agents" in topics else ():
         if fact := _job(job, now):
             details: dict[str, str | int] = {}
@@ -287,9 +300,11 @@ def subjects(
         if facts:
             number = card.work.pr_number
             title, details = briefing.name_of(card.work, card.subject), _details(card)
+            # Each red commit can have another cause, so it is news for someone who wants to know.
+            heads = [pull.head for pull in card.work.pulls if choice.explains and _red(pull)]
             found.append(
                 Subject(
-                    key=_key(title, facts, details, "work", card.work.project, card.key),
+                    key=_key(title, facts, details, "work", card.work.project, card.key, *heads),
                     projects=card.work.projects,
                     title=title,
                     facts=facts,
@@ -320,11 +335,73 @@ def _batch(found: Sequence[Subject], told: set[str]) -> tuple[Subject, ...]:
     return tuple(item for item in found if item.key in keys)
 
 
+def _failures(
+    view: Overview, found: Sequence[Subject], told: set[str], rules: dict[str, Exclusions]
+) -> dict[str, tuple[FailedChecks, Evidence]]:
+    """What GitHub kept of the failed steps, for the first PRs that are news."""
+    cards = {card.key: card for card in view.cards}
+    read: dict[str, tuple[FailedChecks, Evidence]] = {}
+    for item in found:
+        card = cards.get(item.work or "")
+        if not card or item.key in told or len(read) == _READ:
+            continue
+        if any(alias not in rules for alias in item.projects):
+            continue
+        for pull in filter(_red, card.work.pulls):
+            number = pull.key.number
+            wanted = ReadChecks(action="checks", project=item.projects[0], number=number)
+            try:
+                failed = cockpit.failed_checks(view, wanted)
+            except SETUP_ERRORS:
+                continue  # The rest of the check does not depend on it.
+            evidence = _evidence(number, failed, [rules[alias] for alias in item.projects])
+            if evidence["checks"] and failed.head == pull.head:
+                read[item.key] = failed, evidence
+                break
+    return read
+
+
+def _evidence(number: int, failed: FailedChecks, rules: Sequence[Exclusions]) -> Evidence:
+    """Whole excerpts as the PR's page shows them. The others are only named.
+
+    That is output that does not fit, or that mentions a file which stays on this computer.
+    """
+    left, rows, more = _OUTPUT, [], []
+    for check in failed.checks:
+        output = f"{check.summary}\n{check.log}"
+        size = len(output)
+        if size > left or any(personal.names_excluded(output, rule) for rule in rules):
+            more.append(check.name)
+            continue
+        left -= size
+        rows.append(check.model_dump(include={"name", "result", "summary", "log", "on_base"}))
+    return {"pr": number, "checks": rows, "not_shown": more}
+
+
+def _seen(failed: FailedChecks) -> str:
+    """GitHub gives every attempt of a job its own address."""
+    parts = sorted(f"{c.name} {c.result} {c.url} {c.on_base}" for c in failed.checks)
+    return briefing.digest("checks", failed.head, *parts)
+
+
+def _advice(fix: Fix, failed: FailedChecks, tool: AIToolID) -> Advice | None:
+    cause = " ".join(fix.cause.split())
+    instruction = fix.instruction.strip().expandtabs(4)
+    if not 0 < len(cause) <= 600 or len(instruction) > 4000:
+        return None
+    if not all(project_tasks.one_line(line) for line in (cause, *instruction.split("\n")) if line):
+        return None
+    return Advice(
+        head=failed.head, seen=_seen(failed), by=tool, cause=cause, instruction=instruction
+    )
+
+
 def _prompt(
     found: Sequence[Subject],
     told: set[str],
     choice: CheckChoice,
     tips: Sequence[str],
+    failures: dict[str, tuple[FailedChecks, Evidence]],
     omitted: int = 0,
 ) -> str:
     rows = [
@@ -335,6 +412,7 @@ def _prompt(
             "facts": item.facts,
             "details": item.details,
             "told": item.key in told,
+            **({"failed": failures[item.key][1]} if item.key in failures else {}),
         }
         for number, item in enumerate(found)
     ]
@@ -414,11 +492,19 @@ class Watch:
         if not kept:
             return ()
         try:
-            topics = _load().choice.topics
+            choice = _load().choice
         except personal.PersonalError:
             return ()
-        now = {item.key for item in subjects(view.cards, jobs, topics, datetime.now(UTC))}
+        now = {item.key for item in subjects(view.cards, jobs, choice, datetime.now(UTC))}
         return tuple(item for item in kept if item.key in now and item.key not in hidden)
+
+    def advise(self, failed: FailedChecks) -> FailedChecks:
+        """Only what was said about this attempt of these checks on this commit."""
+        with self._lock:
+            kept = [item.advice for item in self._kept if item.advice]
+        now = (failed.head, _seen(failed))
+        advice = next((a for a in kept if (a.head, a.seen) == now), None)
+        return failed.model_copy(update={"advice": advice})
 
     def _nobody(self) -> bool:
         """Someone can work in an editor all afternoon without a look at this page."""
@@ -484,7 +570,7 @@ class Watch:
         """One call at most. What it returns says why there is no heads-up."""
         view, record = self._refresh(), _load()
         jobs, now = job_views.recent(self._repo).jobs, datetime.now(UTC)
-        known = subjects(view.cards, jobs, record.choice.topics, now)
+        known = subjects(view.cards, jobs, record.choice, now)
         every = tuple(item for item in known if _answered(view, item))
         hidden = visits.dismissed()
         told = {*record.told, *hidden}
@@ -494,11 +580,12 @@ class Watch:
                 return "GitHub or your tracker did not answer."
             return "Nothing new." if found else "Nothing to look at."
         rules = _rules(view)
+        failures = _failures(view, found, told, rules) if record.choice.explains else {}
         # Their texts can name a file, which never leaves this computer.
         tips = [tip.title for tip in briefing.tips(view.cards, jobs, hidden, now)]
         answer = ask_chat.consult(
             choice,
-            _prompt(found, told, record.choice, tips, len(every) - len(found)),
+            _prompt(found, told, record.choice, tips, failures, len(every) - len(found)),
             Answer,
             self._cancel,
             stage="heads_up",
@@ -514,6 +601,7 @@ class Watch:
             return ""  # They turned it off meanwhile.
         if not _remember(subject.key):
             return "Nothing new."
+        read, _ = failures.get(subject.key, (None, {}))
         item = HeadsUp(
             key=subject.key,
             at=datetime.now(UTC),
@@ -526,6 +614,7 @@ class Watch:
             label=subject.label,
             work=subject.work,
             job=subject.job,
+            advice=_advice(note.fix, read, choice.tool) if read and note.fix else None,
         )
         with self._lock:
             self._kept = (item, *self._kept)[:_HEADS_UPS]
@@ -545,7 +634,7 @@ class Watch:
         except SETUP_ERRORS:
             return False  # A repository was registered again or moved.
         view, jobs = self._refresh(), job_views.recent(self._repo).jobs
-        now = subjects(view.cards, jobs, _load().choice.topics, datetime.now(UTC))
+        now = subjects(view.cards, jobs, _load().choice, datetime.now(UTC))
         return any(item.key == subject.key and _answered(view, item) for item in now)
 
     def respond(self, body: bytes, *, runs: bool) -> CheckPanel:

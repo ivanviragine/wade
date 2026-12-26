@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path
@@ -159,6 +160,18 @@ def included(path: str, rules: Exclusions) -> bool:
     if not path or path.startswith("/") or {"..", ".git", ".wade"} & set(path.split("/")):
         return False
     return not _paths(rules.paths).match_file(path)
+
+
+def names_excluded(text: str, rules: Exclusions) -> bool:
+    """Whether some output mentions an excluded file, also below a folder of another computer."""
+    if not rules.paths:
+        return False
+    spec = _paths(rules.paths)
+    for word in set(re.findall(r"[\w@.+/\\-]+", text)):
+        parts = [part for part in word.replace("\\", "/").split("/") if part not in ("", ".")]
+        if any(spec.match_file("/".join(parts[i:])) for i in range(len(parts))):
+            return True
+    return False
 
 
 def visible_file(root: Path, path: Path, rules: Exclusions) -> bool:

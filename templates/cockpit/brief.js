@@ -61,12 +61,22 @@ const closing = (item, done) => {
   return close;
 };
 
+const author = (by, at) => span("by", "Suggested by " + (names[by] || by) + (at ? " · " + moment(at) : ""));
+
+// Why CI probably failed, as an assistant read it. `form` lets the developer act on it.
+export function likelyCause({by, cause}, form) {
+  return div("tip heads-up cause", span("badge", icon("wade")),
+    div("", el("strong", "", "Likely cause"), el("p", "", cause), author(by), form));
+}
+
 // An opinion, so it names its author and stands beside the facts that WADE checked.
 export function headsUp(item, done) {
+  const {advice} = item;
   return div("tip heads-up", span("badge", icon("wade")), div("", el("strong", "", item.title), el("p", "", item.text),
+    advice && el("p", "", el("b", "", "Likely cause: "), advice.cause),
     el("ul", "proof", el("li", "about", item.about), ...item.facts.map(fact => el("li", "", icon("check"), fact))),
-    action("text-button", () => open(item), item.label, icon("arrow")),
-    span("by", "Suggested by " + (names[item.by] || item.by) + " · " + moment(item.at))),
+    action("text-button", () => open(item), advice?.instruction ? "See the prepared fix" : item.label, icon("arrow")),
+    author(item.by, item.at)),
   done && closing(item, done));
 }
 

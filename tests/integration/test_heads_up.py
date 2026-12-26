@@ -21,7 +21,8 @@ from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_daily import cli, files, git, github, link_github_issue, pull
 from tests.integration.test_usage_alerts import account, window
 from wade.models.heads_up import CheckChange, CheckChoice
-from wade.services import ask, heads_up, visits
+from wade.models.reading import FailedCheck, FailedChecks
+from wade.services import ask, cockpit, heads_up, visits
 from wade.services.cockpit_server import CockpitServer
 from wade.utils import desktop
 from wade.utils.desktop import idle  # The real one.
@@ -33,7 +34,9 @@ SAID = {
     "title": "Fix the red PR first",
     "text": "The retry task probably waits for it.",
     "notify": True,
+    "fix": None,
 }
+FIX = {"cause": "test_retry fails.", "instruction": "Reset the count.\nKeep the test."}
 
 
 def answer(note: dict[str, Any] | None) -> api.AskResult:
@@ -83,6 +86,18 @@ def server() -> CockpitServer:
     return ui
 
 
+def failing(monkeypatch: pytest.MonkeyPatch, *checks: FailedCheck, head: str = "") -> Mock:
+    """What GitHub says about the failed checks of a PR in the view."""
+
+    def read(_: object, wanted: Any) -> FailedChecks:
+        found = checks or (FailedCheck(name="tests", result="failed", log="E assert 2 == 1"),)
+        return FailedChecks(head=head or f"{wanted.number:040d}", checks=found)
+
+    reads = Mock(side_effect=read)
+    monkeypatch.setattr(cockpit, "failed_checks", reads)
+    return reads
+
+
 def choose(every: int | None = 60, **choice: object) -> None:
     heads_up._choose(CheckChange.model_validate({"every": every, **choice}))
 
@@ -96,7 +111,7 @@ def sent_to(model: Mock) -> dict[str, Any]:
 def test_a_check_points_at_one_verified_piece_of_work(asked: Mock, sent: Mock) -> None:
     with server() as ui, browser(ui) as tab:
         wish = "Tell me about old PRs"
-        choice = {"every": 60, "topics": ["ci", "tasks"], "wish": wish}
+        choice = {"every": 60, "topics": ["ci", "tasks"], "wish": wish, "logs": False}
         panel = tab.post("/api/check", json={"action": "save", "change": choice}).json()
         assert panel["choice"] == choice and panel["assistant"] == "claude"
         assert asked.call_count == 0
@@ -424,8 +439,10 @@ def test_two_tabs_keep_each_others_choices(asked: Mock) -> None:
 
         save(every=30, topics=["ci"])
         save(wish="Old PRs")
-        assert save(topics=["merge"]) == {"every": 30, "topics": ["merge"], "wish": "Old PRs"}
-        assert save(every=None) == {"every": None, "topics": ["merge"], "wish": "Old PRs"}
+        save(logs=True)
+        kept = {"topics": ["merge"], "wish": "Old PRs", "logs": True}
+        assert save(topics=["merge"]) == {**kept, "every": 30}
+        assert save(every=None) == {**kept, "every": None}
 
 
 def test_a_tip_never_takes_a_file_name_to_the_assistant(
@@ -456,7 +473,7 @@ def test_every_topic_names_what_the_page_shows(
     github(monkeypatch, [approved, theirs, threads], [urgent])
     with server() as ui:
         view = ui.refresh()
-        found = heads_up.subjects(view.cards, [], CheckChoice().topics, datetime.now(UTC))
+        found = heads_up.subjects(view.cards, [], CheckChoice(), datetime.now(UTC))
     facts = {item.title: item.facts for item in found}
     assert facts["Approved"] == (
         "CI failed on PR #21",
@@ -470,11 +487,11 @@ def test_every_topic_names_what_the_page_shows(
     assert due.work.task
     soon = due.work.task.model_copy(update={"due": date(2026, 12, 26), "priority": 1})
     dated = due.model_copy(update={"work": due.work.model_copy(update={"task": soon})})
-    [item] = heads_up.subjects([dated], [], ("tasks",), datetime.now(UTC))
+    [item] = heads_up.subjects([dated], [], CheckChoice(topics=("tasks",)), datetime.now(UTC))
     assert item.facts == ("Ready to start", "Due 2026-12-26", "Urgent")
     # Two repositories claim one PR for different tasks, so this one may have a PR already.
     unsure = due.model_copy(update={"work": due.work.model_copy(update={"uncertain": True})})
-    assert not heads_up.subjects([unsure], [], ("tasks",), datetime.now(UTC))
+    assert not heads_up.subjects([unsure], [], CheckChoice(topics=("tasks",)), datetime.now(UTC))
 
 
 def test_actions_that_wait_or_failed_count_as_agents(asked: Mock) -> None:
@@ -489,7 +506,7 @@ def test_actions_that_wait_or_failed_count_as_agents(asked: Mock) -> None:
     def facts(**state: object) -> tuple[str, ...]:
         return tuple(
             fact
-            for item in heads_up.subjects([], [job(**state)], ("agents",), now)
+            for item in heads_up.subjects([], [job(**state)], CheckChoice(topics=("agents",)), now)
             for fact in item.facts
         )
 
@@ -502,7 +519,7 @@ def test_actions_that_wait_or_failed_count_as_agents(asked: Mock) -> None:
     assert facts(**ended, unfinished=True) == ("Start paused before the work was done",)
     assert facts(live=False, state="failed") == ("Start failed",)
     assert facts(live=False, state="failed", updated=now - timedelta(days=2)) == ()
-    assert not heads_up.subjects([], [job(question="?")], ("ci",), now)
+    assert not heads_up.subjects([], [job(question="?")], CheckChoice(topics=("ci",)), now)
 
 
 def test_a_damaged_file_says_so_and_keeps_today_open(asked: Mock) -> None:
@@ -531,8 +548,139 @@ def test_idle_time_comes_from_the_computer(monkeypatch: pytest.MonkeyPatch) -> N
 def test_dismissed_work_is_never_offered_again(asked: Mock) -> None:
     choose(topics=("ci",))
     with server() as ui:
-        [subject] = heads_up.subjects(ui.refresh().cards, [], ("ci",), datetime.now(UTC))
+        only = CheckChoice(topics=("ci",))
+        [subject] = heads_up.subjects(ui.refresh().cards, [], only, datetime.now(UTC))
         visits.dismiss(subject.key)
         ui.check.run(asked=True)
         assert ui.check.status().note == "Nothing new." and asked.call_count == 0
     assert git("status", "--short") == ""
+
+
+def test_failed_checks_go_along_only_when_wanted(
+    asked: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = failing(monkeypatch)
+    asked.return_value = answer({**SAID, "fix": FIX})
+    github(monkeypatch, [broken(n) for n in (20, 21, 22)])
+    choose(topics=("ci",))
+    with server() as ui, browser(ui) as tab:
+        ui.check.run(asked=True)
+        assert "assert 2" not in asked.call_args.args[0].prompt and not reads.called
+        [plain] = ui.refresh().brief.heads_up
+        assert plain.advice is None  # It explained a failure that it did not see.
+
+        choose(logs=True, topics=("ci",))
+        ui.check.run(asked=True)
+        rows = sent_to(asked)["subjects"]
+        check = {"name": "tests", "result": "failed", "summary": "", "on_base": False}
+        shown = {"checks": [{**check, "log": "E assert 2 == 1"}], "not_shown": []}
+        # Two of them are enough for one call. The others keep their facts.
+        assert [row.get("failed") for row in rows] == [
+            {"pr": 20, **shown},
+            {"pr": 21, **shown},
+            None,
+        ]
+        [item, *_] = ui.refresh().brief.heads_up
+        assert item.advice and item.advice.instruction == FIX["instruction"]
+        for text in ("test_retry", "Reset the count", "assert 2"):
+            assert text not in files()
+
+        def page() -> dict[str, Any] | None:
+            wanted = {"action": "checks", "project": "client", "number": 20}
+            found = tab.post("/api/read", json=wanted).raise_for_status().json()
+            advice: dict[str, Any] | None = found["advice"]
+            return advice
+
+        assert page() == item.advice.model_dump(mode="json")
+        # Another attempt, or another commit, can fail for another reason.
+        failing(monkeypatch, FailedCheck(name="tests", result="failed", url="https://x/job/2"))
+        assert page() is None
+        failing(monkeypatch, head="f" * 40)
+        assert page() is None
+
+
+def test_output_about_an_excluded_file_stays_here(
+    asked: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli("repo", "add", "--as", "client", "--exclude", "private/**", "--exclude", "*.pem")
+    where = "/home/runner/work/client/client/private/pay.py:3: in charge"
+    failing(
+        monkeypatch,
+        FailedCheck(name="tests", result="failed", log=where),
+        FailedCheck(name="deploy", result="failed", summary="Cannot read keys/live.pem"),
+        FailedCheck(name="lint", result="failed", log="src/private_api.py:1 unused"),
+    )
+    choose(topics=("ci",), logs=True)
+    with server() as ui:
+        ui.check.run(asked=True)
+        [row] = sent_to(asked)["subjects"]
+        assert [check["name"] for check in row["failed"]["checks"]] == ["lint"]
+        assert row["failed"]["not_shown"] == ["tests", "deploy"]
+
+
+def test_who_ignores_ci_sends_no_output(asked: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = failing(monkeypatch)
+    github(monkeypatch, [broken(mergeStateStatus="DIRTY")])
+    choose(topics=("merge",), logs=True)
+    with server() as ui:
+        ui.check.run(asked=True)
+        [row] = sent_to(asked)["subjects"]
+        assert row["facts"] == ["PR #20 conflicts with feature/payments"] and "failed" not in row
+        assert not reads.called
+
+
+def test_a_new_red_commit_deserves_a_new_look(asked: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    failing(monkeypatch, head="e" * 40)
+    asked.return_value = answer({**SAID, "fix": FIX})
+    choose(topics=("ci",), logs=True)
+    with server() as ui:
+        ui.check.run(asked=True)
+        assert "failed" not in sent_to(asked)["subjects"][0]  # GitHub is ahead of this view.
+        [first] = ui.refresh().brief.heads_up
+        assert first.advice is None
+
+        head = "e" * 40
+        red = {"nodes": [{"commit": {"oid": head, "statusCheckRollup": {"state": "FAILURE"}}}]}
+        github(monkeypatch, [broken(headRefOid=head, commits=red)])
+        assert not ui.refresh().brief.heads_up
+        ui.check.run(asked=True)
+        [second] = ui.refresh().brief.heads_up
+        assert second.advice and second.advice.head == head
+
+
+@pytest.mark.parametrize(
+    "fix",
+    [
+        None,
+        {**FIX, "cause": " "},
+        {**FIX, "cause": "x" * 700},
+        {**FIX, "instruction": "x" * 5000},
+        {**FIX, "instruction": "Fix\x1b[2Jit"},
+    ],
+)
+def test_an_unusable_fix_leaves_the_heads_up(
+    asked: Mock, monkeypatch: pytest.MonkeyPatch, fix: dict[str, str] | None
+) -> None:
+    failing(monkeypatch)
+    asked.return_value = answer({**SAID, "fix": fix})
+    choose(topics=("ci",), logs=True)
+    with server() as ui:
+        ui.check.run(asked=True)
+        [item] = ui.refresh().brief.heads_up
+        assert item.title == SAID["title"] and item.advice is None
+
+
+def test_output_that_does_not_fit_is_named(asked: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    long = [FailedCheck(name=f"job {n}", result="failed", log=str(n) * 8000) for n in range(4)]
+    failing(monkeypatch, *long, FailedCheck(name="vercel", result="failed", summary="No memory"))
+    choose(topics=("ci",), logs=True)
+    with server() as ui:
+        ui.check.run(asked=True)
+        [row] = sent_to(asked)["subjects"]
+        assert [check["name"] for check in row["failed"]["checks"]] == ["job 0", "job 1", "vercel"]
+        assert row["failed"]["not_shown"] == ["job 2", "job 3"]
+        # A check that GitHub does not explain is still worth a look.
+        monkeypatch.setattr(cockpit, "failed_checks", Mock(side_effect=OSError))
+        heads_up._save(heads_up.CheckRecord(choice=heads_up._load().choice))
+        ui.check.run(asked=True)
+        assert "failed" not in sent_to(asked)["subjects"][0]

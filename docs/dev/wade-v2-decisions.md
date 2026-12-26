@@ -1034,6 +1034,15 @@ disappears, and until then nobody hears it twice. An answer about work
 that changed or was excluded during the call is lost. WADE reads the sources
 again to know that, and a source that does not answer confirms nothing.
 
+**Logs only for those who ask, and never a fix by itself.** The end of a failed
+step usually names the cause, but it is text from other programs and can hold
+private data. So it has its own switch, off at first. Code picks at most two PRs
+and sends whole excerpts with the names of what did not fit. A log can mention an
+excluded file, so the output of such a check stays here. The assistant cannot look
+up more. Its cause and its instruction belong to one commit and one attempt
+of the checks, and disappear with them. The instruction lands in a text field.
+Only the developer can send it, and the usual question still follows.
+
 **A heads-up is never saved.** Only digests of what was said stay on disk, so a new
 exclusion leaves no copy behind. A restart loses what was on screen, and the next
 check can find something else.

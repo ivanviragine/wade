@@ -234,11 +234,12 @@ def select(view: Overview, click: Click, earlier: Iterable[Overview] = ()) -> Op
                     raise ValueError("Only a new link accepts a task ID.")
                 if (choice.kind == "ask") != (click.recipient is not None):
                     raise ValueError("Name who should answer this question.")
-                more = click.follow_up
+                more, writes = click.follow_up, choice.kind in ("work", "ci")
                 if (
-                    (more is not None) != (choice.kind in ("feedback", "work"))
+                    (more and not writes and choice.kind != "feedback")
+                    or (not more and choice.kind in ("feedback", "work"))
                     or (more and bool(more.findings) != (choice.kind == "feedback"))
-                    or (more and bool(more.text) != (choice.kind == "work"))
+                    or (more and bool(more.text) != writes)
                 ):
                     raise ValueError("Choose findings or describe the work.")
                 return Operation(
@@ -414,14 +415,15 @@ def continuation(op: Operation) -> str:
     row = _local(op)
     key, pr = _selectors(op)
     if op.control.kind in _PUBLISHED:
+        asked = (op.follow_up and op.follow_up.text) or ""
         verb = {
             "merge": ("merge",),
             "cleanup": ("merge", "--cleanup"),
             "review": ("review", "pr", "--request"),
             "update": ("resume", "--update"),
-            "ci": ("resume", "--fix-ci"),
+            "ci": ("resume", "--fix-ci", *(("--work", asked) if asked else ())),
             "feedback": ("feedback", "--edit"),
-            "work": ("resume", "--work", (op.follow_up and op.follow_up.text) or ""),
+            "work": ("resume", "--work", asked),
         }[op.control.kind]
         return shlex.join(["wade", *verb, "--repo", alias, "--pr", str(pr)])
     args = ["wade", "resume", "--repo", alias]
@@ -549,13 +551,13 @@ def _published(target: JobRequest) -> Reply:
     if not latest or latest.id != run.id:
         raise ValueError(_CHANGED)
     number = str(run.pr.number)
+    text = target.follow_up.text if target.follow_up else None
+    lines = "\n".join(literal(line) for line in (text or "").splitlines())
+    asked = (Fact(label="Your request", value=lines),) if text else ()
     if target.kind == "review":
         message = coordination.request(run, health)
     elif target.kind in ("update", "work"):
-        text = target.follow_up.text if target.follow_up else None
         args = ["--work", text] if text else ["--update"]
-        lines = "\n".join(literal(line) for line in (text or "").splitlines())
-        asked = (Fact(label="Your request", value=lines),) if text else ()
         return flow.continue_pr(
             run,
             text,
@@ -567,12 +569,15 @@ def _published(target: JobRequest) -> Reply:
         )
     elif target.kind == "ci":
         failed = ci.to_fix(health)
+        if target.follow_up and target.follow_up.head != failed.head:
+            raise records.DeliveryError("This PR changed. Read its failed checks again.")
+        args = ["--fix-ci", *(("--work", text) if text else ())]
         covered = Fact(label="Failed checks", value=ci.named(failed))
         return flow.continue_pr(
             run,
-            ci.instructions(failed),
-            shlex.join(["wade", "resume", "--repo", str(root), "--pr", number, "--fix-ci"]),
-            show=lambda preview: _again(preview, covered),
+            ci.instructions(failed, text),
+            shlex.join(["wade", "resume", "--repo", str(root), "--pr", number, *args]),
+            show=lambda preview: _again(preview, *asked, covered),
             repairs=failed.head,
         )
     elif target.kind == "feedback":

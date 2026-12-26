@@ -31,6 +31,7 @@ from wade.models.cockpit import (
 from wade.models.cockpit_launch import Ready, Selected
 from wade.models.cockpit_settings import SetupOperation, StatusRequest
 from wade.models.page import PageChange
+from wade.models.reading import FailedChecks
 from wade.services import (
     approval,
     ask_chat,
@@ -298,6 +299,8 @@ class CockpitServer(ThreadingHTTPServer):
             result = cockpit_calendar.respond(body, offline=offline)
         elif path == "/api/read":
             result = cockpit_reading.respond(self.view, body)
+            if isinstance(result, FailedChecks):
+                result = self.check.advise(result)
         elif path == "/api/chat":
             if offline or not self.attended:
                 raise ConfigError("Run wade ui online in your own terminal to chat.")

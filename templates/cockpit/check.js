@@ -50,6 +50,11 @@ function draw(panel) {
       // It needs something to look at.
       input.disabled = input.checked && choice.topics.length === 1;
     }
+    logs.disabled = !choice.topics.includes("ci");
+    logs.checked = choice.logs && !logs.disabled;
+    sends.textContent = logs.checked
+      ? "Titles, dates and states of the work you see in Today, and the end of the output of failed checks. No code or comments."
+      : "Titles, dates and states of the work you see in Today. No code, comments or logs.";
     for (const input of form.querySelectorAll("[name=every]")) input.checked = Number(input.value) === (choice.every || 0);
   };
   // Answers can arrive out of order. Only the last one says what is saved.
@@ -85,8 +90,11 @@ function draw(panel) {
     try {
       const {status: {note}} = await checking;
       await tell({});
-      said.textContent = note || "One thing deserves your attention.";
-      latest(note ? [] : state.data?.brief.heads_up.slice(0, 1) || []);
+      const found = state.data?.brief.heads_up.slice(0, 1) || [];
+      // A scheduled check can have found it a moment ago.
+      said.textContent = !note ? "One thing deserves your attention."
+        : found.length ? note + " WADE found this earlier:" : note;
+      latest(found);
     } catch (error) {
       said.className = "gap";
       said.textContent = problem(error);
@@ -107,6 +115,8 @@ function draw(panel) {
     node.onchange = () => change(node.checked);
     return node;
   };
+  const logs = input("checkbox", "logs", "logs", on => save({logs: on}));
+  const sends = muted("");
   const wish = textField(choice.wish, () => {}, "PRs that wait more than a day");
   wish.maxLength = 300;
   wish.onchange = () => save({wish: wish.value.trim()});
@@ -117,6 +127,9 @@ function draw(panel) {
         topics: Object.keys(topics).filter(id => id === key ? on : choice.topics.includes(id)),
       })), tone, name, title, detail)),
       el("label", "tile own", span("badge", icon("edit")), span("", el("strong", "", "Anything else?"), wish))),
+    el("fieldset", "", el("legend", "field-name", "Go deeper?"),
+      tile(logs, "red", "terminal", "Find out why CI failed",
+        "Your assistant reads the output of failed checks, names the likely cause and prepares the fix for you to edit and send")),
     el("fieldset", "", el("legend", "field-name", "How often?"),
       div("pills", ...Object.keys(intervals).map(Number).sort((a, b) => a - b).map(minutes =>
         el("label", "pill", input("radio", "every", minutes, () => save({every: minutes || null})), span("", intervals[minutes]))))),
@@ -131,10 +144,11 @@ function draw(panel) {
   }
   show();
 
-  const step = (name, title, detail) => el("li", "", span("badge teal", icon(name)), div("", el("strong", "", title), muted(detail)));
+  const step = (name, title, detail) => el("li", "", span("badge teal", icon(name)),
+    div("", el("strong", "", title), typeof detail === "string" ? muted(detail) : detail));
   const about = el("section", "panel panel-body", subhead("stages", "How it works"),
     el("ol", "how",
-      step("sources", "WADE collects the facts", "Titles, dates and states of the work you see in Today. No code, comments or logs."),
+      step("sources", "WADE collects the facts", sends),
       step("wade", "Your assistant weighs them", panel.tool
         ? panel.assistant.replace(panel.tool, names[panel.tool]) : "Choose Claude Code or Codex first."),
       step("time", "You hear about one thing at most", "Usually nothing. It shows in Today"
