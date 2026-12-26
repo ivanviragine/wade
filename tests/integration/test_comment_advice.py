@@ -285,6 +285,29 @@ def test_a_reply_is_sent_once_and_confirmed(
     visit(work)
 
 
+@pytest.mark.parametrize(
+    ("race", "message"),
+    [
+        ("", "Posted, and the thread is resolved."),
+        ("timeout", "Posted, and the thread is resolved."),
+        ("unresolved", "Posted, but GitHub did not resolve the thread."),
+        ("during", "Posted, but someone answered at the same moment."),
+    ],
+    ids=["resolved", "lost", "unresolved", "answered"],
+)
+def test_a_reply_can_resolve_its_thread(
+    talk: Conversations, visit: Visit, race: str, message: str
+) -> None:
+    talk.race = race
+
+    def work(page: Page) -> None:
+        done = page.reply(0, resolve=True)
+        assert done.json()["message"].startswith(message)
+        assert talk.replies == [("T1", "It is covered.")] and talk.writes == ["T1"]
+
+    visit(work)
+
+
 def test_notes_reach_the_writer_and_the_approval(
     site: GitHub,
     talk: Conversations,

@@ -227,9 +227,18 @@ def _post(view: Overview, wanted: PostReply) -> Outcome:
         )
     if not wanted.resolve:
         return Outcome(message="Posted. The thread stays open.")
-    with suppress(ValueError):
+    with suppress(ValueError):  # The thread itself says whether this worked.
         github.resolve_thread(pr, wanted.id)
-        now = github.thread(pr, wanted.id)
-    if now.resolved:
+    try:
+        after = github.thread(pr, wanted.id)
+    except ValueError:
+        return Outcome(message="Posted, but GitHub did not confirm that the thread is resolved.")
+    if after.revision != now.revision:
+        # A resolved thread leaves the page, and with it the answer that nobody read.
+        return Outcome(
+            message="Posted, but someone answered at the same moment. Read the thread on GitHub"
+            + (", because it is resolved now." if after.resolved else ".")
+        )
+    if after.resolved:
         return Outcome(message="Posted, and the thread is resolved.")
     return Outcome(message="Posted, but GitHub did not resolve the thread.")

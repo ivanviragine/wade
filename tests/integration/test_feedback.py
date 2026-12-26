@@ -74,12 +74,13 @@ class Conversations:
         if "resolveReviewThread(" in query:
             key = data["id"]
             self.writes.append(key)
-            # The mutation must be strictly downstream of both review and push.
-            assert self.host.review.call_count > 0
-            assert self.host.pull["headRefOid"] != self.start
-            assert candidate.branch_tip(self.host.root, "wade/42") == self.host.pull["headRefOid"]
+            if key not in dict(self.replies):  # The developer can resolve what they answered.
+                # The mutation must be strictly downstream of both review and push.
+                head = self.host.pull["headRefOid"]
+                assert self.host.review.call_count > 0 and head != self.start
+                assert candidate.branch_tip(self.host.root, "wade/42") == head
             entry = next(i for i in self.items if i["id"] == key)
-            if self.race != "failure":
+            if self.race not in ("failure", "unresolved"):
                 entry.update(isResolved=True, viewerCanResolve=False)
             if self.race == "during":
                 entry["comments"]["nodes"].append(comment(22))
