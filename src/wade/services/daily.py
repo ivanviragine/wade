@@ -913,8 +913,7 @@ def collect(
     every_open_pull: bool = False,
 ) -> Daily:
     day = day or date.today()
-    state = personal.registry()
-    projects = repo_groups.covered(scope, state)
+    state, projects = repo_groups.select(scope)
     coverage = []
     valid = []
     deadline = time.monotonic() + seconds

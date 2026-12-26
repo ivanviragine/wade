@@ -28,6 +28,7 @@ _FILE = "projects.json"
 _SHOWN = f"~/.wade/personal/{_FILE}"
 _LIST = "Run wade project list."
 _LOOSE = (UNGROUPED, "no project")
+_TRIES = 5
 
 
 def load() -> Groups:
@@ -177,9 +178,24 @@ def members(group: Group, projects: Iterable[Registration]) -> tuple[Registratio
     return tuple(known[path] for path in group.repositories if path in known)
 
 
-def listed(registry: Registry | None = None) -> GroupList:
-    projects = (registry or personal.registry()).projects
-    state = load()
+def _snapshot() -> tuple[Registry, Groups]:
+    """Both files as they were at one moment. Another terminal can change them in between.
+
+    Unregistering and coming back both clear the projects of a repository. Without that change
+    on either side of the registry, no membership here is older than its registration.
+    """
+    groups = load()
+    for _ in range(_TRIES):
+        registry, now = personal.registry(), load()
+        if now == groups:
+            return registry, now
+        groups = now
+    raise PersonalError("Your projects keep changing. Try again.")
+
+
+def listed() -> GroupList:
+    registry, state = _snapshot()
+    projects = registry.projects
     return GroupList(
         projects=tuple(
             GroupView(
@@ -199,21 +215,24 @@ def _ungrouped(projects: tuple[Registration, ...], state: Groups) -> tuple[Regis
     return tuple(p for p in projects if p.common_dir not in grouped)
 
 
-def covered(scope: Scope | str | None, state: Registry | None = None) -> tuple[Registration, ...]:
-    """The repositories of one view. A string is one alias.
+def select(scope: Scope | str | None) -> tuple[Registry, tuple[Registration, ...]]:
+    """The registry and the repositories of one view in it. A string is one alias.
 
     Nothing unknown or empty ever widens to all of them.
     """
     if isinstance(scope, str):
         scope = Scope(repo=scope)
-    # Before the registry: a repository that leaves now is still in its project here.
-    groups = load() if scope and scope.project is not None else Groups()
-    state = state or personal.registry()
-    if scope is None or scope == Scope():
-        return state.projects
-    if scope.repo is not None:
-        return (personal.selection(scope.repo, state),)
-    assert scope.project is not None
+    if scope is None or scope.project is None:
+        # A damaged list of projects stops only what needs it.
+        registry = personal.registry()
+        if scope is None or scope.repo is None:
+            return registry, registry.projects
+        return registry, (personal.selection(scope.repo, registry),)
+    registry, groups = _snapshot()
     if scope.project.casefold() in _LOOSE:
-        return _ungrouped(state.projects, groups)
-    return members(_match(groups, scope.project), state.projects)
+        return registry, _ungrouped(registry.projects, groups)
+    return registry, members(_match(groups, scope.project), registry.projects)
+
+
+def covered(scope: Scope | str | None) -> tuple[Registration, ...]:
+    return select(scope)[1]

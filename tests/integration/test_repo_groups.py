@@ -7,6 +7,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 from threading import Event
+from types import ModuleType
 from unittest.mock import Mock
 
 import pytest
@@ -150,7 +151,7 @@ def test_a_conversation_about_a_project_names_its_repositories(
     sent = (Path.home() / "args").read_text()
     # Its ID, because the name can change or go to another project meanwhile.
     assert f"ask --json --project {repo_groups.find('Mobile app').id}" in sent
-    assert "That is Mobile app, with these repositories: shared, web." in sent
+    assert 'the project "Mobile app", with these repositories: shared, web.' in sent
     assert "--repo ALIAS" in sent and "project list --json" in sent
 
 
@@ -242,18 +243,37 @@ def test_a_scope_holds_at_its_edges(
     cli("next", "--project", "Payments", "--quota", "codex/gpt-5")
     assert quota.call_args.kwargs["project"] == "api"
 
-    # A repository that leaves while someone asks for the loose ones was never one of them.
-    registry = personal.registry
 
-    def leaving() -> object:
-        before = registry()
-        monkeypatch.setattr(personal, "registry", registry)
-        cli("repo", "remove", "api")
-        return before
+def test_a_view_never_mixes_two_moments(
+    repos: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another terminal finishes a change between the two files that a view needs."""
+    cli("project", "create", "Payments", "api")
+    registry, load = personal.registry, repo_groups.load
 
-    monkeypatch.setattr(personal, "registry", leaving)
-    found = {p.alias for p in repo_groups.covered(Scope(project="none"))}
-    assert found == {"web", "shared"}
+    def meanwhile(module: ModuleType, name: str, *commands: tuple[str, ...]) -> None:
+        read = getattr(module, name)
+
+        def once() -> object:
+            before = read()
+            monkeypatch.setattr(personal, "registry", registry)
+            monkeypatch.setattr(repo_groups, "load", load)
+            for command in commands:
+                cli(*command)
+            return before
+
+        monkeypatch.setattr(module, name, once)
+
+    # It leaves while someone asks for the loose ones. It was never one of them.
+    meanwhile(personal, "registry", ("repo", "remove", "api"))
+    assert covered("today", "--project", "none") == {"web", "shared"}
+    # It comes back while someone still holds the earlier list of its project.
+    back = ("repo", "add", str(repos["api"]), "--as", "api")
+    cli(*back)
+    cli("project", "add", "Payments", "api")
+    meanwhile(repo_groups, "load", ("repo", "remove", "api"), back)
+    assert repo_groups.covered(Scope(project="Payments")) == ()
+    assert "api" in repo_groups.listed().ungrouped
 
 
 def test_an_add_under_way_does_not_outlive_its_repository(repos: dict[str, Path]) -> None:
