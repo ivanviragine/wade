@@ -12,10 +12,21 @@ from wade.models.recipe import Settings
 Topic = Literal["ci", "reviews", "merge", "agents", "tasks"]
 
 
+Minutes = Literal[15, 30, 60, 120, 240]
+
+
 class CheckChoice(Settings):
-    every: Literal[15, 30, 60, 120, 240] | None = None  # Minutes. None turns it off.
+    every: Minutes | None = None  # None turns it off.
     topics: tuple[Topic, ...] = Field(("ci", "reviews", "merge", "agents", "tasks"), min_length=1)
     wish: str = Field("", max_length=300)  # What else to look for, in the developer's own words.
+
+
+class CheckChange(Settings):
+    """Only what the developer just changed. Another tab can have changed the rest."""
+
+    every: Minutes | None = None
+    topics: tuple[Topic, ...] = Field((), min_length=1)
+    wish: str = Field("", max_length=300)
 
 
 class CheckRecord(Settings):
@@ -32,7 +43,7 @@ class ReadCheck(Settings):
 
 class SaveCheck(Settings):
     action: Literal["save"]
-    choice: CheckChoice
+    change: CheckChange
 
 
 class RunCheck(Settings):

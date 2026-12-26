@@ -16,11 +16,11 @@ from crossby.models.ai import AIToolID
 from crossby.models.usage import UsageStatus
 
 from tests.integration import test_daily
-from tests.integration.test_briefing import ago
+from tests.integration.test_briefing import ago, changed
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_daily import cli, files, git, github, link_github_issue, pull
 from tests.integration.test_usage_alerts import account, window
-from wade.models.heads_up import CheckChoice
+from wade.models.heads_up import CheckChange, CheckChoice
 from wade.services import ask, heads_up, visits
 from wade.services.cockpit_server import CockpitServer
 from wade.utils import desktop
@@ -82,7 +82,7 @@ def server() -> CockpitServer:
 
 
 def choose(every: int | None = 60, **choice: object) -> None:
-    heads_up._choose(CheckChoice.model_validate({"every": every, **choice}))
+    heads_up._choose(CheckChange.model_validate({"every": every, **choice}))
 
 
 def sent_to(model: Mock) -> dict[str, Any]:
@@ -95,7 +95,7 @@ def test_a_check_points_at_one_verified_piece_of_work(asked: Mock, sent: Mock) -
     with server() as ui, browser(ui) as tab:
         wish = "Tell me about old PRs"
         choice = {"every": 60, "topics": ["ci", "tasks"], "wish": wish}
-        panel = tab.post("/api/check", json={"action": "save", "choice": choice}).json()
+        panel = tab.post("/api/check", json={"action": "save", "change": choice}).json()
         assert panel["choice"] == choice and panel["assistant"] == "claude"
         assert asked.call_count == 0
         panel = tab.post("/api/check", json={"action": "run"}).raise_for_status().json()
@@ -289,7 +289,7 @@ def test_only_an_attended_page_online_can_run_it(asked: Mock) -> None:
             assert tab.post("/api/today").json()["brief"]["check"] is None
     with server() as ui, browser(ui) as tab:
         for choice in ({"every": 1}, {"topics": []}, {"topics": ["code"]}, {"wish": "x" * 301}):
-            body = {"action": "save", "choice": choice}
+            body = {"action": "save", "change": choice}
             assert tab.post("/api/check", json=body).status_code == 400
     assert asked.call_count == 0
 
@@ -306,11 +306,37 @@ def test_it_uses_the_chosen_assistant_or_none(asked: Mock, monkeypatch: pytest.M
         monkeypatch.setattr(ask, "settings", lambda tool=tool: saved(tool))
         with server() as ui, browser(ui) as tab:
             assert problem in tab.post("/api/check", json={"action": "read"}).json()["problem"]
-            body = {"action": "save", "choice": {"every": 60}}
+            body = {"action": "save", "change": {"every": 60}}
             assert problem in tab.post("/api/check", json=body).json()["message"]
             with pytest.raises(heads_up.ConfigError, match=problem):
                 ui.check.run(asked=True)
     assert asked.call_count == 0
+
+
+def test_two_tabs_keep_each_others_choices(asked: Mock) -> None:
+    with server() as ui, browser(ui) as tab:
+
+        def save(**change: object) -> dict[str, Any]:
+            body = {"action": "save", "change": change}
+            found: dict[str, Any] = tab.post("/api/check", json=body).raise_for_status().json()
+            return found["choice"]
+
+        save(every=30, topics=["ci"])
+        save(wish="Old PRs")
+        assert save(topics=["merge"]) == {"every": 30, "topics": ["merge"], "wish": "Old PRs"}
+        assert save(every=None) == {"every": None, "topics": ["merge"], "wish": "Old PRs"}
+
+
+def test_a_tip_never_takes_a_file_name_to_the_assistant(
+    asked: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    both = changed("payroll.csv")
+    github(monkeypatch, [broken(20, files=both), broken(21, files=both)])
+    with server() as ui:
+        assert "payroll.csv" in ui.refresh().brief.tips[0].text
+        ui.check.run(asked=True)
+    assert sent_to(asked)["tips"] == ["PR #20 and PR #21 overlap"]
+    assert "payroll" not in asked.call_args.args[0].prompt
 
 
 def test_every_topic_names_what_the_page_shows(

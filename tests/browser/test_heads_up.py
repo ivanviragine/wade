@@ -6,18 +6,23 @@ import threading
 from typing import Any
 from unittest.mock import Mock
 
-from playwright.sync_api import expect
+import pytest
+from playwright.sync_api import Route, expect
 
 from tests.integration import test_heads_up
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_heads_up import SAID, answer, server
+from wade.providers import checks
 from wade.services import heads_up
 
 project = test_heads_up.project
 asked = test_heads_up.asked
 
 
-def test_a_developer_chooses_what_and_how_often(tab: Any, asked: Mock) -> None:
+def test_a_developer_chooses_what_and_how_often(
+    tab: Any, asked: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(checks, "failures", lambda *_: ())  # The PR's page reads them.
     with server() as ui, browser(ui), tab(ui) as web:
         tips = web.get_by_role("region", name="Tips")
         tips.get_by_role("button", name="Set up").click()
@@ -53,7 +58,7 @@ def test_a_developer_chooses_what_and_how_often(tab: Any, asked: Mock) -> None:
         expect(web.get_by_text("Checking. This can take a minute.")).to_be_visible()
         ready.set()
         expect(web.get_by_text("One thing deserves your attention.")).to_be_visible()
-        expect(web.locator(".found")).to_contain_text(SAID["title"])
+        expect(web.locator(".latest")).to_contain_text(SAID["title"])
         assert asked.call_count == 1
 
         web.locator("#back").click()
@@ -70,11 +75,33 @@ def test_a_developer_chooses_what_and_how_often(tab: Any, asked: Mock) -> None:
         expect(found).to_have_count(0)
 
 
+def test_the_last_of_two_quick_changes_stays(tab: Any, asked: Mock) -> None:
+    with server() as ui, browser(ui), tab(ui) as web:
+        web.get_by_role("button", name="Set up").click()
+        held: list[Route] = []
+
+        def slow(route: Route) -> None:
+            if not held and '"every":60' in (route.request.post_data or ""):
+                held.append(route)
+            else:
+                route.continue_()
+
+        web.route("**/api/check", slow)
+        web.locator(".pill", has_text="1 hour").click()
+        web.locator(".pill", has_text="Off").click()
+        web.wait_for_timeout(500)
+        assert heads_up._load().choice.every is None and len(held) == 1
+        held[0].continue_()
+        expect(web.get_by_text("Saved. The check is off.")).to_be_visible()
+        assert heads_up._load().choice.every is None
+        expect(web.get_by_role("radio", name="Off")).to_be_checked()
+
+
 def test_a_scheduled_heads_up_appears_by_itself(tab: Any, asked: Mock) -> None:
     with server() as ui, browser(ui), tab(ui) as web:
         tips = web.get_by_role("region", name="Tips")
         expect(tips.get_by_role("button", name="Set up")).to_be_visible()
-        heads_up._choose(heads_up.CheckChoice(every=15))
+        heads_up._choose(heads_up.CheckChange(every=15))
         ui.check._next = 0.0
         expect(tips.locator(".heads-up")).to_contain_text(SAID["title"])
         expect(tips).to_contain_text("Checks every 15 minutes")

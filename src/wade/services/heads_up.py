@@ -25,6 +25,7 @@ from wade.models.daily import PullFact
 from wade.models.heads_up import (
     REQUEST,
     Answer,
+    CheckChange,
     CheckChoice,
     CheckPanel,
     CheckRecord,
@@ -97,8 +98,9 @@ def _save(record: CheckRecord) -> None:
         raise personal.PersonalError(f"Cannot save {_SHOWN}.")
 
 
-def _choose(choice: CheckChoice) -> None:
+def _choose(change: CheckChange) -> None:
     with _locked() as record:
+        choice = record.choice.model_copy(update=change.model_dump(exclude_unset=True))
         _save(record.model_copy(update={"choice": choice}))
 
 
@@ -442,7 +444,8 @@ class Watch:
         if all(item.key in told for item in found[:_MOST]):
             return "Nothing new." if found else "Nothing to look at."
         rules = _rules(view)
-        tips = [f"{tip.title}. {tip.text}" for tip in briefing.tips(view.cards, jobs, hidden, now)]
+        # Their texts can name a file, which never leaves this computer.
+        tips = [tip.title for tip in briefing.tips(view.cards, jobs, hidden, now)]
         answer = ask_chat.consult(
             choice,
             _prompt(found, told, record.choice, tips),
@@ -499,9 +502,9 @@ class Watch:
             raise ConfigError("Choose how often to check and at least one thing.") from None
         choice, problem = assistant()
         if isinstance(request, SaveCheck):
-            if request.choice.every and not choice:
+            if request.change.every and not choice:
                 raise ConfigError(problem)
-            _choose(request.choice)
+            _choose(request.change)
             self._note = ""
         elif isinstance(request, RunCheck):
             if not runs:

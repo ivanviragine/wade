@@ -18,6 +18,7 @@ const intervals = {0: "Off", 15: "15 min", 30: "30 min", 60: "1 hour", 120: "2 h
 const problem = error => error.cause === "workflow" ? error.message : "WADE did not confirm this. Try again.";
 // A slow check goes on when someone leaves this page. Coming back shows that it still runs.
 let checking = null;
+let saving = Promise.resolve(); // One change after the other, so the last one stays.
 let page = null;
 
 export function checkPage() {
@@ -35,6 +36,7 @@ function tile(input, tone, name, title, detail) {
 
 function draw(panel) {
   let {choice} = panel;
+  let kept = choice; // What WADE confirmed.
   let turn = 0;
   const said = status();
   const result = div("");
@@ -52,29 +54,30 @@ function draw(panel) {
   };
   // Answers can arrive out of order. Only the last one says what is saved.
   async function save(change) {
-    const before = choice;
     const mine = turn += 1;
     choice = {...choice, ...change};
     show();
     said.className = "muted";
     said.textContent = "Saving…";
     try {
-      const saved = await request("check", {action: "save", choice});
+      const write = saving.then(() => request("check", {action: "save", change}));
+      saving = write.catch(() => {});
+      kept = (await write).choice;
       if (mine !== turn) return;
-      choice = saved.choice;
+      choice = kept;
       said.textContent = !choice.every ? "Saved. The check is off."
         : "Saved. WADE checks every " + often[choice.every] + " while wade ui is open.";
       tell({});
     } catch (error) {
       if (mine !== turn) return;
-      choice = before;
+      choice = kept;
       said.className = "gap";
       said.textContent = problem(error);
     }
     show();
   }
   async function run() {
-    checking ??= request("check", {action: "run"}).finally(() => { checking = null; });
+    checking ??= saving.then(() => request("check", {action: "run"})).finally(() => { checking = null; });
     now.disabled = true;
     now.classList.add("busy");
     said.className = "muted";
@@ -92,7 +95,7 @@ function draw(panel) {
     now.disabled = false;
   }
   const latest = found => {
-    result.className = found.length ? "tips found" : "";
+    result.className = found.length ? "tips latest" : "";
     result.replaceChildren(...found.map(item => headsUp(item)));
   };
 
