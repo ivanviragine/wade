@@ -1276,6 +1276,25 @@ you chose or typed while other tasks update it. A thread or reply that
 arrives after your first look is marked and left unselected. One run takes
 up to 200 findings.
 
+**Suggest what to do** has your **Ask WADE** assistant read up to 20 of these
+conversations with the code around each line. It has to be Claude Code or Codex,
+and the page names it before you click. Each comment then shows one of these, with the reason:
+
+- **Fix**: selected, with a note for the AI tool that will do the work.
+- **Push back**: left out, with a draft of your reply.
+- **Your call**: left out, with what to look at before you decide.
+
+Change any of it. You can also add a note or write a reply without a suggestion.
+Notes go to the writer with the comments, and the question at the start shows them.
+**Post reply** asks once more, then posts exactly that text on GitHub under your
+name, and resolves the thread only if you select that too. WADE stops if someone
+answered first. If GitHub does not confirm a reply, WADE says so and does not send
+it again by itself.
+
+Comments about excluded files stay on your computer, and the page says which ones.
+A suggestion leaves when its conversation gets a reply or the PR gets a new commit.
+WADE does not save suggestions, so they also leave when you stop `wade ui`.
+
 More work on a draft PR marks it ready after its checks, and the question at
 the start says so. If someone returns the PR to draft while the writer is
 working, WADE asks before marking it ready.

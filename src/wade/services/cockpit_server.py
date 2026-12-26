@@ -46,6 +46,7 @@ from wade.services import (
     cockpit_settings,
     cockpit_targets,
     cockpit_tasks,
+    comment_advice,
     heads_up,
     job_alerts,
     job_views,
@@ -117,6 +118,7 @@ _WORK = (
     "/api/alerts",
     "/api/calendar",
     "/api/check",
+    "/api/comments",
     "/api/read",
 )
 _LIMITS = {
@@ -140,6 +142,7 @@ _LIMITS = {
     "/api/read": 3 * 1024 * 1024,  # A long plan to format, escaped.
     "/api/alerts": 4096,
     "/api/check": 4096,
+    "/api/comments": 64 * 1024,  # A long reply, escaped.
     "/api/calendar": 64 * 1024,
     "/api/chat": 2 * 1024 * 1024,  # Eight exchanges and one draft, including JSON escaping.
     "/api/status": 4096,
@@ -164,6 +167,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.alerts = usage_alerts.Watch(self.limits)
         self.actions = job_alerts.Watch(repo)
         self.visits = visits.Log(repo)
+        self.comments = comment_advice.Desk()
         self.check = heads_up.Watch(repo, self.limits, self.actions, refresh=self.refresh)
         # A developer opened this server in a terminal, so its page can approve work.
         self.attended = approval.can_confirm()
@@ -203,6 +207,7 @@ class CockpitServer(ThreadingHTTPServer):
     def server_close(self) -> None:
         self.chat.stop()
         self.check.stop()
+        self.comments.stop()
         super().server_close()
 
     def glance(self) -> Overview:
@@ -309,6 +314,10 @@ class CockpitServer(ThreadingHTTPServer):
             if offline:
                 raise ConfigError("Run wade ui online to watch your AI accounts.")
             return self.alerts.respond(body)
+        elif path == "/api/comments":
+            if offline or not self.attended:
+                raise ConfigError("Run wade ui online in your own terminal for this.")
+            return self.comments.respond(self.view, body)
         elif path == "/api/check":
             return self.check.respond(body, runs=self.attended and not offline)
         else:
@@ -434,7 +443,7 @@ class _Request(BaseHTTPRequestHandler):
                 return self._reply(409)
             try:
                 selected = GuideRequest.model_validate_json(body)
-                read = cockpit.guide if self.path == "/api/guide" else cockpit.findings
+                read = cockpit.guide if self.path == "/api/guide" else ui.comments.findings
                 payload = read(view, selected).model_dump_json()
             except registration.PERSONAL_ERRORS:
                 return self._reply(400)

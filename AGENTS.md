@@ -247,6 +247,13 @@ For v2 corrections, `services/delivery/feedback.py` joins live threads with
 reports for the current PR head. The controller owns the approved selection.
 The writer supplies evidence for each numbered item. Verify the pushed PR
 and check the conversation before and after any authorized resolution.
+`services/comment_advice.py` suggests what to do with open comments, only on the
+developer's click. Check exclusions before the call and name what was not sent. Bind each
+suggestion to the thread's revision, the PR's commit and the exclusions. Require one
+valid answer for every comment sent, keep suggestions in memory only, and never let one select a
+writer or post. It also posts the developer's replies: once, after comparing the
+revision, and confirmed by reading the thread again. Put `Feedback.notes` before the
+untrusted comments in the writer's prompt and show them in the approval.
 Match a live PR to its saved delivery with `Run.matches_pr`. Use
 `records.claims_pr` or `records.pr_runs` for discovery so an interrupted creation can resume
 without granting review or merge permission from the number alone. Pass the full
@@ -351,7 +358,8 @@ that calls the same services as the CLI. A request thread must never grant
 approval, own a writer or write a job record after creating it. Leave answers,
 stops and finishes as private request files for the job to act on. A job owns
 a file lock for its whole life. Check `records.controller_alive`, never a bare
-PID, before treating a run as active. In a job, `ui/prompts.py` turns every
+PID, before treating a run as active. For a job, use `jobs.check` once per view. It
+reads the record again when a job let go of its lock after the first reading. In a job, `ui/prompts.py` turns every
 prompt into a saved question. Explain a choice with `prompts.note` instead of
 `print`. Only a `wade ui` that a developer started in a terminal may start
 jobs. Never pass that permission through an environment variable or a tool.

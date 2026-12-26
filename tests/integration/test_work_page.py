@@ -342,7 +342,8 @@ def talk(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> Conversations:
     site.threads = talk.items
 
     def answer(args: list[str], *, input_text: str, timeout: int) -> Mock:
-        full = "commentsAfter" in input_text or "resolveReviewThread(" in input_text
+        own = ("commentsAfter", "resolveReviewThread(", "addPullRequestReviewThreadReply(")
+        full = any(name in input_text for name in own)
         source = talk.request if full else site
         return source(args, input_text=input_text, timeout=timeout)
 

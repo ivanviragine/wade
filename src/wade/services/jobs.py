@@ -133,6 +133,18 @@ def live(job: Job) -> bool:
     return job.state == "starting" and datetime.now(UTC) - job.created < _STARTING
 
 
+def check(job: Job) -> tuple[Job, bool]:
+    """The record to believe, and whether the action still runs.
+
+    An action saves its result before it lets go of its file. One that is gone without a
+    result may only have ended after we read its record, so read that once more.
+    """
+    if not (running := live(job)) and not job.ended:
+        with suppress(JobError):
+            job = load(job.common, job.id)
+    return job, running
+
+
 def _discard(job: Job) -> None:
     """Every file starts with its job's ID, including an answer that was never read."""
     for directory in (_REQUESTS, _TICKETS, _JOBS):

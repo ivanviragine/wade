@@ -13,6 +13,7 @@ from pydantic import AwareDatetime, Field
 from wade.models.activity import Alias
 from wade.models.availability import Availability, Quota
 from wade.models.brief import Brief
+from wade.models.comment_advice import Suggestion
 from wade.models.continuity import Recovery
 from wade.models.daily import Action, ReportLine, Standup, Work
 from wade.models.job import MOST_FINDINGS, Answer, Fact, FollowUp, JobState, Question
@@ -232,6 +233,8 @@ class Findings(Settings):
     reviewers: str  # Who one more review round would ask, or empty.
     remaining: int
     most: int = MOST_FINDINGS  # For one run.
+    suggestions: tuple[Suggestion, ...] = ()  # What an assistant made of them, if asked.
+    assistant: str = ""  # Who would read them. The page says so before the click.
 
 
 class AccountWindow(Settings):

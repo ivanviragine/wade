@@ -376,6 +376,8 @@
 .heads-up .proof .icon {width:12px; height:12px; margin-right:6px; color:var(--done); stroke-width:3}
 .heads-up .by {display:block; margin-top:2px; color:var(--muted); font-size:12.5px}
 .heads-up.cause {margin:14px 0; padding:14px 16px; border:1px solid var(--focus); border-radius:12px}
+.heads-up.advice {margin:10px 0 2px 26px; padding:12px 14px; border:1px solid var(--line); border-radius:12px}
+.heads-up.advice p {margin:6px 0 2px; color:var(--ink)}
 .prepared {margin-top:12px}
 .prepared textarea {margin:6px 0 12px; field-sizing:content; min-height:92px; max-height:340px}
 .prepared .suggested {margin:4px 0 12px; color:var(--ink); white-space:pre-line; overflow-wrap:anywhere}

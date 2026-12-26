@@ -86,7 +86,7 @@ class Discussion:
             if self.lost:
                 raise subprocess.TimeoutExpired(args, timeout)
             data = {"addComment": {"commentEdge": {"node": item}}}
-        elif "comments(last:" in query:
+        elif "comments(last:50," in query:
             if self.offline:
                 raise subprocess.TimeoutExpired(args, timeout)
             assert values["id"] == "I" and values["before"] in (None, "older")

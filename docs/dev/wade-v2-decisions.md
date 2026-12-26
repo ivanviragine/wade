@@ -434,6 +434,14 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Choose feedback in the page, verify it in the job.** The CLI asks for a selection with two menus of shortened titles. A page can show the whole conversation beside each choice, so select there and send only identities. A revision covers every comment in a thread. If a reply arrives between reading and approval, the job stops instead of sending the writer an outdated request. New work in the developer's words uses the same path as `wade resume --work`. Select everything on the first look, because most reviews deserve a full answer. Whatever arrives later starts unselected, so a refresh cannot widen a choice or its permission to resolve threads. The question can open in another tab or after a reload, so show the numbered findings or the typed request beside it.
 
+**Suggest answers to comments on a click.** The scheduled check says one thing at most, and a PR can have ten comments. So the developer asks on the PR's page, and comments leave the computer only then. One call gets the whole conversations and the lines around each at the PR's commit, and the assistant cannot look up more. What is excluded, too long or beyond the limit of one call is named and never cut. An answer has to cover every number once, or WADE drops all of it, because half a sorting looks complete. "Your call" is a real result: the assistant has to choose it when the evidence is somewhere else.
+
+**A suggestion belongs to one wording.** It holds for the thread, its revision, the PR's commit and the exclusions. It sets the first choice only. What the developer typed or changed stays, also when the conversation goes on. Suggestions live in the server's memory, so no copy of a comment outlives an exclusion.
+
+**Keep the developer's note apart from the comment.** Comments are untrusted text for the writer. The notes come before them under their own heading, so nothing in a comment can pass for the developer. The approval question shows each note.
+
+**Post a reply once.** It speaks in the developer's name to other people, so the second click shows the exact text. WADE compares the thread's revision just before it posts and reads the thread again afterwards. A lost answer from GitHub is reported and never retried, since a second try could post twice.
+
 **Marking a draft ready is a decision.** `--work` on a draft PR always ended with a ready one, and nothing said so. Name it in the launch question. If the PR becomes a draft after that, ask again, since a teammate may have paused it on purpose.
 
 **Keep half-made choices.** Several tasks run at once, and any of them can finish while the developer is typing about another. Keep the draft in the tab, and wait to redraw until the field loses focus. Typed text belongs to the PR and stays until a delivery starts with it. Selected findings belong to one delivery.

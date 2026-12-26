@@ -30,6 +30,12 @@ def committed(root: Path, base: str, head: str, path: str) -> str:
     return _changed(root, f"{base}...{head}", path)
 
 
+def lines(root: Path, head: str, path: str) -> list[str]:
+    """A file at one commit. Nothing if this computer has no such commit or file."""
+    found = _run_git("cat-file", "blob", f"{head}:{path}", cwd=root, check=False, errors="replace")
+    return [] if found.returncode or len(found.stdout) > _MOST else found.stdout.split("\n")
+
+
 def working(root: Path, path: str) -> str:
     """Staged and unstaged edits since the last commit. A new file counts as all of its lines."""
     if changed := _changed(root, "HEAD", path):

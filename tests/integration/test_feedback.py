@@ -37,6 +37,9 @@ def point(n: int) -> dict[str, Any]:
     return {
         "id": f"T{n}",
         "path": "fix.py",
+        "line": 1,
+        "diffSide": "RIGHT",
+        "last": {"nodes": [{"viewerDidAuthor": False}]},
         "isOutdated": False,
         "isResolved": False,
         "viewerCanResolve": True,
@@ -49,6 +52,7 @@ class Conversations:
         self.host = host
         self.items = [point(1)]
         self.writes: list[str] = []
+        self.replies: list[tuple[str, str]] = []
         self.calls = 0
         self.race = ""
         self.start = host.saved().head
@@ -57,15 +61,28 @@ class Conversations:
     def request(self, args: list[str], *, input_text: str, timeout: int) -> Mock:
         payload = json.loads(input_text)
         query, data = payload["query"], payload["variables"]
+        if "addPullRequestReviewThreadReply(" in query:
+            entry = next(i for i in self.items if i["id"] == data["id"])
+            self.replies.append((data["id"], data["body"]))
+            if self.race == "crossed":
+                entry["comments"]["nodes"].append(comment(23))
+            if self.race != "failure":
+                said = {**comment(30), "body": data["body"], "author": {"login": "dev"}}
+                entry["comments"]["nodes"].append(said)
+                entry["last"] = {"nodes": [{"viewerDidAuthor": True}]}
+            if self.race in ("failure", "timeout"):
+                raise subprocess.TimeoutExpired(args, timeout)
+            return Mock(stdout=json.dumps({"data": {}}))
         if "resolveReviewThread(" in query:
             key = data["id"]
             self.writes.append(key)
-            # The mutation must be strictly downstream of both review and push.
-            assert self.host.review.call_count > 0
-            assert self.host.pull["headRefOid"] != self.start
-            assert candidate.branch_tip(self.host.root, "wade/42") == self.host.pull["headRefOid"]
+            if key not in dict(self.replies):  # The developer can resolve what they answered.
+                # The mutation must be strictly downstream of both review and push.
+                head = self.host.pull["headRefOid"]
+                assert self.host.review.call_count > 0 and head != self.start
+                assert candidate.branch_tip(self.host.root, "wade/42") == head
             entry = next(i for i in self.items if i["id"] == key)
-            if self.race != "failure":
+            if self.race not in ("failure", "unresolved"):
                 entry.update(isResolved=True, viewerCanResolve=False)
             if self.race == "during":
                 entry["comments"]["nodes"].append(comment(22))
