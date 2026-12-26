@@ -20,9 +20,10 @@ from tests.integration.test_briefing import ago, changed
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_daily import cli, files, git, github, link_github_issue, pull
 from tests.integration.test_usage_alerts import account, window
+from wade.models.activity import Exclusions
 from wade.models.heads_up import CheckChange, CheckChoice
 from wade.models.reading import FailedCheck, FailedChecks
-from wade.services import ask, briefing, cockpit, heads_up, visits
+from wade.services import ask, briefing, cockpit, heads_up, personal, visits
 from wade.services.cockpit_server import CockpitServer
 from wade.utils import desktop
 from wade.utils.desktop import idle  # The real one.
@@ -616,6 +617,32 @@ def test_output_about_an_excluded_file_stays_here(
         [row] = sent_to(asked)["subjects"]
         assert [check["name"] for check in row["failed"]["checks"]] == ["lint"]
         assert row["failed"]["not_shown"] == ["tests", "deploy"]
+
+
+@pytest.mark.parametrize(
+    ("rule", "text"),
+    [
+        ("private docs/**", 'Error in "private docs/pay.py": internal values'),
+        ("private docs/**", "https://ci/w/private%20docs/pay.py"),
+        ("private docs/**", "cat private\\ docs/pay.py"),
+        ("private docs/", "C:\\work\\private docs\\pay.py"),
+        ("secret*.txt", "Cannot open secret plan (2).txt."),
+        ("**/keys/*.pem", "/home/runner/work/app/keys/my key.pem:1"),
+        ("caf\u00e9/**", 'diff "a/caf\\303\\251/pay.py"'),
+        ("private/**", '{"log": "one\\nprivate/pay.py"}'),
+        ("[a-c] b/", "in a b/pay.py"),
+        ("**/", "anything/pay.py"),
+    ],
+)
+def test_an_excluded_name_is_found_however_it_is_written(rule: str, text: str) -> None:
+    assert personal.names_excluded(text, Exclusions(paths=("other/**", rule)))
+
+
+def test_other_names_leave_the_output_readable() -> None:
+    rules = Exclusions(paths=("private/**", "*.pem", ".env", "docs/*/keys.txt"))
+    text = "private method, myprivate/x, src/private_api.py:1, .env.example, docs/keys.txt, x.pems"
+    assert not personal.names_excluded(text, rules)
+    assert not personal.names_excluded(text, Exclusions())
 
 
 def test_who_ignores_ci_sends_no_output(asked: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
