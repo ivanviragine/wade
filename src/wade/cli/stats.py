@@ -5,7 +5,8 @@ from __future__ import annotations
 import typer
 
 from wade.cli.activity import personal_errors
-from wade.cli.daily import Json, Offline, Repo
+from wade.cli.daily import Json, Offline
+from wade.cli.scopes import Repo
 from wade.models.outcomes import Counts
 from wade.services import outcomes
 from wade.ui.console import literal

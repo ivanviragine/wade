@@ -9,7 +9,8 @@ import typer
 from crossby.models.ai import AIToolID, EffortLevel
 
 from wade.cli.activity import personal_errors
-from wade.cli.daily import Offline, Repo
+from wade.cli.daily import Offline
+from wade.cli.scopes import Project, Repo, chosen
 from wade.services import ask, usage_alerts
 from wade.ui.console import literal
 
@@ -70,22 +71,24 @@ def config_usage_alerts(
 def ask_cmd(
     question: str | None = typer.Argument(None, help="Opening question for the assistant."),
     repo: Repo = None,
+    project: Project = None,
     tool: Tool = None,
     model: Model = None,
     effort: Effort = None,
     as_json: bool = typer.Option(False, "--json", help="Read the shortlist without starting AI."),
     offline: Offline = False,
 ) -> None:
-    """Discuss priorities across registered projects. Tool overrides last one session."""
+    """Discuss priorities across registered repositories. Tool overrides last one session."""
+    scope = chosen(repo, project)
     with personal_errors():
         if as_json:
             if any(value is not None for value in (tool, model, effort, question)):
-                raise typer.BadParameter("Use --json with only --repo or --offline.")
-            typer.echo(ask.briefing(repo, offline=offline).model_dump_json(exclude_none=True))
+                raise typer.BadParameter("Use --json with only --repo, --project or --offline.")
+            typer.echo(ask.briefing(scope, offline=offline).model_dump_json(exclude_none=True))
             return
         if offline:
             raise typer.BadParameter("Use --offline with --json to read without launching AI.")
-        alias = ask.launch_scope(repo)
+        scope = ask.launch_scope(scope)
         view = ask.settings() if tool is None else None
         if view and not view.default:
             if not view.tools:
@@ -96,7 +99,5 @@ def ask_cmd(
             typer.echo("Choose No to use this tool just once. Ctrl+C cancels the launch.")
             ask.configure(ask.select(tool, None, None))
         choice = ask.select(tool, model, effort, view.default if view else None)
-        typer.echo(
-            literal(f"WADE · via {ask.describe(choice)} · {alias or 'all registered projects'}")
-        )
-        raise typer.Exit(ask.launch(choice, alias, question))
+        typer.echo(literal(f"WADE · via {ask.describe(choice)} · {ask.name_of(scope)}"))
+        raise typer.Exit(ask.converse(choice, scope, question))

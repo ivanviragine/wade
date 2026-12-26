@@ -11,6 +11,7 @@ import wade
 from wade.cli.activity import activity_app, import_app, repo_app
 from wade.cli.admin import admin_app
 from wade.cli.ask import ask_cmd, config_ask, config_usage_alerts
+from wade.cli.board import board_app
 from wade.cli.cockpit import ui_cmd
 from wade.cli.continuity import park_cmd, resume_cmd
 from wade.cli.daily import (
@@ -180,8 +181,9 @@ app.add_typer(
     name="task",
     rich_help_panel="Task Management",
 )
-app.add_typer(project_app, name="project", rich_help_panel="Task Management")
+app.add_typer(board_app, name="board", rich_help_panel="Task Management")
 app.add_typer(repo_app, name="repo", rich_help_panel="Daily work")
+app.add_typer(project_app, name="project", rich_help_panel="Daily work")
 app.add_typer(activity_app, name="activity", rich_help_panel="Daily work")
 app.add_typer(import_app, name="import", rich_help_panel="Daily work")
 app.command("i", hidden=True)(implement_cmd)

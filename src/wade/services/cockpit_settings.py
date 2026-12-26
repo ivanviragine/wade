@@ -40,7 +40,6 @@ from wade.models.workflow import RecipeCopy, RecipeView, TaskTrial
 from wade.services import (
     ai_choices,
     approval,
-    daily,
     jobs,
     personal,
     preferences,
@@ -67,7 +66,7 @@ def opened() -> tuple[Path, Path] | None:
 
 def projects(repo: str | None) -> Workspace:
     registry = personal.registry()
-    selected = (daily.selection(repo, registry),) if repo is not None else registry.projects
+    selected = (personal.selection(repo, registry),) if repo is not None else registry.projects
     items = [
         LocalProject(
             key=r.alias,

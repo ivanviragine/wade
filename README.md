@@ -59,7 +59,8 @@ The installer for the published package still installs v1.
 | Start working in this conversation and checkout | `wade start PAY-142` |
 | Inspect yesterday's work | `wade status` or `wade resume --pr 107 --json` |
 | Prepare a standup | `wade standup` |
-| Compare priorities across projects | `wade ask "Who can I unblock before lunch?"` |
+| Compare priorities across repositories | `wade ask "Who can I unblock before lunch?"` |
+| [See one group of repositories](#group-repositories-into-projects) | `wade today --project Payments` |
 | Capture a task as you work | **Ask WADE** on any page or “file a bug for this” in your coding tool |
 | Start with a small issue | `wade implement 42 --preview` then `wade 42` |
 | Investigate first | `wade plan --issue 42` |
@@ -863,6 +864,36 @@ Run `wade activity on --repo payments` to restart.
 Omit `--repo` for the machine switch. Switching
 it on preserves per-repository opt-outs. Explicit commands still work.
 `wade repo remove payments` stops tracking without deleting history or work.
+
+### Group repositories into projects
+
+A project is a name for repositories that belong together. It only narrows what
+you see. Trackers, recipes, exclusions and permissions stay with each
+repository. A shared library can be in several projects.
+
+```bash
+wade project create Payments api web shared-ui
+wade project create "Mobile app" ios shared-ui --color violet
+wade project list
+wade today --project Payments
+wade standup --project "Mobile app"
+```
+
+The names after the project are the aliases from `wade repo list`, or `.` for
+this repository. Use `add` and `remove` to change them later, and `rename`,
+`color` or `delete` for the project itself. Nothing here unregisters a
+repository or touches its files.
+
+`status`, `today`, `next`, `standup`, `day-plan`, `week-plan`, `ask`, `jobs` and
+`activity sync` accept `--project`. Use it instead of `--repo`. `--project none`
+shows the repositories without a project. `activity sync` imports the commits of
+all of them, and `jobs stop ID --project NAME` only stops an action of that
+project. Everything else that changes something, such as creating a task, takes
+one repository.
+
+Your projects are in `~/.wade/personal/projects.json` on this computer. The
+commands for a [GitHub Projects board](#github-projects-v2) are now under
+`wade board`. Their earlier names under `wade project` still work.
 
 ### Bring over a DALE history
 
@@ -1888,7 +1919,7 @@ directly. For Fish use `wade shell-init --shell fish | source`.
 
 ## GitHub Projects v2
 
-`wade project items`, `rank`, `pick`, and `sync` operate on one explicit user or
+`wade board items`, `rank`, `pick`, and `sync` operate on one explicit user or
 organization board and require `provider.name: github`. A board item has its
 own identity and fields. Changing an issue’s status is a separate command.
 Only `sync --apply` can update existing numeric fields. It shows the affected
@@ -1957,14 +1988,14 @@ same rules. Renames, ambiguous names, stale IDs, unknown nested settings and
 null sections fail explicitly. Setup preserves your settings and leaves the board and fields alone.
 
 ```bash
-wade project items --columns repository,number,title,impact --sort impact:desc --json
-wade project items --filter 'priority=high' --label bug --assignee octocat
-wade project rank --repository my-org/my-repo --limit 10 --json
-wade project pick --count 2 --json
-wade project sync --dry-run --json
-wade project sync --apply --json
+wade board items --columns repository,number,title,impact --sort impact:desc --json
+wade board items --filter 'priority=high' --label bug --assignee octocat
+wade board rank --repository my-org/my-repo --limit 10 --json
+wade board pick --count 2 --json
+wade board sync --dry-run --json
+wade board sync --apply --json
 # A complete CLI target overrides the configured target:
-wade project items --owner octocat --owner-kind user --number 3 --hostname github.com
+wade board items --owner octocat --owner-kind user --number 3 --hostname github.com
 ```
 
 Filters are exact `alias=value`, repeatable with AND semantics; quote shell spaces.

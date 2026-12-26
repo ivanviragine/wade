@@ -472,7 +472,8 @@ See [browser attachment tests](testing.md#test-browser-attachment).
 
 ## GitHub Projects v2 commands
 
-`cli/project.py` exposes items/rank/pick/sync as thin parsers/renderers.
+`cli/board.py` exposes items/rank/pick/sync as thin parsers/renderers. The
+earlier names under `wade project` stay as hidden aliases.
 `services/project_service.py` resolves the optional top-level `github_projects`
 configuration and schema, evaluates deterministic fixed-bound scoring/filtering,
 counts the complete WIP pool before candidate filters, and orchestrates explicit

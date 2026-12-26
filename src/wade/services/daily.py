@@ -12,7 +12,7 @@ from wade.config.status import meaning
 from wade.git.activity import worktree_paths
 from wade.git.checkout import checkout_locations, origin_repository, snapshot
 from wade.git.repo import GitError
-from wade.models.activity import Evidence, Location, Registration, Registry
+from wade.models.activity import Evidence, Location, Registration
 from wade.models.config import ProviderID
 from wade.models.continuity import Checkout, PullRequestKey, Recovery, Snapshot, TaskKey
 from wade.models.daily import (
@@ -26,6 +26,7 @@ from wade.models.daily import (
     PullFact,
     Work,
 )
+from wade.models.repo_groups import Scope
 from wade.providers import daily as provider
 from wade.services import (
     activity,
@@ -35,6 +36,7 @@ from wade.services import (
     daily_sources,
     personal,
     project_setup,
+    repo_groups,
     scope_check,
     status_hints,
 )
@@ -860,16 +862,6 @@ def _mark_unblocked(
             work.unblocked = max(found, key=lambda row: row[0])[1]
 
 
-def selection(alias: str, state: Registry | None = None) -> Registration:
-    if alias != ".":
-        return personal.by_alias(alias, state)
-    _, common = checkout_locations(Path.cwd())
-    here = personal.registration(common, state)
-    if not here:
-        raise personal.PersonalError("Register this checkout first with wade repo add .")
-    return here
-
-
 def start(path: Path, task_id: str) -> Work:
     """Stay in this checkout and use the same status evidence as the daily views."""
     before = datetime.now(UTC)
@@ -911,7 +903,7 @@ def _handoff(facts: ProjectFacts, base: str, status: str, deadline: float) -> bo
 
 
 def collect(
-    alias: str | None = None,
+    scope: Scope | str | None = None,
     *,
     offline: bool = False,
     starting: Association | None = None,
@@ -921,8 +913,7 @@ def collect(
     every_open_pull: bool = False,
 ) -> Daily:
     day = day or date.today()
-    state = personal.registry()
-    projects = (selection(alias, state),) if alias is not None else state.projects
+    state, projects = repo_groups.select(scope)
     coverage = []
     valid = []
     deadline = time.monotonic() + seconds

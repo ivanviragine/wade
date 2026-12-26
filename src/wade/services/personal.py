@@ -58,6 +58,18 @@ def by_alias(alias: str, state: Registry | None = None) -> Registration:
     raise PersonalError(f"Unknown repository {alias!r}. Run wade repo list.")
 
 
+def selection(alias: str, state: Registry | None = None) -> Registration:
+    from wade.git.checkout import checkout_locations
+
+    if alias != ".":
+        return by_alias(alias, state)
+    _, common = checkout_locations(Path.cwd())
+    here = registration(common, state)
+    if not here:
+        raise PersonalError("Register this checkout first with wade repo add .")
+    return here
+
+
 def tracker(project: Registration) -> Tracker | None:
     """A personal connection is scoped to this registration, never to delivery."""
     from wade.config.loader import ConfigError, is_delivery_file

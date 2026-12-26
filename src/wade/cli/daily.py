@@ -10,8 +10,10 @@ from typing import Annotated, Literal
 import typer
 
 from wade.cli.activity import personal_errors
+from wade.cli.scopes import Project, Repo, chosen
 from wade.models.availability import Interval, Quota
 from wade.models.daily import Action, Coverage, Standup
+from wade.models.repo_groups import Scope
 from wade.services import (
     availability,
     daily,
@@ -24,9 +26,6 @@ from wade.services import (
 )
 from wade.ui.console import literal
 
-Repo = Annotated[
-    str | None, typer.Option("--repo", help="One registered alias or . for this repo.")
-]
 Offline = Annotated[bool, typer.Option("--offline", help="Use local and cached evidence only.")]
 Json = Annotated[bool, typer.Option("--json", help="Output structured evidence.")]
 
@@ -90,6 +89,8 @@ def unlink_cmd() -> None:
 
 def _coverage(sources: tuple[Coverage, ...]) -> list[str]:
     if not sources:
+        if personal.registry().projects:
+            return ["No repositories in this view. See wade project list."]
         return ["No registrations. Run wade repo add PATH."]
     lines = []
     for item in sources:
@@ -108,10 +109,15 @@ def _show_coverage(sources: tuple[Coverage, ...]) -> None:
         typer.echo(f"  {text}")
 
 
-def status_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = False) -> None:
+def status_cmd(
+    repo: Repo = None,
+    project: Project = None,
+    offline: Offline = False,
+    as_json: Json = False,
+) -> None:
     """Refresh worktrees, checkpoints, tasks, PRs and review evidence."""
     with personal_errors():
-        data = daily.collect(repo, offline=offline)
+        data = daily.collect(chosen(repo, project), offline=offline)
         if as_json:
             typer.echo(data.model_dump_json())
             return
@@ -192,10 +198,15 @@ def _attention(action: Action) -> str:
     return label
 
 
-def today_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = False) -> None:
+def today_cmd(
+    repo: Repo = None,
+    project: Project = None,
+    offline: Offline = False,
+    as_json: Json = False,
+) -> None:
     """Show what needs attention and explain the first choice."""
     with personal_errors():
-        data = daily.collect(repo, offline=offline)
+        data = daily.collect(chosen(repo, project), offline=offline)
         if as_json:
             typer.echo(data.model_dump_json(exclude={"work": daily_views.ended_earlier(data)}))
             return
@@ -233,6 +244,7 @@ def _show_quota(value: Quota) -> None:
 
 def next_cmd(
     repo: Repo = None,
+    project: Project = None,
     offline: Offline = False,
     as_json: Json = False,
     minutes: int | None = typer.Option(
@@ -250,8 +262,12 @@ def next_cmd(
 ) -> None:
     """Explain the first actionable choice from today without starting work."""
     with personal_errors():
-        data = daily.collect(repo, offline=offline)
+        data = daily.collect(chosen(repo, project), offline=offline)
         free = free or hours is not None
+        if project is not None:
+            # An account can depend on the repository, so never check it for another one than these.
+            repo = next((row.project for row in data.coverage), None)
+            quota = quota if repo else None
         choice = time_planning.next_action(
             data,
             repo=repo,
@@ -298,33 +314,35 @@ Hours = Annotated[str, typer.Option("--hours", help="Local working hours, HH:MM-
 
 def day_plan_cmd(
     repo: Repo = None,
+    project: Project = None,
     day: Day = None,
     hours: Hours = availability.DEFAULT_HOURS,
     offline: Offline = False,
     as_json: Json = False,
 ) -> None:
     """Suggest work for one day using free/busy availability."""
-    _plan(False, repo, day, hours, offline, as_json)
+    _plan(False, chosen(repo, project), day, hours, offline, as_json)
 
 
 def week_plan_cmd(
     repo: Repo = None,
+    project: Project = None,
     day: Day = None,
     hours: Hours = availability.DEFAULT_HOURS,
     offline: Offline = False,
     as_json: Json = False,
 ) -> None:
     """Fit work into the weekdays of a seven-day window."""
-    _plan(True, repo, day, hours, offline, as_json)
+    _plan(True, chosen(repo, project), day, hours, offline, as_json)
 
 
 def _plan(
-    week: bool, repo: str | None, day: str | None, hours: str, offline: bool, as_json: bool
+    week: bool, scope: Scope | None, day: str | None, hours: str, offline: bool, as_json: bool
 ) -> None:
     with personal_errors():
         start = date.fromisoformat(day) if day else date.today()
         report = time_planning.plan(
-            daily.collect(repo, offline=offline),
+            daily.collect(scope, offline=offline),
             week=week,
             start=start,
             hours=hours,
@@ -433,6 +451,7 @@ def _report(report: Standup, style: str) -> None:
 
 def standup_cmd(
     repo: Repo = None,
+    project: Project = None,
     offline: Offline = False,
     as_json: Json = False,
     plan: Annotated[
@@ -452,7 +471,7 @@ def standup_cmd(
         raise typer.BadParameter("Use YYYY-MM-DD.", param_hint="--date") from None
     with personal_errors():
         style = style or personal.registry().standup_format or "plain"
-        view = daily.collect(repo, day=report_day, offline=offline)
+        view = daily.collect(chosen(repo, project), day=report_day, offline=offline)
         report = daily_views.standup(view, tuple(plan or ()))
         if as_json or style == "json":
             typer.echo(report.model_dump_json())

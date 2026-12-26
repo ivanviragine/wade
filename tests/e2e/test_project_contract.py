@@ -133,7 +133,7 @@ def test_read_paths_single_json_document_and_zero_mutations(
 def test_piped_consent_does_not_change_the_board(
     e2e_repo: Path, mock_gh_cli: MockGhCli, project_board: Path
 ) -> None:
-    result = _run(["project", "sync", "--apply", "--json"], e2e_repo, input_text="y\n")
+    result = _run(["board", "sync", "--apply", "--json"], e2e_repo, input_text="y\n")
     assert result.returncode != 0 and "separate terminal" in result.stderr
     assert not json.loads(mock_gh_cli["state_file"].read_text())["projects"]["writes"]
 
@@ -141,8 +141,8 @@ def test_piped_consent_does_not_change_the_board(
 def test_apply_matches_preview_fractional_json_and_second_apply_noops(
     e2e_repo: Path, mock_gh_cli: MockGhCli, project_board: Path
 ) -> None:
-    preview = _parse_json_output(_run(["project", "sync", "--json"], e2e_repo).stdout)
-    first = _run(["project", "sync", "--apply", "--json"], e2e_repo, confirmed=True)
+    preview = _parse_json_output(_run(["board", "sync", "--json"], e2e_repo).stdout)
+    first = _run(["board", "sync", "--apply", "--json"], e2e_repo, confirmed=True)
     assert first.returncode == 0, first.stderr
     applied = _parse_json_output(first.stdout)
     assert [(o["item_id"], o["field_id"], o["new"]) for o in applied["operations"]] == [
@@ -157,7 +157,7 @@ def test_apply_matches_preview_fractional_json_and_second_apply_noops(
     assert len(writes) == 4 and any(
         w["number"] == 33.333333 and isinstance(w["number"], float) for w in writes
     )
-    second = _run(["project", "sync", "--apply", "--json"], e2e_repo, confirmed=True)
+    second = _run(["board", "sync", "--apply", "--json"], e2e_repo, confirmed=True)
     assert second.returncode == 0 and all(
         o["status"] == "noop" for o in _parse_json_output(second.stdout)["operations"]
     )
@@ -182,7 +182,7 @@ def test_apply_drift_or_partial_failure_truthful_nonzero(
     state = json.loads(mock_gh_cli["state_file"].read_text())
     state["projects"][mode] = True if mode == "drift_before_apply" else 1
     mock_gh_cli["state_file"].write_text(json.dumps(state))
-    result = _run(["project", "sync", "--apply", "--json"], e2e_repo, confirmed=True)
+    result = _run(["board", "sync", "--apply", "--json"], e2e_repo, confirmed=True)
     assert result.returncode == 1, result.stderr
     payload = _parse_json_output(result.stdout)
     assert not payload["success"] and [o["status"] for o in payload["operations"]] == statuses
@@ -195,7 +195,7 @@ def test_valid_empty_board_and_invalid_paths_never_write(
     state = json.loads(mock_gh_cli["state_file"].read_text())
     state["projects"]["items"] = []
     mock_gh_cli["state_file"].write_text(json.dumps(state))
-    result = _run(["project", "rank", "--json"], e2e_repo)
+    result = _run(["board", "rank", "--json"], e2e_repo)
     assert result.returncode == 0 and _parse_json_output(result.stdout)["rows"] == []
     for args in (
         ["sync", "--apply", "--dry-run"],
@@ -208,7 +208,7 @@ def test_valid_empty_board_and_invalid_paths_never_write(
     config["provider"] = {"name": "markdown"}
     (e2e_repo / ".wade.yml").write_text(yaml.safe_dump(config))
     _git(["commit", "-m", "Set board policy", "--", ".wade.yml"], e2e_repo)
-    result = _run(["project", "items", "--json"], e2e_repo)
+    result = _run(["board", "items", "--json"], e2e_repo)
     assert result.returncode == 1 and "provider.name: github" in result.stderr
     assert not any(
         json.loads(line)["query"].startswith("mutation")
@@ -222,7 +222,7 @@ def test_issue_backed_numeric_output_refuses_before_any_mutation(
     state = json.loads(mock_gh_cli["state_file"].read_text())
     state["projects"]["fields"][-1]["isIssueField"] = True
     mock_gh_cli["state_file"].write_text(json.dumps(state))
-    result = _run(["project", "sync", "--apply", "--json"], e2e_repo, confirmed=True)
+    result = _run(["board", "sync", "--apply", "--json"], e2e_repo, confirmed=True)
     assert result.returncode == 1 and result.stdout == ""
     assert "project-owned" in result.stderr
     requests = [json.loads(line) for line in project_board.read_text().splitlines()]
@@ -240,7 +240,7 @@ def test_human_apply_preserves_external_title_and_write_outcomes(
     if partial_failure:
         state["projects"]["fail_write_at"] = 1
     mock_gh_cli["state_file"].write_text(json.dumps(state))
-    result = _run(["project", "sync", "--apply"], e2e_repo, confirmed=True)
+    result = _run(["board", "sync", "--apply"], e2e_repo, confirmed=True)
     assert result.returncode == (1 if partial_failure else 0)
     assert "Handle [/bold]" in result.stdout and "confirmed" in result.stdout
     if partial_failure:
@@ -258,7 +258,7 @@ def test_default_pick_preserves_canonical_repository_case_without_mutations(
     for item in state["projects"]["items"]:
         item["content"]["repository"]["nameWithOwner"] = "Test/E2E-Project"
     mock_gh_cli["state_file"].write_text(json.dumps(state))
-    result = _run(["project", "pick", "--json"], e2e_repo)
+    result = _run(["board", "pick", "--json"], e2e_repo)
     assert result.returncode == 0, result.stderr
     assert [row["item"]["repository"] for row in _parse_json_output(result.stdout)["rows"]] == [
         "Test/E2E-Project"
@@ -277,8 +277,8 @@ def test_generic_repository_pick_filter_overrides_current_repository(
     for item in state["projects"]["items"]:
         item["content"]["repository"]["nameWithOwner"] = "Other/Repo"
     mock_gh_cli["state_file"].write_text(json.dumps(state))
-    generic = _run(["project", "pick", "--filter", "repository=other/repo", "--json"], e2e_repo)
-    dedicated = _run(["project", "pick", "--repository", "other/repo", "--json"], e2e_repo)
+    generic = _run(["board", "pick", "--filter", "repository=other/repo", "--json"], e2e_repo)
+    dedicated = _run(["board", "pick", "--repository", "other/repo", "--json"], e2e_repo)
     assert generic.returncode == dedicated.returncode == 0
     selected = _parse_json_output(generic.stdout)["rows"]
     assert selected == _parse_json_output(dedicated.stdout)["rows"] and len(selected) == 1
@@ -305,8 +305,8 @@ def test_assignee_login_case_keeps_complete_wip_count_and_selection(
         }
     state["projects"]["values"]["I2"][1].update(optionId="DOING", name="Doing")
     mock_gh_cli["state_file"].write_text(json.dumps(state))
-    canonical = _run(["project", "pick", "--assignee", "Dev", "--json"], e2e_repo)
-    lower = _run(["project", "pick", "--assignee", "dev", "--json"], e2e_repo)
+    canonical = _run(["board", "pick", "--assignee", "Dev", "--json"], e2e_repo)
+    lower = _run(["board", "pick", "--assignee", "dev", "--json"], e2e_repo)
     assert canonical.returncode == lower.returncode == 0
     expected = _parse_json_output(canonical.stdout)
     assert _parse_json_output(lower.stdout) == expected

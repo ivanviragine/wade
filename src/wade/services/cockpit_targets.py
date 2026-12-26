@@ -18,7 +18,6 @@ from wade.models.run import PlanRun
 from wade.services import (
     associations,
     cockpit_actions,
-    daily,
     daily_views,
     delivery_preview,
     personal,
@@ -32,7 +31,7 @@ _CHANGED = "Work changed. Refresh this task first."
 
 
 def places(repo: str | None) -> tuple[Registration, ...]:
-    return (daily.selection(repo),) if repo else personal.registry().projects
+    return (personal.selection(repo),) if repo else personal.registry().projects
 
 
 def place(repo: str | None, alias: str) -> Registration:

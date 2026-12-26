@@ -9,8 +9,9 @@ from contextlib import suppress
 import typer
 
 from wade.cli.activity import personal_errors
-from wade.cli.daily import Offline, Repo
-from wade.services import daily, job_views, time_planning
+from wade.cli.daily import Offline
+from wade.cli.scopes import Repo
+from wade.services import job_views, personal, time_planning
 from wade.services.cockpit_server import CockpitServer
 
 
@@ -29,7 +30,7 @@ def ui_cmd(
     """Open today's work, project settings, standup and Crossby usage in the local browser."""
     with personal_errors():
         if repo is not None:
-            daily.selection(repo)
+            personal.selection(repo)
         if quota is not None:
             time_planning.quota(quota, offline=True)  # Validate before opening the browser.
         with CockpitServer(repo, offline=offline, quota=quota) as ui:

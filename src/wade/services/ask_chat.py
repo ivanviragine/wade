@@ -182,7 +182,7 @@ def answer(repo: str | None, turn: Turn, cancel: threading.Event, limits: Limits
     if not turn.question.strip():
         raise ConfigError("Enter a question.")
     ask.adapter_for(turn.choice)
-    fixed = daily.selection(repo).alias if repo else None
+    fixed = personal.selection(repo).alias if repo else None
     if fixed and turn.repo and fixed != turn.repo:
         raise ConfigError("Use this page's repository.")
     scope = fixed or turn.repo

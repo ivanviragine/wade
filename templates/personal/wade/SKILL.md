@@ -28,7 +28,7 @@ For “file this bug” or “create a task”, follow [Create a task in this co
 
 ## Read the day
 
-- `status` shows branches, tasks, PRs and checks. Use `--repo .` for “here” in any view or `--repo ALIAS` for a named project. Keep that scope even if a registration is missing.
+- `status` shows branches, tasks, PRs and checks. Use `--repo .` for “here” in any view or `--repo ALIAS` for a named repository. For a group of repositories that the developer named, use `--project NAME` on `status`, `today`, `next`, `standup`, `day-plan` and `week-plan`. `project list --json` shows the names. On request, change them with `project create`, `add`, `remove`, `rename` or `delete`. That only changes what the developer sees. Keep that scope even if a registration is missing.
 - `today` shows what needs attention. Use `status` to find earlier merges omitted from Today. `next` recommends one action. Let the developer choose whether to act.
 - For a short gap, use `next --minutes N`. Use `next --free` for the current or next calendar block. For quota questions use `next --quota TOOL/MODEL` with the specified target. Leave unknown readings unknown and keep the requested tool.
 - `day-plan` and `week-plan` fit estimated tasks into free time. Show unscheduled work and missing availability. Treat these as suggestions. Only include explicit commitments in standup. If the developer wants Calendar, relay `calendar connect --credentials FILE` with the installed command above. Keep the downloaded file and connection credentials out of the conversation.

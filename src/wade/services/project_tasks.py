@@ -29,7 +29,6 @@ from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
 from wade.services import (
     approval,
     associations,
-    daily,
     delivery_preview,
     jobs,
     personal,
@@ -67,7 +66,7 @@ def project(path: Path, *, repo: str | None = None, extra: Exclusions | None = N
 
     `extra` holds filters that are not committed yet, for a view that already honors them.
     """
-    selected = daily.selection(repo) if repo is not None else None
+    selected = personal.selection(repo) if repo is not None else None
     root = primary_checkout(selected.root if selected else path)
     checkout = snapshot(root).checkout
     if selected:
@@ -273,7 +272,7 @@ _DRAFTS = (*personal.PERSONAL, "task-drafts")
 
 
 def _chat_project(repo: str) -> Registration:
-    selected = daily.selection(repo)
+    selected = personal.selection(repo)
     if not selected.chat_tasks:
         raise ValueError(
             "In-tool task creation is off. To enable it, review "
