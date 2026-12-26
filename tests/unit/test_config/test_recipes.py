@@ -249,7 +249,7 @@ def test_wade_uses_its_own_project_contract() -> None:
     root = Path(__file__).resolve().parents[3]
     project = parse_settings((root / ".wade.yml").read_bytes())
     assert project.provider.name == "github"
-    assert project.checks.timeout_seconds == 3600
+    assert project.checks.timeout_seconds == 5400
     assert "./scripts/check-all.sh" in project.checks.code
     assert (root / "scripts/check-all.sh").is_file()
     for tier in Complexity:
