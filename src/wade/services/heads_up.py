@@ -130,11 +130,25 @@ def _claim(now: datetime, *, asked: bool) -> bool:
         return True
 
 
-def _remember(key: str) -> bool:
+def _mark(item: Subject) -> str:
+    return " ".join((item.key, *item.runs))
+
+
+def _stands(mark: str, item: Subject) -> bool:
+    """Another failure beside the known ones is no news. A new attempt of one of them is."""
+    key, *runs = mark.split(" ")
+    return key == item.key and set(runs) <= set(item.runs)
+
+
+def _told(record: CheckRecord, item: Subject) -> bool:
+    return any(_stands(mark, item) for mark in record.told)
+
+
+def _remember(item: Subject) -> bool:
     with _locked() as record:
-        if key in record.told:
+        if _told(record, item):
             return False
-        _save(record.model_copy(update={"told": (*record.told, key)[-_KEPT:]}))
+        _save(record.model_copy(update={"told": (*record.told, _mark(item))[-_KEPT:]}))
         return True
 
 
@@ -301,7 +315,8 @@ def subjects(
             number = card.work.pr_number
             title, details = briefing.name_of(card.work, card.subject), _details(card)
             # Each red commit can have another cause, so it is news for someone who wants to know.
-            heads = [pull.head for pull in card.work.pulls if choice.explains and _red(pull)]
+            red = [pull for pull in card.work.pulls if choice.explains and _red(pull)]
+            heads = [pull.head for pull in red]
             found.append(
                 Subject(
                     key=_key(title, facts, details, "work", card.work.project, card.key, *heads),
@@ -312,6 +327,7 @@ def subjects(
                     label=f"Open PR #{number}" if number else "Open task",
                     sources=_sources(card),
                     work=card.key,
+                    runs=tuple(briefing.digest(run) for pull in red for run in pull.failed),
                 )
             )
     return tuple(found)
@@ -378,10 +394,14 @@ def _evidence(number: int, failed: FailedChecks, rules: Sequence[Exclusions]) ->
     return {"pr": number, "checks": rows, "not_shown": more}
 
 
-def _seen(failed: FailedChecks) -> str:
+def _seen(failed: FailedChecks) -> tuple[str, ...]:
     """GitHub gives every attempt of a job its own address."""
-    parts = sorted(f"{c.name} {c.result} {c.url} {c.on_base}" for c in failed.checks)
-    return briefing.digest("checks", failed.head, *parts)
+    return tuple(
+        sorted(
+            briefing.digest("check", failed.head, c.name, c.result, c.url, c.on_base)
+            for c in failed.checks
+        )
+    )
 
 
 def _advice(fix: Fix, failed: FailedChecks, tool: AIToolID) -> Advice | None:
@@ -391,8 +411,14 @@ def _advice(fix: Fix, failed: FailedChecks, tool: AIToolID) -> Advice | None:
         return None
     if not all(project_tasks.one_line(line) for line in (cause, *instruction.split("\n")) if line):
         return None
+    checks = _seen(failed)
     return Advice(
-        head=failed.head, seen=_seen(failed), by=tool, cause=cause, instruction=instruction
+        head=failed.head,
+        seen=briefing.digest(*checks),
+        checks=checks,
+        by=tool,
+        cause=cause,
+        instruction=instruction,
     )
 
 
@@ -495,15 +521,19 @@ class Watch:
             choice = _load().choice
         except personal.PersonalError:
             return ()
-        now = {item.key for item in subjects(view.cards, jobs, choice, datetime.now(UTC))}
-        return tuple(item for item in kept if item.key in now and item.key not in hidden)
+        now = subjects(view.cards, jobs, choice, datetime.now(UTC))
+        return tuple(
+            item
+            for item in kept
+            if item.key not in hidden and any(_stands(item.mark, work) for work in now)
+        )
 
     def advise(self, failed: FailedChecks) -> FailedChecks:
-        """Only what was said about this attempt of these checks on this commit."""
+        """Only while every failure it explains is still there, on this commit."""
         with self._lock:
             kept = [item.advice for item in self._kept if item.advice]
-        now = (failed.head, _seen(failed))
-        advice = next((a for a in kept if (a.head, a.seen) == now), None)
+        now = set(_seen(failed))
+        advice = next((a for a in kept if a.head == failed.head and set(a.checks) <= now), None)
         return failed.model_copy(update={"advice": advice})
 
     def _nobody(self) -> bool:
@@ -573,7 +603,11 @@ class Watch:
         known = subjects(view.cards, jobs, record.choice, now)
         every = tuple(item for item in known if _answered(view, item))
         hidden = visits.dismissed()
-        told = {*record.told, *hidden}
+        told = {
+            item.key
+            for item in every
+            if _told(record, item) or briefing.digest(_mark(item)) in hidden
+        }
         found = _batch(every, told)
         if all(item.key in told for item in found):
             if not found and known:
@@ -599,11 +633,12 @@ class Watch:
             return "Your work changed during the check."
         if not asked and _load().choice.every is None:
             return ""  # They turned it off meanwhile.
-        if not _remember(subject.key):
+        if not _remember(subject):
             return "Nothing new."
         read, _ = failures.get(subject.key, (None, {}))
         item = HeadsUp(
-            key=subject.key,
+            key=briefing.digest(mark := _mark(subject)),
+            mark=mark,
             at=datetime.now(UTC),
             by=choice.tool,
             projects=subject.projects,
@@ -635,7 +670,8 @@ class Watch:
             return False  # A repository was registered again or moved.
         view, jobs = self._refresh(), job_views.recent(self._repo).jobs
         now = subjects(view.cards, jobs, _load().choice, datetime.now(UTC))
-        return any(item.key == subject.key and _answered(view, item) for item in now)
+        mark = _mark(subject)
+        return any(_stands(mark, item) and _answered(view, item) for item in now)
 
     def respond(self, body: bytes, *, runs: bool) -> CheckPanel:
         try:

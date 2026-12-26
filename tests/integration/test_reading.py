@@ -317,3 +317,13 @@ def test_find_an_editor_by_its_command_or_application(
     assert found and found[:2] == ["open", "-a"] and found[2].endswith("Cursor.app")
     monkeypatch.setattr(editors.sys, "platform", "linux")
     assert editors._command("cursor", "Cursor") is None
+
+
+def test_each_failed_attempt_in_a_rollup_has_its_own_name() -> None:
+    def run(number: int, conclusion: str | None) -> dict[str, Any]:
+        return {"databaseId": number, "conclusion": conclusion}
+
+    status = {"context": "deploy", "state": "FAILURE", "createdAt": "2026-12-25T10:00:00Z"}
+    rows = [run(3, "TIMED_OUT"), run(2, "CANCELLED"), run(1, "SUCCESS"), run(4, None), {}, status]
+    assert checks.attempts(rows) == ("run 3", "status deploy 2026-12-25T10:00:00Z")
+    assert checks.attempts([run(2, "CANCELLED"), {**status, "state": "PENDING"}]) == ("run 2",)

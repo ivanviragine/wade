@@ -338,8 +338,8 @@ click starts. It needs an attended online server and the interval and topics tha
 the developer saved. Send it facts from the current view, never bodies, comments
 or paths, and output of failed checks only after they turned `logs` on. Accept only
 the number of a subject that was sent, check exclusions and facts again after the
-call, and never save the text of an answer. Its `Advice` holds for one commit and
-one attempt of the checks, and only a click by the developer can send it to a writer.
+call, and never save the text of an answer. Its `Advice` holds for one commit
+while each failed run it explains is still the last attempt, and only a click by the developer can send it to a writer.
 Resolve browser selections against the current view in
 `services/cockpit_actions.py`. It binds each launch or resume to a typed
 `JobRequest`. A single status action uses `task_status` with the displayed

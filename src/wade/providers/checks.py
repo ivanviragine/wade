@@ -66,6 +66,17 @@ def _names(repository: str, head: str) -> tuple[list[dict[str, Any]], list[dict[
     return real or red, [row for row in statuses if row.get("state") in ("failure", "error")]
 
 
+def attempts(rows: list[dict[str, Any]]) -> tuple[str, ...]:
+    """A name for each failure in a PR's GraphQL rollup, which lists the last attempt only."""
+    red = [row for row in rows if str(row.get("conclusion")).lower() in _FAILED]
+    real = [row for row in red if row["conclusion"] != "CANCELLED"]
+    names = [f"run {row['databaseId']}" for row in real or red]
+    for row in rows:
+        if row.get("state") in ("FAILURE", "ERROR"):
+            names.append(f"status {row['context']} {row['createdAt']}")
+    return tuple(sorted(names))
+
+
 def _known(repository: str, base: str) -> set[str]:
     """Names only. Without them, the failures of this change are still worth reading."""
     try:

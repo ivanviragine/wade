@@ -1185,7 +1185,7 @@ leaves out the output of a check that mentions an excluded file. With that, the
 heads-up names the likely cause and the PR's page shows a prepared fix. Edit it
 and select **Fix CI with this**, and WADE asks before it starts. On a PR that
 WADE did not deliver, **Copy fix** takes it to another tool. The suggestion
-leaves when the PR gets a new commit or its checks run again.
+leaves when the PR gets a new commit or one of those checks runs again.
 
 If the heads-up can't wait and you are not looking at the page, it also arrives
 as a desktop notification. The switch for notifications about actions covers it.

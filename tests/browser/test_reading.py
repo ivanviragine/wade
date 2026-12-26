@@ -96,6 +96,7 @@ def advise(ui: CockpitServer) -> None:
     ui.check._kept = (
         HeadsUp(
             key="0",
+            mark="0",
             at=datetime.now(UTC),
             by=AIToolID.CLAUDE,
             projects=("client",),

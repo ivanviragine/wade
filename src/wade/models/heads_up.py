@@ -93,12 +93,14 @@ class Subject(Settings):
     sources: tuple[str, ...] = ()  # Who knows about it. None for an action on this computer.
     work: str | None = None
     job: str | None = None
+    runs: tuple[str, ...] = ()  # The failed checks, for someone who wants to know why.
 
 
 class HeadsUp(Settings):
     """An assistant's opinion beside the facts it is about."""
 
     key: str
+    mark: str = Field(exclude=True)  # What it was about.
     at: AwareDatetime
     by: AIToolID
     projects: tuple[str, ...]

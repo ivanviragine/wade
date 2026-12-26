@@ -1039,9 +1039,11 @@ step usually names the cause, but it is text from other programs and can hold
 private data. So it has its own switch, off at first. Code picks at most two PRs
 and sends whole excerpts with the names of what did not fit. A log can mention an
 excluded file, so the output of such a check stays here. The assistant cannot look
-up more. Its cause and its instruction belong to one commit and one attempt
-of the checks, and disappear with them. The instruction lands in a text field.
-Only the developer can send it, and the usual question still follows.
+up more. Its cause and its instruction belong to one commit and to the runs that
+failed. A new attempt of one of them ends the heads-up and is news. Another check
+that fails later is not, because CI often reports one failure many times. The
+instruction lands in a text field. Only the developer can send it, and the usual
+question still follows.
 
 **A heads-up is never saved.** Only digests of what was said stay on disk, so a new
 exclusion leaves no copy behind. A restart loses what was on screen, and the next

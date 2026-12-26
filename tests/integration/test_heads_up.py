@@ -22,7 +22,7 @@ from tests.integration.test_daily import cli, files, git, github, link_github_is
 from tests.integration.test_usage_alerts import account, window
 from wade.models.heads_up import CheckChange, CheckChoice
 from wade.models.reading import FailedCheck, FailedChecks
-from wade.services import ask, cockpit, heads_up, visits
+from wade.services import ask, briefing, cockpit, heads_up, visits
 from wade.services.cockpit_server import CockpitServer
 from wade.utils import desktop
 from wade.utils.desktop import idle  # The real one.
@@ -550,7 +550,7 @@ def test_dismissed_work_is_never_offered_again(asked: Mock) -> None:
     with server() as ui:
         only = CheckChoice(topics=("ci",))
         [subject] = heads_up.subjects(ui.refresh().cards, [], only, datetime.now(UTC))
-        visits.dismiss(subject.key)
+        visits.dismiss(briefing.digest(heads_up._mark(subject)))
         ui.check.run(asked=True)
         assert ui.check.status().note == "Nothing new." and asked.call_count == 0
     assert git("status", "--short") == ""
@@ -646,6 +646,49 @@ def test_a_new_red_commit_deserves_a_new_look(asked: Mock, monkeypatch: pytest.M
         ui.check.run(asked=True)
         [second] = ui.refresh().brief.heads_up
         assert second.advice and second.advice.head == head
+
+
+@pytest.mark.parametrize("dismissed", [False, True])
+def test_a_new_attempt_of_a_failed_check_deserves_a_new_look(
+    dismissed: bool, asked: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened = ago(hours=3)
+
+    def ci(*runs: int) -> FailedChecks:
+        """The same commit, with these runs as the last attempt of each check that failed."""
+        pr = broken(createdAt=opened)
+        rows = [{"databaseId": run, "conclusion": "FAILURE"} for run in runs]
+        rows.append({"databaseId": 99, "conclusion": "SUCCESS"})
+        last = {"oid": pr["headRefOid"], "statusCheckRollup": {"contexts": {"nodes": rows}}}
+        github(monkeypatch, [{**pr, "runs": {"nodes": [{"commit": last}]}}])
+        found = tuple(
+            FailedCheck(name=f"job {run % 10}", result="failed", log="E", url=f"/{run}")
+            for run in runs
+        )
+        failing(monkeypatch, *found)
+        return FailedChecks(head=pr["headRefOid"], checks=found)
+
+    choose(None, topics=("ci",), logs=True)
+    asked.return_value = answer({**SAID, "fix": FIX})
+    with server() as ui:
+        ci(1)
+        ui.check.run(asked=True)
+        [first] = ui.refresh().brief.heads_up
+        # A slower check fails as well. The first failure still has the same cause.
+        failed = ci(1, 2)
+        assert ui.refresh().brief.heads_up == (first,)
+        assert ui.check.advise(failed).advice == first.advice
+        ui.check.run(asked=True)
+        assert ui.check.status().note == "Nothing new." and asked.call_count == 1
+        if dismissed:
+            visits.dismiss(first.key)
+        # Someone ran the first one again.
+        failed = ci(11, 2)
+        assert not ui.refresh().brief.heads_up and not ui.check.advise(failed).advice
+        asked.return_value = answer({**SAID, "fix": {**FIX, "cause": "Another cause."}})
+        ui.check.run(asked=True)
+        [again] = ui.refresh().brief.heads_up
+        assert asked.call_count == 2 and again.advice and again.advice.cause == "Another cause."
 
 
 @pytest.mark.parametrize(

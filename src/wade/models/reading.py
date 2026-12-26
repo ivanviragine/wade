@@ -82,6 +82,7 @@ class Advice(Settings):
 
     head: str
     seen: str  # A digest of the failed checks it read. A new attempt has others.
+    checks: tuple[str, ...] = Field((), exclude=True)  # One digest for each of them.
     by: AIToolID
     cause: str
     instruction: str  # Empty when nothing in this change can fix it.
