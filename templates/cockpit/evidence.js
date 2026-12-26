@@ -1,13 +1,14 @@
 // What WADE observed and where it came from.
 import {request} from "./api.js";
 import {copyButton, div, el, link, muted, subhead, tag, when} from "./dom.js";
-import {sources, state} from "./state.js";
+import {chosen, sources, state} from "./state.js";
 
-export function coverage() {
+export function coverage(project = "") {
   const rows = el("section","panel panel-body", subhead("sources","Evidence by repository"),
     muted("Refresh checks the sources again. Cached observations keep their original timestamps."));
   if (!sources().length) rows.append(muted("Register a checkout with wade repo add ."));
   for (const s of sources()) {
+    if (project && s.project !== project) continue;
     rows.append(div("source", div("", el("strong","",s.project + " · " + s.source), muted(when(s.at)),
       ...s.gaps.map(gap => el("p", "gap", gap))),
       tag(s.state === "current" && s.gaps.length ? "incomplete" : s.state,
@@ -16,12 +17,19 @@ export function coverage() {
   return rows;
 }
 
-// The last working day never changes today. Read it once with each reading of the work.
-const earlier = new WeakMap();
-export function pastDays() {
+// The panel and the full page share a single report for each repository and refresh.
+const reports = new WeakMap();
+export function readStandup(draw) {
   const now = state.data;
-  if (!earlier.has(now)) earlier.set(now, request("standup").then(({days}) => days));
-  return earlier.get(now);
+  const project = chosen() || null;
+  if (!reports.has(now)) reports.set(now, new Map());
+  const cache = reports.get(now);
+  if (!cache.has(project)) cache.set(project, request("standup", {project}));
+  // Never render or copy the combined update while waiting for one project.
+  const initial = project ? [] : now.standup.observed;
+  draw([], initial, project ? "Reading standup…" : "Reading the last working day…");
+  cache.get(project).then(({days, today}) => draw(days, today),
+    () => draw([], initial, "Could not read standup. Refresh to try again."));
 }
 
 // "PR #7" says more than its address does. The address stays on the link.
@@ -41,18 +49,15 @@ export const update = (days, today) => [...days.map(({day, observed}) => dayName
   today.length && (days.length ? "Today\n" : "") + bullets(today)].filter(Boolean).join("\n\n");
 
 export function standup() {
-  const today = state.data.standup.observed;
   const panel = el("section", "panel panel-body");
   const part = (name, lines) => el("section", "section", el("h3", "", name), ...lines.map(line => div("entry",
     el("p", "", line.text), div("refs", ...line.evidence.map(source)))));
-  const draw = (days, note) => {
+  readStandup((days, today, note) => {
     const text = update(days, today);
     panel.replaceChildren(div("between", subhead("standup", "Your update"), text ? copyButton(text, "Copy update") : ""),
       ...days.map(({day, observed}) => part(dayName(day), observed)),
       today.length ? part("Today", today) : note || days.length ? "" : muted("Nothing to report in the last week."),
       note ? muted(note) : "");
-  };
-  draw([], "Reading the last working day…");
-  pastDays().then(days => draw(days), () => draw([], "Could not read the last working day. Refresh to try again."));
-  return div("layout", panel, coverage());
+  });
+  return div("layout", panel, coverage(chosen()));
 }

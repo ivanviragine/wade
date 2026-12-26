@@ -120,7 +120,7 @@ function render() {
   }
   $("#back").hidden = !parent;
   $("#date").hidden = Boolean(parent) || ["settings", "plans", "tasks"].includes(page);
-  $("#filters").hidden = projects().length < 2 || !["today", "tasks", "plans", "usage"].includes(page);
+  $("#filters").hidden = projects().length < 2 || !["today", "standup", "tasks", "plans", "usage"].includes(page);
   $("#ask").hidden = false;
   $("#ask-setup").hidden = page !== "settings";
   leaveWork();
@@ -177,7 +177,7 @@ const ask = initChat(() => {
   if (page === "task" || page === "plan-task") return {name: "Task", project: key, task: more, subject: title.textContent, project_tracker: true};
   if (page === "plan") return {name: "Plan", project: key, subject: title.textContent};
   if (page === "tasks" || page === "new-task") return {name: title.textContent, project: taskProject(), project_tracker: true};
-  return {name: title.textContent, project: ["today", "plans", "usage"].includes(page) ? chosen() : null};
+  return {name: title.textContent, project: ["today", "standup", "plans", "usage"].includes(page) ? chosen() : null};
 });
 $("#refresh").onclick = () => {
   if (state.page === "settings" && !editor.reset()) return;

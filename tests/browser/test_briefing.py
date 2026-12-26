@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
-from playwright.sync_api import expect
+from playwright.sync_api import Route, expect
 
 from tests.integration import test_daily
 from tests.integration.test_briefing import ago, changed
@@ -24,6 +26,111 @@ project = test_daily.project
 def left(**time: float) -> None:
     looked = Visit(looked=datetime.now(UTC) - timedelta(**time))
     visits._save(lambda _: Visits(pages={"": looked}))
+
+
+@pytest.fixture
+def two_projects(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    other = project.parent / "second"
+    git("clone", "-q", str(project), str(other))
+    git("-C", str(other), "remote", "set-url", "origin", "https://github.com/acme/second")
+    cli("repo", "add", "--as", "client")
+    cli("repo", "add", str(other), "--as", "second")
+    # Each repository has a different last working day.
+    when = datetime.now(UTC)
+    pages = {}
+    for number, name in enumerate(("client", "second"), start=17):
+        when -= timedelta(days=1)
+        while when.astimezone().weekday() > 4:
+            when -= timedelta(days=1)
+        rows = []
+        for n, title, at in (
+            (number, f"{name} release", datetime.now(UTC)),
+            (number - 10, f"{name} earlier", when),
+        ):
+            rows.append(
+                pull(
+                    n,
+                    title=title,
+                    headRefName=f"topic-{n}",
+                    headRepository={"nameWithOwner": f"acme/{name}"},
+                    url=f"https://github.com/acme/{name}/pull/{n}",
+                    state="MERGED",
+                    createdAt=at.isoformat(),
+                    mergedAt=at.isoformat(),
+                    changes={"nodes": []},
+                )
+            )
+        repo = {
+            "nameWithOwner": f"acme/{name}",
+            "defaultBranchRef": {"name": "main"},
+            **test_daily.listed(rows),
+            "issues": {"nodes": []},
+        }
+        pages[name] = json.dumps({"data": {"viewer": {"login": "dev"}, "repository": repo}})
+
+    def answer(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        name = next(arg[5:] for arg in cmd if arg.startswith("name="))
+        return subprocess.CompletedProcess(cmd, 0, pages[name])
+
+    monkeypatch.setattr("wade.providers.daily.run", answer)
+    left(hours=2)
+
+
+def test_return_acknowledges_only_the_selected_repository(two_projects: None, tab: Any) -> None:
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        expect(web.locator("#fresh")).to_contain_text("Updated")
+        summary = web.get_by_role("region", name="Since you left")
+        events = summary.locator(".event")
+        expect(events).to_have_count(2)
+        web.locator("#repo").select_option("client")
+        expect(events).to_have_count(1)
+        expect(summary).to_contain_text("client release")
+        with web.expect_response("**/api/brief"):
+            summary.get_by_role("button", name="Got it").click()
+        expect(summary).to_be_hidden()
+        web.locator("#repo").select_option("second")
+        expect(summary).to_contain_text("second release")
+        web.reload()
+        expect(web.locator("#fresh")).to_contain_text("Updated")
+        expect(events).to_have_count(1)
+        expect(summary).to_contain_text("second release")
+        summary.get_by_role("button", name="Got it").click()
+        expect(summary).to_be_hidden()
+
+
+def test_standup_display_and_copy_follow_the_repository(two_projects: None, tab: Any) -> None:
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        expect(web.locator("#fresh")).to_contain_text("Updated")
+        web.evaluate("""() => Object.defineProperty(navigator, "clipboard", {
+            value: {writeText: async text => window.copied = text}
+        })""")
+        repo = web.locator("#repo")
+        view = web.locator("#view")
+        expect(view.locator(".digest")).to_contain_text("client release")
+        held: list[Route] = []
+        web.route("**/api/standup", held.append, times=1)
+        repo.select_option("second")
+        expect(view).to_contain_text("Reading standup")
+        expect(view.get_by_role("button", name="Copy", exact=True)).to_have_count(0)
+        held.pop().continue_()
+        expect(view.locator(".digest")).to_contain_text("second release")
+        expect(view.locator(".digest")).not_to_contain_text("client release")
+        view.get_by_role("button", name="Copy", exact=True).click()
+        copied = web.evaluate("window.copied")
+        assert "second earlier" in copied and "second release" in copied and "client" not in copied
+        view.get_by_role("button", name="View standup").click()
+        expect(view).to_contain_text("second earlier")
+        expect(view).not_to_contain_text("client")
+        repo.select_option("client")
+        expect(view).to_contain_text("client earlier")
+        expect(view).not_to_contain_text("second release")
+        view.get_by_role("button", name="Copy update").click()
+        copied = web.evaluate("window.copied")
+        assert "client earlier" in copied and "client release" in copied and "second" not in copied
+        repo.select_option("")
+        expect(view).to_contain_text("second release")
+        expect(view).to_contain_text("client release")
 
 
 def test_someone_who_comes_back_sees_what_happened(

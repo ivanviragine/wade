@@ -13,7 +13,8 @@ from datetime import datetime
 from itertools import combinations
 from pathlib import PurePosixPath
 
-from wade.models.brief import Away, Brief, Happened, Tip
+from wade.models.activity import Exclusions
+from wade.models.brief import Away, Brief, Happened, Tip, Visit
 from wade.models.cockpit import Card, JobView
 from wade.models.daily import PullFact, Work
 from wade.models.published import BOT_LOGINS, ReviewSignal
@@ -78,17 +79,29 @@ def _unblocked(cards: Iterable[Card], now: datetime) -> Iterator[Tip]:
         )
 
 
-def _readable(work: Work, paths: Iterable[str]) -> set[str]:
+def _readable(
+    first: Work, second: Work, paths: set[str], rules: dict[str, Exclusions | None]
+) -> list[str]:
     """An excluded file stays out of a tip, also when only one of two checkouts excludes it."""
-    try:
-        rules = [personal.exclusions(project) for project in work.registrations.values()]
-    except personal.PersonalError:
-        return set()
-    return {path for path in paths if rules and all(personal.included(path, r) for r in rules)}
+    if not first.registrations or not second.registrations:
+        return []
+    for alias, project in (first.registrations | second.registrations).items():
+        if alias not in rules:
+            try:
+                rules[alias] = personal.exclusions(project)
+            except personal.PersonalError:
+                rules[alias] = None
+        current = rules[alias]
+        if current is None:
+            return []
+        paths = {path for path in paths if personal.included(path, current)}
+    return sorted(paths)
 
 
 def _overlaps(cards: Iterable[Card], hidden: frozenset[str]) -> Iterator[Tip]:
     """Two open PRs for one branch that change the same files. The second one needs an update."""
+    # Each calculation must see newly excluded files, even on a previously loaded page.
+    rules: dict[str, Exclusions | None] = {}
     targets: dict[tuple[str, str], dict[int, tuple[Card, PullFact]]] = defaultdict(dict)
     for card in cards:
         for pull in card.work.pulls:
@@ -99,16 +112,21 @@ def _overlaps(cards: Iterable[Card], hidden: frozenset[str]) -> Iterator[Tip]:
         for pair in combinations(found.values(), 2):
             # The developer's own PR comes first, because that is the one they can change.
             (card, mine), (other, theirs) = sorted(pair, key=lambda row: not row[1].author)
-            key = _key("overlap", repository, *sorted((mine.key.number, theirs.key.number)))
-            if not mine.author or key in hidden:
+            if not mine.author:
                 continue
             both = {
                 path
                 for path in set(mine.paths) & set(theirs.paths)
                 if not any(PurePosixPath(path).match(name) for name in _GENERATED)
             }
-            files = sorted(_readable(card.work, both) & _readable(other.work, both))
+            if not both:
+                continue
+            files = _readable(card.work, other.work, both, rules)
             if not files or (best and best[0] >= len(files)):
+                continue
+            numbers = sorted((mine.key.number, theirs.key.number))
+            key = _key("overlap", repository, base, numbers, files)
+            if key in hidden:
                 continue
             more = f" and {len(files) - 1} more" if len(files) > 1 else ""
             tip = Tip(
@@ -256,11 +274,16 @@ def brief(
     jobs: Sequence[JobView],
     *,
     hidden: frozenset[str],
-    absence: tuple[datetime, datetime] | None,
+    absence: Visit | None,
     now: datetime,
 ) -> Brief:
-    happened = events(cards, jobs, *absence) if absence else ()
-    return Brief(
-        tips=tips(cards, jobs, hidden, now),
-        away=Away(left=absence[0], events=happened) if absence and happened else None,
-    )
+    away = None
+    if absence and absence.left and absence.back:
+        happened = tuple(
+            event
+            for event in events(cards, jobs, absence.left, absence.back)
+            if not any(project in absence.read_projects for project in event.projects)
+        )
+        if happened:
+            away = Away(left=absence.left, events=happened)
+    return Brief(tips=tips(cards, jobs, hidden, now), away=away)

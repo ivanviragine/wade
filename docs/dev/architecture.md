@@ -247,6 +247,13 @@ available for search, status and dated reports. Use
 `services/time_planning.py` for calendar and quota constraints. Join
 outcomes and usage in `services/outcomes.py` and `services/statistics.py`.
 
+For the cockpit's Standup panel and page, resolve the selected alias against
+the current view before reading its local evidence. `cockpit.standup` groups
+that repository's work and finds its last working day independently. Reuse
+the result for display and copying only within the same refresh and selection.
+`visits.Log` records which repositories the developer acknowledged for this
+absence. A new break starts with no acknowledgments.
+
 ## Planning and delivery
 
 `services/delivery/` owns the managed workflow. Start with

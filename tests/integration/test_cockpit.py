@@ -223,6 +223,8 @@ def test_mixed_daily_work_matches_cli_without_launch_or_write(
     assert {card.work.project for card in scoped.cards} == {"notes"}
     with pytest.raises(ValueError, match="Refresh"):
         cockpit.report(scoped, "client")
+    with pytest.raises(ValueError, match="Refresh"):
+        cockpit.standup(scoped, ".", "client")
 
 
 def test_task_details_join_only_the_matching_review_reports(
@@ -442,12 +444,15 @@ def test_use_a_private_origin_and_explicit_refresh(
                 assert server.view is None
                 assert client.post("/api/unknown").status_code == 404
                 assert client.post("/api/report", json={"project": "only"}).status_code == 409
+                assert client.post("/api/standup", json={}).status_code == 409
                 response = client.post(endpoint)
                 assert response.status_code == 200 and response.json()["offline"]
                 assert client.post("/api/accounts", json={}).status_code == 409
                 probe.assert_not_called()
                 assert "code.py" in response.text and "PRIVATE FILE" not in response.text
                 assert client.post("/api/report", json={"project": str(project)}).status_code == 400
+                assert client.post("/api/standup", json={"project": "missing"}).status_code == 400
+                assert client.post("/api/brief", json={"project": "missing"}).status_code == 400
                 assert (
                     client.post("/api/report", json={"project": "only"}).json()["totals"]["samples"]
                     == 0
