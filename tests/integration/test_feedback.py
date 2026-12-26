@@ -38,6 +38,7 @@ def point(n: int) -> dict[str, Any]:
         "id": f"T{n}",
         "path": "fix.py",
         "line": 1,
+        "diffSide": "RIGHT",
         "last": {"nodes": [{"viewerDidAuthor": False}]},
         "isOutdated": False,
         "isResolved": False,

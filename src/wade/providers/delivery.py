@@ -233,7 +233,7 @@ def ready(pr: Pull) -> None:
 
 
 _THREAD = """
-id path line originalLine isResolved isOutdated viewerCanResolve
+id path line originalLine diffSide isResolved isOutdated viewerCanResolve
 last: comments(last:1) { nodes { viewerDidAuthor } }
 comments(first:50, after:$commentsAfter) {
   pageInfo { hasNextPage endCursor }
@@ -283,7 +283,8 @@ def _thread(pr: Pull, raw: dict[str, Any]) -> FeedbackItem:
         resolved=raw["isResolved"],
         outdated=raw["isOutdated"],
         can_resolve=raw["viewerCanResolve"],
-        line=raw.get("line") or raw.get("originalLine"),
+        # The number of a deleted line belongs to the old file.
+        line=None if raw.get("diffSide") == "LEFT" else raw.get("line") or raw.get("originalLine"),
         answered=any(r.get("viewerDidAuthor") for r in (raw.get("last") or {}).get("nodes", ())),
     )
 

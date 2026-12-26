@@ -138,6 +138,13 @@ def test_a_click_sorts_the_open_comments(
         assert "Check case 9" in row["conversation"]
         # Nothing went to GitHub, and nothing was saved.
         assert not talk.writes and not talk.replies
+        # The line of a deletion counts in the old file, so the new one has no such place.
+        talk.items[0]["diffSide"] = "LEFT"
+        talk.items[0]["comments"]["nodes"].append(comment(11))
+        page.suggest()
+        [row] = sent_to(asked)
+        assert row["line"] is None and row["code"] is None
+        talk.items[0]["diffSide"] = "RIGHT"
         # Without the commit on this computer there is no code, not an empty file.
         talk.items[0]["path"] = "gone.py"
         talk.items[0]["comments"]["nodes"].append(comment(10))

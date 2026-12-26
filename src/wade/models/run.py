@@ -331,7 +331,7 @@ class FeedbackItem(Settings):
     resolved: bool = False
     can_resolve: bool = False
     outdated: bool = False
-    line: int | None = Field(None, exclude_if=unset)  # Where it was written, once outdated.
+    line: int | None = Field(None, exclude_if=unset)  # In the new file, or where it was once.
     answered: bool = Field(False, exclude_if=unset)  # The developer wrote the last comment.
 
 
