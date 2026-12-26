@@ -376,3 +376,18 @@ def test_the_board_commands_keep_their_earlier_names(project: Path) -> None:
     for name in ("items", "rank", "pick", "sync"):
         assert cli("board", name, ok=False) == cli("project", name, ok=False)
     assert app.info.name == "wade"
+
+
+def test_a_name_that_looks_like_exact_repositories_is_only_kept(repos: dict[str, Path]) -> None:
+    """Earlier versions allowed it. One such name must not make every project unreadable."""
+    cli("project", "create", "Payments", "api")
+    cli("project", "create", "Other")
+    text = saved().read_text().replace('"Other"', '"none.deadbeef"')
+    saved().write_text(text)
+    assert "none.deadbeef" in cli("project", "list")
+    for wrong in ("none.deadbeef", "0123456789ab.deadbeef"):
+        assert "look like the ID" in cli("project", "create", wrong, ok=False)
+        assert "look like the ID" in cli("project", "rename", "Payments", wrong, ok=False)
+    other = repo_groups.load().projects[1].id
+    cli("project", "rename", other, "Other")
+    assert "none.deadbeef" not in saved().read_text()

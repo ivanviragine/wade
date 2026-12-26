@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from wade.models.cockpit_ask import AskOperation
-from wade.services import ask, jobs
+from wade.services import ask, jobs, repo_groups
 from wade.utils.hangup import leave_on_hangup
 
 
@@ -17,7 +17,12 @@ def main(job_id: str) -> int:
     asked = job.request
     if job.owner != os.getppid() or not isinstance(asked, AskOperation) or asked.save:
         raise SystemExit("Select Ask WADE in wade ui, or run wade ask.")
-    return ask.converse(asked.choice, asked.scope, asked.question)
+    scope = (
+        repo_groups.bound_repository(asked.project)
+        if asked.project and not asked.repository
+        else asked.scope
+    )
+    return ask.converse(asked.choice, scope, asked.question, registered=asked.registered)
 
 
 if __name__ == "__main__":

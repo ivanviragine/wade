@@ -21,6 +21,7 @@ from tests.integration import test_daily, test_delivery_status, test_pr_coordina
 from tests.integration.test_daily import ORIGIN, cli, git, github, pull, result
 from tests.integration.test_delivery import Host, submitted
 from tests.integration.test_pr_coordination import GitHub, deliver
+from wade.models.cockpit import StandupRequest
 from wade.models.run import Attempt
 from wade.services import cockpit
 from wade.services.cockpit_server import CockpitServer
@@ -223,8 +224,8 @@ def test_mixed_daily_work_matches_cli_without_launch_or_write(
     assert {card.work.project for card in scoped.cards} == {"notes"}
     with pytest.raises(ValueError, match="Refresh"):
         cockpit.report(scoped, "client")
-    with pytest.raises(ValueError, match="Refresh"):
-        cockpit.standup(scoped, ".", "client")
+    with pytest.raises(ValueError, match="Use this page's repository"):
+        cockpit.standup(scoped, ".", StandupRequest(project="client"))
 
 
 def test_task_details_join_only_the_matching_review_reports(
@@ -453,10 +454,8 @@ def test_use_a_private_origin_and_explicit_refresh(
                 assert client.post("/api/report", json={"project": str(project)}).status_code == 400
                 assert client.post("/api/standup", json={"project": "missing"}).status_code == 400
                 assert client.post("/api/brief", json={"project": "missing"}).status_code == 400
-                assert (
-                    client.post("/api/report", json={"project": "only"}).json()["totals"]["samples"]
-                    == 0
-                )
+                exact = {"project": "only", "mark": response.json()["marks"]["only"]}
+                assert client.post("/api/report", json=exact).json()["totals"]["samples"] == 0
                 marker.unlink()
                 assert server.view and "code.py" in server.view.model_dump_json()
                 assert "code.py" not in client.post(endpoint).text
@@ -465,7 +464,7 @@ def test_use_a_private_origin_and_explicit_refresh(
                     failure = client.post(endpoint)
                     assert failure.status_code == status and "PRIVATE" not in failure.text
                 # Another tab keeps working from the last reading. Each use checks it again.
-                report = {"json": {"project": "only"}}
+                report = {"json": exact}
                 assert client.post("/api/report", **report).status_code == 200
                 cli("repo", "remove", "only")
                 assert client.post("/api/report", **report).status_code == 400

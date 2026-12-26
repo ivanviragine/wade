@@ -18,7 +18,7 @@ from crossby.models.usage import AccountUsage, QuotaWindow, UsageStatus
 from tests.integration import test_daily
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_daily import cli
-from wade.services import ask_chat, jobs, personal
+from wade.services import ask_chat, jobs, personal, repo_groups
 from wade.services.cockpit_server import CockpitServer
 
 project = test_daily.project
@@ -205,10 +205,7 @@ def test_lookup_does_not_follow_a_registration_changed_mid_turn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def respond(request: api.AskRequest, **kwargs: object) -> api.AskResult:
-        if "tracker lookup " in request.prompt:
-            assert "unavailable or excluded" in request.prompt
-            assert "Only after timeout." not in request.prompt
-            return reply()
+        assert "tracker lookup " not in request.prompt
         registry = personal.registry()
         [project] = registry.projects
         changed = project.model_copy(update={"hooks": not project.hooks})
@@ -218,7 +215,9 @@ def test_lookup_does_not_follow_a_registration_changed_mid_turn(
     monkeypatch.setattr(api, "ask", respond)
     with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui) as tab:
         ui.attended = True
-        tab.post("/api/chat", json=TURN).raise_for_status()
+        changed = tab.post("/api/chat", json=TURN)
+        assert changed.status_code == 400
+        assert "repositories changed" in changed.json()["message"]
 
 
 def test_untrusted_or_malformed_responses_cannot_execute_or_leak(
@@ -238,8 +237,9 @@ def test_untrusted_or_malformed_responses_cannot_execute_or_leak(
     )
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
         ui.attended = True
+        turn = TURN | {"mark": repo_groups.mark(personal.registry().projects)}
         for _ in range(4):
-            result = tab.post("/api/chat", json=TURN)
+            result = tab.post("/api/chat", json=turn)
             assert result.status_code == 400 and "HIDDEN VALUE" not in result.text
 
 
@@ -287,7 +287,10 @@ def test_task_page_looks_up_the_displayed_project_task_even_with_a_personal_over
     monkeypatch.setattr(api, "ask", ask)
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
         ui.attended = True
-        body = TURN | {"page": page | {"project_tracker": True}}
+        body = TURN | {
+            "page": page | {"project_tracker": True},
+            "mark": repo_groups.mark(personal.registry().projects),
+        }
         tab.post("/api/chat", json=body).raise_for_status()
     prompt = ask.call_args.args[0].prompt
     assert "Details of the delivery." in prompt and "Only after timeout." not in prompt

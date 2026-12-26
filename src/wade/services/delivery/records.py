@@ -7,6 +7,7 @@ import json
 import os
 import re
 from collections.abc import Iterator
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -23,7 +24,7 @@ from wade.models.run import (
     ReviewRequest,
     Run,
 )
-from wade.services import jobs, requirements
+from wade.services import jobs, personal, requirements
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
 
@@ -68,6 +69,12 @@ def claims_pr(run: Run, pr: Pull) -> bool:
 
 def pr_runs(common: Path, pr: Pull, saved: list[Run] | None = None) -> Iterator[Run]:
     return (run for run in (history(common) if saved is None else saved) if claims_pr(run, pr))
+
+
+def require_registered_pr_available(common: Path, pr: Pull) -> None:
+    for repository in personal.registry().projects:
+        if repository.common_dir != common and any(pr_runs(repository.common_dir, pr)):
+            raise DeliveryError("This PR already has a delivery in another registered repository.")
 
 
 def plan(common: Path, plan_id: str) -> PlanRun | None:
@@ -189,6 +196,10 @@ def _same_pr(left: Run, right: Run) -> bool:
 
 
 def conflict(proposal: Run) -> Run | None:
+    scaffold = proposal.preview.scaffold
+    selected = proposal.pr or (scaffold.pr if scaffold else None)
+    confirmed = proposal.publication.confirmed
+    node = confirmed.node_id if confirmed else scaffold.node_id if scaffold else None
     for other in history(proposal.common):
         if other.phase == "published" and not busy(other):
             continue
@@ -199,12 +210,53 @@ def conflict(proposal: Run) -> Run | None:
             or other.preview.key == proposal.preview.key
             or _same_pr(proposal, other)
         ):
+            if proposal.adoption and selected and other.pr:
+                actual = other.publication.confirmed
+                if selected != other.pr or (node and actual and node != actual.node_id):
+                    raise DeliveryError("This checkout already has a delivery for a different PR.")
             return other
     return None
 
 
+def active_task_elsewhere(
+    common: Path, task: TaskKey, *, adopting: PullRequestKey | None = None
+) -> bool:
+    """A saved live controller also owns the task when it came from a terminal."""
+    for repository in personal.registry().projects:
+        if repository.common_dir == common:
+            continue
+        for run in history(repository.common_dir):
+            if run.preview.key != task or not busy(run):
+                continue
+            if adopting and run.adoption and run.pr and run.pr != adopting:
+                continue
+            return True
+    return False
+
+
+def claim_lock(common: Path) -> AbstractContextManager[None]:
+    return safe_state.hold_state_file(common, ("delivery",), "claim.lock")
+
+
 def claim(run: Run, *, resume: bool = False) -> Run:
     """Serialize just the claim. Independent branches can use the same base."""
+    before = personal.registration(run.common)
+    if before is None:
+        # Standalone delivery needs no home job state. Registration cannot overtake its save.
+        with personal.legacy_registry_lock(), claim_lock(run.common):
+            if (before := personal.registration(run.common)) is None:
+                return _claim_here(run, resume=resume)
+    with jobs.launching(Path.home()), personal.registry_lock(), claim_lock(run.common):
+        if personal.registration(run.common) != before:
+            raise DeliveryError("Registration changed. Start again from this checkout.")
+        adopting = run.pr if run.adoption else None
+        if adopting and run.publication.confirmed:
+            require_registered_pr_available(run.common, run.publication.confirmed)
+        jobs.require_task_available(run.common, run.preview.key, adopting=adopting)
+        return _claim_here(run, resume=resume)
+
+
+def _claim_here(run: Run, *, resume: bool) -> Run:
     with file_lock(run.common / ".wade/delivery", create_parent=False):
         other = conflict(run)
         if other and not (resume and other.id == run.id and not busy(other)):

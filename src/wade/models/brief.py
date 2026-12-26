@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, Field
+from pydantic import AwareDatetime, BeforeValidator, Field
 
 from wade.models.activity import Alias
 from wade.models.heads_up import CheckStatus, HeadsUp
@@ -16,10 +16,13 @@ class Tip(Settings):
 
     key: str  # Dismisses this tip. It names no work, because it stays on this computer.
     kind: Literal["quiet", "unblocked", "overlap", "cleanup"]
-    projects: tuple[str, ...]
+    projects: tuple[str, ...] | None  # None for a conversation about every repository.
+    marks: dict[str, str] = Field(default_factory=dict)
     title: str
     text: str
     label: str
+    # It also needs one of these in view. Two clones can each exclude the other one's PR.
+    also: tuple[str, ...] = ()
     at: AwareDatetime | None = None
     work: str | None = None  # The card to open, or
     job: str | None = None  # the running action.
@@ -39,7 +42,8 @@ class Happened(Settings):
         "unblocked",
     ]
     at: AwareDatetime
-    projects: tuple[str, ...]
+    projects: tuple[str, ...] | None
+    marks: dict[str, str] = Field(default_factory=dict)
     title: str
     text: str
     work: str | None = None
@@ -52,6 +56,7 @@ class Away(Settings):
 
 
 class Brief(Settings):
+    registered: str = ""
     tips: tuple[Tip, ...] = ()  # Best first. The page shows a few of them.
     away: Away | None = None
     heads_up: tuple[HeadsUp, ...] = ()  # Newest first.
@@ -61,14 +66,25 @@ class Brief(Settings):
 class BriefRequest(Settings):
     dismiss: str | None = Field(None, pattern=r"^[a-f0-9]{16}$")
     read: AwareDatetime | None = None  # The start of the absence shown on the page.
-    project: Alias | None = None
+    projects: tuple[Alias, ...] | None = None  # The ones on the page. None is all of them.
+    marks: dict[Alias, str] | None = None
+    registered: str | None = None  # Registry shown by an unrestricted view.
+
+
+def _alone(value: object) -> object:
+    return (value,) if isinstance(value, str) else value  # An earlier WADE saved a flat list.
+
+
+_Shown = Annotated[tuple[Alias, ...], BeforeValidator(_alone)]
 
 
 class Visit(Settings):
     looked: AwareDatetime  # The last time that someone looked at a page.
     left: AwareDatetime | None = None  # Their last absence, until they are done with it.
     back: AwareDatetime | None = None
-    read_projects: tuple[Alias, ...] = ()  # Only for this absence in the combined view.
+    # The repositories that were on screen together at each "Got it" of this absence.
+    read_projects: tuple[_Shown, ...] = ()
+    read_marks: tuple[tuple[str, ...], ...] = ()
 
 
 class Visits(Settings):

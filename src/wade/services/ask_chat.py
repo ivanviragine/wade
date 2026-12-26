@@ -23,6 +23,7 @@ from wade.models.ask_chat import (
     Busy,
     Draft,
     Lookup,
+    Page,
     RecipeTools,
     Reference,
     Reply,
@@ -31,17 +32,20 @@ from wade.models.ask_chat import (
     Turn,
 )
 from wade.models.cockpit import Outcome
+from wade.models.daily import Daily, Work
 from wade.models.recipe import Participant, ResolvedRecipe, ReviewChoice
+from wade.models.repo_groups import Scope
 from wade.models.run import Attempt
 from wade.models.task import Complexity
 from wade.services import (
     account_limits,
     ask,
     cockpit_actions,
-    cockpit_targets,
     daily,
+    daily_views,
     personal,
     project_tasks,
+    repo_groups,
 )
 from wade.services.account_limits import Limits
 from wade.services.delivery import runtime
@@ -176,6 +180,26 @@ def _recipes(
     return found
 
 
+def _work_page(page: Page, view: Daily) -> Page:
+    """Use only work read by this conversation, even when the browser shows a wider view."""
+    matches: dict[str, list[Work]] = {key: [] for key in page.work}
+    for work in view.work:
+        for key in cockpit_actions.addresses(work):
+            if key in matches:
+                matches[key].append(work)
+    for found in matches.values():
+        if len(found) == 1:
+            work = found[0]
+            return Page(
+                name="Work",
+                project=work.project,
+                subject=daily_views.subject(work)[:350],
+                task=work.task.key.task_id if work.task else None,
+                pr=work.pr_number,
+            )
+    return Page(name="Work")
+
+
 def answer(repo: str | None, turn: Turn, cancel: threading.Event, limits: Limits) -> Reply:
     if turn.choice.tool not in SUPPORTED:
         raise ConfigError("Choose Claude Code or Codex for chat.")
@@ -183,29 +207,51 @@ def answer(repo: str | None, turn: Turn, cancel: threading.Event, limits: Limits
         raise ConfigError("Enter a question.")
     ask.adapter_for(turn.choice)
     fixed = personal.selection(repo).alias if repo else None
-    if fixed and turn.repo and fixed != turn.repo:
+    if fixed and (turn.group or turn.repo not in (None, fixed)):
         raise ConfigError("Use this page's repository.")
-    scope = fixed or turn.repo
-    projects = {item.alias: item for item in cockpit_targets.places(scope)}
+    scope = Scope(repo=fixed or turn.repo, project=turn.group)
+    projects = {item.alias: item for item in repo_groups.covered(scope)}
+    if turn.repo and turn.mark != repo_groups.mark(projects.values()):
+        # What was said so far must not reach another repository that took its name.
+        raise ConfigError(f"{turn.repo} is another repository now. Refresh, then start a new chat.")
+    if (
+        not fixed
+        and not turn.repo
+        and not turn.group
+        and turn.mark != repo_groups.mark(projects.values())
+    ):
+        raise ConfigError("Your repositories changed meanwhile. Refresh, then ask again.")
     if turn.page.project and turn.page.project not in projects:
-        raise ConfigError("This page belongs to another project. Check the scope.")
+        raise ConfigError("This page is about another repository. Check the scope.")
     # Reapply local exclusions. Reuse the tracker's cache from Today for ordinary turns.
-    view = daily.collect(scope, offline=True)
+    view = daily.collect(scope, offline=True, every_open_pull=bool(turn.page.work))
+    if view.marks != {name: repo_groups.mark([item]) for name, item in projects.items()}:
+        raise ConfigError("Your repositories changed meanwhile. Refresh, then ask again.")
     summary = ask.summarize(view)
-    facts = turn.model_dump(mode="json", include={"question", "history", "page", "draft"})
+    page = _work_page(turn.page, view) if turn.page.name == "Work" else turn.page
+    facts = turn.model_dump(mode="json", include={"question", "history", "draft"})
+    facts["page"] = page.model_dump(mode="json", exclude={"work"})
     facts["projects"] = sorted(projects)
     facts["today"] = summary.model_dump(mode="json", exclude_none=True)
-    facts["recipes"] = _recipes(projects, turn.page.project)
+    facts["recipes"] = _recipes(projects, page.project)
     facts["usage"] = _usage(limits)
     prompt = load_prompt_template("ask-chat.md") + "\n" + json.dumps(facts, ensure_ascii=False)
+
+    def verify_scope() -> None:
+        if projects != {item.alias: item for item in repo_groups.covered(scope)}:
+            raise ConfigError("Your repositories changed meanwhile. Refresh, then ask again.")
+
+    verify_scope()
     response = consult(turn.choice, prompt, Response, cancel)
     if response.lookup and not cancel.is_set():
         # Tasks can show every repository. Each of them then reads its own project tracker.
-        shown = turn.page.project or response.lookup.project
-        on_tasks = turn.page.project_tracker and response.lookup.project == shown
+        shown = page.project or response.lookup.project
+        on_tasks = page.project_tracker and response.lookup.project == shown
         prompt += "\nProject tracker lookup " if on_tasks else "\nPersonal tracker lookup "
         prompt += response.lookup.model_dump_json()
+        verify_scope()
         prompt += "\nResult " + _lookup(response.lookup, projects, on_tasks=on_tasks)
+        verify_scope()
         response = consult(turn.choice, prompt, Response, cancel)
     if cancel.is_set():
         raise ConfigError("Stopped.")

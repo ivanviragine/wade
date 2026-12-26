@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -17,7 +18,7 @@ from wade.models.cockpit_ask import AskOperation
 from wade.models.cockpit_calendar import CalendarOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import TaskKey
-from wade.models.job import Job, PlanOperation, Question, TaskOperation
+from wade.models.job import Job, JobRequest, PlanOperation, Question, TaskOperation
 from wade.models.repo_groups import Scope
 from wade.models.run import Run
 from wade.services import (
@@ -58,14 +59,16 @@ def _histories(scope: Scope | str | None) -> Iterator[tuple[Registration | None,
     try:
         places = _projects(scope)
     except personal.PersonalError:
-        if not calendar:
+        if scope is not None or not calendar or personal.ASK_REGISTRY_ENV in os.environ:
             raise
-        places = []
+        yield None, calendar
+        return
     for common, project in places:
         yield project, jobs.history([common])
     # Conversations are personal. A narrower view shows only the conversations about its work.
     if scope:
-        about = [job for common, _ in places for job in mine if jobs.reads(job, common)]
+        shown = {common for common, _ in places}
+        about = [job for job in mine if (read := jobs.reads(job)) and read <= shown]
         mine = [*calendar, *about]
     yield None, mine
 
@@ -160,11 +163,24 @@ def _withheld(job: Job, rules: Exclusions | None) -> bool:
         return True
 
 
-def _hidden(job: Job, live: bool) -> JobView:
+def _about(job: Job, known: dict[Path, str]) -> tuple[str, ...] | None:
+    """By their names now. The record keeps the one that a repository had when it began."""
+    target = job.request
+    if isinstance(target, CalendarOperation) or (isinstance(target, AskOperation) and target.save):
+        return ()  # A setting of this computer.
+    folders = jobs.reads(job) if isinstance(target, AskOperation) else (job.common,)
+    # Another repository can have the alias of one that has left. Then only the whole page has it.
+    if not folders or not known.keys() >= set(folders):
+        return None
+    return tuple(sorted(known[path] for path in folders))
+
+
+def _hidden(job: Job, live: bool, about: tuple[str, ...] | None) -> JobView:
     """Enough to stop it, and nothing about the work."""
     return JobView(
         id=job.id,
         project=job.project,
+        projects=about,
         label="Running action",  # The original names its task or PR.
         subject="Excluded work",
         created=job.created,
@@ -223,7 +239,7 @@ def _planned(job: Job) -> bool:
     return plan is not None and plan_input.submitted(job.common, plan.ticket)
 
 
-def _view(job: Job, live: bool, *, full: bool) -> JobView:
+def _view(job: Job, live: bool, about: tuple[str, ...] | None, *, full: bool) -> JobView:
     run = _run(job) if live else None
     question = (job.question or _decision(run)) if live else None
     terminal = job.terminal if live else None
@@ -243,12 +259,15 @@ def _view(job: Job, live: bool, *, full: bool) -> JobView:
     wrote = None
     if terminal and not (question or sign_in or ready):
         wrote = last_output(terminal.pid, terminal.id)
+    source = job.request.source if isinstance(job.request, JobRequest) else None
     return JobView(
         id=job.id,
-        project=job.project,
+        project=about[0] if job.common != Path.home() and about else job.project,
+        projects=about,
         label=job.label,
         subject=job.subject,
         work=job.work,
+        adopting_pull=job.adopted_pull or (source.pull if source else None),
         created=job.created,
         updated=job.updated,
         live=live,
@@ -281,9 +300,20 @@ def _view(job: Job, live: bool, *, full: bool) -> JobView:
     )
 
 
-def recent(scope: Scope | str | None, opened: tuple[str, ...] = ()) -> JobList:
-    """Running actions, the latest results, and whatever the page still has open."""
+def recent(
+    scope: Scope | str | None,
+    opened: tuple[str, ...] = (),
+    *,
+    absence: tuple[datetime, datetime] | None = None,
+) -> JobList:
+    """Running actions, the latest results, and anything the requested view still needs."""
     running, ended = [], []
+    try:
+        registered = personal.registry().projects
+    except personal.PersonalError:
+        registered = ()
+    known = {p.common_dir: p.alias for p in registered}
+    marks = {p.alias: repo_groups.mark((p,)) for p in registered}
     for project, found in _histories(scope):
         rules = _rules(project)
         for saved in found:
@@ -291,23 +321,29 @@ def recent(scope: Scope | str | None, opened: tuple[str, ...] = ()) -> JobList:
             if not live:
                 ended.append((job, rules))
             elif _withheld(job, rules):
-                running.append(_hidden(job, live))
+                running.append(_hidden(job, live, _about(job, known)))
             else:
-                running.append(_view(job, live, full=job.id in opened))
+                running.append(_view(job, live, _about(job, known), full=job.id in opened))
     running.sort(key=lambda view: view.created, reverse=True)
     ended.sort(key=lambda item: item[0].created, reverse=True)
     results: list[JobView] = []
     room = _SHOWN
     for job, rules in ended:
         # Old records cost nothing here. Checking one against the exclusions can read a file.
-        if job.id not in opened and not room:
+        during_absence = absence is not None and absence[0] < job.updated <= absence[1]
+        if job.id not in opened and not room and not during_absence:
             continue
         if not _withheld(job, rules):
-            results.append(_view(job, False, full=job.id in opened))
+            results.append(_view(job, False, _about(job, known), full=job.id in opened))
             room = max(0, room - 1)
         elif job.id in opened:
-            results.append(_hidden(job, False))
-    return JobList(jobs=(*running, *results))
+            results.append(_hidden(job, False, _about(job, known)))
+    return JobList(
+        jobs=tuple(
+            job.model_copy(update={"marks": {name: marks[name] for name in job.projects or ()}})
+            for job in (*running, *results)
+        )
+    )
 
 
 def find(scope: Scope | str | None, job_id: str, *, stopping: bool = False) -> Job:

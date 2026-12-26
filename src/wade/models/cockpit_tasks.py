@@ -12,24 +12,26 @@ from wade.models.task import TaskState
 from wade.models.task_creation import TaskDraft
 
 
-class ListTasks(Settings):
-    action: Literal["list"]
+class TaskRepository(Settings):
     project: Alias
+    mark: str = Field(pattern=r"^[a-f0-9]{8}$")
+
+
+class ListTasks(TaskRepository):
+    action: Literal["list"]
     state: Literal["open", "closed", "all"] = "open"
     purpose: Literal["project", "link"] = "project"
 
 
-class ReadTask(Settings):
+class ReadTask(TaskRepository):
     """Any exact ID, including an older task or a subtask that no list shows."""
 
     action: Literal["read"]
-    project: Alias
     task: str = Field(min_length=1, max_length=200)
 
 
-class CreateTask(Settings):
+class CreateTask(TaskRepository):
     action: Literal["create"]
-    project: Alias
     draft: TaskDraft
 
 

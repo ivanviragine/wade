@@ -181,8 +181,15 @@ export function area(value, rows, change) {
   return input;
 }
 
+// An entry is a value with its text, or a heading with entries of its own.
 export function select(names, value, change) {
-  const input = el("select", "", ...names.map(([key, text]) => new Option(text, key)));
+  const option = ([key, text]) => {
+    if (!Array.isArray(text)) return new Option(text, key);
+    const part = el("optgroup", "", ...text.map(option));
+    part.label = key;
+    return part;
+  };
+  const input = el("select", "", ...names.map(option));
   input.value = value;
   input.onchange = () => change(input.value);
   return input;

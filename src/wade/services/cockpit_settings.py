@@ -46,6 +46,7 @@ from wade.services import (
     project_setup,
     recipe_builder,
     registration,
+    repo_groups,
 )
 from wade.services.delivery import comitia
 
@@ -73,6 +74,7 @@ def projects(repo: str | None) -> Workspace:
             root=r.root,
             common=r.common_dir,
             alias=r.alias,
+            mark=repo_groups.mark([r]),
             hooks=r.hooks,
             chat_tasks=r.chat_tasks,
             personal_tracker=r.provider.name if r.provider else None,
@@ -126,7 +128,7 @@ def respond(
     if isinstance(request, ListProjects):
         return scope
     project = next((item for item in scope.projects if item.key == request.project), None)
-    if not project:
+    if not project or (request.mark is not None and request.mark != project.mark):
         raise ConfigError(_CHANGED)
     _verify(project.root, project.common)
     root = project.root

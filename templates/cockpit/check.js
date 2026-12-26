@@ -2,10 +2,10 @@
 import {tools as names} from "./ai.js";
 import {request} from "./api.js";
 import {askWade} from "./ask.js";
-import {headsUp, often, tell} from "./brief.js";
+import {headsUp, here, often, tell} from "./brief.js";
 import {action, div, el, icon, muted, span, status, subhead, tag, textField} from "./dom.js";
 import {load} from "./launch.js";
-import {state} from "./state.js";
+import {repositories, state, viewMark, viewName} from "./state.js";
 
 const topics = {
   ci: ["fail", "red", "CI failures", "A check fails on one of your PRs"],
@@ -23,7 +23,10 @@ let page = null;
 
 export function checkPage() {
   // A new reading of the work changes nothing here, and could take away a click or a text.
-  if (page?.isConnected) return page;
+  if (page?.isConnected) {
+    if (shownScope !== viewMark()) recheckResult();
+    return page;
+  }
   page = div("", muted("Reading your choices…"));
   load(page, "check", {action: "read"}, draw);
   return page;
@@ -34,7 +37,16 @@ function tile(input, tone, name, title, detail) {
     span("", el("strong", "", title), span("", detail)), span("mark", icon("check")));
 }
 
+// The header changed while the last result is still on the page.
+let again = () => {};
+let shownScope;
+export const recheckResult = () => {
+  shownScope = viewMark();
+  again();
+};
+
 function draw(panel) {
+  again = () => {};
   let {choice} = panel;
   let kept = choice; // What WADE confirmed.
   let turn = 0;
@@ -52,9 +64,10 @@ function draw(panel) {
     }
     logs.disabled = !choice.topics.includes("ci");
     logs.checked = choice.logs && !logs.disabled;
-    sends.textContent = logs.checked
-      ? "Titles, dates and states of the work you see in Today, and the end of the output of failed checks. No code or comments."
-      : "Titles, dates and states of the work you see in Today. No code, comments or logs.";
+    const destination = state.data?.projects ? "all registered repositories" : repositories()[0]?.project || "this repository";
+    sends.textContent = "Titles, dates and states from " + destination
+      + (logs.checked ? ", plus excerpts from failed checks." : ".");
+
     for (const input of form.querySelectorAll("[name=every]")) input.checked = Number(input.value) === (choice.every || 0);
   };
   // Answers can arrive out of order. Only the last one says what is saved.
@@ -90,21 +103,33 @@ function draw(panel) {
     try {
       const {status: {note}} = await checking;
       await tell({});
-      const found = state.data?.brief.heads_up.slice(0, 1) || [];
-      // A scheduled check can have found it a moment ago.
-      said.textContent = !note ? "One thing deserves your attention."
-        : found.length ? note + " WADE found this earlier:" : note;
-      latest(found);
+      const key = state.data?.brief.heads_up[0]?.key;
+      again = () => {
+        const current = state.data?.brief.heads_up.find(item => item.key === key);
+        report(current ? [current] : [], key && !current ? "The last result is no longer current." : note);
+      };
+      recheckResult();
     } catch (error) {
       said.className = "gap";
       said.textContent = problem(error);
+    } finally {
+      now.classList.remove("busy");
+      now.disabled = false;
     }
-    now.classList.remove("busy");
-    now.disabled = false;
   }
-  const latest = found => {
-    result.className = found.length ? "tips latest" : "";
-    result.replaceChildren(...found.map(item => headsUp(item)));
+  // It weighs everything. Its answer still follows the header, as in Today.
+  const report = (found, note) => {
+    const shown = found.filter(here);
+    said.className = "muted";
+    if (shown.length < found.length) {
+      said.replaceChildren("WADE found something outside " + viewName() + ". ",
+        action("text-button", () => state.showAll(), "Show all repositories"));
+    } else {
+      // A scheduled check can have found it a moment ago.
+      said.textContent = !note ? "One thing deserves your attention." : found.length ? note + " WADE found this earlier:" : note;
+    }
+    result.className = shown.length ? "tips latest" : "";
+    result.replaceChildren(...shown.map(item => headsUp(item)));
   };
 
   const input = (type, name, value, change) => {

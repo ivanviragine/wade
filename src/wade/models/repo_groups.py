@@ -20,6 +20,7 @@ UNGROUPED = "none"
 # What the views call a choice that is not a project.
 RESERVED = frozenset({UNGROUPED, "no project", "all", "all repositories"})
 _ID = r"^[a-f0-9]{12}$"
+_REFERENCE = r"^([a-f0-9]{12}|none)\.[a-f0-9]{8}$"
 
 
 def _name(value: str) -> str:
@@ -39,6 +40,9 @@ def _once(paths: tuple[Path, ...]) -> tuple[Path, ...]:
 
 
 Name = Annotated[str, AfterValidator(_name)]
+# An ID, or no project, for a page. The mark after it asks for exactly the repositories that it
+# had then, so a request without one is refused.
+Key = Annotated[str, Field(pattern=_REFERENCE)]
 
 
 class Group(Settings):
@@ -69,18 +73,21 @@ class GroupView(Settings):
     name: str
     color: Color
     repositories: tuple[Alias, ...]
+    mark: str = ""
 
 
 class GroupList(Settings):
-    projects: tuple[GroupView, ...]
-    ungrouped: tuple[Alias, ...]
+    projects: tuple[GroupView, ...] = ()
+    ungrouped: tuple[Alias, ...] = ()
+    ungrouped_mark: str = ""
+    registered: str = ""  # The mark of every repository.
 
 
 class Scope(Settings):
     """What one view covers. Without either field, every registered repository."""
 
     repo: str | None = None  # An alias, or `.` for this checkout.
-    project: str | None = None  # The name or ID of a project, or `none`.
+    project: str | None = None  # The name or ID of a project, or `none`. The ID can have a mark.
 
     @model_validator(mode="after")
     def single(self) -> Scope:

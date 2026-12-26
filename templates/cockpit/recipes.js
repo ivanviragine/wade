@@ -15,7 +15,7 @@ const runners = {
   pr_review: {github: "GitHub", magoo: "Magoo"},
 };
 // The project owns these two. A recipe cannot change them.
-const projectStages = {prepare: "Edit setup in Project", checks: "Edit checks in Project"};
+const projectStages = {prepare: "Edit setup in Repository", checks: "Edit checks in Repository"};
 // The pr-only shortcut never runs these, so it has nothing to set there.
 const beforeThePr = ["plan", "plan_review", "implementation_review"];
 
@@ -69,7 +69,7 @@ export function createRecipes(kit) {
   }
 
   function writeForm() {
-    return [pair(toolChoice("writer", "Writer", "Project tool"),
+    return [pair(toolChoice("writer", "Writer", "Default tool"),
       label("Maximum repairs", count(named("max_repairs"), String(shared().max_repairs || 2)))),
     hint("The model and effort follow the task’s complexity, in AI & models.")];
   }
@@ -178,7 +178,7 @@ export function createRecipes(kit) {
     const before = view.stages.slice(0, view.stages.indexOf(stage)).map(({key}) => key);
     facts.replaceChildren(...[
       div("inspector-head", stageIcon(open), el("h3", "", stage.label),
-        stage.required && tag("Required by the project", "amber"), stage.fixed && tag("Always runs"),
+        stage.required && tag("Required by the repository", "amber"), stage.fixed && tag("Always runs"),
         stage.state === "optional" && tag(ifNeeded(stage)), stage.state === "skipped" && tag("Skipped")),
       stage.detail && el("p", "", stage.detail),
       stage.lines.length > 0 && el("ul", "inspector-lines", ...stage.lines.map(text => el("li", "", text))),

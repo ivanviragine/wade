@@ -9,7 +9,7 @@ import {openJob} from "./jobs.js";
 import {outline} from "./outline.js";
 import {swap} from "./place.js";
 import {prose} from "./rich.js";
-import {state} from "./state.js";
+import {repoMark, state} from "./state.js";
 
 const problem = error => error.cause === "workflow" ? error.message
   : "WADE did not confirm this. Refresh before trying again.";
@@ -49,10 +49,14 @@ export function hold(form, note, job) {
     : job ? [el("p", job.state === "stopped" ? "muted" : "gap", job.message)] : []);
 }
 
+// Something else is in this place now. An answer on its way no longer belongs here.
+export const unload = node => { node.turn = (node.turn || 0) + 1; };
+
 // Draws what a request returns. A page the developer already left stays as it is. So does one
 // that already shows this result, which `draw` tells by returning nothing.
 export async function load(node, route, payload, draw, reset) {
-  const turn = node.turn = (node.turn || 0) + 1;
+  unload(node);
+  const {turn} = node;
   const current = () => node.isConnected && node.turn === turn;
   try {
     const result = await request(route, payload);
@@ -73,7 +77,7 @@ export function openTasks(project, purpose) {
   const reads = taskLists.get(state.data);
   const key = purpose + ":" + project;
   if (!reads.has(key)) {
-    reads.set(key, request("tasks", {action: "list", project, state: "open", purpose}));
+    reads.set(key, request("tasks", {action: "list", project, mark: repoMark(project), state: "open", purpose}));
     setTimeout(() => reads.delete(key), 60000);
   }
   return reads.get(key);
@@ -192,7 +196,7 @@ function repair(project, view, kept, again) {
   const output = status();
   if (!view.recipes.includes(kept.recipe)) kept.recipe = null;
   return [el("p", "gap", view.problem), el("fieldset", "plan-fields",
-    field("Recipe", select([["", "Project default"], ...view.recipes.map(name => [name, name])], kept.recipe || "",
+    field("Recipe", select([["", "Repository default"], ...view.recipes.map(name => [name, name])], kept.recipe || "",
       value => Object.assign(kept, {recipe: value || null, use_brief: false}))),
     ...destination(project, kept, again, output, "Existing task ID", "")), output];
 }
@@ -253,21 +257,21 @@ function offer(target, view, kept, again) {
   return [form, output];
 }
 
-export function adoption(target, key, project,
-  why = "Made these changes outside WADE? It can check, review and open a PR for them.") {
-  const kept = draft(key);
+export function adoption(target, pageKey, project,
+  why = "Made these changes outside WADE? It can check, review and open a PR for them.", label = "Deliver this work") {
+  const kept = draft(JSON.stringify(["adopt", pageKey, project, repoMark(project)]));
   const box = div("follow-up plan-form");
   const read = () => {
     const body = div("", muted("Reading the changes in this work…"));
-    box.replaceChildren(subhead("branch", "Deliver this work"), body);
+    box.replaceChildren(subhead("branch", label), body);
     load(body, "launch", {action: "adoption", target, task: kept.task || null, title: kept.title || null,
       recipe: kept.recipe, use_brief: kept.use_brief},
     view => view.problem ? repair(project, view, kept, read) : offer(target, view, kept, read),
     restart(kept, read));
   };
   const closed = () => box.replaceChildren(
-    muted(why),
-    div("actions", action("secondary", () => { kept.open = true; read(); }, icon("arrow"), "Deliver this work")));
+    why && muted(why),
+    div("actions", action("secondary", () => { kept.open = true; read(); }, icon("arrow"), label)));
   if (kept.open) queueMicrotask(read);
   else closed();
   return box;

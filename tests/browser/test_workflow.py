@@ -563,7 +563,7 @@ def test_set_up_a_new_checkout_in_settings(
         ui.attended = ui.hosts = True
         # The timeout is refused once.
         with tab(ui, refusals=1) as web:
-            web.get_by_role("button", name="Set up a project").click()
+            web.get_by_role("button", name="Set up a repository").click()
             found = web.locator(".found")
             expect(found).to_contain_text("The supported tool installed here")
             expect(found).to_contain_text("No check commands")
@@ -599,11 +599,11 @@ def test_set_up_a_new_checkout_in_settings(
             expect(web.locator(".settings-feedback")).to_contain_text("Settings confirmed")
             expect(nav).to_have_accessible_description("")
             assert "integration" in (project / ".wade.yml").read_text()
-            web.get_by_label("Project alias").fill("demo")
+            web.get_by_label("Repository alias").fill("demo")
             consent = web.get_by_label("Allow coding assistants to create tasks I approve in chat")
             expect(consent).to_be_checked()
             consent.uncheck()
-            web.get_by_role("button", name="Register project").click()
+            web.get_by_role("button", name="Register repository").click()
             expect(panel.locator("dl")).to_contain_text("demo")
             expect(panel.locator("dl")).to_contain_text("only in the browser or terminal")
             panel.get_by_role("button", name="Apply").click()
@@ -618,7 +618,7 @@ def test_choose_a_listed_model_or_type_another(
     monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CODEX]))
     offered = [model.id for model in AbstractAITool.get(AIToolID.CODEX).get_models()]
     with CockpitServer(None, offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
-        web.get_by_role("button", name="Set up a project").click()
+        web.get_by_role("button", name="Set up a repository").click()
         web.get_by_role("button", name="AI & models").click()
         model = web.get_by_label("Complex model", exact=True)
         # The whole catalog is offered, whatever the field already holds.
@@ -673,7 +673,7 @@ def test_choose_a_status_from_the_tracker_list(
     monkeypatch.setattr(HTTPClient, "get", Mock(return_value={"id": "900", "statuses": listed}))
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
         ui.hosts = ui.attended = True
-        web.get_by_role("button", name="Set up a project").click()
+        web.get_by_role("button", name="Set up a repository").click()
         web.get_by_role("button", name="Task tracker").click()
         web.get_by_label("Provider").select_option("clickup")
         web.get_by_label("Workspace ID").fill("700")

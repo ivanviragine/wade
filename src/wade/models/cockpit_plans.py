@@ -22,18 +22,21 @@ class ListPlans(Settings):
 class ReadPlan(Settings):
     action: Literal["read"]
     project: Alias
+    mark: str = Field(pattern=r"^[a-f0-9]{8}$")
     plan: PlanID
 
 
 class ReadForm(Settings):
     action: Literal["form"]
     project: Alias
+    mark: str = Field(pattern=r"^[a-f0-9]{8}$")
     task: str | None = None  # The control that offered to plan this task.
 
 
 class StartPlan(Settings):
     action: Literal["start"]
     project: Alias
+    mark: str = Field(pattern=r"^[a-f0-9]{8}$")
     task: str | None = None
     brief: str = Field("", max_length=64_000)
     base: str | None = Field(None, min_length=1)
@@ -46,6 +49,7 @@ class StartPlan(Settings):
 
 class Change(Settings):
     project: Alias
+    mark: str = Field(pattern=r"^[a-f0-9]{8}$")
     plan: PlanID
     updated: AwareDatetime  # The version on screen.
 
@@ -93,6 +97,7 @@ class PlanRow(Settings):
 class PlanList(Settings):
     plans: tuple[PlanRow, ...]
     projects: tuple[Alias, ...]
+    marks: dict[Alias, str]
 
 
 class PlanningRecipe(Settings):

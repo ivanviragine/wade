@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 import sys
 from pathlib import Path
@@ -47,9 +48,11 @@ def _reason(action: Action, work: Work | None) -> str:
     return reason
 
 
-def briefing(scope: Scope | str | None, *, offline: bool) -> Briefing:
+def briefing(
+    scope: Scope | str | None, *, offline: bool, registered: str | None = None
+) -> Briefing:
     """Keep raw bodies, local paths and launch commands out of the first response."""
-    return summarize(daily.collect(scope, offline=offline))
+    return summarize(daily.collect(scope, offline=offline, expected_registry=registered))
 
 
 def summarize(view: Daily) -> Briefing:
@@ -134,7 +137,12 @@ def describe(choice: AskChoice) -> str:
 
 
 def command(
-    choice: AskChoice, *, save: bool, scope: Scope | None = None, question: str | None = None
+    choice: AskChoice,
+    *,
+    save: bool,
+    scope: Scope | None = None,
+    question: str | None = None,
+    registered: str | None = None,
 ) -> str:
     args = [sys.executable, "-I", "-m", "wade"]
     if save:
@@ -146,6 +154,8 @@ def command(
         args += ["--effort", choice.effort]
     if not save:
         args += _options(scope)
+        if registered is not None:
+            args += ["--registered", registered]
     if question and not save:
         args += ["--", question]
     return shlex.join(args)
@@ -174,8 +184,9 @@ def name_of(scope: Scope | None) -> str:
     if not scope:
         return "All registered repositories"
     if scope.project is None:
-        return scope.repo or ""
-    return "No project" if scope.project == UNGROUPED else repo_groups.find(scope.project).name
+        return (scope.repo or "").partition("@")[0]
+    loose = repo_groups.key(scope.project) == UNGROUPED
+    return "No project" if loose else repo_groups.find(scope.project).name
 
 
 def launch_scope(scope: Scope | None) -> Scope | None:
@@ -188,36 +199,78 @@ def launch_scope(scope: Scope | None) -> Scope | None:
 
 
 def named(scope: Scope | None) -> Scope | None:
-    """An unknown one never becomes all of them. A project keeps its ID if its name changes."""
+    """An unknown one never becomes all of them. A project keeps its ID if its name changes.
+
+    A reference to exact repositories stays one, so a copied command cannot read others.
+    """
     if scope and scope.repo is not None:
-        return Scope(repo=personal.selection(scope.repo).alias)
+        project = personal.selection(scope.repo)
+        return Scope(repo=scope.repo if "@" in scope.repo else project.alias)
     if scope and scope.project is not None:
-        return Scope(project=repo_groups.key(scope.project))
+        return Scope(project=repo_groups.reference(scope.project))
     return None
 
 
-def _limits(scope: Scope | None) -> str:
+def bound(scope: Scope | None) -> Scope | None:
+    """A conversation keeps the repositories that it began with."""
+    if scope and scope.project is not None:
+        return Scope(project=repo_groups.bound(scope.project))
+    if scope and scope.repo:
+        if "@" in scope.repo:
+            repo_groups.covered(scope)
+            return scope
+        return repo_groups.bound_repository(personal.selection(scope.repo))
+    return scope
+
+
+def _limits(scope: Scope | None, registered: str | None = None) -> str:
     if not scope:
-        return "Use registered repositories."
+        if registered is None:
+            return "Use registered repositories."
+        prefix = shlex.join([f"{personal.ASK_REGISTRY_ENV}={registered}", "wade"])
+        return (
+            "This conversation keeps the approved registered repositories. "
+            f"Run every follow-up WADE command as {prefix} followed by its arguments. "
+            "If WADE says the repositories changed, ask the developer to start a new conversation."
+        )
     options = shlex.join(_options(scope))
     if scope.repo is not None:
         return f"Keep all reads and task creation scoped to {options}."
-    names = ", ".join(p.alias for p in repo_groups.covered(scope)) or "none yet"
+    reference = scope.project or ""
+    repositories = repo_groups.covered(scope)
+    names = ", ".join(p.alias for p in repositories) or "none yet"
+    exact = ", ".join(shlex.join(["--repo", f"{p.alias}@{reference}"]) for p in repositories)
     # A project can have any name, so its ID stands here. The name is data in the project list.
-    about = "everything without a project" if scope.project == UNGROUPED else "one project"
+    loose = repo_groups.key(scope.project or "") == UNGROUPED
+    about = "everything without a project" if loose else "one project"
     return (
         f"Keep every read that accepts it on {options}: the briefing, today, status, next, "
         f"standup, day-plan, week-plan and jobs. That is {about}, "
         f"with these repositories: {names}. "
-        "Anything that takes a single repository, such as creating a task, needs one of these "
-        "with --repo ALIAS. "
-        "The list can change, so check it with project list --json before each of those. "
-        "Stop if the project is gone."
+        "For a command that takes one repository, use its full selection from this list: "
+        f"{exact or 'none'}. "
+        "This conversation keeps these repositories. If WADE says that they have changed, "
+        "stop and tell the developer to start a new conversation."
     )
 
 
-def converse(choice: AskChoice, scope: Scope | None, question: str | None) -> int:
+def verify_registry(registered: str | None) -> None:
+    if registered is not None and registered != repo_groups.mark(personal.registry().projects):
+        raise personal.PersonalError("Your repositories changed. Refresh, then ask again.")
+
+
+def converse(
+    choice: AskChoice,
+    scope: Scope | None,
+    question: str | None,
+    *,
+    registered: str | None = None,
+) -> int:
     """The caller has the developer's approval, at a terminal or in the page."""
+    if scope is None and registered is None:
+        registered = repo_groups.mark(personal.registry().projects)
+    verify_registry(registered)
+    scope = bound(scope)
     adapter = adapter_for(choice)
     skill = personal_skills.ask_skill()
     home = Path.home()
@@ -227,18 +280,31 @@ def converse(choice: AskChoice, scope: Scope | None, question: str | None) -> in
         raise personal.PersonalError("Cannot prepare the workspace at ~/.wade/ask.")
     args = [sys.executable, "-I", "-m", "wade", "ask", "--json"]
     args += _options(scope)
+    if registered is not None:
+        args += ["--registered", registered]
     prompt = load_prompt_template("ask.md").format(
         skill=skill,
         briefing=shlex.join(args),
-        scope=_limits(scope),
+        scope=_limits(scope, registered),
         question=question or OPENING,
     )
-    code = adapter.launch(
-        working_dir=home / ".wade" / "ask",
-        prompt=prompt,
-        model=choice.model,
-        effort=runtime.effort(choice),
-        owned_process=True,
-    )
+    verify_registry(registered)
+    inherited = os.environ.get(personal.ASK_REGISTRY_ENV)
+    if registered is not None:
+        os.environ[personal.ASK_REGISTRY_ENV] = registered
+    try:
+        code = adapter.launch(
+            working_dir=home / ".wade" / "ask",
+            prompt=prompt,
+            model=choice.model,
+            effort=runtime.effort(choice),
+            owned_process=True,
+        )
+    finally:
+        if registered is not None:
+            if inherited is None:
+                os.environ.pop(personal.ASK_REGISTRY_ENV, None)
+            else:
+                os.environ[personal.ASK_REGISTRY_ENV] = inherited
     # Crossby returns a negative signal number. Shells expect 128 + signal.
     return 128 - code if code < 0 else code

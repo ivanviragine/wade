@@ -13,7 +13,7 @@ from wade.models.activity import Registration
 from wade.models.cockpit_ask import AskOperation
 from wade.models.cockpit_calendar import CalendarOperation
 from wade.models.cockpit_settings import SetupOperation
-from wade.models.continuity import TaskKey
+from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.launch import ExistingWork, LaunchChoice
 from wade.models.recipe import Settings
 from wade.models.stage import WorkflowStage
@@ -169,6 +169,7 @@ class Job(BaseModel):
     terminal: JobTerminal | None = None
     run_id: str | None = None
     plan_id: str | None = None
+    adopted_pull: PullRequestKey | None = None
     created_task: TaskKey | None = None
     created_list: str | None = None  # Where a ClickUp task went.
     created_custom_id: str | None = None

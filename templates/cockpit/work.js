@@ -4,14 +4,14 @@ import {author, likelyCause} from "./brief.js";
 import {failedChecks} from "./checks.js";
 import {changedFile, counts, fileOf} from "./diff.js";
 import {
-  $, action, check, ciLabel, clock, copyButton, countOf, div, el, icon, label, link, muted, sentence, short, span,
-  stepList, subhead, tag, when,
+  $, action, check, ciLabel, clock, copyButton, countOf, div, el, field as titled, icon, label, link, muted, select,
+  sentence, short, span, stepList, subhead, tag, when,
 } from "./dom.js";
 import {takeAway} from "./editor.js";
-import {describe, jobsFor, openJob, waits} from "./jobs.js";
+import {away, describe, jobButton, jobsFor, openJob, waits} from "./jobs.js";
 import {adoption, launcher, taskPicker} from "./launch.js";
 import {prose} from "./rich.js";
-import {failing, go, state} from "./state.js";
+import {apart, covers, deliveredBy, go, places, repoMark, seenBy, state, taskRepository, viewName, wholeCard} from "./state.js";
 import {embed} from "./terminal.js";
 import {workFacts} from "./today.js";
 import {showReport} from "./usage.js";
@@ -81,7 +81,7 @@ async function runControl(control, collect, output, button) {
 
 // Planning has choices of its own, so it opens a page instead of an action.
 function plan(control) {
-  const card = state.data.cards.find(item => item.controls.includes(control));
+  const card = state.data.cards.find(item => item.controls.some(({id}) => id === control.id));
   go("new-plan/" + card.key + "/" + control.project);
 }
 
@@ -134,13 +134,20 @@ function jobBox(card) {
   const box = div("");
   let drawn;
   updates.push(() => {
-    const [job] = jobsFor(card);
+    const all = jobsFor(card);
+    const job = all.find(other => other.live && !away(other))
+      || all.find(other => other.live) || all.find(other => !away(other));
     const {text, tone} = job ? describe(job) : {};
     const next = job && JSON.stringify([job.id, text, job.message, job.steps]);
     if (next === drawn) return;
     drawn = next;
     box.replaceChildren();
     if (!job) return;
+    if (away(job)) {
+      box.append(leadPanel("", "WADE is working on it", [tag(text, tone)],
+        div("actions", jobButton(job, "primary", "Open")), []));
+      return;
+    }
     if (!job.live) {
       box.append(el("section", "panel ended-note", div("between", el("strong", "", job.label), tag(text, tone),
         muted(when(job.updated))), job.message && el("p", "prose muted", job.message)));
@@ -148,7 +155,7 @@ function jobBox(card) {
     }
     box.append(leadPanel(waits(job) ? "asking" : "", waits(job) ? "WADE needs your answer" : "WADE is working",
       [span("meta", span("", job.label), tag(text, tone)), job.message && el("p", "prose muted", job.message)],
-      div("actions", action("primary", () => openJob(job.id), icon("arrow"), waits(job) ? "Answer" : "Open")), job.steps));
+      div("actions", jobButton(job, "primary", "Open", icon("arrow"))), job.steps));
   });
   return box;
 }
@@ -157,7 +164,8 @@ function jobBox(card) {
 // The chosen findings belong to one delivery, and the next one starts a new list.
 const drafts = new Map();
 function draft(card, row) {
-  const id = row.project + " " + row.delivery.pr?.number;
+  const {pr, run_id: idOfRun} = row.delivery;
+  const id = JSON.stringify([row.project, repoMark(row.project), pr?.repository, pr?.number, pr ? null : idOfRun]);
   const run = row.delivery.run_id;
   const kept = drafts.get(id) || {text: "", sent: null};
   drafts.set(id, kept);
@@ -446,15 +454,17 @@ function preparedFix(card, row, control, advice) {
   return box;
 }
 
-const busy = card => jobsFor(card).some(job => job.live);
+const differentPull = (one, other) => one && other
+  && (one.repository !== other.repository || one.number !== other.number);
+const busy = (card, pull) => jobsFor(card).some(job => job.live && !differentPull(pull, job.adopting_pull));
 
 // Say and offer nothing else while an action already works on this card.
-function whenIdle(card, draw) {
+function whenIdle(card, draw, pull) {
   const node = div("");
   let idle;
   updates.push(() => {
-    if (idle === !busy(card)) return;
-    idle = !busy(card);
+    if (idle === !busy(card, pull)) return;
+    idle = !busy(card, pull);
     node.replaceChildren(...idle ? [draw()] : []);
   });
   return node;
@@ -505,7 +515,7 @@ function guide(card, row, options) {
     if (now !== listed) files.replaceChildren(...changedFiles(latest, fileOf(row.project, {run})));
     listed = now;
     const failed = latest.steps.some(step => step.label === "CI" && step.state === "failed");
-    const pull = failed && !state.data.offline && card.work.pulls.find(p => p.key.number === row.delivery.pr?.number);
+    const pull = failed && !state.data.offline && deliveredBy(card.work, row.delivery);
     if (failure !== (pull && pull.head)) why.replaceChildren(pull
       ? failedChecks(row.project, pull, advice => preparedFix(card, row,
         latest.offers.includes("ci") && options.find(c => c.kind === "ci"), advice)) : "");
@@ -529,7 +539,7 @@ function guide(card, row, options) {
       draw();
       // The list must not lag behind the count above it. Earlier choices stay.
       if (moved) for (const form of extra.children) form.reread?.();
-      const pull = card.work.pulls.find(p => p.key.number === row.delivery.pr?.number);
+      const pull = deliveredBy(card.work, row.delivery);
       const known = pull?.state;
       const mark = run + next.state;
       if (pull && next.state) {
@@ -642,7 +652,7 @@ function checkout(card, row, all) {
   panel.append(...evidence(row), muted(row.location.path),
     row.checkpoint ? "" : takeAway(row.project, row.location.path, row.location.branch));
   if (deliver) panel.append(whenIdle(card, () => adoption(deliver.id, card.key + " " + row.location.path,
-    deliver.project)));
+    deliver.project), deliver.adoption_pull));
   return panel;
 }
 
@@ -672,10 +682,22 @@ function pullLead(card) {
   return leadPanel("", card.headline, reasons(card, card.steps), div("actions", open), card.steps);
 }
 
+const chosen = new Map(); // Where to begin a task that three or more repositories share.
 function start(card) {
-  const {work, action: choice} = card;
-  const options = card.controls.filter(c => c.kind === "start");
-  const plans = card.controls.filter(c => c.kind === "plan" && c.row == null);
+  const {work} = card;
+  const choice = card.action;
+  const offered = kind => card.controls.filter(c => c.kind === kind && c.row == null);
+  const starts = offered("start");
+  const plansHere = offered("plan");
+  const aliases = [...new Set([...starts, ...plansHere].map(control => control.project))];
+  const picked = aliases.includes(chosen.get(card.key)) ? chosen.get(card.key) : aliases[0];
+  const here = control => aliases.length <= 2 || control.project === picked;
+  const options = starts.filter(here);
+  const plans = plansHere.filter(here);
+  const choose = aliases.length > 2 && titled("Repository", select(aliases.map(alias => [alias, alias]), picked, name => {
+    chosen.set(card.key, name);
+    panel.replaceWith(start(card));
+  }));
   const staged = card.steps.length > 0;
   const said = choice?.reason || "";
   const notes = [
@@ -688,10 +710,10 @@ function start(card) {
   const title = staged || !choice ? null
     : el("h2", "", choice.kind === "task" && options.length ? "Ready to start" : said);
   if (!options.length && !plans.length && !notes.length && !title) return "";
-  const panel = el("section", "panel panel-body", title, ...notes);
+  const panel = el("section", "panel panel-body", title, ...notes, choose);
   if (options.length || plans.length) {
     panel.append(...options.map((c, i) =>
-      launcher(c.id, card.key + " " + c.project, c.label, i ? "secondary" : "primary",
+      launcher(c.id, JSON.stringify([card.key, c.project, repoMark(c.project)]), c.label, i ? "secondary" : "primary",
         !i && plans.length > 0 && controls(plans))), !options.length && plans.length ? controls(plans) : "");
   }
   if (options.length) panel.append(muted("WADE shows the plan, tools and checks first. Nothing starts before you approve it."));
@@ -699,10 +721,15 @@ function start(card) {
 }
 
 // The tracker keeps the text. It is read for this page only, and left out when it cannot be read.
-function brief({key, work: {project, task}}) {
+function brief({key, work}) {
   const box = div("");
-  if (task && !state.data.offline) {
-    request("tasks", {action: "read", project, task: task.key.task_id}).then(page => {
+  const {task} = work;
+  // Each repository can have its own tracker settings. Ask one in view that has this task.
+  // One that only shares the PR cannot say more about it.
+  const mine = covers(places(work)) ? places(work).filter(name => covers([name])) : [work.project];
+  const project = taskRepository(work, mine);
+  if (task && project && !state.data.offline) {
+    request("tasks", {action: "read", project, mark: repoMark(project), task: task.key.task_id}).then(page => {
       if (page.task.work !== key || !page.body.trim()) return;
       box.append(el("section", "panel panel-body", subhead("task", "The task"), prose(page.body, "brief")));
     }, () => {});
@@ -713,7 +740,9 @@ function brief({key, work: {project, task}}) {
 // A move happens on its own button and nowhere else. WADE checks the task again first.
 function taskStatus(work, options) {
   const offer = options.find(c => c.kind === "status");
-  const manual = options.find(c => c.kind === "move");
+  const moves = options.filter(c => c.kind === "move");
+  const reader = taskRepository(work, moves.map(c => c.project));
+  const manual = moves.find(c => c.project === reader);
   if (!offer && !manual) return null;
   const buttons = el("fieldset", "actions");
   const feedback = div("muted");
@@ -776,16 +805,25 @@ export function workPage(card) {
   const rows = work.local.map((row, i) => [row, card.controls.filter(c => c.row === i)]);
   const delivered = rows.filter(([row]) => row.delivery).map(([row, options]) => delivery(card, row, options));
   const lead = !delivered.length && card.steps.length ? pullLead(card) : "";
+  // What another repository does with it stays there. Say that it exists.
+  const other = apart(work);
+  const beyond = card.partial && el("section", "panel panel-body",
+    subhead("sources", "Outside " + viewName()), muted(other ? "Another repository already works on this task." : "Another repository also has a part of this work."),
+    div("actions", action("secondary", () => state.showAll(), "Show all repositories")));
   // The stages read GitHub more often than the page. Keep the summary beside them in step.
   observed = (pull, now, {action: choice, waiting_for}) => {
     const before = JSON.stringify([pull, card.action, work.waiting_for]);
     Object.assign(pull, now);
-    if (["ready", "draft"].includes(now.state)) {
+    // That answer is about all of the work, so a view with a part of it waits for the next reading.
+    if (!card.partial && ["ready", "draft"].includes(now.state)) {
       card.action = choice;
+      const snapshot = state.data && wholeCard(card.key);
+      if (snapshot?.work === work) snapshot.action = choice;
       work.waiting_for = waiting_for;
     }
     if (before === JSON.stringify([pull, card.action, work.waiting_for])) return;
     state.moved = true;
+    state.cardRevision++;
     const fresh = whenIdle(card, () => start(card));
     next.replaceWith(fresh);
     next = fresh;
@@ -796,22 +834,24 @@ export function workPage(card) {
     pulls[index] = panel;
     head.replaceChildren(facts());
   };
-  const top = div("stack", jobBox(card), ...delivered.map(part => part.lead), lead);
+  const top = div("stack", jobBox(card), other && beyond, ...delivered.map(part => part.lead), lead);
   // Without a checkout here, the PR is what this page is about.
-  const alone = !work.local.length;
+  const alone = !rows.length;
   const text = brief(card);
   const red = lead && !state.data.offline && work.pulls.length === 1 &&
     card.steps.some(step => step.label === "CI" && step.state === "failed");
-  const main = div("stack", next, red ? failedChecks(work.project, work.pulls[0], suggestedFix) : "", ...delivered.flatMap(part => part.main),
+  const main = div("stack", next, red ? failedChecks(seenBy(work, work.pulls[0]), work.pulls[0], suggestedFix) : "", ...delivered.flatMap(part => part.main),
     ...rows.filter(([row]) => !row.delivery).map(([row, options]) => checkout(card, row, options)),
     ...alone ? pulls : [], delivered.length ? "" : text);
-  const rail = el("aside", "rail", taskStatus(work, card.controls), delivered.length ? text : null,
+  const rail = el("aside", "rail", taskStatus(work, card.controls), delivered.length ? text : null, !other && beyond,
     ...alone ? [] : pulls, ...delivered.map(part => part.rail));
   // The developer's own PR, without a checkout of it on this computer.
-  const deliver = card.controls.find(c => c.kind === "adopt" && c.row == null);
-  if (deliver) {
-    main.append(el("section", "panel panel-body", subhead("pr", "Work on GitHub"),
-      whenIdle(card, () => adoption(deliver.id, card.key, deliver.project, "Made this PR outside WADE? It can check and review it."))));
+  const deliver = card.controls.filter(c => c.kind === "adopt" && c.row == null);
+  if (deliver.length) {
+    const why = "Made this PR outside WADE? It can check and review it.";
+    main.append(el("section", "panel panel-body", subhead("pr", "Work on GitHub"), muted(why),
+      ...deliver.map(({id, project, adoption_pull}) => whenIdle(card, () => adoption(id, card.key, project, "",
+        deliver.length > 1 ? "Deliver in " + project : "Deliver this work"), adoption_pull))));
   }
   if (work.commits.length) rail.append(el("section", "panel panel-body", subhead("time", "Local commits"),
     ...work.commits.map(e => muted(when(e.at) + " · " + e.source + " · " + short(e.location.head)))));

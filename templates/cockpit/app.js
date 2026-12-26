@@ -1,20 +1,22 @@
 import {showAlerts} from "./alerts.js";
-import {linked, request} from "./api.js";
+import {firstMark, firstProject, linked, request} from "./api.js";
 import {newsChanged} from "./brief.js";
 import {calendarPage} from "./calendar.js";
-import {checkPage} from "./check.js";
+import {checkPage, recheckResult} from "./check.js";
 import {initChat} from "./chat.js";
 import {$, action, clock, copyButton, div, el, heading, icon, muted, span, tag} from "./dom.js";
 import {coverage, standup} from "./evidence.js";
 import {finderChanged, initFinder} from "./find.js";
-import {currentJob, follow, watchJobs} from "./jobs.js";
+import {belongs, currentJob, follow, showStrip, watchJobs} from "./jobs.js";
 import {arrive, redraw} from "./place.js";
+import {projectsJobsChanged, projectsPage} from "./projects.js";
+import {drawScope, initScope, nothingHere} from "./scope.js";
 import {createSettings} from "./settings.js";
-import {cardFor, chosen, go, projects, state} from "./state.js";
+import {cardFor, covers, cut, go, groupOf, missing, narrow, nearby, places, repoMark, repositories, scope, state, taskLinkMark, viewMark, viewName, wholeCard} from "./state.js";
 import {askWade, askPage} from "./ask.js";
 import {newPlanPage, planJobsChanged, planPage, plansPage, planTaskPage} from "./plans.js";
 import {forgetTasks, leaveTasks, newTaskPage, taskJobsChanged, taskPage, taskProject, tasksPage} from "./tasks.js";
-import {nameOf, resetToday, today, workMoved} from "./today.js";
+import {nameOf, today, waitingElsewhere, workMoved} from "./today.js";
 import {syncAccounts, usage} from "./usage.js";
 import {jobsChanged, leaveWork, restoreTerminal, workPage} from "./work.js";
 
@@ -50,7 +52,7 @@ const pages = {today, tasks: tasksPage, plans: plansPage, usage, settings: () =>
 
 // Pages without a tab of their own, and the tab they belong to.
 const parents = {
-  work: "today", ask: "today", calendar: "today", check: "today", standup: "today", sources: "today", plan: "plans", "new-plan": "plans", "plan-task": "plans", task: "tasks", "new-task": "tasks",
+  work: "today", projects: "today", ask: "today", calendar: "today", check: "today", standup: "today", sources: "today", plan: "plans", "new-plan": "plans", "plan-task": "plans", task: "tasks", "new-task": "tasks",
 };
 const inside = {
   work: key => {
@@ -73,6 +75,10 @@ const inside = {
     heading("Sources");
     return coverage();
   },
+  projects: () => {
+    heading("Projects");
+    return projectsPage();
+  },
   calendar: () => {
     heading("Calendar");
     return calendarPage();
@@ -82,9 +88,9 @@ const inside = {
     return checkPage();
   },
   plan: planPage,
-  "plan-task": (project, id) => {
+  "plan-task": (project, id, mark) => {
     heading("New plan");
-    return planTaskPage(project, id);
+    return planTaskPage(project, id, mark);
   },
   task: taskPage,
   "new-task": () => {
@@ -99,20 +105,20 @@ const inside = {
 
 // Back, forward and reload all follow the address. Anything else in it is dropped.
 function address() {
-  let page, key, more;
+  let page, key, more, mark;
   try {
     // A tracker's ID can hold a slash, so each part is encoded on its own.
-    if (location.hash.startsWith("#/")) [page, key, more] = location.hash.slice(2).split("/").map(decodeURIComponent);
+    if (location.hash.startsWith("#/")) [page, key, more, mark] = location.hash.slice(2).split("/").map(decodeURIComponent);
   } catch { /* A mistyped address opens Today. */ }
   if (location.hash && !page) history.replaceState(history.state, "", "/");
-  return Object.hasOwn(parents, page) || Object.hasOwn(pages, page) ? {page, key, more} : {page: "today"};
+  return Object.hasOwn(parents, page) || Object.hasOwn(pages, page) ? {page, key, more, mark} : {page: "today"};
 }
 
 function render() {
   if (!state.data) return;
   if (waiting === again) waiting = null;
   touched = false;
-  const {page, key, more} = address();
+  const {page, key, more, mark} = address();
   const parent = Object.hasOwn(parents, page) && parents[page];
   state.page = page;
   for (const item of document.querySelectorAll("[data-page]")) {
@@ -125,12 +131,17 @@ function render() {
   }
   $("#back").hidden = !parent;
   $("#date").hidden = Boolean(parent) || ["settings", "plans", "tasks"].includes(page);
-  $("#filters").hidden = projects().length < 2 || !["today", "standup", "tasks", "plans", "usage"].includes(page);
   $("#ask").hidden = false;
   $("#ask-setup").hidden = page !== "settings";
   leaveWork();
   leaveTasks();
-  const drawn = parent ? inside[page](key, more) : pages[page]();
+  drawScope();
+  const nothing = page !== "usage" && filtered.has(page) && nothingHere();
+  if (nothing && page === "standup") heading("Standup");
+  if (nothing && page === "sources") heading("Sources");
+  // An empty view hides everything, so this is where it matters most that something waits.
+  const drawn = nothing && page === "today" ? div("nothing", nothing, waitingElsewhere() || "") : nothing || (parent ? inside[page](key, more, mark) : pages[page]());
+  sayOutside(page, key, more);
   // Putting a page back that is already there would drop a click that is just under way.
   if (drawn !== view.firstChild) view.replaceChildren(drawn);
   syncAccounts();
@@ -141,6 +152,39 @@ function render() {
   } else recheck(RETURNED);
 }
 
+// These show only what is in view. A form for new work starts with it.
+const filtered = new Set(["today", "standup", "sources", "tasks", "plans", "usage"]);
+// Work can be shared, so its actions depend on the view as well.
+const rescoped = new Set([...filtered, "work", "projects", "new-task", "new-plan", "ask", "settings"]);
+
+// A link still opens work outside the view, and says so.
+function sayOutside(page, key, more) {
+  const card = page === "work" && cardFor(key);
+  const place = card ? places(card.work) : ["task", "plan", "plan-task"].includes(page) ? [key]
+    : page === "new-plan" && more ? [more] : [];
+  const node = $("#outside");
+  node.hidden = !place.length || covers(place);
+  if (!node.hidden) node.replaceChildren(icon("sources"), span("", "Outside " + viewName()),
+    action("text-button", () => state.showAll(), "Show all repositories"));
+}
+
+initScope(() => {
+  if (!state.data) return;
+  const {page, key, more} = address();
+  if (rescoped.has(page)) return render();
+  sayOutside(page, key, more);
+  if (page === "check") recheckResult();
+  planJobsChanged();
+  taskJobsChanged();
+});
+state.projectsChanged = () => {
+  if (!state.data) return;
+  accept(state.data);
+  redraw(render);
+};
+if (firstProject) narrow(firstProject === "none" ? {kind: "none", expected: firstMark}
+  : {kind: "project", id: firstProject, expected: firstMark});
+
 // Today follows this computer and its trackers while someone can see it. More projects cost
 // more of the same hourly allowance at GitHub, so they are read less often.
 const RETURNED = 120_000;
@@ -148,7 +192,7 @@ const WATCHED = 300_000;
 let readAt = 0;
 function recheck(age) {
   if (state.page !== "today" || !state.data || document.hidden || $("#refresh").disabled) return;
-  if (Date.now() - readAt >= age * Math.max(1, projects().length / 4)) refresh(true);
+  if (Date.now() - readAt >= age * Math.max(1, repositories().length / 4)) refresh(true);
 }
 setInterval(() => recheck(WATCHED), 15_000);
 document.addEventListener("visibilitychange", () => recheck(RETURNED));
@@ -163,34 +207,38 @@ for (const item of document.querySelectorAll("[data-page]")) {
   item.onclick = () => go(item.dataset.page);
 }
 $(".brand").onclick = () => {
-  resetToday();
   go("today");
   render();
 };
 $("#refresh").prepend(icon("refresh"));
 $("#ask-setup").onclick = () => askWade();
 // Give the chat the page's identity without scraping a form, private address or terminal.
-const ask = initChat(() => {
-  const {page, key, more} = address();
+const ask = initChat((at = scope()) => {
+  const {page, key, more, mark} = address();
   const job = currentJob();
-  if ($("#job").open && job) return {name: "Action", project: job.project, subject: job.label};
+  if ($("#job").open && job) return belongs(job, at)
+    ? {name: "Action", project: job.projects?.length === 1 ? job.projects[0] : null, subject: job.label}
+    : {name: "Action"};
   if ($("#terminal").open) return {name: "Terminal", project: $("#terminal").dataset.project};
   if (page === "settings") return {name: "Settings", ...editor.context()};
   if (page === "work") {
-    const work = cardFor(key)?.work;
-    return {name: "Work", project: work?.project, subject: title.textContent,
-      task: work?.task?.key.task_id, pr: work?.pulls.length === 1 ? work.pulls[0].key.number : null};
+    const card = wholeCard(key);
+    if (!card) return {name: "Work"};
+    if (!covers(places(card.work), at)) return {name: "Work", project: card.work.project};
+    const shown = cut(card, at);
+    return {name: "Work", project: nearby(shown.work, at)[0], subject: shown.subject,
+      work: [card.key, ...card.aliases].slice(0, 16)};
   }
-  if (page === "task" || page === "plan-task") return {name: "Task", project: key, task: more, subject: title.textContent, project_tracker: true};
+  if (page === "task" || page === "plan-task") return taskLinkMark(key, mark) === repoMark(key)
+    ? {name: "Task", project: key, task: more, subject: title.textContent, project_tracker: true} : {name: "Task"};
   if (page === "plan") return {name: "Plan", project: key, subject: title.textContent};
   if (page === "tasks" || page === "new-task") return {name: title.textContent, project: taskProject(), project_tracker: true};
-  return {name: title.textContent, project: ["today", "standup", "plans", "usage"].includes(page) ? chosen() : null};
+  return {name: title.textContent, project: filtered.has(page) && scope().kind === "repo" && !missing() ? scope().id : null};
 });
 $("#refresh").onclick = () => {
   if (state.page === "settings" && !editor.reset()) return;
   refresh();
 };
-$("#repo").onchange = render;
 initFinder(ask);
 
 const showAge = () => $("#fresh").replaceChildren(state.data.offline ? "Offline " : "Updated ",
@@ -203,13 +251,25 @@ function accept(next) {
   // A new exclusion can apply to a title in the list. On its own page, the list reads itself again.
   if (state.page !== "tasks") forgetTasks();
   state.reports = new Map();
-  const selector = $("#repo");
-  const selected = selector.value;
-  selector.replaceChildren(new Option("All repositories", ""), ...projects().map(s => new Option(s.project, s.project)));
-  if (projects().some(s => s.project === selected)) selector.value = selected;
+  // Its name says which one it was, if someone deletes it later.
+  const group = scope().kind === "project" && groupOf(scope().id);
+  if (group) narrow({...scope(), name: group.name});
+  drawScope();
+  showStrip();
   $("#date").textContent = new Date(next.day + "T12:00:00").toLocaleDateString([], {weekday:"long", month:"long", day:"numeric"});
   notice.textContent = "";
   finderChanged();
+}
+
+// Someone can save a project while the sources are being read. The later one of the two counts.
+async function reading(options) {
+  for (;;) {
+    const {saved} = state;
+    const next = await request("today", options);
+    if (saved === state.saved) return next;
+    if (state.saved.registered === next.projects?.registered) return {...next, projects: state.saved};
+    // A name can stand for another repository by now, so both must come from one reading.
+  }
 }
 
 // What this computer already knows fills the page at once. The full reading follows behind it.
@@ -217,7 +277,7 @@ async function glance() {
   if (!linked()) return;
   $("#fresh").textContent = "Updating…";
   try {
-    accept(await request("today", {saved: true}));
+    accept(await reading({saved: true}));
     readAt = Date.now(); // The full reading comes next. Drawing this must not ask for another.
     render();
     if (!state.data.saved) showAge();
@@ -242,24 +302,27 @@ async function refresh(unasked = false) {
   const quick = state.data?.saved;
   const left = () => unasked && state.page !== "today";
   try {
-    const next = await request("today");
+    const next = await reading();
     if (left()) {
       readAt = 0;
       return showAge();
     }
+    const previous = state.data && viewMark();
     accept(next);
     showAge();
-    // Someone already chose or typed something on the page that opened first. Leave it to them.
-    if (!(quick && touched)) whenFree(again);
+    // Membership changes invalidate the old rows even while an input has focus.
+    if (previous && previous !== viewMark()) again();
+    else if (!(quick && touched)) whenFree(again);
   } catch (error) {
     if (left()) return showAge();
     // Individual stale feeds still have a timestamp. A failed snapshot has no
     // verified scope, so its previous work and reports must go away together.
     state.data = null;
     finderChanged();
+    showStrip();
     state.reports = new Map();
-    $("#filters").hidden = $("#ask").hidden = $("#ask-setup").hidden = true;
-    $("#repo").replaceChildren();
+    $("#outside").hidden = $("#ask").hidden = $("#ask-setup").hidden = true;
+    drawScope();
     $("#fresh").textContent = "";
     title.textContent = "Today";
     leaveWork();
@@ -301,6 +364,7 @@ async function boot() {
       jobsChanged();
       planJobsChanged();
       taskJobsChanged();
+      if (state.data && state.page === "projects") projectsJobsChanged();
       if (state.data && state.page === "today" && workMoved()) redraw(render);
       else newsChanged();
     },

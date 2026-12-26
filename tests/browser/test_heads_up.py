@@ -10,8 +10,10 @@ from unittest.mock import Mock
 import pytest
 from playwright.sync_api import Route, expect
 
+from tests.browser.test_briefing import show
 from tests.integration import test_heads_up
 from tests.integration.test_cockpit_actions import browser
+from tests.integration.test_daily import cli
 from tests.integration.test_heads_up import FIX, SAID, answer, failing, server
 from wade.models.reading import FailedChecks
 from wade.services import cockpit, heads_up
@@ -26,6 +28,7 @@ def test_a_developer_chooses_what_and_how_often(
     # The PR's page asks GitHub about it.
     none = FailedChecks(head="b", checks=())
     monkeypatch.setattr(cockpit, "failed_checks", lambda *_: none)
+    cli("project", "create", "Later")
     with server() as ui, browser(ui), tab(ui) as web:
         tips = web.get_by_role("region", name="Tips")
         tips.get_by_role("button", name="Set up").click()
@@ -41,9 +44,10 @@ def test_a_developer_chooses_what_and_how_often(
         expect(saved).to_contain_text("WADE checks every hour")
         logs = web.get_by_role("checkbox", name="Find out why CI failed")
         expect(logs).not_to_be_checked()
-        expect(web.get_by_text("No code, comments or logs.")).to_be_visible()
+        disclosure = web.get_by_text("Titles, dates and states from all registered repositories.")
+        expect(disclosure).to_be_visible()
         web.locator(".tile", has_text="Find out why CI failed").click()
-        expect(web.get_by_text("the end of the output of failed checks")).to_be_visible()
+        expect(web.get_by_text("plus excerpts from failed checks")).to_be_visible()
         expect(saved).to_be_visible()
         wish = web.get_by_role("textbox", name="Anything else?")
         wish.fill("Tell me about old PRs")
@@ -73,6 +77,16 @@ def test_a_developer_chooses_what_and_how_often(
         expect(web.locator(".latest")).to_contain_text(SAID["title"])
         web.get_by_role("button", name="Check now").click()
         expect(web.get_by_text("Nothing new. WADE found this earlier:")).to_be_visible()
+        # The result follows the header, including membership changes from another terminal.
+        cli("project", "add", "Later", "client")
+        web.locator("#refresh").click()
+        show(web, "Later")
+        expect(web.locator(".latest")).to_contain_text(SAID["title"])
+        cli("project", "remove", "Later", "client")
+        web.locator("#refresh").click()
+        expect(web.get_by_text("WADE found something outside Later.")).to_be_visible()
+        expect(web.locator(".latest")).to_have_count(0)
+        web.locator("#view").get_by_role("button", name="Show all repositories").click()
         expect(web.locator(".latest")).to_contain_text(SAID["title"])
         assert asked.call_count == 1
 

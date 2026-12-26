@@ -15,7 +15,7 @@ from wade.config.loader import ConfigError
 from wade.config.recipes import parse_settings
 from wade.models.continuity import PullRequestKey
 from wade.models.run import Pull
-from wade.services import project_setup, task_status
+from wade.services import project_setup, repo_groups, task_status
 from wade.utils.http import HTTPClient
 
 project = test_daily.project
@@ -242,6 +242,24 @@ def test_direct_correction_can_be_refused_and_rechecks_after_confirmation(
 
     monkeypatch.setattr(task_status.approval, "confirm_action", another_task)
     cli(*args, ok=False)
+    write.assert_not_called()
+
+
+def test_a_status_move_rejects_a_project_selection_changed_during_approval(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, write = prepare(project, monkeypatch)
+    cli("project", "create", "Payments", "client")
+    reference = "client@" + repo_groups.bound("Payments")
+
+    def remove_from_project(_: str, command: str) -> bool:
+        assert reference in command
+        cli("project", "remove", "Payments", "client")
+        return True
+
+    monkeypatch.setattr(task_status.approval, "confirm_action", remove_from_project)
+    result = cli("task", "move", "--repo", reference, "PAY-142", "Building", ok=False)
+    assert "repositories of this project have changed" in result
     write.assert_not_called()
 
 

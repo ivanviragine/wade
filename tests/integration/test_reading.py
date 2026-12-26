@@ -298,6 +298,37 @@ def test_read_only_work_in_this_view(project: Path, monkeypatch: pytest.MonkeyPa
         assert ask(**opened).status_code == 400
 
 
+def test_cached_work_does_not_open_or_read_a_replacement_worktree(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = "notes.txt"
+    (project / path).write_text("First draft\n")
+    git("add", path)
+    git("commit", "-qm", "Record draft")
+    linked = project.parent / "linked"
+    git("worktree", "add", "-qb", "notes", str(linked))
+    (linked / path).write_text("Reviewed draft\n")
+    cli("repo", "add", "--as", "client", "--no-hooks")
+    file = {"action": "file", "project": "client", "folder": str(linked), "path": path}
+    folder = {"action": "open", "project": "client", "folder": str(linked), "editor": "code"}
+    opened = Mock(return_value="Opened in VS Code.")
+    monkeypatch.setattr(editors, "open_folder", opened)
+    with CockpitServer("client", offline=True, quota=None) as ui, browser(ui) as tab:
+        tab.post("/api/today").raise_for_status()
+        assert "Reviewed draft" in tab.post("/api/read", json=file).raise_for_status().text
+        tab.post("/api/read", json=folder).raise_for_status()
+        opened.assert_called_once_with(linked, "code")
+        opened.reset_mock()
+
+        git("worktree", "move", str(linked), str(project.parent / "old-linked"))
+        git("clone", "-q", str(project), str(linked))
+        (linked / path).write_text("Unrelated private changes\n")
+        read = tab.post("/api/read", json=file)
+        assert read.status_code == 400 and "Unrelated private changes" not in read.text
+        assert tab.post("/api/read", json=folder).status_code == 400
+        opened.assert_not_called()
+
+
 def test_open_the_folder_in_an_installed_editor(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

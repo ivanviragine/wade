@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 from functools import cache
 from pathlib import Path
@@ -11,7 +11,7 @@ from pathlib import Path
 from crossby.ai_tools import account_usage
 
 from wade.git import patches as git_patches
-from wade.git.checkout import checkout_locations
+from wade.git.checkout import checkout_locations, origin_repository
 from wade.git.repo import changed_files
 from wade.models.activity import Registration
 from wade.models.cockpit import (
@@ -28,15 +28,19 @@ from wade.models.cockpit import (
     Overview,
     PastDay,
     Report,
+    Share,
+    Standing,
     StandupReport,
+    StandupRequest,
     TokenCount,
     Usage,
     UsageEntry,
 )
-from wade.models.daily import Work
+from wade.models.daily import Action, Daily, Work
 from wade.models.outcomes import Execution
 from wade.models.published import PullHealth, ReviewStatus
 from wade.models.reading import FailedChecks, OpenFolder, Patches, ReadChecks, ReadFile
+from wade.models.repo_groups import Scope
 from wade.models.run import Pull, Run
 from wade.providers import delivery as github
 from wade.providers import published
@@ -51,6 +55,7 @@ from wade.services import (
     outcomes,
     patches,
     personal,
+    repo_groups,
     standing,
     time_planning,
 )
@@ -81,7 +86,10 @@ def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
     for index in order:
         work = view.work[index]
         action = ranked.get(index)
-        stages = standing.track(work, history)
+        now = _stand(work, action, ended=index in earlier, history=history)
+        shares = set(work.split())
+        if action:
+            shares.update(alias for alias in work.holders if alias != action.project)
         key, *others = cockpit_actions.addresses(work)
         while key in keys:  # Two rows can describe the same task or detached checkout.
             key = hashlib.sha256(key.encode()).hexdigest()[:16]
@@ -92,11 +100,8 @@ def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
                 aliases=tuple(others),
                 work=work,
                 subject=daily_views.subject(work),
-                group=standing.group(work, action, ended=index in earlier),
-                steps=stages,
-                headline=steps.headline(stages) if stages else "",
-                feedback=daily_views.local_feedback(work),
-                action=action,
+                shares={a: _share(view, work, a, history) for a in work.holders if a in shares},
+                **dict(now),
                 controls=cockpit_actions.controls(work, offline=offline),
             )
         )
@@ -113,20 +118,83 @@ def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
         availability=availability.read(view.date, offline=offline),
         quota=capacity,
         refreshed=datetime.now(UTC),
+        registered=view.registered,
+        marks=view.marks,
     )
 
 
-def standup(view: Overview, repo: str | None, project: str | None) -> StandupReport:
+def _stand(
+    work: Work, action: Action | None, *, ended: bool, history: Callable[[Path], list[Run]]
+) -> Standing:
+    stages = standing.track(work, history)
+    return Standing(
+        action=action,
+        group=standing.group(work, action, ended=ended),
+        steps=stages,
+        headline=steps.headline(stages) if stages else "",
+        rank=action.rank + (0 if action.actionable else 10) if action else 99,
+        feedback=daily_views.local_feedback(work),
+    )
+
+
+def _share(view: Daily, work: Work, alias: str, history: Callable[[Path], list[Run]]) -> Share:
+    """What the whole reading would say if only this repository worked on the task."""
+    own = work.only(alias)
+    own.waiting_for = daily_delivery.outstanding(own)
+    own.mergeable = daily_delivery.mergeable(own) and not any(
+        daily_delivery.refused(work, pull) for pull in own.pulls
+    )
+    found = daily_views.actions((own,), view.date)
+    alone = view.model_copy(update={"work": (own,), "attention": found})
+    ended = 0 in daily_views.ended_earlier(alone)
+    now = _stand(own, found[0] if found else None, ended=ended, history=history)
+    return Share(
+        **dict(now),
+        subject=daily_views.subject(own),
+        waiting_for=own.waiting_for,
+    )
+
+
+def standup(view: Overview, repo: str | None, wanted: StandupRequest) -> StandupReport:
     """Scope before grouping. Two repositories can contribute to the same task."""
+    fixed = personal.selection(repo).alias if repo else None
+    scope = Scope(repo=fixed)
+    if repo and wanted.group:
+        raise personal.PersonalError("Use this page's repository.")
+    if wanted.project is not None:
+        if fixed and wanted.project != fixed:
+            raise personal.PersonalError("Use this page's repository.")
+        selected = _project(view, wanted.project)
+        if wanted.mark != repo_groups.mark((selected,)):
+            raise personal.PersonalError("Repository changed. Refresh and try again.")
+        scope = Scope(repo=selected.alias, project=wanted.group)
+    elif wanted.group is not None:
+        scope = Scope(project=wanted.group)
     today = view.standup.observed
-    if project is not None:
-        repo = _project(view, project).alias
-        local = daily.collect(repo, day=view.day, offline=True)
+    if wanted.group or (wanted.project and not fixed):
+        local = daily.collect(scope, day=view.day, offline=True)
+        if scope.repo and local.marks.get(scope.repo) != wanted.mark:
+            raise personal.PersonalError("Repository changed. Refresh and try again.")
         today = daily_views.standup(local, ()).observed
-    return StandupReport(today=today, days=past_days(repo))
+    registered = view.registered if scope.repo is None and scope.project is None else None
+    if registered is not None and wanted.registered not in (None, registered):
+        raise personal.PersonalError("Your repositories changed. Refresh and try again.")
+    days = past_days(
+        scope, registered=registered, repo_mark=view.marks.get(scope.repo) if scope.repo else None
+    )
+    if registered is not None and registered != repo_groups.mark(personal.registry().projects):
+        raise personal.PersonalError("Your repositories changed. Refresh and try again.")
+    if (alias := scope.repo) and view.marks.get(alias) != repo_groups.mark(
+        [personal.selection(alias)]
+    ):
+        # A project says so by itself. Here a name can stand for another repository meanwhile.
+        raise personal.PersonalError(f"{alias} is another repository now. Refresh first.")
+    return StandupReport(today=today, days=days)
 
 
-def past_days(repo: str | None) -> tuple[PastDay, ...]:
+def past_days(
+    scope: Scope | str | None, *, registered: str | None = None, repo_mark: str | None = None
+) -> tuple[PastDay, ...]:
     """The last working day with something to report, and any weekend work since.
 
     The daily reading keeps GitHub's part on this computer, so this asks nobody again.
@@ -134,7 +202,17 @@ def past_days(repo: str | None) -> tuple[PastDay, ...]:
     found: list[PastDay] = []
     for back in range(1, _BACK + 1):
         day = date.today() - timedelta(days=back)
-        lines = daily_views.standup(daily.collect(repo, day=day, offline=True), ()).observed
+        report = daily.collect(scope, day=day, offline=True)
+        if registered is not None and report.registered != registered:
+            raise personal.PersonalError("Your repositories changed. Refresh and try again.")
+        if (
+            repo_mark is not None
+            and isinstance(scope, Scope)
+            and scope.repo
+            and report.marks.get(scope.repo) != repo_mark
+        ):
+            raise personal.PersonalError("Repository changed. Refresh and try again.")
+        lines = daily_views.standup(report, ()).observed
         if lines:
             found.append(PastDay(day=day, observed=lines))
             if day.weekday() < 5:
@@ -212,6 +290,8 @@ def _project(view: Overview, alias: str) -> Registration:
     ):
         raise personal.PersonalError("Refresh this repository first.")
     project = personal.by_alias(alias)
+    if view.marks.get(alias) != repo_groups.mark([project]):
+        raise personal.PersonalError("Repository changed. Refresh this work first.")
     if checkout_locations(project.root) != (project.root, project.common_dir):
         raise personal.PersonalError("Repository moved. Check its registration.")
     return project
@@ -367,12 +447,11 @@ def patch(view: Overview, wanted: ReadFile) -> Patches:
 
 def _folder(view: Overview, project: Registration, folder: str | None) -> Path:
     """The browser can only name a checkout that WADE listed itself."""
-    rules = personal.exclusions(project)
     for card in view.cards:
         for row in card.work.local:
             place = row.location
             if row.project == project.alias and str(place.path) == folder:
-                if personal.observes(place, rules):
+                if personal.visible_worktree(project, place):
                     return place.path
                 break
     raise personal.PersonalError("Refresh this work first.")
@@ -380,18 +459,24 @@ def _folder(view: Overview, project: Registration, folder: str | None) -> Path:
 
 def failed_checks(view: Overview, wanted: ReadChecks) -> FailedChecks:
     """Why CI failed on a PR in this view, whoever opened it."""
-    _project(view, wanted.project)
+    project = _project(view, wanted.project)
+    repository = origin_repository(project.root)
     keys = [
         pull.key
         for card in view.cards
-        if wanted.project in card.work.projects
         for pull in card.work.pulls
         if pull.key.number == wanted.number
+        and pull.key.repository == repository
+        and (wanted.repository is None or wanted.repository == repository)
+        and wanted.project in card.work.seen_by(pull)
     ]
     if view.offline or not keys:
         raise personal.PersonalError("Refresh this work first.")
     health = published.inspect(keys[0])
-    return ci.read(health.pr, health.base_head)
+    found = ci.read(health.pr, health.base_head)
+    if origin_repository(project.root) != repository:
+        raise personal.PersonalError("The GitHub repository changed. Refresh this work first.")
+    return found
 
 
 def open_folder(view: Overview, wanted: OpenFolder) -> Outcome:
@@ -447,9 +532,12 @@ def _stages(view: Overview, run: Run, work: Work) -> Guide:
     )
 
 
-def report(view: Overview, alias: str) -> Report:
+def report(view: Overview, alias: str, *, mark: str | None = None) -> Report:
     """Scope the history to what the current view shows."""
     project = _project(view, alias)
+    current = repo_groups.mark([project])
+    if current != view.marks.get(alias) or (mark is not None and current != mark):
+        raise personal.PersonalError("Repository changed. Refresh and try again.")
     data = outcomes.collect(str(project.root), offline=view.offline)
     visible = {
         row.delivery.run_id

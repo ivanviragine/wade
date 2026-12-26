@@ -2,7 +2,7 @@
 import {linked, request} from "./api.js";
 import {$, action, check, countOf, div, el, factList, icon, link, muted, span, stepList, tag} from "./dom.js";
 import {outline} from "./outline.js";
-import {go} from "./state.js";
+import {everything, go, holds, repoMark, scope, state, viewName} from "./state.js";
 import {embed} from "./terminal.js";
 
 const dialog = $("#job");
@@ -21,7 +21,7 @@ const states = {
 const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|Close|Create|Adopt|Update|Apply|Save|Connect)\b/;
 // Keep no details from an earlier read. An exclusion may be why it left the list.
 const unlisted = {
-  project: "WADE", label: "Action", subject: "No longer listed", live: false, state: "interrupted",
+  project: "WADE", projects: [], label: "Action", subject: "No longer listed", live: false, state: "interrupted",
   question: null, sign_in: null, terminal: null, facts: [], stages: [], steps: [], work: "", plan: null, applied: false, unfinished: false, task: null, branch: null,
   pr: null,
   message: "WADE no longer lists this action. Check the task for its current state.",
@@ -63,8 +63,17 @@ const status = job => waits(job) ? "Waiting for you" : job.live && phases[job.ph
   || (paused(job) ? "Paused" : states[job.state]);
 const tones = {interrupted: "amber", failed: "red", stopped: ""};
 const tone = job => waits(job) || paused(job) ? "amber" : tones[job.state] ?? "teal";
-export const describe = job => ({text: status(job), tone: tone(job)});
+// Work can be shared, but an action on it belongs to its own repository. Elsewhere, only say that it runs.
+export const belongs = (job, at = scope()) => at.kind === "all" || (
+  holds(job.projects, at) && job.projects.every(name => job.marks?.[name] && job.marks[name] === repoMark(name))
+);
+export const away = job => !belongs(job);
+export const describe = job => away(job) ? {text: (job.live ? "Running outside " : "Outside ") + viewName(), tone: ""}
+  : {text: status(job), tone: tone(job)};
+export const jobButton = (job, cls, open, ...art) => away(job) ? action(cls, () => state.showAll(), "Show all repositories")
+  : action(cls, () => openJob(job.id), ...art, waits(job) ? "Answer" : open);
 // Running first, then the latest result.
+export const liveJobs = () => jobs.filter(job => job.live);
 export const jobById = id => jobs.find(job => job.id === id);
 export const currentJob = () => jobById(current);
 
@@ -77,10 +86,13 @@ export const planJob = plan => jobs.find(job => job.live && job.plan === plan);
 export const jobsFor = ({key, aliases = []}) => jobs.filter(job => job.work === key || aliases.includes(job.work))
   .sort((a, b) => b.live - a.live || waits(b) - waits(a));
 // Work in progress looks different on every page that lists it.
-export const running = card => jobsFor(card).find(job => job.live);
+export function running(card, at = scope()) {
+  const live = jobsFor(card).filter(job => job.live);
+  return live.find(job => belongs(job, at)) || live[0];
+}
 // Which open tools wrote nothing for a while, and the state of the WADE check.
 export const news = () => checked + jobs.filter(job => job.quiet).map(job => job.id + job.terminal).join(" ");
-export const runningTag = job => job && tag(status(job), tone(job));
+export const runningTag = job => job && tag(describe(job).text, describe(job).tone);
 
 // Keep focus, typed text and the live terminal in place while the rest of the panel changes.
 function redraw(name, key, node, content) {
@@ -89,15 +101,31 @@ function redraw(name, key, node, content) {
   node.replaceChildren(...content().filter(Boolean));
 }
 
-function showStrip() {
-  const live = jobs.filter(job => job.live).sort((a, b) => waits(b) - waits(a));
-  const ended = unseen.map(jobById).filter(Boolean);
+// What runs outside the view. One line, so that a question never waits without a sign of it.
+function elsewhere(live, ended) {
+  const asks = live.filter(waits).length;
+  const rest = live.length - asks;
+  const text = [asks && countOf(asks, "question") + " for you", rest && rest + " running", ended && ended + " ended"]
+    .filter(Boolean).join(", ");
+  return div("beyond" + (asks ? " waiting" : ""), span("", text + (state.data ? " outside " + viewName() : "")),
+    action("text-button", () => state.showAll(), "Show all"));
+}
+
+export function showStrip() {
+  // Without a reading, nobody knows what belongs to this view. Then only count.
+  const here = job => state.data ? belongs(job) : everything();
+  const every = jobs.filter(job => job.live).sort((a, b) => waits(b) - waits(a));
+  const over = unseen.map(jobById).filter(Boolean);
+  const live = every.filter(here), ended = over.filter(here);
+  const others = every.filter(job => !here(job)), gone = over.length - ended.length;
   const lost = failures > 1;
-  strip.hidden = !live.length && !lost && !ended.length;
+  strip.hidden = !every.length && !lost && !over.length;
   const waiting = live.filter(waits).length;
   const count = waiting + ended.length;
   document.title = (count ? "(" + count + ") " : "") + document.title.replace(/^\(\d+\) /, "");
-  redraw("strip", JSON.stringify([lost, [...ended, ...live].map(job => [job.id, job.subject, status(job)])]), strip, () => [
+  const key = [lost, [...ended, ...live].map(job => [job.id, job.subject, status(job)]),
+    others.length + gone && [others.length, others.filter(waits).length, gone, viewName(), !state.data]];
+  redraw("strip", JSON.stringify(key), strip, () => [
     lost && el("p", "gap", "WADE stopped responding. Running actions continue. Run wade ui again to reach them."),
     live.length > 0 && el("strong", "", waiting ? countOf(waiting, "question") + " for you" : "Running"),
     ...live.map(job => action("running" + (waits(job) ? " waiting" : ""), () => openJob(job.id),
@@ -111,6 +139,7 @@ function showStrip() {
         span("", el("strong", "", job.subject), span("reason", job.project + " · " + job.label)),
         tag(status(job), tone(job))), close);
     }),
+    others.length + gone > 0 && elsewhere(others, gone),
   ]);
 }
 
@@ -225,8 +254,8 @@ async function showTerminal(job) {
 }
 
 // The page of what an action made.
-const placeOf = job => job.plan ? "plan/" + job.project + "/" + job.plan
-  : job.task && "task/" + job.project + "/" + encodeURIComponent(job.task);
+const placeOf = job => job.projects?.length === 1 && (job.plan ? "plan/" + job.project + "/" + job.plan
+  : job.task && job.marks?.[job.project] && "task/" + job.project + "/" + encodeURIComponent(job.task) + "/" + job.marks[job.project]);
 
 let fading;
 function hideToast() {

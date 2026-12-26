@@ -13,8 +13,8 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterable, Iterator
-from contextlib import AbstractContextManager, contextmanager, suppress
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import AbstractContextManager, ExitStack, contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -25,7 +25,7 @@ from wade.models.activity import Registration
 from wade.models.cockpit_ask import AskOperation
 from wade.models.cockpit_calendar import CalendarOperation
 from wade.models.cockpit_settings import SetupOperation
-from wade.models.continuity import TaskKey
+from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.job import (
     Answer,
     Fact,
@@ -125,12 +125,25 @@ def held(common: Path, job_id: str) -> bool:
     return safe_state.state_file_held(common, _JOBS, job_id + ".lock")
 
 
-def live(job: Job) -> bool:
-    if job.ended:
-        return False
-    if held(job.common, job.id):
-        return True
+def _starting(job: Job) -> bool:
     return job.state == "starting" and datetime.now(UTC) - job.created < _STARTING
+
+
+def live(job: Job) -> bool:
+    # Read the clock first. A worker that claimed this job before the deadline already
+    # owns its file by the time an expired starting record is checked.
+    return not job.ended and (_starting(job) or held(job.common, job.id))
+
+
+def _claim_live(job: Job) -> bool:
+    if job.ended or _starting(job):
+        return not job.ended
+    try:
+        return safe_state.state_file_held(job.common, _JOBS, job.id + ".lock", strict=True)
+    except safe_state.StateFileError as exc:
+        if job.state == "starting" and isinstance(exc.__cause__, FileNotFoundError):
+            return False
+        raise JobError("Cannot verify who owns this task action.") from None
 
 
 def check(job: Job) -> tuple[Job, bool]:
@@ -172,17 +185,18 @@ def local(request: Request) -> bool:
     )
 
 
-def reads(job: Job, common: Path) -> bool:
-    """Whether a personal conversation is about this one repository."""
-    asked = job.request
-    if not isinstance(asked, AskOperation) or not asked.project:
-        return False
-    return asked.project.common_dir == common
+def reads(job: Job) -> frozenset[Path]:
+    """The repositories that a personal conversation is about. Empty when it names none."""
+    return job.request.reads if isinstance(job.request, AskOperation) else frozenset()
 
 
 def launching(common: Path) -> AbstractContextManager[None]:
     """Two servers look and start as a single step."""
     return safe_state.hold_state_file(common, _JOBS, "launch.lock")
+
+
+def _start_claim(task: TaskKey) -> str:
+    return f"start {task.model_dump_json()}"
 
 
 def _claims(request: Request) -> set[str]:
@@ -193,16 +207,38 @@ def _claims(request: Request) -> set[str]:
         return set()
     owned = request.run_id if isinstance(request, JobRequest) else request.plan_id
     if owned:
-        return {owned}
+        found = {owned}
+        if isinstance(request, JobRequest) and request.kind == "resume" and request.task:
+            found.add(_start_claim(request.task))
+        return found
     found = set()
     if request.task:
         # Delivering existing work starts the same task.
         kind = "start" if request.kind == "adopt" else request.kind
-        found.add(f"{kind} {request.task.model_dump_json()}")
+        claim = (
+            _start_claim(request.task)
+            if kind == "start"
+            else (f"{kind} {request.task.model_dump_json()}")
+        )
+        found.add(claim)
     if isinstance(request, JobRequest) and (source := request.source):
         # The same changes must not become two deliveries, whichever task each one names.
         found.add(f"adopt {source.pr or source.path}")
     return found
+
+
+def _pull_claim(pull: PullRequestKey) -> str:
+    return f"adopt PR {pull.model_dump_json()}"
+
+
+def _job_claims(job: Job) -> set[str]:
+    claims = _claims(job.request)
+    if isinstance(job.request, JobRequest) and job.request.kind == "adopt":
+        if job.created_task:
+            claims.add(_start_claim(job.created_task))
+        if job.adopted_pull:
+            claims.add(_pull_claim(job.adopted_pull))
+    return claims
 
 
 def _covers(job: Job, asked: Request) -> bool:
@@ -218,8 +254,14 @@ def _covers(job: Job, asked: Request) -> bool:
     if asked.accepted and asked.accepted != old.accepted:
         return False
     if asked.kind == "resume":
-        # A follow-up that started its own delivery is what Resume would continue.
-        return old.kind in ("start", "adopt", "resume") or job.run_id == asked.run_id
+        # Task ownership can block another start. Only the selected run can answer Resume.
+        return asked.run_id is not None and (
+            (old.kind == "resume" and old.run_id == asked.run_id)
+            or (
+                old.kind in ("start", "adopt", "resume", "feedback", "work", "ci", "update")
+                and job.run_id == asked.run_id
+            )
+        )
     if asked.kind in ("start", "adopt"):
         # Its question shows other choices or other changes than the developer picked here.
         return (old.kind, old.choice, old.source) == (asked.kind, asked.choice, asked.source)
@@ -230,22 +272,93 @@ def _covers(job: Job, asked: Request) -> bool:
     )
 
 
+def _launch_history(common: Path) -> Iterator[Job]:
+    """Require readable launch state when proving a task has no competing start."""
+    try:
+        names = safe_state.list_state_files_strict(common, _JOBS)
+    except safe_state.StateFileError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return
+        raise JobError("Cannot verify running actions in a registered repository.") from None
+    kept = _ended.setdefault(common, {})
+    for name in names:
+        if name.endswith(".json") and name not in kept:
+            job = load(common, name[:-5])
+            if job.ended:
+                kept[name] = job
+            else:
+                yield job
+
+
+def _adopting(request: Request | None) -> PullRequestKey | None:
+    if isinstance(request, JobRequest) and request.kind == "adopt" and request.source:
+        return request.source.pull
+    return None
+
+
+def _different_adoption(job: Job, pull: PullRequestKey | None) -> bool:
+    current = job.adopted_pull or _adopting(job.request)
+    return bool(current and pull and current != pull)
+
+
+def _elsewhere_claimed(common: Path, claim: str, pull: PullRequestKey | None = None) -> bool:
+    from wade.services import personal
+
+    return any(
+        claim in _job_claims(job) and not _different_adoption(job, pull) and _claim_live(job)
+        for project in personal.registry().projects
+        if project.common_dir != common
+        for job in _launch_history(project.common_dir)
+    )
+
+
+def require_task_available(
+    common: Path, task: TaskKey, *, adopting: PullRequestKey | None = None
+) -> None:
+    """The caller holds the common launch lock used by all registered delivery entry points."""
+    from wade.services.delivery import records
+
+    if _elsewhere_claimed(common, _start_claim(task), adopting) or records.active_task_elsewhere(
+        common, task, adopting=adopting
+    ):
+        raise JobError(
+            "Another repository is already starting this task. Open that action to continue."
+        )
+
+
 def launch(
-    request: Request, *, label: str, subject: str, work: str = "", material: bytes | None = None
+    request: Request,
+    *,
+    label: str,
+    subject: str,
+    work: str = "",
+    material: bytes | None = None,
+    verify: Callable[[], None] | None = None,
 ) -> Job:
     """A second click on the same work joins the action that already owns it."""
     common = _place(request).common_dir
     claims = _claims(request)
-    with launching(common):
-        for job in history([common]):
-            if not live(job):
+    task = next((claim for claim in claims if claim.startswith("start ")), None)
+    home = Path.home()
+    with ExitStack() as held:
+        if task:
+            held.enter_context(launching(home))
+        if not task or common != home:
+            held.enter_context(launching(common))
+        if verify:
+            verify()
+        checked = _launch_history(common) if task else history([common])
+        for job in checked:
+            owns_task = task is not None and task in _job_claims(job)
+            if not (_claim_live(job) if owns_task else live(job)):
                 if job.state == "starting":
                     _never_started(job)  # A slow process must not run beside its replacement.
                 continue
             # A double click joins the first request. An open conversation has moved on from it.
             if job.request == request and not (isinstance(request, AskOperation) and job.terminal):
                 return job
-            if claims & {job.run_id, job.plan_id, *_claims(job.request)}:
+            overlap = claims & {job.run_id, job.plan_id, *_job_claims(job)}
+            if overlap:
                 if not _covers(job, request):
                     # Its question is about something else.
                     kept = "text is" if isinstance(request, PlanOperation) else "choices are"
@@ -254,6 +367,8 @@ def launch(
                         f"Finish it first. Your {kept} kept."
                     )
                 return job
+        if task and isinstance(request, JobRequest) and request.task:
+            require_task_available(common, request.task, adopting=_adopting(request))
         return start(request, label=label, subject=subject, work=work, material=material)
 
 
@@ -290,7 +405,7 @@ def start(
     else:
         name = "All repositories" if isinstance(request, AskOperation) else project.root.name
     job = Job(
-        project=project.alias or name,
+        project=(project.about if isinstance(project, AskOperation) else project.alias) or name,
         label=label,
         subject=subject,
         work=work,
@@ -440,6 +555,11 @@ def owned(common: Path, job_id: str) -> Iterator[Job]:
             job = load(common, job_id)
             if job.owner or job.state != "starting":
                 raise JobError("This action already ran.")
+            if datetime.now(UTC) - job.created >= _STARTING and any(
+                claim.startswith("start ") for claim in _claims(job.request)
+            ):
+                _never_started(job)
+                raise JobError("This action took too long to start. Try again.")
             job.owner = os.getpid()
             job.state = "working"
             save(job)
@@ -532,6 +652,41 @@ def created(task: TaskKey, list_id: str | None, custom_id: str | None = None) ->
         _current.created_task, _current.created_list = task, list_id
         _current.created_custom_id = custom_id
         save(_current)
+
+
+def _already_claimed(job: Job, claim: str) -> bool:
+    return any(
+        other.id != job.id and claim in _job_claims(other) and _claim_live(other)
+        for other in _launch_history(job.common)
+    ) or _elsewhere_claimed(job.common, claim)
+
+
+def claim_adopted_pull(pull: PullRequestKey) -> None:
+    """Adoption from a local branch and from a PR claim the same published work."""
+    if (job := _current) is not None:
+        with launching(Path.home()):
+            if _already_claimed(job, _pull_claim(pull)):
+                raise JobError("Another action is already adopting this pull request.")
+            job.adopted_pull = pull
+            save(job)
+
+
+def claim_adopted(task: TaskKey, list_id: str | None) -> None:
+    """Publish the new key and reserve delivery. Another checkout may already have it."""
+    job = _current
+    if not job:
+        return
+    claim = _start_claim(task)
+    with launching(Path.home()):
+        try:
+            conflict = _already_claimed(job, claim)
+            if not conflict:
+                require_task_available(job.common, task, adopting=job.adopted_pull)
+        finally:
+            # The tracker committed this task even if its delivery cannot proceed.
+            created(task, list_id)
+        if conflict:
+            raise JobError("Another action is already starting the task created for this adoption.")
 
 
 def attach(record: Run | PlanRun) -> str | None:

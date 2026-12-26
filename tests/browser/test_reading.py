@@ -91,7 +91,7 @@ def advise(ui: CockpitServer) -> None:
     """What the WADE check found out about the failed checks of this PR."""
     assert ui.view
     wanted = ReadChecks(action="checks", project="client", number=107)
-    failed = cockpit.failed_checks(ui.view, wanted)
+    failed = cockpit.failed_checks(ui.view, wanted).model_copy(update={"project": wanted.project})
     fix = Fix(cause="test_retry counts twice.", instruction="Reset the count.")
     ui.check._kept = (
         HeadsUp(
@@ -100,12 +100,13 @@ def advise(ui: CockpitServer) -> None:
             at=datetime.now(UTC),
             by=AIToolID.CLAUDE,
             projects=("client",),
+            marks={"client": ui.view.marks["client"]},
             title="Fix this first",
             text="Another PR waits for it.",
             about="Keep one retry",
             facts=("CI failed on PR #107",),
             label="Open PR #107",
-            advice=heads_up._advice(fix, failed, AIToolID.CLAUDE),
+            advice=heads_up._advice(fix, failed, AIToolID.CLAUDE, wanted.number),
         ),
     )
 

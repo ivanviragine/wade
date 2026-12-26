@@ -46,8 +46,9 @@ from wade.services import (
     delivery_preview,
     jobs,
     personal,
+    repo_groups,
 )
-from wade.services.cockpit_targets import Offered, place, places
+from wade.services.cockpit_targets import Offered, place
 from wade.services.delivery import (
     comitia,
     plan_input,
@@ -79,7 +80,7 @@ def _state(plan: PlanRun) -> PlanState:
 
 def rows(repo: str | None) -> PlanList:
     """Local records only. A title waits when just the tracker can check your filters."""
-    found, known = [], places(repo)
+    found, known = [], repo_groups.covered(repo)
     for project in known:
         try:
             origin = origin_fingerprint(project.root)
@@ -105,7 +106,11 @@ def rows(repo: str | None) -> PlanList:
                 )
             )
     found.sort(key=lambda row: row.updated, reverse=True)
-    return PlanList(plans=tuple(found), projects=tuple(p.alias for p in known))
+    return PlanList(
+        plans=tuple(found),
+        projects=tuple(p.alias for p in known),
+        marks={p.alias: repo_groups.mark([p]) for p in known},
+    )
 
 
 def _offers(plan: PlanRun) -> tuple[PlanAction, ...]:
@@ -180,7 +185,7 @@ def _startable(plan: PlanRun, filename: str) -> bool:
 
 
 def page(repo: str | None, offered: Offered, request: ReadPlan, *, offline: bool) -> PlanPage:
-    project = place(repo, request.project)
+    project = place(repo, request.project, mark=request.mark)
     plan = cockpit_targets.saved_plan(project, request.plan, offline=offline)
     history = []
     for attempt in plan.attempts:
@@ -226,7 +231,7 @@ def _task(pick: Picker, project: Registration, name: str) -> Selected:
 
 def form(repo: str | None, pick: Picker, request: ReadForm) -> PlanForm:
     """The choices this repository offers for a new plan, read from its base branch."""
-    project = place(repo, request.project)
+    project = place(repo, request.project, mark=request.mark)
     task = _task(pick, project, request.task) if request.task else None
     target = resolve_target(project.root, explicit=task.base if task else None)
     recipes = []
@@ -268,7 +273,7 @@ def _imported(text: str) -> PlanInput:
 
 
 def _start(repo: str | None, pick: Picker, request: StartPlan) -> Ready:
-    project = place(repo, request.project)
+    project = place(repo, request.project, mark=request.mark)
     task = _task(pick, project, request.task) if request.task else None
     if not task and not request.brief.strip() and not request.text:
         raise ConfigError("Describe what this plan should accomplish.")
@@ -379,7 +384,7 @@ def _edited(plan: PlanRun, request: RevisePlan) -> PlanInput:
 
 
 def _change(repo: str | None, request: ContinuePlan | RevisePlan | PublishPlan) -> Ready:
-    project = place(repo, request.project)
+    project = place(repo, request.project, mark=request.mark)
     plan = cockpit_targets.saved_plan(project, request.plan, offline=False)
     if plan.updated != request.updated:
         raise ConfigError(_CHANGED)

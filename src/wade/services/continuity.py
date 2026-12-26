@@ -23,7 +23,7 @@ from wade.models.continuity import (
     TaskKey,
     WorkLinks,
 )
-from wade.services import associations, personal
+from wade.services import associations, personal, repo_groups
 from wade.services.associations import filename as _filename
 from wade.utils import safe_state
 from wade.utils.task_identity import TaskIdentityError, validate_task_id
@@ -49,6 +49,8 @@ def resume_target(repo: str | None) -> tuple[Path, bool]:
     if repo is None:
         return Path.cwd(), False
     try:
+        if repo_groups.is_repository_reference(repo):
+            return personal.selection(repo).root, False
         project = next((p for p in personal.registry().projects if p.alias == repo), None)
     except personal.PersonalError as exc:
         raise ContinuityError(str(exc)) from exc

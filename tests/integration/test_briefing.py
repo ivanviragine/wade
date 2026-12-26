@@ -19,9 +19,10 @@ from tests.integration.test_daily import cli, files, git, github, link_github_is
 from tests.integration.test_delivery import Host
 from tests.integration.test_jobs import until
 from tests.integration.test_pr_coordination import GitHub, deliver
-from wade.models.brief import Brief, Visit
+from wade.models.brief import Brief, Happened, Visit
+from wade.models.daily import Part, ProjectFacts
 from wade.models.job import Job
-from wade.services import briefing, cockpit, job_views, jobs, personal, visits
+from wade.services import briefing, cockpit, daily, job_views, jobs, personal, visits
 from wade.services.cockpit_server import CockpitServer
 
 project = test_daily.project
@@ -216,6 +217,70 @@ def test_two_open_prs_that_change_the_same_files(
     assert not read().tips
 
 
+def test_an_overlap_names_no_pr_that_a_clone_leaves_out(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    cli("repo", "add", "--as", "client")
+    pulls = [pull(n, headRefName=f"topic-{n}", files=changed("src/api.py")) for n in (8, 9)]
+    github(monkeypatch, pulls)
+    view = cockpit.overview(None, offline=False, quota=None)
+
+    def tips(**seen: tuple[int, ...]) -> list[tuple[tuple[str, ...] | None, tuple[str, ...]]]:
+        """Another clone of this repository, with other exclusions for its branches."""
+        cards = []
+        for card in view.cards:
+            if not card.work.pulls:
+                continue  # The checkout itself.
+            [found] = card.work.pulls
+            parts = {
+                name: Part(holds=True, pulls=(found.url,) if found.key.number in numbers else ())
+                for name, numbers in seen.items()
+            }
+            here = card.work.registrations["client"]
+            more = {"also": ("twin",), "parts": parts, "registrations": dict.fromkeys(seen, here)}
+            cards.append(card.model_copy(update={"work": card.work.model_copy(update=more)}))
+        return [(t.projects, t.also) for t in briefing.tips(cards, (), frozenset(), NOW)]
+
+    # A view needs one repository with each PR.
+    every = ("client", "twin")
+    assert tips(client=(8, 9), twin=(8, 9)) == [(every, every)]
+    [(sees, also)] = tips(client=(8, 9), twin=(9,))
+    assert {sees, also} == {("client",), every}
+    [(sees, also)] = tips(client=(8,), twin=(9,))
+    assert {sees, also} == {("client",), ("twin",)}
+
+
+@pytest.mark.parametrize("same_merge", [False, True])
+def test_only_the_repository_that_observed_a_pr_merge_can_name_it_in_a_tip(
+    project: Path, monkeypatch: pytest.MonkeyPatch, same_merge: bool
+) -> None:
+    issue = link_github_issue(monkeypatch)
+    cli("repo", "add", "--as", "client")
+    twin = project.parent / "twin"
+    git("clone", "-q", str(project), str(twin))
+    git("-C", str(twin), "remote", "set-url", "origin", test_daily.ORIGIN)
+    cli("repo", "add", str(twin), "--as", "twin")
+    waiting = {**issue, "number": 43, "title": "Retry queue", "body": "**Depends on:** #41"}
+    merged = pull(7, state="MERGED", mergedAt=ago(hours=2), closingIssuesReferences=closes(41))
+    lookups(monkeypatch, [merged], [issue, waiting], {41: "CLOSED"})
+    original = daily._providers
+
+    def providers(facts: ProjectFacts, *args: Any, **kwargs: Any) -> ProjectFacts:
+        found = original(facts, *args, **kwargs)
+        if facts.project.alias == "twin":
+            [key] = found.pulls
+            update = {"title": "Renamed"} if same_merge else {"state": "ready", "merged_at": None}
+            found.pulls[key] = found.pulls[key].model_copy(update=update)
+        return found
+
+    monkeypatch.setattr(daily, "_providers", providers)
+    view = daily.collect()
+    [work] = [item for item in view.work if item.task and item.task.key.task_id == "43"]
+    assert work.cleared_by(("client",)) == "PR #7 merged"
+    assert work.cleared_by(("twin",)) == ("PR #7 merged" if same_merge else None)
+
+
 def test_dismissal_follows_the_visible_overlap_and_branch(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -348,6 +413,20 @@ def test_what_happened_during_an_absence(project: Path, monkeypatch: pytest.Monk
     assert "PRIVATE" not in away.model_dump_json()
 
 
+def test_a_project_visit_does_not_overwrite_the_previous_format(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = tmp_path / ".wade" / "personal" / "visits.json"
+    path.parent.mkdir(parents=True)
+    previous = json.dumps({"pages": {}, "dismissed": ["a" * 16]})
+    path.write_text(previous)
+    assert visits.dismissed() == {"a" * 16}
+    visits.dismiss("b" * 16)
+    assert visits.dismissed() == {"a" * 16, "b" * 16}
+    assert path.read_text() == previous
+
+
 def test_only_a_real_absence_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     one, every = visits.Log("client"), visits.Log(None)
@@ -369,9 +448,33 @@ def test_only_a_real_absence_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert one.absence(later) is None
     # A page for one repository says nothing about the others.
     assert every.absence(later) == Visit(looked=later, left=NOW, back=later)
-    every.read(later, NOW, "client")
+    every.read(later, NOW, ["client"])
     assert every.absence(later) == Visit(
-        looked=later, left=NOW, back=later, read_projects=("client",)
+        looked=later, left=NOW, back=later, read_projects=(("client",),)
+    )
+    # Each view counts apart, because a conversation about both of them showed in neither one.
+    every.read(later, NOW, ["client"], marks=["old-client"])
+    every.read(later, NOW, ["other"], marks=["other"])
+    talk = {"kind": "finished", "at": later, "title": "Asked", "text": "", "job": "j"}
+
+    def read(*about: str, **more: object) -> bool:
+        visit = visits._load().pages[""]
+        projects = about or None
+        marks = {name: "old-client" if name == "client" else name for name in about}
+        event = Happened.model_validate(talk | {"projects": projects, "marks": marks} | more)
+        return briefing._read(event, visit)
+
+    assert read("client") and read("client", "other", job=None)
+    assert not read("client", marks={"client": "replacement"})
+    assert not read("client", job=None, marks={"client": "replacement"})
+    assert not read("client", "other") and not read()
+    every.read(later, NOW, ["client", "other"], marks=["old-client", "other"])
+    assert read("client", "other") and not read()
+    assert visits._load().pages[""].read_projects == (("client", "other"),)
+    earlier = {"looked": later, "read_projects": ["client", "other"]}  # An earlier WADE wrote it.
+    assert Visit.model_validate_json(json.dumps(earlier, default=str)).read_projects == (
+        ("client",),
+        ("other",),
     )
     # A later break, even in the same repository, starts a new summary.
     evening = later + timedelta(hours=2)
@@ -381,7 +484,7 @@ def test_only_a_real_absence_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
     visits.dismiss("a" * 16)
     assert one.absence(later) is None and visits.dismissed() == {"a" * 16}
-    (tmp_path / ".wade" / "personal" / "visits.json").write_text("{")
+    (tmp_path / ".wade" / "personal" / "project-visits.json").write_text("{")
     assert one.absence(later) is None and not visits.dismissed()
     one.look(later + timedelta(minutes=5))
     assert one.absence(later + timedelta(hours=1))

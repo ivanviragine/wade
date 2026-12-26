@@ -38,6 +38,7 @@ from wade.services import (
     daily_views,
     delivery_preview,
     personal,
+    repo_groups,
     requirements,
     status_hints,
 )
@@ -126,7 +127,7 @@ def describe_move(target: DeliveryTarget, action: StatusAction, task: str | None
 
 def _project(alias: str) -> Registration:
     if alias != ".":
-        return personal.by_alias(alias)
+        return personal.selection(alias)
     _, common = checkout_locations(Path.cwd())
     project = personal.registration(common)
     if not project:
@@ -544,14 +545,13 @@ def move(
         f"Move {daily_views.task_name(task)!r} ({task.title!r}) on {scope} "
         f"from {task.selected_status or 'no selection'!r} to {status!r}?"
     )
-    command = shlex.join(
-        ["wade", "task", "move", "--repo", before.project.alias, "--", task_id, status]
-    )
+    reference = alias if repo_groups.is_repository_reference(alias) else before.project.alias
+    command = shlex.join(["wade", "task", "move", "--repo", reference, "--", task_id, status])
     if not apply:
         _check_destination(before, automatic=False)
         if not approval.confirm_action(question, command):
             return "Kept the current status."
-    observed = _commit(before, task_id, status)
+    observed = _commit(before, reference, task_id, status)
     return observed if isinstance(observed, str) else _verified(observed)
 
 
@@ -640,20 +640,22 @@ def _apply(change: Change, *, run_id: str | None = None, auto: bool = False) -> 
 
 
 def _commit(
-    before: Change, task_id: str, requested: str | None, *, auto: bool = False
+    before: Change, alias: str, task_id: str, requested: str | None, *, auto: bool = False
 ) -> TaskFact | str:
     task = before.task
     with file_lock(lock_path(task.key), create_parent=False):
         if before.event == "manual":
-            after = _manual(before.project.alias, task_id, before.target)
+            after = _manual(alias, task_id, before.target)
         else:
-            after = _proposal(before.project.alias, task_id, requested, auto=auto)
+            after = _proposal(alias, task_id, requested, auto=auto)
         if isinstance(after, str):
             return after
         if after != before.model_copy(
             update={"task": task.model_copy(update={"observed_at": after.task.observed_at})}
         ):
             raise PersonalError("The task, link or evidence changed. Review wade status again.")
+        if repo_groups.is_repository_reference(alias) and _project(alias) != before.project:
+            raise PersonalError("The repository changed. Review wade status again.")
         return _apply(after, run_id=after.run_id, auto=auto and not after.run_id)
 
 
@@ -668,7 +670,8 @@ def sync(
         raise PersonalError(f"Check the linked PR and include --pr {before.pr} to sync this move.")
     if pr != before.pr:
         raise PersonalError("The move now refers to a different PR. Refresh wade status.")
-    observed = _commit(before, task_id, None, auto=True)
+    reference = alias if repo_groups.is_repository_reference(alias) else before.project.alias
+    observed = _commit(before, reference, task_id, None, auto=True)
     return observed if isinstance(observed, str) else _verified(observed)
 
 
@@ -690,7 +693,7 @@ def start(path: Path, task_id: str) -> Work:
             or before.evidence != _proof(work)
         ):
             raise PersonalError("The linked work changed. Review wade status.")
-        observed = _commit(before, task_id, None, auto=True)
+        observed = _commit(before, work.suggestion_project, task_id, None, auto=True)
         if isinstance(observed, str):
             work.status_result = observed
             return work
@@ -738,7 +741,8 @@ def update(
         f"from {(task.selected_status or 'no selection') if board else task.status!r} "
         f"to {before.target!r}?"
     )
-    command = daily_views.command(project.alias, task, before.target, before.pr)
+    reference = alias if repo_groups.is_repository_reference(alias) else project.alias
+    command = daily_views.command(reference, task, before.target, before.pr)
     try:
         # Status alone can be confirmed conversationally. Never extend this
         # exception to task content, publication, merge or launch approval.
@@ -748,7 +752,7 @@ def update(
     if not approved:
         status_hints.decline(project.common_dir, task, before.target, before.pr)
         return "Kept the current status. The suggestion is dismissed until the situation changes."
-    observed = _commit(before, task_id, requested)
+    observed = _commit(before, reference, task_id, requested)
     return observed if isinstance(observed, str) else _verified(observed)
 
 

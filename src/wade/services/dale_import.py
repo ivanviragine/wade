@@ -18,7 +18,6 @@ from wade.models.activity import DaleOrigin, Evidence, Exclusions, Location, Rep
 from wade.models.continuity import ChangedPath, Checkout, Checkpoint, Snapshot
 from wade.models.dale import Entry, Event, Handoff, Preview, Settings
 from wade.services import activity, approval, continuity, personal
-from wade.utils.filelock import file_lock
 from wade.utils.gitref import is_valid_git_ref
 from wade.utils.safe_state import MAX_STATE_FILE_BYTES
 
@@ -400,7 +399,7 @@ def apply(folder: Path, preview: Preview) -> bool:
         "Import the selected DALE history and settings?", shlex.join([*args, "--apply"])
     ):
         return False
-    with file_lock(Path.home() / ".wade/personal" / personal.REGISTRY, create_parent=False):
+    with personal.registry_lock():
         if preview != inspect(folder, preview.projects, preview.since, preview.until):
             raise ValueError("The import changed during confirmation. Review a fresh preview.")
         for event in preview.events:

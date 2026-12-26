@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -14,7 +14,8 @@ from wade.services import personal
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
 
-_FILE = "visits.json"
+_FILE = "project-visits.json"
+_LEGACY = "visits.json"
 _KEPT = 200
 _AWAY = timedelta(minutes=30)  # Shorter breaks need no summary.
 _STEP = timedelta(minutes=1)  # A page reports every few seconds. Write less often.
@@ -22,7 +23,13 @@ _STEP = timedelta(minutes=1)  # A page reports every few seconds. Write less oft
 
 def _load() -> Visits:
     """A damaged file only loses these times. It must never keep the page from opening."""
-    data = safe_state.read_state_file(Path.home(), personal.PERSONAL, _FILE)
+    data: bytes | None
+    try:
+        data = safe_state.read_state_file_strict(Path.home(), personal.PERSONAL, _FILE)
+    except safe_state.StateFileError as exc:
+        if not isinstance(exc.__cause__, FileNotFoundError):
+            return Visits()
+        data = safe_state.read_state_file(Path.home(), personal.PERSONAL, _LEGACY)
     try:
         return Visits.model_validate_json(data) if data else Visits()
     except ValidationError:
@@ -31,7 +38,8 @@ def _load() -> Visits:
 
 def _save(change: Callable[[Visits], Visits]) -> None:
     path = Path.home() / ".wade" / Path(*personal.PERSONAL) / _FILE
-    with file_lock(path):  # Another `wade ui` can report at the same time.
+    # The state layer creates private folders itself.
+    with file_lock(path, create_parent=False):  # Another `wade ui` can report at the same time.
         safe_state.atomic_write_state_file(
             Path.home(), personal.PERSONAL, _FILE, change(_load()).model_dump_json().encode()
         )
@@ -85,15 +93,35 @@ class Log:
         visit = _seen(_load().pages.get(self._page), now)
         return visit if visit.left and visit.back else None
 
-    def read(self, now: datetime, left: datetime, project: str | None) -> None:
+    def read(
+        self,
+        now: datetime,
+        left: datetime,
+        projects: Iterable[str] | None,
+        *,
+        marks: Iterable[str] = (),
+    ) -> None:
+        def remember(
+            views: tuple[tuple[str, ...], ...], shown: tuple[str, ...]
+        ) -> tuple[tuple[str, ...], ...]:
+            if any(set(shown) <= set(old) for old in views):
+                return views
+            return (*(old for old in views if not set(old) <= set(shown)), shown)
+
         def acknowledge(visit: Visit | None) -> Visit:
             current = _seen(visit, now)
             if current.left != left:  # Another tab may have returned from a later break.
                 return current
-            if project is None:
+            if projects is None:
                 return Visit(looked=now)
-            if project in current.read_projects:
-                return current
-            return current.model_copy(update={"read_projects": (*current.read_projects, project)})
+            # Keep each view apart. A conversation about two of them showed in neither one alone.
+            return current.model_copy(
+                update={
+                    "read_projects": remember(current.read_projects, tuple(projects)),
+                    "read_marks": remember(current.read_marks, tuple(marks))
+                    if marks
+                    else current.read_marks,
+                }
+            )
 
         self._set(acknowledge)

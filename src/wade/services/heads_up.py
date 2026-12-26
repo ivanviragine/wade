@@ -55,6 +55,7 @@ from wade.services import (
     page_settings,
     personal,
     project_tasks,
+    repo_groups,
     visits,
 )
 from wade.services.account_limits import Limits
@@ -213,8 +214,11 @@ def _task(card: Card) -> Facts:
         found.append(("tasks", f"Due {task.due}"))
     if task.priority == 1:
         found.append(("tasks", "Urgent"))
-    if merge := card.work.unblocked:
-        found.append(("tasks", f"Nothing blocks it since PR #{merge.key.number} merged"))
+    if card.work.unblocked:
+        cause = card.work.cleared_by(card.work.places)
+        found.append(
+            ("tasks", f"Nothing blocks it since {cause}" if cause else "Nothing blocks it any more")
+        )
     return found
 
 
@@ -249,20 +253,40 @@ def _details(card: Card) -> dict[str, str | int]:
     return found
 
 
-def _sources(card: Card) -> tuple[str, ...]:
-    found = [str(ProviderID.GITHUB)] if card.work.pulls else []
-    if task := card.work.task:
-        found.append(str(task.key.provider))
-    return tuple(dict.fromkeys(found))
+def _sources(card: Card) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    work = card.work
+    found = []
+    for pull in work.pulls:
+        readers = tuple(
+            alias
+            for alias in work.seen_by(pull)
+            if not (part := work.parts.get(alias)) or pull.url not in part.observations
+        )
+        found.append((str(ProviderID.GITHUB), readers))
+    if work.task:
+        readers = tuple(
+            alias
+            for alias, part in work.parts.items()
+            if part.lists and not part.linked and (part.task or work.task) == work.task
+        )
+        found.append((str(work.task.key.provider), readers))
+    return tuple(found)
 
 
 def _answered(view: Overview, item: Subject) -> bool:
-    """A source that fails leaves its last saved facts in the view, however old they are."""
-    for source in item.sources:
-        rows = [row for row in view.standup.coverage if row.source == source]
-        if {row.state for row in rows if row.project in item.projects} != {"current"}:
-            return False
-    return True
+    """Each task or PR needs current coverage from a repository that supplied it."""
+    return all(
+        any(
+            {
+                row.state
+                for row in view.standup.coverage
+                if row.source == source and row.project == alias
+            }
+            == {"current"}
+            for alias in aliases
+        )
+        for source, aliases in item.sources
+    )
 
 
 def _key(title: str, facts: Sequence[str], details: dict[str, str | int], *work: str) -> str:
@@ -300,6 +324,8 @@ def subjects(
                 Subject(
                     key=_key(job.subject, (fact,), details, "job", job.id),
                     projects=(job.project,),
+                    places=job.projects,
+                    marks=job.marks,
                     title=job.subject,
                     facts=(fact,),
                     details=details,
@@ -317,10 +343,31 @@ def subjects(
             # Each red commit can have another cause, so it is news for someone who wants to know.
             red = [pull for pull in card.work.pulls if choice.explains and _red(pull)]
             heads = [pull.head for pull in red]
+            places = (
+                card.work.places if card.work.hides_task(card.work.holders) else card.work.holders
+            )
+            marks = {
+                alias: repo_groups.mark([repo])
+                for alias, repo in card.work.registrations.items()
+                if alias in places
+            }
             found.append(
                 Subject(
-                    key=_key(title, facts, details, "work", card.work.project, card.key, *heads),
+                    key=_key(
+                        title,
+                        facts,
+                        details,
+                        "work",
+                        card.work.project,
+                        card.key,
+                        json.dumps(marks, sort_keys=True),
+                        *heads,
+                    ),
                     projects=card.work.projects,
+                    # Where a tracker does not show the task, only the others may name it.
+                    places=places,
+                    marks=marks,
+                    together=bool(card.work.split()),
                     title=title,
                     facts=facts,
                     details=details,
@@ -361,18 +408,20 @@ def _failures(
         card = cards.get(item.work or "")
         if not card or item.key in told or len(read) == _READ:
             continue
-        if any(alias not in rules for alias in item.projects):
-            continue
         for pull in filter(_red, card.work.pulls):
             number = pull.key.number
-            wanted = ReadChecks(action="checks", project=item.projects[0], number=number)
+            # A shared task can have this PR in only one of its repositories.
+            around = tuple(dict.fromkeys((*card.work.seen_by(pull), *item.projects)))
+            if any(alias not in rules for alias in around):
+                continue
+            wanted = ReadChecks(action="checks", project=around[0], number=number)
             try:
                 failed = cockpit.failed_checks(view, wanted)
             except SETUP_ERRORS:
                 continue  # The rest of the check does not depend on it.
-            evidence = _evidence(number, failed, [rules[alias] for alias in item.projects])
+            evidence = _evidence(number, failed, [rules[alias] for alias in around])
             if evidence["checks"] and failed.head == pull.head:
-                read[item.key] = failed, evidence
+                read[item.key] = failed.model_copy(update={"project": wanted.project}), evidence
                 break
     return read
 
@@ -411,7 +460,7 @@ def _seen(failed: FailedChecks) -> tuple[str, ...]:
     )
 
 
-def _advice(fix: Fix, failed: FailedChecks, tool: AIToolID) -> Advice | None:
+def _advice(fix: Fix, failed: FailedChecks, tool: AIToolID, number: int) -> Advice | None:
     cause = " ".join(fix.cause.split())
     instruction = fix.instruction.strip().expandtabs(4)
     if not 0 < len(cause) <= 600 or len(instruction) > 4000:
@@ -423,6 +472,8 @@ def _advice(fix: Fix, failed: FailedChecks, tool: AIToolID) -> Advice | None:
         head=failed.head,
         seen=briefing.digest(*checks),
         checks=checks,
+        number=number,
+        project=failed.project,
         by=tool,
         cause=cause,
         instruction=instruction,
@@ -529,18 +580,39 @@ class Watch:
         except personal.PersonalError:
             return ()
         now = subjects(view.cards, jobs, choice, datetime.now(UTC))
-        return tuple(
-            item
-            for item in kept
-            if item.key not in hidden and any(_stands(item.mark, work) for work in now)
-        )
+        found = []
+        for item in kept:
+            work = next((work for work in now if _stands(item.mark, work)), None)
+            if work and item.key not in hidden:
+                # Other repositories can list the same work by now.
+                about = {"projects": work.places, "together": work.together, "marks": work.marks}
+                found.append(item.model_copy(update=about))
+        return tuple(found)
 
     def advise(self, failed: FailedChecks) -> FailedChecks:
         """Only while every failure it explains is still there, on this commit."""
         with self._lock:
-            kept = [item.advice for item in self._kept if item.advice]
+            kept = [
+                item.advice
+                for item in self._kept
+                if item.advice
+                and failed.project is not None
+                and item.advice.project == failed.project
+                and item.projects
+                and all(
+                    failed.marks.get(alias) and failed.marks[alias] == item.marks.get(alias)
+                    for alias in (item.projects if item.together else (failed.project,))
+                )
+            ]
         now = set(_seen(failed))
-        advice = next((a for a in kept if a.head == failed.head and set(a.checks) <= now), None)
+        advice = next(
+            (
+                a
+                for a in kept
+                if a.head == failed.head and a.number == failed.number and set(a.checks) <= now
+            ),
+            None,
+        )
         return failed.model_copy(update={"advice": advice})
 
     def _nobody(self) -> bool:
@@ -642,13 +714,16 @@ class Watch:
             return ""  # They turned it off meanwhile.
         if not _remember(subject):
             return "Nothing new."
-        read, _ = failures.get(subject.key, (None, {}))
+        read, evidence = failures.get(subject.key, (None, {}))
+        number = evidence.get("pr")
         item = HeadsUp(
             key=briefing.digest(mark := _mark(subject)),
             mark=mark,
             at=datetime.now(UTC),
             by=choice.tool,
-            projects=subject.projects,
+            projects=subject.places,
+            marks=subject.marks,
+            together=subject.together,
             title=note.title.strip(),
             text=" ".join(note.text.split()),
             about=subject.title,
@@ -656,7 +731,9 @@ class Watch:
             label=subject.label,
             work=subject.work,
             job=subject.job,
-            advice=_advice(note.fix, read, choice.tool) if read and note.fix else None,
+            advice=_advice(note.fix, read, choice.tool, number)
+            if read and note.fix and isinstance(number, int)
+            else None,
         )
         with self._lock:
             self._kept = (item, *self._kept)[:_HEADS_UPS]

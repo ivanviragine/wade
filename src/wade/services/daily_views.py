@@ -218,7 +218,8 @@ def local_feedback(work: Work) -> tuple[str, ...]:
         for row in work.local:
             saved = row.delivery
             if saved and saved.local_findings and saved.reviewed(pull):
-                args = ["wade", "feedback", "--repo", row.project, "--pr", str(pull.key.number)]
+                repo = work.command_repositories.get(row.project, row.project)
+                args = ["wade", "feedback", "--repo", repo, "--pr", str(pull.key.number)]
                 notes.append(f"Review local findings · {shlex.join(args)}")
                 break
     return tuple(notes)
@@ -299,6 +300,7 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
                 reason += f" · PR #{p.key.number} {p.state}"
         action = Action(
             work_index=index,
+            rank=rank,
             command=work.command,
             follow_ups=work.follow_ups,
             project=work.project,

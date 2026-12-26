@@ -881,7 +881,8 @@ wade standup --project "Mobile app"
 
 The names after the project are the aliases from `wade repo list`, or `.` for
 this repository. Use `add` and `remove` to change them later, and `rename`,
-`color` or `delete` for the project itself. Nothing here unregisters a
+`color` or `delete` for the project itself. The [local cockpit](#open-the-local-cockpit)
+has the same on its **Projects** page. Nothing here unregisters a
 repository or touches its files.
 
 `status`, `today`, `next`, `standup`, `day-plan`, `week-plan`, `ask`, `jobs` and
@@ -1141,6 +1142,7 @@ to get intermediate moves.
 
 ```bash
 wade ui
+wade ui --project Payments
 wade ui --repo payments --offline
 wade ui --quota claude/claude-opus-5.5
 ```
@@ -1148,7 +1150,7 @@ wade ui --quota claude/claude-opus-5.5
 The cockpit follows your device's light or dark appearance. Use the theme
 icon next to **Refresh** to pick **Light**, **Dark** or **System**. WADE keeps
 your choice on this computer for the next `wade ui`.
-Select the WADE logo to return to **Today** and clear the filters.
+Select the WADE logo to return to **Today**.
 
 Open **Today** for the same queue as `wade today`, including changes made
 outside a WADE run. The first card says what to do next. Below it the work is
@@ -1167,15 +1169,33 @@ Select a row to open its page. Back returns you to the same row.
 
 Press `/` on any page, or select **Find**, to open a task, PR, branch, plan or
 page by any words in it. An exact task ID works even when no list shows the
-task. With several repositories, choose one next to the title of **Today**,
-**Standup**, **Tasks**, **Plans** or **Usage**, and the others follow.
+task.
+
+The button next to the logo chooses what every page shows: all repositories, one
+of your [projects](#group-repositories-into-projects), or a single repository.
+Every page follows it, and so do the running actions at the top, **Ask WADE**,
+the repository that **Settings** opens and the choices in a form. **Find** lists
+the work in view first and the rest after it. If something else waits for you,
+**Today** says how many items, and the line of running actions says how many
+questions. One click shows them. A task that several repositories list shows in
+each of them. Its checkouts, PRs and actions stay with the repository that has them. Your calendar and AI account limits belong to no
+repository, so they stay the same. Desktop notifications still cover every
+repository, because they are for when no page is in front of you. A reload keeps the choice, and a new tab starts with everything.
+`wade ui --project Payments` starts with that project, and you can still choose
+another one. With `wade ui --repo payments` the page never shows anything else.
+
+**Manage projects** opens the **Projects** page. Each card draws the project and
+its repositories as a tree, with what needs you, what WADE is working on and
+the open PRs. Create, rename, recolor or delete projects there and tick their
+repositories. Changes apply at once. If someone deletes the project you are
+looking at, the page says so instead of showing everything.
 
 The page opens at once with what this computer already knows. **Updating…** at
 the top means that GitHub and your trackers are still being read.
 
 After a break of half an hour or more, **Since you left** opens **Today** with
 what happened meanwhile: merged, closed and new PRs, answers to yours, tasks that
-can start and actions that ended. With one repository selected, **Got it**
+can start and actions that ended. With a project or repository selected, **Got it**
 clears its updates and leaves the others for when you switch back. Choose
 **All repositories** to acknowledge the whole summary.
 
@@ -1231,8 +1251,8 @@ last check and which heads-ups you had, but not their text, in
 
 The **Standup** panel beside the work covers your last working day and today,
 ready to copy. It looks back up to a week, and on Monday it includes the
-weekend. Select a repository to see and copy only its update, including its
-own last working day. The link below the panel opens the same update with
+weekend. Select a project or repository to see and copy only its update,
+including its own last working day. The link below the panel opens the same update with
 the evidence for each observation.
 
 **Today** reads its sources again about every five minutes while you look at
@@ -1406,8 +1426,9 @@ shows commands to copy instead, and cannot answer a waiting question. With
 `--offline`, you can still save settings and register a project. Deliveries
 show commands to copy, and one that is already running can be watched or
 stopped, not moved forward. Until a project is registered, its actions are
-listed only when you run `wade ui` or `wade jobs` from that checkout. `wade
-repo remove` asks you to stop running actions first.
+listed only when you run `wade ui` or `wade jobs` from that checkout. Finish
+active deliveries before registering a checkout with `wade repo add`. `wade
+repo remove` also asks you to finish deliveries and stop running browser actions.
 
 Keep the private terminal link to yourself. Use `--no-open` to print it
 without launching the browser. Press Ctrl+C to

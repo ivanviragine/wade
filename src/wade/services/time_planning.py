@@ -27,7 +27,7 @@ def quota(target: str, *, offline: bool, project: str | None = None) -> Quota:
     if offline:
         return Quota(target=target, state="offline")
     try:
-        root = personal.by_alias(project).root if project else Path.cwd()
+        root = personal.selection(project).root if project else Path.cwd()
         spec = api.CapacityTarget(tool=tool, model=model, working_dir=root)
         (report,) = api.preview_capacity([spec], estimate_runs=False)
         if report.target != spec:

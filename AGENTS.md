@@ -126,6 +126,18 @@ of them. Membership uses the Git directory and grants nothing. Never read a
 tracker, recipe, exclusion or permission from a project. Take the projects lock
 inside the registry's, never the other way round.
 
+On the page, `templates/cockpit/state.js` owns the current view and `scope.js`
+the switcher. Requests name it as `group`, or as `project` or `repo` for one
+repository. Every page has to follow it, and
+`test_nothing_of_another_repository_shows_on_any_page` walks them all. Take work
+from `cards()` or `cardFor(key)`. They cut a shared task down to the PRs,
+checkouts and controls of the view. `state.data.cards` and `wholeCard` still have
+the parts of other repositories. `holds(job.projects)` does the same for actions.
+`scoped()` adds the mark of the members to a project's ID. Always
+send that one, because the server then refuses a project that has changed.
+`markOf()` does it for one repository. Never combine projects and work from two
+readings unless their `registered` marks are equal.
+
 ### GitHub Projects v2
 
 `project_service.py` directly composes the separate `GitHubProjectsProvider`.

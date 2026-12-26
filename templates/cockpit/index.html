@@ -15,6 +15,7 @@
   <header>
     <div class="bar wrap">
       <button class="brand" type="button" aria-label="WADE home"><img src="/wade.png" alt="" width="262" height="300">WADE</button>
+      <button type="button" id="scope" class="switch" aria-haspopup="dialog" aria-expanded="false" popovertarget="scope-menu" hidden></button>
       <nav aria-label="Workspace">
         <button type="button" data-page="today" aria-current="page">Today</button>
         <button type="button" data-page="tasks">Tasks</button>
@@ -42,14 +43,12 @@
     <div class="heading">
       <div class="title"><a id="back" href="#/today" hidden>Today</a><h1 id="title" tabindex="-1">Today</h1><span id="date"></span></div>
       <div class="page-actions">
-        <div class="filters" id="filters" hidden>
-          <select id="repo" aria-label="Repository"></select>
-        </div>
         <button type="button" id="ask-setup" class="text-button" hidden>Assistant settings</button>
         <button type="button" id="ask" class="secondary" data-chat hidden>Ask WADE</button>
       </div>
     </div>
     <div role="status" id="notice"></div>
+    <div id="outside" class="outside" hidden></div>
     <div id="view"><p>Reading your work…</p></div>
     <noscript>Enable JavaScript to use the cockpit, or run wade today in the terminal.</noscript>
   </main>
@@ -80,6 +79,12 @@
     </header>
     <div id="screen" class="screen"></div>
   </dialog>
+  <div id="scope-menu" role="dialog" aria-label="What to show" popover>
+    <label class="search"><input id="scope-text" type="search" role="combobox" aria-expanded="true" aria-controls="scope-list" aria-autocomplete="list" aria-label="Find a project or repository" placeholder="Find a project or repository" autocomplete="off" spellcheck="false" autofocus></label>
+    <div id="scope-list" role="listbox" aria-label="Projects and repositories"></div>
+    <p id="scope-note" class="muted" role="status"></p>
+    <button type="button" id="scope-manage" class="text-button">Manage projects</button>
+  </div>
   <dialog id="finder" aria-label="Find">
     <label class="search"><input id="find-text" type="search" role="combobox" aria-expanded="true" aria-controls="find-list" aria-autocomplete="list" aria-label="Find anything" placeholder="Find a task, PR, branch, plan or page" autocomplete="off" spellcheck="false" autofocus></label>
     <div id="find-list" role="listbox" aria-label="Results"></div>

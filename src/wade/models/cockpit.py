@@ -13,13 +13,15 @@ from pydantic import AwareDatetime, Field
 from wade.models.activity import Alias
 from wade.models.availability import Availability, Quota
 from wade.models.brief import Brief
+from wade.models.cockpit_projects import ProjectPanel
 from wade.models.comment_advice import Suggestion
-from wade.models.continuity import Recovery
+from wade.models.continuity import PullRequestKey, Recovery
 from wade.models.daily import Action, ReportLine, Standup, Work
 from wade.models.job import MOST_FINDINGS, Answer, Fact, FollowUp, JobState, Question
 from wade.models.outcomes import Counts, Review
 from wade.models.published import ReviewSignal
 from wade.models.recipe import Settings
+from wade.models.repo_groups import Key
 from wade.models.run import FeedbackItem
 from wade.models.stage import WorkflowStage
 from wade.models.steps import Step
@@ -51,6 +53,7 @@ class Control(Settings):
     label: str
     project: Alias
     row: int | None = None
+    adoption_pull: PullRequestKey | None = None
 
 
 class Click(Settings):
@@ -87,9 +90,14 @@ class JobView(Settings):
 
     id: str
     project: str
+    # The repositories that it is about. It shows where all of them do, and without any everywhere.
+    # None is a conversation about every repository, also those that come later.
+    projects: tuple[str, ...] | None
+    marks: dict[str, str] = Field(default_factory=dict)
     label: str
     subject: str
     work: str
+    adopting_pull: PullRequestKey | None = None
     created: AwareDatetime
     updated: AwareDatetime
     live: bool
@@ -145,16 +153,31 @@ Group = Literal[
 ]  # What Today lists together. The last two stay folded.
 
 
-class Card(Settings):
-    key: str  # The page address. It selects nothing on the server.
-    aliases: tuple[str, ...] = ()  # Its address before it gained a task or a PR.
-    work: Work
-    subject: str
+class Standing(Settings):
+    """Where a piece of work stands, and what comes next."""
+
     action: Action | None
     group: Group
     steps: tuple[Step, ...] = ()
     headline: str = ""  # What the first unfinished stage says.
     feedback: tuple[str, ...]
+    rank: int = 99  # The lowest one is the most urgent.
+
+
+class Share(Standing):
+    """The same for one repository alone, from what it has of a task that others work on too."""
+
+    subject: str  # Its tracker may not show the task that names the work elsewhere.
+    waiting_for: tuple[str, ...] = ()
+
+
+class Card(Standing):
+    key: str  # The page address. It selects nothing on the server.
+    aliases: tuple[str, ...] = ()  # Its address before it gained a task or a PR.
+    work: Work
+    subject: str
+    # For each repository that has a part of it and not all.
+    shares: dict[str, Share] = Field(default_factory=dict)
     controls: tuple[Control, ...]
 
 
@@ -172,6 +195,11 @@ class Overview(Settings):
     availability: Availability
     quota: Quota | None
     brief: Brief = Brief()
+    projects: ProjectPanel | None = None  # None on a page for one repository.
+    registered: str = ""  # Which repositories its aliases stand for.
+    marks: dict[str, str] = Field(
+        default_factory=dict
+    )  # The same for each of them, for a chat about only one.
 
 
 class PastDay(Settings):
@@ -180,7 +208,10 @@ class PastDay(Settings):
 
 
 class StandupRequest(Settings):
+    registered: str | None = None
     project: Alias | None = None
+    mark: str | None = Field(None, pattern=r"^[a-f0-9]{8}$")
+    group: Key | None = None  # A project instead, or the repositories without one.
 
 
 class StandupReport(Settings):
@@ -190,6 +221,7 @@ class StandupReport(Settings):
 
 class ReportRequest(Settings):
     project: Alias
+    mark: str = Field(pattern=r"^[a-f0-9]{8}$")
 
 
 class GuideRequest(Settings):

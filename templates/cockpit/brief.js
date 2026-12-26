@@ -2,8 +2,8 @@
 import {tools as names} from "./ai.js";
 import {request} from "./api.js";
 import {action, clock, div, el, icon, span, subhead} from "./dom.js";
-import {news, openJob} from "./jobs.js";
-import {cardFor, chosen, go, state} from "./state.js";
+import {belongs, news, openJob} from "./jobs.js";
+import {cardFor, covers, everything, go, holds, repoMark, state, viewed} from "./state.js";
 
 const MOST_TIPS = 3;
 const MOST_EVENTS = 5;
@@ -22,8 +22,18 @@ tips.setAttribute("aria-label", "Tips");
 let all = false; // Whether someone asked for every event of this absence.
 let absence = null;
 let heard = "";
+let lastTell = 0;
 
-const here = item => !chosen() || item.projects.includes(chosen());
+// An action can read several repositories, and work can be shared by them.
+export const here = item => {
+  const reader = item.advice?.project;
+  if (reader && (!covers([reader]) || repoMark(reader) !== item.marks?.[reader])) return false;
+  if (item.job) return belongs(item);
+  if (item.together) return holds(item.projects)
+    && Object.entries(item.marks || {}).every(([name, mark]) => repoMark(name) === mark);
+  return covers(item.projects) && (!item.also?.length || covers(item.also))
+    && (everything() || !Object.keys(item.marks || {}).length || viewed().some(name => item.marks[name] === repoMark(name)));
+};
 async function open(item) {
   if (item.job) return openJob(item.job);
   // The check read this work after the page did.
@@ -39,11 +49,16 @@ function moment(value) {
 
 // Tell WADE and draw its answer. Without one, what someone closed still leaves this page.
 export async function tell(change) {
+  const view = state.data;
+  const registered = view?.brief.registered;
+  const turn = ++lastTell;
   try {
     const told = await request("brief", change);
-    if (state.data) state.data.brief = told;
+    if (view && view === state.data && turn === lastTell && told.registered === registered) {
+      view.brief = told;
+      drawBrief();
+    }
   } catch { /* It can return with the next reading. */ }
-  drawBrief();
 }
 
 function dismiss(tip) {
@@ -111,12 +126,14 @@ function drawAway(away) {
   summary.replaceChildren(
     div("between", subhead("return", "Since you left"), span("since", moment(away.left)),
       action("secondary", () => {
-        const project = chosen() || null;
+        // Exactly what is on screen. The rest waits for another look.
+        const projects = everything() ? null : viewed();
         const remaining = away.events.filter(event => !here(event));
         state.data.brief.away = remaining.length ? {...away, events: remaining} : null;
         drawBrief();
         document.querySelector("#title").focus({preventScroll: true});
-        tell({read: away.left, project});
+        const marks = projects === null ? null : Object.fromEntries(projects.map(name => [name, repoMark(name)]));
+        tell({read: away.left, projects, marks, registered: state.data.registered});
       }, "Got it")),
     el("ol", "events", ...shown.map(event => el("li", "", action("event", () => open(event),
       badge(eventLooks[event.kind]), span("event-text", el("strong", "", event.title), span("", event.text)),
