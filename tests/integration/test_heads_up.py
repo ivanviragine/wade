@@ -267,6 +267,47 @@ def test_it_waits_for_the_developer_and_for_quota(
         assert asked.call_count == 1
 
 
+@pytest.mark.parametrize(
+    "model,waits", [(None, True), ("claude-opus-5-6", True), ("claude-sonnet-5-6", False)]
+)
+def test_a_full_limit_of_one_model_counts_when_it_could_be_used(
+    asked: Mock, monkeypatch: pytest.MonkeyPatch, model: str | None, waits: bool
+) -> None:
+    usage = account(
+        window(10, name="Current week (all models)", pool_id="all"),
+        window(95, name="Current week (Opus)", pool_id="opus"),
+    )
+    monkeypatch.setattr(account_usage, "read_account_usage", lambda _: [(AIToolID.CLAUDE, usage)])
+    with server() as ui:
+        said = ui.check._full(ask.AskChoice(tool=AIToolID.CLAUDE, model=model))
+    assert said == ("Paused. Claude Code has used 95% of a limit." if waits else "")
+
+
+def test_work_beyond_the_limit_gets_its_turn(
+    asked: Mock, sent: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    choose(topics=("ci",))
+    monkeypatch.setattr(heads_up, "_MOST", 2)
+    github(monkeypatch, [broken(n, title=f"Change {n}") for n in (20, 21, 22, 23)])
+    heard = []
+    with server() as ui:
+        for _ in range(4):
+            told = Mock(side_effect=lambda *_, **__: answer({**SAID, "subject": pick()}))
+            monkeypatch.setattr(api, "ask", told)
+
+            def pick(model: Mock = told) -> int:
+                rows = sent_to(model)["subjects"]
+                assert len(rows) == 2 and sent_to(model)["omitted"] == 2
+                [first, *_] = [row for row in rows if not row["told"]]
+                heard.append(first["title"])
+                return int(first["number"])
+
+            ui.check.run(asked=True)
+        ui.check.run(asked=True)
+        assert ui.check.status().note == "Nothing new."
+    assert sorted(heard) == [f"Change {n}" for n in (20, 21, 22, 23)]
+
+
 def test_only_someone_elsewhere_gets_a_notification(asked: Mock, sent: Mock) -> None:
     with server() as ui, browser(ui) as tab:
         tab.post("/api/jobs", json={"viewer": TAB, "watching": True}).raise_for_status()

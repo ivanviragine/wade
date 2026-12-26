@@ -12,8 +12,8 @@ from playwright.sync_api import Route, expect
 from tests.integration import test_heads_up
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_heads_up import SAID, answer, server
-from wade.providers import checks
-from wade.services import heads_up
+from wade.models.reading import FailedChecks
+from wade.services import cockpit, heads_up
 
 project = test_heads_up.project
 asked = test_heads_up.asked
@@ -22,7 +22,9 @@ asked = test_heads_up.asked
 def test_a_developer_chooses_what_and_how_often(
     tab: Any, asked: Mock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(checks, "failures", lambda *_: ())  # The PR's page reads them.
+    # The PR's page asks GitHub about it.
+    none = FailedChecks(head="b", checks=())
+    monkeypatch.setattr(cockpit, "failed_checks", lambda *_: none)
     with server() as ui, browser(ui), tab(ui) as web:
         tips = web.get_by_role("region", name="Tips")
         tips.get_by_role("button", name="Set up").click()

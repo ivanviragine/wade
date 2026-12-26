@@ -284,8 +284,19 @@ def _rules(view: Overview) -> dict[str, Exclusions]:
     return found
 
 
+def _batch(found: Sequence[Subject], told: set[str]) -> tuple[Subject, ...]:
+    """Old news fills only the space that is left, and everything keeps the page's order."""
+    ranked = sorted(found, key=lambda item: item.key in told)[:_MOST]
+    keys = {item.key for item in ranked}
+    return tuple(item for item in found if item.key in keys)
+
+
 def _prompt(
-    found: Sequence[Subject], told: set[str], choice: CheckChoice, tips: Sequence[str]
+    found: Sequence[Subject],
+    told: set[str],
+    choice: CheckChoice,
+    tips: Sequence[str],
+    omitted: int = 0,
 ) -> str:
     rows = [
         {
@@ -296,14 +307,14 @@ def _prompt(
             "details": item.details,
             "told": item.key in told,
         }
-        for number, item in enumerate(found[:_MOST])
+        for number, item in enumerate(found)
     ]
     data = {
         "now": datetime.now().astimezone().isoformat(timespec="minutes"),
         "wish": choice.wish,
         "tips": tips,
         "subjects": rows,
-        "omitted": max(0, len(found) - _MOST),
+        "omitted": omitted,
     }
     return load_prompt_template("heads-up.md") + "\n" + json.dumps(data, ensure_ascii=False)
 
@@ -311,7 +322,7 @@ def _prompt(
 def _checked(note: Note, found: Sequence[Subject], told: set[str]) -> Subject | None:
     """The work it points at. Anything that WADE did not send, or already said, is dropped."""
     title, text = note.title.strip(), note.text.strip()
-    if not 0 <= note.subject < min(len(found), _MOST) or found[note.subject].key in told:
+    if not 0 <= note.subject < len(found) or found[note.subject].key in told:
         return None
     if not (0 < len(title) <= 160 and 0 < len(text) <= 600):
         return None
@@ -395,7 +406,9 @@ class Watch:
         usage = readings.get(choice.tool)
         for window, used in account_limits.windows(usage, datetime.now(UTC)) if usage else ():
             part = account_limits.only_for(usage, window) if usage else ""
-            if used >= _FULL and (not part or part.lower() in (choice.model or "").lower()):
+            # Without a chosen model, the tool's own default can be any of them.
+            applies = not part or not choice.model or part.lower() in choice.model.lower()
+            if used >= _FULL and applies:
                 name = account_usage.usage_tool_name(choice.tool)
                 return f"Paused. {name} has used {int(used)}% of a limit."
         return ""
@@ -438,17 +451,18 @@ class Watch:
         """One call at most. What it returns says why there is no heads-up."""
         view, record = self._refresh(), _load()
         jobs, now = job_views.recent(self._repo).jobs, datetime.now(UTC)
-        found = subjects(view.cards, jobs, record.choice.topics, now)
+        every = subjects(view.cards, jobs, record.choice.topics, now)
         hidden = visits.dismissed()
         told = {*record.told, *hidden}
-        if all(item.key in told for item in found[:_MOST]):
+        found = _batch(every, told)
+        if all(item.key in told for item in found):
             return "Nothing new." if found else "Nothing to look at."
         rules = _rules(view)
         # Their texts can name a file, which never leaves this computer.
         tips = [tip.title for tip in briefing.tips(view.cards, jobs, hidden, now)]
         answer = ask_chat.consult(
             choice,
-            _prompt(found, told, record.choice, tips),
+            _prompt(found, told, record.choice, tips, len(every) - len(found)),
             Answer,
             self._cancel,
             stage="heads_up",
