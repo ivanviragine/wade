@@ -331,6 +331,31 @@ def test_a_tool_that_ignores_hangups_never_outlives_its_job(
         jobs.request(ended, "stop")
 
 
+@pytest.mark.parametrize("earlier", [0, 1])
+def test_an_action_that_ends_during_a_reading_is_not_interrupted(
+    start: Callable[[str], Job], monkeypatch: pytest.MonkeyPatch, earlier: int
+) -> None:
+    job = start("ask")
+    until(lambda: reload(job).question)
+    held, checks = jobs.held, 0
+
+    def ends(common: Path, job_id: str) -> bool:
+        """It finishes after its record was read and before this look at its process."""
+        nonlocal checks
+        checks += 1
+        if checks == earlier + 1:
+            jobs.request(job, "stop")
+            until(lambda: not held(common, job_id))
+        return held(common, job_id)
+
+    monkeypatch.setattr(jobs, "held", ends)
+    [view] = job_views.recent("client").jobs
+    # The page announces a result once, so a wrong one would hide the real one.
+    assert view.state == ("waiting" if view.live else "stopped")
+    [view] = job_views.recent("client").jobs
+    assert not view.live and view.state == "stopped"
+
+
 def test_a_reused_pid_never_looks_like_the_owner(start: Callable[[str], Job]) -> None:
     job = start("ask")
     until(lambda: reload(job).question)

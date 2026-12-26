@@ -358,7 +358,8 @@ that calls the same services as the CLI. A request thread must never grant
 approval, own a writer or write a job record after creating it. Leave answers,
 stops and finishes as private request files for the job to act on. A job owns
 a file lock for its whole life. Check `records.controller_alive`, never a bare
-PID, before treating a run as active. In a job, `ui/prompts.py` turns every
+PID, before treating a run as active. For a job, use `jobs.check` once per view. It
+reads the record again when a job let go of its lock after the first reading. In a job, `ui/prompts.py` turns every
 prompt into a saved question. Explain a choice with `prompts.note` instead of
 `print`. Only a `wade ui` that a developer started in a terminal may start
 jobs. Never pass that permission through an environment variable or a tool.

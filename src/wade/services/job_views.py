@@ -157,9 +157,8 @@ def _withheld(job: Job, rules: Exclusions | None) -> bool:
         return True
 
 
-def _hidden(job: Job) -> JobView:
+def _hidden(job: Job, live: bool) -> JobView:
     """Enough to stop it, and nothing about the work."""
-    live = jobs.live(job)
     return JobView(
         id=job.id,
         project=job.project,
@@ -221,8 +220,7 @@ def _planned(job: Job) -> bool:
     return plan is not None and plan_input.submitted(job.common, plan.ticket)
 
 
-def _view(job: Job, *, full: bool) -> JobView:
-    live = jobs.live(job)
+def _view(job: Job, live: bool, *, full: bool) -> JobView:
     run = _run(job) if live else None
     question = (job.question or _decision(run)) if live else None
     terminal = job.terminal if live else None
@@ -285,13 +283,14 @@ def recent(repo: str | None, opened: tuple[str, ...] = ()) -> JobList:
     running, ended = [], []
     for project, found in _histories(repo):
         rules = _rules(project)
-        for job in found:
-            if not jobs.live(job):
+        for saved in found:
+            job, live = jobs.check(saved)  # Once, so that one view never mixes two moments.
+            if not live:
                 ended.append((job, rules))
             elif _withheld(job, rules):
-                running.append(_hidden(job))
+                running.append(_hidden(job, live))
             else:
-                running.append(_view(job, full=job.id in opened))
+                running.append(_view(job, live, full=job.id in opened))
     running.sort(key=lambda view: view.created, reverse=True)
     ended.sort(key=lambda item: item[0].created, reverse=True)
     results: list[JobView] = []
@@ -301,10 +300,10 @@ def recent(repo: str | None, opened: tuple[str, ...] = ()) -> JobList:
         if job.id not in opened and not room:
             continue
         if not _withheld(job, rules):
-            results.append(_view(job, full=job.id in opened))
+            results.append(_view(job, False, full=job.id in opened))
             room = max(0, room - 1)
         elif job.id in opened:
-            results.append(_hidden(job))
+            results.append(_hidden(job, False))
     return JobList(jobs=(*running, *results))
 
 
