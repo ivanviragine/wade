@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 from typing import Any
 from unittest.mock import Mock
@@ -55,7 +56,8 @@ def test_a_developer_chooses_what_and_how_often(
         expect(web.get_by_text("Checking. This can take a minute.")).to_be_visible()
         # Leaving the page neither stops a check nor starts a second one.
         web.locator("#back").click()
-        expect(tips).to_contain_text("Checks every hour")
+        # Today can have been read just before the check began.
+        expect(tips).to_contain_text(re.compile("Checking your work|Checks every hour"))
         tips.get_by_role("button", name="Change").click()
         expect(web.get_by_text("Checking. This can take a minute.")).to_be_visible()
         ready.set()
@@ -75,6 +77,19 @@ def test_a_developer_chooses_what_and_how_often(
         web.reload()
         expect(tips).to_contain_text("Checks every hour")
         expect(found).to_have_count(0)
+
+
+def test_a_refresh_during_a_click_does_not_lose_it(tab: Any, asked: Mock) -> None:
+    asked.return_value = answer(None)
+    with server() as ui, browser(ui), tab(ui) as web:
+        web.get_by_role("button", name="Set up").click()
+        web.get_by_role("button", name="Check now").hover()
+        web.mouse.down()
+        with web.expect_response("**/api/today"):
+            web.evaluate("document.querySelector('#refresh').click()")
+        expect(web.locator("#refresh")).to_be_enabled()
+        web.mouse.up()
+        expect(web.get_by_text("Nothing needs you.")).to_be_visible()
 
 
 def test_the_last_of_two_quick_changes_stays(tab: Any, asked: Mock) -> None:

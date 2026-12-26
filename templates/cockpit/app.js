@@ -130,7 +130,9 @@ function render() {
   $("#ask-setup").hidden = page !== "settings";
   leaveWork();
   leaveTasks();
-  view.replaceChildren(parent ? inside[page](key, more) : pages[page]());
+  const drawn = parent ? inside[page](key, more) : pages[page]();
+  // Putting a page back that is already there would drop a click that is just under way.
+  if (drawn !== view.firstChild) view.replaceChildren(drawn);
   syncAccounts();
   // A pull request changed while its own page was open. Only a new reading can rank it again.
   if (page === "today" && state.moved) {
