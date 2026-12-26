@@ -47,7 +47,13 @@ def read(pr: Pull, base: str | None) -> FailedChecks:
     return FailedChecks(
         head=pr.head,
         checks=tuple(
-            check.model_copy(update={"log": excerpt(check.log), "summary": check.summary[:2000]})
+            check.model_copy(
+                update={
+                    "log": excerpt(check.log),
+                    "summary": check.summary[:2000],
+                    "whole": _STYLE.sub("", f"{check.summary}\n{check.log}"),
+                }
+            )
             for check in found
         ),
     )
@@ -80,8 +86,11 @@ def _evidence(check: FailedCheck) -> str:
     return "\n\n".join(parts)
 
 
-def instructions(found: FailedChecks) -> str:
+def instructions(found: FailedChecks, request: str | None = None) -> str:
     parts = [_evidence(check) for check in found.checks[:_DETAILED]]
     if rest := found.checks[_DETAILED:]:
         parts.append("These failed as well: " + ", ".join(check.name for check in rest))
+    if request and request.strip():
+        asked = "The developer read these failures and asks for this:"
+        parts.insert(0, f"{asked}\n\n{request.strip()}")
     return load_prompt_template("delivery-ci.md").format(head=found.head, checks="\n\n".join(parts))

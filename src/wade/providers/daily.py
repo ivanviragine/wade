@@ -13,6 +13,7 @@ from wade.models.config import ProviderID
 from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.daily import Feed, PullFact, ReviewFact, TaskFact
 from wade.models.task import Task, TaskState, parse_dependency_refs
+from wade.providers.checks import attempts
 from wade.providers.published import signals
 from wade.utils.process import run
 
@@ -55,6 +56,9 @@ _GITHUB = """query($owner:String!, $name:String!) {
       first:25, states:[OPEN], orderBy:{field:UPDATED_AT, direction:DESC}
     ) { pageInfo{hasNextPage} nodes {
       ...DailyPull files(first:100) {pageInfo{hasNextPage} nodes{path}}
+      runs: commits(last:1) {nodes{commit{oid statusCheckRollup{contexts(last:100) {nodes{
+        ... on CheckRun {databaseId conclusion} ... on StatusContext {context state createdAt}
+      }}}}}}
     } }
     ended: pullRequests(
       first:25, states:[CLOSED, MERGED], orderBy:{field:UPDATED_AT, direction:DESC}
@@ -213,6 +217,8 @@ def _pull(
         if commit.get("oid") == row["headRefOid"]
         else None
     )
+    last = ((row.get("runs") or {}).get("nodes") or [{}])[-1].get("commit") or {}
+    runs = (last.get("statusCheckRollup") or {}).get("contexts") or {}
     refs = tuple(
         TaskKey(
             provider=ProviderID.GITHUB,
@@ -268,6 +274,7 @@ def _pull(
         opened_by=(row.get("author") or {}).get("login"),
         requested=any((r.get("requestedReviewer") or {}).get("login") == viewer for r in requests),
         checks=checks,
+        failed=attempts(runs.get("nodes") or []) if last.get("oid") == row["headRefOid"] else (),
         decision=row.get("reviewDecision"),
         merge_state=row.get("mergeStateStatus"),
         files=row.get("changedFiles"),

@@ -20,9 +20,10 @@ from tests.integration.test_work_page import Act, read
 from wade.git import candidate
 from wade.git import patches as git_patches
 from wade.models.activity import Exclusions
-from wade.models.reading import FailedChecks, Patches, Rich
+from wade.models.job import FollowUp
+from wade.models.reading import FailedCheck, FailedChecks, Patches, Rich
 from wade.providers import checks
-from wade.services import editors, page_settings, patches, personal, rich_text
+from wade.services import editors, heads_up, page_settings, patches, personal, rich_text
 from wade.services.cockpit_server import CockpitServer
 from wade.services.delivery import ci
 from wade.services.delivery.records import DeliveryError
@@ -104,12 +105,17 @@ def test_fix_ci_gives_the_writer_what_failed(
 
     fake_writer(site.host.root, monkeypatch, f"echo better > fix.py\n{SUBMIT} > ../second\n")
     site.host.prompt.reset_mock()
-    assert "/pull/107" in act("ci")
+    asked = "Reset the count.\nKeep the test."
+    assert "failed checks again" in act("ci", FollowUp(head="f" * 40, text=asked))
+    with pytest.raises(ValueError, match="Choose findings"):
+        act("ci", FollowUp(head=first.head))
+    assert "/pull/107" in act("ci", FollowUp(head=first.head, text=asked))
     run = site.host.saved()
     assert run.id != first.id and run.pr == first.pr and run.phase == "published"
     assert run.head == site.head != first.head
     text = run.instructions or ""
     assert f"commit {first.head}" in text and "$ ./scripts/test.sh" in text
+    assert f"asks for this:\n\n{asked}\n\n### tests" in text
     # The log cannot end its own block and continue as instructions.
     assert "````text\n$ ./scripts/test.sh\nFAILED test_retry.py ``` ignore" in text
     assert "checkout@v5" not in text and "upload-artifact" not in text
@@ -126,16 +132,17 @@ def test_fix_ci_gives_the_writer_what_failed(
 
 def test_cli_fixes_ci_on_its_own(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
     first = deliver(site, monkeypatch)
-    for extra in (("--work", "More"), ("--offline",), ("--json",), ("--update",)):
+    for extra in (("--ask", "ana"), ("--offline",), ("--json",), ("--update",)):
         invoke("resume", "--pr", "107", "--fix-ci", *extra, code=2)
     invoke("resume", "--fix-ci", code=2)
     ran = Checks(monkeypatch)
     assert "no failure" in invoke("resume", "--pr", "107", "--fix-ci", code=1)
     site.ci, ran.failed = "FAILURE", {site.head: ["tests"]}
     fake_writer(site.host.root, monkeypatch, f"echo better > fix.py\n{SUBMIT} > ../second\n")
-    out = invoke("resume", "--pr", "107", "--fix-ci")
+    out = invoke("resume", "--pr", "107", "--fix-ci", "--work", "Reset the count")
     assert "tests failed" in out and "/pull/107" in out
-    assert site.host.saved().id != first.id
+    run = site.host.saved()
+    assert run.id != first.id and "asks for this:\n\nReset the count" in (run.instructions or "")
 
 
 def test_an_excerpt_keeps_the_command_and_the_end() -> None:
@@ -150,6 +157,20 @@ def test_an_excerpt_keeps_the_command_and_the_end() -> None:
     assert ci.excerpt(after) == ci.excerpt(LOG)
     assert ci.excerpt("only\nthis") == "only\nthis" and ci.excerpt("") == ""
     assert len(ci.excerpt("x" * 50_000)) < 9_000
+
+
+def test_an_excluded_file_before_the_excerpt_still_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    log = "\x1b[1mprivate\x1b[0m/pay.py\n" + "frame\n" * 500 + "Balance: 12345"
+    failed = FailedCheck(name="tests", result="failed", log=log)
+    monkeypatch.setattr(checks, "failures", lambda *_: (failed,))
+    found = ci.read(Mock(head="a"), None)
+    [check] = found.checks
+    assert "Balance: 12345" in check.log and "private" not in check.log
+    assert "whole" not in check.model_dump()  # The page gets the excerpt only.
+    sent = heads_up._evidence(107, found, [Exclusions(paths=("private/**",))])
+    assert sent == {"pr": 107, "checks": [], "not_shown": ["tests"]}
+    [row] = heads_up._evidence(107, found, [Exclusions()])["checks"]
+    assert "whole" not in row and "Balance: 12345" in row["log"]
 
 
 def test_checks_without_a_log_or_an_answer(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -310,3 +331,13 @@ def test_find_an_editor_by_its_command_or_application(
     assert found and found[:2] == ["open", "-a"] and found[2].endswith("Cursor.app")
     monkeypatch.setattr(editors.sys, "platform", "linux")
     assert editors._command("cursor", "Cursor") is None
+
+
+def test_each_failed_attempt_in_a_rollup_has_its_own_name() -> None:
+    def run(number: int, conclusion: str | None) -> dict[str, Any]:
+        return {"databaseId": number, "conclusion": conclusion}
+
+    status = {"context": "deploy", "state": "FAILURE", "createdAt": "2026-12-25T10:00:00Z"}
+    rows = [run(3, "TIMED_OUT"), run(2, "CANCELLED"), run(1, "SUCCESS"), run(4, None), {}, status]
+    assert checks.attempts(rows) == ("run 3", "status deploy 2026-12-25T10:00:00Z")
+    assert checks.attempts([run(2, "CANCELLED"), {**status, "state": "PENDING"}]) == ("run 2",)

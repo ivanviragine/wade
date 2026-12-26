@@ -1,5 +1,6 @@
 // One task, pull request or checkout: where it stands and what comes next.
 import {request} from "./api.js";
+import {likelyCause} from "./brief.js";
 import {failedChecks} from "./checks.js";
 import {changedFile, counts, fileOf} from "./diff.js";
 import {
@@ -277,6 +278,37 @@ function moreWork(card, row, control) {
   return box;
 }
 
+// WADE cannot run a writer on a PR that it did not deliver. Another tool can still use the text.
+const suggestedFix = advice => likelyCause(advice, advice.instruction && div("prepared",
+  span("field-name", "Suggested fix"), el("p", "suggested", advice.instruction), copyButton(advice.instruction, "Copy fix")));
+
+// The check read the failed steps. Its words start nothing until the developer sends them.
+function preparedFix(card, row, control, advice) {
+  if (!control || !advice.instruction) return suggestedFix(advice);
+  const kept = draft(card, row);
+  // What someone wrote about an earlier failure does not fit this one.
+  if (kept.fix?.seen !== advice.seen) kept.fix = {seen: advice.seen, text: advice.instruction};
+  const form = whenIdle(card, () => {
+    const input = el("textarea");
+    input.rows = 5;
+    input.maxLength = 32000;
+    input.required = true;
+    input.value = kept.fix.text;
+    input.oninput = () => { kept.fix.text = input.value; };
+    const output = muted("");
+    output.setAttribute("role", "status");
+    const button = action("primary", () => runControl(control, () => {
+      input.value = input.value.trim();
+      return input.reportValidity() && {follow_up: {head: advice.head, text: input.value}};
+    }, output, button), icon("arrow"), "Fix CI with this");
+    return div("prepared", el("label", "", span("field-name", "What should be fixed?"), input),
+      div("actions", button, muted("Edit it first if you like. WADE sends it with the failed checks and asks you before it starts.")), output);
+  });
+  const box = likelyCause(advice, form);
+  jobsChanged();
+  return box;
+}
+
 const busy = card => jobsFor(card).some(job => job.live);
 
 // Say and offer nothing else while an action already works on this card.
@@ -337,7 +369,9 @@ function guide(card, row, options) {
     listed = now;
     const failed = latest.steps.some(step => step.label === "CI" && step.state === "failed");
     const pull = failed && !state.data.offline && card.work.pulls.find(p => p.key.number === row.delivery.pr?.number);
-    if (failure !== (pull && pull.head)) why.replaceChildren(pull ? failedChecks(row.project, pull) : "");
+    if (failure !== (pull && pull.head)) why.replaceChildren(pull
+      ? failedChecks(row.project, pull, advice => preparedFix(card, row,
+        latest.offers.includes("ci") && options.find(c => c.kind === "ci"), advice)) : "");
     failure = pull && pull.head;
     if (!idle && job?.steps.length) return lead.replaceChildren();
     const all = [...offers, ...more];
@@ -631,7 +665,7 @@ export function workPage(card) {
   const text = brief(card);
   const red = lead && !state.data.offline && work.pulls.length === 1 &&
     card.steps.some(step => step.label === "CI" && step.state === "failed");
-  const main = div("stack", next, red ? failedChecks(work.project, work.pulls[0]) : "", ...delivered.flatMap(part => part.main),
+  const main = div("stack", next, red ? failedChecks(work.project, work.pulls[0], suggestedFix) : "", ...delivered.flatMap(part => part.main),
     ...rows.filter(([row]) => !row.delivery).map(([row, options]) => checkout(card, row, options)),
     ...alone ? pulls : [], delivered.length ? "" : text);
   const rail = el("aside", "rail", taskStatus(work, card.controls), delivered.length ? text : null,

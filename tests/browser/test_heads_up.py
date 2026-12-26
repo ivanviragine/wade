@@ -12,7 +12,7 @@ from playwright.sync_api import Route, expect
 
 from tests.integration import test_heads_up
 from tests.integration.test_cockpit_actions import browser
-from tests.integration.test_heads_up import SAID, answer, server
+from tests.integration.test_heads_up import FIX, SAID, answer, failing, server
 from wade.models.reading import FailedChecks
 from wade.services import cockpit, heads_up
 
@@ -39,6 +39,12 @@ def test_a_developer_chooses_what_and_how_often(
         web.locator(".pill", has_text="1 hour").click()
         expect(web.get_by_role("radio", name="1 hour")).to_be_checked()
         expect(saved).to_contain_text("WADE checks every hour")
+        logs = web.get_by_role("checkbox", name="Find out why CI failed")
+        expect(logs).not_to_be_checked()
+        expect(web.get_by_text("No code, comments or logs.")).to_be_visible()
+        web.locator(".tile", has_text="Find out why CI failed").click()
+        expect(web.get_by_text("the end of the output of failed checks")).to_be_visible()
+        expect(saved).to_be_visible()
         wish = web.get_by_role("textbox", name="Anything else?")
         wish.fill("Tell me about old PRs")
         wish.blur()
@@ -46,7 +52,9 @@ def test_a_developer_chooses_what_and_how_often(
         web.reload()
         expect(wish).to_have_value("Tell me about old PRs")
         expect(last).to_be_checked()
+        expect(logs).to_be_checked()
         choice = heads_up._load().choice
+        assert choice.logs
         assert (choice.every, choice.topics, choice.wish) == (60, ("ci",), "Tell me about old PRs")
         assert asked.call_count == 0
 
@@ -63,6 +71,9 @@ def test_a_developer_chooses_what_and_how_often(
         ready.set()
         expect(web.get_by_text("One thing deserves your attention.")).to_be_visible()
         expect(web.locator(".latest")).to_contain_text(SAID["title"])
+        web.get_by_role("button", name="Check now").click()
+        expect(web.get_by_text("Nothing new. WADE found this earlier:")).to_be_visible()
+        expect(web.locator(".latest")).to_contain_text(SAID["title"])
         assert asked.call_count == 1
 
         web.locator("#back").click()
@@ -77,6 +88,24 @@ def test_a_developer_chooses_what_and_how_often(
         web.reload()
         expect(tips).to_contain_text("Checks every hour")
         expect(found).to_have_count(0)
+
+
+def test_a_fix_for_a_pr_from_elsewhere_can_be_copied(
+    tab: Any, asked: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failing(monkeypatch)
+    asked.return_value = answer({**SAID, "fix": FIX})
+    heads_up._choose(heads_up.CheckChange(topics=("ci",), logs=True))
+    with server() as ui, browser(ui), tab(ui) as web:
+        ui.check.run(asked=True)
+        web.reload()
+        found = web.get_by_role("region", name="Tips").locator(".heads-up")
+        expect(found).to_contain_text("Likely cause: " + FIX["cause"])
+        found.get_by_role("button", name="See the prepared fix").click()
+        cause = web.locator(".cause")
+        expect(cause).to_contain_text("Reset the count.")
+        expect(cause.get_by_role("button", name="Copy fix")).to_be_visible()
+        expect(cause.get_by_role("textbox")).to_have_count(0)
 
 
 def test_a_refresh_during_a_click_does_not_lose_it(tab: Any, asked: Mock) -> None:

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from crossby.models.ai import AIToolID
 from playwright.sync_api import expect
 
 from tests.browser.test_workflow import work_through
@@ -19,7 +21,9 @@ from tests.integration.test_plan_publication import tracker
 from tests.integration.test_pr_coordination import GitHub, deliver
 from tests.integration.test_reading import Checks
 from tests.integration.test_work_page import live_view
-from wade.services import editors
+from wade.models.heads_up import Fix, HeadsUp
+from wade.models.reading import ReadChecks
+from wade.services import cockpit, editors, heads_up
 from wade.services.cockpit_server import CockpitServer
 
 site = test_pr_coordination.site
@@ -83,6 +87,29 @@ def test_a_task_reads_like_it_does_in_its_tracker(
     work_through(monkeypatch, visit)
 
 
+def advise(ui: CockpitServer) -> None:
+    """What the WADE check found out about the failed checks of this PR."""
+    assert ui.view
+    wanted = ReadChecks(action="checks", project="client", number=107)
+    failed = cockpit.failed_checks(ui.view, wanted)
+    fix = Fix(cause="test_retry counts twice.", instruction="Reset the count.")
+    ui.check._kept = (
+        HeadsUp(
+            key="0",
+            mark="0",
+            at=datetime.now(UTC),
+            by=AIToolID.CLAUDE,
+            projects=("client",),
+            title="Fix this first",
+            text="Another PR waits for it.",
+            about="Keep one retry",
+            facts=("CI failed on PR #107",),
+            label="Open PR #107",
+            advice=heads_up._advice(fix, failed, AIToolID.CLAUDE),
+        ),
+    )
+
+
 def test_a_failed_check_is_read_and_fixed_from_the_page(
     site: GitHub, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -95,7 +122,10 @@ def test_a_failed_check_is_read_and_fixed_from_the_page(
 
     def visit(ui: CockpitServer) -> None:
         with tab(ui) as web:
-            web.get_by_role("button", name="See what failed").click()
+            failure = web.get_by_role("button", name="See what failed")
+            failure.wait_for()
+            advise(ui)
+            failure.click()
             checks = web.locator(".failed-check")
             expect(checks).to_have_count(2)
             expect(checks.first.locator(".log")).to_contain_text("$ ./scripts/test.sh")
@@ -109,12 +139,24 @@ def test_a_failed_check_is_read_and_fixed_from_the_page(
                 web.get_by_role("button", name="Check again").click()
             expect(web.locator("[data-kept] .added")).to_be_visible()
 
-            web.get_by_role("button", name="Fix CI").click()
+            expect(web.get_by_role("button", name="Fix CI", exact=True)).to_be_visible()
+            cause = web.locator(".cause")
+            expect(cause).to_contain_text("test_retry counts twice.")
+            expect(cause).to_contain_text("Suggested by Claude Code")
+            wanted = cause.get_by_role("textbox", name="What should be fixed?")
+            expect(wanted).to_have_value("Reset the count.")
+            wanted.fill("Reset the count first.")
+            # A new reading of the work keeps what someone typed.
+            web.get_by_role("button", name="Refresh", exact=True).click()
+            expect(web.locator("#refresh")).to_be_enabled()
+            expect(wanted).to_have_value("Reset the count first.")
+            cause.get_by_role("button", name="Fix CI with this").click()
             panel = web.locator("#job")
             expect(panel.locator(".outline ol > li", has_text="Write")).to_contain_text("Claude")
             expect(panel.locator(".outline")).not_to_contain_text("Pull request")
             panel.get_by_text("Every detail").click()
             expect(panel).to_contain_text("tests failed")
+            expect(panel).to_contain_text("Reset the count first.")
             site.ci, ran.failed = "SUCCESS", {}
             panel.locator(".question .primary").click()
             expect(web.locator("#toast")).to_contain_text("Fix CI · Finished")

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import unquote
 
 from pathspec import GitIgnoreSpec
 from pydantic import ValidationError
@@ -159,6 +161,53 @@ def included(path: str, rules: Exclusions) -> bool:
     if not path or path.startswith("/") or {"..", ".git", ".wade"} & set(path.split("/")):
         return False
     return not _paths(rules.paths).match_file(path)
+
+
+_PIECES = re.compile(r"\*\*/|\*+|\?|\[[!^]?\]?(?:\[:\w+:\]|[^\]])*\]|\\.|/|[^*?/]")
+_BREAK = re.compile(r"\\[nrt]|\x1b\[[0-9;]*m")
+_BYTES = re.compile(r"(?:\\[0-3][0-7]{2})+")  # How Git writes letters outside ASCII.
+
+
+@lru_cache(maxsize=64)
+def _mentions(patterns: tuple[str, ...]) -> re.Pattern[str]:
+    """The same globs inside other text.
+
+    A file name can hold spaces and quotes, so nothing says where one starts or ends.
+    When in doubt, this finds too much.
+    """
+    found = []
+    for pattern in patterns:
+        name = pattern.rstrip().rstrip("\\")
+        below = name.endswith(("/", "/*", "/**"))  # Only what is in the folder.
+        while name.startswith("**/"):
+            name = name[3:]
+        start = "" if name.startswith("*") else r"(?<![\w-])"
+        body = ""
+        for piece in _PIECES.findall((name.rstrip("*") if below else name).lstrip("*")):
+            if piece == "**/":
+                body += r"(?:[^\n]*[/\\])?"
+            elif piece == "/":
+                body += r"[/\\]+"
+            elif piece[0] == "*":
+                body += r"[^/\\\n]*"
+            elif piece == "?" or len(piece) > 2:  # One character, whatever a class allows.
+                body += r"[^/\\\n]"
+            else:
+                body += re.escape(piece[-1])
+        found.append(start + body + ("" if below else r"(?![\w-]|\.\w)"))
+    return re.compile("|".join(found))
+
+
+def names_excluded(text: str, rules: Exclusions) -> bool:
+    """Whether some output mentions an excluded file, also below a folder of another computer."""
+    if not rules.paths:
+        return False
+    plain = _BYTES.sub(
+        lambda m: bytes(int(b, 8) for b in m[0].split("\\")[1:]).decode(errors="replace"), text
+    )
+    # A log can hold a name as a program, a URL, a shell or another log writes it.
+    spellings = (text, unquote(text), re.sub(r"\\(\W)", r"\1", plain), _BREAK.sub(" ", text))
+    return any(_mentions(rules.paths).search(spelling) for spelling in spellings)
 
 
 def visible_file(root: Path, path: Path, rules: Exclusions) -> bool:

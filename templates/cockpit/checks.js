@@ -11,14 +11,15 @@ function check({name, result, summary, log, url, on_base: outside}, base) {
     url && link("Open this check", url));
 }
 
-export function failedChecks(project, {key: {number}, base}) {
+// `advised` draws what the WADE check made of exactly these failures.
+export function failedChecks(project, {key: {number}, base}, advised) {
   const body = div("", muted("Reading the failed checks…"));
   async function read() {
     try {
-      const {checks} = await request("read", {action: "checks", project, number});
+      const {checks, advice} = await request("read", {action: "checks", project, number});
       const items = checks.map(item => check(item, base));
       if (items.length) items[0].open = true;
-      body.replaceChildren(...items.length ? items : [muted("No check fails for the latest commit now.")],
+      body.replaceChildren(advice && advised ? advised(advice) : "", ...items.length ? items : [muted("No check fails for the latest commit now.")],
         action("text-button", again, icon("refresh"), "Read again"));
       for (const log of body.querySelectorAll(".log")) {
         log.tabIndex = 0;

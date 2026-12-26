@@ -91,7 +91,7 @@ def resume_cmd(
         None, "--ask", metavar="LOGIN", help="Preview a parked question for one GitHub user."
     ),
     work: str | None = typer.Option(
-        None, "--work", help="Add work to this PR with fresh approval."
+        None, "--work", help="Add work to this PR, or say how to fix its CI."
     ),
     update: bool = typer.Option(
         False, "--update", help="Merge the latest base into this PR and recheck it."
@@ -122,9 +122,10 @@ def resume_cmd(
         raise typer.BadParameter(
             "Use --update with only --pr in a terminal.", param_hint="--update"
         )
-    if fix_ci and (not pr or as_json or work is not None or ask is not None or update):
+    if fix_ci and (not pr or as_json or ask is not None or update):
         raise typer.BadParameter(
-            "Use --fix-ci with only --pr in a terminal.", param_hint="--fix-ci"
+            "Use --fix-ci with --pr in a terminal. Only --work can add to it.",
+            param_hint="--fix-ci",
         )
     if repo == "":
         raise typer.BadParameter("Specify a checkout path.", param_hint="--repo")
@@ -196,9 +197,8 @@ def resume_cmd(
                 return
             if work is not None or update or fix_ci:
                 args = ["wade", "resume", "--pr", str(pr)]
-                args.extend(
-                    ["--work", work] if work is not None else ["--fix-ci" if fix_ci else "--update"]
-                )
+                args.extend(["--fix-ci"] if fix_ci else ["--update"] if update else [])
+                args.extend(["--work", work] if work is not None else [])
                 if repo:
                     args.extend(["--repo", repo])
                 if work is not None:
@@ -212,7 +212,7 @@ def resume_cmd(
                 display_reply(
                     flow.continue_pr(
                         run,
-                        ci.instructions(failed) if failed else work,
+                        ci.instructions(failed, work) if failed else work,
                         shlex.join(args),
                         current=current,
                         repairs=failed.head if failed else None,

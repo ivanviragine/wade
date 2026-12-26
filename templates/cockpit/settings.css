@@ -375,6 +375,11 @@
 .heads-up .proof .about {color:var(--ink); font-weight:560; overflow-wrap:anywhere}
 .heads-up .proof .icon {width:12px; height:12px; margin-right:6px; color:var(--done); stroke-width:3}
 .heads-up .by {display:block; margin-top:2px; color:var(--muted); font-size:12.5px}
+.heads-up.cause {margin:14px 0; padding:14px 16px; border:1px solid var(--focus); border-radius:12px}
+.prepared {margin-top:12px}
+.prepared textarea {margin:6px 0 12px; field-sizing:content; min-height:92px; max-height:340px}
+.prepared .suggested {margin:4px 0 12px; color:var(--ink); white-space:pre-line; overflow-wrap:anywhere}
+.prepared .actions .muted {flex:1 1 220px; margin:0; font-size:13px}
 .tips.latest {padding:4px 18px 16px; border:1px solid var(--focus); border-radius:14px}
 .check-foot {display:flex; flex-wrap:wrap; align-items:center; gap:4px 9px; margin-top:14px; padding-top:12px; border-top:1px solid var(--row-line); color:var(--muted); font-size:13px}
 .check-foot > .icon {width:15px; height:15px; color:var(--teal)}

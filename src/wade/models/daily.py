@@ -74,6 +74,8 @@ class PullFact(_Fact):
     opened_by: str | None = None
     requested: bool
     checks: str | None
+    # Of an open PR. Every attempt of a check has another name, so a new failure is not an old one.
+    failed: tuple[str, ...] = ()
     decision: str | None
     merge_state: str | None = None  # Whether GitHub's own rules allow the merge.
     open_threads: int | None

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
+from crossby.models.ai import AIToolID
 from pydantic import Field, TypeAdapter
 
 from wade.models.activity import Alias
@@ -72,13 +73,27 @@ class FailedCheck(Settings):
     result: str
     summary: str = ""
     log: str = Field("", repr=False)
+    # All of it, to look for excluded files before a part goes anywhere. Never leaves this process.
+    whole: str = Field("", repr=False, exclude=True)
     url: str | None = None
     on_base: bool = False  # It fails without this change as well.
+
+
+class Advice(Settings):
+    """An assistant's reading of the failed steps. It only counts for exactly these."""
+
+    head: str
+    seen: str  # A digest of the failed checks it read. A new attempt has others.
+    checks: tuple[str, ...] = Field((), exclude=True)  # One digest for each of them.
+    by: AIToolID
+    cause: str
+    instruction: str  # Empty when nothing in this change can fix it.
 
 
 class FailedChecks(Settings):
     head: str
     checks: tuple[FailedCheck, ...]
+    advice: Advice | None = None
 
 
 class Editor(Settings):
