@@ -47,10 +47,9 @@ def load() -> Groups:
 
 def _change(edit: Callable[[Groups], Iterable[Group]]) -> Groups:
     path = Path.home() / ".wade" / Path(*personal.PERSONAL) / _FILE
-    # The state layer creates private folders itself.
-    with file_lock(
-        path, create_parent=False
-    ):  # A page and a terminal can change projects at the same time.
+    # A page and a terminal can change projects at the same time. The state layer creates
+    # private folders itself.
+    with file_lock(path, create_parent=False):
         before = load()
         try:
             after = Groups.model_validate(
@@ -161,15 +160,15 @@ def delete(name: str) -> Group:
 def forget(folders: Iterable[Path]) -> None:
     """A repository that leaves WADE also leaves its projects, for when it comes back."""
     gone = set(folders)
-    if any(gone & set(g.repositories) for g in load().projects):
-        _change(
-            lambda state: (
-                g.model_copy(
-                    update={"repositories": tuple(p for p in g.repositories if p not in gone)}
-                )
-                for g in state.projects
-            )
+    if not gone:
+        return
+    # Always under the lock, so it waits for someone who is adding one of them right now.
+    _change(
+        lambda state: (
+            g.model_copy(update={"repositories": tuple(p for p in g.repositories if p not in gone)})
+            for g in state.projects
         )
+    )
 
 
 def members(group: Group, projects: Iterable[Registration]) -> tuple[Registration, ...]:
@@ -207,6 +206,8 @@ def covered(scope: Scope | str | None, state: Registry | None = None) -> tuple[R
     """
     if isinstance(scope, str):
         scope = Scope(repo=scope)
+    # Before the registry: a repository that leaves now is still in its project here.
+    groups = load() if scope and scope.project is not None else Groups()
     state = state or personal.registry()
     if scope is None or scope == Scope():
         return state.projects
@@ -214,5 +215,5 @@ def covered(scope: Scope | str | None, state: Registry | None = None) -> tuple[R
         return (personal.selection(scope.repo, state),)
     assert scope.project is not None
     if scope.project.casefold() in _LOOSE:
-        return _ungrouped(state.projects, load())
-    return members(find(scope.project), state.projects)
+        return _ungrouped(state.projects, groups)
+    return members(_match(groups, scope.project), state.projects)

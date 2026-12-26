@@ -5,6 +5,7 @@ Elsewhere in the code and in saved JSON, `project` is an older name for one repo
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Annotated, Literal, get_args
 
@@ -18,12 +19,16 @@ COLORS: tuple[Color, ...] = get_args(Color)
 UNGROUPED = "none"
 # What the views call a choice that is not a project.
 RESERVED = frozenset({UNGROUPED, "no project", "all", "all repositories"})
+_ID = r"^[a-f0-9]{12}$"
 
 
 def _name(value: str) -> str:
     value = " ".join(value.split())
     if not value or len(value) > 60 or not value.isprintable() or value.startswith("-"):
         raise ValueError("Use a name of up to 60 characters that does not start with a dash.")
+    if re.match(_ID, value.casefold()):
+        # A saved ID must stop working with its project. It can never select another one by name.
+        raise ValueError("Use a name that does not look like the ID of a project.")
     if value.casefold() in RESERVED:
         raise ValueError(f"WADE uses the name {value!r} itself. Choose another one.")
     return value
@@ -39,7 +44,7 @@ Name = Annotated[str, AfterValidator(_name)]
 class Group(Settings):
     """Membership only. A project never carries settings, a tracker or a permission."""
 
-    id: str = Field(pattern=r"^[a-f0-9]{12}$")  # Stays when the name changes.
+    id: str = Field(pattern=_ID)  # Stays when the name changes.
     name: Name
     color: Color
     # Git directories, because an alias can change. Someone can edit the file and repeat one.
@@ -51,10 +56,9 @@ class Groups(Settings):
 
     @model_validator(mode="after")
     def distinct(self) -> Groups:
-        # Either one selects a project, so a name can never be the ID of another one.
-        names = [text for g in self.projects for text in (g.id, g.name.casefold())]
-        if len(set(names)) != len(names):
-            raise ValueError("Each project needs its own name.")
+        for used in ([g.id for g in self.projects], [g.name.casefold() for g in self.projects]):
+            if len(set(used)) != len(used):
+                raise ValueError("Each project needs its own name.")
         return self
 
 

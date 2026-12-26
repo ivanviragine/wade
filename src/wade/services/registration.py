@@ -255,19 +255,15 @@ def apply(change: PersonalChange, *, command: list[str], confirm: bool) -> tuple
         if change.before != registry():
             raise PersonalError("Registration changed. Repeat the command.")
         with jobs.uninterrupted():
-            # An earlier attempt could have failed to clear these.
-            _leave_projects(after - before, notices)
+            # An earlier attempt could have failed to clear these. They must not come back.
+            repo_groups.forget(after - before)
             _install(change, notices)
-            _leave_projects(before - after, notices)
+            try:
+                repo_groups.forget(before - after)
+            except (ValueError, OSError) as exc:
+                # A damaged list of projects must not keep a repository registered.
+                notices.append(str(exc))
     return tuple(notices)
-
-
-def _leave_projects(folders: set[Path], notices: list[str]) -> None:
-    """A damaged list of projects must not keep a repository registered."""
-    try:
-        repo_groups.forget(folders)
-    except (ValueError, OSError) as exc:
-        notices.append(str(exc))
 
 
 def _install(change: PersonalChange, notices: list[str]) -> None:

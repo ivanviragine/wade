@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
+from threading import Event
 from unittest.mock import Mock
 
 import pytest
@@ -13,8 +15,18 @@ from tests.integration import test_daily
 from tests.integration.delivery_project import fake_writer
 from tests.integration.test_daily import cli
 from wade.cli.main import app
+from wade.models.cockpit_settings import ApplySettings, SetupOperation
+from wade.models.job import Job
 from wade.models.repo_groups import Scope
-from wade.services import approval, job_views, personal, registration, repo_groups
+from wade.services import (
+    approval,
+    job_views,
+    jobs,
+    personal,
+    registration,
+    repo_groups,
+    time_planning,
+)
 
 project = test_daily.project
 
@@ -139,7 +151,7 @@ def test_a_conversation_about_a_project_names_its_repositories(
     # Its ID, because the name can change or go to another project meanwhile.
     assert f"ask --json --project {repo_groups.find('Mobile app').id}" in sent
     assert "That is Mobile app, with these repositories: shared, web." in sent
-    assert "--repo ALIAS" in sent
+    assert "--repo ALIAS" in sent and "project list --json" in sent
 
 
 def test_an_import_reads_only_the_project(repos: dict[str, Path]) -> None:
@@ -167,6 +179,10 @@ def test_an_import_reads_only_the_project(repos: dict[str, Path]) -> None:
     assert heads["shared"] not in left and heads["api"] in left and heads["web"] in left
 
 
+def fail() -> None:
+    raise OSError("Disk full")
+
+
 def test_a_repository_that_comes_back_starts_without_projects(
     repos: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -174,13 +190,92 @@ def test_a_repository_that_comes_back_starts_without_projects(
     cli("project", "create", "Payments", "api")
     leaving = personal.by_alias("api")
     with monkeypatch.context() as patch:
-        patch.setattr(repo_groups, "forget", Mock(side_effect=OSError("Disk full")))
+        clear = Mock(side_effect=lambda gone: None if not gone else fail())
+        patch.setattr(repo_groups, "forget", clear)
         notices = registration.apply(registration.remove("api"), command=[], confirm=False)
     assert "Disk full" in notices
     assert repo_groups.find("Payments").repositories
+    # It cannot come back while WADE is unable to clear them.
+    text = saved().read_text()
+    saved().write_text("[]")
+    assert "Invalid projects" in cli("repo", "add", str(repos["api"]), "--as", "api", ok=False)
+    assert "api" not in {p.alias for p in personal.registry().projects}
+    saved().write_text(text)
     with pytest.raises(personal.PersonalError, match="Unknown repository"):
         repo_groups.add("Payments", [leaving])
     cli("repo", "add", str(repos["api"]), "--as", "api")
+    assert repo_groups.find("Payments").repositories == ()
+
+
+def test_a_scope_holds_at_its_edges(
+    repos: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli("project", "create", "Payments", "api")
+    cli("project", "create", "Empty")
+    # An action of another repository exists, runs and has this ID. It is still out of reach.
+    place = personal.by_alias("web")
+    request = SetupOperation(
+        root=place.root,
+        common_dir=place.common_dir,
+        alias="web",
+        request=ApplySettings(action="apply", project="web", key="0" * 20),
+    )
+    job = Job(
+        project="web",
+        label="Save settings",
+        subject="web",
+        common=place.common_dir,
+        request=request,
+    )
+    jobs.save(job)
+    assert job.id[:8] in cli("jobs") and "No browser" in cli("jobs", "--project", "Payments")
+    assert "No single action" in cli("jobs", "stop", job.id, "--project", "Payments", ok=False)
+    assert jobs.live(job) and "Stopping" in cli("jobs", "stop", job.id, "--project", "none")
+
+    # An account limit can depend on the folder, so it is never read for another repository.
+    quota = Mock(return_value=None)
+    monkeypatch.setattr(time_planning, "quota", quota)
+    (repos["api"] / "tasks.md").write_text("")
+    monkeypatch.chdir(repos["web"])
+    cli("next", "--project", "Empty", "--quota", "codex/gpt-5")
+    assert not quota.called
+    cli("next", "--project", "Payments", "--quota", "codex/gpt-5")
+    assert quota.call_args.kwargs["project"] == "api"
+
+    # A repository that leaves while someone asks for the loose ones was never one of them.
+    registry = personal.registry
+
+    def leaving() -> object:
+        before = registry()
+        monkeypatch.setattr(personal, "registry", registry)
+        cli("repo", "remove", "api")
+        return before
+
+    monkeypatch.setattr(personal, "registry", leaving)
+    found = {p.alias for p in repo_groups.covered(Scope(project="none"))}
+    assert found == {"web", "shared"}
+
+
+def test_an_add_under_way_does_not_outlive_its_repository(repos: dict[str, Path]) -> None:
+    """Unregistering waits for it, so that it clears what the other terminal just saved."""
+    cli("project", "create", "Payments")
+    leaving = personal.by_alias("api")
+    inside, going = Event(), Event()
+
+    def slow(paths: object) -> tuple[Path, ...]:
+        inside.set()
+        going.wait(1)
+        return (leaving.common_dir,)
+
+    with ThreadPoolExecutor(2) as pool, pytest.MonkeyPatch.context() as patch:
+        patch.setattr(repo_groups, "_registered", slow)
+        adding = pool.submit(repo_groups.add, "Payments", [leaving])
+        assert inside.wait(5)
+        clearing = pool.submit(repo_groups.forget, [leaving.common_dir])
+        assert not wait([clearing], 0.2).done
+        going.set()
+        adding.result(5)
+        clearing.result(5)
     assert repo_groups.find("Payments").repositories == ()
 
 
@@ -191,7 +286,9 @@ def test_stopping_stays_in_the_scope_and_a_name_never_selects_by_id(
     assert "after stop" in cli("jobs", "--project", "Payments", "stop", "abc", ok=False)
     assert "Unknown project" in cli("jobs", "stop", "abc", "--project", "Gone", ok=False)
     first = repo_groups.find("Payments")
-    assert "own name" in cli("project", "create", first.id, ok=False)
+    # A conversation can still hold this ID after its project is gone.
+    for name in (first.id, "0" * 12, "ABCDEF012345"):
+        assert "look like the ID" in cli("project", "create", name, ok=False)
     # Someone can repeat a line while editing the file.
     text = saved().read_text()
     folder = json.dumps(str(first.repositories[0]))

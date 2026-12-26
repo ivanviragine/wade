@@ -206,7 +206,9 @@ def _limits(scope: Scope | None) -> str:
     return (
         f"Keep the briefing and the daily views on {options}. That is {name_of(scope)}, "
         f"with these repositories: {names}. "
-        "Everything else, such as creating a task, takes one of these with --repo ALIAS."
+        "Everything else, such as creating a task, takes one of these with --repo ALIAS. "
+        "The list can change, so check it with project list --json before each of those. "
+        "Stop if the project is gone."
     )
 
 

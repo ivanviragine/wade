@@ -886,8 +886,10 @@ repository or touches its files.
 
 `status`, `today`, `next`, `standup`, `day-plan`, `week-plan`, `ask`, `jobs` and
 `activity sync` accept `--project`. Use it instead of `--repo`. `--project none`
-shows the repositories without a project. Commands that change something still
-take one repository.
+shows the repositories without a project. `activity sync` imports the commits of
+all of them, and `jobs stop ID --project NAME` only stops an action of that
+project. Everything else that changes something, such as creating a task, takes
+one repository.
 
 Your projects are in `~/.wade/personal/projects.json` on this computer. The
 commands for a [GitHub Projects board](#github-projects-v2) are now under

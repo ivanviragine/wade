@@ -21,6 +21,7 @@ from wade.services import (
     daily_views,
     personal,
     reminders,
+    repo_groups,
     task_status,
     time_planning,
 )
@@ -262,8 +263,13 @@ def next_cmd(
 ) -> None:
     """Explain the first actionable choice from today without starting work."""
     with personal_errors():
-        data = daily.collect(chosen(repo, project), offline=offline)
+        scope = chosen(repo, project)
+        data = daily.collect(scope, offline=offline)
         free = free or hours is not None
+        if project is not None:
+            # An account can depend on the repository, so never check it for another one.
+            repo = next((p.alias for p in repo_groups.covered(scope)), None)
+            quota = quota if repo else None
         choice = time_planning.next_action(
             data,
             repo=repo,
