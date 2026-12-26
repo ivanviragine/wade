@@ -292,8 +292,9 @@ def test_a_reply_is_sent_once_and_confirmed(
         ("timeout", "Posted, and the thread is resolved."),
         ("unresolved", "Posted, but GitHub did not resolve the thread."),
         ("during", "Posted, but someone answered at the same moment."),
+        ("crossed", "Posted, but someone answered just before you."),
     ],
-    ids=["resolved", "lost", "unresolved", "answered"],
+    ids=["resolved", "lost", "unresolved", "answered", "crossed"],
 )
 def test_a_reply_can_resolve_its_thread(
     talk: Conversations, visit: Visit, race: str, message: str
@@ -303,7 +304,9 @@ def test_a_reply_can_resolve_its_thread(
     def work(page: Page) -> None:
         done = page.reply(0, resolve=True)
         assert done.json()["message"].startswith(message)
-        assert talk.replies == [("T1", "It is covered.")] and talk.writes == ["T1"]
+        assert talk.replies == [("T1", "It is covered.")]
+        # Nobody resolves a comment that the developer has not read.
+        assert talk.writes == ([] if race == "crossed" else ["T1"])
 
     visit(work)
 

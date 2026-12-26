@@ -64,6 +64,8 @@ class Conversations:
         if "addPullRequestReviewThreadReply(" in query:
             entry = next(i for i in self.items if i["id"] == data["id"])
             self.replies.append((data["id"], data["body"]))
+            if self.race == "crossed":
+                entry["comments"]["nodes"].append(comment(23))
             if self.race != "failure":
                 said = {**comment(30), "body": data["body"], "author": {"login": "dev"}}
                 entry["comments"]["nodes"].append(said)

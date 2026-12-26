@@ -212,7 +212,8 @@ def _post(view: Overview, wanted: PostReply) -> Outcome:
     _, _, pr = cockpit.open_pr(view, GuideRequest(project=wanted.project, run=wanted.run))
     if pr.head != wanted.head:
         raise ConfigError("This PR has a new commit. Read its comments again before you answer.")
-    if github.thread(pr, wanted.id).revision != wanted.revision:
+    before = github.thread(pr, wanted.id)
+    if before.revision != wanted.revision:
         raise ConfigError("Someone answered meanwhile. Read the new reply first.")
     with suppress(ValueError):  # A lost response still needs a look at the thread.
         github.reply(pr, wanted.id, text)
@@ -224,6 +225,11 @@ def _post(view: Overview, wanted: PostReply) -> Outcome:
     if not now or not news or not _plain(now.text).endswith(text):
         raise ConfigError(
             "GitHub did not confirm the reply. Open the thread before you send it again."
+        )
+    # Our own reply, after its author, has to be all that is new.
+    if _plain(now.text.removeprefix(before.text)).partition(": ")[2] != text:
+        return Outcome(
+            message="Posted, but someone answered just before you. The thread stays open. Read it."
         )
     if not wanted.resolve:
         return Outcome(message="Posted. The thread stays open.")
