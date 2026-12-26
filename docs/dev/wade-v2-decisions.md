@@ -237,7 +237,7 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Use the locked project environment.** Prepare each checkout with `uv sync --locked --all-extras`. The branch carries its own configuration. There is no need to copy credentials or overwrite checkout files. The former hook installer only reports that version hooks are retired.
 
-**Allow a complete check.** WADE’s own `./scripts/check-all.sh` took over 26 minutes before the switch. Set `checks.timeout_seconds` to `3600` here and keep the 15-minute default for other projects. The project can run its full suite as a single required command while a stalled check elsewhere still returns promptly. This does not affect model or setup timeouts.
+**Allow a complete check.** WADE’s local test suite took 66 minutes before lint and type checks, exceeding the previous one-hour limit. Give this repository’s `./scripts/check-all.sh` 90 minutes (`checks.timeout_seconds: 5400`) to allow for slower runs. Other projects keep the 15-minute default. Setup and model timeouts are unchanged.
 
 **Keep tests independent of the developer’s project.** The switch exposed commands that inherited the checkout’s version and a planning unit test that launched dependency analysis on example task IDs. Give the affected CLI tests an isolated project and mock that call directly. Non-live tests also use a temporary GitHub CLI configuration with token variables removed. A missing mock must never change real tracker state.
 
