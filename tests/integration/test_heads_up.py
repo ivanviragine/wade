@@ -1,0 +1,538 @@
+"""The WADE check. Only the assistant is a stand-in, so its advice always meets real facts."""
+
+from __future__ import annotations
+
+import json
+import time
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from unittest.mock import Mock
+
+import pytest
+from crossby import api
+from crossby.ai_tools import AbstractAITool, account_usage
+from crossby.models.ai import AIToolID
+from crossby.models.usage import AccountUsage, UsageStatus
+
+from tests.integration import test_daily
+from tests.integration.test_briefing import ago, changed
+from tests.integration.test_cockpit_actions import browser
+from tests.integration.test_daily import cli, files, git, github, link_github_issue, pull
+from tests.integration.test_usage_alerts import account, window
+from wade.models.heads_up import CheckChange, CheckChoice
+from wade.services import ask, heads_up, visits
+from wade.services.cockpit_server import CockpitServer
+from wade.utils import desktop
+from wade.utils.desktop import idle  # The real one.
+
+project = test_daily.project
+TAB = "a" * 32
+SAID = {
+    "subject": 0,
+    "title": "Fix the red PR first",
+    "text": "The retry task probably waits for it.",
+    "notify": True,
+}
+
+
+def answer(note: dict[str, Any] | None) -> api.AskResult:
+    return api.AskResult(
+        status=api.AskStatus.SUCCEEDED,
+        duration_seconds=1,
+        delivery="prompt",
+        provenance=api.CliProvenance(tool=AIToolID.CLAUDE),
+        output=api.JsonOutput(value={"heads_up": note}),
+    )
+
+
+def broken(number: int = 20, **more: object) -> dict[str, Any]:
+    """A PR of this developer whose CI failed."""
+    head = f"{number:040d}"
+    red = {"nodes": [{"commit": {"oid": head, "statusCheckRollup": {"state": "FAILURE"}}}]}
+    fields = {"title": "Keep one retry", "headRefName": f"b{number}", "headRefOid": head}
+    return pull(number, **{**fields, "commits": red, "changes": {"nodes": []}, **more})
+
+
+@pytest.fixture
+def asked(project: Path, monkeypatch: pytest.MonkeyPatch) -> Mock:
+    issue = link_github_issue(monkeypatch)
+    cli("repo", "add", "--as", "client", "--exclude-task", "44")
+    waiting = {**issue, "number": 43, "title": "Retry queue", "body": "SECRET BODY"}
+    hidden = {**issue, "number": 44, "title": "Confidential"}
+    github(monkeypatch, [broken()], [waiting, hidden])
+    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
+    model = Mock(return_value=answer(SAID), issue=issue)
+    monkeypatch.setattr(api, "ask", model)
+    monkeypatch.setattr(api, "record_usage_attempt", Mock())
+    free = [(AIToolID.CLAUDE, account(window(10)))]
+    monkeypatch.setattr(account_usage, "read_account_usage", lambda _: free)
+    return model
+
+
+@pytest.fixture
+def sent(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    notify = Mock(return_value=True)
+    monkeypatch.setattr(desktop, "notify", notify)
+    return notify
+
+
+def server() -> CockpitServer:
+    ui = CockpitServer(None, offline=False, quota=None)
+    ui.attended = True
+    return ui
+
+
+def choose(every: int | None = 60, **choice: object) -> None:
+    heads_up._choose(CheckChange.model_validate({"every": every, **choice}))
+
+
+def sent_to(model: Mock) -> dict[str, Any]:
+    prompt = model.call_args.args[0].prompt
+    found: dict[str, Any] = json.loads(prompt[prompt.index('{"now"') :])
+    return found
+
+
+def test_a_check_points_at_one_verified_piece_of_work(asked: Mock, sent: Mock) -> None:
+    with server() as ui, browser(ui) as tab:
+        wish = "Tell me about old PRs"
+        choice = {"every": 60, "topics": ["ci", "tasks"], "wish": wish}
+        panel = tab.post("/api/check", json={"action": "save", "change": choice}).json()
+        assert panel["choice"] == choice and panel["assistant"] == "claude"
+        assert asked.call_count == 0
+        panel = tab.post("/api/check", json={"action": "run"}).raise_for_status().json()
+        assert panel["status"]["note"] == "" and panel["status"]["at"]
+
+        request = asked.call_args.args[0]
+        assert request.require_blocked == {
+            api.RestrictionChannel.FILE_EDITS,
+            api.RestrictionChannel.SHELL_WRITES,
+        }
+        for private in ("SECRET BODY", "Confidential", str(Path.cwd())):
+            assert private not in request.prompt
+        data = sent_to(asked)
+        assert data["wish"] == wish
+        rows = {row["title"]: row["facts"] for row in data["subjects"]}
+        assert rows == {
+            "Fix payment": ["Ready to start"],
+            "Keep one retry": ["CI failed on PR #20"],
+            "Retry queue": ["Ready to start"],
+        }
+
+        view = tab.post("/api/today", json={"saved": True}).json()
+        [item] = view["brief"]["heads_up"]
+        assert (item["title"], item["about"]) == (SAID["title"], "Keep one retry")
+        assert item["by"] == "claude"
+        assert item["facts"] == ["CI failed on PR #20"] and item["label"] == "Open PR #20"
+        assert item["work"] in [card["key"] for card in view["cards"]]
+        # Nobody has this page open, so it also reaches the desktop, led by WADE's own fact.
+        sent.assert_called_once()
+        assert sent.call_args.args[0] == "WADE · CI failed on PR #20"
+        for text in (SAID["title"], SAID["text"]):
+            assert text not in files()
+
+        # It says nothing twice, and the assistant learns what the developer already heard.
+        again = tab.post("/api/check", json={"action": "run"}).json()
+        assert [row["told"] for row in sent_to(asked)["subjects"]] == [True, False, False]
+        assert again["status"]["note"] == "Nothing needs you." and sent.call_count == 1
+        tab.post("/api/brief", json={"dismiss": item["key"]})
+        assert not tab.post("/api/brief", json={}).json()["heads_up"]
+
+
+def test_other_facts_end_a_heads_up_and_deserve_a_new_one(
+    asked: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    choose(topics=("ci", "merge"))
+    with server() as ui:
+        ui.check.run(asked=True)
+        [first] = ui.refresh().brief.heads_up
+        github(monkeypatch, [broken(mergeStateStatus="DIRTY")])
+        assert not ui.refresh().brief.heads_up
+        ui.check.run(asked=True)
+        [second] = ui.refresh().brief.heads_up
+        assert second.facts == ("CI failed on PR #20", "PR #20 conflicts with feature/payments")
+        assert second.key != first.key
+        choose(topics=("reviews",))
+        assert not ui.refresh().brief.heads_up  # They no longer want to hear about CI.
+        # Nothing under this choice, so nobody pays for a call.
+        ui.check.run(asked=True)
+        assert ui.check.status().note == "Nothing to look at." and asked.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        None,
+        {**SAID, "subject": 7},
+        {**SAID, "subject": -1},
+        {**SAID, "title": " "},
+        {**SAID, "title": "Two\nlines"},
+        {**SAID, "text": "x" * 700},
+        {**SAID, "text": "\x1b[31mred"},
+    ],
+)
+def test_silence_and_anything_unverifiable_show_nothing(
+    asked: Mock, sent: Mock, note: dict[str, Any] | None
+) -> None:
+    asked.return_value = answer(note)
+    with server() as ui:
+        ui.check.run(asked=True)
+        assert ui.check.status().note == "Nothing needs you."
+        assert not ui.refresh().brief.heads_up
+    sent.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["exclusion", "facts", "choice", "title", "size", "timeout"])
+def test_a_change_during_the_call_drops_the_answer(
+    asked: Mock, sent: Mock, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    choose()
+    same = {"createdAt": ago(days=1), "additions": 1, "deletions": 0}
+    github(monkeypatch, [broken(**same)])
+    with server() as ui:
+
+        def slow(*_: object, **__: object) -> api.AskResult:
+            # The page is hidden, so nobody else reads GitHub meanwhile.
+            if change == "exclusion":
+                cli("repo", "add", "--as", "client", "--exclude-task", "43")
+            elif change == "facts":
+                github(monkeypatch, [pull(20, state="MERGED", mergedAt=ago(hours=0))])
+            elif change == "timeout":  # Then only the saved copy still says the same.
+                github(monkeypatch, []).side_effect = TimeoutError
+            elif change in ("title", "size"):
+                other = {"title": "Rename it"} if change == "title" else {"additions": 900}
+                github(monkeypatch, [broken(**{**same, **other})])
+            else:
+                choose(topics=("tasks",))
+            return answer(SAID)
+
+        asked.side_effect = slow
+        ui.check.run(asked=False)
+        assert ui.check.status().note == "Your work changed during the check."
+        assert not ui.brief(ui.view or ui.refresh()).heads_up
+    sent.assert_not_called()
+
+
+def test_saved_facts_are_not_worth_a_call(asked: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    with server() as ui:
+        assert ui.refresh().cards
+        github(monkeypatch, []).side_effect = TimeoutError
+        ui.check.run(asked=True)
+        assert ui.check.status().note == "GitHub or your tracker did not answer."
+        assert asked.call_count == 0 and ui.refresh().cards
+
+
+def test_turning_it_off_also_ends_the_running_check(asked: Mock, sent: Mock) -> None:
+    choose()
+
+    def slow(*_: object, **__: object) -> api.AskResult:
+        choose(None)
+        return answer(SAID)
+
+    asked.side_effect = slow
+    with server() as ui:
+        ui.check.run(asked=False)
+        assert asked.call_count == 1 and not ui.refresh().brief.heads_up
+        sent.assert_not_called()
+        ui.check.run(asked=True)  # Their own click still gets its answer.
+        assert ui.refresh().brief.heads_up
+
+
+def test_a_schedule_runs_once_for_every_page_and_a_failure_counts(asked: Mock) -> None:
+    asked.return_value = api.AskResult(
+        status=api.AskStatus.FAILED,
+        duration_seconds=1,
+        delivery="prompt",
+        provenance=api.CliProvenance(tool=AIToolID.CLAUDE),
+    )
+    with server() as one, server() as two:
+        one.check._scheduled()
+        assert asked.call_count == 0  # Off until someone chooses.
+        choose(15)
+        one.check._scheduled()
+        assert "could not answer" in one.check.status().note
+        two.check._scheduled()
+        one.check._scheduled()
+        assert asked.call_count == 1
+
+        def started(**before: float) -> None:
+            with heads_up._locked() as record:
+                at = datetime.now(UTC) - timedelta(**before)
+                heads_up._save(record.model_copy(update={"started": at}))
+
+        started(minutes=14)
+        two.check._scheduled()
+        assert asked.call_count == 1
+        asked.return_value = answer(None)
+        started(minutes=16)
+        two.check._scheduled()
+        started(days=-1)  # The clock went back.
+        one.check._scheduled()
+        assert asked.call_count == 3
+        with one.check._running, pytest.raises(heads_up.ConfigError, match="already running"):
+            one.check.run(asked=True)
+
+
+def test_it_waits_for_the_developer_and_for_quota(
+    asked: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    choose()
+    used = {"percent": 85.0, "status": UsageStatus.AVAILABLE}
+    monkeypatch.setattr(
+        account_usage,
+        "read_account_usage",
+        lambda _: [(AIToolID.CLAUDE, account(window(used["percent"]), status=used["status"]))],
+    )
+    with server() as ui:
+        ui.check._scheduled()
+        assert ui.check.status().note == "Paused. Claude Code has used 85% of a limit."
+        used["percent"] = 20.0
+        monkeypatch.setattr(ui.limits, "_readings", None)
+        ui.actions._seen = time.monotonic() - 7200
+        monkeypatch.setattr(desktop, "idle", lambda: None)  # Such a computer cannot tell.
+        ui.check._scheduled()
+        assert ui.check.status().note == "Waiting until you are back."
+        monkeypatch.setattr(desktop, "idle", lambda: timedelta(hours=9))
+        ui.check._scheduled()
+        assert asked.call_count == 0
+        # They work in an editor, so nobody saw the page for two hours.
+        monkeypatch.setattr(desktop, "idle", lambda: timedelta(minutes=3))
+        ui.check._scheduled()
+        assert asked.call_count == 1
+
+
+@pytest.mark.parametrize("model", [None, "claude-opus-5-6", "claude-sonnet-5-6"])
+def test_every_limit_of_the_account_counts(
+    asked: Mock, monkeypatch: pytest.MonkeyPatch, model: str | None
+) -> None:
+    usage = account(
+        window(10, name="Current week (all models)", pool_id="all"),
+        window(95, name="Current week (Opus)", pool_id="opus"),
+    )
+    monkeypatch.setattr(account_usage, "read_account_usage", lambda _: [(AIToolID.CLAUDE, usage)])
+    with server() as ui:
+        said = ui.check._full(ask.AskChoice(tool=AIToolID.CLAUDE, model=model))
+    assert said == "Paused. Claude Code has used 95% of a limit."
+
+
+@pytest.mark.parametrize(
+    "usage,waits",
+    [
+        (account(window(10)), False),
+        (account(window(10), status=UsageStatus.PARTIAL), True),
+        (account(window(10), window(None)), True),
+        (account(window(10), window(None, unlimited=True)), False),
+        (account(status=UsageStatus.TIMED_OUT), True),
+        (account(status=UsageStatus.UNAVAILABLE), True),
+        (account(status=UsageStatus.UNSUPPORTED), False),
+        (account(status=UsageStatus.NOT_SIGNED_IN), False),
+        (None, True),
+    ],
+)
+def test_an_unknown_reading_is_not_free_capacity(
+    asked: Mock, monkeypatch: pytest.MonkeyPatch, usage: AccountUsage | None, waits: bool
+) -> None:
+    found = [(AIToolID.CLAUDE, usage)] if usage else []
+    monkeypatch.setattr(account_usage, "read_account_usage", lambda _: found)
+    choose()
+    with server() as ui:
+        ui.check._scheduled()
+        assert asked.call_count == (0 if waits else 1)
+        assert ("cannot read the limits of Claude Code" in ui.check.status().note) == waits
+        ui.check.run(asked=True)  # The developer's own click decides for itself.
+        assert asked.call_count == (1 if waits else 2)
+
+
+def test_work_beyond_the_limit_gets_its_turn(
+    asked: Mock, sent: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    choose(topics=("ci",))
+    monkeypatch.setattr(heads_up, "_MOST", 2)
+    github(monkeypatch, [broken(n, title=f"Change {n}") for n in (20, 21, 22, 23)])
+    heard = []
+    with server() as ui:
+        for _ in range(4):
+            told = Mock(side_effect=lambda *_, **__: answer({**SAID, "subject": pick()}))
+            monkeypatch.setattr(api, "ask", told)
+
+            def pick(model: Mock = told) -> int:
+                rows = sent_to(model)["subjects"]
+                assert len(rows) == 2 and sent_to(model)["omitted"] == 2
+                [first, *_] = [row for row in rows if not row["told"]]
+                heard.append(first["title"])
+                return int(first["number"])
+
+            ui.check.run(asked=True)
+        ui.check.run(asked=True)
+        assert ui.check.status().note == "Nothing new."
+    assert sorted(heard) == [f"Change {n}" for n in (20, 21, 22, 23)]
+
+
+def test_only_someone_elsewhere_gets_a_notification(asked: Mock, sent: Mock) -> None:
+    with server() as ui, browser(ui) as tab:
+        tab.post("/api/jobs", json={"viewer": TAB, "watching": True}).raise_for_status()
+        ui.check.run(asked=True)
+        assert len(ui.refresh().brief.heads_up) == 1
+        tab.post("/api/jobs", json={"viewer": TAB, "watching": False})
+        asked.return_value = answer({**SAID, "subject": 1, "notify": False})
+        ui.check.run(asked=True)
+        assert len(ui.refresh().brief.heads_up) == 2
+    sent.assert_not_called()
+
+
+def test_only_an_attended_page_online_can_run_it(asked: Mock) -> None:
+    for offline, attended in ((True, True), (False, False)):
+        with CockpitServer(None, offline=offline, quota=None) as ui, browser(ui) as tab:
+            ui.attended = attended
+            assert tab.post("/api/check", json={"action": "read"}).status_code == 200
+            refused = tab.post("/api/check", json={"action": "run"})
+            assert refused.status_code == 400 and "online" in refused.json()["message"]
+            assert tab.post("/api/today").json()["brief"]["check"] is None
+    with server() as ui, browser(ui) as tab:
+        for choice in ({"every": 1}, {"topics": []}, {"topics": ["code"]}, {"wish": "x" * 301}):
+            body = {"action": "save", "change": choice}
+            assert tab.post("/api/check", json=body).status_code == 400
+    assert asked.call_count == 0
+
+
+def test_it_uses_the_chosen_assistant_or_none(asked: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    def saved(tool: str) -> Mock:
+        choice = ask.AskChoice(tool=AIToolID(tool))
+        return Mock(default=choice, tools={AIToolID.CLAUDE: Mock()})
+
+    for tool, problem in (
+        ("antigravity-cli", "cannot run this"),
+        ("codex", "is not installed"),
+    ):
+        monkeypatch.setattr(ask, "settings", lambda tool=tool: saved(tool))
+        with server() as ui, browser(ui) as tab:
+            assert problem in tab.post("/api/check", json={"action": "read"}).json()["problem"]
+            body = {"action": "save", "change": {"every": 60}}
+            assert problem in tab.post("/api/check", json=body).json()["message"]
+            with pytest.raises(heads_up.ConfigError, match=problem):
+                ui.check.run(asked=True)
+    assert asked.call_count == 0
+
+
+def test_two_tabs_keep_each_others_choices(asked: Mock) -> None:
+    with server() as ui, browser(ui) as tab:
+
+        def save(**change: object) -> dict[str, Any]:
+            body = {"action": "save", "change": change}
+            found: dict[str, Any] = tab.post("/api/check", json=body).raise_for_status().json()
+            return found["choice"]
+
+        save(every=30, topics=["ci"])
+        save(wish="Old PRs")
+        assert save(topics=["merge"]) == {"every": 30, "topics": ["merge"], "wish": "Old PRs"}
+        assert save(every=None) == {"every": None, "topics": ["merge"], "wish": "Old PRs"}
+
+
+def test_a_tip_never_takes_a_file_name_to_the_assistant(
+    asked: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    both = changed("payroll.csv")
+    github(monkeypatch, [broken(20, files=both), broken(21, files=both)])
+    with server() as ui:
+        assert "payroll.csv" in ui.refresh().brief.tips[0].text
+        ui.check.run(asked=True)
+    assert sent_to(asked)["tips"] == ["PR #20 and PR #21 overlap"]
+    assert "payroll" not in asked.call_args.args[0].prompt
+
+
+def test_every_topic_names_what_the_page_shows(
+    asked: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ana = {"__typename": "User", "login": "ana"}
+    said = {"state": "APPROVED", "submittedAt": ago(hours=2), "author": ana, "url": "x"}
+    approved = broken(21, title="Approved", mergeStateStatus="BEHIND")
+    said |= {"commit": {"oid": approved["headRefOid"]}, "viewerDidAuthor": False, "body": ""}
+    approved["reviews"] = {"nodes": [said]}
+    theirs = broken(22, title="Theirs", viewerDidAuthor=False, author={"login": "ana"})
+    theirs["reviewRequests"] = {"nodes": [{"requestedReviewer": {"login": "dev"}}]}
+    open_thread = {"nodes": [{"isResolved": False, "isOutdated": False}]}
+    threads = broken(23, title="Threads", reviewThreads=open_thread)
+    urgent = {**asked.issue, "number": 45, "title": "Urgent one"}
+    github(monkeypatch, [approved, theirs, threads], [urgent])
+    with server() as ui:
+        view = ui.refresh()
+        found = heads_up.subjects(view.cards, [], CheckChoice().topics, datetime.now(UTC))
+    facts = {item.title: item.facts for item in found}
+    assert facts["Approved"] == (
+        "CI failed on PR #21",
+        "ana approved it on PR #21",
+        "PR #21 is behind feature/payments",
+    )
+    assert facts["Threads"] == ("CI failed on PR #23", "1 open thread on PR #23")
+    assert facts["Theirs"] == ("ana asks for your review of PR #22",)
+    assert facts["Urgent one"] == ("Ready to start",)
+    [due] = [card for card in view.cards if card.work.task and "Urgent" in card.subject]
+    assert due.work.task
+    soon = due.work.task.model_copy(update={"due": date(2026, 12, 26), "priority": 1})
+    dated = due.model_copy(update={"work": due.work.model_copy(update={"task": soon})})
+    [item] = heads_up.subjects([dated], [], ("tasks",), datetime.now(UTC))
+    assert item.facts == ("Ready to start", "Due 2026-12-26", "Urgent")
+    # Two repositories claim one PR for different tasks, so this one may have a PR already.
+    unsure = due.model_copy(update={"work": due.work.model_copy(update={"uncertain": True})})
+    assert not heads_up.subjects([unsure], [], ("tasks",), datetime.now(UTC))
+
+
+def test_actions_that_wait_or_failed_count_as_agents(asked: Mock) -> None:
+    now = datetime.now(UTC)
+
+    def job(**state: object) -> Mock:
+        blank = dict.fromkeys(("question", "sign_in", "ready", "quiet", "unfinished"))
+        base = {"id": "1" * 32, "project": "client", "subject": "Fix", "label": "Start"}
+        base |= {"work": "w", "state": "running"}
+        return Mock(**{**blank, **base, "live": True, "updated": now, **state})
+
+    def facts(**state: object) -> tuple[str, ...]:
+        return tuple(
+            fact
+            for item in heads_up.subjects([], [job(**state)], ("agents",), now)
+            for fact in item.facts
+        )
+
+    assert facts() == ()
+    assert facts(question="?") == ("WADE waits for your answer",)
+    assert facts(ready=True)[0].startswith("The AI tool is done")
+    assert facts(quiet=now)[0].startswith("The AI tool has written nothing since")
+    ended = {"live": False, "state": "done"}
+    assert facts(**ended) == ()
+    assert facts(**ended, unfinished=True) == ("Start paused before the work was done",)
+    assert facts(live=False, state="failed") == ("Start failed",)
+    assert facts(live=False, state="failed", updated=now - timedelta(days=2)) == ()
+    assert not heads_up.subjects([], [job(question="?")], ("ci",), now)
+
+
+def test_a_damaged_file_says_so_and_keeps_today_open(asked: Mock) -> None:
+    path = Path.home() / ".wade" / "personal" / "heads-up.json"
+    path.write_text("{")
+    with server() as ui, browser(ui) as tab:
+        view = tab.post("/api/today").raise_for_status().json()
+        assert "heads-up.json" in view["brief"]["check"]["note"]
+        assert tab.post("/api/check", json={"action": "read"}).status_code == 400
+        tab.post("/api/jobs", json={}).raise_for_status()
+
+
+def test_idle_time_comes_from_the_computer(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(desktop.sys, "platform", "darwin")
+    run = Mock(return_value=Mock(stdout='  "HIDIdleTime" = 90000000000\n'))
+    monkeypatch.setattr(desktop, "run", run)
+    assert idle() == timedelta(seconds=90)
+    run.return_value.stdout = ""
+    assert idle() is None
+    run.side_effect = OSError
+    assert idle() is None
+    monkeypatch.setattr(desktop.sys, "platform", "linux")
+    assert idle() is None
+
+
+def test_dismissed_work_is_never_offered_again(asked: Mock) -> None:
+    choose(topics=("ci",))
+    with server() as ui:
+        [subject] = heads_up.subjects(ui.refresh().cards, [], ("ci",), datetime.now(UTC))
+        visits.dismiss(subject.key)
+        ui.check.run(asked=True)
+        assert ui.check.status().note == "Nothing new." and asked.call_count == 0
+    assert git("status", "--short") == ""

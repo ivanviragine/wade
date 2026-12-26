@@ -1017,6 +1017,34 @@ from facts that the page already reads, so it costs no AI call and can say
 exactly why it appears. A tip opens the page where the action is. It never acts.
 Dismissing one hides that fact and not its kind. An assistant that writes its own
 advice would be wrong sometimes, and people stop reading a panel that is wrong.
+The WADE check below is the one exception, and only for those who turn it on.
+
+**One check on a schedule, chosen by the developer.** The first design started an
+AI call only when something had changed. That is hard to tell: an approval, a CI
+result and a day of waiting all count, and the last one changes nothing at all. So
+the developer picks how often it runs and what it looks at. Their interval is the
+budget. One check replaces separate routines for
+CI, reviews and tasks, because the useful advice is which of them comes first.
+
+**Advice needs evidence and an author.** The assistant can only pick the number of
+a piece of work that WADE sent. Code adds the facts, the link and the name of the
+tool, and drops the rest. A heads-up belongs to exactly what was sent, with the
+title, the status and the estimate. Once any of it changes, the heads-up
+disappears, and until then nobody hears it twice. An answer about work
+that changed or was excluded during the call is lost. WADE reads the sources
+again to know that, and a source that does not answer confirms nothing.
+
+**A heads-up is never saved.** Only digests of what was said stay on disk, so a new
+exclusion leaves no copy behind. A restart loses what was on screen, and the next
+check can find something else.
+
+**A check waits for people and for quota.** Nobody reads advice at night, and
+agents that go on working would make files look busy. The computer's own idle time
+tells people apart from agents without reading what either does. From 80% of a
+reported limit, the rest of the account is for work. Any limit counts, because
+providers do not say reliably which models a limit covers. A reading that failed
+or is incomplete can hide a full limit, so the check waits for the next one and
+says so. Only a tool that has no limits to report goes on without a reading.
 
 **Recognise a waiting tool by its silence.** A working AI tool redraws its
 screen all the time, and one that asks something does not. The time of the last

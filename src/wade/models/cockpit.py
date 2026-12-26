@@ -125,6 +125,7 @@ class JobQuery(Settings):
 class JobList(Settings):
     jobs: tuple[JobView, ...]
     alerts: tuple[UsageAlert, ...] = ()
+    checked: str = ""  # Changes whenever the WADE check has something new to say.
 
 
 class JobAnswer(Settings):

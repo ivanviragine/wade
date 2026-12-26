@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
+from datetime import timedelta
 
 from wade.utils.process import CommandError, run
 
@@ -37,3 +39,15 @@ def notify(title: str, body: str) -> bool:
     except (CommandError, OSError, subprocess.TimeoutExpired):
         return False
     return True
+
+
+def idle() -> timedelta | None:
+    """How long nobody touched this computer. None where that cannot be told."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        found = run(["ioreg", "-n", "IOHIDSystem", "-r", "-d", "1"], timeout=5).stdout
+    except (CommandError, OSError, subprocess.TimeoutExpired):
+        return None
+    spent = re.search(r'"HIDIdleTime" = (\d+)', found)
+    return timedelta(microseconds=int(spent[1]) // 1000) if spent else None

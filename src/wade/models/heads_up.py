@@ -1,0 +1,113 @@
+"""The WADE check. The developer picks how often it runs and what it looks at."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from crossby.models.ai import AIToolID
+from pydantic import AwareDatetime, Field, TypeAdapter
+
+from wade.models.recipe import Settings
+
+Topic = Literal["ci", "reviews", "merge", "agents", "tasks"]
+
+
+Minutes = Literal[15, 30, 60, 120, 240]
+
+
+class CheckChoice(Settings):
+    every: Minutes | None = None  # None turns it off.
+    topics: tuple[Topic, ...] = Field(("ci", "reviews", "merge", "agents", "tasks"), min_length=1)
+    wish: str = Field("", max_length=300)  # What else to look for, in the developer's own words.
+
+
+class CheckChange(Settings):
+    """Only what the developer just changed. Another tab can have changed the rest."""
+
+    every: Minutes | None = None
+    topics: tuple[Topic, ...] = Field((), min_length=1)
+    wish: str = Field("", max_length=300)
+
+
+class CheckRecord(Settings):
+    """Digests and times only. A heads-up itself is never saved."""
+
+    choice: CheckChoice = CheckChoice()
+    started: AwareDatetime | None = None
+    told: tuple[str, ...] = ()  # Oldest first.
+
+
+class ReadCheck(Settings):
+    action: Literal["read"]
+
+
+class SaveCheck(Settings):
+    action: Literal["save"]
+    change: CheckChange
+
+
+class RunCheck(Settings):
+    action: Literal["run"]
+
+
+Request = Annotated[ReadCheck | SaveCheck | RunCheck, Field(discriminator="action")]
+REQUEST: TypeAdapter[Request] = TypeAdapter(Request)
+
+
+class Note(Settings):
+    """All fields are required for native structured output."""
+
+    subject: int  # The number of one of the subjects that WADE sent.
+    title: str
+    text: str
+    notify: bool
+
+
+class Answer(Settings):
+    heads_up: Note | None  # Silence is the usual answer.
+
+
+class Subject(Settings):
+    """One piece of work with what WADE itself found out about it."""
+
+    key: str  # A digest of all that the assistant gets about it. A change makes it news again.
+    projects: tuple[str, ...]
+    title: str
+    facts: tuple[str, ...]
+    details: dict[str, str | int]  # Context for the assistant. The page already shows it.
+    label: str
+    sources: tuple[str, ...] = ()  # Who knows about it. None for an action on this computer.
+    work: str | None = None
+    job: str | None = None
+
+
+class HeadsUp(Settings):
+    """An assistant's opinion beside the facts it is about."""
+
+    key: str
+    at: AwareDatetime
+    by: AIToolID
+    projects: tuple[str, ...]
+    title: str
+    text: str
+    about: str
+    facts: tuple[str, ...]
+    label: str
+    work: str | None = None
+    job: str | None = None
+
+
+class CheckStatus(Settings):
+    every: int | None = None
+    at: AwareDatetime | None = None  # When the last check ended.
+    note: str = ""  # Why there is nothing new.
+    running: bool = False
+
+
+class CheckPanel(Settings):
+    choice: CheckChoice
+    status: CheckStatus
+    tool: AIToolID | None  # Who runs it. None comes with a problem to solve first.
+    assistant: str
+    problem: str = ""
+    desktop: bool  # Whether this computer can show a notification outside the page.

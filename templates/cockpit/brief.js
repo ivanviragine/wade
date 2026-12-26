@@ -1,11 +1,13 @@
 // What Today points out by itself: a few tips, and what happened while nobody was looking.
+import {tools as names} from "./ai.js";
 import {request} from "./api.js";
 import {action, clock, div, el, icon, span, subhead} from "./dom.js";
-import {openJob, quietJobs} from "./jobs.js";
-import {chosen, go, state} from "./state.js";
+import {news, openJob} from "./jobs.js";
+import {cardFor, chosen, go, state} from "./state.js";
 
 const MOST_TIPS = 3;
 const MOST_EVENTS = 5;
+export const often = {15: "15 minutes", 30: "30 minutes", 60: "hour", 120: "2 hours", 240: "4 hours"};
 const tipLooks = {quiet: ["time", "amber"], unblocked: ["unlock", "teal"], overlap: ["overlap", "violet"], cleanup: ["box", "blue"]};
 const eventLooks = {
   merged: ["merge", "violet"], closed: ["close", ""], opened: ["pr", "blue"], approved: ["check", "teal"],
@@ -19,10 +21,15 @@ summary.setAttribute("aria-label", "Since you left");
 tips.setAttribute("aria-label", "Tips");
 let all = false; // Whether someone asked for every event of this absence.
 let absence = null;
-let quiet = "";
+let heard = "";
 
 const here = item => !chosen() || item.projects.includes(chosen());
-const open = item => item.job ? openJob(item.job) : go("work/" + item.work);
+async function open(item) {
+  if (item.job) return openJob(item.job);
+  // The check read this work after the page did.
+  if (!cardFor(item.work)) await state.refresh();
+  go("work/" + item.work);
+}
 const badge = ([name, tone]) => span("badge " + tone, icon(name));
 const sameDay = (a, b) => a.toDateString() === b.toDateString();
 function moment(value) {
@@ -31,7 +38,7 @@ function moment(value) {
 }
 
 // Tell WADE and draw its answer. Without one, what someone closed still leaves this page.
-async function tell(change) {
+export async function tell(change) {
   try {
     const told = await request("brief", change);
     if (state.data) state.data.brief = told;
@@ -40,24 +47,47 @@ async function tell(change) {
 }
 
 function dismiss(tip) {
-  state.data.brief.tips = state.data.brief.tips.filter(other => other !== tip);
+  const {brief} = state.data;
+  brief.tips = brief.tips.filter(other => other.key !== tip.key);
+  brief.heads_up = brief.heads_up.filter(other => other.key !== tip.key);
   drawBrief();
   (tips.querySelector(".close") || document.querySelector("#title")).focus({preventScroll: true});
   tell({dismiss: tip.key});
 }
 
-function drawTips(found) {
+const closing = (item, done) => {
+  const close = action("close", done, icon("close"));
+  close.setAttribute("aria-label", "Dismiss · " + item.title);
+  return close;
+};
+
+// An opinion, so it names its author and stands beside the facts that WADE checked.
+export function headsUp(item, done) {
+  return div("tip heads-up", span("badge", icon("wade")), div("", el("strong", "", item.title), el("p", "", item.text),
+    el("ul", "proof", el("li", "about", item.about), ...item.facts.map(fact => el("li", "", icon("check"), fact))),
+    action("text-button", () => open(item), item.label, icon("arrow")),
+    span("by", "Suggested by " + (names[item.by] || item.by) + " · " + moment(item.at))),
+  done && closing(item, done));
+}
+
+function checkLine(check) {
+  const text = !check.every ? "Want a heads-up about what matters most?"
+    : check.running ? "Checking your work…"
+    : "Checks every " + often[check.every] + (check.at ? " · last at " + moment(check.at) : "") + (check.note ? " · " + check.note : "");
+  return div("check-foot", icon("wade"), span("", text),
+    action("text-button", () => go("check"), check.every ? "Change" : "Set up"));
+}
+
+function drawTips(found, heads, check) {
   // One of each kind, so that three finished checkouts never hide a tool that waits.
   const kinds = new Set();
   const shown = found.filter(tip => here(tip) && !kinds.has(tip.kind) && kinds.add(tip.kind)).slice(0, MOST_TIPS);
-  tips.hidden = !shown.length;
-  tips.replaceChildren(subhead("wade", "Tips"), ...shown.map(tip => {
-    const close = action("close", () => dismiss(tip), icon("close"));
-    close.setAttribute("aria-label", "Dismiss · " + tip.title);
-    return div("tip", badge(tipLooks[tip.kind]), div("", el("strong", "", tip.title),
+  tips.hidden = !shown.length && !check;
+  tips.replaceChildren(subhead("wade", "Tips"), ...heads.filter(here).map(item => headsUp(item, () => dismiss(item))),
+    ...shown.map(tip => div("tip", badge(tipLooks[tip.kind]), div("", el("strong", "", tip.title),
       el("p", "", tip.at ? "No output since " + moment(tip.at) + ". " : "", tip.text),
-      action("text-button", () => open(tip), tip.label, icon("arrow"))), close);
-  }));
+      action("text-button", () => open(tip), tip.label, icon("arrow"))), closing(tip, () => dismiss(tip)))),
+    check ? checkLine(check) : "");
 }
 
 function drawAway(away) {
@@ -90,19 +120,19 @@ function drawAway(away) {
 
 export function drawBrief() {
   const brief = state.data?.brief;
-  drawTips(brief?.tips || []);
+  drawTips(brief?.tips || [], brief?.heads_up || [], brief?.check);
   drawAway(brief?.away);
 }
 
 export function briefing() {
-  quiet = quietJobs();
+  heard = news();
   drawBrief();
   return {summary, tips};
 }
 
-// A tool stopped writing, or went on. Only the server knows whether that is worth a tip.
-export function quietChanged() {
-  if (!state.data || state.page !== "today" || quiet === quietJobs()) return;
-  quiet = quietJobs();
+// A tool stopped writing or went on, or a check ended. Only the server knows what that is worth.
+export function newsChanged() {
+  if (!state.data || state.page !== "today" || heard === news()) return;
+  heard = news();
   tell({});
 }

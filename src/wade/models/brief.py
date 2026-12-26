@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import AwareDatetime, Field
 
 from wade.models.activity import Alias
+from wade.models.heads_up import CheckStatus, HeadsUp
 from wade.models.recipe import Settings
 
 
@@ -53,6 +54,8 @@ class Away(Settings):
 class Brief(Settings):
     tips: tuple[Tip, ...] = ()  # Best first. The page shows a few of them.
     away: Away | None = None
+    heads_up: tuple[HeadsUp, ...] = ()  # Newest first.
+    check: CheckStatus | None = None  # None where this page cannot run one.
 
 
 class BriefRequest(Settings):

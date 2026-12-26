@@ -29,6 +29,7 @@ const unlisted = {
 const followers = new Map();
 const observers = new Map();
 let jobs = [];
+let checked = "";
 let current = null;
 let settled = () => {};
 let changed = () => {};
@@ -77,8 +78,8 @@ export const jobsFor = ({key, aliases = []}) => jobs.filter(job => job.work === 
   .sort((a, b) => b.live - a.live || waits(b) - waits(a));
 // Work in progress looks different on every page that lists it.
 export const running = card => jobsFor(card).find(job => job.live);
-// Which open tools wrote nothing for a while.
-export const quietJobs = () => jobs.filter(job => job.quiet).map(job => job.id + job.terminal).join(" ");
+// Which open tools wrote nothing for a while, and the state of the WADE check.
+export const news = () => checked + jobs.filter(job => job.quiet).map(job => job.id + job.terminal).join(" ");
 export const runningTag = job => job && tag(status(job), tone(job));
 
 // Keep focus, typed text and the live terminal in place while the rest of the panel changes.
@@ -294,8 +295,8 @@ function showPanel() {
 const viewer = crypto.randomUUID().replaceAll("-", "");
 async function read() {
   const open = [...new Set([current, ...followers.keys(), ...observers.keys()])].filter(Boolean);
-  const {jobs: next, alerts} = await request("jobs", {open, viewer, watching: !document.hidden && document.hasFocus()});
-  return {open, next, alerts};
+  const {jobs: next, ...more} = await request("jobs", {open, viewer, watching: !document.hidden && document.hasFocus()});
+  return {open, next, more};
 }
 
 export async function poll() {
@@ -303,8 +304,9 @@ export async function poll() {
   clearTimeout(timer);
   reading ??= read().finally(() => { reading = null; });
   try {
-    const {open, next, alerts} = await reading;
-    warned(alerts);
+    const {open, next, more} = await reading;
+    warned(more.alerts);
+    checked = more.checked;
     for (const id of open) {
       if (!next.some(job => job.id === id)) next.push({...unlisted, id});
     }

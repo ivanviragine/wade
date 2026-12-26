@@ -45,6 +45,7 @@ from wade.services import (
     cockpit_settings,
     cockpit_targets,
     cockpit_tasks,
+    heads_up,
     job_alerts,
     job_views,
     jobs,
@@ -77,6 +78,7 @@ _ASSETS = {
             "chat",
             "chat-task",
             "checks",
+            "check",
             "diff",
             "dom",
             "editor",
@@ -113,6 +115,7 @@ _WORK = (
     "/api/chat",
     "/api/alerts",
     "/api/calendar",
+    "/api/check",
     "/api/read",
 )
 _LIMITS = {
@@ -135,6 +138,7 @@ _LIMITS = {
     "/api/ask": 64 * 1024,
     "/api/read": 3 * 1024 * 1024,  # A long plan to format, escaped.
     "/api/alerts": 4096,
+    "/api/check": 4096,
     "/api/calendar": 64 * 1024,
     "/api/chat": 2 * 1024 * 1024,  # Eight exchanges and one draft, including JSON escaping.
     "/api/status": 4096,
@@ -159,6 +163,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.alerts = usage_alerts.Watch(self.limits)
         self.actions = job_alerts.Watch(repo)
         self.visits = visits.Log(repo)
+        self.check = heads_up.Watch(repo, self.limits, self.actions, refresh=self.refresh)
         # A developer opened this server in a terminal, so its page can approve work.
         self.attended = approval.can_confirm()
         self.hosts = self.attended and api.pty_supported()
@@ -191,9 +196,12 @@ class CockpitServer(ThreadingHTTPServer):
         self.actions.tick()
         if not self.offline:
             self.alerts.tick()
+            if self.attended:
+                self.check.tick()
 
     def server_close(self) -> None:
         self.chat.stop()
+        self.check.stop()
         super().server_close()
 
     def glance(self) -> Overview:
@@ -228,13 +236,14 @@ class CockpitServer(ThreadingHTTPServer):
             running = job_views.recent(self.repo).jobs
         except PersonalError:
             return Brief()  # The page already says what is wrong with this registration.
-        return briefing.brief(
-            view.cards,
-            running,
-            hidden=visits.dismissed(),
-            absence=self.visits.absence(now),
-            now=now,
+        hidden = visits.dismissed()
+        told = briefing.brief(
+            view.cards, running, hidden=hidden, absence=self.visits.absence(now), now=now
         )
+        if self.offline or not self.attended:
+            return told
+        found = self.check.shown(view, running, hidden)
+        return told.model_copy(update={"heads_up": found, "check": self.check.status()})
 
     def act(self, click: Click) -> Outcome:
         """Called under the view lock. Work runs in its own process, never in this one."""
@@ -297,6 +306,8 @@ class CockpitServer(ThreadingHTTPServer):
             if offline:
                 raise ConfigError("Run wade ui online to watch your AI accounts.")
             return self.alerts.respond(body)
+        elif path == "/api/check":
+            return self.check.respond(body, runs=self.attended and not offline)
         else:
             result = cockpit_launch.respond(self._views(), offered, body, offline=offline)
         return self.begin(result) if isinstance(result, Ready) else result
@@ -458,8 +469,9 @@ class _Request(BaseHTTPRequestHandler):
                     if query.watching:
                         ui.visits.look(datetime.now(UTC))
                     shown = job_views.recent(ui.repo, query.open)
-                    # The page already polls this route. A warning needs no request of its own.
-                    shown = shown.model_copy(update={"alerts": ui.alerts.shown})
+                    # The page already polls this route. News needs no request of its own.
+                    news = {"alerts": ui.alerts.shown, "checked": ui.check.stamp()}
+                    shown = shown.model_copy(update=news)
                     payload = shown.model_dump_json()
                 elif self.path in _JOBS:
                     payload = _control(ui, self.path, body).model_dump_json()

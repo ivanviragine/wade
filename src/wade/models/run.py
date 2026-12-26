@@ -40,6 +40,7 @@ Stage = Literal[
     "pr_review",
     "scope_check",
     "ask_chat",
+    "heads_up",
     "discussion",
 ]
 
