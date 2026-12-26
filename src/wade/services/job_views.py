@@ -18,15 +18,16 @@ from wade.models.cockpit_calendar import CalendarOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import TaskKey
 from wade.models.job import Job, PlanOperation, Question, TaskOperation
+from wade.models.repo_groups import Scope
 from wade.models.run import Run
 from wade.services import (
     associations,
     cockpit_settings,
-    daily,
     delivery_preview,
     jobs,
     personal,
     project_setup,
+    repo_groups,
 )
 from wade.services.delivery import handoff, plan_input, records, steps
 from wade.services.delivery.records import DeliveryError
@@ -38,30 +39,30 @@ _FRESH = 5  # Seconds before a fetched exclusion applies to running actions.
 _QUIET = timedelta(minutes=10)
 
 
-def _projects(repo: str | None) -> list[tuple[Path, Registration | None]]:
+def _projects(scope: Scope | str | None) -> list[tuple[Path, Registration | None]]:
     """Registered repositories, plus the checkout being set up, whatever ID the browser sends."""
-    selected = (daily.selection(repo),) if repo else personal.registry().projects
+    selected = repo_groups.covered(scope)
     places: list[tuple[Path, Registration | None]] = [(p.common_dir, p) for p in selected]
-    here = None if repo else cockpit_settings.opened()
+    here = None if scope else cockpit_settings.opened()
     if here and all(common != here[1] for common, _ in places):
         places.append((here[1], None))
     return places
 
 
-def _histories(repo: str | None) -> Iterator[tuple[Registration | None, list[Job]]]:
+def _histories(scope: Scope | str | None) -> Iterator[tuple[Registration | None, list[Job]]]:
     mine = jobs.history([Path.home()])
     # The calendar is the same on every page, even on one whose repository has left the registry.
     calendar = [job for job in mine if isinstance(job.request, CalendarOperation)]
     try:
-        places = _projects(repo)
+        places = _projects(scope)
     except personal.PersonalError:
         if not calendar:
             raise
         places = []
     for common, project in places:
         yield project, jobs.history([common])
-    # Conversations are personal. A page for one repository shows only the conversations about it.
-    if repo:
+    # Conversations are personal. A narrower view shows only the conversations about its work.
+    if scope:
         about = [job for common, _ in places for job in mine if jobs.reads(job, common)]
         mine = [*calendar, *about]
     yield None, mine
@@ -278,10 +279,10 @@ def _view(job: Job, live: bool, *, full: bool) -> JobView:
     )
 
 
-def recent(repo: str | None, opened: tuple[str, ...] = ()) -> JobList:
+def recent(scope: Scope | str | None, opened: tuple[str, ...] = ()) -> JobList:
     """Running actions, the latest results, and whatever the page still has open."""
     running, ended = [], []
-    for project, found in _histories(repo):
+    for project, found in _histories(scope):
         rules = _rules(project)
         for saved in found:
             job, live = jobs.check(saved)  # Once, so that one view never mixes two moments.

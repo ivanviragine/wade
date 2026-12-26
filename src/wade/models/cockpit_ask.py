@@ -11,6 +11,7 @@ from pydantic import Field, TypeAdapter
 from wade.models.activity import Alias, Registration
 from wade.models.ask import AskChoice, AskSettings
 from wade.models.recipe import Settings
+from wade.models.repo_groups import Scope
 
 
 class ReadAsk(Settings):
@@ -51,3 +52,7 @@ class AskOperation(Settings):
     @property
     def alias(self) -> str | None:
         return self.project.alias if self.project else None
+
+    @property
+    def scope(self) -> Scope | None:
+        return Scope(repo=self.project.alias) if self.project else None

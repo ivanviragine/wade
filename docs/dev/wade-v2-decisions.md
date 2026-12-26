@@ -1071,6 +1071,23 @@ screen all the time, and one that asks something does not. The time of the last
 write to its terminal shows that for every tool alike, without reading what it
 wrote. Silence is no proof, so the tip says that the tool may be waiting.
 
+**A project is a personal filter.** Repositories belong together in the
+developer's mind, and each developer groups them differently, so nothing goes
+into `.wade.yml`. The file is apart from the registry, because older
+installations read the registry strictly and a change there asks for an approval
+that covers hooks. Membership uses the Git directory, so an alias can change. A
+library can serve several products, so a repository can be in several projects.
+That is also why a project carries no defaults. Two of them could disagree.
+
+**Say project for the group.** The word already meant one repository in code,
+JSON and settings files, and those names stay for compatibility. In the product
+it now means the group. `wade project` managed a GitHub Projects board, and a
+plural beside it would be one letter apart, so the board moved to `wade board`,
+as in `wade config board`. The earlier names stay as hidden aliases.
+
+**An unknown project is an error.** A mistyped or deleted project must not show
+the work of every repository. An empty one shows nothing.
+
 **Use the selected repository for Standup.** A shared task can combine work
 from several projects, and each may have a different last working day. Read
 the selected repository's local evidence before grouping it. Both Copy buttons

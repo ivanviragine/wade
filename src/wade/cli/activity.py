@@ -10,9 +10,10 @@ from typing import Annotated
 
 import typer
 
+from wade.cli.scopes import Project, Repo, chosen
 from wade.models.activity import PersonalChange, PersonalSkills
 from wade.models.config import ProviderID
-from wade.services import activity, personal_skills, registration
+from wade.services import activity, personal_skills, registration, repo_groups
 from wade.services.personal import registry, tracker
 from wade.ui.console import literal
 
@@ -183,7 +184,8 @@ def on(repo: str | None = typer.Option(None, "--repo")) -> None:
 
 @activity_app.command("sync")
 def sync(
-    repo: str | None = typer.Option(None, "--repo", help="One registered alias."),
+    repo: Repo = None,
+    project: Project = None,
     days: int = typer.Option(7, "--days", min=1, help="Days of local commit history."),
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Preview missing commits without importing."
@@ -192,7 +194,8 @@ def sync(
 ) -> None:
     """Import missing commits attributed to your Git email. Works with hooks off."""
     with personal_errors():
-        result = activity.sync(alias=repo, days=days, dry_run=dry_run)
+        covered = repo_groups.covered(chosen(repo, project))
+        result = activity.sync(covered, days=days, dry_run=dry_run)
         if as_json:
             typer.echo(result.model_dump_json())
             return

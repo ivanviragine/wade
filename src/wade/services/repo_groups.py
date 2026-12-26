@@ -1,0 +1,209 @@
+"""Group registered repositories into projects and find out which ones a view covers."""
+
+from __future__ import annotations
+
+import secrets
+from collections.abc import Callable, Iterable
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from wade.models.activity import Registration, Registry
+from wade.models.repo_groups import (
+    COLORS,
+    RESERVED,
+    UNGROUPED,
+    Color,
+    Group,
+    GroupList,
+    Groups,
+    GroupView,
+    Scope,
+)
+from wade.services import personal
+from wade.services.personal import PersonalError
+from wade.utils import safe_state
+from wade.utils.filelock import file_lock
+
+_FILE = "projects.json"
+_SHOWN = f"~/.wade/personal/{_FILE}"
+_LIST = "Run wade project list."
+
+
+def load() -> Groups:
+    """Apart from the registry, which older installations read and which needs an approval."""
+    try:
+        data = safe_state.read_state_file_strict(Path.home(), personal.PERSONAL, _FILE)
+        return Groups.model_validate_json(data)
+    except safe_state.StateFileError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return Groups()
+        raise PersonalError(f"Cannot read your projects in {_SHOWN}.") from exc
+    except ValidationError:
+        raise PersonalError(
+            f"Invalid projects in {_SHOWN}. The file was preserved. Fix or remove it."
+        ) from None
+
+
+def _change(edit: Callable[[Groups], Iterable[Group]]) -> Groups:
+    path = Path.home() / ".wade" / Path(*personal.PERSONAL) / _FILE
+    with file_lock(path):  # A page and a terminal can change projects at the same time.
+        before = load()
+        try:
+            after = Groups.model_validate(
+                {"projects": [g.model_dump() for g in edit(before)]}, strict=False
+            )
+        except ValidationError as exc:
+            reason = str(exc.errors()[0]["msg"]).removeprefix("Value error, ")
+            raise PersonalError(reason) from None
+        if after != before and not safe_state.atomic_write_state_file(
+            Path.home(), personal.PERSONAL, _FILE, after.model_dump_json().encode()
+        ):
+            raise PersonalError(f"Cannot save {_SHOWN}.")
+    return after
+
+
+def _match(state: Groups, name: str) -> Group:
+    wanted = " ".join(name.split()).casefold()
+    for group in state.projects:
+        if group.name.casefold() == wanted:
+            return group
+    for group in state.projects:
+        if group.id == name:
+            return group
+    raise PersonalError(f"Unknown project {name!r}. {_LIST}")
+
+
+def find(name: str) -> Group:
+    return _match(load(), name)
+
+
+def create(name: str, repos: Iterable[Registration] = (), color: Color | None = None) -> Group:
+    identifier = secrets.token_hex(6)
+    paths = _paths(repos)
+
+    def edit(state: Groups) -> tuple[Group, ...]:
+        used = [g.color for g in state.projects]
+        free: Color = min(COLORS, key=used.count)
+        # Everything is validated together below, with the names that exist by now.
+        new = Group.model_construct(
+            id=identifier, name=name, color=color or free, repositories=paths
+        )
+        return (*state.projects, new)
+
+    return _match(_change(edit), identifier)
+
+
+def _paths(repos: Iterable[Registration]) -> tuple[Path, ...]:
+    return tuple(dict.fromkeys(p.common_dir for p in repos))
+
+
+def _update(name: str, edit: Callable[[Group], dict[str, object]]) -> Group:
+    found = ""
+
+    def replace(state: Groups) -> tuple[Group, ...]:
+        nonlocal found
+        target = _match(state, name)
+        found = target.id
+        return tuple(
+            g.model_copy(update=edit(g)) if g.id == target.id else g for g in state.projects
+        )
+
+    return _match(_change(replace), found)
+
+
+def add(name: str, repos: Iterable[Registration]) -> Group:
+    paths = _paths(repos)
+    return _update(
+        name, lambda g: {"repositories": tuple(dict.fromkeys((*g.repositories, *paths)))}
+    )
+
+
+def remove(name: str, repos: Iterable[Registration]) -> Group:
+    """Out of this project only. The repositories stay registered."""
+    paths = _paths(repos)
+    return _update(
+        name, lambda g: {"repositories": tuple(p for p in g.repositories if p not in paths)}
+    )
+
+
+def rename(name: str, new: str) -> Group:
+    return _update(name, lambda _: {"name": new})
+
+
+def recolor(name: str, color: Color) -> Group:
+    return _update(name, lambda _: {"color": color})
+
+
+def delete(name: str) -> Group:
+    """Its repositories, their history and their other projects stay."""
+    gone: list[Group] = []
+
+    def edit(state: Groups) -> tuple[Group, ...]:
+        gone.append(_match(state, name))
+        return tuple(g for g in state.projects if g.id != gone[0].id)
+
+    _change(edit)
+    return gone[0]
+
+
+def forget(folders: Iterable[Path]) -> None:
+    """A repository that leaves WADE also leaves its projects, for when it comes back."""
+    gone = set(folders)
+    if any(gone & set(g.repositories) for g in load().projects):
+        _change(
+            lambda state: (
+                g.model_copy(
+                    update={"repositories": tuple(p for p in g.repositories if p not in gone)}
+                )
+                for g in state.projects
+            )
+        )
+
+
+def members(group: Group, projects: Iterable[Registration]) -> tuple[Registration, ...]:
+    """In the developer's order. A repository that is not registered now has no work to show."""
+    known = {p.common_dir: p for p in projects}
+    return tuple(known[path] for path in group.repositories if path in known)
+
+
+def listed(registry: Registry | None = None) -> GroupList:
+    projects = (registry or personal.registry()).projects
+    state = load()
+    return GroupList(
+        projects=tuple(
+            GroupView(
+                id=g.id,
+                name=g.name,
+                color=g.color,
+                repositories=tuple(p.alias for p in members(g, projects)),
+            )
+            for g in state.projects
+        ),
+        ungrouped=tuple(p.alias for p in _ungrouped(projects, state)),
+    )
+
+
+def _ungrouped(projects: tuple[Registration, ...], state: Groups) -> tuple[Registration, ...]:
+    grouped = {path for g in state.projects for path in g.repositories}
+    return tuple(p for p in projects if p.common_dir not in grouped)
+
+
+def covered(scope: Scope | str | None, state: Registry | None = None) -> tuple[Registration, ...]:
+    """The repositories of one view. A string is one alias.
+
+    Nothing unknown or empty ever widens to all of them.
+    """
+    if isinstance(scope, str):
+        scope = Scope(repo=scope)
+    state = state or personal.registry()
+    if scope is None or scope == Scope():
+        return state.projects
+    if scope.repo is not None:
+        return (personal.selection(scope.repo, state),)
+    assert scope.project is not None
+    if scope.project.casefold() in RESERVED:
+        if scope.project.casefold() not in (UNGROUPED, "no project"):
+            raise PersonalError(f"Unknown project {scope.project!r}. {_LIST}")
+        return _ungrouped(state.projects, load())
+    return members(find(scope.project), state.projects)

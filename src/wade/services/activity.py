@@ -13,11 +13,9 @@ from wade.services.associations import filename
 from wade.services.personal import (
     PERSONAL,
     PersonalError,
-    by_alias,
     exclusions,
     included,
     observes,
-    registry,
 )
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
@@ -152,9 +150,7 @@ def reconcile(
     return changes
 
 
-def sync(*, alias: str | None, days: int, dry_run: bool) -> ImportReport:
-    state = registry()
-    projects = (by_alias(alias, state),) if alias is not None else state.projects
+def sync(projects: tuple[Registration, ...], *, days: int, dry_run: bool) -> ImportReport:
     since = datetime.now(UTC) - timedelta(days=days)
     notices: list[str] = []
     events: dict[tuple[Path, str | None], Evidence] = {}

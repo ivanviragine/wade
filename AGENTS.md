@@ -115,6 +115,16 @@ also requires its receipt in the checkout. The default branch
 determines publication, even when delivery targets a shared integration branch.
 See `docs/dev/knowledge.md`.
 
+### Projects
+
+A project in the product is a named group of registered repositories. In code it
+is a `Group` in `models/repo_groups.py`, because `project` in models, JSON and
+`.wade.yml` is the older name for one repository. `services/repo_groups.py`
+owns `~/.wade/personal/projects.json` and `covered(scope)`, the only place that
+turns a scope into registrations. An unknown or empty scope never widens to all
+of them. Membership uses the Git directory and grants nothing. Never read a
+tracker, recipe, exclusion or permission from a project.
+
 ### GitHub Projects v2
 
 `project_service.py` directly composes the separate `GitHubProjectsProvider`.

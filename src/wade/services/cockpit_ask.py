@@ -12,7 +12,8 @@ from wade.config.loader import ConfigError
 from wade.models.cockpit_ask import REQUEST, AskOperation, AskPanel, ReadAsk
 from wade.models.cockpit_launch import Ready
 from wade.models.job import Fact
-from wade.services import approval, ask, ask_chat, cockpit_actions, daily, jobs
+from wade.models.repo_groups import Scope
+from wade.services import approval, ask, ask_chat, cockpit_actions, jobs, personal
 from wade.services.delivery import terminal
 from wade.services.delivery.records import DeliveryError
 
@@ -22,7 +23,7 @@ def respond(repo: str | None, body: bytes, *, offline: bool) -> AskPanel | Ready
         request = REQUEST.validate_json(body)
     except ValidationError:
         raise ConfigError("Check your question, the model ID and the effort level.") from None
-    project = daily.selection(repo) if repo else None
+    project = personal.selection(repo) if repo else None
     if isinstance(request, ReadAsk):
         settings = ask.settings()
         return AskPanel(
@@ -37,7 +38,7 @@ def respond(repo: str | None, body: bytes, *, offline: bool) -> AskPanel | Ready
     if request.repo:
         if project and request.repo != project.alias:
             raise ConfigError("Choose a repository from this page.")
-        project = daily.selection(request.repo)
+        project = personal.selection(request.repo)
     ask.adapter_for(request.choice)
     question = "" if save else request.question.strip()
     home = Path.home()
@@ -55,7 +56,10 @@ def respond(repo: str | None, body: bytes, *, offline: bool) -> AskPanel | Ready
         if save
         else question.split("\n", 1)[0][:160] or ask.OPENING,
         command=ask.command(
-            request.choice, save=save, repo=project.alias if project else None, question=question
+            request.choice,
+            save=save,
+            scope=Scope(repo=project.alias) if project else None,
+            question=question,
         ),
     )
 
@@ -63,7 +67,7 @@ def respond(repo: str | None, body: bytes, *, offline: bool) -> AskPanel | Ready
 def perform(op: AskOperation) -> str:
     """Runs in the job. The assistant keeps its own permissions, so name what it can do first."""
     chosen = ask.describe(op.choice)
-    command = ask.command(op.choice, save=op.save, repo=op.alias, question=op.question)
+    command = ask.command(op.choice, save=op.save, scope=op.scope, question=op.question)
     if op.save:
         jobs.show((Fact(label="Assistant", value=chosen),))
         if not ask.configure(op.choice):

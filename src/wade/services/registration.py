@@ -14,7 +14,7 @@ from wade.git.checkout import checkout_locations, primary_checkout
 from wade.git.repo import GitError
 from wade.models.activity import Exclusions, HostInstall, PersonalChange, Registration, Registry
 from wade.models.config import ProviderID, Tracker
-from wade.services import jobs, personal_hooks, personal_skills
+from wade.services import jobs, personal_hooks, personal_skills, repo_groups
 from wade.services.approval import confirm_action
 from wade.services.personal import (
     REGISTRY,
@@ -249,12 +249,19 @@ def apply(change: PersonalChange, *, command: list[str], confirm: bool) -> tuple
     if confirm and not confirm_action("Apply this personal setup?", shlex.join(["wade", *command])):
         raise PersonalError("No changes made.")
     notices = list(change.notices)
+    kept = {p.common_dir for p in change.after.projects}
     registered = Path.home() / ".wade/personal" / REGISTRY
     with _idle(change), file_lock(registered, create_parent=False):
         if change.before != registry():
             raise PersonalError("Registration changed. Repeat the command.")
         with jobs.uninterrupted():
             _install(change, notices)
+            try:
+                repo_groups.forget(
+                    p.common_dir for p in change.before.projects if p.common_dir not in kept
+                )
+            except (ValueError, OSError) as exc:
+                notices.append(str(exc))
     return tuple(notices)
 
 

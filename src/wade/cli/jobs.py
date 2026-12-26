@@ -5,7 +5,7 @@ from __future__ import annotations
 import typer
 
 from wade.cli.activity import personal_errors
-from wade.cli.daily import Repo
+from wade.cli.scopes import Project, Repo, chosen
 from wade.models.cockpit import JobCommand
 from wade.services import job_views
 from wade.ui.console import literal
@@ -14,12 +14,12 @@ jobs_app = typer.Typer(help="List or stop actions started from wade ui.")
 
 
 @jobs_app.callback(invoke_without_command=True)
-def jobs_cmd(ctx: typer.Context, repo: Repo = None) -> None:
+def jobs_cmd(ctx: typer.Context, repo: Repo = None, project: Project = None) -> None:
     """List running actions."""
     if ctx.invoked_subcommand:
         return
     with personal_errors():
-        running = [view for view in job_views.recent(repo).jobs if view.live]
+        running = [view for view in job_views.recent(chosen(repo, project)).jobs if view.live]
         for view in running:
             state = view.phase or view.state
             if view.question:

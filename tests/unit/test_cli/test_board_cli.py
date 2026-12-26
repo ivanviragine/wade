@@ -8,7 +8,7 @@ import pytest
 from click import unstyle
 from typer.testing import CliRunner
 
-from wade.cli.project import project_app
+from wade.cli.board import board_app
 from wade.models.project import ProjectError, ProjectResult
 
 
@@ -23,7 +23,7 @@ def test_all_commands_discoverable(
         monkeypatch.delenv("FORCE_COLOR", raising=False)
     else:
         monkeypatch.setenv("FORCE_COLOR", "1")
-    result = CliRunner().invoke(project_app, [command, "--help"])
+    result = CliRunner().invoke(board_app, [command, "--help"])
     assert result.exit_code == 0
     assert "--json" in unstyle(result.stdout)
 
@@ -38,15 +38,15 @@ def test_all_commands_discoverable(
     ],
 )
 def test_invalid_arguments_do_not_dispatch(args: list[str]) -> None:
-    with patch("wade.cli.project.execute") as execute:
-        result = CliRunner().invoke(project_app, args)
+    with patch("wade.cli.board.execute") as execute:
+        result = CliRunner().invoke(board_app, args)
     assert result.exit_code == 1 and not execute.called and result.stdout == ""
 
 
 def test_complete_target_override_and_error_stderr() -> None:
-    with patch("wade.cli.project.execute", side_effect=ProjectError("missing board")) as execute:
+    with patch("wade.cli.board.execute", side_effect=ProjectError("missing board")) as execute:
         result = CliRunner().invoke(
-            project_app,
+            board_app,
             [
                 "items",
                 "--owner",
@@ -140,8 +140,8 @@ def rendered_result(title: str, *, failed: bool = False, raw: str = "plain") -> 
     "title,raw", [("Handle [/bold]", "plain"), ("Keep [red] literal", "plain"), ("Task", "[/bold]")]
 )
 def test_human_tables_preserve_external_text_and_confirmed_writes(title: str, raw: str) -> None:
-    with patch("wade.cli.project.execute", return_value=rendered_result(title, raw=raw)):
-        result = CliRunner().invoke(project_app, ["sync", "--apply"])
+    with patch("wade.cli.board.execute", return_value=rendered_result(title, raw=raw)):
+        result = CliRunner().invoke(board_app, ["sync", "--apply"])
     assert result.exit_code == 0
     plain = unstyle(result.stdout)
     assert title in plain and raw in plain and "confirmed" in plain
@@ -151,9 +151,9 @@ def test_human_tables_preserve_external_text_and_confirmed_writes(title: str, ra
 def test_sync_failure_keeps_actionable_message_and_stream_contract(json_output: bool) -> None:
     import json
 
-    with patch("wade.cli.project.execute", return_value=rendered_result("Task", failed=True)):
+    with patch("wade.cli.board.execute", return_value=rendered_result("Task", failed=True)):
         result = CliRunner().invoke(
-            project_app, ["sync", "--apply", *(["--json"] if json_output else [])]
+            board_app, ["sync", "--apply", *(["--json"] if json_output else [])]
         )
     assert result.exit_code == 1
     if json_output:

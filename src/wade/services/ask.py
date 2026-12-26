@@ -12,7 +12,16 @@ from pydantic import ValidationError
 
 from wade.models.ask import AskChoice, AskSettings, Briefing, Candidate
 from wade.models.daily import Action, Daily, Work
-from wade.services import ai_choices, approval, daily, daily_views, personal, personal_skills
+from wade.models.repo_groups import RESERVED, UNGROUPED, Scope
+from wade.services import (
+    ai_choices,
+    approval,
+    daily,
+    daily_views,
+    personal,
+    personal_skills,
+    repo_groups,
+)
 from wade.services.delivery import runtime
 from wade.utils import safe_state
 from wade.utils.templates import load_prompt_template
@@ -38,9 +47,9 @@ def _reason(action: Action, work: Work | None) -> str:
     return reason
 
 
-def briefing(repo: str | None, *, offline: bool) -> Briefing:
+def briefing(scope: Scope | str | None, *, offline: bool) -> Briefing:
     """Keep raw bodies, local paths and launch commands out of the first response."""
-    return summarize(daily.collect(repo, offline=offline))
+    return summarize(daily.collect(scope, offline=offline))
 
 
 def summarize(view: Daily) -> Briefing:
@@ -125,7 +134,7 @@ def describe(choice: AskChoice) -> str:
 
 
 def command(
-    choice: AskChoice, *, save: bool, repo: str | None = None, question: str | None = None
+    choice: AskChoice, *, save: bool, scope: Scope | None = None, question: str | None = None
 ) -> str:
     args = [sys.executable, "-I", "-m", "wade"]
     if save:
@@ -135,8 +144,8 @@ def command(
         args += ["--model", choice.model]
     if choice.effort:
         args += ["--effort", choice.effort]
-    if repo and not save:
-        args += ["--repo", repo]
+    if not save:
+        args += _options(scope)
     if question and not save:
         args += ["--", question]
     return shlex.join(args)
@@ -155,20 +164,52 @@ def configure(choice: AskChoice) -> bool:
     return True
 
 
-def launch_scope(repo: str | None) -> str | None:
+def _options(scope: Scope | None) -> list[str]:
+    if scope and scope.repo is not None:
+        return ["--repo", scope.repo]
+    return ["--project", scope.project] if scope and scope.project is not None else []
+
+
+def name_of(scope: Scope | None) -> str:
+    if not scope:
+        return "All registered repositories"
+    return "No project" if scope.project == UNGROUPED else scope.repo or scope.project or ""
+
+
+def launch_scope(scope: Scope | None) -> Scope | None:
     if not approval.can_confirm():
         raise personal.PersonalError(
             "Use the wade-ask skill in this assistant, or run wade ask in an interactive terminal."
         )
     # Resolve '.' before changing directories. Keep the scope and question in this session only.
-    return daily.selection(repo).alias if repo is not None else None
+    return named(scope)
 
 
-def launch(choice: AskChoice, repo: str | None, question: str | None = None) -> int:
-    return converse(choice, launch_scope(repo), question)
+def named(scope: Scope | None) -> Scope | None:
+    """The names that these have now. An unknown one never becomes all of them."""
+    if scope and scope.repo is not None:
+        return Scope(repo=personal.selection(scope.repo).alias)
+    if scope and scope.project is not None:
+        repo_groups.covered(scope)
+        loose = scope.project.casefold() in RESERVED
+        return Scope(project=UNGROUPED if loose else repo_groups.find(scope.project).name)
+    return None
 
 
-def converse(choice: AskChoice, alias: str | None, question: str | None) -> int:
+def _limits(scope: Scope | None) -> str:
+    if not scope:
+        return "Use registered repositories."
+    options = shlex.join(_options(scope))
+    if scope.repo is not None:
+        return f"Keep all reads and task creation scoped to {options}."
+    names = ", ".join(p.alias for p in repo_groups.covered(scope)) or "none yet"
+    return (
+        f"Keep the briefing and the daily views on {options}. Its repositories are {names}. "
+        "Everything else, such as creating a task, takes one of these with --repo ALIAS."
+    )
+
+
+def converse(choice: AskChoice, scope: Scope | None, question: str | None) -> int:
     """The caller has the developer's approval, at a terminal or in the page."""
     adapter = adapter_for(choice)
     skill = personal_skills.ask_skill()
@@ -178,14 +219,11 @@ def converse(choice: AskChoice, alias: str | None, question: str | None) -> int:
     ):
         raise personal.PersonalError("Cannot prepare the workspace at ~/.wade/ask.")
     args = [sys.executable, "-I", "-m", "wade", "ask", "--json"]
-    if alias:
-        args += ["--repo", alias]
+    args += _options(scope)
     prompt = load_prompt_template("ask.md").format(
         skill=skill,
         briefing=shlex.join(args),
-        scope=f"Keep all reads and task creation scoped to --repo {alias}."
-        if alias
-        else "Use registered projects.",
+        scope=_limits(scope),
         question=question or OPENING,
     )
     code = adapter.launch(

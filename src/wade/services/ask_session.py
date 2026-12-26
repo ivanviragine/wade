@@ -17,7 +17,7 @@ def main(job_id: str) -> int:
     asked = job.request
     if job.owner != os.getppid() or not isinstance(asked, AskOperation) or asked.save:
         raise SystemExit("Select Ask WADE in wade ui, or run wade ask.")
-    return ask.converse(asked.choice, asked.alias, asked.question)
+    return ask.converse(asked.choice, asked.scope, asked.question)
 
 
 if __name__ == "__main__":

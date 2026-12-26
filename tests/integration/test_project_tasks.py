@@ -155,7 +155,7 @@ def test_read_in_linked_checkout_uses_the_primary_tracker(
     assert "42" in invoke("task", "deps", "--check", "42", "43")
     assert "42" in invoke("task", "deps", "43", code=1)
     (other / ".wade.yml").write_text("version: 2\nprovider: {name: github}\n")
-    assert "provider.name: github" in invoke("project", "items", code=1)
+    assert "provider.name: github" in invoke("board", "items", code=1)
     (other / ".wade.yml").write_text("version: 2\nprovider: {name: markdown}\n")
     assert "Allow one retry." in invoke("task", "read", "42")
     assert "separate terminal" in invoke("task", "create", "--title", "fix: wrong project", code=1)
@@ -293,7 +293,7 @@ def test_terminal_instructions_do_not_echo_raw_control_characters(tracker: Path)
 
 
 def test_project_items_checks_the_configured_provider(tracker: Path) -> None:
-    assert "provider.name: github" in invoke("project", "items", code=1)
+    assert "provider.name: github" in invoke("board", "items", code=1)
 
 
 def test_github_issue_commands_cannot_inherit_another_gh_repo(

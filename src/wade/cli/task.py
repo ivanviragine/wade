@@ -10,7 +10,7 @@ from pathlib import Path
 
 import typer
 
-from wade.cli.daily import Repo
+from wade.cli.scopes import Repo
 from wade.models.task import Task, parse_dependency_refs
 from wade.services import project_tasks
 from wade.services.project_setup import SETUP_ERRORS
