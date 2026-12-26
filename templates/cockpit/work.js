@@ -164,7 +164,7 @@ function draft(card, row) {
   if (kept.run !== run) {
     Object.assign(kept, {run, read: false, ask: false, seen: new Set(), added: new Set(), skip: new Set(),
       open: new Set(), keep: new Set(),
-      advised: new Set(), notes: new Map(), replies: new Map(), close: new Set()});
+      advised: new Map(), notes: new Map(), replies: new Map(), close: new Set()});
   }
   // Once a run starts it holds the text. A declined request leaves it here.
   if (kept.sent && jobsFor(card).find(job => job.id === kept.sent)?.run_id) Object.assign(kept, {text: "", sent: null});
@@ -173,11 +173,7 @@ function draft(card, row) {
 
 const toggle = (set, id, on) => on ? set.add(id) : set.delete(id);
 const markOf = item => item.id + " " + item.revision;
-// A draft fits the conversation it was written for. What the developer typed stays anyway.
-const held = (texts, item) => {
-  const draft = texts.get(item.id);
-  return draft && (draft.typed || draft.mark === markOf(item)) ? draft.text : "";
-};
+const held = (texts, item) => texts.get(item.id)?.text || "";
 
 // The first reading selects what fits in one run. Anything that arrives later waits to be chosen.
 function arrive(found, kept) {
@@ -198,14 +194,20 @@ function arrive(found, kept) {
     kept.keep.add(item.id);
     if (!item.answered) kept.added.add(item.id);
   });
-  // A suggestion makes the first choice. What the developer changes afterwards stays.
-  for (const advice of found.suggestions) {
-    const mark = markOf(advice);
-    if (!advice.by || kept.advised.has(mark)) continue;
-    kept.advised.add(mark);
+  // An untouched draft leaves with its suggestion. What the developer typed stays.
+  const now = new Map(found.suggestions.filter(advice => advice.by).map(advice => [advice.id, advice]));
+  for (const texts of [kept.notes, kept.replies]) {
+    for (const [id, draft] of texts) if (!draft.typed && draft.text !== now.get(id)?.text) texts.delete(id);
+  }
+  for (const id of kept.advised.keys()) if (!now.has(id)) kept.advised.delete(id);
+  // A new suggestion makes the first choice, and the developer can change it.
+  for (const advice of now.values()) {
+    const said = JSON.stringify([advice.revision, advice.verdict, advice.text]);
+    if (kept.advised.get(advice.id) === said) continue;
+    kept.advised.set(advice.id, said);
     toggle(kept.skip, advice.id, advice.verdict !== "fix");
     const texts = {fix: kept.notes, push_back: kept.replies}[advice.verdict];
-    if (texts && !held(texts, advice)) texts.set(advice.id, {mark, text: advice.text});
+    if (texts && !held(texts, advice)) texts.set(advice.id, {text: advice.text});
   }
 }
 
@@ -219,7 +221,7 @@ function field(name, texts, item, most) {
   input.rows = 3;
   input.maxLength = most;
   input.value = held(texts, item);
-  input.oninput = () => { texts.set(item.id, {mark: markOf(item), text: input.value, typed: true}); };
+  input.oninput = () => { texts.set(item.id, {text: input.value, typed: true}); };
   return {input, box: el("label", "", span("field-name", name), input)};
 }
 

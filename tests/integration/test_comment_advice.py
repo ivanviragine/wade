@@ -138,6 +138,12 @@ def test_a_click_sorts_the_open_comments(
         assert "Check case 9" in row["conversation"]
         # Nothing went to GitHub, and nothing was saved.
         assert not talk.writes and not talk.replies
+        # Without the commit on this computer there is no code, not an empty file.
+        talk.items[0]["path"] = "gone.py"
+        talk.items[0]["comments"]["nodes"].append(comment(10))
+        page.suggest()
+        [row] = sent_to(asked)
+        assert row["paths"] == ["gone.py"] and row["code"] is None
         assert "Reason 1." not in "".join(
             path.read_text(errors="replace")
             for path in (site.host.root / ".git/.wade").rglob("*")

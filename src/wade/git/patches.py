@@ -31,11 +31,9 @@ def committed(root: Path, base: str, head: str, path: str) -> str:
 
 
 def lines(root: Path, head: str, path: str) -> list[str]:
-    """A file at one commit. Nothing if that commit is not on this computer."""
-    found = _run_git(
-        "cat-file", "blob", f"{head}:{path}", cwd=root, check=False, errors="replace"
-    ).stdout
-    return [] if len(found) > _MOST else found.split("\n")
+    """A file at one commit. Nothing if this computer has no such commit or file."""
+    found = _run_git("cat-file", "blob", f"{head}:{path}", cwd=root, check=False, errors="replace")
+    return [] if found.returncode or len(found.stdout) > _MOST else found.stdout.split("\n")
 
 
 def working(root: Path, path: str) -> str:

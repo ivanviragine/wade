@@ -20,6 +20,8 @@ from tests.integration.test_comment_advice import opinion, said
 from tests.integration.test_delivery import SUBMIT
 from tests.integration.test_feedback import Conversations, comment
 from tests.integration.test_pr_coordination import GitHub
+from wade.models.activity import Exclusions
+from wade.services import personal
 from wade.services.cockpit_server import CockpitServer
 
 site = test_pr_coordination.site
@@ -92,6 +94,23 @@ def test_sort_the_comments_then_fix_one_and_answer_another(
             expect(web.get_by_text("Posted. The thread stays open.")).to_be_visible()
             expect(second.get_by_text("You replied")).to_be_visible()
             assert talk.replies == [("T2", "The caller checks this in retry().")]
+
+            # A suggestion can end while its conversation stays the same.
+            third.get_by_label("Check case 3").check()
+            rules = Exclusions(paths=("elsewhere/**",))
+            monkeypatch.setattr(personal, "exclusions", lambda _: rules)
+            web.get_by_role("button", name="Read again").click()
+            expect(first.locator(".advice")).to_have_count(0)
+            expect(note).to_have_value("Reset the count, and keep the test.")  # Typed.
+            asked.return_value = said(opinion(1, text="Other."), opinion(2, "push_back", "No."))
+            web.get_by_role("button", name="Suggest what to do").click()
+            expect(third.get_by_text("Push back")).to_be_visible()
+            expect(third.get_by_label("Check case 3")).not_to_be_checked()
+            expect(third.get_by_label("Your reply")).to_have_value("No.")
+            monkeypatch.setattr(personal, "exclusions", lambda _: Exclusions())
+            web.get_by_role("button", name="Read again").click()
+            expect(third.locator(".advice")).to_have_count(0)
+            expect(third.get_by_label("Your reply")).to_have_count(0)  # Nobody typed it.
 
             # The other choices are as they were, and the note goes with the fix.
             expect(note).to_have_value("Reset the count, and keep the test.")
