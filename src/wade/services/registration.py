@@ -249,20 +249,25 @@ def apply(change: PersonalChange, *, command: list[str], confirm: bool) -> tuple
     if confirm and not confirm_action("Apply this personal setup?", shlex.join(["wade", *command])):
         raise PersonalError("No changes made.")
     notices = list(change.notices)
-    kept = {p.common_dir for p in change.after.projects}
+    before, after = ({p.common_dir for p in r.projects} for r in (change.before, change.after))
     registered = Path.home() / ".wade/personal" / REGISTRY
     with _idle(change), file_lock(registered, create_parent=False):
         if change.before != registry():
             raise PersonalError("Registration changed. Repeat the command.")
         with jobs.uninterrupted():
+            # An earlier attempt could have failed to clear these.
+            _leave_projects(after - before, notices)
             _install(change, notices)
-            try:
-                repo_groups.forget(
-                    p.common_dir for p in change.before.projects if p.common_dir not in kept
-                )
-            except (ValueError, OSError) as exc:
-                notices.append(str(exc))
+            _leave_projects(before - after, notices)
     return tuple(notices)
+
+
+def _leave_projects(folders: set[Path], notices: list[str]) -> None:
+    """A damaged list of projects must not keep a repository registered."""
+    try:
+        repo_groups.forget(folders)
+    except (ValueError, OSError) as exc:
+        notices.append(str(exc))
 
 
 def _install(change: PersonalChange, notices: list[str]) -> None:

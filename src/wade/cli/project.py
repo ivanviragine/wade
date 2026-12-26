@@ -88,7 +88,7 @@ def rename(name: Name, new: str = typer.Argument(..., metavar="NEW_NAME")) -> No
 
 @project_app.command("color")
 def color(name: Name, value: Annotated[Color, typer.Argument(metavar="COLOR")]) -> None:
-    """Change how a project looks in wade ui."""
+    """Change the color of a project."""
     with personal_errors():
         group = repo_groups.recolor(name, value)
         typer.echo(literal(f"{group.name} · {group.color}"))

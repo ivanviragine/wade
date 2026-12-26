@@ -52,7 +52,9 @@ def _projects(scope: Scope | str | None) -> list[tuple[Path, Registration | None
 def _histories(scope: Scope | str | None) -> Iterator[tuple[Registration | None, list[Job]]]:
     mine = jobs.history([Path.home()])
     # The calendar is the same on every page, even on one whose repository has left the registry.
-    calendar = [job for job in mine if isinstance(job.request, CalendarOperation)]
+    # It belongs to no project, so there it could only hide that a project is gone or empty.
+    grouped = isinstance(scope, Scope) and scope.project is not None
+    calendar = [j for j in mine if isinstance(j.request, CalendarOperation) and not grouped]
     try:
         places = _projects(scope)
     except personal.PersonalError:
@@ -308,11 +310,11 @@ def recent(scope: Scope | str | None, opened: tuple[str, ...] = ()) -> JobList:
     return JobList(jobs=(*running, *results))
 
 
-def find(repo: str | None, job_id: str, *, stopping: bool = False) -> Job:
+def find(scope: Scope | str | None, job_id: str, *, stopping: bool = False) -> Job:
     """Accept the short ID that `wade jobs` prints when only one action matches."""
     matches = [
         (job, project)
-        for project, found in _histories(repo)
+        for project, found in _histories(scope)
         for job in found
         if job_id and job.id.startswith(job_id)
     ]
@@ -350,8 +352,8 @@ def answer(repo: str | None, reply: JobAnswer, *, launches: bool = True) -> Outc
     )
 
 
-def command(repo: str | None, request: JobCommand, *, launches: bool = True) -> Outcome:
-    job = find(repo, request.job, stopping=request.action == "stop")
+def command(scope: Scope | str | None, request: JobCommand, *, launches: bool = True) -> Outcome:
+    job = find(scope, request.job, stopping=request.action == "stop")
     if request.action == "finish":
         _advances(job, launches)
     if request.action == "terminal":

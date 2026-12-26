@@ -29,6 +29,10 @@ def _name(value: str) -> str:
     return value
 
 
+def _once(paths: tuple[Path, ...]) -> tuple[Path, ...]:
+    return tuple(dict.fromkeys(paths))
+
+
 Name = Annotated[str, AfterValidator(_name)]
 
 
@@ -38,7 +42,8 @@ class Group(Settings):
     id: str = Field(pattern=r"^[a-f0-9]{12}$")  # Stays when the name changes.
     name: Name
     color: Color
-    repositories: tuple[Path, ...] = ()  # Git directories, because an alias can change.
+    # Git directories, because an alias can change. Someone can edit the file and repeat one.
+    repositories: Annotated[tuple[Path, ...], AfterValidator(_once)] = ()
 
 
 class Groups(Settings):
@@ -46,12 +51,10 @@ class Groups(Settings):
 
     @model_validator(mode="after")
     def distinct(self) -> Groups:
-        for values in (
-            [g.id for g in self.projects],
-            [g.name.casefold() for g in self.projects],
-        ):
-            if len(set(values)) != len(values):
-                raise ValueError("Each project needs its own name.")
+        # Either one selects a project, so a name can never be the ID of another one.
+        names = [text for g in self.projects for text in (g.id, g.name.casefold())]
+        if len(set(names)) != len(names):
+            raise ValueError("Each project needs its own name.")
         return self
 
 

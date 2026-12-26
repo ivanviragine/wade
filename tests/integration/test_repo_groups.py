@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -65,7 +66,6 @@ def test_every_personal_view_can_show_one_project(repos: dict[str, Path]) -> Non
         assert covered(command, "--offline", "--project", " Mobile  app ") == {"shared"}
     text = cli("today", "--project", "Payments")
     assert "Work on api" in text and "Work on shared" in text and "Work on web" not in text
-    assert "2 local" not in cli("activity", "sync", "--project", "Mobile app")
     assert "No browser actions" in cli("jobs", "--project", "Payments")
 
 
@@ -136,8 +136,70 @@ def test_a_conversation_about_a_project_names_its_repositories(
     assert "Unknown project" in cli("ask", "--tool", "claude", "--project", "Absent", ok=False)
     cli("ask", "--tool", "claude", "--project", "mobile app")
     sent = (Path.home() / "args").read_text()
-    assert "ask --json --project 'Mobile app'" in sent
-    assert "Its repositories are shared, web." in sent and "--repo ALIAS" in sent
+    # Its ID, because the name can change or go to another project meanwhile.
+    assert f"ask --json --project {repo_groups.find('Mobile app').id}" in sent
+    assert "That is Mobile app, with these repositories: shared, web." in sent
+    assert "--repo ALIAS" in sent
+
+
+def test_an_import_reads_only_the_project(repos: dict[str, Path]) -> None:
+    cli("project", "create", "Mobile", "shared")
+    for name, root in repos.items():
+        (root / "new.txt").write_text(name)
+        for command in (
+            ("config", "user.email", "dev@example.com"),
+            ("config", "user.name", "Developer"),
+            ("add", "new.txt"),
+            ("commit", "-qm", f"Work on {name}"),
+        ):
+            subprocess.run(["git", *command], cwd=root, check=True)
+
+    def found(*args: str) -> str:
+        return cli("activity", "sync", "--dry-run", "--json", *args)
+
+    heads = {
+        name: subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+        for name, root in repos.items()
+    }
+    assert all(head in found() for head in heads.values())
+    cli("activity", "sync", "--project", "Mobile")
+    left = found()
+    assert heads["shared"] not in left and heads["api"] in left and heads["web"] in left
+
+
+def test_a_repository_that_comes_back_starts_without_projects(
+    repos: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Clearing its projects can fail, and another terminal can add it at the same moment."""
+    cli("project", "create", "Payments", "api")
+    leaving = personal.by_alias("api")
+    with monkeypatch.context() as patch:
+        patch.setattr(repo_groups, "forget", Mock(side_effect=OSError("Disk full")))
+        notices = registration.apply(registration.remove("api"), command=[], confirm=False)
+    assert "Disk full" in notices
+    assert repo_groups.find("Payments").repositories
+    with pytest.raises(personal.PersonalError, match="Unknown repository"):
+        repo_groups.add("Payments", [leaving])
+    cli("repo", "add", str(repos["api"]), "--as", "api")
+    assert repo_groups.find("Payments").repositories == ()
+
+
+def test_stopping_stays_in_the_scope_and_a_name_never_selects_by_id(
+    repos: dict[str, Path],
+) -> None:
+    cli("project", "create", "Payments", "api")
+    assert "after stop" in cli("jobs", "--project", "Payments", "stop", "abc", ok=False)
+    assert "Unknown project" in cli("jobs", "stop", "abc", "--project", "Gone", ok=False)
+    first = repo_groups.find("Payments")
+    assert "own name" in cli("project", "create", first.id, ok=False)
+    # Someone can repeat a line while editing the file.
+    text = saved().read_text()
+    folder = json.dumps(str(first.repositories[0]))
+    saved().write_text(text.replace(folder, f"{folder},{folder}"))
+    assert len(json.loads(cli("today", "--project", "Payments", "--json"))["coverage"]) == len(
+        json.loads(cli("today", "--repo", "api", "--json"))["coverage"]
+    )
+    assert saved().parent.stat().st_mode & 0o777 == 0o700
 
 
 def test_the_board_commands_keep_their_earlier_names(project: Path) -> None:

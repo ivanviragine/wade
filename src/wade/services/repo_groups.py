@@ -11,7 +11,6 @@ from pydantic import ValidationError
 from wade.models.activity import Registration, Registry
 from wade.models.repo_groups import (
     COLORS,
-    RESERVED,
     UNGROUPED,
     Color,
     Group,
@@ -28,6 +27,7 @@ from wade.utils.filelock import file_lock
 _FILE = "projects.json"
 _SHOWN = f"~/.wade/personal/{_FILE}"
 _LIST = "Run wade project list."
+_LOOSE = (UNGROUPED, "no project")
 
 
 def load() -> Groups:
@@ -47,7 +47,10 @@ def load() -> Groups:
 
 def _change(edit: Callable[[Groups], Iterable[Group]]) -> Groups:
     path = Path.home() / ".wade" / Path(*personal.PERSONAL) / _FILE
-    with file_lock(path):  # A page and a terminal can change projects at the same time.
+    # The state layer creates private folders itself.
+    with file_lock(
+        path, create_parent=False
+    ):  # A page and a terminal can change projects at the same time.
         before = load()
         try:
             after = Groups.model_validate(
@@ -74,28 +77,39 @@ def _match(state: Groups, name: str) -> Group:
     raise PersonalError(f"Unknown project {name!r}. {_LIST}")
 
 
+def key(name: str) -> str:
+    """What stays the same when a project gets another name."""
+    if name.casefold() in _LOOSE:
+        return UNGROUPED
+    return find(name).id
+
+
 def find(name: str) -> Group:
     return _match(load(), name)
 
 
 def create(name: str, repos: Iterable[Registration] = (), color: Color | None = None) -> Group:
     identifier = secrets.token_hex(6)
-    paths = _paths(repos)
 
     def edit(state: Groups) -> tuple[Group, ...]:
         used = [g.color for g in state.projects]
         free: Color = min(COLORS, key=used.count)
         # Everything is validated together below, with the names that exist by now.
         new = Group.model_construct(
-            id=identifier, name=name, color=color or free, repositories=paths
+            id=identifier, name=name, color=color or free, repositories=_registered(repos)
         )
         return (*state.projects, new)
 
     return _match(_change(edit), identifier)
 
 
-def _paths(repos: Iterable[Registration]) -> tuple[Path, ...]:
-    return tuple(dict.fromkeys(p.common_dir for p in repos))
+def _registered(repos: Iterable[Registration]) -> tuple[Path, ...]:
+    """Called under the lock. Unregistering clears projects last, so it cannot miss this."""
+    known = {p.common_dir for p in personal.registry().projects}
+    for project in (repos := tuple(repos)):
+        if project.common_dir not in known:
+            raise PersonalError(f"Unknown repository {project.alias!r}. Run wade repo list.")
+    return tuple(p.common_dir for p in repos)
 
 
 def _update(name: str, edit: Callable[[Group], dict[str, object]]) -> Group:
@@ -113,15 +127,12 @@ def _update(name: str, edit: Callable[[Group], dict[str, object]]) -> Group:
 
 
 def add(name: str, repos: Iterable[Registration]) -> Group:
-    paths = _paths(repos)
-    return _update(
-        name, lambda g: {"repositories": tuple(dict.fromkeys((*g.repositories, *paths)))}
-    )
+    return _update(name, lambda g: {"repositories": (*g.repositories, *_registered(repos))})
 
 
 def remove(name: str, repos: Iterable[Registration]) -> Group:
     """Out of this project only. The repositories stay registered."""
-    paths = _paths(repos)
+    paths = {p.common_dir for p in repos}
     return _update(
         name, lambda g: {"repositories": tuple(p for p in g.repositories if p not in paths)}
     )
@@ -202,8 +213,6 @@ def covered(scope: Scope | str | None, state: Registry | None = None) -> tuple[R
     if scope.repo is not None:
         return (personal.selection(scope.repo, state),)
     assert scope.project is not None
-    if scope.project.casefold() in RESERVED:
-        if scope.project.casefold() not in (UNGROUPED, "no project"):
-            raise PersonalError(f"Unknown project {scope.project!r}. {_LIST}")
+    if scope.project.casefold() in _LOOSE:
         return _ungrouped(state.projects, load())
     return members(find(scope.project), state.projects)

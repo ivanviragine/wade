@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from wade.models.ask import AskChoice, AskSettings, Briefing, Candidate
 from wade.models.daily import Action, Daily, Work
-from wade.models.repo_groups import RESERVED, UNGROUPED, Scope
+from wade.models.repo_groups import UNGROUPED, Scope
 from wade.services import (
     ai_choices,
     approval,
@@ -173,7 +173,9 @@ def _options(scope: Scope | None) -> list[str]:
 def name_of(scope: Scope | None) -> str:
     if not scope:
         return "All registered repositories"
-    return "No project" if scope.project == UNGROUPED else scope.repo or scope.project or ""
+    if scope.project is None:
+        return scope.repo or ""
+    return "No project" if scope.project == UNGROUPED else repo_groups.find(scope.project).name
 
 
 def launch_scope(scope: Scope | None) -> Scope | None:
@@ -186,13 +188,11 @@ def launch_scope(scope: Scope | None) -> Scope | None:
 
 
 def named(scope: Scope | None) -> Scope | None:
-    """The names that these have now. An unknown one never becomes all of them."""
+    """An unknown one never becomes all of them. A project keeps its ID if its name changes."""
     if scope and scope.repo is not None:
         return Scope(repo=personal.selection(scope.repo).alias)
     if scope and scope.project is not None:
-        repo_groups.covered(scope)
-        loose = scope.project.casefold() in RESERVED
-        return Scope(project=UNGROUPED if loose else repo_groups.find(scope.project).name)
+        return Scope(project=repo_groups.key(scope.project))
     return None
 
 
@@ -204,7 +204,8 @@ def _limits(scope: Scope | None) -> str:
         return f"Keep all reads and task creation scoped to {options}."
     names = ", ".join(p.alias for p in repo_groups.covered(scope)) or "none yet"
     return (
-        f"Keep the briefing and the daily views on {options}. Its repositories are {names}. "
+        f"Keep the briefing and the daily views on {options}. That is {name_of(scope)}, "
+        f"with these repositories: {names}. "
         "Everything else, such as creating a task, takes one of these with --repo ALIAS."
     )
 
