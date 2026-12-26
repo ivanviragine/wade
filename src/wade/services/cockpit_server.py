@@ -163,9 +163,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.alerts = usage_alerts.Watch(self.limits)
         self.actions = job_alerts.Watch(repo)
         self.visits = visits.Log(repo)
-        self.check = heads_up.Watch(
-            repo, self.limits, self.actions, refresh=self.refresh, latest=lambda: self.view
-        )
+        self.check = heads_up.Watch(repo, self.limits, self.actions, refresh=self.refresh)
         # A developer opened this server in a terminal, so its page can approve work.
         self.attended = approval.can_confirm()
         self.hosts = self.attended and api.pty_supported()

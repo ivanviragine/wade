@@ -352,13 +352,11 @@ class Watch:
         page: job_alerts.Watch,
         *,
         refresh: Callable[[], Overview],
-        latest: Callable[[], Overview | None],
     ) -> None:
         self._repo = repo
         self._limits = limits
         self._page = page
         self._refresh = refresh
-        self._latest = latest
         self._running = threading.Lock()
         self._cancel = threading.Event()
         self._lock = threading.Lock()
@@ -464,12 +462,12 @@ class Watch:
             if not choice:
                 raise ConfigError(problem)
             if _claim(datetime.now(UTC), asked=asked):
-                self._note = self._look(choice)
+                self._note = self._look(choice, asked=asked)
                 self._at = datetime.now(UTC)
         finally:
             self._running.release()
 
-    def _look(self, choice: AskChoice) -> str:
+    def _look(self, choice: AskChoice, *, asked: bool) -> str:
         """One call at most. What it returns says why there is no heads-up."""
         view, record = self._refresh(), _load()
         jobs, now = job_views.recent(self._repo).jobs, datetime.now(UTC)
@@ -496,6 +494,8 @@ class Watch:
             return "Nothing needs you."
         if not self._holds(subject, view, rules):
             return "Your work changed during the check."
+        if not asked and _load().choice.every is None:
+            return ""  # They turned it off meanwhile.
         if not _remember(subject.key):
             return "Nothing new."
         item = HeadsUp(
@@ -519,13 +519,16 @@ class Watch:
         return ""
 
     def _holds(self, subject: Subject, view: Overview, rules: dict[str, Exclusions]) -> bool:
-        """An action, another tab or another choice can have changed it during the call."""
+        """Much can change during the call, and nobody else reads the work while the page is hidden.
+
+        Only an answer that would interrupt someone pays for this second reading.
+        """
         try:
             if _rules(view) != rules:
                 return False
         except SETUP_ERRORS:
             return False  # A repository was registered again or moved.
-        cards, jobs = (self._latest() or view).cards, job_views.recent(self._repo).jobs
+        cards, jobs = self._refresh().cards, job_views.recent(self._repo).jobs
         topics = _load().choice.topics
         return subject.key in {
             item.key for item in subjects(cards, jobs, topics, datetime.now(UTC))

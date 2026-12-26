@@ -192,15 +192,14 @@ def test_a_change_during_the_call_drops_the_answer(
     with server() as ui:
 
         def slow(*_: object, **__: object) -> api.AskResult:
+            # The page is hidden, so nobody else reads GitHub meanwhile.
             if change == "exclusion":
                 cli("repo", "add", "--as", "client", "--exclude-task", "43")
             elif change == "facts":
                 github(monkeypatch, [pull(20, state="MERGED", mergedAt=ago(hours=0))])
-                ui.refresh()
             elif change in ("title", "size"):
                 other = {"title": "Rename it"} if change == "title" else {"additions": 900}
                 github(monkeypatch, [broken(**{**same, **other})])
-                ui.refresh()
             else:
                 choose(topics=("tasks",))
             return answer(SAID)
@@ -210,6 +209,22 @@ def test_a_change_during_the_call_drops_the_answer(
         assert ui.check.status().note == "Your work changed during the check."
         assert not ui.brief(ui.view or ui.refresh()).heads_up
     sent.assert_not_called()
+
+
+def test_turning_it_off_also_ends_the_running_check(asked: Mock, sent: Mock) -> None:
+    choose()
+
+    def slow(*_: object, **__: object) -> api.AskResult:
+        choose(None)
+        return answer(SAID)
+
+    asked.side_effect = slow
+    with server() as ui:
+        ui.check.run(asked=False)
+        assert asked.call_count == 1 and not ui.refresh().brief.heads_up
+        sent.assert_not_called()
+        ui.check.run(asked=True)  # Their own click still gets its answer.
+        assert ui.refresh().brief.heads_up
 
 
 def test_a_schedule_runs_once_for_every_page_and_a_failure_counts(asked: Mock) -> None:
