@@ -207,6 +207,6 @@ def test_past_days_reach_back_to_the_last_working_day(monkeypatch: pytest.Monkey
         lambda day, plans: Mock(observed=(line,) if day in worked else ()),
     )
     # Sunday's work belongs to this standup too. Thursday was in the last one.
-    assert [d.day.day for d in cockpit.past_days("only").days] == [18, 20]
+    assert [d.day.day for d in cockpit.past_days("only")] == [18, 20]
     worked.clear()
-    assert not cockpit.past_days("only").days and collect.call_count == 3 + 7
+    assert not cockpit.past_days("only") and collect.call_count == 3 + 7

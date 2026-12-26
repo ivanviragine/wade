@@ -330,7 +330,9 @@ An unknown reading is never free capacity.
 `services/briefing.py` turns the current view and jobs into Today's tips and
 the summary of an absence. Use only facts that already carry their evidence.
 Never call an AI tool, a tracker or an action from it. `services/visits.py`
-saves times and dismissed keys, never anything about the work.
+saves times, acknowledged repository aliases and dismissed keys. Keep work
+content out of that file. Select the repository before grouping standup
+evidence, including when looking up its last working day.
 `services/heads_up.py` runs the optional WADE check, the only AI call that no
 click starts. It needs an attended online server and the interval and topics that
 the developer saved. Send it facts from the current view, never bodies, comments,

@@ -179,6 +179,8 @@ def _task(card: Card) -> Facts:
         return []
     if task.blocked is not False or card.work.waiting_for or card.work.pulls:
         return []
+    if card.work.uncertain:  # Another task may own its PR. Today asks to verify the link first.
+        return []
     found: Facts = [("tasks", "Ready to start")]
     if task.due:
         found.append(("tasks", f"Due {task.due}"))
@@ -220,6 +222,11 @@ def _details(card: Card) -> dict[str, str | int]:
     return found
 
 
+def _key(title: str, facts: Sequence[str], details: dict[str, str | int], *work: str) -> str:
+    """Advice about an estimate or a title does not outlive it, just like a fact."""
+    return briefing.digest(*work, title, json.dumps([facts, details], sort_keys=True))
+
+
 def _job(job: JobView, now: datetime) -> str | None:
     if job.live:
         if job.question or job.sign_in:
@@ -243,13 +250,15 @@ def subjects(
     found = []
     for job in jobs if "agents" in topics else ():
         if fact := _job(job, now):
+            details: dict[str, str | int] = {}
+            details |= {"action": job.label, "since": job.updated.isoformat()}
             found.append(
                 Subject(
-                    key=briefing.digest("job", job.id, fact),
+                    key=_key(job.subject, (fact,), details, "job", job.id),
                     projects=(job.project,),
                     title=job.subject,
                     facts=(fact,),
-                    details={"action": job.label, "since": job.updated.isoformat()},
+                    details=details,
                     label="Take a look",
                     job=job.id,
                 )
@@ -260,13 +269,14 @@ def subjects(
         facts = tuple(text for topic, text in _card(card, busy=busy) if topic in topics)
         if facts:
             number = card.work.pr_number
+            title, details = briefing.name_of(card.work, card.subject), _details(card)
             found.append(
                 Subject(
-                    key=briefing.digest("work", card.work.project, card.key, *facts),
+                    key=_key(title, facts, details, "work", card.work.project, card.key),
                     projects=card.work.projects,
-                    title=briefing.name_of(card.work, card.subject),
+                    title=title,
                     facts=facts,
-                    details=_details(card),
+                    details=details,
                     label=f"Open PR #{number}" if number else "Open task",
                     work=card.key,
                 )

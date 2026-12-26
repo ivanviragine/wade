@@ -45,6 +45,14 @@ def dismiss(key: str) -> None:
     _save(lambda v: v.model_copy(update={"dismissed": (*v.dismissed, key)[-_KEPT:]}))
 
 
+def _seen(visit: Visit | None, now: datetime) -> Visit:
+    if not visit:
+        return Visit(looked=now)
+    if now - visit.looked >= _AWAY:
+        return Visit(looked=now, left=visit.looked, back=now)
+    return visit.model_copy(update={"looked": now})
+
+
 class Log:
     """The visits to one page, for one repository or for all of them.
 
@@ -68,23 +76,24 @@ class Log:
             return
         self._saved = now
 
-        def seen(visit: Visit | None) -> Visit:
-            if not visit:
-                return Visit(looked=now)
-            if now - visit.looked >= _AWAY:
-                return Visit(looked=now, left=visit.looked, back=now)
-            return visit.model_copy(update={"looked": now})
-
         # The page learns about its running actions from the same request. That must go on.
         with suppress(OSError):
-            self._set(seen)
+            self._set(lambda visit: _seen(visit, now))
 
-    def absence(self, now: datetime) -> tuple[datetime, datetime] | None:
+    def absence(self, now: datetime) -> Visit | None:
         """The first reading can come before the page reports that someone is back."""
-        visit = _load().pages.get(self._page)
-        if visit and now - visit.looked >= _AWAY:
-            return visit.looked, now
-        return (visit.left, visit.back) if visit and visit.left and visit.back else None
+        visit = _seen(_load().pages.get(self._page), now)
+        return visit if visit.left and visit.back else None
 
-    def read(self, now: datetime) -> None:
-        self._set(lambda _: Visit(looked=now))
+    def read(self, now: datetime, left: datetime, project: str | None) -> None:
+        def acknowledge(visit: Visit | None) -> Visit:
+            current = _seen(visit, now)
+            if current.left != left:  # Another tab may have returned from a later break.
+                return current
+            if project is None:
+                return Visit(looked=now)
+            if project in current.read_projects:
+                return current
+            return current.model_copy(update={"read_projects": (*current.read_projects, project)})
+
+        self._set(acknowledge)

@@ -178,7 +178,12 @@ class PastDay(Settings):
     observed: tuple[ReportLine, ...]
 
 
-class PastDays(Settings):
+class StandupRequest(Settings):
+    project: Alias | None = None
+
+
+class StandupReport(Settings):
+    today: tuple[ReportLine, ...]
     days: tuple[PastDay, ...]  # Oldest first.
 
 

@@ -25,6 +25,7 @@ from wade.models.cockpit import (
     Outcome,
     Overview,
     ReportRequest,
+    StandupRequest,
     TodayRequest,
 )
 from wade.models.cockpit_launch import Ready, Selected
@@ -461,8 +462,6 @@ class _Request(BaseHTTPRequestHandler):
                 if self.path == "/api/today":
                     saved = TodayRequest.model_validate_json(body or b"{}").saved
                     payload = (ui.glance() if saved else ui.refresh()).model_dump_json()
-                elif self.path == "/api/standup":
-                    payload = cockpit.past_days(ui.repo).model_dump_json()
                 elif self.path == "/api/page":
                     wish = PageChange.model_validate_json(body)
                     payload = page_settings.change(wish).model_dump_json()
@@ -480,12 +479,20 @@ class _Request(BaseHTTPRequestHandler):
                     payload = _control(ui, self.path, body).model_dump_json()
                 elif ui.view is None:
                     return self._reply(409)
+                elif self.path == "/api/standup":
+                    selection = StandupRequest.model_validate_json(body or b"{}")
+                    payload = cockpit.standup(ui.view, ui.repo, selection.project).model_dump_json()
                 elif self.path == "/api/brief":
                     told = BriefRequest.model_validate_json(body)
+                    if told.project and not any(
+                        source.source == "local" and source.project == told.project
+                        for source in ui.view.standup.coverage
+                    ):
+                        return self._reply(400)
                     if told.dismiss:
                         visits.dismiss(told.dismiss)
                     if told.read:
-                        ui.visits.read(datetime.now(UTC))
+                        ui.visits.read(datetime.now(UTC), told.read, told.project)
                     payload = ui.brief(ui.view).model_dump_json()
                 elif self.path == "/api/settings":
                     with ui.trial() if trial else nullcontext():

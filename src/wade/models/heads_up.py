@@ -70,7 +70,7 @@ class Answer(Settings):
 class Subject(Settings):
     """One piece of work with what WADE itself found out about it."""
 
-    key: str  # A digest of this work and these facts. Other facts are worth a new heads-up.
+    key: str  # A digest of all that the assistant gets about it. A change makes it news again.
     projects: tuple[str, ...]
     title: str
     facts: tuple[str, ...]

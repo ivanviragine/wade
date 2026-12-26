@@ -19,9 +19,9 @@ from tests.integration.test_daily import cli, files, git, github, link_github_is
 from tests.integration.test_delivery import Host
 from tests.integration.test_jobs import until
 from tests.integration.test_pr_coordination import GitHub, deliver
-from wade.models.brief import Brief
+from wade.models.brief import Brief, Visit
 from wade.models.job import Job
-from wade.services import briefing, cockpit, job_views, jobs, visits
+from wade.services import briefing, cockpit, job_views, jobs, personal, visits
 from wade.services.cockpit_server import CockpitServer
 
 project = test_daily.project
@@ -49,7 +49,11 @@ def read(away: tuple[datetime, datetime] | None = None) -> Brief:
     view = cockpit.overview(None, offline=False, quota=None)
     running = job_views.recent(None).jobs
     return briefing.brief(
-        view.cards, running, hidden=visits.dismissed(), absence=away, now=datetime.now(UTC)
+        view.cards,
+        running,
+        hidden=visits.dismissed(),
+        absence=Visit(looked=away[1], left=away[0], back=away[1]) if away else None,
+        now=datetime.now(UTC),
     )
 
 
@@ -212,6 +216,58 @@ def test_two_open_prs_that_change_the_same_files(
     assert not read().tips
 
 
+def test_dismissal_follows_the_visible_overlap_and_branch(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    cli("repo", "add", "--as", "client", "--exclude", "private/**")
+    mine = pull(8, headRefName="mine")
+    theirs = pull(9, headRefName="theirs", viewerDidAuthor=False, author={"login": "ana"})
+
+    def shared(*paths: str, base: str = "main") -> None:
+        common = {"baseRefName": base, "files": changed(*paths)}
+        github(monkeypatch, [{**mine, **common}, {**theirs, **common}])
+
+    shared("docs/guide.md", "src/api.py")
+    [first] = read().tips
+    visits.dismiss(first.key)
+    shared("src/api.py", "docs/guide.md", "uv.lock", "private/file")
+    assert not read().tips
+    # Same first file and count. A different shared path is still a new conflict.
+    shared("docs/guide.md", "src/payments.py")
+    [changed_files] = read().tips
+    visits.dismiss(changed_files.key)
+    shared("docs/guide.md", "src/payments.py", base="release")
+    [retargeted] = read().tips
+    assert "release" in retargeted.text
+    assert "src/payments.py" not in files()
+
+
+def test_overlap_reads_exclusions_only_for_shared_files_and_once_per_project(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    cli("repo", "add", "--as", "client")
+    pulls = [pull(n, headRefName=f"topic-{n}", files=changed(f"{n}.py")) for n in range(1, 7)]
+    github(monkeypatch, pulls)
+    view = cockpit.overview(None, offline=False, quota=None)
+    rules = Mock(wraps=personal.exclusions)
+    with monkeypatch.context() as patch:
+        patch.setattr(personal, "exclusions", rules)
+        assert not briefing.tips(view.cards, (), frozenset(), NOW)
+        rules.assert_not_called()
+
+    github(monkeypatch, [{**p, "files": changed("shared.py")} for p in pulls])
+    view = cockpit.overview(None, offline=False, quota=None)
+    monkeypatch.setattr(personal, "exclusions", rules)
+    assert briefing.tips(view.cards, (), frozenset(), NOW)
+    rules.assert_called_once()
+    # A second calculation must check the rules again, even for the same view.
+    rules.side_effect = personal.PersonalError("unreadable")
+    assert not briefing.tips(view.cards, (), frozenset(), NOW)
+    assert rules.call_count == 2
+
+
 def test_a_finished_checkout_is_a_tip_until_it_is_gone(
     site: GitHub, act: test_work_page.Act, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -303,16 +359,25 @@ def test_only_a_real_absence_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert one.absence(coffee) is None
 
     lunch = coffee + timedelta(hours=1)
-    assert one.absence(lunch) == (coffee, lunch)  # Before the page reported anything.
+    assert one.absence(lunch) == Visit(looked=lunch, left=coffee, back=lunch)
     one.look(lunch)
     # It stays while someone works on, reloads the page or starts WADE again.
     later = lunch + timedelta(minutes=20)
     one.look(later)
-    assert visits.Log("client").absence(later) == (coffee, lunch)
-    one.read(later)
+    assert visits.Log("client").absence(later) == Visit(looked=later, left=coffee, back=lunch)
+    one.read(later, coffee, None)
     assert one.absence(later) is None
     # A page for one repository says nothing about the others.
-    assert every.absence(later) == (NOW, later)
+    assert every.absence(later) == Visit(looked=later, left=NOW, back=later)
+    every.read(later, NOW, "client")
+    assert every.absence(later) == Visit(
+        looked=later, left=NOW, back=later, read_projects=("client",)
+    )
+    # A later break, even in the same repository, starts a new summary.
+    evening = later + timedelta(hours=2)
+    every.look(evening)
+    every.read(evening, NOW, None)
+    assert every.absence(evening) == Visit(looked=evening, left=later, back=evening)
 
     visits.dismiss("a" * 16)
     assert one.absence(later) is None and visits.dismissed() == {"a" * 16}

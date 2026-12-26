@@ -182,11 +182,13 @@ def test_silence_and_anything_unverifiable_show_nothing(
     sent.assert_not_called()
 
 
-@pytest.mark.parametrize("change", ["exclusion", "facts", "choice"])
+@pytest.mark.parametrize("change", ["exclusion", "facts", "choice", "title", "size"])
 def test_a_change_during_the_call_drops_the_answer(
     asked: Mock, sent: Mock, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
     choose()
+    same = {"createdAt": ago(days=1), "additions": 1, "deletions": 0}
+    github(monkeypatch, [broken(**same)])
     with server() as ui:
 
         def slow(*_: object, **__: object) -> api.AskResult:
@@ -194,6 +196,10 @@ def test_a_change_during_the_call_drops_the_answer(
                 cli("repo", "add", "--as", "client", "--exclude-task", "43")
             elif change == "facts":
                 github(monkeypatch, [pull(20, state="MERGED", mergedAt=ago(hours=0))])
+                ui.refresh()
+            elif change in ("title", "size"):
+                other = {"title": "Rename it"} if change == "title" else {"additions": 900}
+                github(monkeypatch, [broken(**{**same, **other})])
                 ui.refresh()
             else:
                 choose(topics=("tasks",))
@@ -442,6 +448,9 @@ def test_every_topic_names_what_the_page_shows(
     dated = due.model_copy(update={"work": due.work.model_copy(update={"task": soon})})
     [item] = heads_up.subjects([dated], [], ("tasks",), datetime.now(UTC))
     assert item.facts == ("Ready to start", "Due 2026-12-26", "Urgent")
+    # Two repositories claim one PR for different tasks, so this one may have a PR already.
+    unsure = due.model_copy(update={"work": due.work.model_copy(update={"uncertain": True})})
+    assert not heads_up.subjects([unsure], [], ("tasks",), datetime.now(UTC))
 
 
 def test_actions_that_wait_or_failed_count_as_agents(asked: Mock) -> None:

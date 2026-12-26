@@ -101,10 +101,12 @@ function drawAway(away) {
   summary.replaceChildren(
     div("between", subhead("return", "Since you left"), span("since", moment(away.left)),
       action("secondary", () => {
-        state.data.brief.away = null;
+        const project = chosen() || null;
+        const remaining = away.events.filter(event => !here(event));
+        state.data.brief.away = remaining.length ? {...away, events: remaining} : null;
         drawBrief();
         document.querySelector("#title").focus({preventScroll: true});
-        tell({read: true});
+        tell({read: away.left, project});
       }, "Got it")),
     el("ol", "events", ...shown.map(event => el("li", "", action("event", () => open(event),
       badge(eventLooks[event.kind]), span("event-text", el("strong", "", event.title), span("", event.text)),

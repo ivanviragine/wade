@@ -1,7 +1,7 @@
 // The queue of work and what surrounds it today.
 import {request} from "./api.js";
 import {briefing} from "./brief.js";
-import {dayName, pastDays, update} from "./evidence.js";
+import {dayName, readStandup, update} from "./evidence.js";
 import {
   $, action, clock, copyButton, countOf, div, el, group, icon, link, muted, span, subhead, tag, track, when,
 } from "./dom.js";
@@ -172,9 +172,8 @@ export function today() {
 
 // Early in the day the last working day is what a standup needs.
 function digest() {
-  const today = state.data.standup.observed;
   const panel = el("section", "panel panel-body");
-  const draw = (days, note) => {
+  readStandup((days, today, note) => {
     const last = !today.length && days.at(-1);
     const lines = last ? last.observed : today;
     const text = update(days, today);
@@ -185,9 +184,7 @@ function digest() {
         : muted(note || "No changes to report yet."),
       action("text-button", () => go("standup"),
         total > 3 ? "View all " + total + " with their sources" : "View standup", icon("arrow")));
-  };
-  draw([], "Reading the last working day…");
-  pastDays().then(days => draw(days), () => draw([]));
+  });
   return panel;
 }
 

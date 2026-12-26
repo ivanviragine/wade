@@ -1028,8 +1028,9 @@ CI, reviews and tasks, because the useful advice is which of them comes first.
 
 **Advice needs evidence and an author.** The assistant can only pick the number of
 a piece of work that WADE sent. Code adds the facts, the link and the name of the
-tool, and drops the rest. A heads-up belongs to those exact facts. Once they
-change it disappears, and until then nobody hears it twice. An answer about work
+tool, and drops the rest. A heads-up belongs to exactly what was sent, with the
+title, the status and the estimate. Once any of it changes, the heads-up
+disappears, and until then nobody hears it twice. An answer about work
 that changed or was excluded during the call is lost.
 
 **A heads-up is never saved.** Only digests of what was said stay on disk, so a new
@@ -1048,11 +1049,21 @@ screen all the time, and one that asks something does not. The time of the last
 write to its terminal shows that for every tool alike, without reading what it
 wrote. Silence is no proof, so the tip says that the tool may be waiting.
 
-**Sum up an absence from times, not from a copy.** Merges, reviews and actions
-carry their own times. WADE only has to remember when someone last looked, so
-nothing about the work is saved twice and a new exclusion applies at once. An
-event without a time of its own, such as a CI result, is left out. The list below
-already shows it.
+**Use the selected repository for Standup.** A shared task can combine work
+from several projects, and each may have a different last working day. Read
+the selected repository's local evidence before grouping it. Both Copy buttons
+use the same report. While it loads, leave the combined update off the page.
+
+**Remember which updates someone saw.** Merges, reviews and actions carry
+their own times. Keep visit times and acknowledged repository aliases for
+the current absence so the summary can be rebuilt after a filter change or a
+reload. Tie **Got it** to the start of that break so an older tab cannot clear
+a later summary. Events without a time of their own stay in the list below.
+
+**Dismiss a particular overlap.** Two PRs can start sharing different files.
+Include the target branch and sorted visible paths in the dismissal digest.
+Generated and excluded paths cannot bring back a warning. Check exclusions only
+for shared files and reuse them for one calculation so changes apply on refresh.
 
 **Check written dependencies after a merge.** The daily reading does not know the
 state of what a "Depends on" line names. Most of it is still open, so an ordinary
