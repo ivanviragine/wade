@@ -141,10 +141,12 @@ def add(name: str, repos: Iterable[Registration]) -> Group:
 
 def remove(name: str, repos: Iterable[Registration]) -> Group:
     """Out of this project only. The repositories stay registered."""
-    paths = {p.common_dir for p in repos}
-    return _update(
-        name, lambda g: {"repositories": tuple(p for p in g.repositories if p not in paths)}
-    )
+
+    def edit(group: Group) -> dict[str, object]:
+        gone = set(_registered(repos))
+        return {"repositories": tuple(p for p in group.repositories if p not in gone)}
+
+    return _update(name, edit)
 
 
 def rename(name: str, new: str) -> Group:

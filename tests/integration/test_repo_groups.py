@@ -330,8 +330,11 @@ def test_an_add_under_way_does_not_outlive_its_repository(
     # Someone chose "api". A repository that came back as something else is another choice.
     cli("repo", "remove", "api")
     cli("repo", "add", str(repos["api"]), "--as", "backend")
-    with pytest.raises(personal.PersonalError, match="Unknown repository 'api'"):
-        repo_groups.add("Payments", [leaving])
+    cli("project", "add", "Payments", "backend")
+    for change in (repo_groups.add, repo_groups.remove):
+        with pytest.raises(personal.PersonalError, match="Unknown repository 'api'"):
+            change("Payments", [leaving])
+    assert repo_groups.find("Payments").repositories == (leaving.common_dir,)
 
 
 def test_a_link_to_the_registry_cannot_block_it(repos: dict[str, Path]) -> None:
