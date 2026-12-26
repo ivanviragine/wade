@@ -141,6 +141,6 @@ function draw(panel) {
         + (panel.desktop ? ", and on your desktop when it can't wait and you are elsewhere." : "."))),
     action("text-button", () => askWade(), "Change assistant", icon("arrow")),
     muted("It never starts, answers or merges anything. It waits while you are away for an hour, "
-      + "and while the assistant's account has used 80% of a limit."));
+      + "and while the assistant's account has used 80% of a limit or WADE cannot read it."));
   return [div("layout", form, el("aside", "rail", about))];
 }

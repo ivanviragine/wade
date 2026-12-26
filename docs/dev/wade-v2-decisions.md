@@ -1039,8 +1039,9 @@ check can find something else.
 **A check waits for people and for quota.** Nobody reads advice at night, and
 agents that go on working would make files look busy. The computer's own idle time
 tells people apart from agents without reading what either does. From 80% of a
-reported limit, the rest of the account is for work. An account that reports no
-limits does not wait, because the developer chose the interval.
+reported limit, the rest of the account is for work. A reading that failed or is
+incomplete can hide a full limit, so the check waits for the next one and says so.
+Only a tool that has no limits to report goes on without a reading.
 
 **Recognise a waiting tool by its silence.** A working AI tool redraws its
 screen all the time, and one that asks something does not. The time of the last

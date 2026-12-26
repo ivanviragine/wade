@@ -13,7 +13,7 @@ import pytest
 from crossby import api
 from crossby.ai_tools import AbstractAITool, account_usage
 from crossby.models.ai import AIToolID
-from crossby.models.usage import UsageStatus
+from crossby.models.usage import AccountUsage, UsageStatus
 
 from tests.integration import test_daily
 from tests.integration.test_briefing import ago, changed
@@ -65,6 +65,8 @@ def asked(project: Path, monkeypatch: pytest.MonkeyPatch) -> Mock:
     model = Mock(return_value=answer(SAID), issue=issue)
     monkeypatch.setattr(api, "ask", model)
     monkeypatch.setattr(api, "record_usage_attempt", Mock())
+    free = [(AIToolID.CLAUDE, account(window(10)))]
+    monkeypatch.setattr(account_usage, "read_account_usage", lambda _: free)
     return model
 
 
@@ -281,6 +283,34 @@ def test_a_full_limit_of_one_model_counts_when_it_could_be_used(
     with server() as ui:
         said = ui.check._full(ask.AskChoice(tool=AIToolID.CLAUDE, model=model))
     assert said == ("Paused. Claude Code has used 95% of a limit." if waits else "")
+
+
+@pytest.mark.parametrize(
+    "usage,waits",
+    [
+        (account(window(10)), False),
+        (account(window(10), status=UsageStatus.PARTIAL), True),
+        (account(window(10), window(None)), True),
+        (account(window(10), window(None, unlimited=True)), False),
+        (account(status=UsageStatus.TIMED_OUT), True),
+        (account(status=UsageStatus.UNAVAILABLE), True),
+        (account(status=UsageStatus.UNSUPPORTED), False),
+        (account(status=UsageStatus.NOT_SIGNED_IN), False),
+        (None, True),
+    ],
+)
+def test_an_unknown_reading_is_not_free_capacity(
+    asked: Mock, monkeypatch: pytest.MonkeyPatch, usage: AccountUsage | None, waits: bool
+) -> None:
+    found = [(AIToolID.CLAUDE, usage)] if usage else []
+    monkeypatch.setattr(account_usage, "read_account_usage", lambda _: found)
+    choose()
+    with server() as ui:
+        ui.check._scheduled()
+        assert asked.call_count == (0 if waits else 1)
+        assert ("cannot read the limits of Claude Code" in ui.check.status().note) == waits
+        ui.check.run(asked=True)  # The developer's own click decides for itself.
+        assert asked.call_count == (1 if waits else 2)
 
 
 def test_work_beyond_the_limit_gets_its_turn(

@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from crossby.ai_tools import account_usage
+from crossby.models.usage import QuotaWindow, UsageStatus
 from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
@@ -401,17 +402,28 @@ class Watch:
         return away > _AWAY
 
     def _full(self, choice: AskChoice) -> str:
-        """An account without known limits, such as one with an API key, does not wait."""
-        readings = dict(self._limits.read(_USAGE_AGE))
-        usage = readings.get(choice.tool)
-        for window, used in account_limits.windows(usage, datetime.now(UTC)) if usage else ():
-            part = account_limits.only_for(usage, window) if usage else ""
+        """An unknown reading is not free capacity. Some accounts have no limits to read."""
+        name = account_usage.usage_tool_name(choice.tool)
+        unknown = f"Paused. WADE cannot read the limits of {name} now. You can still check now."
+        usage = dict(self._limits.read(_USAGE_AGE)).get(choice.tool)
+        if not usage:
+            return unknown
+        if usage.status in (UsageStatus.UNSUPPORTED, UsageStatus.NOT_SIGNED_IN):
+            return ""  # Such as an API key. Without any access the call fails and costs nothing.
+
+        def applies(window: QuotaWindow) -> bool:
+            part = account_limits.only_for(usage, window)
             # Without a chosen model, the tool's own default can be any of them.
-            applies = not part or not choice.model or part.lower() in choice.model.lower()
-            if used >= _FULL and applies:
-                name = account_usage.usage_tool_name(choice.tool)
+            return not part or not choice.model or part.lower() in choice.model.lower()
+
+        for window, used in account_limits.windows(usage, datetime.now(UTC)):
+            if used >= _FULL and applies(window):
                 return f"Paused. {name} has used {int(used)}% of a limit."
-        return ""
+        unread = any(
+            account_limits.percent(window) is None and not window.unlimited and applies(window)
+            for window in usage.windows
+        )
+        return unknown if unread or usage.status != UsageStatus.AVAILABLE else ""
 
     def _scheduled(self) -> None:
         try:
