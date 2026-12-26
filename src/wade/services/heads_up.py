@@ -382,12 +382,18 @@ def _evidence(number: int, failed: FailedChecks, rules: Sequence[Exclusions]) ->
 
     That is output that does not fit, or that mentions a file which stays on this computer.
     """
+
+    def private(text: str) -> bool:
+        return any(personal.names_excluded(text, rule) for rule in rules)
+
     left, rows, more = _OUTPUT, [], []
     for check in failed.checks:
+        # A matrix can put a file into the name.
+        name = "A check about private files" if private(check.name) else check.name
         output = f"{check.summary}\n{check.log}"
         size = len(output)
-        if size > left or any(personal.names_excluded(output, rule) for rule in rules):
-            more.append(check.name)
+        if name != check.name or size > left or private(output):
+            more.append(name)
             continue
         left -= size
         rows.append(check.model_dump(include={"name", "result", "summary", "log", "on_base"}))
