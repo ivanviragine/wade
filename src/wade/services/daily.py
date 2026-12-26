@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections import defaultdict
+from collections.abc import Collection
 from contextlib import suppress
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -25,7 +26,9 @@ from wade.models.daily import (
     Part,
     ProjectFacts,
     PullFact,
+    TrackerReading,
     Work,
+    latest_task_reading,
 )
 from wade.models.repo_groups import Scope
 from wade.providers import daily as provider
@@ -945,36 +948,49 @@ def collect(
     seconds: float = daily_sources.DEFAULT_SECONDS,
     include_declined: bool = False,
     every_open_pull: bool = False,
+    first: Collection[str] = (),
     expected_registry: str | None = None,
 ) -> Daily:
+    """`first` names the repositories on screen. They get the time that all of them share."""
     day = day or date.today()
     state, projects = repo_groups.select(scope)
     registered = repo_groups.mark(state.projects)
     if expected_registry is not None and expected_registry != registered:
         raise personal.PersonalError("Your repositories changed. Refresh, then ask again.")
-    coverage = []
-    valid = []
+    gaps = {}
+    observations = {}
     deadline = time.monotonic() + seconds
-    for project in projects:
-        try:
-            facts = _local(project, day)
-            valid.append(facts)
-        except _LOCAL_ERRORS:
-            coverage.append(
-                Coverage(
+    groups: dict[TaskKey | PullRequestKey | str, Work] = {}
+    pages: dict[str, Feed] = {}
+    preferred = frozenset(first)
+    ahead: list[int] = []
+    behind: list[int] = []
+    for index, project in enumerate(projects):
+        (ahead if project.alias in preferred else behind).append(index)
+    # Read the selected repositories before spending the budget on unrelated checkouts.
+    lanes = (ahead, behind)
+    for lane, indices in enumerate(lanes):
+        ready = []
+        for index in indices:
+            project = projects[index]
+            try:
+                ready.append((index, _local(project, day)))
+            except _LOCAL_ERRORS:
+                gaps[index] = Coverage(
                     project=project.alias,
                     source="local",
                     state="unavailable",
                     gaps=("check registration and project exclusions",),
                 )
+        for turn, (index, facts) in enumerate(ready):
+            waiting = len(ready) - turn + (lane == 0 and bool(behind))
+            observations[index] = _providers(
+                facts, pages, day=day, offline=offline, deadline=_share(deadline, waiting)
             )
-    groups: dict[TaskKey | PullRequestKey | str, Work] = {}
-    pages: dict[str, Feed] = {}
-    for index, facts in enumerate(valid):
-        facts = _providers(
-            facts, pages, day=day, offline=offline, deadline=_share(deadline, len(valid) - index)
-        )
-        valid[index] = facts
+    coverage = [gaps[index] for index in sorted(gaps)]
+    valid = [observations[index] for index in sorted(observations)]
+    # The order of the registry decides which repository a shared task belongs to.
+    for facts in valid:
         _combine(facts, groups, starting=starting)
         if not state.enabled or not facts.project.hooks or not state.installed:
             facts.gaps.append("no hook coverage")
@@ -993,7 +1009,6 @@ def collect(
     _drop_empty(groups)
     if every_open_pull:
         _add_open_pulls(valid, groups)
-    _mark_unblocked(valid, groups)
     by_alias = {f.project.alias: f for f in valid}
     having: dict[TaskKey | PullRequestKey, list[str]] = defaultdict(list)
     for alias, facts in by_alias.items():
@@ -1017,15 +1032,48 @@ def collect(
         item.listed = tuple(a for a in listing if a not in own and _lists(by_alias[a], item))
         near.update(item.listed)
         item.also = tuple(sorted(near.difference(own), key=order.__getitem__))
+        if item.task:
+            item.task_observations = {
+                alias: (by_alias[alias].project, by_alias[alias].tasks[item.task.key])
+                for alias in listing
+            }
+            item.task_readings = {
+                alias: observed
+                for alias, (_, observed) in item.task_observations.items()
+                if (observed.closed or observed.assigned is not None)
+                and _fresh(by_alias[alias], observed.key.provider)
+            }
+            reads = {
+                alias: observed
+                for alias, (_, observed) in item.task_observations.items()
+                if alias in item.places
+                or (alias in item.task_readings and (observed.closed or observed.assigned is False))
+            }
+            if reading := latest_task_reading(reads, item.task_readings.values()):
+                task_reader, latest = reading
+                if latest.observed_at >= item.task.observed_at:
+                    item.task_source, item.task = task_reader, latest
+        item.parts = {alias: _part(by_alias[alias], item) for alias in item.places}
+        item.command_repositories = {alias: references[alias] for alias in item.places}
+        item.pull_sources = {
+            pull.url: tuple(
+                alias for alias in having[pull.key] if by_alias[alias].pulls.get(pull.key) == pull
+            )
+            for pull in item.pulls
+        }
+        participants = (*item.places, item.task_source) if item.task_source else item.places
+        item.registrations = {alias: by_alias[alias].project for alias in participants}
+    _mark_unblocked(valid, groups)
+    for item in groups.values():
         if pull := item.unblocked:
             item.unblocked_in = tuple(
                 alias
                 for alias in having[pull.key]
                 if pull.same_merge(by_alias[alias].pulls[pull.key])
             )
-        item.parts = {alias: _part(by_alias[alias], item) for alias in item.places}
-        item.command_repositories = {alias: references[alias] for alias in item.places}
-        item.registrations = {alias: by_alias[alias].project for alias in item.places}
+            item.pull_sources[pull.url] = tuple(
+                alias for alias in item.unblocked_in if by_alias[alias].pulls[pull.key] == pull
+            )
         item.waiting_for = daily_delivery.outstanding(item)
         item.mergeable = daily_delivery.mergeable(item)
         task = item.task
@@ -1035,9 +1083,9 @@ def collect(
             item.follow_ups = tuple(
                 reminder.model_copy(update={"project": row.project})
                 for row in item.local
-                if row.snapshot
+                if row.snapshot and (part := item.parts[row.project]).lists
                 for reminder in scope_check.reminders(
-                    row.snapshot, task, by_alias[row.project].rules
+                    row.snapshot, part.task or task, by_alias[row.project].rules
                 )
             )
         except (ValueError, OSError):
@@ -1051,13 +1099,14 @@ def collect(
             )
         sources = [by_alias[a] for a in item.projects]
         tracker = sources[0].tracker
+        readers = [*sources, by_alias[item.task_source]] if item.task_source else sources
         if not tracker or not all(
             f.tracker
             and f.tracker.status_aliases == tracker.status_aliases
             and f.tracker.status_rules == tracker.status_rules
             and f.tracker.status_board == tracker.status_board
             and _fresh(f, task.key.provider)
-            for f in sources
+            for f in readers
         ):
             continue
         current_pulls = all(
@@ -1122,6 +1171,13 @@ def collect(
         work=work,
         attention=actions(work, day),
         coverage=tuple(coverage),
+        rules={facts.project.alias: facts.rules for facts in valid},
+        trackers={
+            facts.project.alias: TrackerReading(
+                tracker=facts.tracker, origin=facts.primary.repository
+            )
+            for facts in valid
+        },
         registered=registered,
         marks={project.alias: repo_groups.mark([project]) for project in projects},
     )

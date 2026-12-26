@@ -127,20 +127,54 @@ export const parked = work => work.local.some(row => row.checkpoint || row.deliv
 export const failing = p => ["FAILURE", "ERROR"].includes(p.checks);
 
 const ORDER = ["you", "working", "started", "todo", "others", "done", "quiet", "earlier"];
+const inactiveTask = task => task && (task.closed || task.assigned === false);
+const taskControls = ["start", "plan", "move"];
+const taskActions = ["task", "blocked", "prerequisites", "due"];
+const controlsFor = (controls, task) => controls.filter(({kind, row}) => row != null
+  || ((!inactiveTask(task) || !taskControls.includes(kind)) && (!task?.blocked || kind !== "start")));
 // One piece of work as a view sees it. A checkout, a PR, a commit or a reminder of another repository
 // stays out, and so does all that WADE concluded from it. Pages only draw what comes from here.
 // A direct link to work outside the view opens all of it.
 export function cut(card, at = view) {
   const {work, shares} = card;
-  if (at.kind === "all" || !covers(places(work), at)) return card;
+  if (at.kind === "all" || !covers(places(work), at))
+    return {...card, controls: controlsFor(card.controls, work.task)};
   const inside = name => covers([name], at);
   const mine = places(work).filter(inside);
   const has = (part, id) => mine.some(name => ownEntry(work.parts, name)?.[part].includes(id));
   const own = holders(work);
+  // A newer closure or reassignment can come from a tracker without its own checkout or task row.
+  const readers = new Set(mine.filter(name => ownEntry(work.parts, name)?.lists));
+  const current = Object.entries(work.task_readings || {}).filter(([name]) => inside(name));
+  const assignments = current.map(([, task]) => task).filter(task => task.assigned != null);
+  for (const [name, task] of current) if (inactiveTask(task)) readers.add(name);
+  const observation = name => ownEntry(work.task_readings, name) ?? ownEntry(work.parts, name).task ?? work.task;
+  const [reader] = [...readers].sort((a, b) => {
+    const left = observation(a), right = observation(b);
+    return Date.parse(right.observed_at) - Date.parse(left.observed_at)
+      || Number(Boolean(inactiveTask(right))) - Number(Boolean(inactiveTask(left)));
+  });
+  const observed = reader ? observation(reader) : null;
+  const [assigned] = assignments.sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at)
+    || Number(b.assigned === false) - Number(a.assigned === false));
+  const task = observed && observed.assigned == null && assigned
+    ? {...observed, assigned: assigned.assigned} : observed;
+  const unavailable = inactiveTask(task);
+  const matchesTask = stand => {
+    if (!taskActions.includes(stand.action?.kind)) return true;
+    if (!task || unavailable) return false;
+    const name = stand.action.project;
+    const fact = stand === card ? work.task : readers.has(name) ? observation(name) : null;
+    return fact && fact.blocked === task.blocked && fact.due === task.due;
+  };
   const found = mine.map(name => ownEntry(shares, name) || (own.includes(name) && card))
-    .filter(stand => stand && (!stand.action || inside(stand.action.project)))
+    .filter(stand => stand && (!stand.action || inside(stand.action.project)));
+  const choices = found.filter(matchesTask);
+  if (mine.length === places(work).length && taskActions.includes(card.action?.kind)
+      && matchesTask(card) && !choices.includes(card)) choices.push(card);
+  choices
     .sort((a, b) => ORDER.indexOf(a.group) - ORDER.indexOf(b.group) || a.rank - b.rank);
-  const [lead] = found;
+  const [lead] = choices;
   const recommends = lead?.action?.pr;
   const owner = lead?.action?.project;
   const statusHere = !work.suggestion_project || inside(work.suggestion_project);
@@ -158,15 +192,10 @@ export function cut(card, at = view) {
     commits: work.commits.filter((_, i) => has("commits", i)),
     follow_ups: work.follow_ups.filter(({project}) => inside(project)),
   };
-  const controls = card.controls.filter(({project}) => inside(project));
-  // It can have the PR alone, with a tracker that does not show the task.
-  const readers = mine.filter(name => ownEntry(work.parts, name)?.lists);
-  const observation = name => ownEntry(work.parts, name).task ?? work.task;
-  const [reader] = readers.sort((a, b) => Date.parse(observation(b)?.observed_at) - Date.parse(observation(a)?.observed_at));
-  const task = reader ? observation(reader) : null;
+  const controls = controlsFor(card.controls.filter(({project}) => inside(project)), task);
   const complete = statusHere && task === work.task && Object.entries(kept).every(([name, rows]) =>
     rows.length === work[name].length && rows.every((row, i) => row === work[name][i]));
-  if (complete && (!lead || lead === card) && (!card.action || inside(card.action.project)))
+  if (complete && !unavailable && matchesTask(card) && (!lead || lead === card) && (!card.action || inside(card.action.project)))
     return {...card, controls, work: {...work, pulls: work.pulls.map(pull => ({...pull}))}};
   // Each repository says where its own part stands. The most urgent one speaks for the view.
   const single = lead && kept.local.length < 2 && kept.pulls.length < 2;
@@ -178,12 +207,14 @@ export function cut(card, at = view) {
     : task ? card.subject : lead?.subject || "";
   const status = statusHere ? {} : {suggestion: null, status_event: null, status_mode: null,
     status_reason: null, status_result: null, command: null};
+  const fallbackGroup = unavailable && !kept.local.length && !kept.pulls.length
+    ? task.closed ? "done" : "quiet" : ["you", "todo"].includes(card.group) ? "started" : card.group;
   return {...card, partial: !complete, subject,
     work: {...work, ...kept, ...status, task, task_reader: reader, waiting_for: every("waiting_for"),
       pulls: kept.pulls.map(pull => ({...pull}))},
     action: lead?.action || null, rank: lead ? lead.rank : 99, feedback: every("feedback"), steps: single ? lead.steps : [], headline: single ? lead.headline : "",
     // Where a repository only lists the task, its next step waits somewhere else.
-    group: lead ? lead.group : ["you", "todo"].includes(card.group) ? "started" : card.group,
+    group: lead ? lead.group : fallbackGroup,
     controls: controls.map(control => control.row == null ? control : {...control, row: rows.indexOf(control.row)})};
 }
 export const cards = (at = view) => state.data.cards.filter(({work}) => covers(places(work), at)).map(card => cut(card, at));

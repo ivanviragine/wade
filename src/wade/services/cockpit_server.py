@@ -5,7 +5,7 @@ from __future__ import annotations
 import secrets
 import threading
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from functools import partial
@@ -76,6 +76,7 @@ _ASSETS = {
     **{
         f"/{name}.js": (f"templates/cockpit/{name}.js", "text/javascript")
         for name in (
+            "add",
             "ai",
             "alerts",
             "api",
@@ -131,10 +132,10 @@ _WORK = (
     "/api/read",
 )
 _LIMITS = {
-    "/api/today": 4096,
+    "/api/today": 64 * 1024,
     "/api/standup": 4096,
     "/api/page": 4096,
-    "/api/projects": 64 * 1024,
+    "/api/projects": 512 * 1024,  # Many repositories in long folders.
     "/api/brief": 64 * 1024,
     "/api/report": 4096,
     "/api/guide": 4096,
@@ -248,21 +249,23 @@ class CockpitServer(ThreadingHTTPServer):
                 self.view = found
         return self.now(found, projects)
 
-    def _read(self, *, offline: bool, quota: str | None) -> tuple[Overview, ProjectPanel | None]:
+    def _read(
+        self, *, offline: bool, quota: str | None, first: Collection[str] = ()
+    ) -> tuple[Overview, ProjectPanel | None]:
         """The work, and the projects of exactly the repositories that it was read from."""
         for _ in range(2):
-            view = cockpit.overview(self.repo, offline=offline, quota=quota)
+            view = cockpit.overview(self.repo, offline=offline, quota=quota, first=first)
             self.verify_fixed_repository()
             projects = cockpit_projects.panel(self.repo)
             if cockpit_projects.fits(view, projects):
                 return view, projects
         raise ConfigError("Your repositories changed during this reading. Refresh again.")
 
-    def refresh(self) -> Overview:
+    def refresh(self, first: Collection[str] = ()) -> Overview:
         # Other tabs keep reading the last view meanwhile, and after a failure. It selects
         # work and proves nothing: each use checks the registration and exclusions again.
         with self.reading:
-            view, projects = self._read(offline=self.offline, quota=self.quota)
+            view, projects = self._read(offline=self.offline, quota=self.quota, first=first)
             # Today reads again by itself. A click must not wait for GitHub because of that.
             with self.lock:
                 if self.view:
@@ -527,8 +530,9 @@ class _Request(BaseHTTPRequestHandler):
         with nullcontext() if own else ui.lock:
             try:
                 if self.path == "/api/today":
-                    saved = TodayRequest.model_validate_json(body or b"{}").saved
-                    payload = (ui.glance() if saved else ui.refresh()).model_dump_json()
+                    asked = TodayRequest.model_validate_json(body or b"{}")
+                    today = ui.glance() if asked.saved else ui.refresh(asked.first)
+                    payload = today.model_dump_json()
                 elif self.path == "/api/page":
                     wish = PageChange.model_validate_json(body)
                     payload = page_settings.change(wish).model_dump_json()

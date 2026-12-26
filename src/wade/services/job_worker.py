@@ -10,6 +10,7 @@ from crossby.api import under_agent
 
 from wade.models.cockpit_ask import AskOperation
 from wade.models.cockpit_calendar import CalendarOperation
+from wade.models.cockpit_projects import AddOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.job import Job, PlanOperation, TaskOperation
 from wade.services import (
@@ -21,6 +22,7 @@ from wade.services import (
     cockpit_settings,
     cockpit_tasks,
     jobs,
+    new_repositories,
 )
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui import prompts
@@ -38,6 +40,8 @@ def perform(job: Job) -> None:
             job.message = cockpit_ask.perform(job.request)
         elif isinstance(job.request, CalendarOperation):
             job.message = cockpit_calendar.perform(job.request)
+        elif isinstance(job.request, AddOperation):
+            job.message = new_repositories.perform(job.request)
         elif job.request.kind in ("start", "adopt"):
             job.message = cockpit_launch.perform(job.request)
         else:

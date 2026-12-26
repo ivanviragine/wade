@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 import threading
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
@@ -13,10 +15,12 @@ from playwright.sync_api import Route, expect
 from tests.browser.test_briefing import show
 from tests.integration import test_heads_up
 from tests.integration.test_cockpit_actions import browser
-from tests.integration.test_daily import cli
+from tests.integration.test_daily import cli, git
 from tests.integration.test_heads_up import FIX, SAID, answer, failing, server
+from wade.models.continuity import TaskKey
+from wade.models.daily import Coverage, ProjectFacts, TaskFact
 from wade.models.reading import FailedChecks
-from wade.services import cockpit, heads_up
+from wade.services import cockpit, daily, heads_up, personal, repo_groups
 
 project = test_heads_up.project
 asked = test_heads_up.asked
@@ -133,6 +137,80 @@ def test_a_refresh_during_a_click_does_not_lose_it(tab: Any, asked: Mock) -> Non
         expect(web.locator("#refresh")).to_be_enabled()
         web.mouse.up()
         expect(web.get_by_text("Nothing needs you.")).to_be_visible()
+
+
+def test_check_now_keeps_the_membership_confirmed_by_the_panel(tab: Any, asked: Mock) -> None:
+    root = personal.by_alias("client").root
+    twin = root.parent / "twin"
+    git("clone", "-q", str(root), str(twin))
+    cli("repo", "add", str(twin), "--as", "twin")
+    cli("project", "create", "Client", "client")
+    selected = repo_groups.find("Client").id
+    with server() as ui, browser(ui), tab(ui, refusals=1) as web:
+        web.get_by_role("button", name="Set up").click()
+        web.get_by_role("combobox", name="Repositories for the check").select_option(selected)
+        expect(web.get_by_text("Saved. The check is off.")).to_be_visible()
+
+        cli("project", "add", "Client", "twin")
+        with web.expect_response("**/api/today") as reading:
+            web.locator("#refresh").click()
+        groups = reading.value.json()["projects"]["projects"]
+        assert {row["id"]: row["repositories"] for row in groups}[selected] == ["client", "twin"]
+        expect(web.locator("#refresh")).to_be_enabled()
+
+        web.get_by_role("button", name="Check now").click()
+        expect(web.get_by_text("The repositories of this check changed.")).to_be_visible()
+        asked.assert_not_called()
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_today_keeps_shared_task_recommendations_with_the_selected_readers(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch, closed: bool
+) -> None:
+    cli("repo", "add", str(project), "--as", "client")
+    root = personal.by_alias("client").root
+    twin = root.parent / "twin"
+    git("clone", "-q", str(root), str(twin))
+    cli("repo", "add", str(twin), "--as", "twin")
+    cli("project", "create", "Client", "client")
+    cli("project", "create", "Both", "client", "twin")
+    now = datetime.now(UTC)
+    key = TaskKey(provider="clickup", scope="workspace", task_id="86Ab")
+    earlier = TaskFact(
+        key=key,
+        title="Fix payment",
+        status="Ready",
+        closed=False,
+        assigned=True,
+        observed_at=now - timedelta(minutes=1),
+    )
+    latest = earlier.model_copy(
+        update={
+            "closed": closed,
+            "blocked": not closed,
+            "status": "Done" if closed else "Blocked",
+            "observed_at": now,
+        }
+    )
+
+    def provider(facts: ProjectFacts, *_: object, **__: object) -> ProjectFacts:
+        alias = facts.project.alias
+        task = earlier if alias == "client" else latest
+        facts.tasks[key] = task
+        facts.sources.append(Coverage(project=alias, source="clickup", state="current", at=now))
+        return facts
+
+    monkeypatch.setattr(daily, "_providers", provider)
+    with server() as ui, browser(ui), tab(ui) as web:
+        start = web.get_by_role("button", name="Start", exact=True)
+        expect(start).to_have_count(0)
+        show(web, "Both")
+        expect(start).to_have_count(0)
+        show(web, "Client")
+        expect(web.locator(".hero")).to_contain_text("Fix payment")
+        expect(start).to_be_visible()
+        show(web, "Both")
+        expect(start).to_have_count(0)
 
 
 def test_the_last_of_two_quick_changes_stays(tab: Any, asked: Mock) -> None:

@@ -7,10 +7,12 @@ from typing import Annotated, Literal
 from crossby.models.ai import AIToolID
 from pydantic import AwareDatetime, Field, TypeAdapter
 
+from wade.models.ask import AskChoice
 from wade.models.reading import Advice
 from wade.models.recipe import Settings
 
 Topic = Literal["ci", "reviews", "merge", "agents", "tasks"]
+_PROJECT = r"^([a-f0-9]{12}|none)$"
 
 
 Minutes = Literal[15, 30, 60, 120, 240]
@@ -21,6 +23,8 @@ class CheckChoice(Settings):
     topics: tuple[Topic, ...] = Field(("ci", "reviews", "merge", "agents", "tasks"), min_length=1)
     wish: str = Field("", max_length=300)  # What else to look for, in the developer's own words.
     logs: bool = False  # Whether the assistant also gets the output of failed checks.
+    # A project by its ID, or "none" for the repositories without one. Never the page's own view.
+    project: str | None = Field(None, pattern=_PROJECT)
 
     @property
     def explains(self) -> bool:
@@ -35,6 +39,7 @@ class CheckChange(Settings):
     topics: tuple[Topic, ...] = Field((), min_length=1)
     wish: str = Field("", max_length=300)
     logs: bool = False
+    project: str | None = Field(None, pattern=_PROJECT)
 
 
 class CheckRecord(Settings):
@@ -52,10 +57,15 @@ class ReadCheck(Settings):
 class SaveCheck(Settings):
     action: Literal["save"]
     change: CheckChange
+    expected: CheckChoice
+    assistant: AskChoice | None = None
 
 
 class RunCheck(Settings):
     action: Literal["run"]
+    choice: CheckChoice
+    assistant: AskChoice | None
+    scope: str | None = Field(pattern=r"^[a-f0-9]{8}$")
 
 
 Request = Annotated[ReadCheck | SaveCheck | RunCheck, Field(discriminator="action")]
@@ -93,7 +103,8 @@ class Subject(Settings):
     facts: tuple[str, ...]
     details: dict[str, str | int]  # Context for the assistant. The page already shows it.
     label: str
-    sources: tuple[tuple[str, tuple[str, ...]], ...] = Field((), exclude=True)
+    pull_coverage: tuple[tuple[str, ...], ...] = Field((), exclude=True)
+    task_coverage: tuple[str, str | None] | None = Field(None, exclude=True)
     work: str | None = None
     job: str | None = None
     runs: tuple[str, ...] = ()  # The failed checks, for someone who wants to know why.
@@ -131,5 +142,8 @@ class CheckPanel(Settings):
     status: CheckStatus
     tool: AIToolID | None  # Who runs it. None comes with a problem to solve first.
     assistant: str
+    assistant_choice: AskChoice | None = None
+    scope: str | None = None
     problem: str = ""
+    schedule_here: bool = True
     desktop: bool  # Whether this computer can show a notification outside the page.

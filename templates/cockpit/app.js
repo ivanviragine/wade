@@ -1,3 +1,4 @@
+import {addJobsChanged} from "./add.js";
 import {showAlerts} from "./alerts.js";
 import {firstMark, firstProject, linked, request} from "./api.js";
 import {newsChanged} from "./brief.js";
@@ -12,7 +13,8 @@ import {arrive, redraw} from "./place.js";
 import {projectsJobsChanged, projectsPage} from "./projects.js";
 import {drawScope, initScope, nothingHere} from "./scope.js";
 import {createSettings} from "./settings.js";
-import {cardFor, covers, cut, go, groupOf, missing, narrow, nearby, places, repoMark, repositories, scope, state, taskLinkMark, viewMark, viewName, wholeCard} from "./state.js";
+import {cardFor, covers, cut, everything, go, groupOf, issues, missing, narrow, nearby, places, repoMark, repositories, scope, state,
+  taskLinkMark, viewed, viewMark, viewName, wholeCard} from "./state.js";
 import {askWade, askPage} from "./ask.js";
 import {newPlanPage, planJobsChanged, planPage, plansPage, planTaskPage} from "./plans.js";
 import {forgetTasks, leaveTasks, newTaskPage, taskJobsChanged, taskPage, taskProject, tasksPage} from "./tasks.js";
@@ -171,11 +173,18 @@ function sayOutside(page, key, more) {
 initScope(() => {
   if (!state.data) return;
   const {page, key, more} = address();
-  if (rescoped.has(page)) return render();
-  sayOutside(page, key, more);
-  if (page === "check") recheckResult();
-  planJobsChanged();
-  taskJobsChanged();
+  if (rescoped.has(page)) render();
+  else {
+    sayOutside(page, key, more);
+    if (page === "check") recheckResult();
+    planJobsChanged();
+    taskJobsChanged();
+  }
+  // The last reading may have run out of time before it came to these.
+  if (page === "today" && !state.data.offline && (state.data.saved || needsPriorityRead())) {
+    if ($("#refresh").disabled) priorityReadQueued = true;
+    else refresh(true);
+  }
 });
 state.projectsChanged = () => {
   if (!state.data) return;
@@ -190,6 +199,10 @@ if (firstProject) narrow(firstProject === "none" ? {kind: "none", expected: firs
 const RETURNED = 120_000;
 const WATCHED = 300_000;
 let readAt = 0;
+let priorityReadQueued = false;
+function needsPriorityRead() {
+  return issues().some(source => source.state === "cached" || source.gaps.includes("refresh timed out"));
+}
 function recheck(age) {
   if (state.page !== "today" || !state.data || document.hidden || $("#refresh").disabled) return;
   if (Date.now() - readAt >= age * Math.max(1, repositories().length / 4)) refresh(true);
@@ -297,12 +310,14 @@ async function refresh(unasked = false) {
   notice.textContent = "";
   $("#fresh").textContent = "Updating…";
   // The buttons on screen belong to the previous reading. Nobody asked for the one behind a quick start.
-  if (!state.data?.saved) for (const area of view.querySelectorAll("fieldset")) area.disabled = true;
+  const paused = state.data?.saved ? [] : [...view.querySelectorAll("fieldset:not(:disabled)")];
+  for (const area of paused) area.disabled = true;
   readAt = Date.now();
   const quick = state.data?.saved;
   const left = () => unasked && state.page !== "today";
   try {
-    const next = await reading();
+    // The sources of what is on screen get the time first.
+    const next = await reading({first: state.data && !everything() ? viewed() : []});
     if (left()) {
       readAt = 0;
       return showAge();
@@ -332,9 +347,13 @@ async function refresh(unasked = false) {
     notice.textContent = error.message === "link" ? "Open the current private link from your terminal."
       : "Refresh failed. Retry or check wade status in the terminal.";
   } finally {
+    for (const area of paused) area.disabled = false;
     for (const chat of document.querySelectorAll("[data-chat]")) chat.disabled = !state.data;
     button.disabled = false;
     button.classList.remove("busy");
+    const queued = priorityReadQueued;
+    priorityReadQueued = false;
+    if (queued && state.page === "today" && state.data && needsPriorityRead()) refresh(true);
   }
 }
 state.refresh = () => refresh();
@@ -364,6 +383,7 @@ async function boot() {
       jobsChanged();
       planJobsChanged();
       taskJobsChanged();
+      addJobsChanged();
       if (state.data && state.page === "projects") projectsJobsChanged();
       if (state.data && state.page === "today" && workMoved()) redraw(render);
       else newsChanged();

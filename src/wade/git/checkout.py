@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -11,29 +12,35 @@ from wade.git.repo import GitError, git_environment
 from wade.models.continuity import ChangedPath, Checkout, Snapshot
 
 
-def _read(path: Path, *args: str, optional: bool = False) -> str:
+def _read(path: Path, *args: str, optional: bool = False, end: float | None = None) -> str:
     try:
-        return _read_bytes(path, *args, optional=optional).decode("utf-8")
+        return _read_bytes(path, *args, optional=optional, end=end).decode("utf-8")
     except UnicodeError as exc:
         raise GitError(f"Cannot decode Git output at {path}: {exc}") from exc
 
 
-def _read_bytes(path: Path, *args: str, optional: bool = False) -> bytes:
+def _read_bytes(path: Path, *args: str, optional: bool = False, end: float | None = None) -> bytes:
     # Hooks can inherit GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE from an unrelated
     # checkout. Always discover the repository from the requested directory.
     env = git_environment()
     env["GIT_NO_LAZY_FETCH"] = "1"
+    timeout = None if end is None else end - time.monotonic()
+    if timeout is not None and timeout <= 0:
+        raise GitError(f"Git took too long at {path}.")
     try:
         result = subprocess.run(
             ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
             cwd=path,
             capture_output=True,
             env=env,
+            timeout=timeout,
         )
         if result.returncode == 0:
             return result.stdout
         if optional and result.returncode == 1:
             return b""
+    except subprocess.TimeoutExpired:
+        raise GitError(f"Git took too long at {path}.") from None
     except OSError as exc:
         raise GitError(f"Cannot read checkout at {path}: {exc}") from exc
     reason = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
@@ -77,9 +84,31 @@ def parse_origin_repository(raw: str) -> str:
     return f"{host}/{owner}/{name}".lower()
 
 
-def origin_repository(path: Path) -> str | None:
+def file_stamp(path: Path) -> tuple[int, ...] | None:
+    """Notice a file replacement, edit, creation or removal across a bounded read."""
+    try:
+        current = path.stat()
+    except FileNotFoundError:
+        return None
+    return (
+        current.st_dev,
+        current.st_ino,
+        current.st_size,
+        current.st_mtime_ns,
+        current.st_ctime_ns,
+    )
+
+
+def origin_config_stamp(common: Path) -> tuple[tuple[int, ...] | None, ...]:
+    """Notice concurrent local Git configuration edits without starting another command."""
+    return file_stamp(common / "config"), file_stamp(common / "config.worktree")
+
+
+def origin_repository(path: Path, *, end: float | None = None) -> str | None:
     """Return a unique normalized host/owner/name for origin, when available."""
-    urls = _read(path, "config", "--get-all", "remote.origin.url", optional=True).splitlines()
+    urls = _read(
+        path, "config", "--get-all", "remote.origin.url", optional=True, end=end
+    ).splitlines()
     if len(urls) != 1:
         return None
     try:
@@ -88,23 +117,30 @@ def origin_repository(path: Path) -> str | None:
         return None
 
 
-def checkout_locations(path: Path) -> tuple[Path, Path]:
-    """Return the physical checkout and shared Git directory, including from subfolders."""
-    raw = _read(path, "rev-parse", "--show-toplevel", "--git-common-dir")
+def checkout_locations(path: Path, *, end: float | None = None) -> tuple[Path, Path]:
+    """Return the physical checkout and shared Git directory, including from subfolders.
+
+    `end` is when Git must have answered, on the monotonic clock. Several calls can share it.
+    """
+    raw = _read(path, "rev-parse", "--show-toplevel", "--git-common-dir", end=end)
     paths = raw.removesuffix("\n").split("\n")
     if len(paths) != 2 or not Path(paths[0]).is_absolute() or not paths[1]:
         raise GitError(f"Cannot identify the checkout at {path}.")
     return Path(paths[0]).resolve(), (path / paths[1]).resolve()
 
 
-def primary_checkout(path: Path, *, allow_bare_worktree: bool = False) -> Path:
+def primary_checkout(
+    path: Path, *, allow_bare_worktree: bool = False, end: float | None = None
+) -> Path:
     """Resolve shared project files from the same repository as the snapshot."""
-    root, common = checkout_locations(path)
+    root, common = checkout_locations(path, end=end)
     # Git lists the metadata directory as the first worktree for a submodule
     # or --separate-git-dir. Only the primary uses the common directory directly.
-    if Path(_read(root, "rev-parse", "--absolute-git-dir").strip()).resolve() == common:
+    own = _read(root, "rev-parse", "--absolute-git-dir", end=end).strip()
+    if Path(own).resolve() == common:
         return root
-    primary = _read(path, "worktree", "list", "--porcelain").partition("\n\n")[0]
+    primary = _read(path, "worktree", "list", "--porcelain", end=end)
+    primary = primary.partition("\n\n")[0]
     if "bare" in primary.splitlines():
         if allow_bare_worktree:
             return root
@@ -113,7 +149,7 @@ def primary_checkout(path: Path, *, allow_bare_worktree: bool = False) -> Path:
     if not first.startswith("worktree "):
         raise GitError(f"Cannot locate the primary checkout at {path}.")
     candidate = Path(first.removeprefix("worktree ")).resolve()
-    if candidate == common or checkout_locations(candidate) != (candidate, common):
+    if candidate == common or checkout_locations(candidate, end=end) != (candidate, common):
         raise GitError("Cannot identify the primary checkout. Run this from the primary checkout.")
     return candidate
 

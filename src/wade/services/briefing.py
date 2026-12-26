@@ -88,8 +88,15 @@ def _unblocked(cards: Iterable[Card], now: datetime) -> Iterator[Tip]:
         merge = work.unblocked
         if not merge or not merge.merged_at or now - merge.merged_at > NEWS:
             continue
-        if work.task and card.group == "todo" and work.task.assigned is not False:
-            found.append((merge.merged_at, work, work.task, card))
+        task = work.task
+        if (
+            task
+            and card.group == "todo"
+            and task.assigned is not False
+            and not task.closed
+            and task.blocked is False
+        ):
+            found.append((merge.merged_at, work, task, card))
     for at, work, task, card in sorted(found, key=lambda row: row[0], reverse=True):
         yield Tip(
             key=digest("unblocked", task.key.model_dump_json(), at),

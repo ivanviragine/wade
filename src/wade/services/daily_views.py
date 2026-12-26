@@ -230,7 +230,8 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
     ranked = []
     for index, work in enumerate(groups):
         task = work.task
-        blocked = bool(task and task.blocked and not task.closed)
+        available = task is not None and not task.closed and task.assigned is not False
+        blocked = bool(available and task and task.blocked)
         reasons: list[tuple[int, str, ActionKind]] = [
             (1, note, "feedback") for note in local_feedback(work)
         ]
@@ -251,9 +252,9 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
             reasons.append((1, "Check the task or PR link before continuing", "link"))
         if blocked:
             reasons.append((0, "Blocked by task status or prerequisites", "blocked"))
-        elif task and not task.closed and task.blocked is None:
+        elif available and task and task.blocked is None:
             reasons.append((3, "Check unresolved prerequisites", "prerequisites"))
-        if task and not task.closed and task.due and task.due <= day:
+        if available and task and task.due and task.due <= day:
             reasons.append((1, f"Due {task.due}", "due"))
         if work.follow_ups and not work.suggestion:
             reasons.append((3, "Review a follow-up", "follow_up"))
@@ -273,7 +274,7 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
         if _changed(work):
             text = "Continue changed files" if task else "Uncommitted changes without a task"
             reasons.append((5, text, "changes"))
-        if task and not task.closed and task.assigned is not False and not work.waiting_for:
+        if available and task and not work.waiting_for:
             reasons.append((6, "Urgent task" if task.priority == 1 else "Open task", "task"))
         if not reasons:
             continue
@@ -311,14 +312,13 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
             task=task.key if task else None,
             pr=work.pulls[0].key if len(work.pulls) == 1 else None,
             actionable=not blocked,
-            unverified_prerequisites=bool(task and not task.closed and task.blocked is None),
+            unverified_prerequisites=bool(available and task and task.blocked is None),
             # A task estimate covers implementation. Keep review, follow-up and
             # tracker work visible without budgeting the original delivery again.
             estimate_minutes=task.estimate_minutes
             if (
                 task
-                and not task.closed
-                and task.assigned is not False
+                and available
                 and task.blocked is False
                 and not work.uncertain
                 and not work.waiting_for

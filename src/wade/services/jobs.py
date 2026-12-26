@@ -24,6 +24,7 @@ from pydantic import ValidationError
 from wade.models.activity import Registration
 from wade.models.cockpit_ask import AskOperation
 from wade.models.cockpit_calendar import CalendarOperation
+from wade.models.cockpit_projects import AddOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.job import (
@@ -79,14 +80,13 @@ def _name(job_id: str) -> str:
 
 def save(job: Job) -> None:
     job.updated = datetime.now(UTC)
+    # An older WADE can still read a record that uses none of the newer fields.
+    # A settings change has a required alias that can be null.
+    data = job.model_dump_json(exclude_none=not isinstance(job.request, SetupOperation)).encode()
+    if len(data) > _LIMIT:
+        raise JobError("This action has too much information to save. Try a smaller selection.")
     if not safe_state.atomic_write_state_file(
-        job.common,
-        _JOBS,
-        _name(job.id),
-        # An older WADE can still read a record that uses none of the newer fields.
-        # A settings change has a required alias that can be null.
-        job.model_dump_json(exclude_none=not isinstance(job.request, SetupOperation)).encode(),
-        max_bytes=_LIMIT,
+        job.common, _JOBS, _name(job.id), data, max_bytes=_LIMIT
     ):
         raise JobError("Cannot save this action. Check the Git directory and disk space.")
 
@@ -170,8 +170,10 @@ def _command(job: Job) -> list[str]:
     return [sys.executable, "-I", "-m", "wade.services.job_worker", str(job.common), job.id]
 
 
-def _place(request: Request) -> Registration | SetupOperation | AskOperation | CalendarOperation:
-    if isinstance(request, SetupOperation | AskOperation | CalendarOperation):
+def _place(
+    request: Request,
+) -> Registration | SetupOperation | AskOperation | CalendarOperation | AddOperation:
+    if isinstance(request, SetupOperation | AskOperation | CalendarOperation | AddOperation):
         return request
     return request.registration
 
@@ -180,7 +182,7 @@ def local(request: Request) -> bool:
     """Settings on this computer need no network and move no delivery forward."""
     if isinstance(request, CalendarOperation):
         return request.action == "disconnect"
-    return isinstance(request, SetupOperation) or (
+    return isinstance(request, SetupOperation | AddOperation) or (
         isinstance(request, AskOperation) and request.save
     )
 
@@ -203,6 +205,8 @@ def _claims(request: Request) -> set[str]:
     """The work that only one action may own. A task keeps its key when its list changes."""
     if isinstance(request, CalendarOperation):
         return {"calendar"}  # Two sign-ins would replace each other's result.
+    if isinstance(request, AddOperation):
+        return {"repositories"}  # The second one would find a registry it did not show.
     if isinstance(request, SetupOperation | TaskOperation | AskOperation):
         return set()
     owned = request.run_id if isinstance(request, JobRequest) else request.plan_id
@@ -247,8 +251,8 @@ def _covers(job: Job, asked: Request) -> bool:
         # The plan's version can move on while the same request runs.
         return isinstance(job.request, PlanOperation) and job.request.order == asked.order
     old = job.request
-    if isinstance(asked, CalendarOperation):
-        return False  # Another file, or a disconnect while a sign-in waits.
+    if isinstance(asked, CalendarOperation | AddOperation):
+        return False  # Another file or other repositories, or a disconnect during a sign-in.
     if not isinstance(asked, JobRequest) or not isinstance(old, JobRequest):
         return True
     if asked.accepted and asked.accepted != old.accepted:
@@ -400,7 +404,7 @@ def start(
         _forget(old)
         if datetime.now(UTC) - old.updated > _KEEP:
             _discard(old)
-    if isinstance(request, CalendarOperation):
+    if isinstance(request, CalendarOperation | AddOperation):
         name = "Personal"
     else:
         name = "All repositories" if isinstance(request, AskOperation) else project.root.name
@@ -628,8 +632,9 @@ def current() -> Job | None:
 def show(facts: tuple[Fact, ...], stages: tuple[WorkflowStage, ...] = ()) -> None:
     """Keep the full launch summary beside the question that approves it."""
     if _current:
-        _current.facts, _current.stages = facts, stages
-        save(_current)
+        offered = _current.model_copy(update={"facts": facts, "stages": stages})
+        save(offered)
+        _current.facts, _current.stages, _current.updated = facts, stages, offered.updated
 
 
 def sign_in(url: str | None) -> None:

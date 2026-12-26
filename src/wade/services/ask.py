@@ -83,13 +83,12 @@ def summarize(view: Daily) -> Briefing:
     )
 
 
-def settings() -> AskSettings:
-    default = None
+def preference() -> AskChoice | None:
+    """The saved assistant, without probing installed tools or models."""
     for name in (_PREFERENCE, _EARLIER):
         try:
             data = safe_state.read_state_file_strict(Path.home(), personal.PERSONAL, name)
-            default = AskChoice.model_validate_json(data)
-            break
+            return AskChoice.model_validate_json(data)
         except safe_state.StateFileError as exc:
             if not isinstance(exc.__cause__, FileNotFoundError):
                 raise personal.PersonalError(f"Cannot read ~/.wade/personal/{name}.") from exc
@@ -97,6 +96,11 @@ def settings() -> AskSettings:
             raise personal.PersonalError(
                 f"Invalid default assistant. Check ~/.wade/personal/{name}."
             ) from None
+    return None
+
+
+def settings() -> AskSettings:
+    default = preference()
     catalog = ai_choices.catalog()
     return AskSettings(
         default=default, tools={tool: catalog[tool] for tool in ai_choices.interactive()}

@@ -37,7 +37,14 @@ def find_config_file(start: Path | None = None) -> Path | None:
 def is_delivery_file(path: Path) -> bool:
     """Recognize an optional tracker configuration during personal discovery."""
     try:
-        raw = yaml.safe_load(path.read_bytes())
-    except (OSError, yaml.YAMLError, UnicodeError):
+        return is_delivery_data(path.read_bytes())
+    except OSError:
+        return False
+
+
+def is_delivery_data(contents: bytes) -> bool:
+    try:
+        raw = yaml.safe_load(contents)
+    except (yaml.YAMLError, UnicodeError):
         return False
     return isinstance(raw, dict) and raw.get("version") == 3

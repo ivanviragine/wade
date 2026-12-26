@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import shlex
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from wade.git.checkout import checkout_locations
@@ -656,8 +656,16 @@ def _published(target: JobRequest) -> Reply:
     return Reply(kind="published", message=message)
 
 
-def verify_registration(project: Registration) -> None:
-    if personal.by_alias(project.alias) != project or checkout_locations(project.root) != (
+def verify_registration(
+    project: Registration,
+    *,
+    end: float | None = None,
+    registered: Mapping[str, Registration] | None = None,
+) -> None:
+    current = (
+        personal.by_alias(project.alias) if registered is None else registered.get(project.alias)
+    )
+    if current != project or checkout_locations(project.root, end=end) != (
         project.root,
         project.common_dir,
     ):

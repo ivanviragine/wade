@@ -553,7 +553,7 @@ def test_unregistering_waits_for_running_actions(
     change = registration.remove("client")
     both = change.model_copy(update={"after": change.before})
     assert "client" in "".join(registration.describe(both))
-    assert "client" not in "".join(registration.describe(both, only=host.root))
+    assert "client" not in "".join(registration.describe(both, only={host.root}))
     job = start("ask")
     until(lambda: reload(job).question)
     with pytest.raises(personal.PersonalError, match="still running"):

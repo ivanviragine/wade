@@ -256,7 +256,7 @@ def waits(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Future[None
     @contextmanager
     def lock(path: Path, **options: bool) -> Iterator[None]:
         if current_thread() is not held:
-            with pytest.raises(BlockingIOError), real(path, **options, blocking=False):
+            with pytest.raises(BlockingIOError), real(path, **(options | {"blocking": False})):
                 pass
             arrived.set()
         with real(path, **options):

@@ -11,9 +11,18 @@ from typing import Annotated
 import typer
 
 from wade.cli.scopes import Project, Repo, chosen
+from wade.config.loader import ConfigError
 from wade.models.activity import PersonalChange, PersonalSkills
 from wade.models.config import ProviderID
-from wade.services import activity, personal_skills, registration, repo_groups
+from wade.models.job import Fact
+from wade.services import (
+    activity,
+    jobs,
+    new_repositories,
+    personal_skills,
+    registration,
+    repo_groups,
+)
 from wade.services.personal import registry, tracker
 from wade.ui.console import literal
 
@@ -124,6 +133,30 @@ def add(
                 _installed_skills(skills)
                 typer.echo("Reload your tools to use installed skills.")
         typer.echo(f"Registered {project.alias}. Run wade repo list for coverage.")
+
+
+@repo_app.command("add-selection", hidden=True)
+def add_selection(
+    selection: Annotated[str | None, typer.Argument()] = None,
+    selection_fd: Annotated[int | None, typer.Option("--selection-fd", hidden=True)] = None,
+) -> None:
+    """Resume the exact repository selection copied from the cockpit."""
+
+    def show(facts: tuple[Fact, ...]) -> None:
+        for fact in facts:
+            for line in f"{fact.label} · {fact.value}".split("\n"):
+                typer.echo(literal(line))
+
+    with personal_errors():
+        try:
+            result = new_repositories.continue_in_terminal(
+                selection, show, selection_fd=selection_fd
+            )
+            for line in result.split("\n"):
+                typer.echo(literal(line))
+        except (ConfigError, jobs.DeclinedError) as exc:
+            typer.echo(literal(str(exc)), err=True)
+            raise typer.Exit(1) from None
 
 
 def _installed_skills(skills: tuple[PersonalSkills, ...]) -> None:

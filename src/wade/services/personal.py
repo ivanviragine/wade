@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterator
+import stat
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from fnmatch import fnmatchcase
 from functools import lru_cache
@@ -25,6 +26,7 @@ from wade.utils.filelock import file_lock
 PERSONAL = ("personal",)
 REGISTRY = "repositories.json"
 ASK_REGISTRY_ENV = "WADE_ASK_REGISTRY"
+_SETTINGS_BYTES = 4 * 1024 * 1024
 
 
 class PersonalError(ValueError):
@@ -99,24 +101,85 @@ def selection(alias: str, state: Registry | None = None) -> Registration:
     return here
 
 
-def tracker(project: Registration) -> Tracker | None:
+def _settings(root: Path) -> bytes | None:
+    """Read one regular checkout settings file without waiting for a pipe."""
+    path = root / ".wade.yml"
+    if not root.is_dir() or path.is_symlink():
+        raise PersonalError(f"{root} · cannot verify project settings.")
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise PersonalError(f"{root} · cannot verify project settings.") from None
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise PersonalError(f"{root} · project settings must be a regular file.")
+        if info.st_size <= _SETTINGS_BYTES:
+            with os.fdopen(descriptor, "rb", closefd=False) as stream:
+                contents = stream.read(_SETTINGS_BYTES + 1)
+            if len(contents) <= _SETTINGS_BYTES:
+                return contents
+        raise PersonalError(f"{root} · project settings exceed 4 MiB.")
+    except OSError:
+        raise PersonalError(f"{root} · cannot verify project settings.") from None
+    finally:
+        os.close(descriptor)
+
+
+def tracker(project: Registration, *, end: float | None = None) -> Tracker | None:
     """A personal connection is scoped to this registration, never to delivery."""
-    from wade.config.loader import ConfigError, is_delivery_file
-    from wade.config.recipes import parse_settings
     from wade.git.checkout import origin_repository
 
     if project.provider:
         return project.provider
-    path = project.root / ".wade.yml"
-    if path.is_symlink():
-        raise PersonalError("Cannot read project settings through a symlink.")
-    if path.is_file() and is_delivery_file(path):
+    return _tracker(
+        project, _settings(project.root), lambda: origin_repository(project.root, end=end)
+    )
+
+
+def _tracker(
+    project: Registration, contents: bytes | None, origin: Callable[[], str | None]
+) -> Tracker | None:
+    from wade.config.loader import ConfigError, is_delivery_data
+    from wade.config.recipes import parse_settings
+
+    if project.provider:
+        return project.provider
+    if contents is not None and is_delivery_data(contents):
         try:
-            return parse_settings(path.read_bytes()).provider
+            return parse_settings(contents).provider
         except ConfigError:
             raise PersonalError("Check the provider and project settings in .wade.yml.") from None
-    origin = origin_repository(project.root)
-    return Tracker() if origin and origin.startswith("github.com/") else None
+    repository = origin()
+    return Tracker() if repository and repository.startswith("github.com/") else None
+
+
+def settings_stamp(project: Registration) -> tuple[tuple[int, ...] | None, ...]:
+    """Check the checkout binding and notice changes to its local settings across a read."""
+    from wade.git.activity import locate
+    from wade.git.checkout import file_stamp, origin_config_stamp
+
+    current = locate(project.root, (project,))
+    if not current or (current.path, current.common_dir) != (project.root, project.common_dir):
+        raise PersonalError("Repository checkout changed. Read it again first.")
+    return file_stamp(project.root / ".wade.yml"), *origin_config_stamp(project.common_dir)
+
+
+def effective_settings(
+    project: Registration, origin: str | None, *, keep_pr_evidence: bool = False
+) -> tuple[Tracker | None, Exclusions]:
+    """Read tracker and exclusion settings from one checkout snapshot."""
+    contents = _settings(project.root)
+    try:
+        tracker = _tracker(project, contents, lambda: origin)
+    except PersonalError:
+        if not keep_pr_evidence:
+            raise
+        tracker = None
+    return tracker, _exclusions(project.root, contents, project.exclude)
 
 
 def exclusions(project: Registration) -> Exclusions:
@@ -125,11 +188,11 @@ def exclusions(project: Registration) -> Exclusions:
 
 
 def project_exclusions(root: Path, local: Exclusions | None = None) -> Exclusions:
-    local = local or Exclusions()
-    path = root / ".wade.yml"
-    if not root.is_dir() or path.is_symlink():
-        raise PersonalError(f"{root} · cannot verify project exclusions.")
-    if not path.exists():
+    return _exclusions(root, _settings(root), local or Exclusions())
+
+
+def _exclusions(root: Path, contents: bytes | None, local: Exclusions) -> Exclusions:
+    if contents is None:
         return local
     import yaml
 
@@ -137,7 +200,7 @@ def project_exclusions(root: Path, local: Exclusions | None = None) -> Exclusion
     from wade.config.recipes import _ProjectLoader
 
     try:
-        raw = yaml.load(path.read_text(encoding="utf-8"), Loader=_ProjectLoader)
+        raw = yaml.load(contents.decode("utf-8"), Loader=_ProjectLoader)
         if not isinstance(raw, dict):
             raise PersonalError("Expected a project settings file.")
         if raw.get("exclude") is None:

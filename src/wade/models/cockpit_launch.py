@@ -9,6 +9,7 @@ from pydantic import AwareDatetime, Field, TypeAdapter
 from wade.models.activity import Alias, Registration
 from wade.models.cockpit_ask import AskOperation
 from wade.models.cockpit_calendar import CalendarOperation
+from wade.models.cockpit_projects import AddOperation
 from wade.models.continuity import TaskKey
 from wade.models.job import Fact, JobRequest, PlanOperation, TaskOperation
 from wade.models.launch import LaunchChoice
@@ -35,7 +36,9 @@ class Selected(Settings):
 class Ready(Settings):
     """A checked request, for a job or for the developer's own terminal."""
 
-    request: PlanOperation | JobRequest | TaskOperation | AskOperation | CalendarOperation
+    request: (
+        PlanOperation | JobRequest | TaskOperation | AskOperation | CalendarOperation | AddOperation
+    )
     material: str | None = Field(None, repr=False)  # Saved beside the job. The digest names it.
     label: str
     subject: str

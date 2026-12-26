@@ -10,13 +10,13 @@ from uuid import uuid4
 from crossby.models.usage import UsageStatus
 from pydantic import AwareDatetime, Field
 
-from wade.models.activity import Alias
+from wade.models.activity import Alias, Exclusions
 from wade.models.availability import Availability, Quota
 from wade.models.brief import Brief
 from wade.models.cockpit_projects import ProjectPanel
 from wade.models.comment_advice import Suggestion
 from wade.models.continuity import PullRequestKey, Recovery
-from wade.models.daily import Action, ReportLine, Standup, Work
+from wade.models.daily import Action, ReportLine, Standup, TrackerReading, Work
 from wade.models.job import MOST_FINDINGS, Answer, Fact, FollowUp, JobState, Question
 from wade.models.outcomes import Counts, Review
 from wade.models.published import ReviewSignal
@@ -94,6 +94,8 @@ class JobView(Settings):
     # None is a conversation about every repository, also those that come later.
     projects: tuple[str, ...] | None
     marks: dict[str, str] = Field(default_factory=dict)
+    conversation: bool = Field(False, exclude=True)
+    approved_registry: str | None = Field(None, exclude=True)
     label: str
     subject: str
     work: str
@@ -183,6 +185,7 @@ class Card(Standing):
 
 class TodayRequest(Settings):
     saved: bool = False  # Answer at once with what this computer already knows.
+    first: tuple[Alias, ...] = ()  # The repositories on screen. Their sources go first.
 
 
 class Overview(Settings):
@@ -196,6 +199,8 @@ class Overview(Settings):
     quota: Quota | None
     brief: Brief = Brief()
     projects: ProjectPanel | None = None  # None on a page for one repository.
+    rules: dict[str, Exclusions] = Field(default_factory=dict, exclude=True)
+    trackers: dict[str, TrackerReading] = Field(default_factory=dict, exclude=True)
     registered: str = ""  # Which repositories its aliases stand for.
     marks: dict[str, str] = Field(
         default_factory=dict

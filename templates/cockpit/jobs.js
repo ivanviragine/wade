@@ -18,7 +18,7 @@ const states = {
   failed: "Failed", stopped: "Stopped", interrupted: "Interrupted",
 };
 // Most WADE questions open with what happens next. Name the button after it.
-const verbs = /^(Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|Close|Create|Adopt|Update|Apply|Save|Connect)\b/;
+const verbs = /^(Add|Start|Merge|Remove|Request|Run|Publish|Plan|Move|Post|Resolve|Close|Create|Adopt|Update|Apply|Save|Connect)\b/;
 // Keep no details from an earlier read. An exclusion may be why it left the list.
 const unlisted = {
   project: "WADE", projects: [], label: "Action", subject: "No longer listed", live: false, state: "interrupted",
@@ -177,7 +177,7 @@ export function questionForm(job) {
   output.setAttribute("role", "status");
   const reply = value => send("answer", {job: job.id, answer: {question: asked.id, ...value}}, area, output);
   area.append(el("legend", "", "WADE needs your answer"),
-    ...asked.notes.map(note => el("pre", "note", note)), el("p", "ask", asked.text), picture,
+    ...asked.notes.map(note => el("pre", "note", note)), el("p", "ask", asked.text), picture || "",
     asked.details && el("details", "exact", el("summary", "", "Exact details"), el("p", "ask", asked.details)));
   if (asked.kind === "confirm") {
     area.append(div("actions",
