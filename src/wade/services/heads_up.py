@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from crossby.ai_tools import account_usage
-from crossby.models.usage import QuotaWindow, UsageStatus
+from crossby.models.usage import UsageStatus
 from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
@@ -418,17 +418,12 @@ class Watch:
             return unknown
         if usage.status in (UsageStatus.UNSUPPORTED, UsageStatus.NOT_SIGNED_IN):
             return ""  # Such as an API key. Without any access the call fails and costs nothing.
-
-        def applies(window: QuotaWindow) -> bool:
-            part = account_limits.only_for(usage, window)
-            # Without a chosen model, the tool's own default can be any of them.
-            return not part or not choice.model or part.lower() in choice.model.lower()
-
-        for window, used in account_limits.windows(usage, datetime.now(UTC)):
-            if used >= _FULL and applies(window):
+        # Some limits cover certain models, but nothing says reliably which. All of them count.
+        for _, used in account_limits.windows(usage, datetime.now(UTC)):
+            if used >= _FULL:
                 return f"Paused. {name} has used {int(used)}% of a limit."
         unread = any(
-            account_limits.percent(window) is None and not window.unlimited and applies(window)
+            account_limits.percent(window) is None and not window.unlimited
             for window in usage.windows
         )
         return unknown if unread or usage.status != UsageStatus.AVAILABLE else ""

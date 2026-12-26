@@ -290,11 +290,9 @@ def test_it_waits_for_the_developer_and_for_quota(
         assert asked.call_count == 1
 
 
-@pytest.mark.parametrize(
-    "model,waits", [(None, True), ("claude-opus-5-6", True), ("claude-sonnet-5-6", False)]
-)
-def test_a_full_limit_of_one_model_counts_when_it_could_be_used(
-    asked: Mock, monkeypatch: pytest.MonkeyPatch, model: str | None, waits: bool
+@pytest.mark.parametrize("model", [None, "claude-opus-5-6", "claude-sonnet-5-6"])
+def test_every_limit_of_the_account_counts(
+    asked: Mock, monkeypatch: pytest.MonkeyPatch, model: str | None
 ) -> None:
     usage = account(
         window(10, name="Current week (all models)", pool_id="all"),
@@ -303,7 +301,7 @@ def test_a_full_limit_of_one_model_counts_when_it_could_be_used(
     monkeypatch.setattr(account_usage, "read_account_usage", lambda _: [(AIToolID.CLAUDE, usage)])
     with server() as ui:
         said = ui.check._full(ask.AskChoice(tool=AIToolID.CLAUDE, model=model))
-    assert said == ("Paused. Claude Code has used 95% of a limit." if waits else "")
+    assert said == "Paused. Claude Code has used 95% of a limit."
 
 
 @pytest.mark.parametrize(

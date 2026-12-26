@@ -1184,7 +1184,7 @@ as a desktop notification. The switch for notifications about actions covers it.
 
 Checks run only while `wade ui` is open online. A check without anything to look
 at uses no AI tool. The next one waits while nobody has used the computer for an
-hour, while that AI account has used 80% of a limit for the model, and while WADE
+hour, while that AI account has used 80% of any of its limits, and while WADE
 cannot read its limits. **Check now** works in all of these cases. On Linux, only
 a look at the page counts as use. WADE saves your choices, the time of the
 last check and which heads-ups you had, but not their text, in
