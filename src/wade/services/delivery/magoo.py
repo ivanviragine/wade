@@ -1,0 +1,363 @@
+"""Preview and verify Magoo's non-posting branch and published PR reviews."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from wade.models import magoo as native
+from wade.models.published import PullHealth
+from wade.models.review_panel import Refusal
+from wade.models.run import Attempt, Finding, Run
+from wade.services import jobs, requirements
+from wade.services.delivery import records
+from wade.services.delivery.records import DeliveryError
+from wade.ui.console import literal
+from wade.utils import process
+from wade.utils.templates import load_prompt_template
+
+
+def executable() -> str:
+    binary = shutil.which("magoo")
+    if not binary:
+        raise DeliveryError("Install Magoo or select a recipe without Magoo review.")
+    return str(Path(binary).absolute())
+
+
+def _invoke(root: Path, *args: str, timeout: int = 120) -> subprocess.CompletedProcess[str]:
+    try:
+        return process.run_project_command(
+            [executable(), *args, "--json"], cwd=root, timeout=timeout
+        )
+    except process.CommandError as exc:
+        raise DeliveryError("Cannot start Magoo. Check the installation.") from exc
+
+
+def _error(raw: str) -> str:
+    try:
+        result = Refusal.model_validate_json(raw, strict=True)
+        hint = result.error or " ".join(result.refusals)
+    except ValueError:
+        hint = ""
+    return literal(hint)[:360] or "Check the profile, permissions and target in Magoo."
+
+
+def _args(
+    kind: str, ref: str, base: str, profile: str, prior: int | None, explanation: str
+) -> list[str]:
+    args = [kind, ref, "--recipe", profile, "--post", "never"]
+    if kind == "branch":
+        # A local branch named like the shared base may be stale or missing.
+        args.extend(["--base", base])
+    if prior:
+        args.extend(["--prior", str(prior)])
+    if explanation:
+        args.extend(
+            [
+                "--instruction",
+                load_prompt_template("magoo-response.md").format(response=explanation),
+            ]
+        )
+    return args
+
+
+def _check(
+    root: Path,
+    profile: str,
+    ref: str,
+    head: str,
+    base: str,
+    *,
+    health: PullHealth | None = None,
+    prior: int | None = None,
+    explanation: str = "",
+) -> native.Preview:
+    kind = "pr" if health else "branch"
+    args = _args(kind, ref, base, profile, prior, explanation)
+    try:
+        response = _invoke(root, "check", *args)
+    except subprocess.TimeoutExpired:
+        raise DeliveryError("Magoo preview timed out.") from None
+    if response.returncode:
+        raise DeliveryError("Magoo refused the preview. " + _error(response.stdout))
+    try:
+        plan = native.Preview.model_validate_json(response.stdout, strict=True)
+    except ValueError:
+        raise DeliveryError("Cannot verify Magoo's non-posting preview.") from None
+    target = plan.target
+    pr = target.pull_request
+    if (
+        plan.root != str(root.resolve())
+        or plan.recipe != profile
+        or plan.prior != prior
+        or plan.refusals
+        or target.kind != kind
+        or target.checkout_revision != head
+        or target.base_revision != base
+        or target.omissions
+        or not any(s.stage == "reviewer" for s in plan.seats)
+        or any(
+            s.restrictions.get(channel) != "enforced"
+            for s in plan.seats
+            for channel in ("file_edits", "shell_writes")
+        )
+    ):
+        raise DeliveryError("Cannot verify the read-only Magoo method, target or profile.")
+    if health:
+        key = health.pr.key
+        if (
+            not pr
+            or pr.number != key.number
+            or f"{pr.hostname}/{pr.base_nwo}".casefold() != key.repository.casefold()
+            or target.base != health.pr.base
+            or pr.reviewed_head_sha != head
+            or pr.reviewed_base_sha != base
+            or pr.comparison_base_sha not in (None, base)
+        ):
+            raise DeliveryError("Magoo selected a different PR or comparison base.")
+    elif pr or target.label != ref or target.base != base:
+        raise DeliveryError("Magoo selected a different branch or base.")
+    return plan
+
+
+def describe(method: native.Method) -> str:
+    seats = dict.fromkeys(
+        " / ".join(filter(None, (s.tool, s.model, s.effort, s.route_notice))) for s in method.seats
+    )
+    resources = sorted({name for s in method.seats for name in (*s.skills, *s.mcp)})
+    resources.extend(r.get("path", str(r)) for r in method.related_repositories)
+    if any(s.search_commands for s in method.seats):
+        resources.append("search commands")
+    extra = " · access " + ", ".join(resources) if resources else ""
+    return literal(
+        f"Magoo {method.recipe} · {len(method.seats)} seats, up to {method.max_sessions} "
+        f"sessions per full round · {', '.join(seats)}{extra} · no posting"
+    )
+
+
+def preflight(run: Run) -> str:
+    """Resolve recipients on the trusted base. No writer or review target is needed yet."""
+    recipe = run.preview.recipe
+    base = run.preview.target.revision
+    details = []
+    for label, choice in (
+        ("Before push", recipe.implementation_review),
+        ("Ready PR", recipe.pr_review),
+    ):
+        if not choice or choice.runner != "magoo" or (choice.optional and not run.request_review):
+            continue
+        assert choice.profile
+        if choice is recipe.pr_review and run.pr:
+            if run.feedback and run.feedback.draft:
+                details.append("PR review deferred until ready.")
+                continue
+            remaining = records.saved_budget(run)
+            if remaining and remaining.limit and len(remaining.heads) >= remaining.limit:
+                details.append("PR review allowance used. Extra rounds require your approval.")
+                continue
+        if choice.profile not in run.magoo:
+            try:
+                plan = _check(run.root, choice.profile, base, base, base)
+            except DeliveryError as exc:
+                if choice.required:
+                    raise
+                details.append(f"PR review unavailable. {exc} Delivery can continue.")
+                continue
+            run.magoo[choice.profile] = plan.method()
+        details.append(f"{label} · {describe(run.magoo[choice.profile])}.")
+    return " ".join(details)
+
+
+def previous(attempts: list[Attempt] | tuple[Attempt, ...]) -> native.MagooReview | None:
+    return next((a.magoo for a in reversed(attempts) if a.magoo and a.outcome == "succeeded"), None)
+
+
+def _history(root: Path, receipt: native.MagooReview) -> native.History | None:
+    # Magoo run numbers are scoped to a local repository. A number from a
+    # different clone must never select an unrelated panel with the same ID.
+    if not receipt.run_id or receipt.plan.root != str(root.resolve()):
+        return None
+    try:
+        result = _invoke(root, "report", str(receipt.run_id))
+        row = native.History.model_validate_json(result.stdout, strict=True)
+    except (ValueError, subprocess.TimeoutExpired):
+        return None
+    if (
+        result.returncode
+        or row.run != receipt.run_id
+        or row.prior != receipt.plan.prior
+        or row.target != receipt.plan.target
+        or row.recipe != receipt.plan.recipe
+    ):
+        return None
+    return row
+
+
+def preview(
+    run: Run, number: int, earlier: native.MagooReview | None, *, health: PullHealth | None = None
+) -> Attempt:
+    recipe = run.preview.recipe
+    choice = recipe.pr_review if health else recipe.implementation_review
+    assert choice and choice.profile and run.head
+    if earlier and not _history(run.root, earlier):
+        raise DeliveryError("Cannot verify the prior Magoo run. Use its original review checkout.")
+    ref = str(health.pr.key.number) if health else run.branch
+    base = health.base_head if health else (run.trusted or run.preview.target).revision
+    explanation = run.submission.review_evidence if run.submission and not health else ""
+    plan = _check(
+        run.root,
+        choice.profile,
+        ref,
+        run.head,
+        base,
+        explanation=explanation,
+        health=health,
+        prior=earlier.run_id if earlier else None,
+    )
+    if not plan.target.files_changed:
+        raise DeliveryError("Magoo found an empty target. Check the head and base.")
+    return Attempt(
+        stage="pr_review" if health else "implementation_review",
+        magoo=native.MagooReview(plan=plan, owner=os.getpid()),
+        head=run.head,
+        base=base,
+        material=plan.target.material_digest,
+        round=number,
+        scope=requirements.agreement(run.preview),
+        explanation=explanation,
+    )
+
+
+def _blocker(item: native.Finding) -> bool:
+    return item.priority in ("P0", "P1") or item.severity == "Blocker"
+
+
+def _finding(item: native.Finding) -> Finding:
+    path = re.sub(r":\d+(?:-\d+)?$", "", item.location)
+    return Finding(
+        description=(
+            f"{item.id} · {item.priority} · {item.location} · {item.title}\n"
+            f"{item.evidence}\n{item.impact}\n{item.action}"
+        ).strip(),
+        paths=(path,),
+        blocking=_blocker(item),
+    )
+
+
+def _verified(
+    plan: native.Preview, result: native.Result, code: int, earlier: native.MagooReview | None
+) -> tuple[Finding, ...]:
+    evidence = result.receipts
+    stages = (
+        evidence.baseline,
+        *evidence.reviewers,
+        evidence.challenger,
+        evidence.reconciler,
+        evidence.final_challenge,
+    )
+    if (
+        not result.trustworthy
+        or not result.gate_passed
+        or result.gate_reasons
+        or result.classification_errors
+        or result.classification_status != result.status
+        or result.exit_code != code
+        or not evidence.overall_passed
+        or evidence.reasons
+        or result.plan_id != plan.plan_id
+        or result.target != plan.target
+        or result.recipe != plan.recipe
+        or evidence.recipe != plan.recipe
+        or result.prior != plan.prior
+        or result.seats != plan.seats
+        or not evidence.reconciler.baseline_seal_intact
+        or any(s.status != "confirmed" or s.error or s.missing_ids for s in stages)
+        or any(r.lenses_missing for r in evidence.reviewers)
+        or sorted(r.seat_id for r in evidence.reviewers)
+        != sorted(s.id for s in plan.seats if s.stage == "reviewer")
+    ):
+        raise DeliveryError("Magoo did not confirm the complete approved method and target.")
+    # Its reporting threshold can hide lower-confidence issues. Preserve any
+    # unresolved blocker even when it did not make the displayed shortlist.
+    shown = [f for f in result.findings if f.status == "open"]
+    priorities = {f.priority for f in shown}
+    expected = 2 if "P0" in priorities else 1 if "P1" in priorities else 0
+    all_items = (*result.findings, *(f.finding for f in result.held_back))
+    ids = {f.id for f in all_items}
+    if (
+        code != expected
+        or bool(shown) != (result.status == "findings")
+        or len(ids) != len(all_items)
+        or (earlier and not ids.issuperset(earlier.blockers))
+    ):
+        raise DeliveryError("Magoo's findings do not account for this review and its blockers.")
+    shown.extend(
+        f.finding for f in result.held_back if f.finding.status == "open" and _blocker(f.finding)
+    )
+    return tuple(_finding(f) for f in shown)
+
+
+def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Finding, ...]:
+    """The caller reserves the attempt before starting the exact checked plan."""
+    receipt = attempt.magoo
+    assert receipt
+    plan = receipt.plan
+    target = plan.target
+    ref = str(target.pull_request.number) if target.pull_request else target.label
+    attempt.outcome = "failed"
+    args = _args(
+        target.kind, ref, target.base_revision, plan.recipe, plan.prior, attempt.explanation
+    )
+    try:
+        response = _invoke(
+            Path(plan.root),
+            *args,
+            "--plan",
+            plan.plan_id,
+            timeout=int(plan.turn_timeout * plan.max_sessions) + 120,
+        )
+    except jobs.Stopped:
+        attempt.outcome = "cancelled"  # An explicit stop spends no round.
+        raise
+    except subprocess.TimeoutExpired:
+        attempt.outcome = "timed_out"
+        raise DeliveryError("Magoo timed out. Inspect the interrupted review.") from None
+    if response.returncode == 4:
+        # An incomplete method has no classification. Preserve the run number
+        # for inspection without treating it as a later --prior baseline.
+        try:
+            failed = native.Incomplete.model_validate_json(response.stdout, strict=True)
+        except ValueError:
+            raise DeliveryError("Magoo did not complete its review. Inspect magoo runs.") from None
+        receipt.run_id = failed.run
+        reason = literal(" ".join(failed.gate_reasons))[:360] or "Inspect magoo runs."
+        raise DeliveryError(f"Magoo run {failed.run} incomplete. {reason}")
+    try:
+        result = native.Result.model_validate_json(response.stdout, strict=True)
+    except ValueError:
+        attempt.outcome = "invalid_output"
+        # A native plan refusal and a completed review with P0 findings both
+        # exit with 2. Only an explicit pre-launch refusal preserves the round.
+        if response.returncode == 2:
+            try:
+                native.Refused.model_validate_json(response.stdout, strict=True)
+                attempt.outcome = "cancelled"
+            except ValueError:
+                pass
+        raise DeliveryError("Magoo review incomplete. " + _error(response.stdout)) from None
+    findings = _verified(plan, result, response.returncode, earlier)
+    receipt.run_id = result.run
+    receipt.method_version = result.receipts.method_version
+    receipt.disagreements = result.disagreements
+    receipt.blockers = tuple(
+        f.id
+        for f in (*result.findings, *(h.finding for h in result.held_back))
+        if f.status == "open" and _blocker(f)
+    )
+    if row := _history(Path(plan.root), receipt):
+        receipt.sessions = row.usage
+    attempt.outcome = "succeeded"
+    return findings

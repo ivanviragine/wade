@@ -1,0 +1,284 @@
+"""Crossby owns invocation, transport and JSON decoding. WADE verifies the result."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shlex
+import sys
+from collections.abc import Callable
+from contextlib import suppress
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal, TypeVar
+
+from crossby import api
+from crossby.ai_tools import AbstractAITool
+from pydantic import BaseModel
+
+from wade.models.recipe import Participant, Preview
+from wade.models.run import Assessment, Attempt, Changes, PlanRun, Proposal, Regression, Run, Stage
+from wade.services import jobs, requirements
+from wade.services.delivery import records
+from wade.services.delivery.records import DeliveryError
+from wade.utils.templates import load_prompt_template
+
+
+def knowledge_note(enabled: bool) -> str:
+    if not enabled:
+        return ""
+    command = shlex.join([sys.executable, "-I", "-m", "wade", "knowledge"])
+    return load_prompt_template("knowledge-feedback.md").format(command=command)
+
+
+def cleanup_note(
+    methods: dict[str, str], role: Literal["plan_cleanup", "implementation_cleanup"]
+) -> str:
+    # Runs approved before cleanup was available keep their original instructions.
+    if role not in methods:
+        return ""
+    return load_prompt_template("delivery-cleanup.md").format(method=methods[role].strip())
+
+
+def effort(person: Participant) -> api.EffortLevel | None:
+    try:
+        return api.EffortLevel(person.effort) if person.effort else None
+    except ValueError:
+        raise DeliveryError(f"Unknown effort {person.effort!r} for {person.tool}.") from None
+
+
+def request(
+    person: Participant,
+    root: Path,
+    prompt: str,
+    *,
+    readable_dirs: tuple[Path, ...] = (),
+    schema: type[BaseModel] = Assessment,
+) -> api.AskRequest:
+    return api.AskRequest(
+        backend=api.CliBackend(tool=person.tool, model=person.model, effort=effort(person)),
+        workspace=api.ProjectWorkspace(path=root),
+        prompt=prompt,
+        readable_dirs=readable_dirs,
+        timeout_seconds=900,
+        require_blocked=frozenset(
+            {api.RestrictionChannel.FILE_EDITS, api.RestrictionChannel.SHELL_WRITES}
+        ),
+        response_schema=schema.model_json_schema(),
+    )
+
+
+def check_review(req: api.AskRequest) -> None:
+    try:
+        report = api.preflight(req)
+    except api.AskError as exc:
+        raise DeliveryError(
+            f"{req.backend.tool} cannot run this structured review. Change reviewer. {exc}"
+        ) from exc
+    if report.unmet or report.provenance.tool != req.backend.tool:
+        raise DeliveryError(f"Cannot verify read-only review with {req.backend.tool}.")
+
+
+def check_choice(author: Participant, adapter: AbstractAITool) -> None:
+    level = effort(author)
+    caps = adapter.capabilities()
+    if author.model and (
+        not caps.supports_model_flag or not adapter.is_model_compatible(author.model)
+    ):
+        raise DeliveryError(f"Choose a compatible model for {author.tool}.")
+    if level and (not caps.supports_effort or level not in caps.supported_efforts):
+        raise DeliveryError(f"{author.tool} cannot use {level} effort. Adjust the model settings.")
+
+
+def preflight(preview: Preview, root: Path, *, compared: bool = False) -> None:
+    recipe = preview.recipe
+    if preview.plan:
+        # Resuming an approved plan needs only the remaining participants.
+        recipe = recipe.model_copy(update={"planner": None, "plan_review": None})
+    available = AbstractAITool.detect_installed()
+    for author in (recipe.planner, recipe.writer):
+        if author:
+            if author.tool not in available:
+                raise DeliveryError(f"Install {author.tool} or select an available writer.")
+            adapter = AbstractAITool.get(author.tool)
+            caps = adapter.capabilities()
+            if not caps.supports_initial_message or not caps.blocks_until_exit:
+                raise DeliveryError(
+                    f"{author.tool} cannot receive this task. Choose an interactive CLI."
+                )
+            check_choice(author, adapter)
+    if recipe.alternatives and not compared:
+        for person in recipe.alternatives:
+            check_review(
+                request(person, root, load_prompt_template("alternative.md"), schema=Proposal)
+            )
+    if recipe.test_writer:
+        check_review(
+            request(
+                recipe.test_writer, root, load_prompt_template("test-writer.md"), schema=Regression
+            )
+        )
+    if recipe.docs_writer:
+        check_review(
+            request(
+                recipe.docs_writer, root, load_prompt_template("docs-writer.md"), schema=Changes
+            )
+        )
+    assessors = {
+        choice.reviewer
+        for choice in (recipe.plan_review, recipe.implementation_review)
+        if choice and choice.reviewer
+    }
+    if not recipe.implementation_review or not recipe.implementation_review.reviewer:
+        assessors.add(recipe.writer)  # Independent documentation assessment.
+    for person in assessors:
+        check_review(request(person, root, load_prompt_template("delivery-review.md")))
+
+
+_Response = TypeVar("_Response", bound=BaseModel)
+
+
+def structured(result: api.AskResult, person: Participant, schema: type[_Response]) -> _Response:
+    if not result.succeeded or result.denials or result.provenance.tool != person.tool:
+        raise DeliveryError(f"{person.tool} could not complete the review ({result.status}).")
+    if not isinstance(result.output, api.JsonOutput):
+        raise DeliveryError("Reviewer returned no structured assessment.")
+    try:
+        return schema.model_validate_json(
+            json.dumps(result.output.value, allow_nan=False), strict=True
+        )
+    except (TypeError, ValueError):
+        raise DeliveryError("Review output did not satisfy the requested schema.") from None
+
+
+def finish(run: Run | PlanRun, attempt: Attempt, *, checkout: Path | None = None) -> None:
+    attempt.finished = datetime.now(UTC)
+    records.save(run)
+    record_usage(run.root, checkout or run.checkout, attempt)
+
+
+def record_usage(root: Path, checkout: Path, attempt: Attempt) -> None:
+    # External tools record their own participants and costs.
+    if attempt.outcome == "running" or not attempt.participant:
+        return
+    with suppress(api.UsageHistoryError, OSError, ValueError):
+        api.record_usage_attempt(
+            api.UsageAttempt(
+                attempt_id=attempt.id,
+                app="wade",
+                workflow="wade." + attempt.stage,
+                project=root,
+                working_dir=checkout,
+                tool=attempt.participant.tool,
+                model=attempt.participant.model,
+                effort=effort(attempt.participant),
+                started_at=attempt.started,
+                finished_at=attempt.finished,
+                outcome=attempt.outcome,
+                usage=attempt.usage,
+            )
+        )
+
+
+def review(
+    run: Run | PlanRun,
+    stage: Stage,
+    person: Participant,
+    prompt: str,
+    *,
+    number: int,
+    focused: bool = False,
+    readable_dirs: tuple[Path, ...] = (),
+) -> Assessment:
+    return ask(
+        run,
+        stage,
+        person,
+        prompt,
+        Assessment,
+        number=number,
+        focused=focused,
+        readable_dirs=readable_dirs,
+    )
+
+
+def ask(
+    run: Run | PlanRun,
+    stage: Stage,
+    person: Participant,
+    prompt: str,
+    schema: type[_Response],
+    *,
+    number: int = 0,
+    focused: bool = False,
+    readable_dirs: tuple[Path, ...] = (),
+) -> _Response:
+    """Record each read-only provider call with its own role and schema."""
+    req = request(person, run.checkout, prompt, readable_dirs=readable_dirs, schema=schema)
+    check_review(req)
+    head: str | None
+    if isinstance(run, PlanRun):
+        assert run.bundle
+        head = hashlib.sha256(run.bundle.model_dump_json().encode()).hexdigest()
+        base = run.target.revision
+        scope, explanation = requirements.plan_scope(run), run.explanation
+    else:
+        head = run.head
+        base = (run.trusted or run.preview.target).revision
+        scope = requirements.agreement(run.preview)
+        explanation = run.submission.review_evidence if run.submission else ""
+    attempt = Attempt(
+        stage=stage,
+        head=head,
+        base=base,
+        scope=scope,
+        explanation=explanation,
+        participant=person,
+        material=hashlib.sha256(prompt.encode()).hexdigest(),
+        round=number,
+        focused=focused,
+    )
+    run.attempts.append(attempt)
+    records.save(run)
+    try:
+        return collect(attempt, schema, lambda: api.ask(req))
+    finally:
+        finish(run, attempt)
+
+
+def collect(
+    attempt: Attempt, schema: type[_Response], receive: Callable[[], api.AskResult]
+) -> _Response:
+    """The owner records the result even when the provider ran in another process."""
+    person = attempt.participant
+    assert person
+    attempt.outcome = "failed"
+    try:
+        result = receive()
+        if result.usage:
+            attempt.usage = api.RunUsage.model_validate(
+                result.usage.model_dump(exclude={"complete"})
+            )
+        if result.status == api.AskStatus.TIMED_OUT:
+            attempt.outcome = "timed_out"
+        elif result.status == api.AskStatus.CANCELLED:
+            attempt.outcome = "cancelled"
+        elif result.status == api.AskStatus.INVALID_OUTPUT or (
+            result.succeeded and not result.denials and result.provenance.tool == person.tool
+        ):
+            attempt.outcome = "invalid_output"
+        value = structured(result, person, schema)
+        if isinstance(value, Assessment):
+            if not value.summary.strip() or any(not f.description.strip() for f in value.findings):
+                raise DeliveryError("Reviewer returned an empty assessment or finding.")
+            attempt.assessment = value
+        attempt.outcome = "succeeded"
+        return value
+    except jobs.Stopped:
+        # Only an explicit stop is a cancelled round. A crash still counts.
+        attempt.outcome = "cancelled"
+        raise
+    except api.AskError as exc:
+        raise DeliveryError(
+            f"{person.tool} could not start or complete {attempt.stage}. {exc}"
+        ) from exc

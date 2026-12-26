@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import subprocess
 from pathlib import Path
 
-from wade.git.repo import GitError, get_git_common_dir
+from wade.git.repo import GitError, get_git_common_dir, git_environment
 from wade.models.knowledge import GitBlobSnapshot, GitFileEvidence
 
 
 def _run_git(*args: str, cwd: Path, check: bool = True) -> subprocess.CompletedProcess[str]:
     """Read locally available objects only, without index refresh or lazy fetch."""
-    env = os.environ.copy()
+    env = git_environment()
     env.update(GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0", GIT_NO_REPLACE_OBJECTS="1")
     result = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True)
     if check and result.returncode:
@@ -29,6 +28,14 @@ def resolve_commit(root: Path, ref: str) -> str:
     if len(commit) not in {40, 64} or any(c not in "0123456789abcdef" for c in commit):
         raise GitError("Git did not resolve a full commit object ID")
     return commit
+
+
+def publication_ref(root: Path, branch: str) -> str:
+    """Prefer the local copy of the remote default, even on an integration checkout."""
+    remote = f"refs/remotes/origin/{branch}"
+    if _run_git("show-ref", "--verify", "--quiet", remote, cwd=root, check=False).returncode == 0:
+        return remote
+    return f"refs/heads/{branch}"
 
 
 def resolve_completion_base(root: Path, logical_base: str) -> str:

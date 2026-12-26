@@ -1,0 +1,166 @@
+"""The public Magoo check, run and report fields used for a local review."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from wade.models.review_panel import Disagreement, Sessions
+
+
+class PullTarget(BaseModel):
+    number: int
+    base_nwo: str
+    hostname: str
+    reviewed_head_sha: str
+    reviewed_base_sha: str
+    comparison_base_sha: str | None = None
+
+
+class Target(BaseModel):
+    kind: Literal["branch", "pr"]
+    label: str
+    base: str
+    checkout_revision: str
+    base_revision: str
+    files_changed: int
+    diff_sha256: str = Field(pattern="^[0-9a-f]{64}$")
+    material_digest: str = Field(pattern="^[0-9a-f]{64}$")
+    omissions: int
+    pull_request: PullTarget | None
+
+
+class Seat(BaseModel):
+    id: str
+    stage: str
+    tool: str
+    model: str | None
+    effort: str | None
+    companies: tuple[str, ...]
+    route_notice: str | None = None
+    restrictions: dict[str, str]
+    search_commands: bool
+    skills: tuple[str, ...]
+    mcp: tuple[str, ...]
+    lenses: tuple[str, ...]
+
+
+class Method(BaseModel):
+    recipe: str
+    seats: tuple[Seat, ...]
+    provider_overrides: dict[str, tuple[str, ...] | None]
+    max_sessions: int = Field(gt=0)
+    mcp_digests: dict[str, str]
+    related_repositories: tuple[dict[str, str], ...]
+    require_baseline_isolation: bool
+
+
+class Preview(Method):
+    root: str
+    inputs_digest: str
+    plan_id: str = Field(pattern="^[a-f0-9]+$")
+    target: Target
+    prior: int | None
+    turn_timeout: float = Field(gt=0, le=21600)
+    post: Literal["never"]
+    repo_workspace: Literal["owned"]
+    refusals: tuple[str, ...]
+
+    def method(self) -> Method:
+        return Method.model_validate(self.model_dump())
+
+
+class Stage(BaseModel):
+    status: str
+    missing_ids: tuple[str, ...] = ()
+    error: str | None = None
+
+
+class Reviewer(Stage):
+    seat_id: str
+    lenses_missing: tuple[str, ...]
+
+
+class Reconciliation(Stage):
+    baseline_seal_intact: bool
+
+
+class Receipts(BaseModel):
+    recipe: str
+    method_version: str = Field(min_length=1)
+    overall_passed: bool
+    reasons: tuple[str, ...]
+    baseline: Stage
+    reviewers: tuple[Reviewer, ...]
+    challenger: Stage
+    reconciler: Reconciliation
+    final_challenge: Stage
+
+
+class Finding(BaseModel):
+    id: str = Field(min_length=1)
+    priority: Literal["P0", "P1", "P2", "P3"]
+    status: Literal["open", "resolved", "dismissed", "refuted", "unconfirmed"]
+    severity: str | None = None
+    title: str = Field(min_length=1)
+    location: str = Field(min_length=1)
+    evidence: str
+    impact: str
+    action: str
+
+
+class HeldBack(BaseModel):
+    finding: Finding
+
+
+class History(BaseModel):
+    run: int = Field(gt=0)
+    recipe: str
+    prior: int | None
+    target: Target
+    usage: Sessions | None = None
+
+
+class Incomplete(BaseModel):
+    run: int = Field(gt=0)
+    trustworthy: Literal[False]
+    exit_code: Literal[4]
+    gate_reasons: tuple[str, ...]
+
+
+class Refused(BaseModel):
+    run: None = None  # A numbered run is not a pre-launch refusal.
+    exit_code: Literal[2]
+    outcome: Literal["error"]
+    trustworthy: Literal[False]
+    gate_passed: None
+    error: str = Field(min_length=1)
+
+
+class Result(History):
+    plan_id: str
+    seats: tuple[Seat, ...]
+    exit_code: int
+    trustworthy: bool
+    gate_passed: bool
+    gate_reasons: tuple[str, ...]
+    classification_errors: tuple[str, ...]
+    classification_status: Literal["clean", "findings"]
+    status: Literal["clean", "findings"]
+    receipts: Receipts
+    findings: tuple[Finding, ...]
+    held_back: tuple[HeldBack, ...]
+    disagreements: tuple[Disagreement, ...]
+
+
+class MagooReview(BaseModel):
+    """Keep enough evidence to identify a prior run without copying its prompts."""
+
+    plan: Preview
+    owner: int
+    run_id: int | None = None
+    method_version: str | None = None
+    blockers: tuple[str, ...] = ()
+    disagreements: tuple[Disagreement, ...] = ()
+    sessions: Sessions | None = None

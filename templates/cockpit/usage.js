@@ -1,0 +1,276 @@
+// Delivery history, tool usage and account limits.
+import {request} from "./api.js";
+import {action, countOf, div, el, field, group, icon, label, muted, select, span, subhead, tag, when} from "./dom.js";
+import {poll} from "./jobs.js";
+import {inView, state} from "./state.js";
+import {modelQuota} from "./today.js";
+
+const dollars = n => n == null ? "Unknown" : "$" + n.toFixed(4);
+
+function usageEntry(entry) {
+  const source = {crossby:"Crossby", local:"Local receipt", missing:"No usage reported"}[entry.source];
+  const counters = [
+    ["input", entry.input_tokens], ["output", entry.output_tokens], ["cached", entry.cached_tokens],
+    ["total tokens", entry.total_tokens], ["premium requests", entry.premium_requests], ["tool steps", entry.tool_steps],
+  ].filter(([, n]) => n != null).map(([name, n]) => n.toLocaleString() + " " + name);
+  return div("usage-entry",
+    div("between", el("strong", "", label(entry.stage)), tag(label(entry.outcome), entry.outcome === "succeeded" ? "teal" : "")),
+    el("p", "repo", entry.actor),
+    muted([when(entry.started), source, entry.scope].filter(Boolean).join(" · ")),
+    entry.scope && muted([...counters, "Cost " + dollars(entry.reported_usd)].join(" · ")));
+}
+
+function usageBreakdown(usage) {
+  const {entries, invocations, sessions} = usage;
+  const panel = group("Crossby usage");
+  panel.classList.add("usage-breakdown");
+  if (!entries.length) {
+    panel.append(muted("No individual tool attempts in this history."));
+    return panel;
+  }
+  const missing = entries.length - invocations - sessions;
+  panel.append(muted([countOf(invocations, "invocation"), countOf(sessions, "session snapshot"),
+    missing + " without usage"].join(" · ")));
+  if (invocations) {
+    const metric = (name, counter) => div("token",
+      span("", name), el("strong", "", counter.tokens?.toLocaleString() ?? "Unknown"),
+      span("", counter.reported + " of " + invocations + " reported"));
+    panel.append(div("tokens", metric("Input", usage.input), metric("Output", usage.output),
+      metric("Cached", usage.cached), metric("Total tokens", usage.total)));
+  }
+  if (sessions) panel.append(muted("Session snapshots may overlap. Token sums include only individual invocations."));
+  const list = el("details", "", el("summary", "", "View " + countOf(entries.length, "attempt")));
+  let offset = 0;
+  function more() {
+    const batch = entries.slice(offset, offset + 10);
+    offset += batch.length;
+    list.append(...batch.map(usageEntry));
+    if (offset < entries.length) list.append(next);
+    else next.remove();
+  }
+  const next = action("text-button", more, "Show more attempts");
+  list.ontoggle = () => { if (list.open && !offset) more(); };
+  panel.append(list);
+  return panel;
+}
+
+export async function showReport(project, target, id) {
+  try {
+    const batch = state.reports;
+    if (!batch.has(project)) batch.set(project, request("report", {project}).catch(error => {
+      batch.delete(project);
+      throw error;
+    }));
+    const report = await batch.get(project);
+    if (id) {
+      const reviews = report.reviews[id];
+      if (!reviews) {
+        target.replaceChildren(muted("No visible report for this run."));
+      } else {
+        target.replaceChildren(...reviews.map(r => {
+          const notes = [countOf(r.rounds, "round"), r.focused + " focused", r.blockers + " blocking", r.advisory + " advisory"];
+          if (r.revised) notes.push("revised");
+          return div("entry", div("between", el("strong","",label(r.stage)), tag(r.result)),
+            muted(notes.join(" · ")), ...Object.entries(r.reviewers).map(([actor,state]) => muted(actor + " · " + state)));
+        }));
+      }
+    } else {
+      const t = report.totals;
+      const measure = (name, value) => div("metric", el("strong","",value), span("",name));
+      target.replaceChildren(muted("Run history · " + when(report.at)),
+        div("metrics", measure("Runs",t.samples), measure("Delivered",t.delivered), measure("Reworked",t.reworked),
+          measure("Reported cost", dollars(t.reported_usd))),
+        muted(countOf(t.attempts, "attempt") + " · " + t.failed_attempts + " unsuccessful · " +
+          countOf(t.missing_cost, "missing cost") + " · " + countOf(t.partial_panels, "partial panel total")),
+        muted(t.merged_unchanged + " merged unchanged · " + t.changed + " changed · " + countOf(t.missing_outcome, "unknown outcome")));
+    }
+    const usage = id ? report.run_usage[id] : report.usage;
+    if (usage) target.append(usageBreakdown(usage));
+    for (const gap of report.gaps) target.append(el("p","gap",gap));
+  } catch {
+    target.replaceChildren(muted("History unavailable. Reopen to try again."));
+  }
+}
+
+// The level that someone chose for alerts also colors the bars.
+let alertLevel = null;
+
+function accountWindow(reading) {
+  const {name, window_minutes: minutes, plan, used_percent: percent, used, limit, unlimited} = reading;
+  const period = !minutes ? reading.period : minutes % 1440 === 0 ? minutes / 1440 + "d"
+    : minutes % 60 === 0 ? minutes / 60 + "h" : minutes + "m";
+  const title = [...new Set([name, period, plan].filter(Boolean))].join(" · ");
+  const summary = unlimited ? "Unlimited" : percent == null ? null : percent.toFixed(1) + "% used";
+  const tone = unlimited || percent == null || percent < (alertLevel || 90) ? "" : percent < 100 ? "amber" : "red";
+  const row = div("account-window", div("between", el("strong", "", title), summary && tag(summary, tone)));
+  if (!unlimited && percent != null) {
+    const bar = el("progress", tone);
+    bar.max = 100;
+    bar.value = percent;
+    bar.setAttribute("aria-label", title + " used");
+    row.append(bar);
+  }
+  if (used != null || limit != null) {
+    const unit = {usd: "USD", ai_credits: "AI credits"}[reading.unit] || reading.unit || "";
+    const amount = used == null ? "Unknown" : used;
+    row.append(muted([limit == null ? amount : amount + " / " + limit, unit].join(" ")));
+  } else if (!summary) row.append(muted("Usage unknown"));
+  const reset = reading.resets_at ? when(reading.resets_at) : reading.reset_label;
+  if (reset) row.append(muted("Resets " + reset));
+  return row;
+}
+
+function accountReadings({readings}) {
+  const rows = div("account-grid");
+  const missing = [];
+  for (const account of readings) {
+    if (account.status === "not_installed") {
+      missing.push(account.tool);
+      continue;
+    }
+    const status = {not_signed_in:"Sign in required", partial:"Partial reading", timed_out:"Timed out",
+      unavailable:"Quota unavailable", unsupported:"Unsupported", available:"Available"}[account.status];
+    const row = group(account.tool, muted([account.plan, status, account.observed_at && when(account.observed_at)]
+      .filter(Boolean).join(" · ")), ...account.windows.map(accountWindow));
+    if (account.paid_cents != null) row.append(muted("Paid usage · $" + (account.paid_cents / 100).toFixed(2)));
+    rows.append(row);
+  }
+  if (missing.length) rows.append(el("details", "", el("summary", "", "Tools not installed"), muted(missing.join(", "))));
+  if (!rows.childElementCount) rows.append(muted("No account readings available."));
+  return rows;
+}
+
+// Reuse one in-flight read across navigation and full dashboard refreshes.
+let accountRequest;
+let accountTimer;
+let liveAccounts = true;
+
+export function syncAccounts() {
+  clearTimeout(accountTimer);
+  if (state.page === "usage" && !document.hidden && liveAccounts) state.data?.accounts?.schedule();
+}
+document.addEventListener("visibilitychange", syncAccounts);
+
+const LEVELS = [50, 60, 70, 80, 90, 95];
+
+// WADE watches these limits on every page, and outside the browser, once a level is set.
+function alertChoice(changed) {
+  const box = div("alert-choice", muted("Reading your alerts…"));
+  const note = muted("");
+  note.setAttribute("role", "status");
+  function draw({percent, desktop}) {
+    alertLevel = percent;
+    changed();
+    const levels = [...new Set([...LEVELS, ...(percent ? [percent] : [])])].sort((a, b) => a - b);
+    const picker = select([["", "Off"], ...levels.map(n => [String(n), n + "% used"])], String(percent || ""), async value => {
+      picker.disabled = true;
+      note.className = "muted";
+      note.textContent = "Saving…";
+      try {
+        const saved = await request("alerts", {action: "set", percent: value ? Number(value) : null});
+        draw(saved);
+        note.textContent = saved.message;
+        poll();
+      } catch {
+        picker.value = String(alertLevel || "");
+        picker.disabled = false;
+        note.className = "gap";
+        note.textContent = "Could not save this. Try again.";
+      }
+    });
+    box.replaceChildren(icon("wade"), field("Tell me when a limit reaches", picker));
+    if (!note.textContent) {
+      note.textContent = desktop ? "WADE sends a desktop notification and shows it in this page."
+        : "This computer shows no desktop notifications. WADE tells you in this page.";
+    }
+  }
+  request("alerts", {action: "read"}).then(draw, () => { box.replaceChildren(muted("Alert settings unavailable.")); });
+  return div("", box, note);
+}
+
+function accountPanel() {
+  const {data} = state;
+  if (data.accounts) return data.accounts.panel;
+  const panel = el("section", "panel panel-body accounts");
+  const head = subhead("usage", "AI limits");
+  if (data.offline) {
+    panel.append(head, muted("Connect to check account quotas. Local history remains available offline."),
+      data.quota ? modelQuota(data.quota) : "");
+    return panel;
+  }
+  let nextCheck = 0;
+  let checked;
+  const results = div("");
+  let latest;
+  // A reading can arrive before or after the saved level.
+  const show = () => {
+    if (!latest) return;
+    const rows = accountReadings(latest);
+    const focused = results.contains(document.activeElement);
+    if (results.querySelector("details[open]")) rows.querySelector("details")?.setAttribute("open", "");
+    results.replaceChildren(rows);
+    if (focused) rows.querySelector("summary")?.focus({preventScroll:true});
+  };
+  const status = muted(liveAccounts ? "" : "Refresh now for a reading.");
+  status.setAttribute("role", "status");
+  const check = action("secondary", read, icon("refresh"), "Refresh now");
+  const toggle = action("text-button", () => {
+    liveAccounts = !liveAccounts;
+    updateMode();
+    syncAccounts();
+  });
+  const mode = span("tag");
+  function updateMode() {
+    mode.className = liveAccounts ? "tag teal" : "tag";
+    mode.textContent = liveAccounts ? "Auto-refresh · 1 min" : "Paused";
+    toggle.textContent = liveAccounts ? "Pause" : "Resume";
+  }
+  function schedule() {
+    if (check.disabled) return;
+    const delay = nextCheck - Date.now();
+    if (delay > 0) accountTimer = setTimeout(syncAccounts, delay);
+    else read();
+  }
+  async function read() {
+    clearTimeout(accountTimer);
+    check.disabled = true;
+    check.classList.add("busy");
+    status.className = "muted";
+    status.textContent = "Checking account usage…";
+    try {
+      accountRequest ??= request("accounts").finally(() => { accountRequest = null; });
+      latest = await accountRequest;
+      show();
+      checked = new Date();
+      status.textContent = "Last checked " + checked.toLocaleTimeString();
+    } catch {
+      status.className = "gap";
+      status.textContent = checked ? "Refresh failed. Showing readings from " + when(checked) + "."
+        : "Account readings unavailable. Try again.";
+    } finally {
+      check.disabled = false;
+      check.classList.remove("busy");
+      nextCheck = Date.now() + 60_000;
+      if (panel.isConnected) syncAccounts();
+    }
+  }
+  updateMode();
+  panel.append(div("between", div("", head, muted("Your accounts, across every project.")),
+    div("actions", mode, toggle, check)), status, results, alertChoice(show),
+  data.quota ? modelQuota(data.quota) : el("details", "", el("summary", "", "Watch one model"),
+    muted("Choose the tool and model when you open the cockpit."), el("code", "", "wade ui --quota TOOL/MODEL")));
+  data.accounts = {panel, schedule};
+  return panel;
+}
+
+export function usage() {
+  const list = div("stack");
+  for (const source of inView()) {
+    const body = div("", muted("Reading delivery history…"));
+    list.append(el("section","panel panel-body",subhead("branch",source.project),body));
+    if (source.state === "current") showReport(source.project,body);
+    else body.replaceChildren(muted("Repository unavailable."));
+  }
+  if (!list.childElementCount) list.append(muted("No registered repositories."));
+  return div("stack", accountPanel(), el("h2", "group", "Delivery history", span("", inView().length)), list);
+}

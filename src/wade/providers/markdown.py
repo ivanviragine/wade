@@ -2,10 +2,7 @@
 
 The provider treats one markdown file as the source of truth for issues.
 Each issue is a ``## #<id> <title>`` heading followed by an optional metadata
-HTML comment and a body. PRs continue to be managed by the regular GitHub
-flow (``git/pr.py``); PR-review thread / comment APIs are delegated to an
-internal :class:`GitHubProvider` so review automation works the same as it
-does for the GitHub Issues provider.
+HTML comment and a body. Delivery handles GitHub pull requests separately.
 
 File format::
 
@@ -33,6 +30,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import io
 import os
 import re
 import secrets
@@ -40,12 +38,11 @@ import tempfile
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import structlog
 from pydantic import BaseModel, ConfigDict
 
-from wade.models.config import ProviderConfig, ProviderID
+from wade.models.config import ProviderConfig
 from wade.models.task import (
     CloseReason,
     Label,
@@ -53,9 +50,7 @@ from wade.models.task import (
     TaskState,
     parse_complexity_from_body,
     parse_complexity_from_labels,
-    parse_tracking_child_ids,
 )
-from wade.providers._pr_delegate import GitHubPRDelegateMixin
 from wade.providers.base import AbstractTaskProvider
 from wade.utils.filelock import file_lock
 from wade.utils.git_close_commit import (
@@ -64,9 +59,6 @@ from wade.utils.git_close_commit import (
     inspect_close_commit,
 )
 from wade.utils.process import run
-
-if TYPE_CHECKING:
-    from wade.providers.github import GitHubProvider
 
 logger = structlog.get_logger()
 
@@ -176,7 +168,7 @@ def _join_labels(names: list[str]) -> str:
     return ", ".join(name for name in names if name)
 
 
-def _task_headings(text: str) -> list[re.Match[str]]:
+def _task_headings(text: str, *, require_closed: bool = False) -> list[re.Match[str]]:
     """Keep ordinary heading matches outside top-level fenced examples.
 
     Scan original lines and retain regex offsets; neither code examples nor
@@ -203,6 +195,8 @@ def _task_headings(text: str) -> list[re.Match[str]]:
             if delimiter is None:
                 headings.append(heading)
             heading = next(matches, None)
+    if require_closed and delimiter is not None:
+        raise MarkdownProviderError("Close all code fences. The task file is unchanged.")
     return headings
 
 
@@ -337,6 +331,7 @@ def _section_to_task(section: _Section) -> Task:
 
     return Task(
         id=section.id,
+        parent_id=section.meta.get("parent"),
         title=section.title,
         body=section.body,
         state=state,
@@ -406,7 +401,7 @@ def _atomic_write(path: Path, content: str, *, newline: str | None = None) -> No
         raise
 
 
-class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
+class MarkdownIssueProvider(AbstractTaskProvider):
     """Task provider backed by a single central markdown file.
 
     Configuration (``provider.settings`` in ``.wade.yml``):
@@ -429,14 +424,12 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         self,
         config: ProviderConfig | None = None,
         project_root: Path | None = None,
-        github_provider: GitHubProvider | None = None,
     ) -> None:
-        """Build a provider rooted at ``project_root`` with PR delegation wired."""
+        """Build a provider rooted at ``project_root``."""
         super().__init__(config)
         self._project_root = project_root or Path.cwd()
         self._path = self._resolve_path()
         self._auto_commit = _coerce_bool(self._config.settings.get("auto_commit", False))
-        self._init_pr_delegate(github_provider)
 
     # --- Path resolution ---
 
@@ -491,23 +484,33 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         with file_lock(self._path):
             yield
 
-    def _persist(self, prelude: str, sections: list[_Section]) -> None:
+    def _persist(
+        self, prelude: str, sections: list[_Section], *, edited: _Section | None = None
+    ) -> None:
         """Reassemble the file from prelude + sections and write atomically."""
         if not prelude and not sections:
             self._write_text(DEFAULT_FILE_HEADER)
             return
 
-        body_parts: list[str] = []
-        if prelude.strip():
-            body_parts.append(prelude.rstrip() + "\n")
-        elif sections:
-            # Ensure file always has at least the default header.
-            body_parts.append(DEFAULT_FILE_HEADER.rstrip() + "\n")
-
+        buffer = io.StringIO(newline=None)
+        header = prelude if prelude.strip() else DEFAULT_FILE_HEADER
+        buffer.write(header.rstrip() + "\n")
+        starts = []
         for section in sections:
-            body_parts.append("\n" + _format_section(section))
+            buffer.write("\n")
+            starts.append(buffer.tell())
+            buffer.write(_format_section(section))
 
-        self._write_text("".join(body_parts))
+        # Compare boundaries. A pasted heading with the same ID can hide the real
+        # task inside a code fence while leaving the list of IDs unchanged.
+        text = buffer.getvalue()
+        # An old unmatched fence in the final entry needn't block unrelated work.
+        headings = _task_headings(text, require_closed=bool(sections and edited is sections[-1]))
+        if [heading.start() for heading in headings] != starts:
+            raise MarkdownProviderError(
+                "Check issue headings and code fences. The task file is unchanged."
+            )
+        self._write_text(text)
 
     # --- Section helpers ---
 
@@ -612,15 +615,55 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
                 span=(0, 0),
             )
             sections.append(section)
-            self._persist(prelude, sections)
+            self._persist(prelude, sections, edited=section)
 
         logger.info("markdown.task_created", task_id=new_id, title=title, path=str(self._path))
         return _section_to_task(section)
 
+    def create_planned(self, title: str, body: str, estimate: str, parent: str | None) -> Task:
+        """Append one verified task, keeping existing bytes and the Git index intact."""
+        with self._lock():
+            raw = self._path.read_bytes().decode() if self._path.exists() else DEFAULT_FILE_HEADER
+            sections = _parse_sections(raw.replace("\r\n", "\n").replace("\r", "\n"))
+            meta = {"state": "open", "labels": "complexity:" + estimate}
+            if parent:
+                if _section_to_task(self._find_section(sections, parent)).state == TaskState.CLOSED:
+                    raise MarkdownProviderError("The parent is closed.")
+                meta["parent"] = parent
+            member = _Section(
+                id=self._generate_id(sections),
+                title=title,
+                meta=meta,
+                body=body.rstrip(),
+                span=(0, 0),
+            )
+            added = _format_section(member)
+            ending = "\r\n" if "\r\n" in raw else "\n"
+            text = (
+                raw + (ending if raw.endswith("\n") else ending * 2) + added.replace("\n", ending)
+            )
+            checked = _parse_sections(text.replace("\r\n", "\n").replace("\r", "\n"))
+            if len(checked) != len(sections) + 1 or _section_to_task(
+                checked[-1]
+            ) != _section_to_task(member):
+                raise MarkdownProviderError(
+                    "Check issue headings or unclosed fences in the plan or tracker."
+                )
+            _atomic_write(self._path, text, newline="")
+            return _section_to_task(member)
+
     def read_task(self, task_id: str) -> Task:
         """Return the task with the given ID. Raises ``TaskNotFoundError`` if absent."""
         _, sections = self._load_sections()
-        return _section_to_task(self._find_section(sections, task_id))
+        return self._with_children(self._find_section(sections, task_id), sections)
+
+    @staticmethod
+    def _with_children(section: _Section, sections: list[_Section]) -> Task:
+        task = _section_to_task(section)
+        children = [_section_to_task(s) for s in sections if s.meta.get("parent") == section.id]
+        task.subtask_ids = [c.id for c in children]
+        task.has_open_children = any(c.state != TaskState.CLOSED for c in children)
+        return task
 
     def _is_not_found_error(self, error: Exception) -> bool:
         """Tell ``read_task_or_none`` that ``TaskNotFoundError`` means "not found"."""
@@ -631,17 +674,26 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
         task_id: str,
         body: str | None = None,
         title: str | None = None,
+        *,
+        expected: Task | None = None,
+        comment: str | None = None,
     ) -> Task:
-        """Rewrite the section's title and/or body, preserving everything else."""
+        """Compare and apply a body replacement and comment in one file write."""
         with self._lock():
             prelude, sections = self._load_sections()
             section = self._find_section(sections, task_id)
+            if expected is not None and self._with_children(section, sections) != expected:
+                raise MarkdownProviderError("The task changed. Review it again before updating.")
             if title is not None:
                 section.title = title.strip()
             if body is not None:
-                section.body = body.rstrip()
-            self._persist(prelude, sections)
-        return _section_to_task(section)
+                section.body = body.lstrip("\r\n").rstrip()
+            if comment is not None:
+                timestamp = datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
+                added = f"### Comment — {timestamp}\n\n{comment.rstrip()}"
+                section.body = "\n\n".join(filter(None, (section.body.rstrip(), added)))
+            self._persist(prelude, sections, edited=section)
+        return self._with_children(section, sections)
 
     def close_task(self, task_id: str, reason: CloseReason | None = None) -> Task:
         """Close only this task's metadata while preserving user bytes and staging.
@@ -703,13 +755,7 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
 
     def comment_on_task(self, task_id: str, body: str) -> None:
         """Append a timestamped ``### Comment`` block to the task body."""
-        with self._lock():
-            prelude, sections = self._load_sections()
-            section = self._find_section(sections, task_id)
-            timestamp = datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
-            comment_block = f"\n\n### Comment — {timestamp}\n\n{body.rstrip()}"
-            section.body = (section.body.rstrip() + comment_block).strip()
-            self._persist(prelude, sections)
+        self.update_task(task_id, comment=body)
 
     # --- Label management ---
 
@@ -747,46 +793,3 @@ class MarkdownIssueProvider(GitHubPRDelegateMixin, AbstractTaskProvider):
                     self._persist(prelude, sections)
         except TaskNotFoundError:
             logger.warning("markdown.label_remove_failed", task_id=task_id, label=label_name)
-
-    # --- Parent / tracking-issue detection ---
-
-    def find_parent_issue(self, task_id: str, label: str | None = None) -> str | None:
-        """Locate the tracking issue that lists ``task_id`` as a child.
-
-        Scans every section's body for checklist refs of the form
-        ``- [ ] #<id>`` (checked or unchecked) and returns the first
-        matching section's id. Optionally filter to sections carrying
-        ``label`` (e.g., ``feature-plan``) to avoid spurious matches
-        from unrelated issues that happen to reference ``task_id``.
-        """
-        _, sections = self._load_sections()
-        for section in sections:
-            if label:
-                labels = _split_labels(section.meta.get("labels", ""))
-                if label not in labels:
-                    continue
-            if section.id == task_id:
-                continue
-            children = parse_tracking_child_ids(
-                section.body, include_checked=True, provider=ProviderID.MARKDOWN
-            )
-            if task_id in children:
-                return section.id
-        return None
-
-    # --- Project board operations ---
-
-    def move_to_in_progress(self, task_id: str) -> bool:
-        """Flip the task's state to ``in_progress``. Returns ``False`` if missing."""
-        try:
-            with self._lock():
-                prelude, sections = self._load_sections()
-                section = self._find_section(sections, task_id)
-                section.meta["state"] = TaskState.IN_PROGRESS.value
-                self._persist(prelude, sections)
-            logger.info("markdown.moved_to_in_progress", task_id=task_id)
-            return True
-        except TaskNotFoundError:
-            return False
-
-    # PR-review operations are inherited from GitHubPRDelegateMixin.

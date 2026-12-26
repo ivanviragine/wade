@@ -1,0 +1,350 @@
+"""Single-controller delivery records, stored outside the writer's checkout."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from wade.models.continuity import PullRequestKey, TaskKey
+from wade.models.recipe import ReviewChoice, Scaffold
+from wade.models.run import (
+    Attempt,
+    PlanRun,
+    PublishedReview,
+    Pull,
+    ReviewReport,
+    ReviewRequest,
+    Run,
+)
+from wade.services import jobs, requirements
+from wade.utils import safe_state
+from wade.utils.filelock import file_lock
+
+_RUNS = ("delivery", "runs")
+_PLANS = ("delivery", "plans")
+_REVIEWS = ("delivery", "published")
+_MAX_RUN = 8 * 1024 * 1024
+
+
+class DeliveryError(ValueError):
+    """An actionable stop without dropping the saved work."""
+
+
+def load(common: Path, run_id: str) -> Run:
+    try:
+        raw = safe_state.read_state_file_strict(common, _RUNS, run_id + ".json", max_bytes=_MAX_RUN)
+        run = Run.model_validate_json(raw)
+    except (safe_state.StateFileError, ValidationError):
+        raise DeliveryError(f"Cannot read delivery {run_id}. Check the saved record.") from None
+    if run.id != run_id or run.common != common:
+        raise DeliveryError("Delivery identity changed. Check the registered checkout.")
+    return run
+
+
+def history(common: Path) -> list[Run]:
+    try:
+        files = safe_state.list_state_files_strict(common, _RUNS)
+    except safe_state.StateFileError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return []
+        raise DeliveryError("Cannot read delivery history in this checkout.") from exc
+    runs = [load(common, name[:-5]) for name in files if name.endswith(".json")]
+    return sorted(runs, key=lambda r: r.updated, reverse=True)
+
+
+def claims_pr(run: Run, pr: Pull) -> bool:
+    """A known number awaiting its first readback reserves the run for resume only."""
+    return run.matches_pr(pr) or (
+        run.phase != "published" and run.pr == pr.key and run.publication.confirmed is None
+    )
+
+
+def pr_runs(common: Path, pr: Pull, saved: list[Run] | None = None) -> Iterator[Run]:
+    return (run for run in (history(common) if saved is None else saved) if claims_pr(run, pr))
+
+
+def plan(common: Path, plan_id: str) -> PlanRun | None:
+    if not re.fullmatch(r"[a-f0-9]{32}", plan_id):
+        raise DeliveryError("Use the plan ID printed by wade plan.")
+    try:
+        raw = safe_state.read_state_file_strict(
+            common, _PLANS, plan_id + ".json", max_bytes=_MAX_RUN
+        )
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("Expected a saved plan")
+        texts = data.pop("document_texts", {})
+        if not isinstance(texts, dict):
+            raise ValueError("Invalid document index")
+        result = PlanRun.model_validate(data, context=texts)
+    except (safe_state.StateFileError, ValueError) as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return None
+        raise DeliveryError("Cannot read the saved plan. Inspect its checkout.") from None
+    if result.id != plan_id or result.common != common:
+        raise DeliveryError("The plan belongs to another repository.")
+    return result
+
+
+def plan_stamp(common: Path, plan_id: str) -> tuple[int, int] | None:
+    """Changes with every save, which replaces the file."""
+    try:
+        found = (common / ".wade" / Path(*_PLANS) / (plan_id + ".json")).lstat()
+    except OSError:
+        return None
+    return found.st_ino, found.st_mtime_ns
+
+
+def plans(common: Path) -> list[PlanRun]:
+    try:
+        files = safe_state.list_state_files_strict(common, _PLANS)
+    except safe_state.StateFileError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return []
+        raise DeliveryError("Cannot read this repository's saved plans.") from exc
+    items = [
+        p for f in files if re.fullmatch(r"[a-f0-9]{32}\.json", f) and (p := plan(common, f[:-5]))
+    ]
+    return sorted(items, key=lambda p: p.updated, reverse=True)
+
+
+def scaffold(
+    history: list[PlanRun], origin: str, key: TaskKey, base: str | None
+) -> Scaffold | None:
+    """Replanning replaces the proposal, not ownership of an existing draft."""
+    for plan in history:
+        progress = plan.publication
+        if plan.origin == origin and progress and progress.complete:
+            for name, draft in progress.drafts.items():
+                if progress.created[name] == key and draft.base == base:
+                    return draft
+    return None
+
+
+def _encode(run: Run | PlanRun) -> bytes:
+    if isinstance(run, PlanRun) and (texts := requirements.texts(run.requirements, run.tasks)):
+        # Proposals, accepted tasks and publication progress can refer to the same blob.
+        data = run.model_dump(mode="json", context="preview")
+        data["document_texts"] = texts
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+    return run.model_dump_json().encode()
+
+
+def save(run: Run | PlanRun) -> None:
+    run.updated = datetime.now(UTC)
+    if run.controller is None:
+        run.job = None
+    if not safe_state.atomic_write_state_file(
+        run.common,
+        _PLANS if isinstance(run, PlanRun) else _RUNS,
+        run.id + ".json",
+        _encode(run),
+        max_bytes=_MAX_RUN,
+    ):
+        raise DeliveryError(
+            "Cannot save delivery progress. Check the Git directory and disk space."
+        )
+
+
+def alive(pid: int | None) -> bool:
+    if not pid:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def own(record: Run | PlanRun) -> None:
+    """Make this process the only one that advances the work. Save it afterwards."""
+    record.controller = os.getpid()
+    record.job = jobs.attach(record)
+
+
+def controller_alive(record: Run | PlanRun) -> bool:
+    """A browser job also holds a lock, which a reused PID after a restart cannot."""
+    return alive(record.controller) and (record.job is None or jobs.held(record.common, record.job))
+
+
+def busy(run: Run) -> bool:
+    return controller_alive(run) or alive(run.writer)
+
+
+def _same_pr(left: Run, right: Run) -> bool:
+    if left.pr is None or left.pr != right.pr:
+        return False
+    # A number is still reserved until the initial publication is confirmed.
+    a, b = left.publication.confirmed, right.publication.confirmed
+    return a is None or b is None or a.node_id == b.node_id
+
+
+def conflict(proposal: Run) -> Run | None:
+    for other in history(proposal.common):
+        if other.phase == "published" and not busy(other):
+            continue
+        if (
+            other.branch == proposal.branch
+            or other.destination_branch == proposal.destination_branch
+            or other.checkout == proposal.checkout
+            or other.preview.key == proposal.preview.key
+            or _same_pr(proposal, other)
+        ):
+            return other
+    return None
+
+
+def claim(run: Run, *, resume: bool = False) -> Run:
+    """Serialize just the claim. Independent branches can use the same base."""
+    with file_lock(run.common / ".wade/delivery", create_parent=False):
+        other = conflict(run)
+        if other and not (resume and other.id == run.id and not busy(other)):
+            return other
+        if resume:
+            if other is None or other.updated != run.updated:
+                raise DeliveryError("The run changed. Review its latest progress before resuming.")
+            run.writer = None
+        own(run)
+        save(run)
+        return run
+
+
+def _read_budget(home: Path, key: str) -> PublishedReview | None:
+    try:
+        raw = safe_state.read_state_file_strict(home, _REVIEWS, key, max_bytes=_MAX_RUN)
+        return PublishedReview.model_validate_json(raw)
+    except safe_state.StateFileError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return None
+        raise DeliveryError("Cannot verify the PR's existing review allowance.") from exc
+    except ValidationError:
+        raise DeliveryError("Cannot verify the PR's existing review allowance.") from None
+
+
+def saved_budget(run: Run) -> PublishedReview | None:
+    """Offline views need the same PR identity as a live review."""
+    pull = run.publication.confirmed
+    return pr_budget(pull, None) if pull and pull.key == run.pr else None
+
+
+def pr_budget(
+    pr: PullRequestKey | Pull,
+    choice: ReviewChoice | None,
+    *,
+    spend_on: str | None = None,
+    report: ReviewReport | None = None,
+    request: ReviewRequest | None = None,
+    attempt: Attempt | None = None,
+    extend: bool = False,
+) -> PublishedReview:
+    """Remember the first PR limit and recipients, even across separate clones."""
+    node_id = None
+    if isinstance(pr, Pull):
+        node_id, pr = pr.node_id, pr.key
+    reading = choice is None and spend_on is None and not report and not request and not attempt
+    home = Path.home()
+    key = hashlib.sha256(pr.model_dump_json().encode()).hexdigest() + ".json"
+    with file_lock(home / ".wade" / Path(*_REVIEWS) / key, create_parent=False):
+        budget = _read_budget(home, key)
+        if budget and budget.pr == pr and node_id and budget.node_id != node_id:
+            # A reused address or an old record without an ID cannot identify this PR.
+            # Preserve that record and serialize both files under the address lock.
+            key = hashlib.sha256(f"{key}:{node_id}".encode()).hexdigest() + ".json"
+            budget = _read_budget(home, key)
+        if budget is None:
+            budget = PublishedReview(
+                pr=pr,
+                node_id=node_id,
+                limit=choice.max_rounds if choice else 0,
+                reviewers=choice.reviewers if choice else (),
+                bots=choice.bots if choice else (),
+                automatic=choice.automatic if choice else (),
+                magoo_profile=choice.profile if choice and choice.runner == "magoo" else None,
+                magoo_expected=bool(choice and choice.runner == "magoo" and not choice.optional),
+            )
+        if budget.pr != pr or (node_id and budget.node_id != node_id):
+            raise DeliveryError("The review record belongs to another PR.")
+        if reading:
+            return budget  # A lookup cannot establish the initial allowance.
+        if (spend_on is not None or request or attempt) and (
+            not choice
+            or choice.reviewers != budget.reviewers
+            or choice.bots != budget.bots
+            or choice.automatic != budget.automatic
+            or choice.profile != budget.magoo_profile
+        ):
+            raise DeliveryError("Review recipients changed. Confirm the new request first.")
+        if request:
+            # Reserve each external operation before sending. Multiple people and
+            # bot requests for this head together spend just one round.
+            allowed = (
+                set(budget.bots) - set(budget.automatic) if request.bot else set(budget.reviewers)
+            )
+            if not request.recipients or not allowed.issuperset(request.recipients):
+                raise DeliveryError("Unexpected recipient for this review.")
+            same = [r for r in budget.requests if r.head == request.head]
+            if any(
+                r.bot == request.bot and set(r.recipients).intersection(request.recipients)
+                for r in same
+            ):
+                raise DeliveryError("Already requested. Refresh the PR to see the result.")
+            if not same:
+                spend_on = request.head
+            budget = budget.model_copy(update={"requests": (*budget.requests, request)})
+        if attempt:
+            if not attempt.magoo or not budget.magoo_profile or attempt.stage != "pr_review":
+                raise DeliveryError("Cannot verify the Magoo PR attempt.")
+            prior = budget.attempts[-1] if budget.attempts else None
+            if attempt.outcome == "running":
+                if attempt.round != len(budget.heads) + 1 or (
+                    prior
+                    and prior.outcome == "running"
+                    and prior.magoo
+                    and alive(prior.magoo.owner)
+                ):
+                    raise DeliveryError("Another review started. Refresh the PR.")
+                spend_on = attempt.head
+                budget = budget.model_copy(update={"attempts": (*budget.attempts, attempt)})
+            else:
+                if not prior or prior.id != attempt.id or prior.outcome != "running":
+                    raise DeliveryError("This PR review is no longer pending.")
+                budget = budget.model_copy(update={"attempts": (*budget.attempts[:-1], attempt)})
+                if attempt.outcome == "cancelled":
+                    # A rejected preview releases this reservation, including
+                    # any extra round approved just for this invocation.
+                    budget = budget.model_copy(
+                        update={"heads": budget.heads[:-1], "limit": budget.limit - int(extend)}
+                    )
+        if spend_on is not None:
+            if not attempt and spend_on in budget.heads:
+                raise DeliveryError("A review is already recorded for this head.")
+            if extend and len(budget.heads) == budget.limit:
+                budget = budget.model_copy(update={"limit": budget.limit + 1})
+            if len(budget.heads) >= budget.limit:
+                raise DeliveryError(
+                    "No PR review rounds remain. Review the limit before extending it."
+                )
+            budget = budget.model_copy(update={"heads": (*budget.heads, spend_on)})
+        if report:
+            if report.head not in budget.heads:
+                raise DeliveryError("No PR review was recorded for that commit.")
+            previous = next((r for r in budget.reports if r.id == report.id), None)
+            if previous and previous != report:
+                raise DeliveryError("A PR review report changed after it was recorded.")
+            if not previous:
+                budget = budget.model_copy(update={"reports": (*budget.reports, report)})
+        data = budget.model_dump_json().encode()
+        if len(data) > _MAX_RUN or not safe_state.atomic_write_state_file(
+            home, _REVIEWS, key, data
+        ):
+            raise DeliveryError("Could not record the PR review allowance.")
+        return budget

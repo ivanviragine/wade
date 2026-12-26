@@ -12,8 +12,15 @@ import contextlib
 import errno
 import os
 import stat
+import sys
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
+
+if sys.platform != "win32":
+    import fcntl
+else:  # pragma: no cover -- exercised only on Windows
+    fcntl = None
 
 MAX_STATE_FILE_BYTES = 256 * 1024
 _OPEN_SUPPORTS_DIR_FD = os.open in os.supports_dir_fd
@@ -321,6 +328,57 @@ def state_directory_present(root: Path, directories: tuple[str, ...]) -> bool:
         return observed
     finally:
         _close(parent_fd)
+
+
+@contextlib.contextmanager
+def hold_state_file(root: Path, directories: tuple[str, ...], filename: str) -> Iterator[None]:
+    """Own a private file until this block or the process ends.
+
+    Unlike a short lock in the temp folder, this survives temp cleanup during a
+    session of several days. A child process never inherits it.
+    """
+    dir_fd = _open_nested(root, directories, create=True)
+    fd: int | None = None
+    try:
+        if dir_fd is None or fcntl is None:
+            raise StateFileUnsafeError("Cannot own this work. Check the .wade directory.")
+        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+        for attempt in range(5):
+            try:
+                fd = os.open(filename, flags, 0o600, dir_fd=dir_fd)
+                break
+            except OSError as exc:
+                # macOS can report a missing file when two processes create it at once.
+                if attempt == 4 or not isinstance(exc, FileNotFoundError):
+                    raise StateFileUnsafeError(
+                        "Cannot own this work. Check the .wade directory."
+                    ) from exc
+        assert fd is not None
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        _close(fd)
+        _close(dir_fd)
+
+
+def state_file_held(root: Path, directories: tuple[str, ...], filename: str) -> bool:
+    """Whether a live process owns the file. Safe from a read-only sandbox."""
+    dir_fd = _open_nested(root, directories, create=False)
+    if dir_fd is None or fcntl is None:
+        return False
+    fd: int | None = None
+    try:
+        fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+        # A shared probe cannot make another reader mistake it for the owner.
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    finally:
+        _close(fd)
+        _close(dir_fd)
 
 
 def atomic_write_state_file(

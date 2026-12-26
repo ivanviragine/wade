@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shlex
 import stat
 import subprocess
 import uuid
@@ -83,6 +82,23 @@ def remote_ref_exists(repo_root: Path, branch_name: str, remote: str = "origin")
         check=False,
     )
     return result.returncode == 0
+
+
+def branch_names(repo_root: Path) -> tuple[str, ...]:
+    """Name the local and ``origin`` branches once each. Reads refs without fetching."""
+    result = _run_git(
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/heads",
+        "refs/remotes/origin",
+        cwd=repo_root,
+        check=False,
+    )
+    names = {
+        ref.removeprefix("refs/heads/").removeprefix("refs/remotes/origin/")
+        for ref in result.stdout.splitlines()
+    }
+    return tuple(sorted(names - {"HEAD"}))
 
 
 def resolve_start_point(repo_root: Path, base_branch: str) -> str | None:
@@ -302,6 +318,12 @@ def reset_worktree_hard(worktree_path: Path, start_point: str) -> None:
     _run_git("reset", "--hard", "--no-recurse-submodules", destination, cwd=worktree_path)
 
 
+def scaffold_object(repo_root: Path, parent: str, message: str) -> str:
+    """Create the empty commit without taking ownership of a local branch."""
+    tree = _run_git("rev-parse", f"{parent}^{{tree}}", cwd=repo_root).stdout.strip()
+    return _run_git("commit-tree", tree, "-p", parent, "-m", message, cwd=repo_root).stdout.strip()
+
+
 def create_scaffold_commit(
     repo_root: Path,
     branch_name: str,
@@ -321,11 +343,8 @@ def create_scaffold_commit(
         GitError: If the branch does not exist or plumbing commands fail.
     """
     log.info("branch.scaffold_commit", branch=branch_name)
-    tree = _run_git("rev-parse", f"{branch_name}^{{tree}}", cwd=repo_root).stdout.strip()
     parent = _run_git("rev-parse", branch_name, cwd=repo_root).stdout.strip()
-    commit = _run_git(
-        "commit-tree", tree, "-p", parent, "-m", message, cwd=repo_root
-    ).stdout.strip()
+    commit = scaffold_object(repo_root, parent, message)
     _run_git("update-ref", f"refs/heads/{branch_name}", commit, cwd=repo_root)
 
 
@@ -482,41 +501,6 @@ def live_remote_head_exists(repo_root: Path, branch_name: str, remote: str = "or
     ):
         raise GitError(f"Malformed or ambiguous live remote response for {ref}: {result.stdout!r}")
     return True
-
-
-def preserve_and_align_branch(
-    repo_root: Path, branch_name: str, old_oid: str, selected_oid: str
-) -> str | None:
-    """Atomically preserve the observed tip and CAS-align a reserved branch.
-
-    Call only after Git has reserved this branch in the new recovery worktree.
-    A lock/CAS failure is never retried here: a changed tip needs fresh preparation.
-    """
-    ref = f"refs/heads/{branch_name}"
-    _run_git("check-ref-format", ref, cwd=repo_root)
-    for oid in (old_oid, selected_oid):
-        if len(oid) not in (40, 64) or any(c not in "0123456789abcdef" for c in oid):
-            raise GitError("Recovery requires full commit object identities")
-    if old_oid == selected_oid:
-        commands = f"start\nverify {ref} {old_oid}\nprepare\ncommit\n"
-        backup = None
-    else:
-        backup = f"refs/wade/recovery/{branch_name}/{old_oid}"
-        existing = resolve_ref_commit(repo_root, backup)
-        if existing is not None and existing != old_oid:
-            raise GitError(f"Recovery ref {backup} does not preserve the expected tip {old_oid}")
-        preserve = (
-            f"verify {backup} {old_oid}" if existing is not None else f"create {backup} {old_oid}"
-        )
-        commands = f"start\n{preserve}\nupdate {ref} {selected_oid} {old_oid}\nprepare\ncommit\n"
-    _run_git("update-ref", "--no-deref", "--stdin", cwd=repo_root, input_text=commands)
-    return backup
-
-
-def recovery_branch_command(repo_root: Path, backup_ref: str) -> str:
-    """Quote a non-forcing command that makes a preserved tip an ordinary branch."""
-    name = "recovered-" + backup_ref.rsplit("/", 1)[-1][:12]
-    return shlex.join(["git", "-C", str(repo_root), "branch", name, backup_ref])
 
 
 class ReviewTrackingError(GitError):

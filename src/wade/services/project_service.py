@@ -11,9 +11,7 @@ from functools import cmp_to_key
 from pathlib import Path
 from urllib.parse import urlparse
 
-from wade.config.loader import load_config
 from wade.git import repo
-from wade.models.config import ProjectConfig
 from wade.models.project import (
     PROJECT_COLUMNS,
     GitHubProjectsConfig,
@@ -34,7 +32,11 @@ from wade.models.project import (
     ProjectSyncOperation,
     ProjectValue,
 )
+from wade.models.recipe import DeliveryConfig
 from wade.providers.github_projects import GitHubProjectsProvider
+from wade.services import approval, project_tasks
+from wade.services.project_setup import SETUP_ERRORS
+from wade.ui.console import literal
 
 _QUANTUM = Decimal("0.000001")
 
@@ -536,6 +538,28 @@ def _canonical(snapshot: ProjectSnapshot) -> str:
     return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
 
+def _github_hostname(cwd: Path) -> str | None:
+    """Read the explicit gh host or infer it from origin."""
+    if host := os.environ.get("GH_HOST"):
+        return host
+
+    remote_url = repo.get_remote_url(cwd)
+    if not remote_url:
+        return None
+
+    if parsed := urlparse(remote_url).hostname:
+        return parsed
+
+    # Git commonly stores SSH remotes in scp-like form, e.g.
+    # ``git@ghe.example.com:org/repo.git``.  ``urlparse`` deliberately does
+    # not recognize that as a URL, so extract its hostname separately.
+    scp_target = remote_url.rsplit("@", maxsplit=1)[-1]
+    host, separator, _path = scp_target.partition(":")
+    if separator and host and "/" not in host:
+        return host
+    return None
+
+
 def _repository(cwd: Path, hostname: str) -> str:
     remote = repo.get_remote_url(cwd) or ""
     parsed = urlparse(remote)
@@ -557,12 +581,15 @@ def execute(
     request: ProjectRequest,
     *,
     cwd: Path | None = None,
-    project_config: ProjectConfig | None = None,
+    project_config: DeliveryConfig | None = None,
     provider: GitHubProjectsProvider | None = None,
 ) -> ProjectResult:
     """Orchestrate read-only evaluation or explicit, verified sequential numeric writes."""
     cwd = cwd or Path.cwd()
-    settings = project_config or load_config(cwd)
+    try:
+        settings = project_config or project_tasks.settings(cwd)
+    except SETUP_ERRORS as exc:
+        raise ProjectError(str(exc)) from None
     if settings.provider.name != "github":
         raise ProjectError("Project commands currently require provider.name: github.")
     config = settings.github_projects or GitHubProjectsConfig()
@@ -571,8 +598,6 @@ def execute(
         raise ProjectError(
             "Configure github_projects.target or supply complete --owner/--owner-kind/--number."
         )
-    from wade.services.check_service import _github_hostname
-
     inferred_host = _github_hostname(cwd) or "github.com"
     hostname = target.hostname or inferred_host
     if os.environ.get("GH_HOST") and hostname != os.environ["GH_HOST"]:
@@ -627,6 +652,19 @@ def execute(
         raise ProjectError(
             "Apply requires project write permission; dry-run needs only read access."
         )
+    edits = [op for op in result.operations if op.status == "planned"]
+    if edits:
+        details = "\n".join(
+            f"{literal(op.identity)} · {literal(op.field)} {op.old} → {op.new}" for op in edits
+        )
+        board = literal(snapshot.project.url)
+        prompt = f"Apply {len(edits)} numeric changes on {board}?\n{details}"
+        if not approval.can_confirm():
+            raise ProjectError(
+                prompt + "\nRun the same wade project sync --apply command in a separate terminal."
+            )
+        if not approval.confirm_action(prompt, "wade project sync --apply"):
+            raise ProjectError("Cancelled. No board values changed.")
     fresh_schema = provider.schema(target, multi_select=multi)
     fresh = provider.snapshot(fresh_schema, required, labels=labels, assignees=assignees)
     if _canonical(fresh) != _canonical(snapshot):

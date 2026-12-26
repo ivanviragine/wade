@@ -69,6 +69,12 @@ class ProjectTarget(ProjectModel):
         return value.lower() if value else value
 
 
+class StatusBoard(ProjectTarget, frozen=True):
+    """A single project-owned field. Independent of ranking and numeric sync."""
+
+    field: str = Field(default="Status", min_length=1, pattern=r"\S")
+
+
 class ProjectOptionRef(ProjectModel):
     id: str | None = Field(default=None, min_length=1)
     name: str | None = Field(default=None, min_length=1)
@@ -246,6 +252,22 @@ class ProjectOption(ProjectModel):
     name: str
 
 
+class BoardPosition(ProjectModel, frozen=True):
+    """All identities needed to recheck an existing issue card and its selection."""
+
+    project_id: str
+    issue_id: str
+    item_id: str
+    field_id: str
+    option_id: str | None
+    options: tuple[ProjectOption, ...]
+    writable: bool
+
+    def option(self, name: str) -> ProjectOption | None:
+        matches = [v for v in self.options if v.name.casefold() == name.casefold()]
+        return matches[0] if len(matches) == 1 else None
+
+
 class ProjectField(ProjectModel):
     id: str
     name: str
@@ -360,6 +382,19 @@ class ProjectResult(ProjectModel):
 class ProjectSchema(ProjectModel):
     project: ProjectDescriptor
     fields: list[ProjectField]
+
+    def status_field(self, name: str) -> ProjectField:
+        matches = [field for field in self.fields if field.name == name]
+        if (
+            len(matches) != 1
+            or matches[0].type != "SINGLE_SELECT"
+            or matches[0].is_issue_field is not False
+        ):
+            raise ValueError("Choose one project-owned single-select field by its exact name.")
+        field = matches[0]
+        if len({o.name.casefold() for o in field.options}) != len(field.options):
+            raise ValueError("Several board choices share a name. Rename them before connecting.")
+        return field
 
 
 class ProjectError(Exception):

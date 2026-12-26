@@ -13,10 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from wade.config.loader import load_config
 from wade.models.project import ProjectRequest, ProjectResult
 from wade.providers.github_projects import GitHubProjectsProvider
 from wade.services.project_service import execute
+from wade.services.project_tasks import settings as project_settings
 
 pytestmark = [
     pytest.mark.live_gh,
@@ -54,7 +54,7 @@ def test_live_wade_numeric_apply_and_idempotent_rerun() -> None:
     assert any(operation.status == "planned" for operation in preview.operations), (
         "Disposable fixture must require an actual numeric update."
     )
-    settings = load_config(cwd)
+    settings = project_settings(cwd)
     provider = GitHubProjectsProvider(cwd, preview.project.hostname)
     attempts: list[ProjectResult] = []
     apply_pending = False

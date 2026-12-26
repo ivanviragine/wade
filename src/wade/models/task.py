@@ -5,8 +5,11 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from enum import StrEnum
+from itertools import pairwise
 from pathlib import Path
 
+from markdown_it import MarkdownIt
+from markdown_it.tree import SyntaxTreeNode
 from pydantic import BaseModel, Field, model_validator
 
 
@@ -17,6 +20,11 @@ class Complexity(StrEnum):
     MEDIUM = "medium"
     COMPLEX = "complex"
     VERY_COMPLEX = "very_complex"
+
+
+class TaskDependency(BaseModel, frozen=True):
+    task: str
+    depends_on: str
 
 
 class TaskState(StrEnum):
@@ -103,32 +111,52 @@ class Task(BaseModel):
     complexity: Complexity | None = None
     labels: list[Label] = []
     url: str | None = None
+    # The workspace's own name for a ClickUp task. Saved records keep only the exact ID.
+    custom_id: str | None = Field(None, exclude=True)
     parent_id: str | None = None
     subtask_ids: list[str] = []
+    has_open_children: bool = False
+    has_open_blockers: bool = False
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
+    @property
+    def blocked(self) -> bool:
+        return self.has_open_blockers or any(
+            label.name.casefold() == "blocked" for label in self.labels
+        )
+
+    @property
+    def keep_open(self) -> bool:
+        return self.has_open_children or self.blocked
+
+
+# Only block structure and the original field text matter for task metadata.
+_TASK_BLOCKS = MarkdownIt("commonmark").disable("inline")
+
 
 def parse_complexity_from_body(body: str) -> Complexity | None:
-    """Parse a ``## Complexity`` section from markdown body text.
-
-    Scans the body for a ``## Complexity`` heading and matches the first word
-    against known complexity levels (easy, medium, complex, very_complex).
-    """
-    in_section = False
-    for line in body.split("\n"):
-        stripped = line.strip()
-        if stripped.lower().startswith("## complexity"):
-            in_section = True
+    """Read the first word under a top-level ## Complexity heading."""
+    if "complexity" not in body.lower():
+        return None
+    blocks = SyntaxTreeNode(_TASK_BLOCKS.parse(body)).children
+    # A GitHub issue template can leave hidden instructions above the answer.
+    visible = (
+        block
+        for block in blocks
+        if not (block.type == "html_block" and block.content.lstrip().startswith("<!--"))
+    )
+    for heading, value in pairwise(visible):
+        if (
+            heading.type != "heading"
+            or heading.markup != "##"
+            or heading.children[0].content.lower() != "complexity"
+            or value.type != "paragraph"
+        ):
             continue
-        if in_section:
-            if stripped.startswith("## "):
-                break  # Next section
-            text = stripped.lower()
-            if text:
-                match = re.match(r"(easy|medium|complex|very_complex)", text)
-                if match:
-                    return Complexity(match.group(1))
+        match = re.match(r"(easy|medium|complex|very_complex)\b", value.children[0].content.lower())
+        if match:
+            return Complexity(match[1])
     return None
 
 
@@ -145,22 +173,14 @@ def parse_base_branch_from_body(body: str) -> str | None:
     Scans for a ``## Base Branch`` heading (case-insensitive) and returns the
     first non-empty line beneath it, with surrounding backticks/quotes/whitespace
     stripped. Returns ``None`` when the section is absent or holds no non-empty
-    value — both mean "use the configured main branch".
-
-    The value is intentionally **not** split on internal whitespace: a malformed
-    entry like ``feature x`` is returned verbatim so
-    :func:`wade.utils.plan_validation.validate_plan_dir` can flag it as an error,
-    rather than being silently truncated to a valid-looking ``feature``.
+    value. Leave internal whitespace intact so an invalid branch name such
+    as ``feature x`` cannot select ``feature`` by accident.
     """
     in_section = False
     for line in body.split("\n"):
         stripped = line.strip()
         if stripped.startswith("## "):
-            # Match the heading EXACTLY, mirroring PlanFile.sections' parser. A
-            # prefix match ("## base branch"...) would misread an unrelated
-            # "## Base Branch Notes" heading as a declaration — and since
-            # validate_plan_dir keys its empty-section check on the exact
-            # "base branch" section name, that misparse would slip through (#376).
+            # Leave unrelated headings such as "Base Branch Notes" alone.
             if stripped[3:].strip().lower() == "base branch":
                 in_section = True
                 continue

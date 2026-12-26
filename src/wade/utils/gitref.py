@@ -1,14 +1,4 @@
-"""Lightweight git ref-name validation (no subprocess).
-
-A pure, import-cheap approximation of ``git check-ref-format`` used to validate a
-user-declared plan base branch before it ever reaches ``git``/``gh``. It is
-deliberately conservative: it rejects clearly-malformed refs (whitespace,
-forbidden characters, bad boundaries) so a bad value fails the plan-done gate
-with an actionable message instead of surfacing later as a raw git error.
-
-Stdlib-only so the lean :mod:`wade.utils.plan_validation` module (and its
-``wade-hook`` Stop-path importer) can use it without pulling in heavier deps.
-"""
+"""Check a declared plan base before asking Git to resolve it."""
 
 from __future__ import annotations
 

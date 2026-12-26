@@ -8,7 +8,6 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 BUNDLE_MARKER = "<!-- wade:plan-bundle:v2 -->"
-LEGACY_BUNDLE_MARKER = "<!-- wade:plan-bundle:v1 -->"
 
 
 class PlanMember(BaseModel):

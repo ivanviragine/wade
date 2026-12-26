@@ -2,206 +2,208 @@
 
 from __future__ import annotations
 
+import json
 import shlex
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import typer
 
-from wade.cli.autocomplete import (
-    complete_ai_tools,
-    complete_delegation_modes,
-    complete_effort_levels,
-    complete_models,
-    complete_permission_modes,
-)
+from wade.cli.daily import Repo
+from wade.models.task import Task, parse_dependency_refs
+from wade.services import project_tasks
+from wade.services.project_setup import SETUP_ERRORS
+from wade.ui.console import literal
 
 task_app = typer.Typer(
-    help="GitHub Issue management.",
-    invoke_without_command=True,
+    help="Read and manage tasks on the configured tracker.",
+    no_args_is_help=True,
 )
 
 
-@task_app.callback()
-def task_callback(ctx: typer.Context) -> None:
-    """Show interactive menu when no subcommand is given."""
-    if ctx.invoked_subcommand is not None:
-        return
+@contextmanager
+def _tracker(repo: str | None = None) -> Iterator[project_tasks.Project]:
+    try:
+        with project_tasks.access(Path.cwd(), repo=repo) as source:
+            yield source
+    except SETUP_ERRORS as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
 
-    from wade.ui import prompts
-    from wade.ui.console import console
 
-    menu_items = [
-        "Create a new GitHub Issue",
-        "List GitHub Issues",
-        "Read a GitHub Issue",
-        "Update a GitHub Issue",
-        "Close a GitHub Issue",
-        "Analyze dependencies",
-    ]
-    hints = [
-        "task create",
-        "task list",
-        "task read",
-        "task update",
-        "task close",
-        "task deps",
-    ]
+def _task_file(raw: str) -> Path:
+    try:
+        return Path(raw).expanduser()
+    except RuntimeError:
+        typer.echo(literal(f"Cannot expand path {raw}. Use a full or relative path."), err=True)
+        raise typer.Exit(1) from None
 
-    console.hint("Use `wade plan` to plan tasks with AI.")
 
-    idx = prompts.menu("wade task", menu_items, hints=hints)
-
-    subcommands = ["create", "list", "read", "update", "close", "deps"]
-    selected = subcommands[idx]
-
-    if selected == "create":
-        from wade.services.task_service import create_interactive
-
-        task = create_interactive()
-        raise typer.Exit(0 if task else 1)
-    elif selected == "list":
-        from wade.services.task_service import list_tasks as do_list
-
-        do_list()
-        raise typer.Exit(0)
-    elif selected == "read":
-        from wade.services.task_service import prompt_task_selection
-
-        number = prompt_task_selection("Issue number")
-        if number:
-            from wade.services.task_service import read_task
-
-            task = read_task(number)
-            raise typer.Exit(0 if task else 1)
-    elif selected == "update":
-        from wade.services.task_service import prompt_task_selection
-
-        number = prompt_task_selection("Issue number")
-        if number:
-            comment = prompts.input_prompt("Comment (or leave empty)")
-            if comment:
-                from wade.services.task_service import update_task
-
-                success = update_task(number, comment=comment)
-                raise typer.Exit(0 if success else 1)
-    elif selected == "close":
-        from wade.services.task_service import prompt_task_selection
-
-        number = prompt_task_selection("Issue number")
-        if number:
-            from wade.services.task_service import close_task
-
-            success = close_task(number)
-            raise typer.Exit(0 if success else 1)
-    elif selected == "deps":
-        from wade.services.task_service import prompt_multi_task_selection
-
-        issue_ids = prompt_multi_task_selection("Select issues for analysis")
-        if issue_ids:
-            from wade.services.deps_service import analyze_deps
-
-            graph = analyze_deps(issue_numbers=issue_ids)
-            raise typer.Exit(0 if graph is not None else 1)
-
-    raise typer.Exit(0)
+def _display(
+    source: project_tasks.Project,
+    tasks: list[Task],
+    *,
+    as_json: bool,
+    body: bool = False,
+    deps: bool = False,
+) -> None:
+    rows = []
+    for t in tasks:
+        row: dict[str, object] = {
+            "number": t.id,
+            "title": t.title,
+            "state": t.state.value,
+            "labels": [label.name for label in t.labels],
+            "url": t.url,
+        }
+        if body:
+            row["body"] = t.body
+        refs = parse_dependency_refs(t.body, source.config.provider.name) if deps else {}
+        if any(refs.values()):
+            row["deps"] = refs
+        if as_json:
+            rows.append(row)
+            continue
+        typer.echo(literal(f"{t.id} · {t.state} · {t.title}"))
+        if body:
+            for line in t.body.splitlines():
+                typer.echo(literal(line))
+        for kind, numbers in refs.items():
+            if numbers:
+                typer.echo(literal(f"  {kind.replace('_', ' ')} {', '.join(numbers)}"))
+    if as_json:
+        typer.echo(json.dumps(rows[0] if body else rows, indent=2))
+    elif not tasks:
+        typer.echo("No tasks found.")
 
 
 @task_app.command()
 def create(
-    title: str | None = typer.Option(None, "--title", "-t", help="Issue title (non-interactive)."),
-    body: str | None = typer.Option(None, "--body", "-b", help="Issue body text."),
+    title: str | None = typer.Option(None, "--title", "-t", help="New task title."),
+    body: str | None = typer.Option(None, "--body", "-b", help="Task description."),
     body_file: str | None = typer.Option(
         None, "--body-file", help="Path to a file whose contents become the issue body."
     ),
     label: list[str] | None = typer.Option(  # noqa: B008
         None, "--label", "-l", help="Extra label(s) to apply (can repeat)."
     ),
+    repo: str | None = typer.Option(
+        None, "--repo", help="Registered project for a conversational preview or its creation."
+    ),
+    preview: bool = typer.Option(
+        False,
+        "--preview",
+        help="Prepare a task for chat. Replaces the project's previous preview.",
+    ),
+    apply: str | None = typer.Option(
+        None,
+        "--apply",
+        metavar="ID",
+        help="Repeat the exact draft fields to create a task approved in chat, once.",
+    ),
+    json_output: bool = typer.Option(
+        False, "--json", help="Return the preview or created task as JSON."
+    ),
 ) -> None:
-    """Create a new GitHub Issue (interactive by default, non-interactive with --title)."""
-    from wade.ui.console import console
-
-    if title is not None:
-        from pathlib import Path
-
-        from wade.services.task_service import create_task
-        from wade.utils.conventional import ConventionalTitleError
-
-        # Resolve body: --body-file takes precedence over --body
-        resolved_body = ""
-        if body_file:
-            bp = Path(body_file).expanduser()
-            if not bp.is_file():
-                console.error(f"File not found: {body_file}")
-                raise typer.Exit(1)
-            try:
-                resolved_body = bp.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError) as e:
-                console.error(f"Could not read {body_file}: {e}")
-                raise typer.Exit(1) from None
-        elif body:
-            resolved_body = body
-
-        try:
-            task = create_task(title=title, body=resolved_body, extra_labels=list(label or []))
-        except ConventionalTitleError as e:
-            # The rejected title is echoed in the message — disable Rich markup so
-            # bracket tokens in it can't be parsed as markup (which would crash).
-            console.error(str(e), markup=False)
-            console.hint(
-                "The PR title is derived from the issue title, so it must be "
-                "conventional-commit format."
-            )
-            raise typer.Exit(1) from None
-    else:
-        from wade.services.task_service import create_interactive
-
-        task = create_interactive()
-
-    if task:
-        console.empty()
-        console.info("When you're ready to implement, run:")
-        console.command(f"wade implement {shlex.quote(task.id)}")
-    raise typer.Exit(0 if task else 1)
+    """Preview a task and confirm its creation on the configured tracker."""
+    if repo is not None and not (preview or apply is not None):
+        raise typer.BadParameter("Use --repo with --preview or --apply ID.")
+    if apply is not None and preview:
+        raise typer.BadParameter("Choose --preview or --apply ID.")
+    if not title:
+        raise typer.BadParameter("Supply --title for the new task.")
+    if body_file is not None and body is not None:
+        raise typer.BadParameter("Choose --body or --body-file.")
+    try:
+        content = _task_file(body_file).read_text(encoding="utf-8") if body_file else body or ""
+        if preview:
+            key, proposed = project_tasks.preview_task(repo or ".", title, content, label or [])
+            if json_output:
+                typer.echo(json.dumps({"id": key, **proposed.model_dump(mode="json")}))
+            else:
+                target = [proposed.project, proposed.provider, proposed.destination]
+                if proposed.list_id:
+                    target.append(f"list {proposed.list_id}")
+                typer.echo(literal(" · ".join(target)))
+                typer.echo(literal(proposed.draft.title))
+                if proposed.draft.labels:
+                    typer.echo("Labels · " + literal(", ".join(proposed.draft.labels)))
+                if proposed.draft.body:
+                    typer.echo("\n".join(literal(line) for line in proposed.draft.body.split("\n")))
+                typer.echo(f"To create, repeat the command replacing --preview with --apply {key}")
+            return
+        if apply is not None:
+            created = project_tasks.apply_task(repo or ".", apply, title, content, label or [])
+        else:
+            with _tracker() as source:
+                created = project_tasks.create(
+                    source, title, content, label or [], body_file=body_file
+                )
+    except SETUP_ERRORS as exc:
+        typer.echo(literal(str(exc)), err=True)
+        raise typer.Exit(1) from None
+    if json_output:
+        typer.echo(created.model_dump_json(include={"id", "url", "title"}))
+        return
+    typer.echo(literal(f"Created {created.id} · {created.title}"))
+    if apply is None:
+        typer.echo(shlex.join(["wade", "implement", created.id]))
 
 
 @task_app.command("list")
 def list_tasks(
+    repo: Repo = None,
     state: str = typer.Option("open", "--state", "-s", help="Filter by state: open, closed, all."),
+    limit: int = typer.Option(50, "--limit", min=1, help="Maximum visible tasks."),
     deps: bool = typer.Option(False, "--deps", help="Show dependency refs."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON."),
 ) -> None:
-    """List GitHub Issues."""
-    from wade.services.task_service import list_tasks as do_list
-    from wade.ui import prompts
-    from wade.ui.console import console
-
-    tasks = do_list(state=state, show_deps=deps, json_mode=json_output)
-
-    # Interactive picker: offer to start work on a task (only for open, non-JSON, TTY)
-    if tasks and not json_output and state == "open" and prompts.is_tty():
-        console.empty()
-        items = [f"{t.id} — {t.title}" for t in tasks]
-        items.append("(none — exit)")
-        idx = prompts.select("Start work on an issue?", items)
-        if idx < len(tasks):
-            from wade.services.implementation_service import start as do_start
-
-            result = do_start(target=tasks[idx].id)
-            raise typer.Exit(0 if result.success else 1)
-
-    raise typer.Exit(0)
+    """List tasks on the project tracker or a registered personal tracker."""
+    with _tracker(repo) as source:
+        _display(source, project_tasks.tasks(source, state, limit), as_json=json_output, deps=deps)
 
 
 @task_app.command()
 def read(
     number: str = typer.Argument(..., help="Task ID to read (e.g. 42 or abc1234)."),
+    repo: Repo = None,
     json_output: bool = typer.Option(False, "--json", help="Output as JSON."),
 ) -> None:
     """Read a task."""
-    from wade.services.task_service import read_task
+    with _tracker(repo) as source:
+        _display(source, [project_tasks.read(source, number)], as_json=json_output, body=True)
 
-    task = read_task(number, json_mode=json_output)
-    raise typer.Exit(0 if task else 1)
+
+@task_app.command("move")
+def move_status(
+    number: str = typer.Argument(..., help="Exact task ID."),
+    status: str = typer.Argument(..., help="An open status on the configured list or board."),
+    repo: str = typer.Option(".", "--repo", help="Registered alias or . for this checkout."),
+    apply: bool = typer.Option(
+        False, "--apply", help="Apply this status without a terminal prompt."
+    ),
+) -> None:
+    """Move an open ClickUp task or GitHub issue card, even without a WADE run."""
+    from wade.cli.activity import personal_errors
+    from wade.services import task_status
+
+    with personal_errors():
+        typer.echo(literal(task_status.move(repo, number, status, apply=apply)))
+
+
+@task_app.command("sync")
+def sync_status(
+    number: str = typer.Argument(..., help="Exact task ID."),
+    repo: str = typer.Option(".", "--repo", help="Registered alias or . for this checkout."),
+    pr: int | None = typer.Option(None, "--pr", min=1, help="Require this PR."),
+) -> None:
+    """Apply one verified automatic rule. Suggestions stay pending."""
+    from wade.cli.activity import personal_errors
+    from wade.services import task_status
+
+    with personal_errors():
+        typer.echo(literal(task_status.sync(repo, number, pr=pr)))
 
 
 @task_app.command()
@@ -211,148 +213,80 @@ def update(
         None, "--plan-file", help="Path to markdown file with new body."
     ),
     comment: str | None = typer.Option(None, "--comment", help="Comment text to add."),
+    status: str | None = typer.Option(None, "--status", help="Apply a verified status suggestion."),
+    pr: int | None = typer.Option(None, "--pr", min=1, help="Require the PR in the status offer."),
+    apply: bool = typer.Option(
+        False, "--apply", help="Apply this status without a terminal prompt."
+    ),
+    dismiss: bool = typer.Option(False, "--dismiss", help="Decline this status suggestion."),
+    snooze: bool = typer.Option(False, "--snooze", help="Hide this status suggestion for one day."),
+    repo: str | None = typer.Option(None, "--repo", help="Registered alias for a status change."),
 ) -> None:
-    """Update a task body or add a comment."""
-    from wade.services.task_service import update_task
+    """Update a task or apply the suggested move from wade today."""
+    if pr is not None and status is None:
+        raise typer.BadParameter("Use --pr with a PR-backed --status suggestion.")
+    if (snooze or apply or dismiss) and status is None:
+        raise typer.BadParameter("Use --apply, --dismiss or --snooze with the suggested --status.")
+    if status is not None:
+        from wade.cli.activity import personal_errors
+        from wade.services import task_status
 
-    plan_path = Path(plan_file).expanduser() if plan_file else None
-    success = update_task(number, body_file=plan_path, comment=comment)
-    raise typer.Exit(0 if success else 1)
+        if plan_file is not None or comment is not None:
+            raise typer.BadParameter("Apply --status separately from body edits and comments.")
+        with personal_errors():
+            message = task_status.update(
+                repo or ".",
+                number,
+                status,
+                snooze=snooze,
+                apply=apply,
+                dismiss=dismiss,
+                expected_pr=pr,
+            )
+            typer.echo(literal(message))
+        return
+    if repo is not None:
+        raise typer.BadParameter("Use --repo with --status.")
+
+    plan_path = _task_file(plan_file) if plan_file else None
+    with _tracker() as source:
+        project_tasks.update(source, number, plan_path, comment)
+        typer.echo(literal(f"Updated {number}"))
 
 
 @task_app.command()
 def close(
     number: str = typer.Argument(..., help="Task ID to close (e.g. 42 or abc1234)."),
-    comment: str | None = typer.Option(None, "--comment", help="Final comment before closing."),
+    repo: str | None = typer.Option(None, "--repo", help="Registered alias for a delivered task."),
+    pr: int | None = typer.Option(None, "--pr", min=1, help="Require the PR in the closure offer."),
+    apply: bool = typer.Option(
+        False, "--apply", help="Apply this closure without a terminal prompt."
+    ),
 ) -> None:
-    """Close a task."""
-    from wade.services.task_service import close_task
+    """Apply a verified completion suggestion for delivered work."""
+    from wade.cli.activity import personal_errors
+    from wade.services import task_status
 
-    success = close_task(number, comment=comment)
-    raise typer.Exit(0 if success else 1)
-
-
-_DEPS_NUMBERS = typer.Argument(None, help="Task IDs to analyze (e.g. 42 43 or abc1234 def5678).")
+    with personal_errors():
+        typer.echo(
+            literal(task_status.update(repo or ".", number, None, apply=apply, expected_pr=pr))
+        )
 
 
 @task_app.command()
 def deps(
-    numbers: list[str] = _DEPS_NUMBERS,
-    ai: str | None = typer.Option(
-        None, "--ai", help="AI tool for analysis.", autocompletion=complete_ai_tools
-    ),
-    model: str | None = typer.Option(
-        None, "--model", help="AI model to use.", autocompletion=complete_models
-    ),
-    effort: str | None = typer.Option(
-        None,
-        "--effort",
-        help="Reasoning effort level: low, medium, high, max.",
-        autocompletion=complete_effort_levels,
-    ),
-    mode: str | None = typer.Option(
-        None,
-        "--mode",
-        help="Delegation mode: prompt, headless, interactive.",
-        autocompletion=complete_delegation_modes,
-    ),
-    yolo: bool = typer.Option(False, "--yolo", help="Skip AI tool permission prompts."),
-    permission_mode: str | None = typer.Option(
-        None,
-        "--permission-mode",
-        help="Autonomy tier: default, accept-edits, auto, or yolo.",
-        autocompletion=complete_permission_modes,
-    ),
-    sandbox: bool | None = typer.Option(
-        None,
-        "--sandbox/--no-sandbox",
-        help="Confine the AI runtime to its sandbox (default: off — the runtime runs "
-        "unrestricted so delegated tools keep host credentials). Overrides ai.sandbox.",
-    ),
-    check: bool = typer.Option(False, "--check", help="Validate existing dependencies."),
-    skill: list[str] | None = typer.Option(  # noqa: B008
-        None,
-        "--skill",
-        help="Dependency-analysis methodology skill ref. Repeat for an ordered binding.",
-    ),
+    numbers: list[str] = typer.Argument(..., help="Task IDs to check."),  # noqa: B008
+    repo: Repo = None,
+    json_output: bool = typer.Option(False, "--json", help="Show declared edges as JSON."),
+    check: bool = typer.Option(False, "--check", help="Check declared links (the default)."),
 ) -> None:
-    """Analyze dependencies between issues."""
-    from wade.services.deps_service import analyze_deps
-    from wade.ui import prompts
-    from wade.ui.console import console
-
-    # Interactive issue selection if no numbers provided
-    if not numbers and prompts.is_tty():
-        from wade.services.task_service import prompt_multi_task_selection
-
-        selected_ids = prompt_multi_task_selection("Select issues for dependency analysis")
-        if len(selected_ids) < 2:
-            console.error("Need at least 2 issues for dependency analysis.")
-            raise typer.Exit(1)
-
-        numbers = list(selected_ids)
-
-    if not numbers:
-        console.error("Provide at least 2 issue numbers.")
-        raise typer.Exit(1)
-
-    issue_ids = list(numbers)
-
-    # --check mode: validate existing dependencies without re-running AI
-    if check:
-        from wade.config.loader import load_config
-        from wade.models.task import format_task_ref, parse_dependency_refs
-        from wade.providers.registry import get_provider
-
-        config = load_config()
-        provider = get_provider(config)
-        provider_name = str(config.provider.name)
-        valid_set = set(issue_ids)
-
-        def label(task_id: str) -> str:
-            return console.escape_markup(format_task_ref(task_id, provider_name))
-
-        console.header("Dependency validation")
-        all_valid = True
-        for issue_id in issue_ids:
-            try:
-                task = provider.read_task(issue_id)
-                refs = parse_dependency_refs(task.body, provider=provider_name)
-                for ref in refs["depends_on"]:
-                    if ref not in valid_set:
-                        console.warn(
-                            f"{label(issue_id)} depends on {label(ref)} (not in analyzed set)"
-                        )
-                        all_valid = False
-                    else:
-                        console.detail(f"{label(issue_id)} → {label(ref)} (valid)")
-                for ref in refs["blocks"]:
-                    if ref not in valid_set:
-                        console.warn(f"{label(issue_id)} blocks {label(ref)} (not in analyzed set)")
-                        all_valid = False
-                    else:
-                        console.detail(f"{label(issue_id)} blocks {label(ref)} (valid)")
-            except Exception as e:
-                console.warn(console.escape_markup(f"Could not read {issue_id}: {e}"))
-                all_valid = False
-
-        if all_valid:
-            console.success("All dependencies are valid.")
-        raise typer.Exit(0 if all_valid else 1)
-
-    graph = analyze_deps(
-        issue_numbers=issue_ids,
-        ai_tool=ai,
-        model=model,
-        ai_explicit=ai is not None,
-        model_explicit=model is not None,
-        effort=effort,
-        effort_explicit=effort is not None,
-        mode=mode,
-        yolo=yolo or None,
-        permission_mode=permission_mode,
-        permission_mode_explicit=permission_mode is not None,
-        sandbox=sandbox,
-        skills=skill,
-    )
-    raise typer.Exit(0 if graph is not None else 1)
+    """Check declared dependencies among the selected tasks. This never edits the tracker."""
+    with _tracker(repo) as source:
+        edges = project_tasks.dependencies(source, numbers)
+        if json_output:
+            typer.echo(json.dumps([edge.model_dump() for edge in edges]))
+            return
+        if not edges:
+            typer.echo("No declared links.")
+        for edge in edges:
+            typer.echo(literal(f"{edge.task} depends on {edge.depends_on}"))

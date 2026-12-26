@@ -7,6 +7,7 @@ All output respects Rich markup and goes to the appropriate stream
 from __future__ import annotations
 
 import contextlib
+import json
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -16,6 +17,12 @@ from rich.theme import Theme
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+
+
+def literal(value: str) -> str:
+    """Keep filenames and external text on one line without terminal control codes."""
+    return "".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in value)
+
 
 # Semantic color palette — ~35 entries
 _theme = Theme(

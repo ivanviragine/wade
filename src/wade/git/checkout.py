@@ -1,0 +1,174 @@
+"""Read one checkout without refreshing its index or following another Git caller."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from wade.git.repo import GitError, git_environment
+from wade.models.continuity import ChangedPath, Checkout, Snapshot
+
+
+def _read(path: Path, *args: str, optional: bool = False) -> str:
+    try:
+        return _read_bytes(path, *args, optional=optional).decode("utf-8")
+    except UnicodeError as exc:
+        raise GitError(f"Cannot decode Git output at {path}: {exc}") from exc
+
+
+def _read_bytes(path: Path, *args: str, optional: bool = False) -> bytes:
+    # Hooks can inherit GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE from an unrelated
+    # checkout. Always discover the repository from the requested directory.
+    env = git_environment()
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    try:
+        result = subprocess.run(
+            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
+            cwd=path,
+            capture_output=True,
+            env=env,
+        )
+        if result.returncode == 0:
+            return result.stdout
+        if optional and result.returncode == 1:
+            return b""
+    except OSError as exc:
+        raise GitError(f"Cannot read checkout at {path}: {exc}") from exc
+    reason = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
+    detail = reason[0] if reason else "Check the working directory."
+    raise GitError(f"Cannot read Git {args[0]} at {path}: {detail}")
+
+
+def commit_oid(root: Path, ref: str) -> str:
+    """Read a commit ID without replacement-object interpretation."""
+    return _read(root, "--no-replace-objects", "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
+
+
+def parse_origin_repository(raw: str) -> str:
+    """Parse a single configured repository URL without contacting the host."""
+    scp = re.fullmatch(r"git@([A-Za-z0-9.-]+):([^/]+)/([^/]+)", raw)
+    if scp:
+        host, owner, name = scp.groups()
+    else:
+        parsed = urlsplit(raw)
+        if (
+            parsed.scheme not in {"https", "ssh"}
+            or not parsed.hostname
+            or parsed.port is not None
+            or parsed.query
+            or parsed.fragment
+            or parsed.password is not None
+            or (parsed.scheme == "https" and parsed.username is not None)
+            or (parsed.scheme == "ssh" and parsed.username not in {None, "git"})
+        ):
+            raise GitError("unsupported origin URL; expected a GitHub SSH or HTTPS repository")
+        host = parsed.hostname
+        parts = parsed.path.strip("/").split("/")
+        if len(parts) != 2:
+            raise GitError("origin URL must identify exactly one owner/repository")
+        owner, name = parts
+    name = name.removesuffix(".git")
+    if not re.fullmatch(r"[A-Za-z0-9.-]+", host) or not all(
+        re.fullmatch(r"[A-Za-z0-9_.-]+", part) and part not in {".", ".."} for part in (owner, name)
+    ):
+        raise GitError("unsupported origin repository identity")
+    return f"{host}/{owner}/{name}".lower()
+
+
+def origin_repository(path: Path) -> str | None:
+    """Return a unique normalized host/owner/name for origin, when available."""
+    urls = _read(path, "config", "--get-all", "remote.origin.url", optional=True).splitlines()
+    if len(urls) != 1:
+        return None
+    try:
+        return parse_origin_repository(urls[0])
+    except (GitError, ValueError):
+        return None
+
+
+def checkout_locations(path: Path) -> tuple[Path, Path]:
+    """Return the physical checkout and shared Git directory, including from subfolders."""
+    raw = _read(path, "rev-parse", "--show-toplevel", "--git-common-dir")
+    paths = raw.removesuffix("\n").split("\n")
+    if len(paths) != 2 or not Path(paths[0]).is_absolute() or not paths[1]:
+        raise GitError(f"Cannot identify the checkout at {path}.")
+    return Path(paths[0]).resolve(), (path / paths[1]).resolve()
+
+
+def primary_checkout(path: Path, *, allow_bare_worktree: bool = False) -> Path:
+    """Resolve shared project files from the same repository as the snapshot."""
+    root, common = checkout_locations(path)
+    # Git lists the metadata directory as the first worktree for a submodule
+    # or --separate-git-dir. Only the primary uses the common directory directly.
+    if Path(_read(root, "rev-parse", "--absolute-git-dir").strip()).resolve() == common:
+        return root
+    primary = _read(path, "worktree", "list", "--porcelain").partition("\n\n")[0]
+    if "bare" in primary.splitlines():
+        if allow_bare_worktree:
+            return root
+        raise GitError("A bare repository has no primary checkout for project settings.")
+    first = primary.partition("\n")[0]
+    if not first.startswith("worktree "):
+        raise GitError(f"Cannot locate the primary checkout at {path}.")
+    candidate = Path(first.removeprefix("worktree ")).resolve()
+    if candidate == common or checkout_locations(candidate) != (candidate, common):
+        raise GitError("Cannot identify the primary checkout. Run this from the primary checkout.")
+    return candidate
+
+
+def checkpoint_root(checkout: Checkout) -> Path:
+    """Find project filters without requiring a personal registration."""
+    path, common = checkout.path, checkout.common_dir
+    if common == path / ".git":
+        return path
+    # A removed linked worktree can still have a handoff in a normal repository.
+    if not path.exists() and common.name == ".git":
+        path = common.parent
+    root = primary_checkout(path, allow_bare_worktree=True)
+    if checkout_locations(root)[1] != common:
+        raise GitError("Cannot verify project exclusions for this checkout.")
+    return root
+
+
+def snapshot(path: Path) -> Snapshot:
+    """Read branch, HEAD and paths together, including unborn and detached work."""
+    root, common = checkout_locations(path)
+    raw = _read(
+        root, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--renames"
+    )
+    records = iter(raw.removesuffix("\0").split("\0"))
+    head = branch = ""
+    changes: list[ChangedPath] = []
+    for record in records:
+        if record.startswith("# branch.oid "):
+            head = record.removeprefix("# branch.oid ")
+        elif record.startswith("# branch.head "):
+            branch = record.removeprefix("# branch.head ")
+        elif record.startswith("? "):
+            changes.append(ChangedPath(path=record[2:], status="??"))
+        elif record.startswith(("1 ", "2 ", "u ")):
+            # Each porcelain-v2 record has a fixed header followed by a literal
+            # path. A rename has a second NUL-delimited path, even with spaces.
+            kind = record[0]
+            fields = record.split(" ", {"1": 8, "2": 9, "u": 10}[kind])
+            changes.append(
+                ChangedPath(
+                    path=fields[-1],
+                    status=fields[1],
+                    original_path=next(records) if kind == "2" else None,
+                )
+            )
+    if not branch or not head:
+        raise GitError(f"Missing Git branch information at {root}.")
+    return Snapshot(
+        checkout=Checkout(
+            common_dir=common,
+            path=root,
+            repository=origin_repository(root),
+            branch=None if branch == "(detached)" else branch,
+            head=None if head == "(initial)" else head,
+        ),
+        changes=tuple(changes),
+    )

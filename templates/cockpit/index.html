@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Today · WADE</title>
+  <link rel="icon" href="/wade.png" type="image/png">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/settings.css">
+  <link rel="stylesheet" href="/chat.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <header>
+    <div class="bar wrap">
+      <button class="brand" type="button" aria-label="WADE home"><img src="/wade.png" alt="" width="262" height="300">WADE</button>
+      <nav aria-label="Workspace">
+        <button type="button" data-page="today" aria-current="page">Today</button>
+        <button type="button" data-page="tasks">Tasks</button>
+        <button type="button" data-page="plans">Plans</button>
+        <button type="button" data-page="usage">Usage</button>
+        <button type="button" data-page="settings">Settings</button>
+      </nav>
+      <div class="controls">
+        <span id="fresh"></span>
+        <button type="button" id="find" class="secondary" aria-haspopup="dialog" aria-keyshortcuts="/" aria-label="Find"><span>Find</span><kbd>/</kbd></button>
+        <label class="theme secondary" title="Color theme">
+          <select id="theme" aria-label="Color theme">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+        <button type="button" id="refresh" class="secondary">Refresh</button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <section id="running" aria-label="Running actions" hidden></section>
+    <section id="alerts" aria-label="AI account limits" aria-live="polite" hidden></section>
+    <div class="heading">
+      <div class="title"><a id="back" href="#/today" hidden>Today</a><h1 id="title" tabindex="-1">Today</h1><span id="date"></span></div>
+      <div class="page-actions">
+        <div class="filters" id="filters" hidden>
+          <select id="repo" aria-label="Repository"></select>
+        </div>
+        <button type="button" id="ask-setup" class="text-button" hidden>Assistant settings</button>
+        <button type="button" id="ask" class="secondary" data-chat hidden>Ask WADE</button>
+      </div>
+    </div>
+    <div role="status" id="notice"></div>
+    <div id="view"><p>Reading your work…</p></div>
+    <noscript>Enable JavaScript to use the cockpit, or run wade today in the terminal.</noscript>
+  </main>
+  <dialog id="job" aria-labelledby="job-subject">
+    <div class="job-side">
+      <div class="sheet-head">
+        <span class="eyebrow" id="job-kind"></span>
+        <button type="button" class="text-button" data-chat>Ask WADE</button>
+        <button id="job-close" class="close" aria-label="Close panel. The action keeps running"></button>
+      </div>
+      <div id="job-body">
+        <div id="job-head"></div>
+        <div id="job-question" aria-live="polite"></div>
+        <div id="job-message" role="status"></div>
+        <div id="job-commands"></div>
+        <div id="job-steps"></div>
+        <div id="job-notify"></div>
+        <div id="job-facts"></div>
+      </div>
+    </div>
+    <div id="job-screen" class="screen" hidden></div>
+  </dialog>
+  <dialog id="terminal" aria-labelledby="terminal-title">
+    <header class="sheet-head">
+      <strong id="terminal-title"></strong>
+      <button type="button" class="text-button" data-chat>Ask WADE</button>
+      <button class="secondary" id="detach" title="Leave the writer running">Detach</button>
+    </header>
+    <div id="screen" class="screen"></div>
+  </dialog>
+  <dialog id="finder" aria-label="Find">
+    <label class="search"><input id="find-text" type="search" role="combobox" aria-expanded="true" aria-controls="find-list" aria-autocomplete="list" aria-label="Find anything" placeholder="Find a task, PR, branch, plan or page" autocomplete="off" spellcheck="false" autofocus></label>
+    <div id="find-list" role="listbox" aria-label="Results"></div>
+    <p id="find-note" class="muted" role="status"></p>
+  </dialog>
+  <dialog id="chat" aria-labelledby="chat-title">
+    <div class="sheet-head">
+      <h2 id="chat-title">Ask WADE</h2>
+      <button id="chat-new" class="text-button" type="button">New chat</button>
+      <button id="chat-close" class="close" type="button" aria-label="Close chat"></button>
+    </div>
+    <div id="chat-tools"></div>
+    <div id="chat-scroll">
+      <div id="chat-welcome"></div>
+      <div id="chat-log" role="log" aria-label="Conversation"></div>
+      <section id="chat-draft" aria-label="Task draft" hidden></section>
+    </div>
+    <div id="chat-compose">
+      <div id="chat-status" role="status"></div>
+      <div class="composer">
+        <div id="chat-context"></div>
+        <textarea id="chat-question" rows="2" aria-label="Message WADE" maxlength="8000" placeholder="Ask a question or describe a task…" autofocus></textarea>
+        <div class="between">
+          <button id="chat-task" class="text-button" type="button">New task</button>
+          <button id="chat-send" class="primary" type="button">Send</button>
+        </div>
+      </div>
+      <p class="chat-foot"></p>
+    </div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <template id="landscape">
+    <svg viewBox="0 0 252 136" fill="none" aria-hidden="true" class="art">
+      <circle cx="171" cy="48" r="28" class="sun"/>
+      <circle cx="183" cy="39" r="24" class="shade"/>
+      <path class="stars" d="M108 33l1.6 5.4L115 40l-5.4 1.6L108 47l-1.6-5.4L101 40l5.4-1.6Z M131 16l1 3 3 1-3 1-1 3-1-3-3-1 3-1Z M220 34l1.2 4 4 1.2-4 1.2-1.2 4-1.2-4-4-1.2 4-1.2Z"/>
+      <g class="stars">
+        <circle cx="85" cy="59" r="1.4"/><circle cx="127" cy="50" r="1.1"/>
+        <circle cx="193" cy="14" r="1.4"/><circle cx="206" cy="52" r="1.2"/>
+      </g>
+      <path class="ridge" d="M0 136Q41 126 79 88Q123 50 152 73Q193 105 252 62V136Z"/>
+      <path class="hills" d="M48 136C120 127 132 61 170 70S213 101 252 84V136Z"/>
+      <path class="slope" d="M93 136C159 115 198 59 252 53V136Z"/>
+      <path class="bank" d="M132 136C164 113 187 125 211 98Q223 84 252 81V136Z"/>
+      <path d="M98 47q6-2 10 3q4-7 12-7M124 34q4-1 7 2q3-4 7-4" class="birds" stroke-width="1.6" stroke-linecap="round"/>
+      <path d="M107 136Q198 115 167 103C147 94 182 88 202 82Q170 92 188 101Q219 116 160 136" class="river"/>
+    </svg>
+  </template>
+</body>
+</html>

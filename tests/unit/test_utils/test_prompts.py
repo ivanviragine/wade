@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -9,6 +11,9 @@ import questionary
 import typer
 from questionary.prompts.common import InquirerControl
 
+from wade.models.job import Answer, Question
+from wade.services import approval
+from wade.ui import prompts
 from wade.ui.prompts import _enable_choice_wrapping, confirm, select
 
 
@@ -127,3 +132,75 @@ class TestEnableChoiceWrapping:
         # bare MagicMock; the helper must tolerate it (iterating the mock's
         # find_all_windows() result raises TypeError, caught by the fail-safe).
         _enable_choice_wrapping(MagicMock())  # must not raise
+
+
+class TestRemoteAnswers:
+    """A browser job answers the same prompts without a terminal."""
+
+    @pytest.fixture
+    def asked(self) -> Iterator[list[Question]]:
+        yield (questions := [])
+        questions.clear()
+        prompts.answer_with(None)
+
+    def reply(self, asked: list[Question], **value: Any) -> None:
+        def answer(question: Question) -> Answer:
+            asked.append(question)
+            return Answer(question=question.id, **{"approved": True, **value})
+
+        prompts.answer_with(answer)
+
+    def test_each_kind_keeps_its_meaning(self, asked: list[Question]) -> None:
+        self.reply(asked)
+        assert prompts.confirm("Start?") and asked[-1].kind == "confirm"
+        self.reply(asked, text="An answer")
+        assert prompts.input_prompt("Why?") == "An answer" and not asked[-1].optional
+        self.reply(asked, picks=(1,))
+        assert prompts.select("Which?", ["a", "b"]) == 1 and asked[-1].options == ("a", "b")
+        self.reply(asked, picks=(1, 0))
+        assert prompts.multi_select("Which?", ["a", "b"], (1,)) == [0, 1]
+        assert asked[-1].selected == (1,)
+
+    def test_declining_is_a_no_but_leaving_a_choice_cancels(self, asked: list[Question]) -> None:
+        self.reply(asked, approved=False)
+        assert prompts.confirm("Start?") is False
+        for leave in (
+            lambda: prompts.input_prompt("Why?", allow_empty=True),
+            lambda: prompts.select("Which?", ["a"]),
+            lambda: prompts.multi_select("Which?", ["a"]),
+        ):
+            with pytest.raises(typer.Exit):
+                leave()
+
+    @pytest.mark.parametrize("picks", [(), (2,), (0, 1), (0, 0)])
+    def test_impossible_choice_is_refused(
+        self, asked: list[Question], picks: tuple[int, ...]
+    ) -> None:
+        self.reply(asked, picks=picks)
+        with pytest.raises(ValueError, match="does not match"):
+            prompts.select("Which?", ["a", "b"])
+
+    def test_notes_explain_the_next_choice_and_never_an_approval(
+        self, asked: list[Question], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        prompts.note("In a \x1b[2J terminal")
+        assert "\x1b" not in capsys.readouterr().out
+        self.reply(asked, picks=(0,))
+        prompts.note("A is cheaper")
+        prompts.select("Which?", ["a", "b"])
+        assert asked[-1].notes == ("A is cheaper",)
+        prompts.note("Unrelated")
+        self.reply(asked)
+        prompts.confirm("Merge?")
+        assert not asked[-1].notes and not capsys.readouterr().out
+
+    def test_the_page_leads_with_a_plain_question_and_keeps_the_exact_one(
+        self, asked: list[Question], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(approval, "under_agent", lambda: False)
+        self.reply(asked)
+        exact = "Merge PR 107 at abc123 into main?"
+        assert approval.confirm_action(exact, "wade merge", "Merge PR #107?")
+        assert (asked[-1].text, asked[-1].details) == ("Merge PR #107?", exact)
+        assert approval.confirm_action(exact, "wade merge")
+        assert (asked[-1].text, asked[-1].details) == (exact, "")

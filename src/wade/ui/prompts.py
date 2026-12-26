@@ -3,18 +3,26 @@
 TTY-aware: prompts are only displayed when stdin is a TTY.
 When stdin is not a TTY, defaults are used silently.
 
+A browser job has no terminal. It calls ``answer_with`` once so every prompt
+becomes a question for the developer instead of taking its default.
+
 Uses questionary for arrow-key navigation menus.
 """
 
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 
 import questionary
 import structlog
 import typer
 from prompt_toolkit.styles import Style
 from rich.console import Console
+
+from wade.models.job import Answer
+from wade.models.job import Question as Asked
+from wade.ui.console import literal
 
 _console = Console(stderr=True)
 logger = structlog.get_logger()
@@ -31,6 +39,43 @@ _style = Style(
         ("instruction", "fg:#888888"),  # (Use arrow keys) hint
     ]
 )
+
+
+Responder = Callable[[Asked], Answer]
+_responder: Responder | None = None
+_notes: list[str] = []
+
+
+def answer_with(responder: Responder | None) -> None:
+    """Route this process's prompts to a waiting developer elsewhere."""
+    global _responder
+    _responder = responder
+    _notes.clear()
+
+
+def remote() -> bool:
+    return _responder is not None
+
+
+def note(text: str) -> None:
+    """Explain the next choice. A browser shows these lines beside it."""
+    if _responder:
+        _notes.append(text)
+    else:
+        print(literal(text))
+
+
+def _ask(question: Asked) -> Answer:
+    assert _responder
+    if question.kind != "confirm":  # An approval carries its own complete wording.
+        question = question.model_copy(update={"notes": tuple(_notes)})
+    _notes.clear()
+    answer = _responder(question)
+    if not answer.fits(question):
+        raise ValueError("The answer does not match this question.")
+    if question.kind != "confirm" and not answer.approved:
+        raise typer.Exit(1)  # The same outcome as Ctrl+C in a terminal.
+    return answer
 
 
 def is_tty() -> bool:
@@ -85,7 +130,13 @@ def _enable_choice_wrapping(question: questionary.Question) -> None:
         logger.debug("prompts.choice_wrap_failed", exc_info=True)
 
 
-def confirm(message: str, default: bool = False, *, cancel_default: bool | None = None) -> bool:
+def confirm(
+    message: str,
+    default: bool = False,
+    *,
+    cancel_default: bool | None = None,
+    details: str = "",
+) -> bool:
     """Ask a yes/no confirmation question.
 
     Returns ``default`` when stdin is not a TTY.
@@ -95,7 +146,11 @@ def confirm(message: str, default: bool = False, *, cancel_default: bool | None 
     runs after an irreversible/finalized operation \u2014 pass ``cancel_default``; that
     value is returned instead of raising, so the caller can treat a cancel as a
     declined offer.
+
+    A browser folds ``details`` under the question. A terminal has no place for them.
     """
+    if _responder:
+        return _ask(Asked(kind="confirm", text=message, details=details)).approved
     if not is_tty():
         return default
     choices = ["Yes", "No"]
@@ -122,6 +177,10 @@ def input_prompt(label: str, default: str = "", allow_empty: bool = False) -> st
     Returns default when stdin is not a TTY.
     When allow_empty is True, pressing Enter without input returns "".
     """
+    if _responder:
+        text = f"{label} Leave blank to use {default}." if default else label
+        asked = Asked(kind="text", text=text, optional=allow_empty or bool(default))
+        return _ask(asked).text or default
     if not is_tty():
         return default
     instruction = "(Enter to skip)" if allow_empty and not default else None
@@ -153,9 +212,6 @@ def select(
         default: Default 0-based index.
         hints: Optional right-aligned hints per item (e.g. command names).
     """
-    if not is_tty():
-        return default
-
     # Build display labels (with hints) — these are the plain string choices
     choices: list[str] = []
     for i, item in enumerate(items):
@@ -163,6 +219,11 @@ def select(
             choices.append(f"{item}  ({hints[i]})")
         else:
             choices.append(item)
+    if _responder:
+        asked = Asked(kind="choose", text=title, options=tuple(choices), selected=(default,))
+        return _ask(asked).picks[0]
+    if not is_tty():
+        return default
 
     # Build the questionary choice list.
     q_choices: list[str] = list(choices)
@@ -208,7 +269,7 @@ def menu(
         hints: Optional command hints per item.
         version: Optional version string to display above menu.
     """
-    if not is_tty():
+    if not is_tty() and not _responder:
         return default
 
     # Show version header via Rich before the questionary prompt
@@ -236,18 +297,24 @@ def resolve_ai_from_list(ai: list[str] | None) -> str | None:
 def multi_select(
     title: str,
     items: list[str],
+    checked: tuple[int, ...] = (),
 ) -> list[int]:
     """Checkbox multi-select — arrow keys + Space to toggle, Enter to confirm.
 
     Returns a list of 0-based indices.
     Returns all items when stdin is not a TTY.
     """
+    if _responder:
+        asked = Asked(kind="pick", text=title, options=tuple(items), selected=tuple(checked))
+        return sorted(_ask(asked).picks)
     if not is_tty():
         return list(range(len(items)))
 
     question = questionary.checkbox(
         title,
-        choices=items,
+        choices=[questionary.Choice(item, checked=i in checked) for i, item in enumerate(items)]
+        if checked
+        else items,
         pointer="\u203a",
         style=_style,
         instruction="(Space to toggle, Enter to confirm)",

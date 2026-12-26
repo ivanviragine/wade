@@ -1,0 +1,306 @@
+"""Native chat uses real scoped evidence. Only the read-only model is a stand-in."""
+
+from __future__ import annotations
+
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+from crossby import api
+from crossby.ai_tools import AbstractAITool, account_usage
+from crossby.models.ai import AIToolID
+from crossby.models.usage import AccountUsage, QuotaWindow, UsageStatus
+
+from tests.integration import test_daily
+from tests.integration.test_cockpit_actions import browser
+from tests.integration.test_daily import cli
+from wade.services import ask_chat, jobs, personal
+from wade.services.cockpit_server import CockpitServer
+
+project = test_daily.project
+TURN = {
+    "id": "1" * 32,
+    "action": "send",
+    "choice": {"tool": "claude"},
+    "page": {"name": "Settings", "project": "demo"},
+    "question": "What is blocking release?",
+}
+DRAFT = {"project": "demo", "title": "Theme resets", "body": "Keep the theme.", "labels": ["bug"]}
+
+
+def reply(**fields: object) -> api.AskResult:
+    data = {"answer": "Start with 007.", "references": [], "draft": None, "lookup": None}
+    return api.AskResult(
+        status=api.AskStatus.SUCCEEDED,
+        duration_seconds=1,
+        delivery="prompt",
+        provenance=api.CliProvenance(tool=AIToolID.CLAUDE),
+        output=api.JsonOutput(value={**data, **fields}),
+    )
+
+
+@pytest.fixture(autouse=True)
+def setup(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (project / "tasks.md").write_text(
+        "## #007 Fix retries\n\nOnly after timeout.\n\n## #008 Hidden\n\nConfidential.\n"
+    )
+    cli(
+        "repo",
+        "add",
+        "--as",
+        "demo",
+        "--provider",
+        "markdown",
+        "--tasks-file",
+        "tasks.md",
+        "--exclude-task",
+        "008",
+    )
+    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
+    monkeypatch.setattr(api, "ask", Mock(side_effect=AssertionError("unexpected provider call")))
+
+
+def test_native_conversation_is_read_only_and_shows_only_real_references(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ask = Mock(return_value=reply(draft=DRAFT, references=[0, -1, 0, 40]))
+    usage = Mock()
+    monkeypatch.setattr(api, "ask", ask)
+    monkeypatch.setattr(api, "record_usage_attempt", usage)
+    with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.attended = True
+        settings = tab.post("/api/ask", json={"action": "read"}).json()
+        assert settings["chat_tools"] == ["claude"]
+        cards = tab.post("/api/today").raise_for_status().json()["cards"]
+        payload = TURN | {
+            "history": [{"question": "What next?", "answer": "Fix it."}],
+            "draft": DRAFT,
+            "question": "Make the draft shorter.",
+        }
+        result = tab.post("/api/chat", json=payload).raise_for_status().json()
+        assert result["draft"] == DRAFT and result["answer"] == "Start with 007."
+        [ref] = result["references"]
+        assert ref["work"] == cards[0]["key"] and ref["project"] == "demo"
+        request = ask.call_args.args[0]
+        assert request.backend.tool == "claude" and request.response_schema
+        assert request.require_blocked == {
+            api.RestrictionChannel.FILE_EDITS,
+            api.RestrictionChannel.SHELL_WRITES,
+        }
+        assert not request.workspace.path.exists()
+        assert "Make the draft shorter." in request.prompt and "What next?" in request.prompt
+        assert "Settings" in request.prompt and "Theme resets" in request.prompt
+        assert "Fix retries" in request.prompt and "Only after timeout" not in request.prompt
+        assert str(project) not in request.prompt and "Hidden" not in request.prompt
+        assert usage.call_args.args[0].workflow == "wade.ask_chat"
+        assert "Make the draft shorter" not in test_daily.files()
+        assert "Theme resets" not in (project / "tasks.md").read_text()
+        assert not jobs.history([Path.home()])
+
+
+@pytest.mark.parametrize(
+    "alias,task,expected",
+    [
+        ("demo", "007", "Only after timeout."),
+        ("demo", "008", "unavailable or excluded"),
+        ("demo", None, '"open": [["007", "Fix retries"]], "truncated": false'),
+        ("other", "007", "Outside the available scope"),
+    ],
+)
+def test_native_lookup_is_bounded_and_honors_project_and_task_exclusions(
+    monkeypatch: pytest.MonkeyPatch, alias: str, task: str | None, expected: str
+) -> None:
+    ask = Mock(
+        side_effect=[
+            reply(lookup={"project": alias, "task": task}),
+            reply(draft={**DRAFT, "project": "other"}),
+        ]
+    )
+    monkeypatch.setattr(api, "ask", ask)
+    with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.attended = True
+        data = tab.post("/api/chat", json=TURN).raise_for_status().json()
+        assert data["draft"]["project"] is None
+    assert ask.call_count == 2
+    prompt = ask.call_args.args[0].prompt
+    assert expected in prompt and "Confidential" not in prompt
+
+
+def test_advice_can_weigh_account_limits_against_the_tools_in_each_recipe(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: markdown, settings: {path: tasks.md}}\n"
+        "ai: {default_tool: codex}\nchecks: {code: ['true']}\n"
+        "recipes: {definitions: {spare: {writer: grok},\n"
+        "  double: {writer: codex, alternatives: [claude, grok], test_writer: cursor,\n"
+        "    docs_writer: opencode}}}\n"
+    )
+    test_daily.git("add", ".wade.yml")
+    test_daily.git("commit", "-qm", "Set up WADE")
+    window = QuotaWindow(
+        name="PRIVATE",
+        pool_id="PRIVATE",
+        window_minutes=10080,
+        used_percent=96,
+        resets_at=datetime.now(UTC) + timedelta(days=2),
+    )
+    reading = AccountUsage(
+        status=UsageStatus.AVAILABLE,
+        source="PRIVATE",
+        account_key="PRIVATE",
+        plan="PRIVATE",
+        windows=(window,),
+    )
+    gone = AccountUsage(status=UsageStatus.NOT_INSTALLED, source="x")
+    probe = Mock(return_value=[(AIToolID.CODEX, reading), (AIToolID.CURSOR, gone)])
+    monkeypatch.setattr(account_usage, "read_account_usage", probe)
+    ask = Mock(return_value=reply())
+    monkeypatch.setattr(api, "ask", ask)
+    with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.attended = True
+        for number in ("1", "2"):
+            tab.post("/api/chat", json=TURN | {"id": number * 32}).raise_for_status()
+        probe.assert_called_once()  # A second question soon after needs no new reading.
+        prompt = ask.call_args.args[0].prompt
+        facts = json.loads(prompt.splitlines()[-1])
+        [codex] = facts["usage"]
+        assert codex["name"] == "Codex" and codex["limits"][0]["used_percent"] == 96
+        assert codex["limits"][0]["name"] == "weekly limit" and "PRIVATE" not in prompt
+        recipes = facts["recipes"]["demo"]
+        assert recipes["spare"]["writer"] == "grok" and recipes["feature"]["writer"] == "codex"
+        double = recipes["double"]
+        assert double["compares"] == ["claude", "grok"] and "compares" not in recipes["spare"]
+        assert double["test_writer"] == "cursor" and double["docs_writer"] == "opencode"
+        monkeypatch.setattr(account_usage, "read_account_usage", Mock(side_effect=OSError))
+        ui.limits._readings = None
+        assert tab.post("/api/chat", json=TURN).raise_for_status().json()["answer"]
+        assert json.loads(ask.call_args.args[0].prompt.splitlines()[-1])["usage"] is None
+
+
+def test_native_chat_refuses_offline_unattended_malformed_and_broader_turns() -> None:
+    with CockpitServer("demo", offline=True, quota=None) as ui, browser(ui) as tab:
+        ui.attended = True
+        assert tab.post("/api/chat", json=TURN).status_code == 400
+    with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.attended = False
+        assert tab.post("/api/chat", json=TURN).status_code == 400
+        ui.attended = True
+        for change in (
+            {"repo": "other"},
+            {"choice": {"tool": "cursor"}},
+            {"question": " "},
+            {"approved": True},
+            {"page": {"name": "Tasks", "project": "other"}},
+            {"page": {"name": "Task", "file": "/tmp/private"}},
+        ):
+            assert tab.post("/api/chat", json=TURN | change).status_code == 400
+
+
+def test_lookup_does_not_follow_a_registration_changed_mid_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def respond(request: api.AskRequest, **kwargs: object) -> api.AskResult:
+        if "tracker lookup " in request.prompt:
+            assert "unavailable or excluded" in request.prompt
+            assert "Only after timeout." not in request.prompt
+            return reply()
+        registry = personal.registry()
+        [project] = registry.projects
+        changed = project.model_copy(update={"hooks": not project.hooks})
+        personal.save_registry(registry.model_copy(update={"projects": (changed,)}))
+        return reply(lookup={"project": "demo", "task": "007"})
+
+    monkeypatch.setattr(api, "ask", respond)
+    with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.attended = True
+        tab.post("/api/chat", json=TURN).raise_for_status()
+
+
+def test_untrusted_or_malformed_responses_cannot_execute_or_leak(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        api,
+        "ask",
+        Mock(
+            side_effect=[
+                reply(operation="create", secret="HIDDEN VALUE"),
+                reply(draft={**DRAFT, "title": "HIDDEN VALUE\nNot a title"}),
+                reply(answer=" "),
+                reply().model_copy(update={"provenance": api.CliProvenance(tool=AIToolID.CODEX)}),
+            ]
+        ),
+    )
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.attended = True
+        for _ in range(4):
+            result = tab.post("/api/chat", json=TURN)
+            assert result.status_code == 400 and "HIDDEN VALUE" not in result.text
+
+
+def test_stop_only_interrupts_the_active_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    waiting = threading.Event()
+
+    def wait(request: api.AskRequest, *, cancel: threading.Event) -> api.AskResult:
+        waiting.set()
+        assert cancel.wait(5)
+        return reply()
+
+    monkeypatch.setattr(api, "ask", wait)
+    with (
+        CockpitServer("demo", offline=False, quota=None) as ui,
+        browser(ui) as tab,
+        ThreadPoolExecutor() as pool,
+    ):
+        ui.attended = True
+        send = pool.submit(tab.post, "/api/chat", json=TURN, timeout=10)
+        assert waiting.wait(5)
+        tab.post("/api/today").raise_for_status()  # The turn cannot hold the dashboard lock.
+        tab.post("/api/chat", json={"id": "2" * 32, "action": "stop"}).raise_for_status()
+        assert not send.done()
+        busy = tab.post("/api/chat", json=TURN | {"id": "3" * 32}).raise_for_status().json()
+        assert busy == {"busy": TURN["id"]}
+        tab.post("/api/chat", json={"id": busy["busy"], "action": "stop"}).raise_for_status()
+        assert "Stopped" in send.result().text
+        monkeypatch.setattr(api, "ask", Mock(return_value=reply()))
+        tab.post("/api/chat", json=TURN).raise_for_status()
+
+
+@pytest.mark.parametrize(
+    "page",
+    [{"project": "demo", "task": "007", "name": "Task"}, {"project": None, "name": "Tasks"}],
+    ids=["one task", "tasks of every repository"],
+)
+def test_task_page_looks_up_the_displayed_project_task_even_with_a_personal_override(
+    page: dict[str, str | None], project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / ".wade.yml").write_text("version: 3\nprovider: {name: markdown}\n")
+    (project / "ISSUES.md").write_text("## #007 Delivery issue\n\nDetails of the delivery.\n")
+    test_daily.git("add", ".wade.yml", "ISSUES.md")
+    test_daily.git("commit", "-qm", "Add project tracker")
+    ask = Mock(side_effect=[reply(lookup={"project": "demo", "task": "007"}), reply()])
+    monkeypatch.setattr(api, "ask", ask)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.attended = True
+        body = TURN | {"page": page | {"project_tracker": True}}
+        tab.post("/api/chat", json=body).raise_for_status()
+    prompt = ask.call_args.args[0].prompt
+    assert "Details of the delivery." in prompt and "Only after timeout." not in prompt
+
+
+def test_settings_of_a_replaced_checkout_stay_out(project: Path) -> None:
+    (project / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: markdown, settings: {path: tasks.md}}\n"
+        "ai: {default_tool: codex}\nrecipes: {definitions: {private-name: {writer: grok}}}\n"
+    )
+    test_daily.git("add", ".wade.yml")
+    test_daily.git("commit", "-qm", "Set up WADE")
+    [known] = personal.registry().projects
+    assert "private-name" in ask_chat._recipes({"demo": known}, None)["demo"]
+    moved = known.model_copy(update={"common_dir": project.parent / "elsewhere"})
+    assert not ask_chat._recipes({"demo": moved}, None)

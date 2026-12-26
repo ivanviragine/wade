@@ -1,16 +1,10 @@
-"""Test-only launcher pieces for real ClickUp CLI lifecycle contracts.
-
-The launcher replaces only process boundaries a deterministic test cannot reach:
-ClickUp's HTTP transport (a stateful JSON fixture), terminal interactivity for the
-existing merge menu, and Codex's plan-capability selection. The real CLI, the
-real ``ClickUpProvider``, real Git repositories and the stateful mock ``gh`` run
-unchanged.
-"""
+"""Launch the installed ClickUp commands with an in-memory HTTP transport."""
 
 from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -29,10 +23,15 @@ def write_launcher(mock_bin: Path) -> None:
     """Install a ``wade`` launcher that applies the test-only shims first."""
     source = Path(__file__).resolve().parents[2]
     launcher = mock_bin / "wade"
+    # A space in a Python shebang makes exec skip this launcher and keep
+    # looking for another wade on PATH. Quote paths as shell arguments.
+    script = mock_bin / "clickup_fixture.py"
     launcher.write_text(
+        f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(script))} "$@"\n'
+    )
+    script.write_text(
         "\n".join(
             [
-                f"#!{sys.executable}",
                 "import sys",
                 f"sys.path.insert(0, {str(source)!r})",
                 "from tests.e2e._clickup_support import main",
@@ -69,6 +68,7 @@ def make_task(
     """One ClickUp task payload with realistic status and home-List metadata."""
     return {
         "id": task_id,
+        "team_id": "team-1",
         "name": name,
         "markdown_description": body,
         "status": {"status": status, "type": status_type},
@@ -126,7 +126,9 @@ def _respond(request: httpx.Request) -> httpx.Response:
                             "custom",
                         )
                         task["status"] = {"status": value, "type": kind}
-                    else:
+                    elif key == "markdown_content":
+                        task["markdown_description"] = value
+                    elif key != "markdown_description":
                         task[key] = value
             data = task
         elif parts[4] == "tag" and len(parts) == 6:
@@ -162,7 +164,7 @@ def _respond(request: httpx.Request) -> httpx.Response:
         data = make_task(
             task_id,
             payload["name"],
-            payload.get("markdown_description", ""),
+            payload.get("markdown_content", ""),
             tags=tuple(payload.get("tags", [])),
         )
         tasks[task_id] = data
@@ -182,45 +184,14 @@ def _install_transport() -> None:
     httpx.Client = factory  # type: ignore[misc]
 
 
-def _install_terminal() -> None:
-    """Drive the existing interactive menus: pick the labeled option, confirm."""
-    label = os.environ.get("WADE_MOCK_TTY_SELECT")
-    if not label:
-        return
-    from wade.ui import prompts
-
-    def select(_message: str, options: list[str], *args: Any, **kwargs: Any) -> int:
-        return options.index(label)
-
-    prompts.is_tty = lambda: True  # type: ignore[assignment]
-    prompts.select = select  # type: ignore[assignment]
-    prompts.confirm = lambda *args, **kwargs: True  # type: ignore[assignment]
-
-
-def _install_codex_collector() -> None:
-    """Keep the native plan collector lane, as the GitHub plan contract does."""
-    from crossby.ai_tools.codex import CodexAdapter
-    from crossby.models.ai import PlanModeActivation
-
-    original = CodexAdapter.capabilities
-
-    def collected(self: CodexAdapter) -> Any:
-        caps = original(self)
-        return caps.model_copy(
-            update={
-                "plan_mode": caps.plan_mode.model_copy(
-                    update={"activation": PlanModeActivation.UNSUPPORTED}
-                )
-            }
-        )
-
-    CodexAdapter.capabilities = collected  # type: ignore[method-assign]
-
-
 def main() -> None:
     _install_transport()
-    _install_terminal()
-    _install_codex_collector()
+    os.environ["CLICKUP_API_TOKEN"] = "nonsecret-test-token"
+    if os.environ.get("WADE_MOCK_CLICKUP_CONFIRM") == "yes":
+        from wade.services import approval
+
+        approval.can_confirm = lambda: True
+        approval.prompts.confirm = lambda *args, **kwargs: True
     from wade.cli.main import cli_main
 
     cli_main()
