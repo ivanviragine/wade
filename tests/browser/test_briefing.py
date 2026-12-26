@@ -198,7 +198,8 @@ def test_a_tool_that_went_quiet_becomes_a_tip(
         with tab(ui) as web:
             tips = web.get_by_role("region", name="Tips")
             expect(web.locator("#running")).to_contain_text("Example")
-            expect(tips).to_be_hidden()
+            expect(tips).to_contain_text("Want a heads-up")
+            expect(tips.locator(".tip")).to_have_count(0)
             monkeypatch.setattr(job_views, "_QUIET", timedelta())
             # The page follows its actions, so this needs no new reading.
             expect(tips).to_contain_text("“Example” may be waiting for you")
