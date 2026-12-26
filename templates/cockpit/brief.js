@@ -61,7 +61,7 @@ const closing = (item, done) => {
   return close;
 };
 
-const author = (by, at) => span("by", "Suggested by " + (names[by] || by) + (at ? " · " + moment(at) : ""));
+export const author = (by, at) => span("by", "Suggested by " + (names[by] || by) + (at ? " · " + moment(at) : ""));
 
 // Why CI probably failed, as an assistant read it. `form` lets the developer act on it.
 export function likelyCause({by, cause}, form) {

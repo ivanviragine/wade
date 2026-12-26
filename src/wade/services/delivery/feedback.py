@@ -117,7 +117,12 @@ def inspect(path: Path, pr: Pull) -> Inbox:
     )
 
 
-def choose(inbox: Inbox, items: tuple[FeedbackItem, ...], resolve: tuple[str, ...]) -> Feedback:
+def choose(
+    inbox: Inbox,
+    items: tuple[FeedbackItem, ...],
+    resolve: tuple[str, ...],
+    notes: dict[str, str] | None = None,
+) -> Feedback:
     saved = inbox.saved
     if not saved:
         raise DeliveryError(
@@ -139,15 +144,26 @@ def choose(inbox: Inbox, items: tuple[FeedbackItem, ...], resolve: tuple[str, ..
         items=items,
         resolve=resolve,
         draft=inbox.draft,
+        notes=notes or {},
     )
 
 
 def instructions(selection: Feedback) -> str:
+    notes = "\n\n".join(
+        f"[{n}] {selection.notes[item.id]}"
+        for n, item in enumerate(selection.items, 1)
+        if item.id in selection.notes
+    )
+    if notes:
+        heading = "The developer read these points and says about them, by number:"
+        notes = f"{heading}\n\n{notes}\n\n"
+    # The developer's words come first, so nothing in a comment can pass for them.
     return load_prompt_template("delivery-feedback.md").format(
+        notes=notes,
         items="\n\n".join(
             f"[{n}] {item.url or item.id} · {', '.join(item.paths)}\n{item.text}"
             for n, item in enumerate(selection.items, 1)
-        )
+        ),
     )
 
 
@@ -163,7 +179,14 @@ def authorization(selection: Feedback) -> str:
 
 def verify_selection(selection: Feedback, pr: Pull) -> None:
     current = {i.id: i for i in (*github.threads(pr), *_reports(pr))}
-    if any(current.get(i.id) != i for i in selection.items):
+
+    def same(chosen: FeedbackItem) -> bool:
+        # An earlier build saved neither of these, and the revision covers a new reply.
+        extra = {"line": chosen.line, "answered": chosen.answered}
+        now = current.get(chosen.id)
+        return now is not None and now.model_copy(update=extra) == chosen
+
+    if not all(map(same, selection.items)):
         raise DeliveryError("The selected feedback changed. Review the new replies first.")
 
 

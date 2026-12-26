@@ -67,6 +67,7 @@ class Choice(Settings):
     id: str = Field(min_length=1)
     revision: str = Field(min_length=1)
     resolve: bool = False  # WADE may close this thread after a verified fix.
+    note: str | None = Field(None, min_length=1, max_length=4000)  # For the writer.
 
 
 MOST_FINDINGS = 200

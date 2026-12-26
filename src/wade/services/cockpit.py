@@ -37,7 +37,7 @@ from wade.models.daily import Work
 from wade.models.outcomes import Execution
 from wade.models.published import PullHealth, ReviewStatus
 from wade.models.reading import FailedChecks, OpenFolder, Patches, ReadChecks, ReadFile
-from wade.models.run import Run
+from wade.models.run import Pull, Run
 from wade.providers import delivery as github
 from wade.providers import published
 from wade.services import (
@@ -305,8 +305,8 @@ def _reread(work: Work, run: Run, health: PullHealth) -> Work:
     return now
 
 
-def findings(view: Overview, selected: GuideRequest) -> Findings:
-    """Every open thread and saved finding on this PR. Reading them starts nothing."""
+def open_pr(view: Overview, selected: GuideRequest) -> tuple[Registration, Run, Pull]:
+    """The PR this work delivered, as GitHub has it now."""
     project, run, _ = _selected(view, selected)
     if view.offline or run.phase != "published" or not run.pr:
         raise personal.PersonalError("Refresh this work first.")
@@ -314,6 +314,15 @@ def findings(view: Overview, selected: GuideRequest) -> Findings:
     pr = github.read(run.pr)
     if pr.state != "OPEN" or not run.matches_pr(pr):
         raise personal.PersonalError("Refresh this work first.")
+    return project, run, pr
+
+
+def findings(view: Overview, selected: GuideRequest) -> Findings:
+    """Every open thread and saved finding on this PR. Reading them starts nothing."""
+    return findings_on(*open_pr(view, selected))
+
+
+def findings_on(project: Registration, run: Run, pr: Pull) -> Findings:
     inbox = feedback.inspect(project.root, pr)
     if not inbox.saved or inbox.saved.id != run.id:
         raise personal.PersonalError("Refresh this work first.")

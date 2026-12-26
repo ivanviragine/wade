@@ -37,6 +37,8 @@ def point(n: int) -> dict[str, Any]:
     return {
         "id": f"T{n}",
         "path": "fix.py",
+        "line": 1,
+        "last": {"nodes": [{"viewerDidAuthor": False}]},
         "isOutdated": False,
         "isResolved": False,
         "viewerCanResolve": True,
@@ -49,6 +51,7 @@ class Conversations:
         self.host = host
         self.items = [point(1)]
         self.writes: list[str] = []
+        self.replies: list[tuple[str, str]] = []
         self.calls = 0
         self.race = ""
         self.start = host.saved().head
@@ -57,6 +60,16 @@ class Conversations:
     def request(self, args: list[str], *, input_text: str, timeout: int) -> Mock:
         payload = json.loads(input_text)
         query, data = payload["query"], payload["variables"]
+        if "addPullRequestReviewThreadReply(" in query:
+            entry = next(i for i in self.items if i["id"] == data["id"])
+            self.replies.append((data["id"], data["body"]))
+            if self.race != "failure":
+                said = {**comment(30), "body": data["body"], "author": {"login": "dev"}}
+                entry["comments"]["nodes"].append(said)
+                entry["last"] = {"nodes": [{"viewerDidAuthor": True}]}
+            if self.race in ("failure", "timeout"):
+                raise subprocess.TimeoutExpired(args, timeout)
+            return Mock(stdout=json.dumps({"data": {}}))
         if "resolveReviewThread(" in query:
             key = data["id"]
             self.writes.append(key)

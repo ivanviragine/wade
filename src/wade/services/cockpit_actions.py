@@ -499,6 +499,8 @@ def _numbered(selection: Feedback) -> str:
         if item.id in selection.resolve:
             parts.append("resolve the thread after a verified fix")
         lines.append(literal(" · ".join(parts)))
+        note = selection.notes.get(item.id, "")
+        lines += [literal(f"   Your note: {line}") for line in note.splitlines() if line.strip()]
     return "\n".join(lines)
 
 
@@ -526,7 +528,10 @@ def _correct(run: Run, pr: Pull, target: JobRequest) -> Reply:
     if len(items) != len(more.findings):
         raise records.DeliveryError("The selected feedback changed. Read the new replies first.")
     selection = feedback.choose(
-        inbox, items, tuple(item.id for item in items if chosen[item.id].resolve)
+        inbox,
+        items,
+        tuple(item.id for item in items if chosen[item.id].resolve),
+        {item.id: note for item in items if (note := (chosen[item.id].note or "").strip())},
     )
     return flow.continue_pr(
         run,

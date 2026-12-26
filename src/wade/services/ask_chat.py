@@ -60,7 +60,7 @@ def consult(
     prompt: str,
     schema: type[_Reply],
     cancel: threading.Event,
-    stage: Literal["ask_chat", "heads_up"] = "ask_chat",
+    stage: Literal["ask_chat", "heads_up", "comments"] = "ask_chat",
 ) -> _Reply:
     """One fresh read-only call. Only a final, validated response comes back."""
     if cancel.is_set():

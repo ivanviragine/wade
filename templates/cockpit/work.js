@@ -1,6 +1,6 @@
 // One task, pull request or checkout: where it stands and what comes next.
 import {request} from "./api.js";
-import {likelyCause} from "./brief.js";
+import {author, likelyCause} from "./brief.js";
 import {failedChecks} from "./checks.js";
 import {changedFile, counts, fileOf} from "./diff.js";
 import {
@@ -163,7 +163,8 @@ function draft(card, row) {
   drafts.set(id, kept);
   if (kept.run !== run) {
     Object.assign(kept, {run, read: false, ask: false, seen: new Set(), added: new Set(), skip: new Set(),
-      open: new Set(), keep: new Set()});
+      open: new Set(), keep: new Set(),
+      advised: new Set(), notes: new Map(), replies: new Map(), close: new Set()});
   }
   // Once a run starts it holds the text. A declined request leaves it here.
   if (kept.sent && jobsFor(card).find(job => job.id === kept.sent)?.run_id) Object.assign(kept, {text: "", sent: null});
@@ -171,13 +172,19 @@ function draft(card, row) {
 }
 
 const toggle = (set, id, on) => on ? set.add(id) : set.delete(id);
+const markOf = item => item.id + " " + item.revision;
+// A draft fits the conversation it was written for. What the developer typed stays anyway.
+const held = (texts, item) => {
+  const draft = texts.get(item.id);
+  return draft && (draft.typed || draft.mark === markOf(item)) ? draft.text : "";
+};
 
 // The first reading selects what fits in one run. Anything that arrives later waits to be chosen.
 function arrive(found, kept) {
   const first = !kept.read;
   kept.read = true;
   found.items.forEach((item, i) => {
-    const mark = item.id + " " + item.revision;
+    const mark = markOf(item);
     // Permission to resolve needs its own choice, even in a conversation read before.
     if (item.can_resolve && !item.resolved && !kept.open.has(item.id)) {
       kept.open.add(item.id);
@@ -185,70 +192,198 @@ function arrive(found, kept) {
     }
     if (kept.seen.has(mark)) return;
     kept.seen.add(mark);
-    if (first && i < found.most) return;
+    if (first && i < found.most && !item.answered) return;
     kept.skip.add(item.id);
     if (first) return;
     kept.keep.add(item.id);
-    kept.added.add(item.id);
+    if (!item.answered) kept.added.add(item.id);
   });
+  // A suggestion makes the first choice. What the developer changes afterwards stays.
+  for (const advice of found.suggestions) {
+    const mark = markOf(advice);
+    if (!advice.by || kept.advised.has(mark)) continue;
+    kept.advised.add(mark);
+    toggle(kept.skip, advice.id, advice.verdict !== "fix");
+    const texts = {fix: kept.notes, push_back: kept.replies}[advice.verdict];
+    if (texts && !held(texts, advice)) texts.set(advice.id, {mark, text: advice.text});
+  }
 }
 
-function finding(item, kept) {
+const verdicts = {fix: ["Fix", "teal"], push_back: ["Push back", "violet"], decide: ["Your call", "amber"]};
+const advised = ({verdict, why, by}) => by
+  ? div("tip heads-up advice", span("badge", icon("wade")), div("", tag(...verdicts[verdict]), el("p", "", why), author(by)))
+  : muted(why);
+
+function field(name, texts, item, most) {
+  const input = el("textarea");
+  input.rows = 3;
+  input.maxLength = most;
+  input.value = held(texts, item);
+  input.oninput = () => { texts.set(item.id, {mark: markOf(item), text: input.value, typed: true}); };
+  return {input, box: el("label", "", span("field-name", name), input)};
+}
+
+// The exact text, and a second click before anything goes to GitHub.
+function replyForm(item, kept, post) {
+  const {input, box} = field("Your reply", kept.replies, item, 8000);
+  input.required = true;
+  const output = muted("");
+  output.setAttribute("role", "status");
+  const buttons = div("actions");
+  const ask = () => {
+    input.readOnly = false;
+    buttons.replaceChildren(action("secondary", () => {
+      if (!input.reportValidity() || !input.value.trim()) return;
+      input.readOnly = true;
+      output.textContent = "";
+      const send = action("primary", async () => {
+        for (const button of buttons.querySelectorAll("button")) button.disabled = true;
+        output.className = "muted";
+        output.textContent = "Posting…";
+        try {
+          await post(item, {text: input.value, resolve: kept.close.has(item.id)});
+          kept.replies.delete(item.id);
+        } catch (error) {
+          output.className = "gap";
+          output.textContent = error.cause === "workflow" ? error.message
+            : "Could not confirm the reply. Open the thread before you send it again.";
+          ask();
+        }
+      }, "Post now");
+      buttons.replaceChildren(muted("This goes to GitHub under your name."), send, action("secondary", ask, "Cancel"));
+      send.focus();
+    }, icon("arrow"), "Post reply"));
+  };
+  ask();
+  return div("prepared", box, item.can_resolve && check(kept.close.has(item.id), on => toggle(kept.close, item.id, on),
+    "Resolve the thread as well"), buttons, output);
+}
+
+function finding(item, kept, advice, post) {
   const [first, ...rest] = item.text.trim().split("\n");
   const where = [item.source === "report" ? "WADE review" : "GitHub", ...item.paths].join(" · ");
   const text = rest.join("\n").trim();
+  const more = div("");
+  // Whoever gets the comment, the AI tool or the reviewer, gets the words that go with it.
+  function draw(open) {
+    const fixes = !kept.skip.has(item.id);
+    const [name, texts] = fixes ? ["Add a note", kept.notes] : ["Reply", kept.replies];
+    if (!fixes && (item.source === "report" || item.resolved)) return more.replaceChildren();
+    const resolves = fixes && item.can_resolve && !item.resolved && check(!kept.keep.has(item.id),
+      on => toggle(kept.keep, item.id, !on), "Resolve the thread after a verified fix");
+    const words = !open && !held(texts, item) ? action("text-button", () => {
+      draw(true);
+      more.querySelector("textarea").focus();
+    }, name) : fixes ? div("prepared", field("Note for the AI tool", texts, item, 4000).box) : replyForm(item, kept, post);
+    more.replaceChildren(resolves || "", words);
+  }
+  draw();
   return el("li", "finding",
-    check(!kept.skip.has(item.id), on => toggle(kept.skip, item.id, !on), first),
-    span("meta", muted(where), kept.added.has(item.id) && tag("New since you chose", "amber"), item.outdated && tag("Outdated"), item.resolved && tag("Resolved, look again", "amber"),
-      item.url && link("Open thread", item.url)),
+    check(!kept.skip.has(item.id), on => {
+      toggle(kept.skip, item.id, !on);
+      draw();
+    }, first),
+    span("meta", muted(where), kept.added.has(item.id) && tag("New since you chose", "amber"), item.answered && tag("You replied"),
+      item.outdated && tag("Outdated"), item.resolved && tag("Resolved, look again", "amber"), item.url && link("Open thread", item.url)),
     text && el("details", "", el("summary", "", "Full text"), prose(text, "scroll")),
-    item.can_resolve && !item.resolved && check(!kept.keep.has(item.id), on => toggle(kept.keep, item.id, !on),
-      "Resolve the thread after a verified fix"));
+    advice && advised(advice), more);
 }
+
+// One reading at a time for each delivery. It goes on while the developer looks at another page.
+const reading = new Map();
 
 // What reviewers left open. The job reads it again and stops if a reply has arrived since.
 function corrections(card, row, control) {
   const run = row.delivery.run_id;
+  const at = {project: row.project, run};
   const kept = draft(card, row);
   const body = div("", muted("Reading the open feedback…"));
+  const said = muted("");
+  said.setAttribute("role", "status");
+  const suggest = action("secondary", () => {
+    if (!reading.has(run)) {
+      reading.set(run, request("comments", {action: "suggest", ...at}).finally(() => reading.delete(run)));
+    }
+    wait();
+  }, icon("wade"), "Suggest what to do");
+  suggest.hidden = true;
+  const sends = muted("");
   let asked = 0;
+  async function wait() {
+    suggest.disabled = true;
+    said.className = "muted";
+    said.textContent = "Your assistant is reading the comments. This can take a minute.";
+    try {
+      const found = await reading.get(run);
+      if (!body.isConnected) return;
+      asked++;
+      show(found);
+      const count = verdict => found.suggestions.filter(item => item.by && item.verdict === verdict).length;
+      const parts = [["to fix", "fix"], ["to push back on", "push_back"], ["for you to decide", "decide"]]
+        .map(([words, verdict]) => [count(verdict), words]).filter(([n]) => n);
+      said.textContent = parts.length ? parts.map(part => part.join(" ")).join(" · ") + ". Change anything you see differently."
+        : "There was nothing to read.";
+    } catch (error) {
+      said.className = "gap";
+      said.textContent = error.cause === "workflow" ? error.message : "Could not read the comments. Try again.";
+    }
+    suggest.disabled = false;
+  }
+  async function post(item, reply) {
+    const {message} = await request("comments", {action: "reply", ...at, head, id: item.id, revision: item.revision, ...reply});
+    said.className = "muted";
+    said.textContent = message;
+    read();
+  }
+  let head;
+  function show(found) {
+    head = found.head;
+    arrive(found, kept);
+    const advice = new Map(found.suggestions.map(item => [markOf(item), item]));
+    suggest.hidden = !found.items.length;
+    sends.textContent = found.items.length && found.assistant
+      ? "WADE can suggest what to do. That sends the open comments and the code around them to " + found.assistant + "." : "";
+    const output = muted("");
+    output.setAttribute("role", "status");
+    const button = action("primary", () => runControl(control, () => {
+      const findings = found.items.filter(item => !kept.skip.has(item.id)).map(item => {
+        const {id, revision, can_resolve, resolved} = item;
+        const note = held(kept.notes, item).trim();
+        return {id, revision, resolve: can_resolve && !resolved && !kept.keep.has(id), ...note && {note}};
+      });
+      if (!findings.length) {
+        output.textContent = "Choose at least one finding.";
+        return null;
+      }
+      if (findings.length > found.most) {
+        output.textContent = "Choose up to " + found.most + " findings for one run.";
+        return null;
+      }
+      return {follow_up: {head: found.head, findings, request_review: Boolean(found.reviewers) && kept.ask}};
+    }, output, button), icon("arrow"), control.label);
+    body.replaceChildren(
+      ...found.previous.map(text => el("p", "gap", text)),
+      found.items.length ? el("ul", "findings", ...found.items.map(item => finding(item, kept, advice.get(markOf(item)), post)))
+        : muted("No open threads or WADE findings. Read other comments on GitHub."),
+      found.reviewers && found.items.length ? check(kept.ask, on => { kept.ask = on; },
+        "Ask " + found.reviewers + " to review the result · " + countOf(found.remaining, "round") + " left") : "",
+      div("actions", found.items.length ? button : "", action("secondary", read, "Read again")), output);
+  }
   async function read() {
     const turn = ++asked;
     // A slow answer must not change the choices in a newer list.
     const late = () => !body.isConnected || turn !== asked;
     try {
-      const found = await request("feedback", {project: row.project, run});
-      if (late()) return;
-      arrive(found, kept);
-      const output = muted("");
-      output.setAttribute("role", "status");
-      const button = action("primary", () => runControl(control, () => {
-        const findings = found.items.filter(item => !kept.skip.has(item.id)).map(({id, revision, can_resolve, resolved}) =>
-          ({id, revision, resolve: can_resolve && !resolved && !kept.keep.has(id)}));
-        if (!findings.length) {
-          output.textContent = "Choose at least one finding.";
-          return null;
-        }
-        if (findings.length > found.most) {
-          output.textContent = "Choose up to " + found.most + " findings for one run.";
-          return null;
-        }
-        return {follow_up: {head: found.head, findings, request_review: Boolean(found.reviewers) && kept.ask}};
-      }, output, button), icon("arrow"), control.label);
-      body.replaceChildren(
-        ...found.previous.map(text => el("p", "gap", text)),
-        found.items.length ? el("ul", "findings", ...found.items.map(item => finding(item, kept)))
-          : muted("No open threads or WADE findings. Read other comments on GitHub."),
-        found.reviewers && found.items.length ? check(kept.ask, on => { kept.ask = on; },
-          "Ask " + found.reviewers + " to review the result · " + countOf(found.remaining, "round") + " left") : "",
-        div("actions", found.items.length ? button : "", action("secondary", read, "Read again")), output);
+      const found = await request("feedback", at);
+      if (!late()) show(found);
     } catch {
       if (late()) return;
       body.replaceChildren(muted("Could not read the feedback."), action("text-button", read, "Try again"));
     }
   }
   read();
-  const box = el("section", "panel panel-body", subhead("review", "Feedback"), body);
+  if (reading.has(run)) wait();
+  const box = el("section", "panel panel-body", div("between", subhead("review", "Feedback"), suggest), sends, said, body);
   box.reread = read;
   return box;
 }

@@ -41,6 +41,7 @@ Stage = Literal[
     "scope_check",
     "ask_chat",
     "heads_up",
+    "comments",
     "discussion",
 ]
 
@@ -330,6 +331,8 @@ class FeedbackItem(Settings):
     resolved: bool = False
     can_resolve: bool = False
     outdated: bool = False
+    line: int | None = Field(None, exclude_if=unset)  # Where it was written, once outdated.
+    answered: bool = Field(False, exclude_if=unset)  # The developer wrote the last comment.
 
 
 class Feedback(BaseModel):
@@ -339,6 +342,7 @@ class Feedback(BaseModel):
     items: tuple[FeedbackItem, ...]
     resolve: tuple[str, ...]
     draft: bool
+    notes: dict[str, str] = Field({}, exclude_if=unset)  # What the developer says about an item.
     outcomes: dict[
         str,
         Literal["pending", "resolved", "changed", "unconfirmed", "open", "disputed", "addressed"],

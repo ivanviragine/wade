@@ -233,7 +233,8 @@ def ready(pr: Pull) -> None:
 
 
 _THREAD = """
-id path isResolved isOutdated viewerCanResolve
+id path line originalLine isResolved isOutdated viewerCanResolve
+last: comments(last:1) { nodes { viewerDidAuthor } }
 comments(first:50, after:$commentsAfter) {
   pageInfo { hasNextPage endCursor }
   nodes { id url body author { login } }
@@ -282,6 +283,8 @@ def _thread(pr: Pull, raw: dict[str, Any]) -> FeedbackItem:
         resolved=raw["isResolved"],
         outdated=raw["isOutdated"],
         can_resolve=raw["viewerCanResolve"],
+        line=raw.get("line") or raw.get("originalLine"),
+        answered=any(r.get("viewerDidAuthor") for r in (raw.get("last") or {}).get("nodes", ())),
     )
 
 
@@ -344,6 +347,19 @@ def resolve_thread(pr: Pull, thread_id: str) -> None:
         pr.key.repository,
         "mutation($id:ID!) { resolveReviewThread(input:{threadId:$id}) { thread { id } } }",
         id=thread_id,
+    )
+
+
+def reply(pr: Pull, thread_id: str, body: str) -> None:
+    """Attempt once, below the last comment. The caller reads the thread again."""
+    if pr.state != "OPEN":
+        raise ValueError("Cannot answer on a closed PR.")
+    _request(
+        pr.key.repository,
+        "mutation($id:ID!, $body:String!) { addPullRequestReviewThreadReply("
+        "input:{pullRequestReviewThreadId:$id, body:$body}) { comment { id } } }",
+        id=thread_id,
+        body=body,
     )
 
 
