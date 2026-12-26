@@ -76,6 +76,7 @@ class Subject(Settings):
     facts: tuple[str, ...]
     details: dict[str, str | int]  # Context for the assistant. The page already shows it.
     label: str
+    sources: tuple[str, ...] = ()  # Who knows about it. None for an action on this computer.
     work: str | None = None
     job: str | None = None
 

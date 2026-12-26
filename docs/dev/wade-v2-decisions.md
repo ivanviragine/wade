@@ -1031,7 +1031,8 @@ a piece of work that WADE sent. Code adds the facts, the link and the name of th
 tool, and drops the rest. A heads-up belongs to exactly what was sent, with the
 title, the status and the estimate. Once any of it changes, the heads-up
 disappears, and until then nobody hears it twice. An answer about work
-that changed or was excluded during the call is lost.
+that changed or was excluded during the call is lost. WADE reads the sources
+again to know that, and a source that does not answer confirms nothing.
 
 **A heads-up is never saved.** Only digests of what was said stay on disk, so a new
 exclusion leaves no copy behind. A restart loses what was on screen, and the next

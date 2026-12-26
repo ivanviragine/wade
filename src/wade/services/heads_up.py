@@ -22,6 +22,7 @@ from wade.config.loader import ConfigError
 from wade.models.activity import Exclusions
 from wade.models.ask import AskChoice
 from wade.models.cockpit import Card, JobView, Overview
+from wade.models.config import ProviderID
 from wade.models.daily import PullFact
 from wade.models.heads_up import (
     REQUEST,
@@ -222,6 +223,22 @@ def _details(card: Card) -> dict[str, str | int]:
     return found
 
 
+def _sources(card: Card) -> tuple[str, ...]:
+    found = [str(ProviderID.GITHUB)] if card.work.pulls else []
+    if task := card.work.task:
+        found.append(str(task.key.provider))
+    return tuple(dict.fromkeys(found))
+
+
+def _answered(view: Overview, item: Subject) -> bool:
+    """A source that fails leaves its last saved facts in the view, however old they are."""
+    for source in item.sources:
+        rows = [row for row in view.standup.coverage if row.source == source]
+        if {row.state for row in rows if row.project in item.projects} != {"current"}:
+            return False
+    return True
+
+
 def _key(title: str, facts: Sequence[str], details: dict[str, str | int], *work: str) -> str:
     """Advice about an estimate or a title does not outlive it, just like a fact."""
     return briefing.digest(*work, title, json.dumps([facts, details], sort_keys=True))
@@ -278,6 +295,7 @@ def subjects(
                     facts=facts,
                     details=details,
                     label=f"Open PR #{number}" if number else "Open task",
+                    sources=_sources(card),
                     work=card.key,
                 )
             )
@@ -466,11 +484,14 @@ class Watch:
         """One call at most. What it returns says why there is no heads-up."""
         view, record = self._refresh(), _load()
         jobs, now = job_views.recent(self._repo).jobs, datetime.now(UTC)
-        every = subjects(view.cards, jobs, record.choice.topics, now)
+        known = subjects(view.cards, jobs, record.choice.topics, now)
+        every = tuple(item for item in known if _answered(view, item))
         hidden = visits.dismissed()
         told = {*record.told, *hidden}
         found = _batch(every, told)
         if all(item.key in told for item in found):
+            if not found and known:
+                return "GitHub or your tracker did not answer."
             return "Nothing new." if found else "Nothing to look at."
         rules = _rules(view)
         # Their texts can name a file, which never leaves this computer.
@@ -523,11 +544,9 @@ class Watch:
                 return False
         except SETUP_ERRORS:
             return False  # A repository was registered again or moved.
-        cards, jobs = self._refresh().cards, job_views.recent(self._repo).jobs
-        topics = _load().choice.topics
-        return subject.key in {
-            item.key for item in subjects(cards, jobs, topics, datetime.now(UTC))
-        }
+        view, jobs = self._refresh(), job_views.recent(self._repo).jobs
+        now = subjects(view.cards, jobs, _load().choice.topics, datetime.now(UTC))
+        return any(item.key == subject.key and _answered(view, item) for item in now)
 
     def respond(self, body: bytes, *, runs: bool) -> CheckPanel:
         try:

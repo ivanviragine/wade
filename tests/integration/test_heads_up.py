@@ -182,7 +182,7 @@ def test_silence_and_anything_unverifiable_show_nothing(
     sent.assert_not_called()
 
 
-@pytest.mark.parametrize("change", ["exclusion", "facts", "choice", "title", "size"])
+@pytest.mark.parametrize("change", ["exclusion", "facts", "choice", "title", "size", "timeout"])
 def test_a_change_during_the_call_drops_the_answer(
     asked: Mock, sent: Mock, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
@@ -197,6 +197,8 @@ def test_a_change_during_the_call_drops_the_answer(
                 cli("repo", "add", "--as", "client", "--exclude-task", "43")
             elif change == "facts":
                 github(monkeypatch, [pull(20, state="MERGED", mergedAt=ago(hours=0))])
+            elif change == "timeout":  # Then only the saved copy still says the same.
+                github(monkeypatch, []).side_effect = TimeoutError
             elif change in ("title", "size"):
                 other = {"title": "Rename it"} if change == "title" else {"additions": 900}
                 github(monkeypatch, [broken(**{**same, **other})])
@@ -209,6 +211,15 @@ def test_a_change_during_the_call_drops_the_answer(
         assert ui.check.status().note == "Your work changed during the check."
         assert not ui.brief(ui.view or ui.refresh()).heads_up
     sent.assert_not_called()
+
+
+def test_saved_facts_are_not_worth_a_call(asked: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    with server() as ui:
+        assert ui.refresh().cards
+        github(monkeypatch, []).side_effect = TimeoutError
+        ui.check.run(asked=True)
+        assert ui.check.status().note == "GitHub or your tracker did not answer."
+        assert asked.call_count == 0 and ui.refresh().cards
 
 
 def test_turning_it_off_also_ends_the_running_check(asked: Mock, sent: Mock) -> None:
