@@ -471,6 +471,14 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
         assert "when the approved checkout is prepared" in question
         assert "Peer review" in question and handoff in question
         assert writes == ["In Progress", "Peer review"]
+        # Only unused moves on the same ClickUp task are eligible for another launch.
+        preview = saved.preview
+        assert {a.when for a in task_status.follow_up(saved, preview)} == {"draft", "merged"}
+        for field in ("custom_id", "list_id"):
+            assert not task_status.follow_up(saved, preview.model_copy(update={field: "other"}))
+        changed = preview.model_copy(deep=True)
+        changed.target.config.provider.settings["list_id"] = "elsewhere"
+        assert not task_status.follow_up(saved, changed)
         # The operator marked the published PR a draft in the browser.
         host.pull["isDraft"] = True
         assert "Verified" in invoke("task", "sync", "PAY-142", "--pr", str(PR.number))
@@ -478,6 +486,13 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
         host.pull["isDraft"] = False
         # The launch choice for ready was already spent, so offer rather than repeating it.
         assert "No automatic" in invoke("task", "sync", "PAY-142", "--pr", str(PR.number))
+        if mode == "automatic":
+            fake_writer(host.root, monkeypatch, f"echo two > fix.py\n{SUBMIT} > ../more\n")
+            invoke("resume", "--pr", str(PR.number), "--work", "Cover another case")
+            saved = host.saved()
+            assert [a.when for a in saved.status_actions] == ["merged"]
+            assert handoff in host.prompt.call_args.args[0]
+            assert writes == ["In Progress", "Peer review", "In Progress"]
         merge(host)
         assert "Verified" in task_status.preapproved(saved, "merged")
         assert writes == ["In Progress", "Peer review", "In Progress", handoff]
@@ -505,6 +520,7 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
         assert [a.when for a in saved.status_actions] == ["merged"] and not writes
     elif mode == "merge":
         assert "after full merge into integration" in question
+        assert not task_status.follow_up(saved, saved.preview)  # Only selected for this run.
         assert writes == []
         merge(host)
         assert "Done" in invoke("status") and writes == []

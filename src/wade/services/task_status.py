@@ -103,6 +103,23 @@ def automatic(target: DeliveryTarget) -> tuple[StatusAction, ...]:
     return tuple(action for action in actions if tracker.rule(action.when).mode == "automatic")
 
 
+def follow_up(saved: Run, request: Preview) -> tuple[StatusAction, ...]:
+    """Offer unspent automatic moves for fresh approval on the same PR."""
+    prior = saved.preview
+    if (
+        request.target.config.provider != prior.target.config.provider
+        or request.list_id != prior.list_id
+        or request.custom_id != prior.custom_id
+    ):
+        return ()
+    # The checkout already exists. Respect opt-outs and never replay a spent move.
+    return tuple(
+        action
+        for action in automatic(request.target)
+        if action.when != "started" and status_hints.pending(saved, action)
+    )
+
+
 def describe(preview: Preview, action: StatusAction) -> str:
     return describe_move(preview.target, action, preview.custom_id or preview.key.task_id)
 

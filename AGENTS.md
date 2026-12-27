@@ -428,7 +428,9 @@ writes in `services/task_status.py`. A suggested move, a direct non-completing
 ClickUp or board correction or a verified closure accepts `--apply`. Outside
 these moves and single-use task creation, permissions
 still require a developer's answer in a terminal or an attended page. Match managed actions to launch
-approval. Personal automation requires the confirmed tracker, a fresh visible
+approval. On the same PR, offer unused automatic moves again in the new
+launch question. Respect opt-outs and never repeat the checkout start.
+Personal automation requires the confirmed tracker, a fresh visible
 suggestion and explicit start or sync. Never write from a read or hook.
 Check the event independently of the destination. Recheck full coverage
 and the merge destination for a QA handoff as well as closure. Confirm the

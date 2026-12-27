@@ -1680,6 +1680,12 @@ can prevent a move.
 
 - **In a delivery**, the launch question includes the automatic moves.
   Use `wade implement PAY-142 --edit` to change them for one run.
+  When you run `wade feedback --pr 107` or start more work on the same
+  PR, one confirmation covers the work and any remaining automatic moves,
+  such as sending the task to QA after merge. WADE skips the start event,
+  moves you deselected at implementation and moves already used. A one-time
+  manual choice stays with its original run. If the tracker settings or
+  task identity change, check `wade status` for a manual handoff.
   For a later PR change on GitHub, `wade task sync PAY-142 --pr 107`
   can still use an approved move once. Deselecting it at launch
   keeps it manual for that run.

@@ -727,6 +727,14 @@ and sync can use an exact confirmed local setup. A project file that changed
 since confirmation can suggest moves. Managed launches retain their own
 choices. Browsing the day and recording edits have no remote side effects.
 
+**Ask again for remaining automatic moves.** Feedback can replace the
+published run before its merge. An empty list of moves then loses the
+configured handoff. Offer unused automatic moves for the same task and
+tracker in the follow-up's existing launch question. The new run records
+its own approval. Leave out the start event, opt-outs, one-off manual
+choices and moves already attempted. This preserves the operator's choices
+without repeating a write or adding a second prompt.
+
 **Keep simple corrections simple.** A developer may ask to move a task
 to Waiting with no branch or PR. Verify a live, open destination and the
 same task, workspace and list under the task lock. Completion still needs
