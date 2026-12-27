@@ -53,6 +53,18 @@ def test_unreadable_reload_data_requires_the_private_link(project: Path, tab: An
         assert web.url == ui.origin + "/"
 
 
+def test_a_corrected_link_reopens_the_same_tab_after_a_rejection(project: Path, tab: Any) -> None:
+    with CockpitServer(None, offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
+        # A separate tab starts without credentials. A partial paste gets a real 403.
+        other = web.context.new_page()
+        other.goto(ui.url[:-3])
+        expect(other.locator("#notice")).to_contain_text("current private link")
+        other.goto(ui.url)
+        expect(other.locator("#fresh")).to_contain_text("Offline")
+        assert other.url == ui.origin + "/"
+        other.close()
+
+
 def test_private_link_still_works_if_the_browser_blocks_key_storage(
     project: Path, tab: Any
 ) -> None:

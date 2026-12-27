@@ -313,11 +313,13 @@ and full responses out of logs.
 `api.js` removes the private fragment before loading the view. For reloads,
 Web Crypto encrypts the bearer with AES-GCM and a fresh 96-bit IV. Only
 the IV and ciphertext go into the tab's session storage. IndexedDB holds
-a non-extractable wrapping key for the origin. A fresh tab with the visible
-address has no ciphertext. If storage is unavailable the original link
-still works in memory. The server checks the origin and bearer on each
-API call. Encryption at rest cannot protect a tab from code executing
-in that origin.
+a non-extractable wrapping key for the origin. That key can outlive the
+server, which generates a new bearer on each launch. A fresh tab with
+the visible address has no ciphertext. If storage is unavailable the
+original link still works in memory. This keeps the bearer out of plain
+text in storage. Anyone controlling the browser profile or running code
+in that origin remains trusted. The server checks the origin and bearer
+on each API call.
 
 `wade ui --project NAME` selects an initial view that the developer can
 change. `wade ui --repo ALIAS` limits the server to one registration.
