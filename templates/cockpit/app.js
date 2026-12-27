@@ -212,6 +212,12 @@ document.addEventListener("visibilitychange", () => recheck(RETURNED));
 addEventListener("focus", () => recheck(RETURNED));
 
 window.onhashchange = () => {
+  // A missing or rejected link leaves no reading. Pasting its replacement
+  // only changes the fragment, so run the private-link startup again.
+  if (!state.data && location.hash && !location.hash.startsWith("#/")) {
+    location.reload();
+    return;
+  }
   arrive(render);
   resume();
 };

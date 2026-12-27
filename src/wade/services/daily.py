@@ -11,7 +11,7 @@ from pathlib import Path
 
 from wade.config.status import meaning
 from wade.git.activity import worktree_paths
-from wade.git.checkout import checkout_locations, origin_repository, snapshot
+from wade.git.checkout import checkout_locations, is_github_repository, origin_repository, snapshot
 from wade.git.repo import GitError
 from wade.models.activity import Evidence, Location, Registration
 from wade.models.config import ProviderID
@@ -209,9 +209,7 @@ def _share(deadline: float, remaining: int) -> float:
 def _sources(facts: ProjectFacts) -> list[ProviderID]:
     tracker = facts.tracker
     sources = [tracker.name] if tracker else []
-    if (facts.primary.repository or "").startswith(
-        "github.com/"
-    ) and ProviderID.GITHUB not in sources:
+    if is_github_repository(facts.primary.repository) and ProviderID.GITHUB not in sources:
         sources.append(ProviderID.GITHUB)
     return sources
 

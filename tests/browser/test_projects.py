@@ -88,6 +88,22 @@ def quiet(web: Page) -> None:
     web.route("**/api/read", lambda route: route.fulfill(json=read))
 
 
+def test_a_retired_view_can_be_replaced_without_showing_other_work(repos: None, tab: Any) -> None:
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        quiet(web)
+        expect(web.locator("#fresh")).to_contain_text("Updated")
+        web.evaluate(
+            """() => sessionStorage.setItem("wade-view", JSON.stringify({kind:"retired"}))"""
+        )
+        web.reload()
+        expect(web.locator("#fresh")).to_contain_text("Updated")
+        view = web.locator("#view")
+        expect(view).to_contain_text("no longer exists")
+        expect(view).not_to_contain_text(TITLES["blog"])
+        view.get_by_role("button", name="Show all repositories").click()
+        expect(view.locator(".queue")).to_contain_text(TITLES["blog"])
+
+
 def test_a_project_narrows_every_page_and_never_hides_that_work_waits(
     repos: None, tab: Any
 ) -> None:

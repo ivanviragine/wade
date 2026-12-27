@@ -84,6 +84,12 @@ def parse_origin_repository(raw: str) -> str:
     return f"{host}/{owner}/{name}".lower()
 
 
+def is_github_repository(repository: str | None) -> bool:
+    """Match the exact host of a normalized host/owner/name from Git."""
+    parts = (repository or "").split("/")
+    return len(parts) == 3 and parts[0] == "github.com" and all(parts[1:])
+
+
 def file_stamp(path: Path) -> tuple[int, ...] | None:
     """Notice a file replacement, edit, creation or removal across a bounded read."""
     try:

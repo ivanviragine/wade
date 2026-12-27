@@ -360,6 +360,8 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Keep it local.** Start one loopback server on a random port. A fresh private link supplies a key to the tab, which removes the fragment and keeps the key for reloads. Only bundled assets are public. Require the local host, origin and key to read data. Use the registered projects within the selected scope and never accept a filesystem path from the browser. Keep tracker titles, handoff notes and file names as text. The page loads without external scripts, fonts, telemetry or a build toolchain.
 
+**Preserve reloads without saving a readable bearer.** Encrypt the tab's copy with Web Crypto. IndexedDB can keep a non-extractable key for the origin while the encrypted copy lives only in the tab. This keeps ordinary reloads and duplicated tabs working without granting access to everyone who opens the visible address. If storage fails, the developer can reopen the terminal link. An unrecognized saved view follows the deleted-project path so a reload never silently broadens it.
+
 
 ## U2 · Acting from the cockpit
 

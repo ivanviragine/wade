@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from wade.config.recipes import parse_settings
 from wade.git import candidate, scope
-from wade.git.checkout import primary_checkout, snapshot
+from wade.git.checkout import is_github_repository, primary_checkout, snapshot
 from wade.git.delivery import origin_fingerprint, project_file, remote_target
 from wade.models.activity import Exclusions
 from wade.models.config import ProviderID, Tracker
@@ -44,7 +44,7 @@ def _base(place: Checkout, root: Path, base: str | None, plan_base: str | None) 
         settings = parse_settings(config)
     else:
         tracker = project.provider
-        if not tracker and place.repository and place.repository.startswith("github.com/"):
+        if not tracker and is_github_repository(place.repository):
             tracker = Tracker()
         if not tracker:
             raise ValueError("Connect a tracker with wade repo add first.")
