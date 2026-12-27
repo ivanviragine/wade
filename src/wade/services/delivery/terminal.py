@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -60,7 +61,14 @@ def launch(run: Run) -> Iterator[Writer]:
     command = [sys.executable, "-I", "-m", "wade.services.delivery.writer", run.id]
     browser = jobs.current() is not None
     if not browser and not (api.pty_supported() and sys.stdin.isatty() and sys.stdout.isatty()):
-        yield subprocess.Popen(command, cwd=run.checkout)
+        writer = subprocess.Popen(command, cwd=run.checkout)
+        try:
+            yield writer
+        finally:
+            # On interruption the writer may be waiting in wade submit for the
+            # controller to release the run. Reap it without blocking that release.
+            if writer.poll() is None:
+                threading.Thread(target=writer.wait, daemon=True).start()
         return
 
     # A missing attachment must not keep a CLI writer from doing its work.

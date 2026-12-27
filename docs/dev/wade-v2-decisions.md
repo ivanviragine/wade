@@ -376,6 +376,8 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Use the published terminal API.** [Crossby 0.88.0](https://github.com/ivanviragine/crossby/releases/tag/v0.88.0) ships `open_terminal`, `terminal_url` and `pty_supported`. Require that release so a normal install can reconnect and a missing API fails the contract test. Use the inherited terminal for redirected streams or hosts without PTYs. Never retry a failed start that might already have created a writer. Test browser input with the shell left unattended. On macOS, waiting for that shell to drain its output can block checkpoint recovery.
 
+**Collect an inherited writer’s exit after interruption.** The writer can be waiting in `wade submit` for the controller to release the run. Waiting inside terminal cleanup would hold up both processes. Keep the live writer’s claim and collect its exit in the background so a finished writer cannot leave the checkout looking busy. Crossby still owns shutdown for attached terminals.
+
 
 ## U4 · Compare implementations
 
