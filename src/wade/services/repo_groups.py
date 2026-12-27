@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 import secrets
 from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager
@@ -29,6 +31,8 @@ _FILE = "projects.json"
 _SHOWN = f"~/.wade/personal/{_FILE}"
 _LIST = "Run wade project list."
 _LOOSE = (UNGROUPED, "no project")
+_MARKED = re.compile(r"([a-f0-9]{12}|none)\.([a-f0-9]{8})")
+_REPOSITORY_MARK = re.compile(r"repo\.([a-f0-9]{8})")
 
 
 def load() -> Groups:
@@ -86,19 +90,77 @@ def _match(state: Groups, name: str) -> Group:
     raise PersonalError(f"Unknown project {name!r}. {_LIST}")
 
 
+def _split(name: str) -> tuple[str, str]:
+    found = _MARKED.fullmatch(name)
+    return (found[1], found[2]) if found else (name, "")
+
+
 def key(name: str) -> str:
-    """What stays the same when a project gets another name."""
+    """What stays the same when a project gets another name or other repositories."""
+    name, _ = _split(name)
     if name.casefold() in _LOOSE:
         return UNGROUPED
     return find(name).id
 
 
+def reference(name: str) -> str:
+    """Its ID, with the mark of its repositories if the name came with one."""
+    _, expected = _split(name)
+    return f"{key(name)}.{expected}" if expected else key(name)
+
+
 def find(name: str) -> Group:
-    return _match(load(), name)
+    return _match(load(), _split(name)[0])
+
+
+def mark(projects: Iterable[Registration]) -> str:
+    """Which repositories these are. An alias can stand for another one tomorrow."""
+    rows = sorted(f"{p.alias}\0{p.common_dir}" for p in projects)
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()[:8]
+
+
+def is_repository_reference(value: str) -> bool:
+    alias, _, reference = value.partition("@")
+    return bool(
+        alias
+        and "/" not in alias
+        and (_REPOSITORY_MARK.fullmatch(reference) or _MARKED.fullmatch(reference))
+    )
+
+
+def command_repository(scope: Scope | str | None, alias: str) -> str:
+    """Keep the repository selection a person used when copying a suggested command."""
+    if isinstance(scope, str):
+        return scope if is_repository_reference(scope) else alias
+    if scope and scope.repo and is_repository_reference(scope.repo):
+        return scope.repo
+    if scope and scope.project and _MARKED.fullmatch(scope.project):
+        return f"{alias}@{scope.project}"
+    return alias
+
+
+def bound_repository(project: Registration) -> Scope:
+    return Scope(repo=f"{project.alias}@repo.{mark([project])}")
+
+
+def bound(name: str) -> str:
+    """The project with the repositories that it has now. Once they differ, this stops working.
+
+    Pages and conversations keep what they read, and that must not mix with a changed project.
+    """
+    return f"{key(name)}.{mark(covered(Scope(project=name)))}"
+
+
+def _new(name: str) -> str:
+    """A name can never stand for exact repositories. Earlier versions allowed a few of these."""
+    if _MARKED.fullmatch(" ".join(name.split()).casefold()):
+        raise PersonalError("Use a name that does not look like the ID of a project.")
+    return name
 
 
 def create(name: str, repos: Iterable[Registration] = (), color: Color | None = None) -> Group:
     identifier = secrets.token_hex(6)
+    _new(name)
 
     def edit(state: Groups) -> tuple[Group, ...]:
         used = [g.color for g in state.projects]
@@ -149,8 +211,36 @@ def remove(name: str, repos: Iterable[Registration]) -> Group:
     return _update(name, edit)
 
 
+def save(
+    key: str | None,
+    *,
+    name: str | None,
+    color: Color | None,
+    added: Iterable[Registration],
+    removed: Iterable[Registration],
+) -> Group:
+    """One form on the page. It applies as a whole, or not at all. None keeps what is there."""
+    if key is None:
+        return create(name or "", added, color)
+    if name is not None:
+        _new(name)
+    add, remove = tuple(added), tuple(removed)
+
+    def edit(group: Group) -> dict[str, object]:
+        current = _registered((*add, *remove))
+        gone = set(current[len(add) :])
+        kept = (p for p in group.repositories if p not in gone)
+        return {
+            "name": group.name if name is None else name,
+            "color": color or group.color,
+            "repositories": (*kept, *current[: len(add)]),
+        }
+
+    return _update(key, edit)
+
+
 def rename(name: str, new: str) -> Group:
-    return _update(name, lambda _: {"name": new})
+    return _update(name, lambda _: {"name": _new(new)})
 
 
 def recolor(name: str, color: Color) -> Group:
@@ -202,17 +292,22 @@ def _snapshot() -> tuple[Registry, Groups]:
 def listed() -> GroupList:
     registry, state = _snapshot()
     projects = registry.projects
+    rest = _ungrouped(projects, state)
     return GroupList(
         projects=tuple(
             GroupView(
                 id=g.id,
                 name=g.name,
                 color=g.color,
-                repositories=tuple(p.alias for p in members(g, projects)),
+                repositories=tuple(p.alias for p in found),
+                mark=mark(found),
             )
             for g in state.projects
+            for found in [members(g, projects)]
         ),
-        ungrouped=tuple(p.alias for p in _ungrouped(projects, state)),
+        ungrouped=tuple(p.alias for p in rest),
+        ungrouped_mark=mark(rest),
+        registered=mark(projects),
     )
 
 
@@ -228,6 +323,23 @@ def select(scope: Scope | str | None) -> tuple[Registry, tuple[Registration, ...
     """
     if isinstance(scope, str):
         scope = Scope(repo=scope)
+    if scope and scope.repo and "@" in scope.repo:
+        alias, _, reference = scope.repo.partition("@")
+        if target := _REPOSITORY_MARK.fullmatch(reference):
+            registry = personal.registry()
+            project = personal.by_alias(alias, registry)
+            if target[1] != mark([project]):
+                raise PersonalError(
+                    f"{alias!r} is another repository now. Start a new conversation."
+                )
+            return registry, (project,)
+        if not _MARKED.fullmatch(reference):
+            raise PersonalError("Use the complete repository and project reference.")
+        registry, selected = select(Scope(project=reference))
+        for member in selected:
+            if member.alias == alias:
+                return registry, (member,)
+        raise PersonalError(f"{alias!r} is outside this project.")
     if scope is None or scope.project is None:
         # A damaged list of projects stops only what needs it.
         registry = personal.registry()
@@ -235,9 +347,16 @@ def select(scope: Scope | str | None) -> tuple[Registry, tuple[Registration, ...
             return registry, registry.projects
         return registry, (personal.selection(scope.repo, registry),)
     registry, groups = _snapshot()
-    if scope.project.casefold() in _LOOSE:
-        return registry, _ungrouped(registry.projects, groups)
-    return registry, members(_match(groups, scope.project), registry.projects)
+    name, expected = _split(scope.project)
+    loose = name.casefold() in _LOOSE
+    projects = registry.projects
+    found = _ungrouped(projects, groups) if loose else members(_match(groups, name), projects)
+    if expected and expected != mark(found):
+        raise PersonalError(
+            "The repositories of this project have changed. "
+            "Refresh the page, or start a new conversation."
+        )
+    return registry, found
 
 
 def covered(scope: Scope | str | None) -> tuple[Registration, ...]:

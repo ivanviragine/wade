@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, Field, TypeAdapter
 from wade.models.activity import Alias
 from wade.models.ask import AskChoice
 from wade.models.recipe import Settings
+from wade.models.repo_groups import Key
 from wade.models.task_creation import TaskDraft
 
 
@@ -23,6 +24,7 @@ class Page(Settings):
     task: str | None = Field(None, max_length=200)
     pr: int | None = Field(None, gt=0)
     project_tracker: bool = False
+    work: tuple[Annotated[str, Field(pattern=r"^[a-f0-9]{16}$")], ...] = Field((), max_length=16)
 
 
 class Exchange(Settings):
@@ -41,6 +43,8 @@ class Turn(Settings):
     id: str = Field(pattern=r"^[a-f0-9]{32}$")
     choice: AskChoice
     repo: Alias | None = None
+    mark: str | None = None  # Which repositories an alias or All repositories read.
+    group: Key | None = None  # A project instead, or the repositories without one.
     page: Page
     question: str = Field(min_length=1, max_length=8000)
     history: tuple[Exchange, ...] = Field((), max_length=8)

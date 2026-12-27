@@ -17,16 +17,15 @@ from wade.models.config import ProviderID, Tracker
 from wade.services import jobs, personal_hooks, personal_skills, repo_groups
 from wade.services.approval import confirm_action
 from wade.services.personal import (
-    REGISTRY,
     PersonalError,
     by_alias,
     exclusions,
     registration,
     registry,
+    registry_lock,
     save_registry,
     tracker,
 )
-from wade.utils.filelock import file_lock
 from wade.utils.safe_state import StateFileUnsafeError
 
 PERSONAL_ERRORS = (ValueError, GitError, OSError)
@@ -153,10 +152,21 @@ def add(
 def _check_idle(common: Path) -> None:
     here = jobs.history([common])
     # A conversation knows this repository by an alias that another one could take.
-    here += [job for job in jobs.history([Path.home()]) if jobs.reads(job, common)]
+    here += [job for job in jobs.history([Path.home()]) if common in jobs.reads(job)]
     if any(jobs.live(job) for job in here):
         # Afterwards neither the page nor `wade jobs` could find them to stop.
         raise PersonalError("Browser actions are still running here. Stop them with wade jobs.")
+
+    if _busy_delivery(common):
+        raise PersonalError(
+            "A delivery is still running here. Finish it before removing this repository."
+        )
+
+
+def _busy_delivery(common: Path) -> bool:
+    from wade.services.delivery import records
+
+    return common.is_dir() and any(records.busy(run) for run in records.history(common))
 
 
 def remove(alias: str) -> PersonalChange:
@@ -236,11 +246,15 @@ def _idle(change: PersonalChange) -> Iterator[None]:
     kept = {p.common_dir for p in change.after.projects}
     gone = sorted({p.common_dir for p in change.before.projects} - kept)
     with ExitStack() as held:
+        home = Path.home()
+        if gone:
+            held.enter_context(jobs.launching(home))
         for common in gone:
-            if common.is_dir():
+            if common != home and common.is_dir():
                 # Where WADE cannot write a lock, it cannot start an action either.
                 with suppress(StateFileUnsafeError):
                     held.enter_context(jobs.launching(common))
+            if common.is_dir():
                 _check_idle(common)
         yield
 
@@ -250,10 +264,17 @@ def apply(change: PersonalChange, *, command: list[str], confirm: bool) -> tuple
         raise PersonalError("No changes made.")
     notices = list(change.notices)
     before, after = ({p.common_dir for p in r.projects} for r in (change.before, change.after))
-    registered = Path.home() / ".wade/personal" / REGISTRY
-    with _idle(change), file_lock(registered, create_parent=False):
+    with _idle(change), registry_lock(), ExitStack() as enrolling:
         if change.before != registry():
             raise PersonalError("Registration changed. Repeat the command.")
+        from wade.services.delivery.records import claim_lock
+
+        for common in sorted(after - before):
+            enrolling.enter_context(claim_lock(common))
+            if _busy_delivery(common):
+                raise PersonalError(
+                    "A delivery is still running here. Finish it before registering the checkout."
+                )
         with jobs.uninterrupted():
             # An earlier attempt could have failed to clear these. They must not come back.
             repo_groups.forget(after - before)

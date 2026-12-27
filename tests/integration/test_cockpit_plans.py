@@ -21,7 +21,7 @@ from wade.models.continuity import TaskKey
 from wade.models.plan_bundle import BUNDLE_MARKER
 from wade.models.task import Task
 from wade.providers.markdown import MarkdownIssueProvider
-from wade.services import approval, job_views, job_worker, jobs, personal
+from wade.services import approval, job_views, job_worker, jobs, personal, repo_groups
 from wade.services.delivery import plan_publication, records
 from wade.ui import prompts
 
@@ -52,8 +52,10 @@ class Plans:
         self.asked: list[tuple[str, dict[str, str]]] = []
 
     def ask(self, action: str, **values: Any) -> dict[str, Any]:
-        project = {} if action == "list" else {"project": "client"}
-        reply = self.tab.post("/api/plans", json={"action": action, **project, **values})
+        body = {"action": action, **({} if action == "list" else {"project": "client"})}
+        if action != "list":
+            body["mark"] = repo_groups.mark([personal.by_alias("client")])
+        reply = self.tab.post("/api/plans", json=body | values)
         assert reply.status_code in (200, 400), reply.text
         body: dict[str, Any] = reply.json()
         return body

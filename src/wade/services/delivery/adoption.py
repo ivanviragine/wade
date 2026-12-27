@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import shlex
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -133,6 +136,7 @@ def inspect(
             raise DeliveryError("An existing PR keeps its base. Check the requested destination.")
         base = pull.base
         _check_delivery(place.common_dir, pull)
+        _other_delivery(place.common_dir, pull)
     local = not pull or pull.branch == place.branch
     link = associations.current(place) if local else None
     linked = link.task.key if link and link.task else None
@@ -212,6 +216,35 @@ def inspect(
     )
 
 
+def _other_delivery(common: Path, pull: Pull) -> None:
+    if personal.registration(common):
+        records.require_registered_pr_available(common, pull)
+
+
+@contextmanager
+def reserve_pull(offer: Offer) -> Iterator[None]:
+    """One live adoption of an exact PR across browser and terminal checkouts."""
+    if not (pull := offer.pull):
+        yield
+        return
+    key = hashlib.sha256(pull.key.model_dump_json().encode()).hexdigest()
+    home = Path.home()
+    legacy = home / ".wade" / "delivery" / "adoption-pr" / key
+    with ExitStack() as held:
+        try:
+            held.enter_context(
+                file_lock(legacy, create_parent=False, resolve_path=False, blocking=False)
+            )
+            held.enter_context(
+                safe_state.hold_state_file(home, ("delivery", "adoption-pr"), key, blocking=False)
+            )
+        except BlockingIOError:
+            raise DeliveryError("Another action is already adopting this pull request.") from None
+        jobs.claim_adopted_pull(pull.key)
+        _other_delivery(offer.changes.material.source.common_dir, pull)
+        yield
+
+
 def validate(offer: Offer) -> None:
     place = offer.changes.material.source
     if origin_fingerprint(place.path) != offer.origin:
@@ -220,6 +253,7 @@ def validate(offer: Offer) -> None:
         if github.read(offer.pull.key) != offer.pull:
             raise DeliveryError("The PR changed. Refresh the adoption preview.")
         _check_delivery(place.common_dir, offer.pull)
+        _other_delivery(place.common_dir, offer.pull)
     adoption.verify(offer.changes.material)
 
 
@@ -291,7 +325,7 @@ def create(offer: Offer, *, recipe: str | None, use_brief: bool, edit: bool) -> 
                     repository=repo,
                     repository_id=repo_id,
                 )
-            jobs.created(key, config.settings.get("list_id"))
+            jobs.claim_adopted(key, config.settings.get("list_id"))
         except (DeliveryError, approval.NeedsTerminalError):
             raise
         except PROVIDER_ERRORS as exc:
@@ -322,6 +356,8 @@ def attach(run: Run, offer: Offer) -> None:
         or run.preview.key != (offer.task.key if offer.task else offer.created)
     ):
         raise DeliveryError("The task, source or base changed. Refresh adoption.")
+    if offer.pull:
+        _other_delivery(run.common, offer.pull)
     run.adoption = offer.changes.material
     if offer.pull and not run.preview.scaffold:
         pr = offer.pull

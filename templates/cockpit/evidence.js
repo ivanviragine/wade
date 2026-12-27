@@ -1,14 +1,14 @@
 // What WADE observed and where it came from.
 import {request} from "./api.js";
 import {copyButton, div, el, link, muted, subhead, tag, when} from "./dom.js";
-import {chosen, sources, state} from "./state.js";
+import {covers, everything, markOf, referenceChanged, repositories, repoMark, scope, scoped, sources, state, viewMark} from "./state.js";
 
-export function coverage(project = "") {
+export function coverage() {
   const rows = el("section","panel panel-body", subhead("sources","Evidence by repository"),
     muted("Refresh checks the sources again. Cached observations keep their original timestamps."));
   if (!sources().length) rows.append(muted("Register a checkout with wade repo add ."));
   for (const s of sources()) {
-    if (project && s.project !== project) continue;
+    if (!covers([s.project])) continue;
     rows.append(div("source", div("", el("strong","",s.project + " · " + s.source), muted(when(s.at)),
       ...s.gaps.map(gap => el("p", "gap", gap))),
       tag(s.state === "current" && s.gaps.length ? "incomplete" : s.state,
@@ -17,18 +17,21 @@ export function coverage(project = "") {
   return rows;
 }
 
-// The panel and the full page share a single report for each repository and refresh.
+// The panel and the full page share a single report for each view and refresh.
 const reports = new WeakMap();
 export function readStandup(draw) {
   const now = state.data;
-  const project = chosen() || null;
+  if (referenceChanged()) return draw([], [], "Choose the repository or project again to read standup.");
   if (!reports.has(now)) reports.set(now, new Map());
   const cache = reports.get(now);
-  if (!cache.has(project)) cache.set(project, request("standup", {project}));
-  // Never render or copy the combined update while waiting for one project.
-  const initial = project ? [] : now.standup.observed;
-  draw([], initial, project ? "Reading standup…" : "Reading the last working day…");
-  cache.get(project).then(({days, today}) => draw(days, today),
+  const key = viewMark();
+  const {repo, group} = scoped();
+  const project = repo || (!now.projects && repositories().length === 1 ? repositories()[0].project : null);
+  if (!cache.has(key)) cache.set(key, request("standup", {project, group, mark: markOf(scope()) || repoMark(project), registered: now.registered}));
+  // Never render or copy the combined update while waiting for a part of it.
+  const initial = everything() ? now.standup.observed : [];
+  draw([], initial, !everything() ? "Reading standup…" : "Reading the last working day…");
+  cache.get(key).then(({days, today}) => draw(days, today),
     () => draw([], initial, "Could not read standup. Refresh to try again."));
 }
 
@@ -59,5 +62,5 @@ export function standup() {
       today.length ? part("Today", today) : note || days.length ? "" : muted("Nothing to report in the last week."),
       note ? muted(note) : "");
   });
-  return div("layout", panel, coverage(chosen()));
+  return div("layout", panel, coverage());
 }

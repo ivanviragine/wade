@@ -568,10 +568,14 @@ def test_unregistering_waits_for_running_actions(
         root=project.root, common_dir=project.common_dir, alias="client", request=save
     )
 
-    def refuse(common: Path) -> None:
-        raise safe_state.StateFileUnsafeError("Read-only")
+    launching = jobs.launching
 
-    monkeypatch.setattr(jobs, "launching", refuse)  # Nothing can start here either.
+    def refuse(common: Path) -> object:
+        if common == project.common_dir:
+            raise safe_state.StateFileUnsafeError("Read-only")
+        return launching(common)
+
+    monkeypatch.setattr(jobs, "launching", refuse)  # Nothing can start in this checkout.
     invoke("repo", "remove", "client")
     with pytest.raises(ConfigError, match="changed"):
         cockpit_settings.perform(clicked)
@@ -607,6 +611,8 @@ def test_results_stay_visible_beside_many_actions_and_leave_nothing_behind(
     for _ in range(20):
         record("done")
     assert finished.id not in {view.id for view in job_views.recent("client").jobs}
+    away = (finished.updated - timedelta(seconds=1), finished.updated)
+    assert finished.id in {view.id for view in job_views.recent("client", absence=away).jobs}
     [shown] = [v for v in job_views.recent("client", (finished.id,)).jobs if v.id == finished.id]
     assert shown.facts == finished.facts
     assert not any(view.facts for view in job_views.recent("client").jobs)

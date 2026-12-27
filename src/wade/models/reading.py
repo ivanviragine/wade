@@ -9,6 +9,7 @@ from pydantic import Field, TypeAdapter
 
 from wade.models.activity import Alias
 from wade.models.recipe import Settings
+from wade.models.repo_groups import Key
 
 
 class Rich(Settings):
@@ -84,6 +85,8 @@ class Advice(Settings):
 
     head: str
     seen: str  # A digest of the failed checks it read. A new attempt has others.
+    number: int | None = Field(None, exclude=True)
+    project: Alias | None = None
     checks: tuple[str, ...] = Field((), exclude=True)  # One digest for each of them.
     by: AIToolID
     cause: str
@@ -93,6 +96,9 @@ class Advice(Settings):
 class FailedChecks(Settings):
     head: str
     checks: tuple[FailedCheck, ...]
+    project: Alias | None = Field(None, exclude=True)
+    number: int | None = Field(None, exclude=True)
+    marks: dict[Alias, str] = Field(default_factory=dict, exclude=True)
     advice: Advice | None = None
 
 
@@ -125,6 +131,10 @@ class ReadChecks(Settings):
     action: Literal["checks"]
     project: Alias
     number: int = Field(ge=1)
+    repository: str | None = None
+    mark: str | None = None
+    group: Key | None = None
+    registered: str | None = None
 
 
 class ReadEditors(Settings):

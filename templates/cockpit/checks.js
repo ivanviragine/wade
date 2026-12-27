@@ -2,6 +2,7 @@
 import {request} from "./api.js";
 import {action, div, el, icon, link, muted, span, subhead, tag} from "./dom.js";
 import {prose} from "./rich.js";
+import {everything, repoMark, scoped, state} from "./state.js";
 
 function check({name, result, summary, log, url, on_base: outside}, base) {
   return el("details", "failed-check", el("summary", "", span("path", name),
@@ -12,11 +13,14 @@ function check({name, result, summary, log, url, on_base: outside}, base) {
 }
 
 // `advised` draws what the WADE check made of exactly these failures.
-export function failedChecks(project, {key: {number}, base}, advised) {
+export function failedChecks(project, {key: {number, repository}, base}, advised) {
   const body = div("", muted("Reading the failed checks…"));
+  const mark = repoMark(project);
+  const {group} = scoped();
+  const registered = everything() ? state.data?.registered : null;
   async function read() {
     try {
-      const {checks, advice} = await request("read", {action: "checks", project, number});
+      const {checks, advice} = await request("read", {action: "checks", project, number, repository, mark, group, registered});
       const items = checks.map(item => check(item, base));
       if (items.length) items[0].open = true;
       body.replaceChildren(advice && advised ? advised(advice) : "", ...items.length ? items : [muted("No check fails for the latest commit now.")],

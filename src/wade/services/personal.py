@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager
 from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path
@@ -17,27 +20,49 @@ from wade.models.continuity import Checkout, Snapshot
 from wade.models.run import Run
 from wade.services import associations
 from wade.utils import safe_state
+from wade.utils.filelock import file_lock
 
 PERSONAL = ("personal",)
 REGISTRY = "repositories.json"
+ASK_REGISTRY_ENV = "WADE_ASK_REGISTRY"
 
 
 class PersonalError(ValueError):
     """An actionable local workflow error."""
 
 
+def legacy_registry_lock(*, blocking: bool = True) -> AbstractContextManager[None]:
+    path = Path.home() / ".wade" / Path(*PERSONAL) / REGISTRY
+    return file_lock(path, create_parent=False, blocking=blocking)
+
+
+@contextmanager
+def registry_lock(*, blocking: bool = True) -> Iterator[None]:
+    with (
+        legacy_registry_lock(blocking=blocking),
+        safe_state.hold_state_file(Path.home(), PERSONAL, "repositories.lock", blocking=blocking),
+    ):
+        yield
+
+
 def registry() -> Registry:
     try:
         data = safe_state.read_state_file_strict(Path.home(), PERSONAL, REGISTRY)
-        return Registry.model_validate_json(data)
+        state = Registry.model_validate_json(data)
     except safe_state.StateFileError as exc:
-        if isinstance(exc.__cause__, FileNotFoundError):
-            return Registry()
-        raise PersonalError("Cannot read the personal repository registry.") from exc
+        if not isinstance(exc.__cause__, FileNotFoundError):
+            raise PersonalError("Cannot read the personal repository registry.") from exc
+        state = Registry()
     except ValidationError:
         raise PersonalError(
             "Invalid personal repository registry. The file was preserved."
         ) from None
+    if (expected := os.environ.get(ASK_REGISTRY_ENV)) is not None:
+        from wade.services import repo_groups
+
+        if expected != repo_groups.mark(state.projects):
+            raise PersonalError("Your repositories changed. Start a new conversation.")
+    return state
 
 
 def save_registry(value: Registry) -> None:
@@ -61,6 +86,10 @@ def by_alias(alias: str, state: Registry | None = None) -> Registration:
 def selection(alias: str, state: Registry | None = None) -> Registration:
     from wade.git.checkout import checkout_locations
 
+    if "@" in alias:
+        from wade.services import repo_groups
+
+        return repo_groups.covered(alias)[0]
     if alias != ".":
         return by_alias(alias, state)
     _, common = checkout_locations(Path.cwd())
@@ -160,6 +189,21 @@ def observes(
         if link and link.task and not associations.permitted(link.task, rules):
             return False
     return True
+
+
+def visible_worktree(project: Registration, observed: Location) -> bool:
+    """Check the live worktree before exposing its files or opening its directory."""
+    from wade.git.activity import locate
+
+    current = locate(observed.path, (project,))
+    return bool(
+        current
+        and current.path == observed.path
+        and current.common_dir == observed.common_dir == project.common_dir
+        and current.branch == observed.branch
+        and (current.branch is not None or current.head == observed.head)
+        and observes(current, exclusions(project))
+    )
 
 
 @lru_cache(maxsize=64)

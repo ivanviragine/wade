@@ -86,11 +86,14 @@ class Subject(Settings):
 
     key: str  # A digest of all that the assistant gets about it. A change makes it news again.
     projects: tuple[str, ...]
+    places: tuple[str, ...] | None  # Every repository whose own view shows it. None is all.
+    marks: dict[str, str] = Field(default_factory=dict, exclude=True)
+    together: bool = False  # Its facts come from several of them, so a view needs them all.
     title: str
     facts: tuple[str, ...]
     details: dict[str, str | int]  # Context for the assistant. The page already shows it.
     label: str
-    sources: tuple[str, ...] = ()  # Who knows about it. None for an action on this computer.
+    sources: tuple[tuple[str, tuple[str, ...]], ...] = Field((), exclude=True)
     work: str | None = None
     job: str | None = None
     runs: tuple[str, ...] = ()  # The failed checks, for someone who wants to know why.
@@ -103,7 +106,9 @@ class HeadsUp(Settings):
     mark: str = Field(exclude=True)  # What it was about.
     at: AwareDatetime
     by: AIToolID
-    projects: tuple[str, ...]
+    projects: tuple[str, ...] | None
+    marks: dict[str, str] = Field(default_factory=dict)
+    together: bool = False  # Shown only where all of them are in view.
     title: str
     text: str
     about: str

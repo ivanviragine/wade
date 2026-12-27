@@ -146,17 +146,26 @@ def _existing(views: tuple[Overview, ...], name: str) -> Operation:
 
 def _source(op: Operation, request: Adoption, seen: str = "") -> ExistingWork:
     """The checkout's own path, or the project with an exact PR. Neither comes from the page."""
-    path: Path = op.work.registrations[op.control.project].root
+    project = op.work.registrations[op.control.project]
+    path: Path = project.root
     number = None
+    key = None
     if op.control.row is not None:
         # Adoption finds an open PR for this branch by itself.
-        path = op.work.local[op.control.row].location.path
+        row = op.work.local[op.control.row]
+        if not personal.visible_worktree(project, row.location):
+            raise PersonalError(_CHANGED)
+        path = row.location.path
     else:
-        [pull] = op.work.pulls
+        pull = cockpit_actions.adoption_pull(op.work, op.control.project)
+        if not pull:
+            raise PersonalError(_CHANGED)
         if pull.key.repository != origin_repository(path):
             raise PersonalError("This PR belongs to another repository.")
-        number = pull.key.number
-    return ExistingWork(path=path, pr=number, task=request.task, title=request.title, seen=seen)
+        number, key = pull.key.number, pull.key
+    return ExistingWork(
+        path=path, pr=number, pull=key, task=request.task, title=request.title, seen=seen
+    )
 
 
 def _permit(project: Registration, preview: Preview) -> None:
@@ -264,6 +273,8 @@ def _adopt(op: Operation, request: StartAdoption) -> Ready:
     offer = _inspect(project, source, request.choice.recipe, request.choice.use_brief)
     if _seen(offer) != request.seen:
         raise DeliveryError(_CHANGED)
+    if offer.pull:
+        source = source.model_copy(update={"pull": offer.pull.key})
     task = offer.task
     return Ready(
         request=JobRequest(
@@ -276,7 +287,7 @@ def _adopt(op: Operation, request: StartAdoption) -> Ready:
             choice=request.choice,
         ),
         label="Deliver this work",
-        subject=daily_views.subject(op.work),
+        subject=daily_views.subject(op.work.only(project.alias)),
         work=cockpit_actions.address(op.work),
         command=_adopt_command(source, *_flags(request.choice)),
         first=_first(request.choice),
@@ -365,33 +376,38 @@ def _deliver(target: JobRequest) -> Reply:
     if checkout_locations(source.path)[1] != target.registration.common_dir:
         raise DeliveryError(_CHANGED)
     offer = _inspect(target.registration, source, choice.recipe, choice.use_brief)
-    if _seen(offer) != source.seen:
+    if _seen(offer) != source.seen or (
+        source.pull is not None and (not offer.pull or offer.pull.key != source.pull)
+    ):
         raise DeliveryError(_CHANGED)
-    if branch := offer.changes.material.source.branch:
-        jobs.on_branch(branch)
-    found = _found(offer)
-    preview = offer.task
-    if item := offer.proposed:
-        # Refuse an outdated choice before the tracker gets a task for it.
-        launch_options.accept(launch_options.offered(offer.target, offer.recipe), choice)
-        new = f"{literal(item.title)}\n{item.body}"
-        jobs.show((*found, Fact(label="New task", value=new)))
-        key = adoption.create(offer, recipe=choice.recipe, use_brief=choice.use_brief, edit=False)
-        if not key:
-            raise jobs.DeclinedError("No task created. Your work stays as it is.")
-        preview = adoption.existing_work(
-            delivery_preview.preview(
-                source.path,
-                key.task_id,
-                base=offer.target.base,
-                recipe=choice.recipe,
-                use_brief=choice.use_brief,
+    with adoption.reserve_pull(offer):
+        if branch := offer.changes.material.source.branch:
+            jobs.on_branch(branch)
+        found = _found(offer)
+        preview = offer.task
+        if item := offer.proposed:
+            # Refuse an outdated choice before the tracker gets a task for it.
+            launch_options.accept(launch_options.offered(offer.target, offer.recipe), choice)
+            new = f"{literal(item.title)}\n{item.body}"
+            jobs.show((*found, Fact(label="New task", value=new)))
+            key = adoption.create(
+                offer, recipe=choice.recipe, use_brief=choice.use_brief, edit=False
             )
-        )
-    assert preview
-    pr = ["--pr", str(source.pr)] if source.pr else []
-    args = ["wade", "adopt", *pr, *_flags(choice), "--", preview.key.task_id]
-    return _launch(target, preview, args=args, found=found, adopted=offer)
+            if not key:
+                raise jobs.DeclinedError("No task created. Your work stays as it is.")
+            preview = adoption.existing_work(
+                delivery_preview.preview(
+                    source.path,
+                    key.task_id,
+                    base=offer.target.base,
+                    recipe=choice.recipe,
+                    use_brief=choice.use_brief,
+                )
+            )
+        assert preview
+        pr = ["--pr", str(source.pr)] if source.pr else []
+        args = ["wade", "adopt", *pr, *_flags(choice), "--", preview.key.task_id]
+        return _launch(target, preview, args=args, found=found, adopted=offer)
 
 
 def _begin(target: JobRequest) -> Reply:

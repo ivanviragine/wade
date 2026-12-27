@@ -77,14 +77,17 @@ def ask_cmd(
     effort: Effort = None,
     as_json: bool = typer.Option(False, "--json", help="Read the shortlist without starting AI."),
     offline: Offline = False,
+    registered: str | None = typer.Option(None, "--registered", hidden=True),
 ) -> None:
     """Discuss priorities across registered repositories. Tool overrides last one session."""
     scope = chosen(repo, project)
     with personal_errors():
+        ask.verify_registry(registered)
         if as_json:
             if any(value is not None for value in (tool, model, effort, question)):
                 raise typer.BadParameter("Use --json with only --repo, --project or --offline.")
-            typer.echo(ask.briefing(scope, offline=offline).model_dump_json(exclude_none=True))
+            selected = ask.briefing(scope, offline=offline, registered=registered)
+            typer.echo(selected.model_dump_json(exclude_none=True))
             return
         if offline:
             raise typer.BadParameter("Use --offline with --json to read without launching AI.")
@@ -100,4 +103,4 @@ def ask_cmd(
             ask.configure(ask.select(tool, None, None))
         choice = ask.select(tool, model, effort, view.default if view else None)
         typer.echo(literal(f"WADE · via {ask.describe(choice)} · {ask.name_of(scope)}"))
-        raise typer.Exit(ask.converse(choice, scope, question))
+        raise typer.Exit(ask.converse(choice, scope, question, registered=registered))

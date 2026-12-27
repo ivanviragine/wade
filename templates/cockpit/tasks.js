@@ -3,11 +3,12 @@ import {request} from "./api.js";
 import {
   action, area, countOf, div, el, field, heading, icon, link, muted, select, sentence, span, status, subhead, tag, textField, when,
 } from "./dom.js";
-import {describe, jobById, openJob, running, runningTag} from "./jobs.js";
+import {away, describe, jobButton, jobById, running, runningTag} from "./jobs.js";
 import {begin, hold, launcher, load} from "./launch.js";
 import {swap} from "./place.js";
 import {prose} from "./rich.js";
-import {cardFor, chosen, go, inView, opener, projects, state} from "./state.js";
+import {placeOptions} from "./scope.js";
+import {cardFor, go, inView, only, opener, repoMark, repositories, state, strayed, taskLinkMark, wholeCard} from "./state.js";
 
 const shown = {state: "open", filter: ""};
 const blank = () => ({project: "", title: "", body: "", labels: "", job: null});
@@ -18,7 +19,7 @@ let last = null;
 export const forgetTasks = () => { last = null; };
 export const taskJobsChanged = () => update();
 export const taskProject = () => state.page === "new-task" ? kept.project
-  : chosen() || (state.data && names().length === 1 ? names()[0] : "");
+  : state.data ? only() : "";
 export const leaveTasks = () => { update = () => {}; };
 
 const typed = () => Boolean(kept.title || kept.body || kept.labels);
@@ -28,19 +29,20 @@ addEventListener("beforeunload", e => {
   if (typed() && !(job && (job.live || job.task))) e.preventDefault();
 });
 
-export const taskPath = (alias, id) => alias + "/" + encodeURIComponent(id);
+export const taskPath = (alias, id, mark = repoMark(alias)) =>
+  alias + "/" + encodeURIComponent(id) + (mark ? "/" + mark : "");
 
 function register() {
   return el("section", "panel panel-body", subhead("tasks", "Find your first task"), muted("Register a repository first."),
-    action("primary", () => go("settings"), icon("settings"), "Set up a project"));
+    action("primary", () => go("settings"), icon("settings"), "Set up a repository"));
 }
 
-const names = () => projects().map(s => s.project);
-const registered = name => names().includes(name) ? name : names()[0];
-const listed = project => last?.pages.find(page => page.project === project);
+const names = () => repositories().map(s => s.project);
+const listed = project => last?.marks.get(project) === repoMark(project)
+  ? last?.pages.find(page => page.project === project) : undefined;
 
 export function tasksPage() {
-  if (!projects().length) return register();
+  if (!repositories().length) return register();
   if (state.data.offline) return muted("Run wade ui online to read your tasks.");
   const list = div("");
   let draw = () => {};
@@ -58,19 +60,20 @@ export function tasksPage() {
     update();
     return [node];
   };
-  const places = inView().map(({project}) => project);
+  const chosen = inView().map(({project}) => project);
   let turn = 0;
   async function read() {
     const mine = ++turn;
-    const wanted = JSON.stringify([places, shown.state]);
+    const marks = new Map(chosen.map(name => [name, repoMark(name)]));
+    const wanted = JSON.stringify([[...marks], shown.state]);
     list.replaceChildren(...last?.wanted === wanted ? show(last.pages) : [muted("Reading tasks…")]);
     // One tracker that fails must not hide the tasks of the others.
-    const pages = await Promise.all(places.map(project => request("tasks", {action: "list", project, state: shown.state})
+    const pages = await Promise.all(chosen.map(project => request("tasks", {action: "list", project, mark: marks.get(project), state: shown.state})
       .catch(error => ({project, tasks: [], problem: error.cause === "workflow" ? error.message : "Could not read this."}))));
     if (mine !== turn || !list.isConnected) return;
     // Replacing identical rows could swallow a click or a scroll that is under way.
     const same = rows?.isConnected && last?.wanted === wanted && JSON.stringify(last.pages) === JSON.stringify(pages);
-    last = {wanted, pages};
+    last = {wanted, marks, pages};
     if (!same) swap(list, () => list.replaceChildren(...show(pages)));
   }
   const filter = textField(shown.filter, value => { shown.filter = value; draw(); });
@@ -78,7 +81,7 @@ export function tasksPage() {
   const exact = textField("", () => {});
   exact.required = true;
   exact.placeholder = "Task ID";
-  const open = () => { if (exact.reportValidity()) go("task/" + taskPath(places[0], exact.value.trim())); };
+  const open = () => { if (exact.reportValidity()) go("task/" + taskPath(chosen[0], exact.value.trim())); };
   exact.onkeydown = e => { if (e.key === "Enter") open(); };
   // The page has to hold the list before an answer may replace it.
   queueMicrotask(read);
@@ -89,7 +92,7 @@ export function tasksPage() {
       value => { shown.state = value; read(); })),
     field("Filter this list", filter),
     // An ID alone names no repository.
-    places.length === 1 && div("form-field", field("Open by ID", exact), action("secondary", open, "Open"))), list);
+    chosen.length === 1 && div("form-field", field("Open by ID", exact), action("secondary", open, "Open"))), list);
 }
 
 function taskList(pages, again) {
@@ -137,33 +140,39 @@ function taskRow(project, task, several) {
         task.updated && muted(when(task.updated)))), icon("right"));
 }
 
-export function taskPage(alias, id) {
+export function taskPage(alias, id, mark = taskLinkMark(alias)) {
+  if (mark !== repoMark(alias)) {
+    heading("Task");
+    return muted("This task link belongs to an earlier repository. Open Tasks to choose again.");
+  }
   // The list or Today may know the title already. The tracker confirms it.
   const known = listed(alias)?.tasks.find(task => task.id === id);
-  const card = state.data.cards.find(({work}) => work.task?.key.task_id === id && work.project === alias);
-  heading(known?.title || card?.work.task.title || "Task");
+  // Another repository can have its PR and a tracker without this task.
+  const card = state.data.cards.find(({work}) => work.task?.key.task_id === id && work.parts[alias]?.lists);
+  const observed = card?.work.parts[alias]?.task || card?.work.task;
+  heading(known?.title || observed?.title || "Task");
   const body = div("", muted("Reading this task…"));
-  load(body, "tasks", {action: "read", project: alias, task: id || ""}, page => [drawTask(page)]);
+  load(body, "tasks", {action: "read", project: alias, mark, task: id || ""}, page => [drawTask(page)]);
   return body;
 }
 
 function drawTask({project, tracker, task, url, body, depends_on: needs, target}) {
   heading(task.title);
-  const card = cardFor(task.work);
-  const busy = card?.work.local.some(row => row.delivery);
+  const card = wholeCard(task.work);
+  const busy = card?.work.local.some(row => row.project === project && row.delivery);
   const next = el("section", "panel panel-body");
   const today = tone => action(tone, () => go("work/" + card.key), icon("today"), "Open in Today");
   const plan = () => action("secondary", () => go("plan-task/" + taskPath(project, task.id)), icon("plans"), "Plan first");
   // Offer nothing else while an action already works on this task.
   const inProgress = job => [
-    div("between", el("h2", "", job.label), runningTag(job)), muted("WADE is already working on this task."),
-    div("actions", action("primary", () => openJob(job.id), icon("arrow"), job.question ? "Answer" : "Open")),
+    div("between", el("h2", "", away(job) ? "WADE is working on it" : job.label), runningTag(job)),
+    muted("WADE is already working on this task."), div("actions", jobButton(job, "primary", "Open", icon("arrow"))),
   ];
   const idle = () => [
     el("h2", "", busy ? "WADE is delivering this task" : target ? "Ready to start" : "This task is closed"),
     ...busy ? [div("actions", today("primary"))]
       : !target ? [muted("Reopen it in the tracker to work on it.")]
-        : [launcher(target, project + " " + task.id, "Start task", "primary", plan()),
+        : [launcher(target, JSON.stringify([project, repoMark(project), task.id]), "Start task", "primary", plan()),
           muted("WADE shows the plan, tools and checks first. Nothing starts before you approve it.")],
     ...card && !busy ? [div("actions", today("text-button"))] : [],
   ];
@@ -213,21 +222,25 @@ function labelField() {
     draw();
   };
   const project = kept.project;
+  if (!project) return div("", field("Labels", input, "Pick below or type them, separated by commas."), box);
   if (listed(project)) count(listed(project).tasks);
   else {
-    request("tasks", {action: "list", project, state: "open"})
+    request("tasks", {action: "list", project, mark: repoMark(project), state: "open"})
       .then(page => { if (kept.project === project) count(page.tasks); }, () => {});
   }
   return div("", field("Labels", input, "Pick below or type them, separated by commas."), box);
 }
 
 export function newTaskPage() {
-  if (!projects().length) return register();
+  if (!repositories().length) return register();
   if (state.data.offline) return muted("Run wade ui online to create a task.");
   // The tracker confirmed it while another page was open.
   if (jobById(kept.job)?.task) kept = blank();
   // A draft stays with its repository while the list shows another one.
-  kept.project = registered(typed() ? kept.project : chosen());
+  if (!typed()) kept.project = only();
+  // Its repository is gone. What someone wrote for it must not move to another one by itself.
+  else if (strayed(kept)) kept.project = "";
+  kept.mark = repoMark(kept.project);
   const output = status();
   const last = div("");
   const title = textField(kept.title, value => { kept.title = value; });
@@ -236,27 +249,32 @@ export function newTaskPage() {
   const text = area(kept.body, 10, value => { kept.body = value; });
   text.maxLength = 64_000;
   let labels = labelField();
+  const place = (names().length > 1 || !kept.project) && select(placeOptions(kept.project), kept.project, name => {
+    Object.assign(kept, {project: name, mark: repoMark(name)});
+    const other = labelField();
+    labels.replaceWith(other);
+    labels = other;
+  });
+  if (place) place.required = true;
   const form = el("fieldset", "plan-fields", field("Title", title), field("Description", text),
     labels,
     div("actions", action("primary", () => {
-      if (!title.reportValidity()) return;
-      begin("tasks", {action: "create", project: kept.project, draft: {title: kept.title, body: kept.body,
+      if (place && !place.reportValidity() || !title.reportValidity()) return;
+      begin("tasks", {action: "create", project: kept.project, mark: kept.mark, draft: {title: kept.title, body: kept.body,
         labels: kept.labels.split(",").map(name => name.trim()).filter(Boolean)}}, form, output, kept);
     }, icon("arrow"), "Create task")), muted("WADE shows the tracker and asks before it creates anything."));
   const page = el("section", "panel panel-body plan-form",
-    names().length > 1 && field("Repository", select(names().map(name => [name, name]), kept.project, name => {
-      kept.project = name;
-      const other = labelField();
-      labels.replaceWith(other);
-      labels = other;
-    })), form, last, output);
+    place && field("Repository", place), form, last, output);
   // The task has its own page as soon as the tracker confirms its number.
   update = () => {
     const job = jobById(kept.job);
     if (job && !job.task) hold(form, last, job);
     if (!job?.task || !page.isConnected) return;
     kept = blank();
-    go("task/" + taskPath(job.project, job.task));
+    const mark = job.marks?.[job.project];
+    if (mark) go("task/" + taskPath(job.project, job.task, mark));
+    else output.textContent = job.message;
+
   };
   update();
   return page;

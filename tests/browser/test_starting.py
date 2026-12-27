@@ -15,13 +15,14 @@ from crossby.models.ai import AIToolID
 from crossby.models.usage import AccountUsage, QuotaWindow, UsageStatus
 from playwright.sync_api import Route, expect
 
+from tests.browser.test_briefing import show
 from tests.browser.test_workflow import work_through
 from tests.integration import test_daily, test_delivery_status
 from tests.integration.delivery_project import fake_writer
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_daily import cli, git, github
 from tests.integration.test_delivery import SUBMIT
-from wade.services import usage_alerts
+from wade.services import personal, repo_groups, usage_alerts
 from wade.services.cockpit_server import CockpitServer
 
 project = test_daily.project
@@ -115,14 +116,14 @@ def test_tasks_of_every_repository_and_one_choice_for_all_pages(
         expect(rows).to_have_count(2)
         expect(rows.first).to_contain_text("Fix the twin")  # Changed last.
 
-        web.get_by_label("Repository").select_option("client")
+        show(web, "client")
         expect(rows).to_have_text(["Fix the client#7Dec 24, 2026, " + web.evaluate(CLOCK)])
         expect(web.get_by_label("Open by ID")).to_be_visible()
         places.get_by_role("button", name="Usage").click()
         expect(web.locator("#view .stack > section").last).to_contain_text("client")
         expect(web.get_by_role("heading", name="twin")).to_have_count(0)
         places.get_by_role("button", name="Today").click()
-        expect(web.get_by_label("Repository")).to_have_value("client")
+        expect(web.locator("#scope")).to_contain_text("client")
         expect(web.locator(".work")).to_have_count(1)
         web.evaluate("location.hash = '#/new-task'")
         expect(web.locator("#view").get_by_label("Repository")).to_have_value("client")
@@ -161,13 +162,15 @@ def test_anything_is_a_few_keys_away(
             web.get_by_label("Find anything").fill("a/b")
             expect(option).to_contain_text("Open task a/b")
             web.keyboard.press("Enter")
-            expect(web).to_have_url(re.compile(r"#/task/client/a%2Fb$"))
+            expect(web).to_have_url(re.compile(r"#/task/client/a%2Fb/[a-f0-9]{8}$"))
             expect(web.locator("#view .gap")).to_be_visible()  # This tracker has no such task.
 
             # A plan that is gone or excluded never comes back from the last search.
             row = {"id": "a" * 32, "project": "client", "title": "Old plan", "tasks": 0}
             row |= {"state": "ready", "updated": "2026-12-24T10:00:00Z"}
-            plans: list[dict[str, Any]] = [{"status": 200, "json": {"plans": [row]}}]
+            marks = {"client": repo_groups.mark([personal.by_alias("client")])}
+            initial = {"plans": [row], "marks": marks}
+            plans: list[dict[str, Any]] = [{"status": 200, "json": initial}]
             web.route("**/api/plans", lambda route: route.fulfill(**plans[-1]))
             web.keyboard.press("/")
             web.keyboard.type("old pl")

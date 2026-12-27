@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -13,10 +17,12 @@ from tests.integration import test_delivery, test_delivery_status, test_planning
 from tests.integration.delivery_project import PASS, PR, fake_writer, git
 from tests.integration.test_delivery import BLOCK, SUBMIT, Host, invoke, response
 from wade.git import candidate
+from wade.models.job import JobRequest
+from wade.models.recipe import Scaffold
 from wade.providers import delivery as github
-from wade.services import daily
+from wade.services import daily, jobs, personal, registration
 from wade.services.approval import confirm_action as terminal_confirm
-from wade.services.delivery import planned_tasks, records
+from wade.services.delivery import adoption, planned_tasks, records
 
 host = test_delivery.host
 
@@ -225,6 +231,140 @@ def existing_pr(source: Host, *, draft: bool = True) -> None:
         == PR
     )
     source.mutations.clear()
+
+
+def test_an_active_terminal_delivery_holds_its_shared_task_across_checkouts(
+    source: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    existing_pr(source)
+    assert "Ready for review" in invoke("adopt", "42", "--pr", "107")
+    first = source.saved()
+    first.controller = os.getpid()
+    records.save(first)
+    assert first.pr
+    another_pull = first.model_copy(update={"pr": first.pr.model_copy(update={"number": 108})})
+    with pytest.raises(records.DeliveryError, match="different PR"):
+        records.conflict(another_pull)
+    scaffold = Scaffold(
+        pr=another_pull.pr,
+        repository_id="source",
+        node_id="draft",
+        branch="manual",
+        base="integration",
+        head="a" * 40,
+        body_digest="b" * 64,
+    )
+    draft = first.model_copy(
+        update={
+            "pr": None,
+            "preview": first.preview.model_copy(update={"scaffold": scaffold}),
+            "publication": first.publication.model_copy(update={"confirmed": None}),
+        }
+    )
+    with pytest.raises(records.DeliveryError, match="different PR"):
+        records.conflict(draft)
+    assert "delivery is still running" in invoke("repo", "remove", "client", code=1)
+    other = source.root.parent / "other"
+    git(source.root, "clone", "-q", str(source.root), str(other))
+    invoke("repo", "add", str(other), "--as", "other")
+    registration = personal.by_alias("other")
+    contender = first.model_copy(
+        update={
+            "id": "a" * 32,
+            "common": registration.common_dir,
+            "root": registration.root,
+            "pr": None,
+            "adoption": None,
+        }
+    )
+    with pytest.raises(jobs.JobError, match="Another repository"):
+        records.claim(contender)
+    with pytest.raises(jobs.JobError, match="Another repository"):
+        jobs.launch(
+            JobRequest(kind="start", registration=registration, task=first.preview.key),
+            label="Start",
+            subject="Shared task",
+        )
+    assert not records.history(registration.common_dir)
+    # A previously published owner still reserves its PR after its controller stops.
+    first.controller = None
+    records.save(first)
+    adopted = contender.model_copy(update={"pr": first.pr, "adoption": first.adoption})
+    with pytest.raises(records.DeliveryError, match="delivery in another registered repository"):
+        records.claim(adopted)
+
+
+def test_a_terminal_claim_rechecks_registration_after_waiting_for_the_launch_lock(
+    source: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    existing_pr(source)
+    assert "Ready for review" in invoke("adopt", "42", "--pr", "107")
+    first = source.saved()
+    contender = first.model_copy(update={"id": "a" * 32})
+    launch = jobs.launching
+
+    @contextmanager
+    def after_removal(common: Path) -> Iterator[None]:
+        state = personal.registry()
+        with personal.registry_lock():
+            personal.save_registry(state.model_copy(update={"projects": ()}))
+        with launch(common):
+            yield
+
+    monkeypatch.setattr(jobs, "launching", after_removal)
+    with pytest.raises(records.DeliveryError, match="Registration changed"):
+        records.claim(contender)
+    assert [saved.id for saved in records.history(first.common)] == [first.id]
+
+
+def test_enrolling_a_checkout_waits_for_its_standalone_delivery_to_finish(
+    source: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    existing_pr(source)
+    lock_checkout = records.claim_lock
+
+    def while_legacy_locked(common: Path) -> Any:
+        with pytest.raises(BlockingIOError), personal.legacy_registry_lock(blocking=False):
+            pytest.fail("An older registrar can still enter")
+        return lock_checkout(common)
+
+    with monkeypatch.context() as standalone:
+        unavailable = Mock(side_effect=PermissionError("The home directory is read-only"))
+        standalone.setattr(personal, "registry_lock", unavailable)
+        standalone.setattr(records, "claim_lock", while_legacy_locked)
+        assert "Ready for review" in invoke("adopt", "42", "--pr", "107")
+        unavailable.assert_not_called()
+    first = source.saved()
+    first.controller = os.getpid()
+    records.save(first)
+    with personal.registry_lock(), monkeypatch.context() as terminal:
+        terminal.setattr(tempfile, "tempdir", str(source.root.parent))
+        with pytest.raises(BlockingIOError), personal.registry_lock(blocking=False):
+            pytest.fail("The registry has another owner")
+    monkeypatch.setattr(registration, "confirm_action", lambda *_: True)
+    assert "delivery is still running" in invoke("repo", "add", "--as", "client", code=1)
+    assert not personal.registry().projects
+
+
+def test_a_terminal_cannot_adopt_a_pull_request_held_by_another_action(
+    source: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    existing_pr(source, draft=False)
+    offer = adoption.inspect(
+        source.root, "42", pr=107, base=None, title=None, recipe=None, use_brief=False, diff=False
+    )
+    with adoption.reserve_pull(offer):
+        assert "Existing PR #107" in invoke("adopt", "42", "--pr", "107", "--preview")
+        another_temp = source.root.parent / "another-temp"
+        another_temp.mkdir()
+        with monkeypatch.context() as terminal:
+            terminal.setattr(tempfile, "tempdir", str(another_temp))
+            refused = invoke("adopt", "42", "--pr", "107", code=1)
+        assert "already adopting this pull request" in refused
+    assert not source.prompt.called and not source.mutations
+    assert not records.history(source.root / ".git")
 
 
 def test_parked_task_on_an_older_pr_number_does_not_claim_a_new_delivery(

@@ -13,7 +13,7 @@ from wade.models.cockpit import Click, Control, Offer, Operation, Outcome, Overv
 from wade.models.cockpit_settings import StatusRequest
 from wade.models.config import ProviderID
 from wade.models.continuity import TaskKey, WorkLinks
-from wade.models.daily import LocalWork, Work
+from wade.models.daily import LocalWork, PullFact, Work
 from wade.models.job import Fact, Job, JobRequest
 from wade.models.recipe import AcceptedPlan, Preview
 from wade.models.run import Feedback, Pull, Reply, Run
@@ -87,48 +87,94 @@ def _links(work: Work, row: LocalWork) -> WorkLinks:
     return row.checkpoint.links
 
 
-def _plans(work: Work) -> list[Control]:
+def _plans(work: Work, homes: tuple[str, ...]) -> list[Control]:
     """Plan before starting, or again when a delivery stopped over changed requirements."""
     running = [(i, row) for i, row in enumerate(work.local) if row.delivery]
-    if not running:
-        several = len(work.projects) > 1
-        return [
-            Control(project=p, kind="plan", label=f"Plan in {p}" if several else "Plan first")
-            for p in work.projects
-        ]
+    delivering = {row.project for _, row in running}
+    several = len(homes) > 1
+    plans = [
+        Control(project=p, kind="plan", label=f"Plan in {p}" if several else "Plan first")
+        for p in homes
+        if p not in delivering
+    ]
     return [
-        Control(project=row.project, row=index, kind="plan", label="Replan this task")
-        for index, row in running
-        if row.delivery and row.delivery.phase in ("parked", "decision")
+        *plans,
+        *(
+            Control(project=row.project, row=index, kind="plan", label="Replan this task")
+            for index, row in running
+            if row.project in homes
+            and row.delivery
+            and row.delivery.phase in ("parked", "decision")
+        ),
     ]
 
 
 def _finished(work: Work, row: LocalWork) -> bool:
     """A merged PR already carried this exact commit, and nothing changed here since."""
     now = row.snapshot
+    own = work.only(row.project) if work.parts else work
     return bool(now and not now.changes) and any(
         pull.state == "merged"
         and (pull.branch, pull.head) == (row.location.branch, row.location.head)
-        for pull in work.pulls
+        for pull in own.pulls
     )
+
+
+def adoption_pull(work: Work, alias: str) -> PullFact | None:
+    """A single eligible PR in the selected repository, without a local checkout for it."""
+    if any(row.project == alias for row in work.local):
+        return None
+    part = work.parts.get(alias)
+    candidates = []
+    for pull in work.pulls:
+        if alias not in work.seen_by(pull):
+            continue
+        seen = part.observations.get(pull.url, pull) if part else pull
+        if not seen.author or seen.state not in ("ready", "draft"):
+            continue
+        if any(
+            row.delivery
+            and (
+                row.delivery.matches_pr(seen)
+                or (row.delivery.pr == seen.key and row.delivery.pr_node_id is None)
+            )
+            for row in work.local
+        ):
+            continue
+        candidates.append(seen)
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def _existing(work: Work) -> list[Control]:
     """Work made outside WADE, in a checkout here or only in the developer's own PR."""
-    if any(row.delivery for row in work.local):
-        return []
+    active = {row.project for row in work.local if row.delivery}
     label = "Deliver this work"
     found = [
-        Control(project=row.project, row=index, kind="adopt", label=label)
+        Control(
+            project=row.project,
+            row=index,
+            kind="adopt",
+            label=label,
+            adoption_pull=next(
+                (
+                    pull.key
+                    for pull in work.only(row.project).pulls
+                    if pull.key == row.pr and pull.state in ("ready", "draft")
+                ),
+                None,
+            ),
+        )
         for index, row in enumerate(work.local)
-        if row.snapshot and not _finished(work, row)
+        if row.project not in active and row.snapshot and not _finished(work, row)
     ]
-    if work.local or len(work.pulls) != 1 or len(work.projects) != 1:
-        return found
-    [pull] = work.pulls
-    if pull.author and pull.state in ("ready", "draft"):
-        found.append(Control(project=work.project, kind="adopt", label=label))
-    return found
+    return [
+        *found,
+        *(
+            Control(project=alias, kind="adopt", label=label, adoption_pull=pull.key)
+            for alias in work.holders
+            if (pull := adoption_pull(work, alias))
+        ),
+    ]
 
 
 def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
@@ -196,15 +242,6 @@ def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
     if not offline and not work.uncertain:
         choices += _existing(work)
     if work.task and not offline and not work.uncertain:
-        if (
-            not work.task.closed
-            and len(work.projects) == 1
-            and (
-                work.task.key.provider == ProviderID.CLICKUP
-                or (work.task.board and work.task.board.writable)
-            )
-        ):
-            choices.append(Control(project=work.project, kind="move", label="Change status"))
         if work.suggestion and work.suggestion_project:
             choices.append(
                 Control(
@@ -213,16 +250,27 @@ def controls(work: Work, *, offline: bool) -> tuple[Control, ...]:
                     label=f"Move to {work.suggestion}",
                 )
             )
-        if (
-            not work.task.closed
-            and not work.task.blocked
-            and not any(row.delivery for row in work.local)
-        ):
-            for alias in work.projects:
-                label = "Start task" if len(work.projects) == 1 else f"Start in {alias}"
-                choices.append(Control(project=alias, kind="start", label=label))
-        if not work.task.closed:
-            choices += _plans(work)
+        observations = [
+            (alias, observed)
+            for alias in work.homes
+            if (observed := work.only(alias).task if work.parts else work.task)
+            and not observed.closed
+        ]
+        if len(work.projects) == 1:
+            choices.extend(
+                Control(project=alias, kind="move", label="Change status")
+                for alias, observed in observations
+                if observed.key.provider == ProviderID.CLICKUP
+                or (observed.board and observed.board.writable)
+            )
+        delivering = {row.project for row in work.local if row.delivery}
+        for alias, observed in observations:
+            if observed.blocked or alias in delivering:
+                continue
+            label = "Start task" if len(work.homes) == 1 else f"Start in {alias}"
+            choices.append(Control(project=alias, kind="start", label=label))
+        if observations:
+            choices += _plans(work, tuple(alias for alias, _ in observations))
     return tuple(choices)
 
 
@@ -264,7 +312,8 @@ def status(view: Overview, request: StatusRequest) -> Outcome:
     ):
         raise ValueError(_CHANGED)
     _root(op)
-    task, alias = op.work.task, op.control.project
+    alias = op.control.project
+    task = op.work.only(alias).task if direct and op.work.parts else op.work.task
     assert task
     if action == "choices":
         return Outcome(message="Open statuses", options=task_status.choices(alias))
@@ -303,7 +352,10 @@ def _root(op: Operation) -> Path:
     ):
         raise ValueError(_CHANGED)
     rules = personal.exclusions(project)
-    if op.work.task and not associations.permitted(op.work.task, rules):
+    task = op.work.task
+    if op.work.parts and op.control.kind in ("start", "plan", "move"):
+        task = op.work.only(project.alias).task
+    if task and not associations.permitted(task, rules):
         raise ValueError(_CHANGED)
     if op.control.row is not None:
         location = _local(op).location
@@ -400,12 +452,16 @@ def local_action(op: Operation) -> Outcome | None:
     )
 
 
+def _start_work(op: Operation) -> Work:
+    return op.work.only(op.control.project) if op.work.parts else op.work
+
+
 def continuation(op: Operation) -> str:
     """For a noninteractive or occupied terminal. Never execute this display string."""
     root = _root(op)
-    task = op.work.task
     alias = op.control.project
     if op.control.kind == "start":
+        task = _start_work(op).task
         assert task
         return (
             shlex.join(["cd", "--", str(root)])
@@ -441,9 +497,9 @@ def continuation(op: Operation) -> str:
 def request(op: Operation) -> JobRequest:
     """Bind a click to its registration and exact task or run before a job starts."""
     root = _root(op)
-    task = op.work.task
     project = op.work.registrations[op.control.project]
     if op.control.kind == "start":
+        task = _start_work(op).task
         assert task
         return JobRequest(
             kind="start",
@@ -466,10 +522,11 @@ def request(op: Operation) -> JobRequest:
 
 
 def launch(op: Operation) -> Job:
+    own = op.work.only(op.control.project) if op.work.parts else op.work
     return jobs.launch(
         request(op),
         label=op.control.label,
-        subject=daily_views.subject(op.work),
+        subject=daily_views.subject(own),
         work=address(op.work),
     )
 

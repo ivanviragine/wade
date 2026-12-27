@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shlex
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Annotated
 
@@ -232,33 +233,34 @@ def adopt_cmd(
         if change.patch:
             for line in change.patch.splitlines():
                 typer.echo(literal(line))
-        if item := offer.proposed:
-            typer.echo(f"Proposed task in {literal(item.destination)}")
-            typer.echo(literal(item.title))
-            typer.echo(item.body)
-            if preview_only:
-                return
-            created = adoption.create(offer, recipe=recipe, use_brief=use_brief, edit=edit)
-            if not created:
-                typer.echo("No task created.")
-                return
-            task = created.task_id
-            typer.echo(
-                literal(f"Verified task {task}. Use wade adopt with this ID to continue later.")
+        with nullcontext() if preview_only else adoption.reserve_pull(offer):
+            if item := offer.proposed:
+                typer.echo(f"Proposed task in {literal(item.destination)}")
+                typer.echo(literal(item.title))
+                typer.echo(item.body)
+                if preview_only:
+                    return
+                created = adoption.create(offer, recipe=recipe, use_brief=use_brief, edit=edit)
+                if not created:
+                    typer.echo("No task created.")
+                    return
+                task = created.task_id
+                typer.echo(
+                    literal(f"Verified task {task}. Use wade adopt with this ID to continue later.")
+                )
+            elif offer.task:
+                task = offer.task.key.task_id
+            assert task
+            run_task(
+                task,
+                base=offer.target.base,
+                recipe=recipe,
+                use_brief=use_brief,
+                as_json=False,
+                preview_only=preview_only,
+                edit=edit,
+                adopted=offer,
             )
-        elif offer.task:
-            task = offer.task.key.task_id
-        assert task
-        run_task(
-            task,
-            base=offer.target.base,
-            recipe=recipe,
-            use_brief=use_brief,
-            as_json=False,
-            preview_only=preview_only,
-            edit=edit,
-            adopted=offer,
-        )
     except SETUP_ERRORS as exc:
         typer.echo(literal(str(exc)), err=True)
         raise typer.Exit(1) from None

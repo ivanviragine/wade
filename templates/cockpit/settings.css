@@ -213,12 +213,12 @@
 #finder .search:focus-within {border-color:var(--teal)}
 #find-list {overflow:auto; padding:4px 10px 10px}
 #find-list .group {margin:12px 8px 5px; font-size:12px}
-.find-option {display:flex; align-items:center; gap:11px; padding:9px 10px; border-radius:9px; cursor:pointer; font-size:15px}
-.find-option .icon {flex:none; color:var(--muted)}
-.find-option .find-name {flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-.find-option .meta {flex:none; margin:0; font-size:12px}
-.find-option[aria-selected=true] {background:var(--teal-bg)}
-.find-option[aria-selected=true] .icon {color:var(--teal)}
+.option-row {display:flex; align-items:center; gap:11px; padding:9px 10px; border-radius:9px; cursor:pointer; font-size:15px}
+.option-row > .icon {flex:none; color:var(--muted)}
+#find-list .option-name {flex:1}
+.option-row .meta {flex:none; margin:0; font-size:12px}
+.option-row[aria-selected=true] {background:var(--teal-bg)}
+.option-row[aria-selected=true] > .icon {color:var(--teal)}
 #find-note {margin:0; padding:9px 20px; font-size:13px; border-top:1px solid var(--line)}
 #find-note:empty {display:none}
 .task-controls select {max-width:100%}

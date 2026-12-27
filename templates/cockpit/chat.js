@@ -5,7 +5,8 @@ import {taskCard} from "./chat-task.js";
 import {$, action, div, el, field, icon, muted, select, span} from "./dom.js";
 import {askWade} from "./ask.js";
 import {prose} from "./rich.js";
-import {cardFor, go, projects, state} from "./state.js";
+import {viewSelect} from "./scope.js";
+import {cardFor, covers, go, markOf, only, refreshScope, repositories, scope, scoped, state, viewKey, viewMark, viewName} from "./state.js";
 import {taskPath} from "./tasks.js";
 
 export function initChat(context) {
@@ -20,7 +21,7 @@ export function initChat(context) {
   const fresh = $("#chat-new");
   const add = $("#chat-task");
   const history = [];
-  let page, choice, repo, pending, settings, fixed, loading, available = [];
+  let page, choice, at, under, among, pending, settings, fixed, loading, available = [];
   let ready = false;
   const task = taskCard(controls, created);
 
@@ -65,17 +66,18 @@ export function initChat(context) {
     if (job.state === "done") {
       history.push({question: "", answer: job.message});
     }
-    result.append(action("text-button", () => visit("task/" + taskPath(job.project, job.task)),
+    const mark = job.marks?.[job.project];
+    if (mark) result.append(action("text-button", () => visit("task/" + taskPath(job.project, job.task, mark)),
       job.state === "done" ? "Open task" : "Verify task", icon("arrow")));
     scroll.scrollTop = scroll.scrollHeight;
     controls();
   }
 
   function currentPage() {
-    const active = context();
+    const active = context(at);
     // Never carry a title from a different repository into an existing scoped thread.
-    const outside = active.project && (repo && active.project !== repo
-      || !projects().some(item => item.project === active.project));
+    const outside = active.project && !(covers([active.project], at)
+      && repositories().some(item => item.project === active.project));
     page = outside ? {name: active.name} : {...active, project: active.project || null};
     if (page.subject) page.subject = [...page.subject].slice(0, 350).join("");
     const clear = action("close", () => {
@@ -100,13 +102,13 @@ export function initChat(context) {
     note.replaceChildren();
     task.set(null);
     entry.value = "";
-    choice = repo = null;
+    choice = null;
     loadTools();
   }
 
   // A new scope or assistant starts with no text from the previous conversation.
-  function change(update) {
-    if ((task.value || history.length) && !window.confirm("Start a new chat and discard the current conversation and draft?")) {
+  function change(update, clearQuestion = false) {
+    if ((task.value || history.length || (clearQuestion && entry.value.trim())) && !window.confirm("Start a new chat and discard the current conversation and draft?")) {
       toolbar();
       return;
     }
@@ -114,10 +116,50 @@ export function initChat(context) {
     history.length = 0;
     log.replaceChildren();
     note.replaceChildren();
+    if (clearQuestion) entry.value = "";
     update();
     currentPage();
     toolbar();
     controls();
+  }
+
+  function aim(next) {
+    at = next;
+    under = viewKey();
+    among = viewMark(at);
+  }
+
+  // The project has other repositories now. What was said about the earlier ones only goes along if someone agrees.
+  function changed() {
+    if (!state.data) {
+      note.replaceChildren(muted("Refresh first, so that this chat stays in " + viewName(at) + "."));
+      return true;
+    }
+    // Without the mark of its repositories, WADE could read others.
+    const renewed = refreshScope(at);
+    if (at.kind === "repo" ? !markOf(renewed) : at.kind !== "all" && !scoped(renewed).group.includes(".")) {
+      note.replaceChildren(muted(state.data && (at.kind === "repo" || !state.data.projects?.problem)
+        ? viewName(at) + (at.kind === "repo" ? " is no longer registered." : " no longer exists.") + " Choose something else for this chat."
+        : "WADE could not read your repositories. Refresh first, so that this chat stays in " + viewName(at) + "."));
+      return true;
+    }
+    const now = viewMark(at);
+    if (now === among) return false;
+    if (!history.length && !task.value && !entry.value.trim()) {
+      aim(renewed);
+      currentPage();
+      return false;
+    }
+    note.replaceChildren(muted(viewName(at) + (at.kind === "repo" ? " is another repository now. This chat is about the earlier one."
+      : " has other repositories now. This chat is about the earlier ones.")),
+      action("text-button", () => change(() => aim(renewed), true), "Start a new chat"),
+      action("text-button", () => {
+        aim(renewed);
+        currentPage(); // The page behind this chat can be about a repository that has left.
+        note.replaceChildren();
+        entry.focus();
+      }, "Continue this one"));
+    return true;
   }
 
   function toolbar() {
@@ -126,9 +168,8 @@ export function initChat(context) {
       const names = toolNames(settings.tools);
       const assistant = select(available.map(id => [id, names[id]]), choice.tool, value => change(() => choose(value)));
       assistant.setAttribute("aria-label", "Chat assistant");
-      const scope = select([...(fixed ? [] : [["", "All repositories"]]),
-        ...projects().map(item => [item.project, item.project])], repo || "", value => change(() => { repo = value || null; }));
-      scope.setAttribute("aria-label", "Chat scope");
+      const about = fixed ? select([[fixed, fixed]], fixed, () => {}) : viewSelect(at, next => change(() => aim(next), true));
+      about.setAttribute("aria-label", "Chat scope");
       const caps = settings.tools[choice.tool];
       // An update of the tool can drop what was saved for it.
       if (!caps.supports_model) choice.model = null;
@@ -141,12 +182,13 @@ export function initChat(context) {
       const details = el("details", "chat-options", toggle, div("plan-form",
         caps.supports_model && field("Chat model", model), caps.efforts.length > 0 && field("Chat effort", effort),
         muted("Applies to this chat. Save defaults in Settings.")));
-      options.push(assistant, scope, details);
+      options.push(assistant, about, details);
     }
     if (!$("#job").open && !$("#terminal").open && state.page !== "ask") {
       const terminal = action("text-button", () => {
+        if (entry.value.trim() && changed()) return;
         dialog.close();
-        askWade({repo, choice, question: entry.value});
+        askWade({view: at, mark: among, choice, question: entry.value});
       }, icon("terminal"), "Terminal");
       terminal.title = "Open the assistant in its own terminal";
       options.push(terminal);
@@ -166,9 +208,11 @@ export function initChat(context) {
       task.version = info.version;
       available = info.chat_tools;
       fixed = info.repo;
-      const here = context().project;
-      if (repo === undefined || !history.length && !task.value && !entry.value && !pending) {
-        repo = fixed || projects().find(item => item.project === here)?.project || null;
+      const here = repositories().find(item => item.project === context().project)?.project;
+      if (!at || !history.length && !task.value && !entry.value && !pending) {
+        // A page about other work asks about its own repository.
+        aim(fixed ? {kind: "repo", id: fixed} : here && (!covers([here]) || scope().kind === "all")
+          ? {kind: "repo", id: here} : scope());
       }
       if (!choice) choose(available.includes(settings.default?.tool) ? settings.default.tool : available[0]);
       if (choice && !available.includes(choice.tool)) {
@@ -205,9 +249,12 @@ export function initChat(context) {
       return;
     }
     const question = entry.value.trim();
-    if (!question || !choice || entry.disabled) return;
+    if (!question || !choice || entry.disabled || changed()) return;
     pending = crypto.randomUUID().replaceAll("-", "");
-    const input = {id: pending, action: "send", choice, repo, question, page, history: history.slice(-8),
+    const marks = state.data?.marks || {};
+    const context = page.name === "Work" ? {name: page.name, project: page.project, work: page.work} : page;
+    const mark = at.kind === "all" ? state.data.registered : markOf(at);
+    const input = {id: pending, action: "send", choice, ...scoped(at), mark, question, page: context, history: history.slice(-8),
       draft: task.value};
     setup.querySelector("details")?.removeAttribute("open");
     entry.value = "";
@@ -246,7 +293,7 @@ export function initChat(context) {
         if (state.data && cardFor(ref.work)) result.append(action("chat-ref", () => visit("work/" + ref.work),
           icon("today"), span("", ref.project + " · " + ref.subject), icon("right")));
       }
-      if (reply.draft) task.set(reply.draft);
+      if (reply.draft) task.set(reply.draft, false, marks[reply.draft.project] || null);
       note.textContent = "";
       result.scrollIntoView({block: "start"});
     } catch (error) {
@@ -264,9 +311,15 @@ export function initChat(context) {
     if (!state.data || dialog.open) return;
     dialog.showModal();
     if (ready && (history.length || task.value || entry.value || pending)) {
+      task.refresh();
       currentPage();
       toolbar();
       controls();
+      // Its answers so far come from another choice. Only the developer can drop them.
+      if (!fixed && !pending && under !== viewKey()) {
+        note.replaceChildren(muted("This chat is about " + viewName(at) + ". WADE now shows " + viewName() + "."),
+          action("text-button", () => change(() => aim(scope()), true), "Ask about " + viewName()));
+      } else if (!pending) changed();
     } else loadTools();
   }
 
@@ -284,7 +337,7 @@ export function initChat(context) {
   $("#chat-close").onclick = () => dialog.close();
   add.prepend(icon("task"));
   add.onclick = () => {
-    task.set({project: page?.project || repo || null, title: "", body: "", labels: []}, true);
+    task.set({project: page?.project || only(at) || null, title: "", body: "", labels: []}, true);
     scroll.scrollTop = scroll.scrollHeight;
     $("#chat-draft input").focus();
   };

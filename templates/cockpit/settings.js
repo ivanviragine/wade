@@ -2,6 +2,8 @@
 import {modelEffort, toolNames, tools} from "./ai.js";
 import {combo} from "./dom.js";
 import {createRecipes} from "./recipes.js";
+import {nothingHere} from "./scope.js";
+import {covers, everything, repoMark, viewMark, viewName} from "./state.js";
 
 const isMap = value => value && typeof value === "object" && !Array.isArray(value);
 function difference(original, draft) {
@@ -21,7 +23,7 @@ const levels = {easy:"Easy", medium:"Medium", complex:"Complex", very_complex:"V
 const trackers = {github:"GitHub Issues", clickup:"ClickUp", markdown:"Markdown"};
 const stages = {todo:"To do", in_progress:"In progress", in_review:"In review", blocked:"Blocked", done:"Done"};
 const sections = {
-  project:["Project","branch"], tracker:["Task tracker","task"], statuses:["Task statuses","stages"],
+  project:["Repository","branch"], tracker:["Task tracker","task"], statuses:["Task statuses","stages"],
   models:["AI & models","models"], recipes:["Recipes","recipes"], activity:["Activity & skill","sources"],
 };
 // What the form calls each setting that a refusal can name.
@@ -53,13 +55,15 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   let workspace, project, info, draft, offline, busy = false, generation = 0;
   let section = "project", tool, lookup, identities;
   let mounted = false;
+  let under = ""; // What the header showed when this repository was opened.
+  const near = item => item.alias ? covers([item.alias]) && item.mark === repoMark(item.alias) : everything();
 
   const get = (...path) => read(draft, path);
   const provider = () => get("provider","name") || "github";
   const currentTool = () => get("ai","default_tool");
   const dirty = () => draft && Object.keys(difference(info.config.settings, draft)).length > 0;
   const unsaved = () => ({revision:info.config.revision, patch:difference(info.config.settings, draft)});
-  const ask = (action, payload = {}) => request("settings", {action, project:project.key, ...payload});
+  const ask = (action, payload = {}) => request("settings", {action, project:project.key, mark:project.mark, ...payload});
   const hint = text => el("p","form-hint",text);
   const heading = (text, description) => div("form-heading",el("h2","",text), description && muted(description));
   const panel = (title, intro, ...rows) => el("section","panel form-panel",heading(title, intro), ...rows);
@@ -141,7 +145,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     const edited = dirty();
     mark(edited);
     discard.hidden = !edited;
-    indicator.textContent = edited ? "Unsaved changes" : !info.config.existing ? "New project" :
+    indicator.textContent = edited ? "Unsaved changes" : !info.config.existing ? "New repository" :
       info.confirmed ? "Confirmed locally" : "Awaiting confirmation";
     indicator.classList.toggle("edited",edited);
     review.disabled = busy || (!edited && info.config.existing && info.confirmed);
@@ -157,20 +161,29 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       : e.message.split("\n").map(explain).join("\n");
   }
   function changing() {
-    return !busy && (!dirty() || window.confirm("Discard unsaved project changes?"));
+    return !busy && (!dirty() || window.confirm("Discard unsaved repository changes?"));
   }
   window.addEventListener("beforeunload", e => {
     if (dirty()) { e.preventDefault(); e.returnValue = ""; }
   });
 
+  const checkouts = () => Object.fromEntries(workspace.projects.map(p =>
+    [p.key, p.alias || p.root.split("/").at(-1) + " · local"]));
   function sidebar() {
-    const options = Object.fromEntries(workspace.projects.map(p =>
-      [p.key, p.alias || p.root.split("/").at(-1) + " · local"]));
+    const options = checkouts();
     const picker = select(options,project.key,key => {
       if (!changing()) { picker.value = project.key; return; }
       load(key);
-    },"Project checkout");
+    },"Repository checkout");
     picker.disabled = busy || workspace.projects.length === 1;
+    const others = workspace.projects.filter(item => !near(item)).map(item => item.key);
+    if (others.length && others.length < workspace.projects.length) {
+      const part = el("optgroup");
+      part.label = "Outside " + viewName();
+      part.append(...[...picker.options].filter(option => others.includes(option.value)));
+      picker.append(part);
+      picker.value = project.key;
+    }
     side.replaceChildren(label("Repository",picker));
     const tabs = div("settings-tabs");
     for (const [key,[title,art]] of Object.entries(sections)) {
@@ -208,6 +221,8 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   }
 
   async function load(key, success="") {
+    const selectedScope = viewMark();
+    const expected = !success && workspace?.projects.find(item => item.key === key)?.mark;
     const turn = ++generation;
     draft = info = null;
     mark(false);
@@ -221,9 +236,18 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
           el("code","","wade ui")));
         return;
       }
-      project = workspace.projects.find(item => item.key === key) || workspace.projects[0];
+      project = (selectedScope === viewMark() && workspace.projects.find(item =>
+        item.key === key && (!expected || expected === item.mark))) || workspace.projects.find(near);
+      under = viewMark();
+      if (!project) {
+        // Another repository opens only if someone asks for it.
+        host.replaceChildren(nothingHere() || "", panel("Open another repository", "It is outside " + viewName() + ".",
+          label("Repository", select({"": "Choose a repository", ...checkouts()}, "", next => next && load(next),
+            "Repository checkout"))));
+        return;
+      }
       sidebar();
-      body.replaceChildren(muted("Checking this project…"));
+      body.replaceChildren(muted("Checking this repository…"));
       host.replaceChildren(side,body);
       const result = await ask("inspect");
       if (turn !== generation) return;
@@ -235,7 +259,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       if (success) notify(success);
     } catch (e) {
       if (turn !== generation) return;
-      body.replaceChildren(panel("Check the project",errorText(e)));
+      body.replaceChildren(panel("Check the repository",errorText(e)));
       if (!host.contains(body)) host.replaceChildren(body);
     }
   }
@@ -287,7 +311,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
         diff.append(span(line.startsWith("+") ? "plus" : line.startsWith("-") ? "minus" : "",line + "\n"));
       }
       notify("");
-      const box = panel("Review project settings",
+      const box = panel("Review repository settings",
         "WADE asks once more before it saves .wade.yml in this checkout. This leaves Git and your personal setup alone.",
         div("editor-buttons",
           action("primary", () => handoff("apply", {key:change.id}), icon("arrow"), "Continue"),
@@ -313,16 +337,16 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
         picked ? line(true, tools[picked] || picked, found.length > 1
             ? "Picked from " + found.join(", ") + ". Change it under AI & models." : "The supported tool installed here.")
           : line(false, "No supported tool", "Install one, or choose it under AI & models."),
-        checks.length ? line(true, checks.join(", "), "Your project's docs name " + (checks.length > 1 ? "these scripts." : "this script."))
+        checks.length ? line(true, checks.join(", "), "Your repository's docs name " + (checks.length > 1 ? "these scripts." : "this script."))
           : line(false, "No check commands", "Add your test or lint command below. Without one, WADE can't check the code before publishing it."),
-        line(true, trackers[tracker] || "GitHub Issues", tracker === "markdown" ? "This project has an ISSUES.md file."
+        line(true, trackers[tracker] || "GitHub Issues", tracker === "markdown" ? "This repository has an ISSUES.md file."
           : "The default. Change it under Task tracker.")))];
   }
   function general() {
     return [
       ...starting(),
-      panel("Project defaults",
-        "Delivery uses the committed settings on the target branch. A new project can start with a locally confirmed setup.",
+      panel("Repository defaults",
+        "Delivery uses the committed settings on the target branch. A new repository can start with a locally confirmed setup.",
         pair(label("Base branch",combo(info.branches,get("project","base_branch"),
             value => set(["project","base_branch"],value || undefined),
             {blank:info.config.default_branch ? "Default · " + info.config.default_branch : "Repository default",
@@ -352,7 +376,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
 
   function activityPage() {
     const name = project.alias || project.root.split("/").at(-1).replace(/[^a-zA-Z0-9_.-]+/g,"-").replace(/^[_.-]+/,"") || "project";
-    const alias = field(name, "Project alias", () => {});
+    const alias = field(name, "Repository alias", () => {});
     alias.disabled = Boolean(project.alias);
     let hooks = project.hooks, chatTasks = project.chat_tasks, clear = false;
     alias.required = true;
@@ -361,21 +385,21 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     const save = action("primary", () => {
       if (!alias.reportValidity()) return;
       handoff("register", {alias:alias.value, hooks, chat_tasks:chatTasks, use_project_tracker:clear, revision:info.config.revision});
-    }, icon("terminal"),project.alias ? "Update personal setup" : "Register project");
+    }, icon("terminal"),project.alias ? "Update personal setup" : "Register repository");
     save.disabled = dirty();
     const hosts = items => items.length ? items.map(id => tools[id] || id).join(", ") : "None installed";
     return [
       panel("On this computer","Personal registration connects this checkout to Today and installs the WADE skill in supported tools.",
-        pair(label("Project alias",alias),
+        pair(label("Repository alias",alias),
           div("field-info",span("field-name","Registration"),tag(project.alias ? "Registered" : "Local only",project.alias ? "teal" : ""))),
         check("Record activity from AI tools for this repository",hooks,v => {hooks = v;}),
         hint("Hooks record local evidence even when you work outside a WADE run."),
         check("Allow coding assistants to create tasks I approve in chat",chatTasks,v => {chatTasks = v;}),
         hint("WADE trusts your coding assistant to ask first. In this browser, you always confirm task creation yourself."),
         project.personal_tracker && check("Clear my " + trackers[project.personal_tracker] +
-          " override and use the project tracker",false,v => {clear = v;}),
+          " override and use the repository tracker",false,v => {clear = v;}),
         !workspace.activity && hint("Activity is paused on this computer. Run wade activity on to resume it."),
-        dirty() && hint("Save or discard project changes before updating personal setup."),
+        dirty() && hint("Save or discard repository changes before updating personal setup."),
         div("editor-buttons",save)),
       panel("Tool coverage","Reload your tools after installing or refreshing the skill.",
         div("field-info",span("field-name","WADE skill"),hosts(workspace.skills)),
@@ -408,7 +432,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   }
 
   function trackerPage() {
-    const rows = [panel("Task tracker","Choose the source for project tasks. Pull requests still use GitHub.",
+    const rows = [panel("Task tracker","Choose the source for this repository's tasks. Pull requests still use GitHub.",
       label("Provider",select(trackers,provider(),changeProvider)),providerWarning())];
     const target = ["provider","settings"];
     const board = ["provider","status_board"];
@@ -437,7 +461,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       const fields = enabled && div("form-stack",
         pair(label("Owner",text([...board,"owner"],"Account or organization")),
           label("Owner type",select({organization:"Organization",user:"User"},get(...board,"kind"), v => set([...board,"kind"], v)))),
-        pair(label("Project number",count([...board,"number"],"7")),
+        pair(label("Board number",count([...board,"number"],"7")),
           label("Single-select field",text([...board,"field"],"Status"))));
       if (fields) fields.oninput = () => {delete lookup.statuses;};
       rows.push(panel("GitHub Issues","Issues are open or closed. An optional board adds intermediate stages for existing cards.",
@@ -524,7 +548,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
         "WADE moves tasks to the destination and recognizes any aliases already in use. Leave a row blank to keep its defaults.",
         providerWarning(), div("editor-buttons",load,
           hint(load.disabled ? offline ? "Browsing is offline." : "Complete the tracker details first." :
-            clickup ? "ClickUp list " + listId : board.owner + " · Project " + board.number)),
+            clickup ? "ClickUp list " + listId : board.owner + " · Board " + board.number)),
         lookup.statuses?.length > 0 && div("native-tags", ...lookup.statuses.map(item => tag(item.name))),
         div("form-grid",columns("WADE stage","Destination","Aliases, comma-separated"),...rows)));
     }
@@ -591,7 +615,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     }
     return [
       panel("Default AI tool","Recipes can override this choice for individual roles.",
-        label("Project default",selectDefault)),
+        label("Repository default",selectDefault)),
       panel("Models by complexity",
         "Edit any tool your recipes use. Leave a value blank to let the tool decide.",
         div("model-bar",label("Editing models for",select(names,tool,v => {tool=v; showSection();})), fill),
@@ -604,10 +628,20 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     context: () => ({project: project?.alias, subject: sections[section]?.[0]}),
     render(isOffline) {
       offline = isOffline;
-      if (!mounted) {
+      // Another choice in the header opens one of its repositories. Unsaved changes stay in place.
+      const moved = mounted && under && under !== viewMark() && !busy && !dirty() && !(project && near(project));
+      if (!mounted || moved) {
+        // A choice made on this page stays until the header changes.
+        const key = project && (near(project) || under === viewMark()) ? project.key : undefined;
         mounted = true;
-        load(project?.key);
-      } else if (!host.isConnected) recipes.returned();
+        load(key);
+      } else {
+        // What stands under "Outside" can differ, also for a repository that stays open.
+        if (project && side.parentNode === host) sidebar();
+        // It belongs to this view now, so the next one can replace it.
+        if (project && near(project)) under = viewMark();
+        if (!host.isConnected) recipes.returned();
+      }
       return host;
     },
     reset() {

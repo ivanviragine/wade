@@ -22,6 +22,7 @@ from wade.models.daily import (
     EarlierHandoff,
     Feed,
     LocalWork,
+    Part,
     ProjectFacts,
     PullFact,
     Work,
@@ -657,6 +658,10 @@ def _combine(
             group.project = alias
             group.task = task
         group.local.append(local)
+        if task and task.key not in facts.tasks:
+            saved_task = group.link_tasks.get(alias)
+            if saved_task is None or saved_task.observed_at < task.observed_at:
+                group.link_tasks[alias] = task
         if task and group.task:
             if task.status != group.task.status or (
                 task.board and group.task.board and task.board != group.task.board
@@ -837,6 +842,35 @@ def _add_open_pulls(
                 groups.setdefault(pull.key, Work(project=facts.project.alias, pulls=[pull]))
 
 
+def _lists(facts: ProjectFacts, work: Work) -> bool:
+    """Whether this repository alone would show the same task."""
+    task = facts.tasks.get(work.task.key) if work.task else None
+    local = task is not None and task.key.provider == ProviderID.MARKDOWN
+    return task is not None and not task.closed and (task.assigned or local)
+
+
+def _part(facts: ProjectFacts, work: Work) -> Part:
+    alias, common = facts.project.alias, facts.project.common_dir
+    pulls = tuple(pull.url for pull in work.pulls if pull.key in facts.pulls)
+    commits = tuple(i for i, e in enumerate(work.commits) if e.location.common_dir == common)
+    task = facts.tasks.get(work.task.key) if work.task else None
+    linked = task is None and alias in work.link_tasks
+    task = task or work.link_tasks.get(alias)
+    return Part(
+        lists=task is not None,
+        linked=linked,
+        task=task if task != work.task else None,
+        holds=bool(pulls or commits or any(row.project == alias for row in work.local)),
+        pulls=pulls,
+        observations={
+            pull.url: facts.pulls[pull.key]
+            for pull in work.pulls
+            if pull.key in facts.pulls and facts.pulls[pull.key] != pull
+        },
+        commits=commits,
+    )
+
+
 def _mark_unblocked(
     projects: list[ProjectFacts], groups: dict[TaskKey | PullRequestKey | str, Work]
 ) -> None:
@@ -911,9 +945,13 @@ def collect(
     seconds: float = daily_sources.DEFAULT_SECONDS,
     include_declined: bool = False,
     every_open_pull: bool = False,
+    expected_registry: str | None = None,
 ) -> Daily:
     day = day or date.today()
     state, projects = repo_groups.select(scope)
+    registered = repo_groups.mark(state.projects)
+    if expected_registry is not None and expected_registry != registered:
+        raise personal.PersonalError("Your repositories changed. Refresh, then ask again.")
     coverage = []
     valid = []
     deadline = time.monotonic() + seconds
@@ -957,8 +995,37 @@ def collect(
         _add_open_pulls(valid, groups)
     _mark_unblocked(valid, groups)
     by_alias = {f.project.alias: f for f in valid}
+    having: dict[TaskKey | PullRequestKey, list[str]] = defaultdict(list)
+    for alias, facts in by_alias.items():
+        for task_key in facts.tasks:
+            having[task_key].append(alias)
+        for pull_key in facts.pulls:
+            having[pull_key].append(alias)
+    order = {alias: index for index, alias in enumerate(by_alias)}
+    references = {alias: repo_groups.command_repository(scope, alias) for alias in by_alias}
+    commit_origins = {f.project.common_dir: alias for alias, f in by_alias.items()}
     for item in groups.values():
-        item.registrations = {alias: by_alias[alias].project for alias in item.projects}
+        about = [pull.key for pull in item.pulls]
+        near = {alias for key in about for alias in having[key]}
+        near.update(
+            origin
+            for commit in item.commits
+            if (origin := commit_origins.get(commit.location.common_dir)) is not None
+        )
+        listing = having[item.task.key] if item.task else []
+        own = item.projects
+        item.listed = tuple(a for a in listing if a not in own and _lists(by_alias[a], item))
+        near.update(item.listed)
+        item.also = tuple(sorted(near.difference(own), key=order.__getitem__))
+        if pull := item.unblocked:
+            item.unblocked_in = tuple(
+                alias
+                for alias in having[pull.key]
+                if pull.same_merge(by_alias[alias].pulls[pull.key])
+            )
+        item.parts = {alias: _part(by_alias[alias], item) for alias in item.places}
+        item.command_repositories = {alias: references[alias] for alias in item.places}
+        item.registrations = {alias: by_alias[alias].project for alias in item.places}
         item.waiting_for = daily_delivery.outstanding(item)
         item.mergeable = daily_delivery.mergeable(item)
         task = item.task
@@ -966,7 +1033,7 @@ def collect(
             continue
         try:
             item.follow_ups = tuple(
-                reminder
+                reminder.model_copy(update={"project": row.project})
                 for row in item.local
                 if row.snapshot
                 for reminder in scope_check.reminders(
@@ -1035,7 +1102,7 @@ def collect(
                     ):
                         # A link alone cannot establish full task coverage.
                         item.status_mode = "suggest"
-                item.command = command(alias, task, target, item.pr_number)
+                item.command = command(references[alias], task, target, item.pr_number)
         except (ValueError, OSError) as exc:
             coverage.append(
                 Coverage(
@@ -1050,4 +1117,11 @@ def collect(
                 )
             )
     work = tuple(groups.values())
-    return Daily(date=day, work=work, attention=actions(work, day), coverage=tuple(coverage))
+    return Daily(
+        date=day,
+        work=work,
+        attention=actions(work, day),
+        coverage=tuple(coverage),
+        registered=registered,
+        marks={project.alias: repo_groups.mark([project]) for project in projects},
+    )

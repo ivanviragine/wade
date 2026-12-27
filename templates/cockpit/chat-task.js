@@ -3,22 +3,26 @@ import {request} from "./api.js";
 import {$, action, area, copyButton, div, el, factList, field, icon, muted, select, span, status, tag, textField} from "./dom.js";
 import {observeJob, questionForm} from "./jobs.js";
 import {prose} from "./rich.js";
-import {projects, state} from "./state.js";
+import {placeOptions} from "./scope.js";
+import {repositories, repoMark, state} from "./state.js";
 
 export function taskCard(changed, created) {
   const host = $("#chat-draft");
   const note = status();
   let draft = null;
+  let mark = null;
   let destinationChosen = false;
   let editing = false;
   let reviewing = false;
   let version = "";
+  let registered = null;
   let form;
-  const names = () => state.data ? projects().map(item => item.project) : [];
+  const names = () => state.data ? repositories().map(item => item.project) : [];
 
-  function set(value, edit = false) {
+  function set(value, edit = false, binding = repoMark(value?.project)) {
     // A follow-up can rewrite the text. Only the developer can change their own selection.
     if (value && draft && destinationChosen) value.project = draft.project;
+    else mark = binding;
     if (!value) destinationChosen = false;
     draft = value;
     editing = edit;
@@ -30,11 +34,25 @@ export function taskCard(changed, created) {
   }
 
   function draw() {
+    registered = state.data?.registered ?? null;
     const report = draft.project === "@wade";
-    const picker = select([["", "Choose a project"], ...names().map(name => [name, name]),
+    const stale = state.data && draft.project && !report && mark !== repoMark(draft.project);
+    const choices = new Map(names().map(name => [name, repoMark(name)]));
+    if (stale) {
+      note.className = "gap";
+      note.textContent = "The repository changed. Choose a destination for this draft again.";
+    }
+    // Without a reading nobody knows the others, and the choice stays.
+    const alone = !state.data && draft.project && !report && [draft.project, draft.project];
+    const picker = select([["", "Choose a repository"], ...(alone ? [alone] : placeOptions("any")),
       ["@wade", "WADE · public GitHub bug report"]],
-      draft.project || "", value => {
+      stale ? "" : draft.project || "", value => {
+        if (value && value !== "@wade" && choices.get(value) !== repoMark(value)) {
+          draw();
+          return;
+        }
         draft.project = value || null;
+        mark = choices.get(value) || null;
         destinationChosen = true;
         note.replaceChildren();
         draw();
@@ -66,7 +84,7 @@ export function taskCard(changed, created) {
     form = el("fieldset", "plan-fields", div("between", span("eyebrow", icon("task"), "Task draft"), edit),
       ...parts, field("Destination", picker),
       report && el("p", "gap", "Remove private details first. Opening the form sends the title, description and WADE version to GitHub. Submit the public report there."),
-      !report && !names().length && muted("Register a project to create a task here."),
+      !report && !names().length && muted("Register a repository to create a task here."),
       state.data?.offline && muted("Run wade ui online to create tasks."),
       div("between", action("text-button", () => set(null), "Discard"), review));
     host.replaceChildren(div("plan-form", form), note);
@@ -97,12 +115,17 @@ export function taskCard(changed, created) {
   async function submit() {
     if (reviewing || !draft?.project) return;
     const {project, ...contents} = draft;
+    if (!mark || mark !== repoMark(project)) {
+      note.className = "gap";
+      note.textContent = "The repository changed. Choose a destination for this draft again.";
+      return;
+    }
     form.disabled = reviewing = true;
     changed();
     note.className = "muted";
     note.textContent = "Checking the destination…";
     try {
-      const result = await request("tasks", {action: "create", project, draft: contents});
+      const result = await request("tasks", {action: "create", project, mark, draft: contents});
       if (!result.job) {
         note.replaceChildren(el("p", "", result.message), copyButton(result.command, "Copy command"));
         finished();
@@ -140,6 +163,9 @@ export function taskCard(changed, created) {
     get value() { return draft; },
     get busy() { return reviewing; },
     set,
+    refresh() {
+      if (draft && !reviewing && registered !== (state.data?.registered ?? null)) draw();
+    },
     lock: value => { if (form) form.disabled = value || reviewing; },
   };
 }

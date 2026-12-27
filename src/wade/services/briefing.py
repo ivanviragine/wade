@@ -18,7 +18,7 @@ from wade.models.brief import Away, Brief, Happened, Tip, Visit
 from wade.models.cockpit import Card, JobView
 from wade.models.daily import PullFact, Work
 from wade.models.published import BOT_LOGINS, ReviewSignal
-from wade.services import personal
+from wade.services import personal, repo_groups
 from wade.services.daily_sources import NEWS
 
 # Almost every change touches these, and a tool writes them again.
@@ -32,14 +32,36 @@ def digest(*parts: object) -> str:
     return hashlib.sha256("\n".join(map(str, parts)).encode()).hexdigest()[:16]
 
 
-def name_of(work: Work, subject: str) -> str:
+def name_of(
+    work: Work, subject: str, places: Iterable[str] = (), pull: PullFact | None = None
+) -> str:
+    """What to call it where these repositories can be on screen."""
+    recipients = set(places)
+    if work.hides_task(recipients):
+        if pull:
+            return pull.title or "Work on a PR"
+        return next(
+            (p.title for p in work.pulls if p.title and recipients <= set(work.seen_by(p))),
+            "Work on a PR",
+        )
     if work.task:
+        titles = {
+            (part.task or work.task).title
+            for alias in recipients
+            if (part := work.parts.get(alias))
+        }
+        if len(titles) == 1:
+            return next(iter(titles))
+        if len(titles) > 1:
+            return (pull.title if pull else None) or "Work on a task"
         return work.task.title
+    if pull:
+        return pull.title or f"PR #{pull.key.number}"
     return (work.pulls[0].title or subject) if len(work.pulls) == 1 else subject
 
 
-def _quoted(card: Card) -> str:
-    return f"“{name_of(card.work, card.subject)}”"
+def _quoted(card: Card, places: Iterable[str] = ()) -> str:
+    return f"“{name_of(card.work, card.subject, places)}”"
 
 
 def _quiet(jobs: Iterable[JobView]) -> Iterator[Tip]:
@@ -48,7 +70,8 @@ def _quiet(jobs: Iterable[JobView]) -> Iterator[Tip]:
             yield Tip(
                 key=digest("quiet", job.id, job.terminal, int(job.quiet.timestamp())),
                 kind="quiet",
-                projects=(job.project,),
+                projects=job.projects,
+                marks=job.marks,
                 title=f"“{job.subject}” may be waiting for you",
                 text="The AI tool may have a question.",
                 label="Take a look",
@@ -66,14 +89,15 @@ def _unblocked(cards: Iterable[Card], now: datetime) -> Iterator[Tip]:
         if not merge or not merge.merged_at or now - merge.merged_at > NEWS:
             continue
         if work.task and card.group == "todo" and work.task.assigned is not False:
-            found.append((merge.merged_at, merge, work.task, card))
-    for at, merge, task, card in sorted(found, key=lambda row: row[0], reverse=True):
+            found.append((merge.merged_at, work, work.task, card))
+    for at, work, task, card in sorted(found, key=lambda row: row[0], reverse=True):
         yield Tip(
             key=digest("unblocked", task.key.model_dump_json(), at),
             kind="unblocked",
-            projects=card.work.projects,
-            title=f"{_quoted(card)} can start",
-            text=f"PR #{merge.key.number} merged, and nothing blocks this task now.",
+            projects=work.readers,
+            title=f"{_quoted(card, work.readers)} can start",
+            text=f"{work.cleared_by(work.readers) or 'What it waited for is done'}, "
+            "and nothing blocks this task now.",
             label="Open task",
             work=card.key,
         )
@@ -86,6 +110,8 @@ def _readable(
     if not first.registrations or not second.registrations:
         return []
     for alias, project in (first.registrations | second.registrations).items():
+        if alias not in first.holders and alias not in second.holders:
+            continue  # It only shares their tracker.
         if alias not in rules:
             try:
                 rules[alias] = personal.exclusions(project)
@@ -96,6 +122,20 @@ def _readable(
             return []
         paths = {path for path in paths if personal.included(path, current)}
     return sorted(paths)
+
+
+def _readers_of_paths(work: Work, pull: PullFact, files: list[str]) -> tuple[str, ...]:
+    found = []
+    for alias in work.seen_by(pull):
+        part = work.parts.get(alias)
+        local = part.observations.get(pull.url, pull) if part else pull
+        if (
+            local.state in ("draft", "ready")
+            and local.base == pull.base
+            and set(files) <= set(local.paths)
+        ):
+            found.append(alias)
+    return tuple(found)
 
 
 def _overlaps(cards: Iterable[Card], hidden: frozenset[str]) -> Iterator[Tip]:
@@ -129,10 +169,16 @@ def _overlaps(cards: Iterable[Card], hidden: frozenset[str]) -> Iterator[Tip]:
             if key in hidden:
                 continue
             more = f" and {len(files) - 1} more" if len(files) > 1 else ""
+            sees = _readers_of_paths(card.work, mine, files)
+            also = _readers_of_paths(other.work, theirs, files)
+            if not sees or not also:
+                continue
             tip = Tip(
                 key=key,
                 kind="overlap",
-                projects=tuple(dict.fromkeys((*card.work.projects, *other.work.projects))),
+                # Two clones can exclude different branches. Neither may name the PR it leaves out.
+                projects=sees,
+                also=also,
                 title=f"PR #{mine.key.number} and PR #{theirs.key.number} overlap",
                 text=f"Both change {PurePosixPath(files[0]).name}{more} for {base}. "
                 "Merge one first, then update the other.",
@@ -148,20 +194,28 @@ def _cleanups(cards: Iterable[Card]) -> Iterator[Tip]:
     """A merged delivery whose checkout is still here, one tip for each repository."""
     left: dict[str, list[tuple[datetime, Card]]] = defaultdict(list)
     for card in cards:
-        waits = any(step.label == "Clean up" and step.state == "waiting" for step in card.steps)
-        for pull in card.work.pulls:
-            if waits and pull.merged_at:
-                left[card.work.project].append((pull.merged_at, card))
+        for row in card.work.local:
+            if not row.delivery:
+                continue
+            status = card.shares.get(row.project, card)
+            if not any(
+                step.label == "Clean up" and step.state == "waiting" for step in status.steps
+            ):
+                continue
+            own = card.work.only(row.project)
+            for pull in own.pulls:
+                if pull.merged_at and row.delivery.matches_pr(pull):
+                    left[row.project].append((pull.merged_at, card))
     for project, rows in left.items():
         rows.sort(key=lambda row: row[0])
         first, count = rows[0][1], len(rows)
-        start = "" if count == 1 else f"Start with {_quoted(first)}. "
+        start = "" if count == 1 else f"Start with {_quoted(first, (project,))}. "
         yield Tip(
             # Another finished delivery is worth a new tip. Cleaning one up is not.
             key=digest("cleanup", project, rows[-1][0]),
             kind="cleanup",
             projects=(project,),
-            title=f"{_quoted(first)} is done"
+            title=f"{_quoted(first, (project,))} is done"
             if count == 1
             else f"{count} finished checkouts are still here",
             text=start + "WADE can remove its checkout, and checks first that nothing gets lost.",
@@ -222,25 +276,50 @@ def _pull(pull: PullFact, left: datetime, back: datetime) -> tuple[datetime, str
     return None
 
 
+def _pull_events(
+    work: Work, pull: PullFact, left: datetime, back: datetime
+) -> Iterator[tuple[datetime, str, str, tuple[str, ...], PullFact]]:
+    readings: dict[tuple[datetime, str, str], list[tuple[str, PullFact]]] = defaultdict(list)
+    for alias in work.seen_by(pull):
+        part = work.parts.get(alias)
+        seen = part.observations.get(pull.url, pull) if part else pull
+        if event := _pull(seen, left, back):
+            readings[event].append((alias, seen))
+    for event, found in readings.items():
+        seen = found[0][1]
+        if any(observation.title != seen.title for _, observation in found):
+            seen = seen.model_copy(update={"title": None})
+        yield (*event, tuple(alias for alias, _ in found), seen)
+
+
 def events(
     cards: Iterable[Card], jobs: Iterable[JobView], left: datetime, back: datetime
 ) -> tuple[Happened, ...]:
     """Everything with a time of its own. Whatever came after the return shows by itself."""
     found = []
     for card in cards:
-        rows = [row for pull in card.work.pulls if (row := _pull(pull, left, back))]
+        rows: list[tuple[datetime, str, str, tuple[str, ...], PullFact | None]] = [
+            row for pull in card.work.pulls for row in _pull_events(card.work, pull, left, back)
+        ]
         merge = card.work.unblocked
         if merge and merge.merged_at and left < merge.merged_at <= back and card.group == "todo":
-            text = f"Nothing blocks it since PR #{merge.key.number} merged"
-            rows.append((merge.merged_at, "unblocked", text))
-        for at, kind, text in rows:
+            places = card.work.readers
+            cause = card.work.cleared_by(places)
+            text = f"Nothing blocks it since {cause}" if cause else "Nothing blocks it any more"
+            rows.append((merge.merged_at, "unblocked", text, places, merge if cause else None))
+        for at, kind, text, places, pull in rows:
             found.append(
                 Happened.model_validate(
                     {
                         "kind": kind,
                         "at": at,
-                        "projects": card.work.projects,
-                        "title": name_of(card.work, card.subject),
+                        "projects": places,
+                        "marks": {
+                            alias: repo_groups.mark([project])
+                            for alias in places
+                            if (project := card.work.registrations.get(alias))
+                        },
+                        "title": name_of(card.work, card.subject, places, pull),
                         "text": text,
                         "work": card.key,
                     }
@@ -256,13 +335,31 @@ def events(
             Happened(
                 kind=kind,
                 at=job.updated,
-                projects=(job.project,),
+                projects=job.projects,
+                marks=job.marks,
                 title=job.subject,
                 text=f"{job.label} {'paused' if paused else how}",
                 job=job.id,
             )
         )
     return tuple(sorted(found, key=lambda event: event.at, reverse=True))
+
+
+def _read(event: Happened, absence: Visit) -> bool:
+    """Whether one of these views already showed it.
+
+    One repository is enough for shared work. A conversation shows only with all that it reads.
+    """
+    if event.projects is None:
+        return False  # Only the view of everything shows it.
+    if event.job and not event.projects:
+        return bool(absence.read_projects)  # Computer-wide actions are shown in every view.
+    observed = set(event.marks.values())
+    if event.job:
+        return all(name in event.marks for name in event.projects) and any(
+            observed <= set(view) for view in absence.read_marks
+        )
+    return any(observed & set(view) for view in absence.read_marks)
 
 
 def brief(
@@ -278,7 +375,7 @@ def brief(
         happened = tuple(
             event
             for event in events(cards, jobs, absence.left, absence.back)
-            if not any(project in absence.read_projects for project in event.projects)
+            if not _read(event, absence)
         )
         if happened:
             away = Away(left=absence.left, events=happened)

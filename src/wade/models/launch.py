@@ -6,6 +6,7 @@ from pathlib import Path
 
 from pydantic import Field
 
+from wade.models.continuity import PullRequestKey
 from wade.models.recipe import Settings
 from wade.models.run import StatusAction
 
@@ -34,6 +35,7 @@ class ExistingWork(Settings):
 
     path: Path  # The server's own observation, never a path from the browser.
     pr: int | None = None
+    pull: PullRequestKey | None = None
     task: str | None = None
     title: str | None = None
     seen: str = Field("", pattern=r"^([a-f0-9]{64})?$")  # Empty while it is being read.

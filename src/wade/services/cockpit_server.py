@@ -8,6 +8,7 @@ from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 
@@ -28,7 +29,9 @@ from wade.models.cockpit import (
     StandupRequest,
     TodayRequest,
 )
+from wade.models.cockpit_ask import AskOperation
 from wade.models.cockpit_launch import Ready, Selected
+from wade.models.cockpit_projects import ProjectPanel
 from wade.models.cockpit_settings import SetupOperation, StatusRequest
 from wade.models.page import PageChange
 from wade.models.reading import FailedChecks
@@ -42,6 +45,7 @@ from wade.services import (
     cockpit_calendar,
     cockpit_launch,
     cockpit_plans,
+    cockpit_projects,
     cockpit_reading,
     cockpit_settings,
     cockpit_targets,
@@ -52,14 +56,15 @@ from wade.services import (
     job_views,
     jobs,
     page_settings,
+    personal,
     registration,
+    repo_groups,
     usage_alerts,
     visits,
 )
 from wade.services.account_limits import Limits
 from wade.services.delivery.records import DeliveryError
 from wade.services.jobs import JobError
-from wade.services.personal import PersonalError
 from wade.services.project_setup import SETUP_ERRORS
 from wade.utils.templates import get_templates_dir
 
@@ -90,6 +95,9 @@ _ASSETS = {
             "jobs",
             "launch",
             "outline",
+            "pick",
+            "projects",
+            "scope",
             "ask",
             "place",
             "plans",
@@ -111,6 +119,7 @@ _ASSETS = {
 _JOBS = ("/api/jobs", "/api/answer", "/api/job")
 _WORK = (
     "/api/plans",
+    "/api/projects",
     "/api/tasks",
     "/api/launch",
     "/api/ask",
@@ -125,7 +134,8 @@ _LIMITS = {
     "/api/today": 4096,
     "/api/standup": 4096,
     "/api/page": 4096,
-    "/api/brief": 4096,
+    "/api/projects": 64 * 1024,
+    "/api/brief": 64 * 1024,
     "/api/report": 4096,
     "/api/guide": 4096,
     "/api/feedback": 4096,
@@ -153,7 +163,11 @@ class CockpitServer(ThreadingHTTPServer):
     """Use a random port and secret for each invocation. Never accept a bind address."""
 
     def __init__(self, repo: str | None, *, offline: bool, quota: str | None) -> None:
-        self.repo = repo
+        if repo and repo_groups.is_repository_reference(repo):
+            raise personal.PersonalError(
+                "Use a registered alias or . with --repo. Use --project for a project."
+            )
+        self.repo = repo_groups.bound_repository(personal.selection(repo)).repo if repo else None
         self.offline = offline
         self.quota = quota
         self.token = secrets.token_urlsafe(32)
@@ -165,10 +179,10 @@ class CockpitServer(ThreadingHTTPServer):
         self.limits = Limits()
         self.chat = ask_chat.Chat(self.limits)
         self.alerts = usage_alerts.Watch(self.limits)
-        self.actions = job_alerts.Watch(repo)
-        self.visits = visits.Log(repo)
+        self.actions = job_alerts.Watch(self.repo)
+        self.visits = visits.Log(self.repo)
         self.comments = comment_advice.Desk()
-        self.check = heads_up.Watch(repo, self.limits, self.actions, refresh=self.refresh)
+        self.check = heads_up.Watch(self.repo, self.limits, self.actions, refresh=self.refresh)
         # A developer opened this server in a terminal, so its page can approve work.
         self.attended = approval.can_confirm()
         self.hosts = self.attended and api.pty_supported()
@@ -198,6 +212,10 @@ class CockpitServer(ThreadingHTTPServer):
 
     def service_actions(self) -> None:
         super().service_actions()
+        try:
+            self.verify_fixed_repository()
+        except personal.PersonalError:
+            return
         self.actions.tick()
         if not self.offline:
             self.alerts.tick()
@@ -210,42 +228,67 @@ class CockpitServer(ThreadingHTTPServer):
         self.comments.stop()
         super().server_close()
 
+    def verify_fixed_repository(self) -> None:
+        if self.repo:
+            repo_groups.covered(self.repo)
+
     def glance(self) -> Overview:
         """What this computer already knows, while the trackers answer the full reading."""
+        self.verify_fixed_repository()
         if self.offline:
             return self.refresh()
-        if view := self.view:
-            return view.model_copy(update={"saved": True, "brief": self.brief(view)})
-        found = cockpit.overview(self.repo, offline=True, quota=None)
+        view, projects = self.view, cockpit_projects.panel(self.repo)
+        if view and cockpit_projects.fits(view, projects):
+            return self.now(view, projects, saved=True)
+        found, projects = self._read(offline=True, quota=None)
         found = found.model_copy(update={"offline": False, "saved": True})
         with self.lock:
             # Another tab can have finished a full reading meanwhile.
-            self.view = self.view or found
-        return found.model_copy(update={"brief": self.brief(found)})
+            if self.view is view:
+                self.view = found
+        return self.now(found, projects)
+
+    def _read(self, *, offline: bool, quota: str | None) -> tuple[Overview, ProjectPanel | None]:
+        """The work, and the projects of exactly the repositories that it was read from."""
+        for _ in range(2):
+            view = cockpit.overview(self.repo, offline=offline, quota=quota)
+            self.verify_fixed_repository()
+            projects = cockpit_projects.panel(self.repo)
+            if cockpit_projects.fits(view, projects):
+                return view, projects
+        raise ConfigError("Your repositories changed during this reading. Refresh again.")
 
     def refresh(self) -> Overview:
         # Other tabs keep reading the last view meanwhile, and after a failure. It selects
         # work and proves nothing: each use checks the registration and exclusions again.
         with self.reading:
-            view = cockpit.overview(self.repo, offline=self.offline, quota=self.quota)
+            view, projects = self._read(offline=self.offline, quota=self.quota)
             # Today reads again by itself. A click must not wait for GitHub because of that.
             with self.lock:
                 if self.view:
                     self.earlier.append(self.view)
                 self.view = view
-        return view.model_copy(update={"brief": self.brief(view)})
+        return self.now(view, projects)
+
+    def now(self, view: Overview, projects: ProjectPanel | None, **more: object) -> Overview:
+        """What can change between two readings and costs nothing to know."""
+        return view.model_copy(update={"brief": self.brief(view), "projects": projects, **more})
 
     def brief(self, view: Overview) -> Brief:
         """Drawn from the last reading and the actions as they are now, so it asks nobody."""
         now = datetime.now(UTC)
+        absence = self.visits.absence(now)
+        interval = (
+            (absence.left, absence.back) if absence and absence.left and absence.back else None
+        )
         try:
-            running = job_views.recent(self.repo).jobs
-        except PersonalError:
-            return Brief()  # The page already says what is wrong with this registration.
+            running = job_views.recent(self.repo, absence=interval).jobs
+        except personal.PersonalError:
+            return Brief(registered=view.registered)
         hidden = visits.dismissed()
         told = briefing.brief(
-            view.cards, running, hidden=hidden, absence=self.visits.absence(now), now=now
-        )
+            view.cards, running, hidden=hidden, absence=absence, now=now
+        ).model_copy(update={"registered": view.registered})
         if self.offline or not self.attended:
             return told
         found = self.check.shown(view, running, hidden)
@@ -296,6 +339,8 @@ class CockpitServer(ThreadingHTTPServer):
         result: BaseModel
         if path == "/api/plans":
             result = cockpit_plans.respond(repo, offered, self.plannable, body, offline=offline)
+        elif path == "/api/projects":
+            result = cockpit_projects.respond(repo, body)
         elif path == "/api/tasks":
             result = cockpit_tasks.respond(repo, offered, body, offline=offline)
         elif path == "/api/ask":
@@ -326,12 +371,18 @@ class CockpitServer(ThreadingHTTPServer):
 
     def begin(self, ready: Ready) -> Outcome:
         if self.launches or (self.hosts and jobs.local(ready.request)):
+            verify = (
+                partial(cockpit_ask.verify, ready.request)
+                if isinstance(ready.request, AskOperation)
+                else None
+            )
             job = jobs.launch(
                 ready.request,
                 label=ready.label,
                 subject=ready.subject,
                 work=ready.work,
                 material=ready.material.encode() if ready.material else None,
+                verify=verify,
             )
             return Outcome(message=ready.label, job=job.id)
         if not ready.command:
@@ -422,6 +473,12 @@ class _Request(BaseHTTPRequestHandler):
         if not 0 <= length <= _LIMITS[self.path] or self.headers.get("Transfer-Encoding"):
             return self._reply(400)
         body = self.rfile.read(length)
+        try:
+            ui.verify_fixed_repository()
+        except personal.PersonalError as exc:
+            return self._reply(
+                400, Outcome(message=str(exc)).model_dump_json().encode(), "application/json"
+            )
         if self.path == "/api/accounts":
             # Account reads take no browser-selected arguments or project context.
             # A slow native client must not block the writer or queue more probes.
@@ -491,18 +548,30 @@ class _Request(BaseHTTPRequestHandler):
                     return self._reply(409)
                 elif self.path == "/api/standup":
                     selection = StandupRequest.model_validate_json(body or b"{}")
-                    payload = cockpit.standup(ui.view, ui.repo, selection.project).model_dump_json()
+                    payload = cockpit.standup(ui.view, ui.repo, selection).model_dump_json()
                 elif self.path == "/api/brief":
                     told = BriefRequest.model_validate_json(body)
-                    if told.project and not any(
-                        source.source == "local" and source.project == told.project
-                        for source in ui.view.standup.coverage
-                    ):
+                    known = {s.project for s in ui.view.standup.coverage if s.source == "local"}
+                    if not known.issuperset(told.projects or ()):
                         return self._reply(400)
                     if told.dismiss:
                         visits.dismiss(told.dismiss)
                     if told.read:
-                        ui.visits.read(datetime.now(UTC), told.read, told.project)
+                        marks = {name: ui.view.marks.get(name) for name in told.projects or ()}
+                        if told.projects is None:
+                            if (
+                                told.registered != ui.view.registered
+                                or told.registered != repo_groups.mark(personal.registry().projects)
+                            ):
+                                return self._reply(400)
+                        elif marks != told.marks:
+                            return self._reply(400)
+                        ui.visits.read(
+                            datetime.now(UTC),
+                            told.read,
+                            told.projects,
+                            marks=tuple(told.marks.values()) if told.marks else (),
+                        )
                     payload = ui.brief(ui.view).model_dump_json()
                 elif self.path == "/api/settings":
                     with ui.trial() if trial else nullcontext():
@@ -520,11 +589,13 @@ class _Request(BaseHTTPRequestHandler):
                 elif self.path == "/api/action":
                     payload = ui.act(Click.model_validate_json(body)).model_dump_json()
                 else:
-                    project = ReportRequest.model_validate_json(body).project
-                    payload = cockpit.report(ui.view, project).model_dump_json()
-            except (ConfigError, PersonalError) as exc:
+                    wanted = ReportRequest.model_validate_json(body)
+                    payload = cockpit.report(
+                        ui.view, wanted.project, mark=wanted.mark
+                    ).model_dump_json()
+            except (ConfigError, personal.PersonalError) as exc:
                 if self.path == "/api/settings" or (
-                    self.path == "/api/status" and isinstance(exc, PersonalError)
+                    self.path == "/api/status" and isinstance(exc, personal.PersonalError)
                 ):
                     error = Outcome(message=str(exc)[:1200]).model_dump_json()
                     return self._reply(400, error.encode(), "application/json")

@@ -2,7 +2,8 @@
 import {request} from "./api.js";
 import {action, countOf, div, el, field, group, icon, label, muted, select, span, subhead, tag, when} from "./dom.js";
 import {poll} from "./jobs.js";
-import {inView, state} from "./state.js";
+import {nothingHere} from "./scope.js";
+import {inView, repoMark, state} from "./state.js";
 import {modelQuota} from "./today.js";
 
 const dollars = n => n == null ? "Unknown" : "$" + n.toFixed(4);
@@ -57,7 +58,7 @@ function usageBreakdown(usage) {
 export async function showReport(project, target, id) {
   try {
     const batch = state.reports;
-    if (!batch.has(project)) batch.set(project, request("report", {project}).catch(error => {
+    if (!batch.has(project)) batch.set(project, request("report", {project, mark: repoMark(project)}).catch(error => {
       batch.delete(project);
       throw error;
     }));
@@ -255,7 +256,7 @@ function accountPanel() {
     }
   }
   updateMode();
-  panel.append(div("between", div("", head, muted("Your accounts, across every project.")),
+  panel.append(div("between", div("", head, muted("Your accounts, across every repository.")),
     div("actions", mode, toggle, check)), status, results, alertChoice(show),
   data.quota ? modelQuota(data.quota) : el("details", "", el("summary", "", "Watch one model"),
     muted("Choose the tool and model when you open the cockpit."), el("code", "", "wade ui --quota TOOL/MODEL")));
@@ -271,6 +272,7 @@ export function usage() {
     if (source.state === "current") showReport(source.project,body);
     else body.replaceChildren(muted("Repository unavailable."));
   }
-  if (!list.childElementCount) list.append(muted("No registered repositories."));
+  // The accounts above belong to no repository, so they stay.
+  if (!list.childElementCount) list.append(nothingHere() || muted("No registered repositories."));
   return div("stack", accountPanel(), el("h2", "group", "Delivery history", span("", inView().length)), list);
 }

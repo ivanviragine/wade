@@ -24,6 +24,7 @@ class LocalProject(Settings):
     root: Path
     common: Path = Field(exclude=True)
     alias: Alias | None
+    mark: str | None = None
     personal_tracker: ProviderID | None = None
     hooks: bool = True
     chat_tasks: bool = True
@@ -50,34 +51,34 @@ class ListProjects(Settings):
     action: Literal["projects"]
 
 
-class Inspect(Settings):
+class Selection(Settings):
+    project: ProjectKey
+    mark: str | None = Field(None, exclude=True)  # The job already binds the checkout identity.
+
+
+class Inspect(Selection):
     action: Literal["inspect"]
-    project: ProjectKey
 
 
-class LookupClickUp(Settings):
+class LookupClickUp(Selection):
     action: Literal["clickup"]
-    project: ProjectKey
     query: DirectoryQuery
 
 
-class LookupBoard(Settings):
+class LookupBoard(Selection):
     action: Literal["board"]
-    project: ProjectKey
     board: StatusBoard
 
 
-class PreviewSettings(Settings):
+class PreviewSettings(Selection):
     action: Literal["preview"]
-    project: ProjectKey
     revision: str = Field(min_length=1)
     patch: dict[str, JsonValue]
 
 
-class Draft(Settings):
+class Draft(Selection):
     """The unsaved settings on the page. A reply never stores or approves them."""
 
-    project: ProjectKey
     revision: str = Field(min_length=1)
     patch: dict[str, JsonValue]
 
@@ -101,15 +102,13 @@ class TryTask(Draft):
     use_brief: StrictBool = False
 
 
-class ApplySettings(Settings):
+class ApplySettings(Selection):
     action: Literal["apply"]
-    project: ProjectKey
     key: str = Field(pattern=r"^[0-9a-f]{20}$")
 
 
-class Register(Settings):
+class Register(Selection):
     action: Literal["register"]
-    project: ProjectKey
     alias: Alias
     hooks: StrictBool
     chat_tasks: StrictBool | None = None

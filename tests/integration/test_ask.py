@@ -18,7 +18,7 @@ from tests.integration import test_daily
 from tests.integration.delivery_project import fake_writer
 from tests.integration.test_daily import cli
 from wade.cli.main import app
-from wade.services import approval, ask
+from wade.services import approval, ask, personal, repo_groups
 
 project = test_daily.project
 
@@ -117,8 +117,9 @@ def test_crossby_launch_from_private_home_and_in_place_reads(
     assert Path((home / "where").read_text().strip()).resolve() == root.resolve()
     args = (home / "args").read_text()
     assert "opus" in args and "high" in args and question in args
-    assert "ask --json --repo ui" in args and "New alert" not in args
-    assert "reads and task creation scoped to --repo ui" in args
+    scoped = repo_groups.bound_repository(personal.by_alias("ui")).repo
+    assert f"ask --json --repo {scoped}" in args and "New alert" not in args
+    assert f"reads and task creation scoped to --repo {scoped}" in args
     skill = (root / ".agents/skills/wade-ask/SKILL.md").read_text()
     assert skill in args and "ask --json\n" not in args
     assert question not in skill and "--repo ui" not in skill

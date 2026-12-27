@@ -21,9 +21,11 @@ from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_daily import cli, files, git, github, link_github_issue, pull
 from tests.integration.test_usage_alerts import account, window
 from wade.models.activity import Exclusions
+from wade.models.cockpit import Card, Share
+from wade.models.daily import Part
 from wade.models.heads_up import CheckChange, CheckChoice
 from wade.models.reading import FailedCheck, FailedChecks
-from wade.services import ask, briefing, cockpit, heads_up, personal, visits
+from wade.services import ask, briefing, cockpit, heads_up, personal, repo_groups, visits
 from wade.services.cockpit_server import CockpitServer
 from wade.utils import desktop
 from wade.utils.desktop import idle  # The real one.
@@ -501,7 +503,12 @@ def test_actions_that_wait_or_failed_count_as_agents(asked: Mock) -> None:
     def job(**state: object) -> Mock:
         blank = dict.fromkeys(("question", "sign_in", "ready", "quiet", "unfinished"))
         base = {"id": "1" * 32, "project": "client", "subject": "Fix", "label": "Start"}
-        base |= {"work": "w", "state": "running"}
+        base |= {
+            "projects": ("client",),
+            "marks": {"client": "51f80ace"},
+            "work": "w",
+            "state": "running",
+        }
         return Mock(**{**blank, **base, "live": True, "updated": now, **state})
 
     def facts(**state: object) -> tuple[str, ...]:
@@ -513,6 +520,8 @@ def test_actions_that_wait_or_failed_count_as_agents(asked: Mock) -> None:
 
     assert facts() == ()
     assert facts(question="?") == ("WADE waits for your answer",)
+    [subject] = heads_up.subjects([], [job(question="?")], CheckChoice(topics=("agents",)), now)
+    assert subject.marks == {"client": "51f80ace"}
     assert facts(ready=True)[0].startswith("The AI tool is done")
     assert facts(quiet=now)[0].startswith("The AI tool has written nothing since")
     ended = {"live": False, "state": "done"}
@@ -521,6 +530,50 @@ def test_actions_that_wait_or_failed_count_as_agents(asked: Mock) -> None:
     assert facts(live=False, state="failed") == ("Start failed",)
     assert facts(live=False, state="failed", updated=now - timedelta(days=2)) == ()
     assert not heads_up.subjects([], [job(question="?")], CheckChoice(topics=("ci",)), now)
+
+
+def shared(card: Card) -> Card:
+    """The same work, with the red PR #230 in a second repository."""
+    [mine] = card.work.pulls
+    url = "https://github.com/acme/other/pull/230"
+    key = mine.key.model_copy(update={"repository": "github.com/acme/other", "number": 230})
+    theirs = mine.model_copy(update={"key": key, "url": url})
+    client, other = (Part(lists=True, holds=True, pulls=(link,)) for link in (mine.url, url))
+    more = {"also": ("other",), "parts": {"client": client, "other": other}}
+    work = card.work.model_copy(update={"pulls": [mine, theirs], **more})
+    assert work.split() == ("client", "other") and work.seen_by(theirs) == ("other",)
+    return card.model_copy(
+        update={
+            "work": work,
+            "shares": {
+                alias: Share(
+                    action=None, group="you", feedback=(), subject=alias, waiting_for=(alias,)
+                )
+                for alias in work.split()
+            },
+        }
+    )
+
+
+def test_it_reads_failed_checks_where_the_pull_request_is(
+    asked: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = failing(monkeypatch)
+    with server() as ui:
+        view = ui.refresh()
+        both = shared(next(card for card in view.cards if card.work.pulls))
+        both.work.pulls[0] = both.work.pulls[0].model_copy(update={"checks": "SUCCESS"})
+        view = view.model_copy(update={"cards": (both,)})
+        [subject] = heads_up.subjects(
+            view.cards, [], CheckChoice(topics=("ci",)), datetime.now(UTC)
+        )
+        assert subject.together
+        rules = {"client": Exclusions(), "other": Exclusions()}
+        heads_up._failures(view, [subject], set(), rules)
+        assert [call.args[1].project for call in reads.call_args_list] == ["other"]
+        # Nothing is read for a repository whose exclusions are unknown.
+        heads_up._failures(view, [subject], set(), {"client": Exclusions()})
+        assert reads.call_count == 1
 
 
 def test_a_damaged_file_says_so_and_keeps_today_open(asked: Mock) -> None:
@@ -698,7 +751,10 @@ def test_a_new_attempt_of_a_failed_check_deserves_a_new_look(
             for run in runs
         )
         failing(monkeypatch, *found)
-        return FailedChecks(head=pr["headRefOid"], checks=found)
+        mark = repo_groups.mark([personal.by_alias("client")])
+        return FailedChecks(
+            head=pr["headRefOid"], checks=found, project="client", number=20, marks={"client": mark}
+        )
 
     choose(None, topics=("ci",), logs=True)
     asked.return_value = answer({**SAID, "fix": FIX})
@@ -710,6 +766,18 @@ def test_a_new_attempt_of_a_failed_check_deserves_a_new_look(
         failed = ci(1, 2)
         assert ui.refresh().brief.heads_up == (first,)
         assert ui.check.advise(failed).advice == first.advice
+        assert ui.check.advise(failed.model_copy(update={"number": 21})).advice is None
+        stale = failed.model_copy(update={"marks": {"client": "0" * 8}})
+        assert ui.check.advise(stale).advice is None
+        wide_marks = {**failed.marks, "twin": "1" * 8}
+        shared = first.model_copy(
+            update={"projects": ("client", "twin"), "marks": wide_marks, "together": True}
+        )
+        ui.check._kept = (shared,)
+        assert ui.check.advise(failed).advice is None
+        allowed = failed.model_copy(update={"marks": wide_marks})
+        assert ui.check.advise(allowed).advice == first.advice
+        ui.check._kept = (first,)
         ui.check.run(asked=True)
         assert ui.check.status().note == "Nothing new." and asked.call_count == 1
         if dismissed:

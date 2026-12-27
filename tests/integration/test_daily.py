@@ -17,7 +17,7 @@ from wade.git.activity import locate
 from wade.models.activity import Evidence
 from wade.models.config import ProviderID
 from wade.models.continuity import TaskKey, WorkLinks
-from wade.services import activity, continuity, daily, daily_sources, registration
+from wade.services import activity, continuity, daily, daily_sources, registration, repo_groups
 from wade.utils.http import APIError, HTTPClient
 
 runner = CliRunner()
@@ -1128,12 +1128,18 @@ def test_project_status_names_blocks_and_suggestions_require_actual_work(
     )
     git("add", ".wade.yml")
     git("commit", "-qm", "chore: configure project")
-    cli("repo", "add")
+    cli("repo", "add", "--as", "client")
     clickup(monkeypatch, status="Pending")
     cli("link", "86Ab")
     assert result("status")["work"][0]["suggestion"] is None
     (project / "fix.py").touch()
     assert result("status")["work"][0]["suggestion"] == "Coding"
+    cli("project", "create", "Payments", "client")
+    marked = repo_groups.bound("Payments")
+    c = result("status", "--project", marked)["work"][0]["command"]
+    assert f"client@{marked}" in c
+    c = result("status", "--repo", f"client@{marked}")["work"][0]["command"]
+    assert f"client@{marked}" in c
     clickup(monkeypatch, status="On hold")
     assert result("next")["action"] is None
     assert "Blocked" in cli("today")

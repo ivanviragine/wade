@@ -1094,15 +1094,72 @@ as in `wade config board`. The earlier names stay as hidden aliases.
 **An unknown project is an error.** A mistyped or deleted project must not show
 the work of every repository. An empty one shows nothing.
 
-**Use the selected repository for Standup.** A shared task can combine work
+**One choice for the whole page.** It stands in the header, because a filter
+beside a title looked like a part of that page. The browser keeps it per tab, so
+two tabs can show two projects. It never outlives `wade ui`, because an old
+choice would hide work that nobody remembers hiding. For the same reason
+**Today** counts what waits outside the view, and one line counts the running
+actions and questions there. An action or conversation that reads several
+repositories shows only in a view that has all of them. One about every
+repository shows only with everything, because that can be more tomorrow. A
+deleted or empty project shows nothing and says why.
+
+**A view is its name and its members.** Someone can change a project in a
+terminal while a page, a report or a conversation is about it. So the page adds a
+mark to the ID, a digest of the aliases and Git directories that it knows of. The
+server refuses a mark that no longer fits. That way one report never combines two
+memberships, and earlier answers never reach a changed project unnoticed. A chat
+asks before they go along. An alias can move to another repository as well, so a
+chat about one repository carries the mark of that one. A fixed cockpit and
+a task link also keep their repository identity if the alias is reassigned.
+
+**Shared work belongs to every repository that lists it.** Two repositories can
+use one tracker. The first one to list a task used to be its only repository, so
+a project with the second one would have hidden it. `Work.also` names the others,
+and an unstarted task can start in each one that lists it. The page offers the
+ones in view. A parked delivery can resume only in the repository that owns it.
+Someone may explicitly plan or start work in another repository that lists the task.
+WADE checks active browser actions and terminal deliveries before starting.
+Two adoptions of distinct, verified PRs can proceed independently.
+A checkout, a PR, a
+commit and an action belong to the repositories that have
+them, and `Work.parts` says which ones. If several work on the task,
+`Card.shares` holds what WADE would say from each part alone. A view shows its
+own parts. If it only lists the task, it says that the work goes on outside.
+Two clones can have one PR while only one of them reads its tracker. The other
+one then shows the PR under its own title and nothing of the task.
+`cut()` in `state.js` does this once for every page, so none can forget it.
+
+**What someone wrote stays with its repository.** Once that one is gone, a draft
+keeps its text and asks for another repository. It never takes the one that is
+left.
+
+**Send the difference of a project.** The form cannot show a member that is not
+registered at the moment, and a terminal can change the project meanwhile. So the
+page sends what to add, what to remove and a changed name or color. The rest stays.
+
+**A conversation about a project belongs to all of it.** A page for one
+repository does not list it, because the conversation also reads the others.
+It keeps the repositories that it began with, by the same mark. Once they
+change, its reads stop and it asks for a new conversation. Finish or stop
+terminal chats opened from the cockpit before returning to an earlier release.
+The current release records their approved repository selection with the action.
+An unrestricted terminal conversation keeps the registered repositories that were
+approved at launch. A changed registry stops its WADE follow-up reads.
+
+**Use the selected view for Standup.** A shared task can combine work
 from several projects, and each may have a different last working day. Read
-the selected repository's local evidence before grouping it. Both Copy buttons
+the evidence of the selected repositories before grouping it. Both Copy buttons
 use the same report. While it loads, leave the combined update off the page.
 
 **Remember which updates someone saw.** Merges, reviews and actions carry
-their own times. Keep visit times and acknowledged repository aliases for
+their own times. Keep visit times and the acknowledged repository identities for
 the current absence so the summary can be rebuilt after a filter change or a
-reload. Tie **Got it** to the start of that break so an older tab cannot clear
+reload. Keep the identities of each view together. An older acknowledgement that
+kept only repository names can reappear once after an upgrade. WADE seeds
+`project-visits.json` from `visits.json` on its first write and keeps the earlier
+file readable for older releases. Two views that were acknowledged
+one after the other never showed a conversation about both. Tie **Got it** to the start of that break so an older tab cannot clear
 a later summary. Events without a time of their own stay in the list below.
 
 **Dismiss a particular overlap.** Two PRs can start sharing different files.

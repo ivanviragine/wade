@@ -38,6 +38,7 @@ from wade.services import (
     jobs,
     personal,
     project_tasks,
+    repo_groups,
 )
 from wade.services.cockpit_targets import Offered
 from wade.services.continuity import task_key
@@ -68,7 +69,8 @@ def _row(source: project_tasks.Project, task: Task, key: TaskKey, custom_id: str
 
 def _list(project: Registration, request: ListTasks) -> TaskList:
     # A branch link follows the personal tracker. Delivery follows the project.
-    repo = project.alias if request.purpose == "link" else None
+    scope = repo_groups.bound_repository(project)
+    repo = scope.repo if request.purpose == "link" else None
     with project_tasks.access(
         project.root, repo=repo, extra=personal.exclusions(project)
     ) as source:
@@ -78,6 +80,7 @@ def _list(project: Registration, request: ListTasks) -> TaskList:
             _row(source, task, task_key(source.checkout, provider, task.id), task.custom_id)
             for task in found[:_LIMIT]
         ]
+        repo_groups.covered(scope)
         return TaskList(
             project=project.alias,
             tracker=_tracker(source),
@@ -151,7 +154,7 @@ def respond(
         raise ConfigError("Check the task's fields and try again.") from None
     if offline:
         raise ConfigError("Run wade ui online to read or create tasks.")
-    project = cockpit_targets.place(repo, request.project)
+    project = cockpit_targets.place(repo, request.project, mark=request.mark)
     if isinstance(request, CreateTask):
         return _create(project, request.draft)
     if isinstance(request, ReadTask):

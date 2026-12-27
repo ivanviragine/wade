@@ -28,6 +28,7 @@ from wade.services import (
     job_worker,
     jobs,
     personal,
+    repo_groups,
 )
 from wade.services.delivery import adoption, records
 from wade.services.delivery.records import DeliveryError
@@ -49,6 +50,8 @@ class Tab:
         self.asked: list[tuple[str, dict[str, str]]] = []
 
     def ask(self, route: str, **values: Any) -> dict[str, Any]:
+        if route == "tasks":
+            values.setdefault("mark", repo_groups.mark([personal.by_alias(values["project"])]))
         reply = self.page.tab.post("/api/" + route, json=values)
         assert reply.status_code in (200, 400), reply.text
         body: dict[str, Any] = reply.json()

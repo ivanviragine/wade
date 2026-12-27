@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date
 from typing import Literal
 
@@ -89,6 +90,14 @@ class PullFact(_Fact):
     reviews: tuple[ReviewFact, ...] = ()
     signals: tuple[ReviewSignal, ...] = ()
     commits: tuple[str, ...] = ()
+
+    def same_merge(self, other: PullFact) -> bool:
+        return (
+            self.state == other.state == "merged"
+            and self.merged_at is not None
+            and (self.key, self.node_id, self.head, self.merged_at)
+            == (other.key, other.node_id, other.head, other.merged_at)
+        )
 
     @property
     def rejected(self) -> bool:
@@ -235,10 +244,25 @@ class ProjectFacts(BaseModel):
 
 
 class ScopeReminder(_Fact):
+    project: str = ""  # The repository whose checkout it is about.
     id: str
     title: str
     evidence: str
     command: str
+
+
+class Part(_Fact):
+    """What one repository has of a piece of work that several of them can share."""
+
+    lists: bool = False  # Its tracker or verified local link has the task.
+    linked: bool = False  # This observation came from the checkout's saved link.
+    task: TaskFact | None = None  # The local observation when it differs from the grouped one.
+    holds: bool = False  # A checkout, a PR or a commit is here. The others only list the task.
+    pulls: tuple[str, ...] = ()  # By URL.
+    observations: dict[str, PullFact] = Field(
+        default_factory=dict
+    )  # Only where the local PR differs.
+    commits: tuple[int, ...] = ()  # By position. Two forks can have the same commit.
 
 
 class Work(BaseModel):
@@ -249,20 +273,28 @@ class Work(BaseModel):
     local: list[LocalWork] = Field(default_factory=list)
     pulls: list[PullFact] = Field(default_factory=list)
     commits: list[Evidence] = Field(default_factory=list)
+    # The other repositories with this task in their tracker, or this PR, and no checkout of it.
+    also: tuple[str, ...] = ()
+    # Those of them that have the task itself, so it can start there. A shared PR is not enough.
+    listed: tuple[str, ...] = Field((), exclude=True)
+    parts: dict[str, Part] = Field(default_factory=dict)  # For each of its places.
+    link_tasks: dict[str, TaskFact] = Field(default_factory=dict, exclude=True)
     follow_ups: tuple[ScopeReminder, ...] = ()
     suggestion: str | None = None
     status_event: StatusEvent | None = None
     status_mode: StatusMode | None = None
     status_reason: str | None = None
     status_result: str | None = None
-    suggestion_project: str | None = Field(None, exclude=True)
+    suggestion_project: str | None = None
     # Bind actions to the registrations used for this observation. Never serialize them.
     registrations: dict[str, Registration] = Field(default_factory=dict, exclude=True)
     command: str | None = None
+    command_repositories: dict[str, str] = Field(default_factory=dict, exclude=True)
     uncertain: bool = False
     waiting_for: tuple[str, ...] = ()
     mergeable: bool = Field(False, exclude=True)  # Nothing observed holds its PR back.
     unblocked: PullFact | None = Field(None, exclude=True)  # The merge its task waited for.
+    unblocked_in: tuple[str, ...] = Field((), exclude=True)  # The repositories with that PR.
 
     @property
     def pr_number(self) -> int | None:
@@ -271,6 +303,98 @@ class Work(BaseModel):
     @property
     def projects(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys([self.project, *(row.project for row in self.local)]))
+
+    @property
+    def places(self) -> tuple[str, ...]:
+        """Every repository whose own view shows this work."""
+        return (*self.projects, *self.also)
+
+    @property
+    def holders(self) -> tuple[str, ...]:
+        """Those whose own work this is. Its PRs and checkouts are no news anywhere else."""
+        found = tuple(a for a in self.places if a in self.parts and self.parts[a].holds)
+        return found or self.places
+
+    def seen_by(self, pull: PullFact) -> tuple[str, ...]:
+        """The repositories with this PR. A shared task can have PRs in several of them."""
+        found = (a for a in self.places if a in self.parts and pull.url in self.parts[a].pulls)
+        return tuple(found) or self.holders
+
+    def hides_task(self, places: Iterable[str]) -> bool:
+        """One of them has its PR or checkout, and a tracker that does not show the task there."""
+        return bool(self.task) and any(a in self.parts and not self.parts[a].lists for a in places)
+
+    @property
+    def readers(self) -> tuple[str, ...]:
+        """The repositories that can say what the task is about."""
+        return tuple(a for a in self.places if not self.hides_task((a,))) or self.places
+
+    def cleared_by(self, places: Iterable[str]) -> str | None:
+        """The merged PR that its task waited for, if every one of them has it."""
+        if self.unblocked and set(places) <= set(self.unblocked_in):
+            return f"PR #{self.unblocked.key.number} merged"
+        return None
+
+    def only(self, alias: str) -> Work:
+        """The same work with nothing of any other repository. Derived facts need a new look."""
+        part = self.parts.get(alias, Part())
+        update: dict[str, object] = {
+            "project": alias,
+            "parts": {alias: part.model_copy(update={"commits": tuple(range(len(part.commits)))})},
+            "also": (),
+            "listed": (alias,) if alias in self.listed else (),
+            "command_repositories": {alias: self.command_repositories[alias]}
+            if alias in self.command_repositories
+            else {},
+            "registrations": {alias: self.registrations[alias]}
+            if alias in self.registrations
+            else {},
+            "link_tasks": {alias: self.link_tasks[alias]} if alias in self.link_tasks else {},
+            "unblocked": self.unblocked if alias in self.unblocked_in else None,
+            "unblocked_in": (alias,) if alias in self.unblocked_in else (),
+            "task": (part.task or self.task) if part.lists else None,
+            "local": [row for row in self.local if row.project == alias],
+            "pulls": [
+                part.observations.get(pull.url, pull)
+                for pull in self.pulls
+                if pull.url in part.pulls
+            ],
+            "commits": [self.commits[index] for index in part.commits],
+            "follow_ups": tuple(r for r in self.follow_ups if r.project == alias),
+            "waiting_for": (),
+            "mergeable": False,
+        }
+        if self.suggestion_project != alias:
+            update |= dict.fromkeys(
+                (
+                    "suggestion",
+                    "status_event",
+                    "status_mode",
+                    "status_reason",
+                    "status_result",
+                    "suggestion_project",
+                    "command",
+                )
+            )
+        return self.model_copy(update=update)
+
+    def split(self) -> tuple[str, ...]:
+        """The repositories that have a part of it and not all. Usually there are none."""
+        full = [len(self.local), len(self.pulls), len(self.commits), len(self.follow_ups)]
+        return tuple(
+            alias
+            for alias in self.holders
+            if alias in self.parts
+            for own in [self.only(alias)]
+            if own.task != self.task
+            or own.pulls != self.pulls
+            or [len(own.local), len(own.pulls), len(own.commits), len(own.follow_ups)] != full
+        )
+
+    @property
+    def homes(self) -> tuple[str, ...]:
+        """Every repository where its task can be planned or started."""
+        return (*self.projects, *self.listed)
 
 
 ActionKind = Literal[
@@ -296,6 +420,7 @@ class Action(_Fact):
     # Join a recommendation to its exact row within this snapshot, even for
     # two detached checkouts with identical names. Never use as a task ID.
     work_index: int | None = Field(None, exclude=True)
+    rank: int = Field(9, exclude=True)  # The lowest one is the most urgent.
     follow_ups: tuple[ScopeReminder, ...] = ()
     project: str
     projects: tuple[str, ...]
@@ -315,6 +440,8 @@ class Daily(_Fact):
     work: tuple[Work, ...]
     attention: tuple[Action, ...]
     coverage: tuple[Coverage, ...]
+    registered: str = Field("", exclude=True)  # Which repositories its aliases stand for.
+    marks: dict[str, str] = Field(default_factory=dict, exclude=True)  # The same for each of them.
 
 
 class NextAction(_Fact):

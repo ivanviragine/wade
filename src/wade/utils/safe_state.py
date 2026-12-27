@@ -331,7 +331,9 @@ def state_directory_present(root: Path, directories: tuple[str, ...]) -> bool:
 
 
 @contextlib.contextmanager
-def hold_state_file(root: Path, directories: tuple[str, ...], filename: str) -> Iterator[None]:
+def hold_state_file(
+    root: Path, directories: tuple[str, ...], filename: str, *, blocking: bool = True
+) -> Iterator[None]:
     """Own a private file until this block or the process ends.
 
     Unlike a short lock in the temp folder, this survives temp cleanup during a
@@ -342,7 +344,7 @@ def hold_state_file(root: Path, directories: tuple[str, ...], filename: str) -> 
     try:
         if dir_fd is None or fcntl is None:
             raise StateFileUnsafeError("Cannot own this work. Check the .wade directory.")
-        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
         for attempt in range(5):
             try:
                 fd = os.open(filename, flags, 0o600, dir_fd=dir_fd)
@@ -354,27 +356,44 @@ def hold_state_file(root: Path, directories: tuple[str, ...], filename: str) -> 
                         "Cannot own this work. Check the .wade directory."
                     ) from exc
         assert fd is not None
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise StateFileUnsafeError("The ownership file is unsafe.")
+        fcntl.flock(fd, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
     finally:
         _close(fd)
         _close(dir_fd)
 
 
-def state_file_held(root: Path, directories: tuple[str, ...], filename: str) -> bool:
-    """Whether a live process owns the file. Safe from a read-only sandbox."""
-    dir_fd = _open_nested(root, directories, create=False)
-    if dir_fd is None or fcntl is None:
+def state_file_held(
+    root: Path, directories: tuple[str, ...], filename: str, *, strict: bool = False
+) -> bool:
+    """Whether a live process owns the file. Strict callers can distinguish unsafe state."""
+    if fcntl is None:
+        if strict:
+            raise StateFileUnsafeError("Safe ownership checks are unsupported")
+        return False
+    dir_fd = (
+        _open_nested_strict(root, directories)
+        if strict
+        else _open_nested(root, directories, create=False)
+    )
+    if dir_fd is None:
         return False
     fd: int | None = None
     try:
-        fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+        fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+        if strict and not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise StateFileUnsafeError("The ownership file is unsafe")
         # A shared probe cannot make another reader mistake it for the owner.
-        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
         return False
-    except BlockingIOError:
-        return True
-    except OSError:
+    except OSError as exc:
+        if strict:
+            raise _strict_error(root / ".wade" / Path(*directories) / filename, exc) from exc
         return False
     finally:
         _close(fd)

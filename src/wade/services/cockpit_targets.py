@@ -21,6 +21,7 @@ from wade.services import (
     daily_views,
     delivery_preview,
     personal,
+    repo_groups,
 )
 from wade.services.delivery import planning
 from wade.services.personal import PersonalError
@@ -30,14 +31,14 @@ _KEEP = 1000
 _CHANGED = "Work changed. Refresh this task first."
 
 
-def places(repo: str | None) -> tuple[Registration, ...]:
-    return (personal.selection(repo),) if repo else personal.registry().projects
-
-
-def place(repo: str | None, alias: str) -> Registration:
-    project = next((p for p in places(repo) if p.alias == alias), None)
-    if not project or checkout_locations(project.root) != (project.root, project.common_dir):
-        raise PersonalError("Project or registration changed. Refresh and try again.")
+def place(repo: str | None, alias: str, *, mark: str | None = None) -> Registration:
+    project = next((p for p in repo_groups.covered(repo) if p.alias == alias), None)
+    if (
+        not project
+        or (mark is not None and mark != repo_groups.mark((project,)))
+        or checkout_locations(project.root) != (project.root, project.common_dir)
+    ):
+        raise PersonalError("Repository or registration changed. Refresh and try again.")
     return project
 
 
@@ -153,8 +154,11 @@ def pick(offered: Offered, views: Iterable[Overview], name: str, kind: str) -> S
     if found := offered.get(name):
         return check(found)
     op = clicked(views, name)
-    task = op.work.task if op else None
-    if not op or not task or op.control.kind != kind:
+    if not op or op.control.kind != kind:
+        raise PersonalError(_CHANGED)
+    own = op.work.only(op.control.project) if op.work.parts else op.work
+    task = own.task
+    if not task:
         raise PersonalError(_CHANGED)
     row = op.work.local[op.control.row] if op.control.row is not None else None
     return Selected(
@@ -162,7 +166,7 @@ def pick(offered: Offered, views: Iterable[Overview], name: str, kind: str) -> S
         key=task.key,
         custom_id=task.custom_id,
         list_id=task.list_id,
-        subject=daily_views.subject(op.work),
+        subject=daily_views.subject(own),
         work=cockpit_actions.address(op.work),
         base=row.delivery.base if row and row.delivery else None,
     )

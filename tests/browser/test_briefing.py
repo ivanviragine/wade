@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from playwright.sync_api import Route, expect
+from playwright.sync_api import Page, Route, expect
 
 from tests.integration import test_daily
 from tests.integration.test_briefing import ago, changed
@@ -21,6 +21,15 @@ from wade.services import job_views, visits
 from wade.services.cockpit_server import CockpitServer
 
 project = test_daily.project
+
+
+def show(web: Page, name: str) -> None:
+    """Choose what every page shows, in the header."""
+    web.get_by_role("button", name="Change what WADE shows").click()
+    # A repository also names its projects, so match what the option is called.
+    web.locator("#scope-list .option-row").filter(
+        has=web.locator(".option-name").get_by_text(name, exact=True)
+    ).click()
 
 
 def left(**time: float) -> None:
@@ -83,13 +92,13 @@ def test_return_acknowledges_only_the_selected_repository(two_projects: None, ta
         summary = web.get_by_role("region", name="Since you left")
         events = summary.locator(".event")
         expect(events).to_have_count(2)
-        web.locator("#repo").select_option("client")
+        show(web, "client")
         expect(events).to_have_count(1)
         expect(summary).to_contain_text("client release")
         with web.expect_response("**/api/brief"):
             summary.get_by_role("button", name="Got it").click()
         expect(summary).to_be_hidden()
-        web.locator("#repo").select_option("second")
+        show(web, "second")
         expect(summary).to_contain_text("second release")
         web.reload()
         expect(web.locator("#fresh")).to_contain_text("Updated")
@@ -105,12 +114,11 @@ def test_standup_display_and_copy_follow_the_repository(two_projects: None, tab:
         web.evaluate("""() => Object.defineProperty(navigator, "clipboard", {
             value: {writeText: async text => window.copied = text}
         })""")
-        repo = web.locator("#repo")
         view = web.locator("#view")
         expect(view.locator(".digest")).to_contain_text("client release")
         held: list[Route] = []
         web.route("**/api/standup", held.append, times=1)
-        repo.select_option("second")
+        show(web, "second")
         expect(view).to_contain_text("Reading standup")
         expect(view.get_by_role("button", name="Copy", exact=True)).to_have_count(0)
         held.pop().continue_()
@@ -122,13 +130,13 @@ def test_standup_display_and_copy_follow_the_repository(two_projects: None, tab:
         view.get_by_role("button", name="View standup").click()
         expect(view).to_contain_text("second earlier")
         expect(view).not_to_contain_text("client")
-        repo.select_option("client")
+        show(web, "client")
         expect(view).to_contain_text("client earlier")
         expect(view).not_to_contain_text("second release")
         view.get_by_role("button", name="Copy update").click()
         copied = web.evaluate("window.copied")
         assert "client earlier" in copied and "client release" in copied and "second" not in copied
-        repo.select_option("")
+        show(web, "All repositories")
         expect(view).to_contain_text("second release")
         expect(view).to_contain_text("client release")
 

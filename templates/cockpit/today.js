@@ -5,18 +5,17 @@ import {dayName, readStandup, update} from "./evidence.js";
 import {
   $, action, clock, copyButton, countOf, div, el, group, icon, link, muted, span, subhead, tag, track, when,
 } from "./dom.js";
-import {describe, openJob, running, waits} from "./jobs.js";
-import {chosen, failing, go, issues, opener, parked, projects, repos, state} from "./state.js";
+import {away, describe, jobButton, openJob, running} from "./jobs.js";
+import {dots, turnOf, waitsOutside} from "./scope.js";
+import {
+  apart, cards, covers, everything, failing, go, holders, issues, nearby, opener, parked, places, repos, repositories, state, viewName,
+} from "./state.js";
 
 let shown = "";
 const unfolded = new Set(); // The folded lists someone opened. Back returns to a row among them.
-const live = () => JSON.stringify(state.data.cards.map(running).map(job => job && [job.id, describe(job), job.steps]));
+const live = () => JSON.stringify(state.data.cards.map(card => running(card)).map(job => job && [job.id, describe(job), job.steps]));
 // An action started, asked something or ended since this page was drawn.
 export const workMoved = () => live() !== shown;
-
-export function resetToday() {
-  $("#repo").value = "";
-}
 
 const lists = [["you", "Waiting for you"], ["working", "WADE is working"], ["started", "In progress"],
   ["todo", "To do"], ["others", "Open PRs from others"], ["done", "Done today"]];
@@ -24,18 +23,14 @@ const folds = {quiet: "other checkout", earlier: "earlier PR"};
 
 const only = work => work.pulls.length === 1 && work.pulls[0];
 export const nameOf = ({work, subject}) => work.task?.title || only(work)?.title || subject;
-const place = card => {
-  const job = running(card);
-  return job ? waits(job) ? "you" : "working" : card.group;
-};
 
 // Which task, PR and repository this is. The stages say how it is going.
 export function workFacts({work, subject}, ...more) {
   const id = work.task && subject.slice(0, -work.task.title.length - 3);
-  const [pull] = work.pulls;
-  const meta = [id && span("repo", id), only(work) && span("repo", "PR #" + pull.key.number),
-    span("repo", repos(work).join(", "))];
-  if (only(work) && pull.opened_by && !pull.author) meta.push(span("", "by " + pull.opened_by));
+  const pull = only(work);
+  const meta = [id && span("repo", id), pull && span("repo", "PR #" + pull.key.number),
+    span("repo", (covers(places(work)) ? nearby(work) : repos(work)).join(", "))];
+  if (pull && pull.opened_by && !pull.author) meta.push(span("", "by " + pull.opened_by));
   const status = work.task && (work.task.board_status || work.task.status);
   if (status && !["open", "closed", "last seen open"].includes(status)) meta.push(tag(status));
   if (work.uncertain) meta.push(tag("Verify link", "amber"));
@@ -51,7 +46,8 @@ export function workFacts({work, subject}, ...more) {
 // One sentence. A delivery in progress says its own stage.
 function reasonFor(card, job) {
   const {work, action: choice} = card;
-  if (job) return job.label + " · " + describe(job).text;
+  if (job) return away(job) ? "WADE works on it outside " + viewName() : job.label + " · " + describe(job).text;
+  if (apart(work)) return "In progress outside " + viewName();
   const merged = work.pulls.filter(p => p.state === "merged").map(p => "Merged into " + p.base);
   if (choice && !(choice.kind === "task" && card.headline)) return (choice.actionable || choice.kind === "waiting" ? "" : "Blocked · ") + choice.reason;
   if (card.headline && !merged.length) return card.headline;
@@ -64,8 +60,10 @@ function reasonFor(card, job) {
 function nextStep(card, tone, note) {
   const {work, action: choice} = card;
   const job = running(card);
-  if (job) return action(tone, () => openJob(job.id), waits(job) ? "Answer" : "Watch");
-  const pull = only(work);
+  if (job) return jobButton(job, tone, "Watch");
+  // A part of the work speaks for the view, so the button has to be about that part's PR.
+  const same = ({key}) => key.number === choice.pr.number && key.repository === choice.pr.repository;
+  const pull = choice?.pr ? work.pulls.find(same) : only(work);
   const page = text => action(tone, () => go("work/" + card.key), text);
   const outside = (text, path) => {
     const node = link(text, pull.url + path);
@@ -73,8 +71,12 @@ function nextStep(card, tone, note) {
     return node;
   };
   if (choice?.kind === "merge") {
-    const control = card.controls.find(c => c.kind === "merge");
-    if (!control) return outside("Open on GitHub", "");
+    const control = card.controls.find(c => {
+      const selected = work.local[c.row]?.delivery?.pr;
+      return c.kind === "merge" && c.project === choice.project
+        && selected && choice.pr && same({key: selected});
+    });
+    if (!control) return pull ? outside("Open on GitHub", "") : page("Open work");
     const button = action(tone, async () => {
       button.disabled = true;
       try {
@@ -99,7 +101,7 @@ function nextStep(card, tone, note) {
 
 function workRow(card) {
   const job = running(card);
-  const steps = job?.steps.length ? job.steps : card.steps;
+  const steps = job?.steps.length && !away(job) ? job.steps : card.steps;
   const mode = job ? "live" : card.work.pulls.some(failing) ? "fail" : parked(card.work) ? "pause" : card.work.pulls.length ? "pr" : card.work.task ? "task" : "branch";
   const note = el("p", "gap");
   note.setAttribute("role", "status");
@@ -124,17 +126,23 @@ function hero(card) {
 const leads = card => !running(card) && card.action?.actionable && (card.group === "you" || Boolean(card.work.task));
 
 function queue() {
-  const found = state.data.cards.filter(({work}) => !chosen() || repos(work).includes(chosen()));
+  // A part of shared work can be more or less urgent than the whole that WADE ranked.
+  const found = cards().sort((a, b) => a.rank - b.rank);
+  const more = waitingElsewhere();
   const section = el("section", "queue");
-  const list = (name, cards) => section.append(el("h2", "group", name, span("", cards.length)),
-    div("panel list", ...cards.map(workRow)));
+  const list = (name, rows) => section.append(el("h2", "group", name, span("", rows.length)),
+    div("panel list", ...rows.map(workRow)));
   const next = found.find(card => leads(card) && card.group === "you") || found.find(leads);
   if (next) section.append(hero(next));
   const placed = {};
-  for (const card of found) if (card !== next) (placed[place(card)] ??= []).push(card);
-  for (const [key, name] of lists) if (placed[key]) list(name, placed[key]);
-  if (!section.childElementCount && state.data.saved) section.append(muted("Reading your work…"));
-  else if (!section.childElementCount) section.append(div("panel panel-body", el("h2", "", "Nothing waits for you"),
+  for (const card of found) if (card !== next) (placed[turnOf(card)] ??= []).push(card);
+  for (const [key, name] of lists) {
+    if (placed[key]) list(name, placed[key]);
+    if (key === "you" && more) section.append(more);
+  }
+  const empty = !next && !Object.keys(placed).length;
+  if (empty && state.data.saved) section.append(muted("Reading your work…"));
+  else if (empty) section.append(div("panel panel-body", el("h2", "", everything() ? "Nothing waits for you" : "Nothing waits for you in " + viewName()),
     muted("Start a task, or check that WADE can read your repositories."),
     div("actions", action("primary", () => go("tasks"), icon("tasks"), "Choose a task"))));
   for (const [key, noun] of Object.entries(folds)) {
@@ -148,12 +156,25 @@ function queue() {
   return section;
 }
 
+// A filter must never hide that something waits. Each piece of work counts once.
+export function waitingElsewhere() {
+  shown = live();
+  const hidden = state.data.cards.filter(waitsOutside);
+  if (!hidden.length) return null;
+  const colors = div("dots");
+  for (const dot of hidden.flatMap(({work}) => holders(work).filter(name => !covers([name])).flatMap(name => [...dots(name).querySelectorAll("i")]))) {
+    if (![...colors.children].some(other => other.className === dot.className)) colors.append(dot);
+  }
+  return div("outside", colors, span("", countOf(hidden.length, "more item") + " for you outside this view"),
+    action("text-button", () => state.showAll(), "Show all", icon("arrow")));
+}
+
 export function today() {
   shown = live();
-  if (!projects().length) {
+  if (!repositories().length) {
     const setup = div("panel panel-body", subhead("branch","Connect your first repository"),
       muted("Open WADE in a checkout to choose a tracker, models and recipes. Register it to see your work here."),
-      div("actions", action("primary", () => go("settings"), icon("settings"), "Set up a project")),
+      div("actions", action("primary", () => go("settings"), icon("settings"), "Set up a repository")),
       el("code", "", "wade repo add ."));
     // A saved calendar can outlive the last repository. Its settings stay within reach.
     return state.data.availability.state === "disconnected" ? setup

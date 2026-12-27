@@ -3,10 +3,21 @@ import {effortsOf, modelEffort, toolNames, tools} from "./ai.js";
 import {$, action, area, div, el, field, icon, muted, select, status} from "./dom.js";
 import {jobById} from "./jobs.js";
 import {begin, load} from "./launch.js";
-import {go, projects, state} from "./state.js";
+import {viewSelect} from "./scope.js";
+import {aliasesOf, go, markOf, scope, scoped, state, viewKey, viewMark, viewName} from "./state.js";
 
-// `choice` stays null until someone changes the saved assistant for this conversation.
-const kept = {question: "", repo: null, choice: null, open: false, job: null, sent: {}};
+// `choice` stays null until someone changes the saved assistant for this conversation. `view` stays
+// null while the question is about what the header shows. Another choice there replaces it.
+const kept = {question: "", view: null, under: "", asked: {}, choice: null, open: false, job: null, sent: {}};
+const look = view => { kept.view = view; kept.under = viewKey(); };
+const about = () => kept.view && kept.under === viewKey() ? kept.view : scope();
+// A question is about the repositories that its view had when someone wrote it. Another choice in the
+// header, or another repository in that view, needs a word from them first.
+function moved(at) {
+  const now = {key: viewKey(at), mark: viewMark(at), name: viewName(at)};
+  if (!kept.question.trim() || !kept.asked.key) kept.asked = now;
+  return kept.asked.mark !== now.mark;
+}
 
 // A running action holds the question it was sent. Afterwards only a conversation that took place does.
 addEventListener("beforeunload", e => {
@@ -15,12 +26,15 @@ addEventListener("beforeunload", e => {
   if (kept.question.trim() && !held) e.preventDefault();
 });
 
-// The Today filter carries over. Settings opens the same page with the assistant's options showing.
+// The chat hands over what it is about. Settings opens the page with the assistant's options showing.
 export function askWade(options) {
   if (options) {
-    kept.repo = options.repo;
+    look(options.view);
     kept.choice = options.choice;
-    if (options.question) kept.question = options.question;
+    if (options.question) {
+      kept.question = options.question;
+      kept.asked = {key: viewKey(options.view), mark: options.mark, name: viewName(options.view)};
+    }
   } else {
     kept.open = true;
   }
@@ -46,15 +60,16 @@ function draw({settings, repo}) {
   if (!installed.length) {
     return [el("p", "gap", "Install an interactive AI tool first, or use the wade-ask skill in your current assistant.")];
   }
-  const names = projects().map(source => source.project);
-  if (!names.includes(kept.repo)) kept.repo = "";
   const usable = settings.default && settings.tools[settings.default.tool];
   if (!settings.tools[kept.choice?.tool]) kept.choice = null;
   const choice = {model: null, effort: null, ...kept.choice || (usable ? settings.default : {tool: installed[0]})};
   const keep = change => { kept.choice = Object.assign(choice, change); };
   const output = status();
 
-  const question = area(kept.question, 5, value => { kept.question = value; });
+  const question = area(kept.question, 5, value => {
+    kept.question = value;
+    ready();
+  });
   question.maxLength = 8000;
   question.placeholder = "What should I do next and why?";
   const model = div("");
@@ -87,14 +102,37 @@ function draw({settings, repo}) {
     muted("Changes apply to this conversation. Save them to use them every time."));
   options.open = kept.open || Boolean(settings.default && !usable);
   options.ontoggle = () => { kept.open = options.open; };
-  const ask = action("primary", () => send("ask", {question: kept.question, repo: repo || kept.repo || null}),
+  const ask = action("primary", () => {
+    ready();
+    const view = place();
+    const mark = view.kind === "all" ? state.data.registered : markOf(view);
+    if (!ask.disabled) send("ask", {question: kept.question, ...scoped(view), mark});
+  },
     icon("terminal"), "Start terminal");
-  ask.disabled = state.data.offline;
+  const place = () => repo ? {kind: "repo", id: repo} : about();
+  const empty = () => !repo && about().kind !== "all" && !aliasesOf(about()).length;
+  const again = name => action("text-button", () => { kept.asked = {}; ready(); }, name);
+  const ready = () => {
+    const unavailable = empty();
+    const other = moved(place()) && !unavailable;
+    ask.disabled = state.data.offline || unavailable || other;
+    gap.hidden = !unavailable && !other;
+    gap.replaceChildren(...unavailable ? [viewName(about()) + " has no repositories to ask about. Choose something else."]
+      : !other ? [] : kept.asked.key !== viewKey(place())
+        ? ["You wrote this about " + kept.asked.name + ". ", again("Ask about " + viewName(place()))]
+        : [viewName(place()) + (place().kind === "repo" ? " is another repository" : " has other repositories") + " now. ",
+          again("Ask about it as it is now")]);
+  };
+  const gap = el("p", "gap");
+  ready();
   const form = el("fieldset", "plan-fields",
     settings.default && !usable && el("p", "gap", "Your saved assistant is not available. Choose an installed one."),
     field("Your question", question),
-    !repo && names.length > 0 && field("Repositories", select([["", "All repositories"], ...names.map(name => [name, name])],
-      kept.repo, value => { kept.repo = value; })),
+    !repo && field("Repositories", viewSelect(about(), value => {
+      look(value);
+      kept.asked = {}; // Chosen right here, for this question.
+      ready();
+    })), gap,
     options, div("actions", ask),
     muted(state.data.offline ? "Run wade ui online to start a conversation."
       : "The assistant can read your tasks and PRs through WADE. It cannot approve anything for you."));
