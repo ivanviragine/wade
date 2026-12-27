@@ -602,6 +602,13 @@ command to check the review without spending another round.
 A quick fix keeps PR review optional unless required. Select it with `--edit`
 or run `wade review pr --pr 107 --request` later.
 
+In **Settings → Recipes**, select **Magoo** for Implementation review or PR
+review. Pick a named profile and expand its seats to inspect tools, models,
+effort and lenses. The picker uses the installed Magoo CLI to read built-in,
+personal and committed recipes at the current checkout. Local draft paths
+stay in Magoo. If the CLI lacks recipe details you can still type a profile.
+The launch preview checks the actual base and applied settings.
+
 The default Magoo profile is `standard`. At launch, check the tools and
 maximum sessions per round. Selecting Magoo in both stages pays for two
 separate reviews. Each follow-up uses the earlier run number with

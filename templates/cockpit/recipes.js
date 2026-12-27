@@ -127,18 +127,48 @@ export function createRecipes(kit) {
       options.push(pick("Reviewer", {"": "Default · " + (tool ? toolName(tool) : "Author’s tool"), ...toolOptions()},
         get(...property("tool")), value => set(property("tool"), value || undefined)));
     }
+    let inspection;
     if (["comitia", "magoo"].includes(runner)) {
       const profile = usualOf("profile", runner === "magoo" ? "standard" : "prd-review");
-      options.push(label("Profile", combo(runner === "comitia" ? kit.info().profiles : [], get(...property("profile")),
-        value => set(property("profile"), value || undefined),
-        {blank: "Default · " + profile, hint: profile, other: "Other profile…", name: "Profile"})));
+      const current = get(...property("profile"));
+      const recipes = kit.info().magoo_recipes || [];
+      const origins = {starters: "Built-in", project: "Committed", user: "Personal"};
+      const choices = runner === "comitia" ? kit.info().profiles
+        : recipes.map(item => [item.name, item.name + " · " + origins[item.source]]);
+      function inspect(value) {
+        if (runner !== "magoo") return;
+        const item = recipes.find(info => info.name === (value || profile));
+        inspection.replaceChildren();
+        if (!item) {
+          inspection.append(hint("Enter a named Magoo recipe. Delivery checks the selected base before running it."));
+          return;
+        }
+        const roles = item.seats.map(seat => {
+          const lenses = seat.lenses === "all" ? "All nine built-in lenses" : seat.lenses.join(", ");
+          const settings = [seat.tool || "Default tool", seat.model || "Default model", seat.effort].filter(Boolean);
+          return el("li", "", el("strong", "", seat.id), span("", settings.join(" · ")),
+            lenses && span("muted", lenses));
+        });
+        const summary = (item.rigor === "strict" ? "Strict" : "Standard") + " challenge · " +
+          item.priority + " and higher · ≥ " + item.confidence + "% confidence";
+        const inspectLabel = roles.length === 1 ? "Inspect 1 seat" : "Inspect " + roles.length + " seats";
+        inspection.append(el("strong", "", item.name + " · " + origins[item.source]), span("", item.description),
+          span("", summary), el("details", "", el("summary", "", inspectLabel),
+            el("ul", "", ...roles)), hint("Recipe settings at checkout HEAD. Delivery verifies the base and applied defaults. No posting."));
+      }
+      if (runner === "magoo") inspection = div("magoo-recipe");
+      inspect(current);
+      options.push(label("Profile", combo(choices, current, value => {
+        set(property("profile"), value || undefined);
+        inspect(value);
+      }, {blank: "Default · " + profile, hint: profile, other: "Other profile…", name: "Profile"})));
     }
     return [pair(pick("Runner", {...runners[key], off: "Skip"}, runner, value => {
       const kept = get(...path)?.max_rounds;
       set(path, value === "off" ? false : kept ? {runner: value, max_rounds: kept} : {runner: value});
       refill();
     }), enabled && label("Maximum rounds", count(property("max_rounds"), String(rounds)))),
-    options.length > 0 && pair(...options)];
+    inspection ? options[0] : options.length > 0 && pair(...options), inspection];
   }
 
   const forms = {

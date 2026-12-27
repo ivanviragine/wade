@@ -48,7 +48,7 @@ from wade.services import (
     registration,
     repo_groups,
 )
-from wade.services.delivery import comitia
+from wade.services.delivery import comitia, magoo
 
 _CHANGED = "Project or registration changed. Refresh Settings and try again."
 
@@ -141,6 +141,7 @@ def respond(
             choices=ai_choices.catalog(),
             branches=git_branch.branch_names(root),
             profiles=comitia.profiles(root),
+            magoo_recipes=magoo.recipes(root),
             confirmed=project_setup.confirmed_settings(root, project.common) is not None,
             defaults=recipe_defaults(),
             stages=DEFAULT_NAMES,

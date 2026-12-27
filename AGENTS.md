@@ -239,6 +239,9 @@ exact material and profile, then verify the structured report for that
 run. A discussion supplies a developer-selected approach only. Comitia
 owns its participants' usage. Keep the aggregate local to the attempt.
 
+Magoo profile choices in the settings editor come from the display-only
+`magoo recipe list --details --json` catalog. Keep draft paths out of this
+picker and never substitute its metadata for the pinned delivery preview.
 Optional Magoo reviews use `services/delivery/magoo.py` for native
 previews, explicit plan IDs and evidence. A branch assessment stays on
 the delivery. A PR review reserves a round in the shared PR allowance

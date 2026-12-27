@@ -391,3 +391,9 @@
 @media(max-width:560px){
   .tiles {grid-template-columns:minmax(0,1fr)}
 }
+
+.magoo-recipe {display:grid; min-width:0; gap:6px; font-size:13px; line-height:1.5;
+  padding:13px; border:1px solid var(--line); border-radius:10px; background:var(--canvas); overflow-wrap:anywhere}
+.magoo-recipe summary {cursor:pointer; font-weight:600}
+.magoo-recipe ul {margin:6px 0 0; padding:0; list-style:none}
+.magoo-recipe li {border-top:1px solid var(--line); display:grid; gap:2px; padding:7px 0}

@@ -1215,3 +1215,10 @@ state of what a "Depends on" line names. Most of it is still open, so an ordinar
 reading does not ask. After a recent merge of something named, one more request
 answers for all of these tasks. A limit on their number would always skip the
 same ones.
+
+**Inspect named Magoo recipes in Settings.** Read a versioned summary from
+the installed Magoo CLI in the verified project. This keeps Magoo's recipe
+precedence and lens semantics in one place. No draft paths, instructions
+or tool access definitions enter the picker. A missing or older installation
+leaves manual entry available. The saved profile is still only a name.
+The launch check against the delivery base remains authoritative.
