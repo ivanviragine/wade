@@ -15,8 +15,9 @@ Use a breaking Conventional Commit for the combined change. Review the
 repository's own `project.base_branch` when the integration branch retires.
 The release notes should explain fresh `version: 3` setup, the absence of
 v1 session migration, registration with hooks enabled by default and
-the optional DALE import. Check the installation guide against the actual
-package before approving publication.
+the optional DALE import. In the combined PR, point the example download
+in `install.sh` back to `main`. Check the installation guide against the
+actual package before approving publication.
 
 ## Approving a release
 

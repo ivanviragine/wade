@@ -59,10 +59,11 @@ wade --version
 
 To upgrade an existing installation, run `uv tool upgrade wade-cli`.
 The [installer](install.sh) in this checkout also installs the published
-package. Run `./install.sh` to bootstrap `uv` if needed. It needs `curl`
-for that download and checks `wade --version` before reporting success.
-If your shell can't find `wade`, add uv's tool bin directory (usually
-`~/.local/bin`) to `PATH` and retry `wade --version`.
+package. Run `./install.sh` to bootstrap `uv` if needed. It uses `curl`
+for that download and verifies the executable in uv's tool bin directory.
+If `wade` is missing or launches a different version, compare `command -v wade`
+with `uv tool dir --bin`. To use the published CLI in this shell, run
+`export PATH="$(uv tool dir --bin):$PATH"` and retry `wade --version`.
 
 ## Commands
 

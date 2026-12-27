@@ -462,9 +462,11 @@ The page uses ES modules without a build step. `dom.js` builds plain-text
 nodes, `api.js` holds the key and `state.js` the last reading. `app.js`
 follows the address, such as `#/work/KEY`, `#/plan/ALIAS/ID` or
 `#/task/ALIAS/ID`. The server makes the work keys. The page encodes a tracker's
-ID, because it can hold a slash, and drops any other fragment. `scope.js`
-provides the view selector. `projects.js` and `add.js` manage groups and
-registration. `launch.js` has the forms that start work, `jobs.js` watches
+ID, because it can hold a slash, and drops any other fragment.
+`today.js`, `work.js`, `tasks.js`, `plans.js`, `usage.js` and `settings.js`
+render their respective pages. `evidence.js` serves Standup and Sources.
+`scope.js` provides the view selector. `projects.js` and `add.js` manage groups
+and registration. `launch.js` has the forms that start work, `jobs.js` watches
 running actions from local files, and `terminal.js` embeds a Crossby terminal.
 `place.js` keeps the scroll position and focus of each history entry. Use
 `opener` from `state.js` for a row that opens a page, so Back can find it.

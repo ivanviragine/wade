@@ -2,7 +2,7 @@
 # install.sh — Install WADE from PyPI using uv tool.
 #
 # Usage:
-#   curl -LsSf https://raw.githubusercontent.com/ivanviragine/wade/main/install.sh | sh
+#   curl -LsSf https://raw.githubusercontent.com/ivanviragine/wade/wade-v2/install.sh | sh
 #   ./install.sh
 
 set -eu
@@ -18,6 +18,7 @@ error() { printf '%b[✗]%b %s\n' "$RED" "$NC" "$*" >&2; }
 
 # ─── Ensure uv ────────────────────────────────────────────────────────────────
 
+original_path=$PATH
 if ! command -v uv >/dev/null 2>&1; then
     warn "uv not found — installing uv..."
     # Check curl's exit status before giving the complete installer to sh.
@@ -36,18 +37,18 @@ uv tool install wade-cli
 
 # ─── Verify ───────────────────────────────────────────────────────────────────
 
-if ! command -v wade >/dev/null 2>&1; then
-    error "wade not found. Add uv's tool bin directory to PATH, then run wade --version."
-    echo '  export PATH="$HOME/.local/bin:$PATH"' >&2
-    exit 1
-fi
-
-if ! version=$(wade --version) || [ -z "$version" ]; then
-    error "Could not verify the installation. Run wade --version to diagnose."
+# An active development environment may put another wade first on PATH.
+tool_bin=$(uv tool dir --bin)
+PATH=$original_path
+if [ -z "$tool_bin" ] || ! version=$("$tool_bin/wade" --version) || [ -z "$version" ]; then
+    error "Could not verify wade --version in $tool_bin."
     exit 1
 fi
 
 info "WADE installed successfully!"
 printf '\n  %s\n\n' "$version"
+if [ "$(command -v wade)" != "$tool_bin/wade" ]; then
+    warn "Put $tool_bin first on PATH to use this installation. Check with wade --version."
+fi
 echo "  To get started:  wade init"
 echo "  To upgrade:      uv tool upgrade wade-cli"
