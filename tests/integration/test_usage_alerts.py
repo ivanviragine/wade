@@ -48,6 +48,11 @@ def window(percent: float | None, **values: object) -> QuotaWindow:
     return QuotaWindow.model_validate({**fields, "used_percent": percent, **values})
 
 
+def current_window(percent: float | None, **values: object) -> QuotaWindow:
+    """The cockpit reads the real clock. Only tests passing NOW can rely on WEEK."""
+    return window(percent, resets_at=datetime.now(UTC) + timedelta(days=2), **values)
+
+
 def account(*windows: QuotaWindow, status: UsageStatus = UsageStatus.AVAILABLE) -> AccountUsage:
     return AccountUsage(status=status, source="PRIVATE", account_key="PRIVATE", windows=windows)
 
@@ -106,8 +111,7 @@ def test_names_the_model_group_and_only_tools_with_known_room() -> None:
 def test_two_open_pages_send_one_notification_and_share_a_dismissal(
     monkeypatch: pytest.MonkeyPatch, sent: Mock
 ) -> None:
-    future = datetime.now(UTC) + timedelta(days=2)
-    probe = Mock(return_value=[(AIToolID.CODEX, account(window(91, resets_at=future)))])
+    probe = Mock(return_value=[(AIToolID.CODEX, account(current_window(91)))])
     monkeypatch.setattr(account_usage, "read_account_usage", probe)
     first, second = usage_alerts.Watch(Limits()), usage_alerts.Watch(Limits())
     first.check()
@@ -177,8 +181,7 @@ def test_a_failed_reading_or_unwritable_record_never_notifies(
     watch = usage_alerts.Watch(Limits())
     monkeypatch.setattr(account_usage, "read_account_usage", Mock(side_effect=OSError("PRIVATE")))
     watch._quietly()
-    future = datetime.now(UTC) + timedelta(days=2)
-    found = [(AIToolID.CODEX, account(window(95, resets_at=future)))]
+    found = [(AIToolID.CODEX, account(current_window(95)))]
     monkeypatch.setattr(account_usage, "read_account_usage", Mock(return_value=found))
     monkeypatch.setattr(usage_alerts.safe_state, "atomic_write_state_file", lambda *_: False)
     watch._quietly()
@@ -214,7 +217,11 @@ def test_one_reading_serves_every_reader_until_it_is_old(monkeypatch: pytest.Mon
 
 
 def test_a_launch_hears_only_about_its_own_tools(monkeypatch: pytest.MonkeyPatch) -> None:
-    found = [*readings(97), (AIToolID.CLAUDE, account(window(95))), (AIToolID.GROK, missing())]
+    found = [
+        (AIToolID.CODEX, account(current_window(97))),
+        (AIToolID.CLAUDE, account(current_window(95))),
+        (AIToolID.GROK, missing()),
+    ]
     probe = Mock(return_value=found)
     monkeypatch.setattr(account_usage, "read_account_usage", probe)
     watch = usage_alerts.Watch(Limits())
@@ -321,8 +328,7 @@ def test_each_warning_about_the_same_limit_is_its_own() -> None:
 def test_a_refused_notification_is_sent_at_a_later_check(
     monkeypatch: pytest.MonkeyPatch, sent: Mock
 ) -> None:
-    future = datetime.now(UTC) + timedelta(days=2)
-    probe = Mock(return_value=[(AIToolID.CODEX, account(window(91, resets_at=future)))])
+    probe = Mock(return_value=[(AIToolID.CODEX, account(current_window(91)))])
     monkeypatch.setattr(account_usage, "read_account_usage", probe)
     monkeypatch.setattr(desktop, "supported", lambda: True)
     sent.return_value = False
