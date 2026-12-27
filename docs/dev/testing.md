@@ -2,7 +2,7 @@
 
 ## Start in an isolated checkout
 
-Use a dedicated clone with `wade-v2` in the primary checkout. Run
+Use a dedicated clone with the target branch in the primary checkout. Run
 `uv sync --locked --all-extras`. Use these repository scripts so local
 checks and CI exercise the same entry points.
 

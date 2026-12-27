@@ -218,7 +218,11 @@ Direct corrections are limited to verified open choices on the task's own
 configured list. A launch approval records each selected event and status
 separately. A later draft or ready event can consume an unspent approval
 through a sync pinned to that PR. It uses the same write receipt as the
-controller. Explicit GitHub merge policies use references so that a closing
+controller. Feedback, extra work, base updates and CI repairs on a published
+PR start a new run. `task_status.follow_up` checks the same tracker and
+task identity and offers only unspent automatic choices from the prior
+launch, excluding `started`. The new launch must approve them again.
+Explicit GitHub merge policies use references so that a closing
 keyword cannot supersede the policy.
 
 ### Local continuity

@@ -711,14 +711,9 @@ def test_external_merge_keeps_checkpoint_and_dirty_files(
     host.prompt.assert_not_called()
 
 
-@pytest.mark.parametrize("limit", [1, 2])
-def test_feedback_rerequests_only_with_fresh_authority_and_room(
-    site: GitHub, monkeypatch: pytest.MonkeyPatch, limit: int
-) -> None:
+def _correct_feedback(site: GitHub, monkeypatch: pytest.MonkeyPatch) -> str:
     host = site.host
-    first = deliver(site, monkeypatch, reviewers=f"bots: [codex], max_rounds: {limit}")
     site.codex(site.head, clean=False)
-    old = site.head
     discussions = test_feedback.Conversations(host)
 
     def dispatch(args: list[str], *, input_text: str, timeout: int) -> Mock:
@@ -743,6 +738,50 @@ def test_feedback_rerequests_only_with_fresh_authority_and_room(
     host.prompt.reset_mock()
     out = invoke("feedback", "--pr", "107")
     assert "Ready for review" in out and discussions.writes == ["T1"]
+    return out
+
+
+@pytest.mark.parametrize("opt_out", [False, True])
+def test_feedback_asks_again_for_automatic_closure_unless_deselected(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch, opt_out: bool
+) -> None:
+    host = site.host
+    config = CONFIG.replace(
+        "provider: {name: markdown}",
+        "provider: {name: markdown, status_rules: {merged: {mode: automatic}}}",
+    )
+    change_base(host, ".wade.yml", config)
+    fake_writer(host.root, monkeypatch, f"echo fix > fix.py\n{SUBMIT} > ../first\n")
+    if opt_out:
+        monkeypatch.setattr(prompts, "is_tty", lambda: True)
+        monkeypatch.setattr(prompts, "select", lambda *_: 0)
+        monkeypatch.setattr(prompts, "multi_select", lambda *_: [])
+    invoke("implement", "42", *(["--edit"] if opt_out else []))
+    first = host.saved()
+    assert bool(first.status_actions) is not opt_out
+    _correct_feedback(site, monkeypatch)
+    corrected = host.saved()
+    assert corrected.id != first.id and corrected.head != first.head
+    host.prompt.assert_called_once()
+    move = "after full merge into integration"
+    assert (move in host.prompt.call_args.args[0]) is not opt_out
+    assert (move in host.prompt.call_args.args[2]) is not opt_out
+    assert "state: closed" not in (host.root / "ISSUES.md").read_text()
+    site.codex(site.head)
+    assert "Merged" in invoke(*MERGE)
+    task, other = (host.root / "ISSUES.md").read_text().split("## #43")
+    assert ("state: closed" in task) is not opt_out
+    assert "state: open" in other
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+def test_feedback_rerequests_only_with_fresh_authority_and_room(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch, limit: int
+) -> None:
+    host = site.host
+    first = deliver(site, monkeypatch, reviewers=f"bots: [codex], max_rounds: {limit}")
+    old = site.head
+    out = _correct_feedback(site, monkeypatch)
     reply = json.loads(invoke("resume", "--pr", "107", "--json"))["reply"]["message"]
     assert "rounds left" not in reply
     assert first.head == old and site.head != old

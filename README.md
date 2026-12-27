@@ -22,8 +22,8 @@ a task, preview the plan, tools, review rounds and target branch before it start
 
 ### Try v2 from source
 
-This branch contains WADE v2 in development. Use a separate checkout and
-environment. The published `wade-cli` installation still runs v1. Find its
+This guide covers WADE v2. Use a separate checkout and environment to
+try it from source. Until v2 ships, PyPI installs v1. Find its
 [documentation on the release tag](https://github.com/ivanviragine/wade/blob/v1.11.0/README.md).
 Keep v1 projects and unfinished sessions on their original installation.
 
@@ -32,9 +32,14 @@ For GitHub tasks and PRs, sign in with [GitHub CLI](https://cli.github.com/).
 For managed work, install the coding tools selected by your project.
 Comitia and Magoo are optional until a recipe uses them.
 
+If you are testing the combined v2 PR while `main` still has v1, run
+`git switch wade-v2` after cloning and before `uv sync`. For tasks in
+WADE itself during that window, use `wade implement 42 --base wade-v2 --preview`
+and keep the same `--base` when starting the work.
+
 ```bash
-git clone --branch wade-v2 https://github.com/ivanviragine/wade.git wade-v2
-cd wade-v2
+git clone https://github.com/ivanviragine/wade.git
+cd wade
 uv sync --locked --all-extras
 .venv/bin/wade check-config
 source .venv/bin/activate
@@ -50,7 +55,7 @@ is missing, check `command -v wade` and activate the v2 environment again.
 
 ### Install the published release
 
-For the published CLI (currently v1), open a shell outside the v2 environment.
+For the published CLI, open a shell outside the source environment.
 
 ```bash
 uv tool install wade-cli
@@ -100,9 +105,9 @@ For a group of PRs that should land together, create a shared branch on
 `origin` first. Set `project.base_branch` to its name in the project's
 `.wade.yml`. The selection order for a new delivery is `--base`, the
 accepted plan's target, the project setting and finally the repository
-default branch. WADE itself uses `wade-v2`. A task PR merged there can
-finish its own issue. The parent feature and the final PR to the default
-branch stay separate.
+default branch. For example, a task PR merged into `feature/checkout`
+can finish its own issue. The parent feature and the final PR to the
+default branch stay separate.
 
 ### Set up and preview a v2 task
 
@@ -1680,6 +1685,12 @@ can prevent a move.
 
 - **In a delivery**, the launch question includes the automatic moves.
   Use `wade implement PAY-142 --edit` to change them for one run.
+  When you run `wade feedback --pr 107` or start more work on the same
+  PR, one confirmation covers the work and any remaining automatic moves,
+  such as sending the task to QA after merge. WADE skips the start event,
+  moves you deselected at implementation and moves already used. A one-time
+  manual choice stays with its original run. If the tracker settings or
+  task identity change, check `wade status` for a manual handoff.
   For a later PR change on GitHub, `wade task sync PAY-142 --pr 107`
   can still use an approved move once. Deselecting it at launch
   keeps it manual for that run.

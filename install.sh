@@ -2,7 +2,7 @@
 # install.sh — Install WADE from PyPI using uv tool.
 #
 # Usage:
-#   curl -LsSf https://raw.githubusercontent.com/ivanviragine/wade/wade-v2/install.sh | sh
+#   curl -LsSf https://raw.githubusercontent.com/ivanviragine/wade/main/install.sh | sh
 #   ./install.sh
 
 set -eu
