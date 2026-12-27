@@ -10,6 +10,7 @@ from pydantic import Field, JsonValue, StrictBool, TypeAdapter
 
 from wade.models.activity import Alias
 from wade.models.config import ProviderID
+from wade.models.magoo import RecipeInfo
 from wade.models.preferences import Configuration, DirectoryQuery, ToolChoices
 from wade.models.project import StatusBoard
 from wade.models.recipe import Name, Recipes, Settings
@@ -41,7 +42,8 @@ class Editor(Settings):
     config: Configuration
     choices: dict[AIToolID, ToolChoices]
     branches: tuple[str, ...]
-    profiles: tuple[str, ...]  # Comitia recipes. Magoo cannot list its own.
+    profiles: tuple[str, ...]  # Comitia recipes
+    magoo_recipes: tuple[RecipeInfo, ...] = ()
     confirmed: bool
     defaults: Recipes
     stages: dict[str, tuple[str, ...]]

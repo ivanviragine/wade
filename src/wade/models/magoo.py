@@ -164,3 +164,26 @@ class MagooReview(BaseModel):
     blockers: tuple[str, ...] = ()
     disagreements: tuple[Disagreement, ...] = ()
     sessions: Sessions | None = None
+
+
+class RecipeSeat(BaseModel):
+    id: str
+    tool: str | None
+    model: str | None
+    effort: str | None
+    lenses: Literal["all"] | tuple[str, ...]
+
+
+class RecipeInfo(BaseModel):
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")
+    source: Literal["starters", "project", "user"]
+    description: str
+    priority: Literal["P0", "P1", "P2", "P3"]
+    confidence: int = Field(ge=0, le=100)
+    rigor: Literal["standard", "strict"]
+    seats: tuple[RecipeSeat, ...]
+
+
+class RecipeCatalog(BaseModel):
+    schema_version: Literal[1]
+    recipes: tuple[RecipeInfo, ...]

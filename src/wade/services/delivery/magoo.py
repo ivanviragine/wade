@@ -361,3 +361,15 @@ def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Findi
         receipt.sessions = row.usage
     attempt.outcome = "succeeded"
     return findings
+
+
+def recipes(root: Path) -> tuple[native.RecipeInfo, ...]:
+    """Optional settings hints only. Delivery still verifies the method on its pinned base."""
+    try:
+        result = _invoke(root, "recipe", "list", "--details", timeout=5)
+        if not result.returncode:
+            return native.RecipeCatalog.model_validate_json(result.stdout, strict=True).recipes
+    except (DeliveryError, ValueError, OSError, subprocess.TimeoutExpired):
+        pass
+    # Retain the custom profile field on old or missing Magoo installations.
+    return ()

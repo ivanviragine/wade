@@ -444,3 +444,80 @@ def test_leaving_a_task_preview_restores_the_draft_checks(
         expect(web.get_by_text("Cannot read markdown task")).to_be_visible()
         expect(checks).to_contain_text("2 checks")
         expect(inspector).to_contain_text("Knowledge history")
+
+
+def test_inspect_magoo_profile_in_both_review_stages(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    from subprocess import CompletedProcess
+
+    from wade.services.delivery import magoo
+
+    publish_config(project, TEAM)
+    approve(project, monkeypatch)
+    info = {
+        "name": "team-deep",
+        "description": "Specialist review for billing changes",
+        "source": "project",
+        "priority": "P1",
+        "confidence": 80,
+        "rigor": "strict",
+        "seats": [
+            {
+                "id": "baseline",
+                "tool": "codex",
+                "model": "gpt-6.2-sol",
+                "effort": "high",
+                "lenses": [],
+            },
+            {
+                "id": "operations",
+                "tool": "claude",
+                "model": "claude-sonnet-5.6",
+                "effort": "high",
+                "lenses": ["tests", "performance"],
+            },
+            {
+                "id": "correctness",
+                "tool": "codex",
+                "model": "gpt-6.2-sol",
+                "effort": "high",
+                "lenses": ["correctness", "billing"],
+            },
+            *[
+                {
+                    "id": role,
+                    "tool": "claude",
+                    "model": "claude-opus-5.6",
+                    "effort": "high",
+                    "lenses": [],
+                }
+                for role in ("challenger", "synthesizer", "final-challenge")
+            ],
+        ],
+    }
+
+    def invoke(root: Path, *args: str, timeout: int) -> CompletedProcess[str]:
+        assert root == project and args == ("recipe", "list", "--details")
+        return CompletedProcess(args, 0, json.dumps({"schema_version": 1, "recipes": [info]}))
+
+    monkeypatch.setattr(magoo, "_invoke", invoke)
+    with CockpitServer(None, offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
+        web.get_by_role("button", name="Settings", exact=True).click()
+        web.get_by_role("button", name="Recipes", exact=True).click()
+        panel = web.locator("#flow-inspector")
+        for stage in ("implementation_review", "pr_review"):
+            web.locator(f".flow-stage[data-stage={stage}] .flow-card").click()
+            panel.get_by_label("Runner").select_option("magoo")
+            panel.get_by_label("Profile").select_option("team-deep")
+            expect(panel).to_contain_text("Specialist review for billing changes")
+            # The cockpit remembers the last expanded section across stage changes.
+            if not panel.locator(".magoo-recipe details[open]").count():
+                panel.locator(".magoo-recipe summary").click()
+            expect(panel.locator(".magoo-recipe li")).to_have_count(6)
+            expect(panel.get_by_text("claude · claude-sonnet-5.6 · high")).to_be_visible()
+            expect(panel).to_contain_text("tests, performance")
+            expect(web.locator(f".flow-stage[data-stage={stage}]")).to_contain_text("team-deep")
+        web.get_by_role("button", name="Review changes", exact=True).click()
+        expect(web.locator(".settings-diff")).to_contain_text("team-deep")
