@@ -32,7 +32,7 @@ Project setup, personal registration and delivery are separate operations.
 
 | Script | Purpose |
 |--------|---------|
-| `./scripts/test.sh` | Run all tests (excludes live) |
+| `./scripts/test.sh` | Default suite, excluding live and browser tests |
 | `./scripts/test.sh tests/unit/` | Unit tests only |
 | `./scripts/test-browser.sh` | Drive `wade ui` in Chromium with stand-in tools |
 | `./scripts/test-e2e.sh` | Deterministic E2E contract tests (host lane) |
@@ -41,7 +41,7 @@ Project setup, personal registration and delivery are separate operations.
 | `./scripts/check.sh --lint` | Lint + format check only |
 | `./scripts/check.sh --types` | Type check (strict mypy) only |
 | `./scripts/fmt.sh` | Auto-format source in-place |
-| `./scripts/check-all.sh` | Release metadata, non-live tests, lint, format and strict types |
+| `./scripts/check-all.sh` | Release metadata, the default suite, lint, format and strict types |
 | `./scripts/check-package.sh` | Build, inspect source/template assets, and clean-install both distributions |
 | `./scripts/test-concurrency.sh` | Real Git and state contention tests |
 

@@ -36,7 +36,7 @@ The general skill distinguishes starting work in place (`start`), recording
 an association (`link`) and launching a recipe (`implement`). It translates
 chat replies into explicit status actions and local reminder controls.
 For “here”, inspect `resume --repo . --json` before relaying a terminal
-command that could continue delivery. A project alias includes sibling
+command that could continue delivery. A repository alias includes sibling
 worktrees. Preserve any PR selector on a status response.
 During work, the skill can sync one visible automatic rule or apply a
 directly requested open ClickUp or GitHub project status. Use `config board`
@@ -58,10 +58,13 @@ installation. The name in the front matter controls the host-facing spelling.
 Use `wade repo list` to inspect installed names. To refresh after changing
 installations, repeat `wade repo add` and reload the tool.
 
-The `wade-ask` shortcut has its own instructions in `templates/personal/ask.md`.
-A refresh also removes our unmodified copy of a shortcut listed in `_RETIRED`,
-such as `wade-oracle`.
-It invokes the pinned `ask --json` command inside the current conversation.
+The five shortcuts accept `--repo ALIAS` or `--project NAME`. Keep that
+selection on follow-up views. An individual tracker lookup takes a single
+repository alias from the group. Use `project list --json` to find members.
+
+The `wade-ask` shortcut uses `templates/personal/ask.md` and invokes the
+pinned `ask --json` command inside the current conversation. Refreshing
+also removes unmodified retired shortcuts such as `wade-oracle`.
 The standalone launch uses the same template, renders a generic skill under
 `~/.wade/ask/.agents/skills/wade-ask/` and supplies the scoped instructions
 directly through Crossby. This works even when a host uses another skill
@@ -71,7 +74,7 @@ its action's private record under `~/.wade/delivery/` for up to seven days
 after it ends. Native chat keeps its transcript in the tab.
 
 Both the main skill and `wade-ask` can prepare one task for a registered
-project with in-tool creation enabled. Preserve the choice when updating
+repository with in-tool creation enabled. Preserve the choice when updating
 hooks or refreshing the skill. Show the destination and all fields from `task create --preview
 --json`. Ask for explicit approval of that exact proposal. Use the returned
 project and ID with `task create --repo ALIAS --apply ID --json` once,

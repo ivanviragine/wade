@@ -237,6 +237,8 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 **Use the locked project environment.** Prepare each checkout with `uv sync --locked --all-extras`. The branch carries its own configuration. There is no need to copy credentials or overwrite checkout files. The former hook installer only reports that version hooks are retired.
 
+**Keep the published installer usable with `sh`.** The documented pipe runs under the caller's `sh` regardless of the shebang. Use portable shell syntax and finish downloading the uv installer before running it so a failed download stops the install. Check `wade --version` separately because printing its output can mask a failed launch. The installer still selects the published package. Use the locked checkout for v2 testing.
+
 **Allow a complete check.** WADE’s local test suite took 66 minutes before lint and type checks, exceeding the previous one-hour limit. Give this repository’s `./scripts/check-all.sh` 90 minutes (`checks.timeout_seconds: 5400`) to allow for slower runs. Other projects keep the 15-minute default. Setup and model timeouts are unchanged.
 
 **Keep tests independent of the developer’s project.** The switch exposed commands that inherited the checkout’s version and a planning unit test that launched dependency analysis on example task IDs. Give the affected CLI tests an isolated project and mock that call directly. Non-live tests also use a temporary GitHub CLI configuration with token variables removed. A missing mock must never change real tracker state.

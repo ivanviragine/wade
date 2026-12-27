@@ -8,15 +8,17 @@ checks and CI exercise the same entry points.
 
 | Command | Scope |
 | --- | --- |
+| `./scripts/test.sh` | Default suite, excluding `tests/live/` and `tests/browser/` |
 | `./scripts/test.sh tests/unit/` | Models, recipe parsing, service decisions and utility contracts |
 | `./scripts/test.sh tests/integration/` | Real disposable Git repositories and deterministic provider simulations |
 | `./scripts/test.sh tests/test_cli_basics.py` | Startup, help, credential isolation and task commands |
 | `./scripts/test-e2e.sh` | Installed CLI subprocesses and transport fixtures |
 | `./scripts/test-e2e-docker.sh` | Same CLI contracts in the CI container |
+| `./scripts/test-browser.sh` | [Cockpit in Chromium](#drive-the-page-in-a-browser), run separately |
 | `./scripts/test-concurrency.sh` | Real Git and merge interleavings |
 | `./scripts/check.sh` | Lint, format verification and strict types |
 | `./scripts/fmt.sh PATH ...` | Format changed files in place |
-| `./scripts/check-all.sh` | Release metadata, the complete non-live suite and static checks |
+| `./scripts/check-all.sh` | Release metadata, the default suite and static checks |
 | `./scripts/check-package.sh` | Build both formats, compare bundled assets and check clean installs |
 
 Use `./scripts/test.sh PATH -k expression --tb=short` to narrow a failure.
@@ -41,13 +43,15 @@ separately. Piped confirmation must leave both the board and tasks intact.
 
 ## Coverage by workflow
 
-Tests in this table are under `tests/integration/`. Use the setup in
+Unless a path is given, tests in this table are under `tests/integration/`. Use the setup in
 `delivery_project.py` and `test_delivery.py` for new delivery scenarios.
 
 | Workflow | Start with |
 | --- | --- |
+| Published CLI installer, shell compatibility and failed verification | `test_install_script.py` |
 | Setup approval, recipes and targets | `test_delivery_preview.py`, `test_project_tasks.py` and `tests/unit/test_config/test_recipes.py` |
 | Claude Code, Codex and Cursor | `test_activity.py`, `test_companion.py`, `test_daily.py`, `test_continuity.py` |
+| Project membership, view filters and batch registration | `test_repo_groups.py`, `test_cockpit_projects.py`, `test_new_repositories.py`, `tests/browser/test_projects.py`, `tests/browser/test_adding.py` |
 | Ask WADE, personal tracker scope, native chat and terminal handoff | `test_ask.py`, `test_cockpit_ask.py`, `test_ask_chat.py`, `test_project_tasks.py` |
 | Recipe builder: copies, drawn stages and agreement with the CLI preview | `tests/unit/test_config/test_recipes.py`, `tests/unit/test_services/test_recipe_workflow.py`, `test_recipe_builder.py`, `tests/browser/test_recipes.py` |
 | Page dropdowns for tools, models, effort and branches | `tests/unit/test_ai_choices.py`, `tests/browser/test_workflow.py` |
@@ -74,11 +78,12 @@ all skill destinations in the preview are temporary before confirming
 `wade repo add . --no-hooks`. Inspect `wade repo list` and reload the tools.
 Compare their inventories with the [shortcut names](../../README.md#use-wade-inside-your-coding-tool).
 
-Register a second fixture with work to report. Use the main skill for `status`
-and run each shortcut with `--offline --json`. Compare each view with the
-same CLI invocation across projects. Repeat with `--repo .` for “here” and
-check that work from the other checkout stays out. All five must use the
-registering interpreter and leave the checkout unchanged.
+Register a second fixture with work to report. Run each of the five shortcuts
+with `--offline --json`, including `ask --offline --json` for the briefing.
+Compare with the same CLI reads across both repositories. Create a project
+containing just the first alias. Repeat with `--project NAME`, `--project none`
+and `--repo .` for “here”. Check that only the selected work appears. All five
+must use the registering interpreter and leave the checkout unchanged.
 
 In a managed checkout, close the writer, park a new note, then park again
 without `--next`. Verify `resume --repo . --json` reports the saved step and

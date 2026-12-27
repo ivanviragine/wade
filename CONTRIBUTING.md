@@ -23,14 +23,18 @@ use `uv sync --all-extras` to verify the installed release without a local overr
 
 | Command | What it does |
 |---------|-------------|
-| `./scripts/test.sh` | Run all tests (excludes live) |
+| `./scripts/test.sh` | Default suite, excluding live and browser tests |
 | `./scripts/test.sh tests/unit/` | Unit tests only |
+| `./scripts/test-browser.sh` | Drive the cockpit in Chromium with disposable repositories |
 | `./scripts/check.sh` | Lint + type-check |
 | `./scripts/check.sh --lint` | Lint and format checks |
 | `./scripts/check.sh --types` | mypy strict only |
 | `./scripts/fmt.sh [paths...]` | Auto-format selected paths (default: `src/`) |
-| `./scripts/check-all.sh` | Release metadata, non-live tests, lint, format and types |
+| `./scripts/check-all.sh` | Release metadata, the default suite, lint, format and types |
 | `./scripts/check-package.sh` | Check the packaged assets and install both distributions |
+
+For cockpit changes run the [browser suite](docs/dev/testing.md#drive-the-page-in-a-browser)
+separately. The first run installs Chromium through Playwright.
 
 ## Architecture
 

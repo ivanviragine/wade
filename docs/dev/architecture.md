@@ -106,6 +106,19 @@ provider read establishes the PR state.
 The [personal commands](skills-system.md#personal-commands) use this same
 installation and command layer.
 
+### Repository groups
+
+`cli/project.py` manages the developer's personal projects. `services/repo_groups.py`
+stores membership by Git common directory in `~/.wade/personal/projects.json`
+and resolves current aliases through the registration list. A repository can
+belong to several groups. Each registration keeps its own tracker and permissions.
+These groups are independent of [GitHub Projects boards](#github-projects-v2-commands).
+
+`cli/scopes.py` accepts one repository (`--repo`) or one group (`--project`).
+Resolve `none` to ungrouped repositories. Keep an empty selection empty.
+For a task read within a group, pass one member's alias. The older `project`
+field on a daily observation identifies that repository.
+
 ### Ask WADE
 
 `services/ask.py` projects the first twelve `daily.collect` actions into
@@ -291,6 +304,15 @@ Expire the view after a change. A refresh keeps the last view until the new one
 is ready, so another tab can go on working. Keep private links, user content
 and full responses out of logs.
 
+`wade ui --project NAME` selects an initial view that the developer can
+change. `wade ui --repo ALIAS` limits the server to one registration.
+`services/cockpit_projects.py` checks that a project list and a reading
+cover the same registrations. Use the filtered cards in `state.js` so a
+shared task shows only the selected repositories' PRs and checkouts.
+`services/new_repositories.py` discovers candidates on request. The batch
+preview and approval cover the chosen repositories, group and personal
+settings, including when the developer finishes in a terminal.
+
 `services/cockpit_settings.py` resolves the project server-side from the
 requested scope. An unscoped launch also offers the primary checkout of
 the current directory. `templates/cockpit/settings.js` keeps a draft in
@@ -440,9 +462,9 @@ The page uses ES modules without a build step. `dom.js` builds plain-text
 nodes, `api.js` holds the key and `state.js` the last reading. `app.js`
 follows the address, such as `#/work/KEY`, `#/plan/ALIAS/ID` or
 `#/task/ALIAS/ID`. The server makes the work keys. The page encodes a tracker's
-ID, because it can hold a slash, and drops any other fragment. `today.js`,
-`work.js`, `tasks.js`, `plans.js`, `evidence.js`, `usage.js` and `settings.js`
-draw one page each. `launch.js` has the forms that start work, `jobs.js` watches
+ID, because it can hold a slash, and drops any other fragment. `scope.js`
+provides the view selector. `projects.js` and `add.js` manage groups and
+registration. `launch.js` has the forms that start work, `jobs.js` watches
 running actions from local files, and `terminal.js` embeds a Crossby terminal.
 `place.js` keeps the scroll position and focus of each history entry. Use
 `opener` from `state.js` for a row that opens a page, so Back can find it.
