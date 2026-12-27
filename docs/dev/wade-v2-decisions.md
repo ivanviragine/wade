@@ -4,13 +4,13 @@ Use the [specification](wade-v2-spec.md) for product behavior and the [delivery 
 
 ## Integration and release
 
-Develop each change on a task branch off `wade-v2`. Run the same CI and title checks for PRs to either `main` or `wade-v2`. Check that the reviewed head includes the latest integration tip and all checks pass before merging. After a base change, sync the task branch and rerun checks. This avoids paying for a second CI run on every merge. The separate release workflow still watches only `main`.
+The v2 task branches started from `wade-v2`. Check that the reviewed head includes the latest target tip and all checks pass before merging. After a base change, sync the task branch and rerun checks.
 
 Use a separate checkout with its own locked environment. This lets us test an unfinished CLI without changing the developer's installed command, hooks or project configuration.
 
 Keep the delivery IDs in PR descriptions. Group related changes when one observable workflow exercises them together. Each PR should be independently testable against the integration branch.
 
-Bring relevant `main` changes into `wade-v2` through reviewed sync PRs as needed and once more before P5. Preserve the release metadata from `main`. In the combined PR back to `main`, remove the temporary `project.base_branch`, branch filters and contributor instructions. Verify that a fresh task targets the repository default. Use a breaking `feat!:` squash commit for the combined change so [Release Please](releases.md) proposes the major version. Shipping requires separate approval of the release PR.
+**P5 — Retire the integration settings.** Removing this project's temporary `project.base_branch` lets new tasks follow the repository default, even after the integration branch disappears. Existing PRs retain their target. Run CI and title checks for PRs to any branch so the last integration PR and future shared branches get the same checks. Keep push builds and release preparation on `main`. Use a breaking `feat!:` squash commit for the combined change so [Release Please](releases.md) proposes the major version. Shipping requires separate approval of the release PR.
 
 ## Crossby capability check for F5, F6, R1–R3 and U3
 
@@ -233,7 +233,7 @@ Validate the checkout and task before replacing a saved proposal. Closing a plan
 
 ## Using v2 on the integration branch
 
-**Choose the base once.** The repository’s v3 settings target `wade-v2`. A fresh clone on that branch can plan, implement and respond to feedback while GitHub keeps `main` as its default. Keep the existing Codex model choices by complexity, GitHub tracker and committed knowledge. Require Codex on the published PR for this project. The normal planning and implementation review depths still follow complexity. Keep automatic CodeRabbit feedback visible when available. Its skip messages on this branch provide no review result, so requiring it would block merges. The project can switch its internal review runner when E3 lands.
+**Choose the base once.** During development the repository’s v3 settings targeted `wade-v2`. A fresh clone on that branch could plan, implement and respond to feedback while GitHub kept `main` as its default. Keep the existing Codex model choices by complexity, GitHub tracker and committed knowledge. Require Codex on the published PR for this project. The normal planning and implementation review depths still follow complexity. Keep automatic CodeRabbit feedback visible when available. Its skip messages on this branch provide no review result, so requiring it would block merges.
 
 **Use the locked project environment.** Prepare each checkout with `uv sync --locked --all-extras`. The branch carries its own configuration. There is no need to copy credentials or overwrite checkout files. The former hook installer only reports that version hooks are retired.
 

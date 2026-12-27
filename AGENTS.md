@@ -4,14 +4,15 @@
 
 WADE is a Python CLI for daily work across coding tools, planning and reviewed
 GitHub delivery. This file governs development of WADE itself. The project
-uses the checked-in `.wade.yml` on the `wade-v2` integration branch. Follow
-the instructions supplied with an active WADE run when present.
+uses the checked-in `.wade.yml` and follows the repository default branch
+(`main`). Follow the instructions supplied with an active WADE run when present.
 
-WADE v2 task branches and PRs target `wade-v2`. Use a separate clone with
-`wade-v2` checked out in its primary checkout. Run `uv sync --locked --all-extras`,
-then `.venv/bin/wade check-config` and `.venv/bin/wade implement <id> --preview`.
-In a linked checkout whose primary checkout still uses v1, pass `--base wade-v2`
-to the v2 preview. Keep the released installation separate. See the
+Use a dedicated clone. Run `uv sync --locked --all-extras`, then
+`.venv/bin/wade check-config` and `.venv/bin/wade implement <id> --preview`.
+Check the target in the preview. For work on a shared integration branch,
+pass `--base <branch>` to both preview and launch. While `main` still
+uses the v1 configuration, use `--base wade-v2` for v2 work here.
+Keep the released installation separate. See the
 [delivery map](docs/dev/wade-v2-delivery.md) and record design choices in
 the [decision log](docs/dev/wade-v2-decisions.md).
 

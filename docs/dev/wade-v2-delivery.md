@@ -20,9 +20,9 @@
 
 Develop 2A and 2B independently. Start later work as soon as its listed dependencies are available. Use fresh checkouts and an isolated development install. Verify that its hooks and skill call that install even when another `wade` is on the shell path. No legacy runner is required.
 
-**Build WADE on [one integration branch](wade-v2-spec.md#target-a-shared-branch).** Create `wade-v2` from `main` and enable [CI](../../.github/workflows/ci.yml) and [PR title checks](../../.github/workflows/pr-title-lint.yml) for PRs into it before the first task PR. Keep [release preparation](../../.github/workflows/auto-version.yml) on `main`. Bring the combined change to `main` in one reviewed PR at P5.
+**Build WADE on [one integration branch](wade-v2-spec.md#target-a-shared-branch).** The v2 task PRs targeted `wade-v2`. At P5, bring the combined change to `main` in one reviewed PR. Run [CI](../../.github/workflows/ci.yml) and [PR title checks](../../.github/workflows/pr-title-lint.yml) for all PR targets. Keep [release preparation](../../.github/workflows/auto-version.yml) on `main`.
 
-**Switch installations deliberately.** Use a separate checkout and environment for the [v2 CLI](../../README.md#installation). The integration branch carries a fresh `version: 3` config with [`project.base_branch: wade-v2`](../../README.md#base-branch). Keep released installations and old sessions separate.
+**Switch installations deliberately.** Use a separate checkout and environment for the [v2 CLI](../../README.md#installation). The project uses `version: 3`. Removing its temporary [base branch](../../README.md#base-branch) at P5 lets fresh tasks follow the repository default. Keep released installations and old sessions separate.
 
 **Use v2 as it takes shape.** Start everyday use in 2A as soon as hooks, task links, checkpoints and standup work across two tools and one tracker. Continue testing the other hosts and providers as development proceeds. After 2B, deliver small fixes in a real project set up for v2. Check that those fixes appear in the daily workflow in milestone 3. From milestone 4 onward, use v2 for routine planning, delivery and feedback. Try the integrations, time planning and cockpit as they land. Record missed activity and unnecessary steps in the relevant issues. Keep the [single release](#8-release-together) at P5.
 

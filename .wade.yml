@@ -1,6 +1,5 @@
 version: 3
 project:
-  base_branch: wade-v2
   required_reviews: [pr_review]
   setup: [uv sync --locked --all-extras]
   docs: [AGENTS.md, templates/personal]

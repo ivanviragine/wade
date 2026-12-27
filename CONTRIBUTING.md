@@ -2,13 +2,15 @@
 
 ## Development Setup
 
-For v2 work, use a dedicated checkout. Tests use disposable provider
+Use a dedicated checkout. Tests use disposable provider
 fixtures. Only operations against a real GitHub repository need an
 authenticated [GitHub CLI](https://cli.github.com/).
+To test the combined v2 PR before it lands, follow the
+[source checkout instructions](README.md#try-v2-from-source) first.
 
 ```bash
-git clone --branch wade-v2 https://github.com/ivanviragine/wade.git wade-v2
-cd wade-v2
+git clone https://github.com/ivanviragine/wade.git
+cd wade
 uv sync --locked --all-extras
 .venv/bin/wade check-config
 ```
@@ -64,9 +66,8 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 ## Releasing
 
 The [release guide](docs/dev/releases.md) describes the shared release-PR flow,
-version policy, App setup, verification, recovery and cost controls. Merging a PR
-into `wade-v2` leaves the release process alone. Merges to `main` maintain
-one pending release PR. Merge that reviewed PR after required
+version policy, App setup, verification, recovery and cost controls.
+Only merges to `main` maintain the pending release PR. Merge that reviewed PR after required
 CI and review are clear to approve shipping. The App tags the reviewed merge;
 `publish.yml` tests and builds once, uploads through Trusted Publishing, verifies
 public hashes and a clean install, then publishes the draft GitHub notes.
@@ -77,7 +78,11 @@ points are retired. Personal activity hooks are configured separately with
 
 ## Detailed Reference
 
-For the [WADE v2 work](docs/dev/wade-v2-delivery.md), branch from and open PRs against `wade-v2`. Include the delivery IDs in the PR and explain design choices in the [decision log](docs/dev/wade-v2-decisions.md).
+Branch from and open PRs against `main` unless the work targets a shared
+integration branch. CI and title checks run on PRs to either destination.
+When following the [v2 delivery map](docs/dev/wade-v2-delivery.md), include
+the delivery IDs and explain design choices in the
+[decision log](docs/dev/wade-v2-decisions.md).
 
 | Topic | File |
 |-------|------|
