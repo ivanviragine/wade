@@ -1,4 +1,5 @@
 // Repositories that belong together. A project only chooses what the pages show.
+import {adding, addPanel, startAdding} from "./add.js";
 import {request} from "./api.js";
 import {action, check, countOf, div, el, field, icon, muted, span, status, subhead, tag, textField} from "./dom.js";
 import {dots, mark, show, tallies} from "./scope.js";
@@ -162,15 +163,21 @@ function loose() {
 export function projectsPage() {
   updates = [];
   if (!state.data.projects) return muted("This page shows one repository. Run wade ui without --repo to use projects.");
-  if (!repositories().length && !groups().length) {
-    return div("panel panel-body", subhead("sources", "Projects"), muted("Register a repository first."),
-      div("actions", action("primary", () => go("settings"), icon("settings"), "Set up a repository")));
-  }
   if (state.data.projects.problem) return div("panel panel-body", el("p", "gap", state.data.projects.problem));
   const page = div("stack");
+  const add = action("secondary add", () => {
+    startAdding();
+    draw();
+    page.querySelector(".adding input")?.focus();
+  }, icon("branch"), "Add repositories");
   draw = () => {
     counts = tallies();
     updates = [];
+    if (!repositories().length && !groups().length) {
+      return page.replaceChildren(adding() ? addPanel(() => draw())
+        : div("panel panel-body", subhead("sources", "Projects"), muted("Add your repositories first. Then group the ones that belong together."),
+          div("actions", add)));
+    }
     // Someone deleted it in a terminal or another tab. What was typed here can still make a new one.
     if (draft?.id && !groups().some(({id}) => id === draft.id)) {
       if (!unsaved()) draft = null;
@@ -195,8 +202,9 @@ export function projectsPage() {
         draft.note.textContent = "Some of your selected repositories changed. Choose those again before saving.";
     }
     const fresh = action("project new-project", () => begin(null, []), icon("task"), "New project");
-    page.replaceChildren(muted("Group the repositories that belong together, then choose a project in the header to see only its work. "
-      + "Settings, trackers and recipes stay with each repository."),
+    page.replaceChildren(div("between intro", muted("Group the repositories that belong together, then choose a project in the header "
+      + "to see only its work. Settings, trackers and recipes stay with each repository."), !adding() && add),
+    adding() ? addPanel(() => draw()) : "",
     div("projects", ...groups().map(group => draft?.id === group.id ? form() : card(group)),
       draft && !draft.id ? form() : fresh), loose());
     updates.forEach(update => update());

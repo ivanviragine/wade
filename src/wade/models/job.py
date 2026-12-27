@@ -12,6 +12,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from wade.models.activity import Registration
 from wade.models.cockpit_ask import AskOperation
 from wade.models.cockpit_calendar import CalendarOperation
+from wade.models.cockpit_projects import AddOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.launch import ExistingWork, LaunchChoice
@@ -141,7 +142,13 @@ class JobTerminal(Settings):
 
 
 Request = (
-    JobRequest | PlanOperation | TaskOperation | AskOperation | CalendarOperation | SetupOperation
+    JobRequest
+    | PlanOperation
+    | TaskOperation
+    | AskOperation
+    | CalendarOperation
+    | AddOperation
+    | SetupOperation
 )
 JobState = Literal["starting", "working", "waiting", "done", "failed", "stopped"]
 

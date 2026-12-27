@@ -1147,6 +1147,35 @@ The current release records their approved repository selection with the action.
 An unrestricted terminal conversation keeps the registered repositories that were
 approved at launch. A changed registry stops its WADE follow-up reads.
 
+**The check keeps its own project.** It runs while nobody looks at the page, and
+several tabs can show different views. Following one of them would make its
+result depend on the last click. A deleted project stops it, because the
+developer never agreed to send the work of every repository. A page for one
+repository only looks at its own part, on request, and leaves the scheduled turn
+to a page that sees the whole project. Reading the logs of failed checks takes a
+while, so the check compares its settings again before anything leaves. Before returning to a release without project-scoped checks,
+turn off the schedule and set its scope to All repositories in the cockpit.
+
+**Look for repositories only on request.** One level below the folders in use
+finds most of them without a search of the whole computer. Git answers where each
+one lives, so linked worktrees of one repository make one row. Git reads its own
+configuration for that. WADE opens no file of a repository before someone picks
+it, because it could come from anywhere. One approval covers exactly the picked ones. It stops if the registry,
+the project or a folder changed since its preview. The repositories join their
+project just before they are registered, so no page ever shows them without it.
+If that fails, the project is as it was. The terminal continuation uses the same
+selection and the same transaction. Each round of validation shares one Git
+deadline across the entire batch. The developer can take time to approve.
+
+**Keep each task observation with its checkout.** When registrations share a
+task, the page uses the most recent observation in the selected scope. The
+scheduled check verifies coverage for the repository that supplied the task
+facts before sending them to an assistant.
+
+**Give the sources on screen the time first.** All of them share ten seconds.
+The selected repositories go first and the others count as one until then. The
+order never decides which repository a shared task belongs to.
+
 **Use the selected view for Standup.** A shared task can combine work
 from several projects, and each may have a different last working day. Read
 the evidence of the selected repositories before grouping it. Both Copy buttons

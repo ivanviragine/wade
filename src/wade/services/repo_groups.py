@@ -5,8 +5,8 @@ from __future__ import annotations
 import hashlib
 import re
 import secrets
-from collections.abc import Callable, Iterable
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -50,7 +50,8 @@ def load() -> Groups:
         ) from None
 
 
-def _lock() -> AbstractContextManager[None]:
+@contextmanager
+def _lock(*, blocking: bool = True) -> Iterator[None]:
     """One change or one reading at a time, between a page and every terminal.
 
     A registration changes under its own lock and takes this one inside, so never wait for that
@@ -58,24 +59,41 @@ def _lock() -> AbstractContextManager[None]:
     it is read, and must not borrow that file's lock before. The state layer creates private
     folders itself.
     """
-    path = Path.home() / ".wade" / Path(*personal.PERSONAL) / _FILE
-    return file_lock(path, create_parent=False, resolve_path=False)
+    home = Path.home()
+    legacy = home / ".wade" / Path(*personal.PERSONAL) / _FILE
+    with ExitStack() as held:
+        held.enter_context(
+            file_lock(legacy, create_parent=False, resolve_path=False, blocking=blocking)
+        )
+        try:
+            held.enter_context(
+                safe_state.hold_state_file(
+                    home, personal.PERSONAL, "projects.lock", blocking=blocking
+                )
+            )
+        except safe_state.StateFileUnsafeError as exc:
+            raise PersonalError(f"Cannot lock your projects in {_SHOWN}.") from exc
+        yield
 
 
 def _change(edit: Callable[[Groups], Iterable[Group]]) -> Groups:
     with _lock():
-        before = load()
-        try:
-            after = Groups.model_validate(
-                {"projects": [g.model_dump() for g in edit(before)]}, strict=False
-            )
-        except ValidationError as exc:
-            reason = str(exc.errors()[0]["msg"]).removeprefix("Value error, ")
-            raise PersonalError(reason) from None
-        if after != before and not safe_state.atomic_write_state_file(
-            Path.home(), personal.PERSONAL, _FILE, after.model_dump_json().encode()
-        ):
-            raise PersonalError(f"Cannot save {_SHOWN}.")
+        return _replace(load(), edit)
+
+
+def _replace(before: Groups, edit: Callable[[Groups], Iterable[Group]]) -> Groups:
+    """Called under the lock."""
+    try:
+        after = Groups.model_validate(
+            {"projects": [g.model_dump() for g in edit(before)]}, strict=False
+        )
+    except ValidationError as exc:
+        reason = str(exc.errors()[0]["msg"]).removeprefix("Value error, ")
+        raise PersonalError(reason) from None
+    if after != before and not safe_state.atomic_write_state_file(
+        Path.home(), personal.PERSONAL, _FILE, after.model_dump_json().encode()
+    ):
+        raise PersonalError(f"Cannot save {_SHOWN}.")
     return after
 
 
@@ -201,6 +219,51 @@ def add(name: str, repos: Iterable[Registration]) -> Group:
     return _update(name, lambda g: {"repositories": (*g.repositories, *_registered(repos))})
 
 
+@contextmanager
+def joining(
+    approved: Group, folders: Iterable[Path], *, verify: Callable[[], None] | None = None
+) -> Iterator[None]:
+    """Repositories that the caller registers inside, under the lock of the registry.
+
+    Until then no view shows them, so they never appear without their project. Nobody can change
+    the project before that either. If registering them fails, the project is as it was.
+    """
+    new = tuple(folders)
+
+    def same(group: Group) -> bool:
+        # An earlier attempt that stopped halfway could have left some of these behind.
+        rows = (tuple(p for p in g.repositories if p not in new) for g in (group, approved))
+        return (group.id, group.name) == (approved.id, approved.name) and len(set(rows)) == 1
+
+    with _lock():
+        before = load()
+        if not any(same(g) for g in before.projects):
+            raise PersonalError(f"{approved.name} changed meanwhile. Nothing was registered.")
+        try:
+            _replace(
+                before,
+                lambda state: (
+                    g.model_copy(update={"repositories": (*g.repositories, *new)})
+                    if g.id == approved.id
+                    else g
+                    for g in state.projects
+                ),
+            )
+            if verify:
+                verify()
+            yield
+        except BaseException:
+            # The registry can be visible even when syncing its directory failed.
+            # Preserve membership when publication is visible or cannot be checked.
+            try:
+                registered = {project.common_dir for project in personal.registry().projects}
+            except PersonalError:
+                registered = set(new)
+            if registered.isdisjoint(new):
+                _replace(load(), lambda _: before.projects)
+            raise
+
+
 def remove(name: str, repos: Iterable[Registration]) -> Group:
     """Out of this project only. The repositories stay registered."""
 
@@ -279,13 +342,13 @@ def members(group: Group, projects: Iterable[Registration]) -> tuple[Registratio
     return tuple(known[path] for path in group.repositories if path in known)
 
 
-def _snapshot() -> tuple[Registry, Groups]:
+def _snapshot(*, blocking: bool = True) -> tuple[Registry, Groups]:
     """Both files as they were at one moment.
 
     A repository clears its projects under this lock, after it leaves and before it comes back.
     So no membership here is older than its registration.
     """
-    with _lock():
+    with _lock(blocking=blocking):
         return personal.registry(), load()
 
 
@@ -316,7 +379,9 @@ def _ungrouped(projects: tuple[Registration, ...], state: Groups) -> tuple[Regis
     return tuple(p for p in projects if p.common_dir not in grouped)
 
 
-def select(scope: Scope | str | None) -> tuple[Registry, tuple[Registration, ...]]:
+def select(
+    scope: Scope | str | None, *, blocking: bool = True
+) -> tuple[Registry, tuple[Registration, ...]]:
     """The registry and the repositories of one view in it. A string is one alias.
 
     Nothing unknown or empty ever widens to all of them.
@@ -335,7 +400,7 @@ def select(scope: Scope | str | None) -> tuple[Registry, tuple[Registration, ...
             return registry, (project,)
         if not _MARKED.fullmatch(reference):
             raise PersonalError("Use the complete repository and project reference.")
-        registry, selected = select(Scope(project=reference))
+        registry, selected = select(Scope(project=reference), blocking=blocking)
         for member in selected:
             if member.alias == alias:
                 return registry, (member,)
@@ -346,7 +411,7 @@ def select(scope: Scope | str | None) -> tuple[Registry, tuple[Registration, ...
         if scope is None or scope.repo is None:
             return registry, registry.projects
         return registry, (personal.selection(scope.repo, registry),)
-    registry, groups = _snapshot()
+    registry, groups = _snapshot(blocking=blocking)
     name, expected = _split(scope.project)
     loose = name.casefold() in _LOOSE
     projects = registry.projects

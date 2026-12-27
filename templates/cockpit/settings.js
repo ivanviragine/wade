@@ -3,7 +3,7 @@ import {modelEffort, toolNames, tools} from "./ai.js";
 import {combo} from "./dom.js";
 import {createRecipes} from "./recipes.js";
 import {nothingHere} from "./scope.js";
-import {covers, everything, repoMark, viewMark, viewName} from "./state.js";
+import {covers, everything, go, repoMark, viewMark, viewName} from "./state.js";
 
 const isMap = value => value && typeof value === "object" && !Array.isArray(value);
 function difference(original, draft) {
@@ -232,8 +232,8 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       if (turn !== generation) return;
       workspace = current;
       if (!workspace.projects.length) {
-        host.replaceChildren(panel("Open a checkout","Run wade ui inside a Git repository to set it up here.",
-          el("code","","wade ui")));
+        host.replaceChildren(panel("No repositories yet","Add the ones you work on. Their settings show here afterwards.",
+          div("editor-buttons",action("primary",() => go("projects"),icon("branch"),"Add repositories"))));
         return;
       }
       project = (selectedScope === viewMark() && workspace.projects.find(item =>

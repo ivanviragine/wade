@@ -16,6 +16,7 @@ from wade.models.activity import Exclusions, Registration
 from wade.models.cockpit import JobAnswer, JobCommand, JobList, JobView, Outcome
 from wade.models.cockpit_ask import AskOperation
 from wade.models.cockpit_calendar import CalendarOperation
+from wade.models.cockpit_projects import AddOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import TaskKey
 from wade.models.job import Job, JobRequest, PlanOperation, Question, TaskOperation
@@ -116,7 +117,7 @@ def _on_base(root: Path, common: Path, base: str, moment: int) -> Exclusions:
 
 def _on_bases(job: Job, plan: _Plan, rules: Exclusions) -> Exclusions:
     """Every base that a split plan uses can exclude its work, as on the plan's own page."""
-    if isinstance(job.request, SetupOperation | AskOperation | CalendarOperation):
+    if isinstance(job.request, SetupOperation | AskOperation | CalendarOperation | AddOperation):
         return rules
     root, moment = job.request.registration.root, int(time.monotonic() // _FRESH)
     found = (_on_base(root, job.common, base, moment) for base in plan.bases)
@@ -138,7 +139,7 @@ def _plan(job: Job) -> _Plan | None:
 def _withheld(job: Job, rules: Exclusions | None) -> bool:
     """An exclusion added while an action runs applies to it at once."""
     target = job.request
-    if isinstance(target, SetupOperation | AskOperation | CalendarOperation):
+    if isinstance(target, SetupOperation | AskOperation | CalendarOperation | AddOperation):
         return False  # None of them names any work to exclude.
     if rules is None or any(fnmatchcase(job.branch or "", glob) for glob in rules.branches):
         return True
@@ -166,7 +167,9 @@ def _withheld(job: Job, rules: Exclusions | None) -> bool:
 def _about(job: Job, known: dict[Path, str]) -> tuple[str, ...] | None:
     """By their names now. The record keeps the one that a repository had when it began."""
     target = job.request
-    if isinstance(target, CalendarOperation) or (isinstance(target, AskOperation) and target.save):
+    if isinstance(target, CalendarOperation | AddOperation) or (
+        isinstance(target, AskOperation) and target.save
+    ):
         return ()  # A setting of this computer.
     folders = jobs.reads(job) if isinstance(target, AskOperation) else (job.common,)
     # Another repository can have the alias of one that has left. Then only the whole page has it.
@@ -260,10 +263,13 @@ def _view(job: Job, live: bool, about: tuple[str, ...] | None, *, full: bool) ->
     if terminal and not (question or sign_in or ready):
         wrote = last_output(terminal.pid, terminal.id)
     source = job.request.source if isinstance(job.request, JobRequest) else None
+    ask = job.request if isinstance(job.request, AskOperation) else None
     return JobView(
         id=job.id,
         project=about[0] if job.common != Path.home() and about else job.project,
         projects=about,
+        conversation=bool(ask and not ask.save),
+        approved_registry=ask.registered if ask and ask.scope is None and not ask.save else None,
         label=job.label,
         subject=job.subject,
         work=job.work,

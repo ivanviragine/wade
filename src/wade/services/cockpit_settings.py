@@ -54,14 +54,14 @@ _CHANGED = "Project or registration changed. Refresh Settings and try again."
 
 
 @lru_cache(maxsize=1)
-def _primary(folder: Path) -> tuple[Path, Path]:
-    return checkout_locations(primary_checkout(folder))
+def _primary(folder: Path, *, end: float | None = None) -> tuple[Path, Path]:
+    return checkout_locations(primary_checkout(folder, end=end), end=end)
 
 
-def opened() -> tuple[Path, Path] | None:
+def opened(*, end: float | None = None) -> tuple[Path, Path] | None:
     """The primary checkout behind this process. A request verifies it again before use."""
     with suppress(GitError, OSError):
-        return _primary(Path.cwd())
+        return _primary(Path.cwd(), end=end)
     return None
 
 
@@ -95,8 +95,11 @@ def projects(repo: str | None) -> Workspace:
     )
 
 
-def _verify(root: Path, common: Path) -> None:
-    if checkout_locations(root) != (root, common) or primary_checkout(root) != root:
+def verify(root: Path, common: Path, *, end: float | None = None) -> None:
+    if (
+        checkout_locations(root, end=end) != (root, common)
+        or primary_checkout(root, end=end) != root
+    ):
         raise ConfigError(_CHANGED)
 
 
@@ -130,7 +133,7 @@ def respond(
     project = next((item for item in scope.projects if item.key == request.project), None)
     if not project or (request.mark is not None and request.mark != project.mark):
         raise ConfigError(_CHANGED)
-    _verify(project.root, project.common)
+    verify(project.root, project.common)
     root = project.root
     if isinstance(request, Inspect):
         return Editor(
@@ -210,7 +213,7 @@ def launch(op: SetupOperation) -> Job:
 
 def perform(op: SetupOperation) -> str:
     """Runs in the job. Show the developer exactly what the one approval covers."""
-    _verify(op.root, op.common_dir)
+    verify(op.root, op.common_dir)
     if op.alias and not personal.registration(op.common_dir):
         raise ConfigError(_CHANGED)  # Removed since the click. No page could find this action.
     if isinstance(op.request, ApplySettings):
@@ -224,9 +227,8 @@ def perform(op: SetupOperation) -> str:
             raise jobs.DeclinedError("Cancelled. Local settings unchanged.")
         return "Settings confirmed. Commit .wade.yml to share it with the team."
     change = _registering(op.root, op.request)
-    jobs.show(
-        (Fact(label="Setup", value="\n".join(registration.describe(change, only=op.common_dir))),)
-    )
+    lines = registration.describe(change, only={op.common_dir})
+    jobs.show((Fact(label="Setup", value="\n".join(lines)),))
     command = _arguments(op.request)
     if not approval.confirm_action("Apply this personal setup?", shlex.join(["wade", *command])):
         raise jobs.DeclinedError("Cancelled. Personal setup unchanged.")

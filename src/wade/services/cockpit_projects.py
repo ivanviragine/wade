@@ -6,8 +6,18 @@ from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
 from wade.models.cockpit import Overview
-from wade.models.cockpit_projects import REQUEST, DeleteProject, ProjectPanel, SaveProject
-from wade.services import personal, repo_groups
+from wade.models.cockpit_launch import Ready
+from wade.models.cockpit_projects import (
+    REQUEST,
+    AddRepositories,
+    DeleteProject,
+    Discovery,
+    FindRepositories,
+    LookAt,
+    ProjectPanel,
+    SaveProject,
+)
+from wade.services import new_repositories, personal, repo_groups
 
 
 def panel(repo: str | None) -> ProjectPanel | None:
@@ -28,7 +38,7 @@ def fits(view: Overview, projects: ProjectPanel | None) -> bool:
     return repo_groups.mark(personal.registry().projects) == view.registered
 
 
-def respond(repo: str | None, body: bytes) -> ProjectPanel:
+def respond(repo: str | None, body: bytes) -> ProjectPanel | Discovery | Ready:
     try:
         request = REQUEST.validate_json(body)
     except ValidationError:
@@ -36,6 +46,12 @@ def respond(repo: str | None, body: bytes) -> ProjectPanel:
     saved = None
     if repo:
         raise ConfigError("Open wade ui without --repo to use projects.")
+    if isinstance(request, FindRepositories):
+        return new_repositories.find()
+    if isinstance(request, LookAt):
+        return new_repositories.look(request.path)
+    if isinstance(request, AddRepositories):
+        return new_repositories.ready(request)
     if isinstance(request, DeleteProject):
         repo_groups.delete(request.id)
     elif isinstance(request, SaveProject):

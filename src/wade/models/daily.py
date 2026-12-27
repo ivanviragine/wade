@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import date
 from typing import Literal
 
@@ -47,6 +47,27 @@ class TaskFact(_Fact):
     def selected_status(self) -> str | None:
         """A card without a selection can still belong to an open issue."""
         return self.board_status if self.board else self.current_status
+
+
+def latest_task_reading(
+    readings: Mapping[str, TaskFact], current: Iterable[TaskFact]
+) -> tuple[str, TaskFact] | None:
+    """A linked lookup can refresh a task's details without observing who owns it."""
+    if not readings:
+        return None
+    alias, latest = max(
+        readings.items(),
+        key=lambda row: (row[1].observed_at, row[1].closed or row[1].assigned is False),
+    )
+    if latest.assigned is None:
+        assigned = max(
+            (task for task in current if task.assigned is not None),
+            key=lambda task: (task.observed_at, task.assigned is False),
+            default=None,
+        )
+        if assigned:
+            latest = latest.model_copy(update={"assigned": assigned.assigned})
+    return alias, latest
 
 
 class ReviewFact(_Fact):
@@ -278,6 +299,14 @@ class Work(BaseModel):
     # Those of them that have the task itself, so it can start there. A shared PR is not enough.
     listed: tuple[str, ...] = Field((), exclude=True)
     parts: dict[str, Part] = Field(default_factory=dict)  # For each of its places.
+    task_source: str | None = None
+    # A tracker can know the task was closed or reassigned without listing it in Today.
+    task_observations: dict[str, tuple[Registration, TaskFact]] = Field(
+        default_factory=dict, exclude=True
+    )
+    # Current eligibility evidence can change what is actionable without granting the reader work.
+    task_readings: dict[str, TaskFact] = Field(default_factory=dict)
+    pull_sources: dict[str, tuple[str, ...]] = Field(default_factory=dict, exclude=True)
     link_tasks: dict[str, TaskFact] = Field(default_factory=dict, exclude=True)
     follow_ups: tuple[ScopeReminder, ...] = ()
     suggestion: str | None = None
@@ -335,9 +364,25 @@ class Work(BaseModel):
             return f"PR #{self.unblocked.key.number} merged"
         return None
 
+    def dependencies_match(self, task: TaskFact | None) -> bool:
+        """A different task observation must have the same dependency facts to keep a merge."""
+        current = self.task
+        if current is None or task is None:
+            return current is task
+        return (current.key, current.prerequisites, current.cleared) == (
+            task.key,
+            task.prerequisites,
+            task.cleared,
+        )
+
     def only(self, alias: str) -> Work:
         """The same work with nothing of any other repository. Derived facts need a new look."""
         part = self.parts.get(alias, Part())
+        task = (part.task or self.task) if part.lists else None
+        unblocked = (
+            self.unblocked if alias in self.unblocked_in and self.dependencies_match(task) else None
+        )
+        urls = (*part.pulls, unblocked.url) if unblocked else part.pulls
         update: dict[str, object] = {
             "project": alias,
             "parts": {alias: part.model_copy(update={"commits": tuple(range(len(part.commits)))})},
@@ -350,15 +395,28 @@ class Work(BaseModel):
             if alias in self.registrations
             else {},
             "link_tasks": {alias: self.link_tasks[alias]} if alias in self.link_tasks else {},
-            "unblocked": self.unblocked if alias in self.unblocked_in else None,
-            "unblocked_in": (alias,) if alias in self.unblocked_in else (),
-            "task": (part.task or self.task) if part.lists else None,
+            "unblocked": unblocked,
+            "unblocked_in": (alias,) if unblocked else (),
+            "task": task,
+            "task_source": alias if task and not part.linked else None,
+            "task_observations": {alias: self.task_observations[alias]}
+            if alias in self.task_observations
+            else {},
+            "task_readings": {alias: self.task_readings[alias]}
+            if alias in self.task_readings
+            else {},
             "local": [row for row in self.local if row.project == alias],
             "pulls": [
                 part.observations.get(pull.url, pull)
                 for pull in self.pulls
                 if pull.url in part.pulls
             ],
+            "pull_sources": {
+                url: (alias,)
+                if url in part.observations or alias in self.pull_sources.get(url, ())
+                else ()
+                for url in urls
+            },
             "commits": [self.commits[index] for index in part.commits],
             "follow_ups": tuple(r for r in self.follow_ups if r.project == alias),
             "waiting_for": (),
@@ -435,11 +493,18 @@ class Action(_Fact):
     command: str | None = None
 
 
+class TrackerReading(_Fact):
+    tracker: Tracker | None
+    origin: str | None
+
+
 class Daily(_Fact):
     date: date
     work: tuple[Work, ...]
     attention: tuple[Action, ...]
     coverage: tuple[Coverage, ...]
+    rules: dict[str, Exclusions] = Field(default_factory=dict, exclude=True)
+    trackers: dict[str, TrackerReading] = Field(default_factory=dict, exclude=True)
     registered: str = Field("", exclude=True)  # Which repositories its aliases stand for.
     marks: dict[str, str] = Field(default_factory=dict, exclude=True)  # The same for each of them.
 

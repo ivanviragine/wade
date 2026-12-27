@@ -3,7 +3,7 @@ import {tools as names} from "./ai.js";
 import {request} from "./api.js";
 import {action, clock, div, el, icon, span, subhead} from "./dom.js";
 import {belongs, news, openJob} from "./jobs.js";
-import {cardFor, covers, everything, go, holds, repoMark, state, viewed} from "./state.js";
+import {cardFor, covers, everything, go, repoMark, state, viewed} from "./state.js";
 
 const MOST_TIPS = 3;
 const MOST_EVENTS = 5;
@@ -28,9 +28,7 @@ let lastTell = 0;
 export const here = item => {
   const reader = item.advice?.project;
   if (reader && (!covers([reader]) || repoMark(reader) !== item.marks?.[reader])) return false;
-  if (item.job) return belongs(item);
-  if (item.together) return holds(item.projects)
-    && Object.entries(item.marks || {}).every(([name, mark]) => repoMark(name) === mark);
+  if (item.job || item.together) return belongs(item);
   return covers(item.projects) && (!item.also?.length || covers(item.also))
     && (everything() || !Object.keys(item.marks || {}).length || viewed().some(name => item.marks[name] === repoMark(name)));
 };

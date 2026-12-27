@@ -1190,8 +1190,18 @@ the open PRs. Create, rename, recolor or delete projects there and tick their
 repositories. Changes apply at once. If someone deletes the project you are
 looking at, the page says so instead of showing everything.
 
+**Add repositories** on the same page registers several at once. It looks one
+level below the folders that already hold a repository of yours, and only when
+you select it. It lists the name and folder of each new repository and reads
+none of their settings. Add one from anywhere else by its path. Tick the ones
+you want, choose a project for them, and approve all of them once. If the page
+hands the selection to your terminal, the copied command uses the same preview
+and adds the full selection to the chosen project together.
+
 The page opens at once with what this computer already knows. **Updating…** at
-the top means that GitHub and your trackers are still being read.
+the top means that GitHub and your trackers are still being read. The
+repositories you are looking at go first. If time runs out, the others show what
+was last known, with its time.
 
 After a break of half an hour or more, **Since you left** opens **Today** with
 what happened meanwhile: merged, closed and new PRs, answers to yours, tasks that
@@ -1219,6 +1229,9 @@ up** under **Tips** and choose:
 - What it looks at: CI failures, reviews and approvals, merging, AI tools at work
   and next tasks, plus one line in your own words, such as “PRs that wait more
   than a day”.
+- Which repositories, once you have a project: all of them, one project or those
+  without one. This does not follow the choice in the header. If someone deletes
+  the project, the check stops and says so.
 - How often: every 15 or 30 minutes, or every 1, 2 or 4 hours. **Check now** runs
   one at once.
 

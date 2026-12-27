@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from datetime import UTC, date, datetime, timedelta
 from functools import cache
 from pathlib import Path
@@ -74,8 +74,10 @@ _FILES = 60  # Enough to read on the page. The PR has the rest.
 _BACK = 7  # Days to look back for something to report.
 
 
-def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
-    view = daily.collect(repo, offline=offline, every_open_pull=True)
+def overview(
+    repo: str | None, *, offline: bool, quota: str | None, first: Collection[str] = ()
+) -> Overview:
+    view = daily.collect(repo, offline=offline, every_open_pull=True, first=first)
     earlier = daily_views.ended_earlier(view)
     ranked = {a.work_index: a for a in view.attention if a.work_index is not None}
     # Include observed work without an immediate action after the ranked rows.
@@ -118,6 +120,8 @@ def overview(repo: str | None, *, offline: bool, quota: str | None) -> Overview:
         availability=availability.read(view.date, offline=offline),
         quota=capacity,
         refreshed=datetime.now(UTC),
+        rules=view.rules,
+        trackers=view.trackers,
         registered=view.registered,
         marks=view.marks,
     )

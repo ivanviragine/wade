@@ -132,11 +132,17 @@ repository. Every page has to follow it, and
 `test_nothing_of_another_repository_shows_on_any_page` walks them all. Take work
 from `cards()` or `cardFor(key)`. They cut a shared task down to the PRs,
 checkouts and controls of the view. `state.data.cards` and `wholeCard` still have
-the parts of other repositories. `holds(job.projects)` does the same for actions.
+the parts of other repositories. Use `belongs(job)` to check an action's scope
+and registration marks. A shared task keeps the observations from each reader.
+The WADE check verifies freshness for the observation it actually sends.
 `scoped()` adds the mark of the members to a project's ID. Always
 send that one, because the server then refuses a project that has changed.
 `markOf()` does it for one repository. Never combine projects and work from two
 readings unless their `registered` marks are equal.
+`services/new_repositories.py` finds and registers several at once. Read no file
+of a repository there before the developer picked it. Browser and terminal batch
+registration share the approval and publication path. Each validation phase
+shares one absolute Git deadline, with a new budget after approval.
 
 ### GitHub Projects v2
 

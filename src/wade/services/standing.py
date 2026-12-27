@@ -49,7 +49,7 @@ def group(work: Work, action: Action | None, *, ended: bool) -> Group:
     if any(_touched(row) for row in work.local):
         return "started"
     if work.task:
-        return "todo" if not work.task.closed else "done"
+        return "done" if work.task.closed else "quiet" if work.task.assigned is False else "todo"
     if work.commits:  # Commits that no PR has yet still need one, unless their checkout is gone.
         return "started" if work.local else "done"
     return "quiet"
