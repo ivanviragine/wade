@@ -1044,6 +1044,7 @@ def test_a_deleted_or_empty_project_shows_nothing_instead_of_everything(
 ) -> None:
     cli("project", "create", "Payments", "api")
     cli("project", "create", "Later")
+    payments = repo_groups.find("Payments").id
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
         view = web.locator("#view")
         expect(web.locator("#fresh")).to_contain_text("Updated")
@@ -1056,7 +1057,15 @@ def test_a_deleted_or_empty_project_shows_nothing_instead_of_everything(
         expect(view).to_contain_text("Later has no repositories yet")
         expect(view).not_to_contain_text("outside this view")
         web.evaluate("location.hash = '/'")
-        show(web, "Payments")
+        # Let the scoped read finish before removing what it was approved to read.
+        with web.expect_response(
+            lambda reply: (
+                reply.url.endswith("/api/standup")
+                and (reply.request.post_data_json.get("group") or "").startswith(payments + ".")
+            )
+        ) as standup:
+            show(web, "Payments")
+        assert standup.value.ok
         expect(view.locator(".queue")).to_contain_text(TITLES["api"])
         cli("project", "delete", "Payments")
         web.reload()
@@ -1189,6 +1198,27 @@ def test_the_link_can_start_with_a_project_and_one_repository_stays_a_boundary(
 ) -> None:
     cli("project", "create", "Payments", "api", "web")
     first = repo_groups.find("Payments").id
+    checkout = personal.by_alias("web").root
+    base = git("-C", str(checkout), "branch", "--show-current")
+    config = checkout / ".wade.yml"
+    config.write_text(
+        f"version: 3\nproject: {{base_branch: {base}}}\nai: {{default_tool: codex}}\n"
+    )
+    git("-C", str(checkout), "add", ".wade.yml")
+    git(
+        "-C",
+        str(checkout),
+        "-c",
+        "user.name=WADE test",
+        "-c",
+        "user.email=test@wade.dev",
+        "commit",
+        "-qm",
+        "Configure a plan base",
+    )
+    origin = checkout.parent / "web-origin.git"
+    git("clone", "-q", "--bare", str(checkout), str(origin))
+    git("-C", str(checkout), "config", f"url.{origin}.insteadOf", "https://github.com/acme/web")
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui):
         ui.url += "." + first
         with tab(ui) as web:
@@ -1200,7 +1230,15 @@ def test_the_link_can_start_with_a_project_and_one_repository_stays_a_boundary(
             web.locator("[data-page=plans]").click()
             view.get_by_role("button", name="New plan").click()
             expect(view.get_by_label("Repository")).to_have_value("")
-            show(web, "web")
+            with web.expect_response(
+                lambda reply: (
+                    reply.url.endswith("/api/plans")
+                    and reply.request.post_data_json.get("action") == "form"
+                )
+            ) as form:
+                show(web, "web")
+            assert form.value.ok, form.value.text()
+            assert form.value.json()["project"] == "web"
             expect(view.get_by_label("Repository")).to_have_value("web")
             web.locator("[data-page=today]").click()
             show(web, "All repositories")
