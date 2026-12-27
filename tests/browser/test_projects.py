@@ -14,7 +14,7 @@ import pytest
 from crossby import api
 from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID
-from playwright.sync_api import Page, Route, expect
+from playwright.sync_api import Page, Request, Route, expect
 
 from tests.browser.test_briefing import show
 from tests.integration import test_ask_chat, test_daily
@@ -1155,12 +1155,26 @@ def test_a_repository_scope_does_not_follow_its_alias_to_another_checkout(
 ) -> None:
     replacement = personal.by_alias("web").root
     mark = repo_groups.mark([personal.by_alias("api")])
-    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+    requests: list[Request] = []
+    with (
+        CockpitServer(None, offline=False, quota=None) as ui,
+        browser(ui),
+        tab(ui, requests=requests) as web,
+    ):
         view = web.locator("#view")
         expect(web.locator("#fresh")).to_contain_text("Updated")
-        with web.expect_response("**/api/standup") as reading:
+        with web.expect_request(
+            lambda request: (
+                request.url.endswith("/api/standup") and request.post_data_json.get("mark") == mark
+            )
+        ):
             show(web, "api")
-        assert reading.value.ok
+        # The saved, refreshed and filtered views can all be reading the old alias.
+        # Finish those reports before reassigning it, regardless of response order.
+        for request in requests:
+            if request.url.endswith("/api/standup"):
+                response = request.response()
+                assert response is not None and response.ok
         expect(view.locator(".queue")).to_contain_text(TITLES["api"])
         cli("repo", "remove", "api")
         cli("repo", "remove", "web")
