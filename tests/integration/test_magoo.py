@@ -13,6 +13,7 @@ import pytest
 from tests.integration import test_delivery, test_delivery_status, test_pr_coordination
 from tests.integration.delivery_project import PR, fake_writer, git
 from tests.integration.test_delivery import CONFIG, SUBMIT, Host, change_base, invoke
+from tests.integration.test_jobs import until
 from tests.integration.test_pr_coordination import MERGE, REVIEW, GitHub
 from wade.models.cockpit import GuideRequest
 from wade.models.magoo import MagooReview
@@ -222,7 +223,11 @@ def test_stopping_the_browser_action_spends_no_round(
     monkeypatch.setattr(magoo, "_invoke", stop)
     invoke("implement", "42", code=130)
     if where == "branch":
-        assert site.host.saved().attempts[-1].outcome == "cancelled"
+        saved = site.host.saved()
+        assert saved.attempts[-1].outcome == "cancelled"
+        # The CLI writer is still in wade submit when the review stops.
+        # Its exit must release the checkout without another command.
+        until(lambda: not records.busy(saved), seconds=5)
     else:
         budget = records.pr_budget(PR, None)
         assert not budget.heads and budget.attempts[-1].outcome == "cancelled"
