@@ -20,6 +20,8 @@ a task, preview the plan, tools, review rounds and target branch before it start
 
 ## Installation
 
+### Try v2 from source
+
 This branch contains WADE v2 in development. Use a separate checkout and
 environment. The published `wade-cli` installation still runs v1. Find its
 [documentation on the release tag](https://github.com/ivanviragine/wade/blob/v1.11.0/README.md).
@@ -45,7 +47,23 @@ record the installation you used when registering a checkout. Review the
 paths in the registration preview before confirming. Until v2 is released,
 the development build can still report a v1 version. If `wade start --help`
 is missing, check `command -v wade` and activate the v2 environment again.
-The installer for the published package still installs v1.
+
+### Install the published release
+
+For the published CLI (currently v1), open a shell outside the v2 environment.
+
+```bash
+uv tool install wade-cli
+wade --version
+```
+
+To upgrade an existing installation, run `uv tool upgrade wade-cli`.
+The [installer](install.sh) in this checkout also installs the published
+package. Run `./install.sh` to bootstrap `uv` if needed. It uses `curl`
+for that download and verifies the executable in uv's tool bin directory.
+If `wade` is missing or launches a different version, compare `command -v wade`
+with `uv tool dir --bin`. To use the published CLI in this shell, run
+`export PATH="$(uv tool dir --bin):$PATH"` and retry `wade --version`.
 
 ## Commands
 
@@ -54,10 +72,11 @@ The installer for the published package still installs v1.
 | Goal | Start here |
 | --- | --- |
 | Configure a repository, tracker, models and reviews | `wade ui` → **Settings** |
-| Track a project you work on by hand | `wade repo add . --as payments` then `wade today` |
+| Track a repository you work on by hand | `wade repo add . --as payments` then `wade today` |
 | Connect existing work to a task | `wade link PAY-142` |
 | Start working in this conversation and checkout | `wade start PAY-142` |
-| Inspect yesterday's work | `wade status` or `wade resume --pr 107 --json` |
+| Inspect work on a specific day | `wade standup --date 2026-12-14` |
+| Find where you left off on a PR | `wade resume --pr 107 --json` |
 | Prepare a standup | `wade standup` |
 | Compare priorities across repositories | `wade ask "Who can I unblock before lunch?"` |
 | [See one group of repositories](#group-repositories-into-projects) | `wade today --project Payments` |
@@ -150,12 +169,12 @@ for tags, older entries, proposal decisions and duplicate checks.
 
 ### Configure a project in Settings
 
-Run `wade ui` in a checkout and open **Settings**. A new project starts with the
-tool, checks and tracker WADE found, and says which of them are missing. This works before
-registration. Choose the repository at the left. The editor uses its
-primary checkout, including when you launched from a linked worktree.
+Run `wade ui` in a checkout and open **Settings**. Choose the repository
+on the left. WADE shows the tool, checks and tracker it found and flags
+anything missing. This works before registration. The editor uses the
+primary checkout even when you launch from a linked worktree.
 
-1. In **Project**, set the base branch, checks and required reviews.
+1. In **Repository**, set the base branch, checks and required reviews.
 2. In **Task tracker**, choose GitHub Issues, ClickUp or Markdown. You can
    connect an optional GitHub project board. For ClickUp, export
    `CLICKUP_API_TOKEN` before launching WADE. Browse the workspace,
@@ -178,7 +197,7 @@ primary checkout, including when you launched from a linked worktree.
    installation. Hooks default to on for new registrations. You can
    install the skill with hooks off. Reload your coding tools afterward.
 
-Project settings and personal setup have separate confirmations. A personal
+Repository settings and personal setup have separate confirmations. A personal
 tracker overrides the project for daily work. To use the project connection
 again, clear that override in **Activity & skill** or run
 `wade repo add . --use-project-tracker`. Use `--hooks` or `--no-hooks`
@@ -831,7 +850,7 @@ wade activity sync --repo payments
 
 Registration enables activity hooks by default in detected Claude Code, Codex
 and Cursor installations. Reload the tools and review their permission prompts.
-WADE uses the same installation that registered the project. It leaves host
+WADE uses the same installation that registered the repository. It leaves host
 permission settings alone. A separate clone or submodule needs its own
 registration. For a submodule or a checkout created with `--separate-git-dir`,
 register its primary checkout first so WADE can find its linked worktrees.
@@ -867,30 +886,32 @@ it on preserves per-repository opt-outs. Explicit commands still work.
 
 ### Group repositories into projects
 
-A project is a name for repositories that belong together. It only narrows what
-you see. Trackers, recipes, exclusions and permissions stay with each
-repository. A shared library can be in several projects.
+A personal project groups registered repositories on this computer. A
+shared library can be in several projects. Each repository keeps its own
+tracker, recipes, exclusions and permissions. Start with the aliases from
+`wade repo list`, or use `.` for the current repository.
 
 ```bash
-wade project create Payments api web shared-ui
+wade project create Payments api web
+wade project add Payments shared-ui
 wade project create "Mobile app" ios shared-ui --color violet
 wade project list
 wade today --project Payments
 wade standup --project "Mobile app"
 ```
 
-The names after the project are the aliases from `wade repo list`, or `.` for
-this repository. Use `add` and `remove` to change them later, and `rename`,
-`color` or `delete` for the project itself. The [local cockpit](#open-the-local-cockpit)
-has the same on its **Projects** page. Nothing here unregisters a
-repository or touches its files.
+`wade project remove Payments shared-ui` leaves the library registered and
+in **Mobile app**. Use `rename`, `color` or `delete` to change the group itself.
+The [local cockpit](#open-the-local-cockpit) offers the same controls under
+**Projects**, where you can also register several repositories at once.
 
-`status`, `today`, `next`, `standup`, `day-plan`, `week-plan`, `ask`, `jobs` and
-`activity sync` accept `--project`. Use it instead of `--repo`. `--project none`
-shows the repositories without a project. `activity sync` imports the commits of
-all of them, and `jobs stop ID --project NAME` only stops an action of that
-project. Everything else that changes something, such as creating a task, takes
-one repository.
+Use `--project NAME` for a group, `--project none` for ungrouped repositories
+or `--repo ALIAS` for one repository. Pick one filter per command.
+`status`, `today`, `next`, `standup`, `day-plan`, `week-plan`, `ask`, `ui` and
+`jobs` support these filters. `activity sync --project NAME` imports commits
+from all members. `jobs stop ID --project NAME` only stops an action within
+the group. To read an individual task, choose a member explicitly, as in
+`wade task read --repo api 42`.
 
 Your projects are in `~/.wade/personal/projects.json` on this computer. The
 commands for a [GitHub Projects board](#github-projects-v2) are now under
@@ -906,7 +927,7 @@ wade import dale --repo payments --from 2026-12-01 --to 2026-12-15
 wade import dale --repo payments --from 2026-12-01 --to 2026-12-15 --apply
 ```
 
-The first command previews. Repeat `--repo` to select more projects. The
+The first command previews. Repeat `--repo` to select more repositories. The
 default covers all registered checkouts and the last 30 local dates. Use
 `--source DIR` to select a copy of `~/.dale` or `--json` for the complete
 read-only preview. Review the next steps and skipped records before approving.
@@ -963,7 +984,7 @@ unmodified copies.
 
 ### Ask WADE what to work on
 
-Run `wade ask` from any folder after registering your projects. WADE opens an
+Run `wade ask` from any folder after registering your repositories. WADE opens an
 interactive AI tool through Crossby. Ask why a task ranks first, what blocks a
 release, or what to pick if you have twenty minutes. Follow up in the same
 conversation as your priorities change.
@@ -972,6 +993,7 @@ conversation as your priorities change.
 wade ask
 wade ask "Which reviews could unblock someone else?"
 wade ask --repo payments "What can I finish before my next meeting?"
+wade ask --project Payments "Which PRs need my review?"
 wade config ask                             # show your default and installed tools
 wade config ask --tool codex --model gpt-6.2-sol --effort high
 wade ask --tool claude                      # just for this conversation
@@ -990,8 +1012,9 @@ Closing or reloading the tab requests a stop. If an answer is still
 running, another tab on the same dashboard can stop it and retry.
 
 Start `wade ui` online from your own terminal. Chat supports Claude Code and
-Codex. Select a tool and repository at the top of the drawer. Use the gear to
-override the model or effort for this conversation. **Settings → Assistant
+Codex. Choose a tool and check which repositories the chat covers at the
+top of the drawer. Use the gear to override the model or effort for this
+conversation. **Settings → Assistant
 settings → Save as default** remembers your choice. For an interactive session
 with the tool's own commands, select **Terminal**. Confirm that launch in the
 page. You can reattach to it or use **Close session**.
@@ -1024,7 +1047,7 @@ or run `wade task list --repo payments --json`. Tracker coverage can be partial.
 The standalone working folder is `~/.wade/ask/`. WADE stores your
 tool preference locally and keeps questions and task data out of the
 shared skill. The selected AI tool can send your question and the facts
-it reads to its provider. `--repo` scopes the requested WADE reads.
+it reads to its provider. `--repo` or `--project` scopes the requested WADE reads.
 The tool retains its own permissions and conversation history.
 
 #### Use the AI tool with room left
@@ -1071,7 +1094,7 @@ You submit the public report on GitHub. A registered WADE checkout can
 also use its normal project tracker.
 
 In Claude Code, Codex or Cursor, use the WADE or ask skill to draft
-and approve the task in the conversation. **For an existing project**,
+and approve the task in the conversation. **For an older registration**,
 review `wade repo add . --chat-tasks` in its checkout once and reload your
 coding tool. New registrations include this choice by default. WADE trusts
 the assistant to obtain your explicit yes. It cannot authenticate a chat reply.
@@ -1081,7 +1104,7 @@ coding assistants in **Settings → Activity & skill** or run
 `wade repo add . --no-chat-tasks`. This leaves your activity hooks alone.
 
 WADE keeps only a digest and expiry in `~/.wade/personal/task-drafts/`.
-The latest preview per project is valid for an hour. The CLI verifies
+The latest preview per repository is valid for an hour. The CLI verifies
 the exact content and destination and consumes the ID before the write.
 Check the tracker before retrying an interrupted creation.
 
@@ -1103,8 +1126,9 @@ first actionable choice and leaves it up to you to start. `standup` separates
 observed activity from explicit plans. It counts your reviews on the local
 date you submitted them and labels incoming and automated reviews separately.
 Use `--date YYYY-MM-DD` and `--format plain|markdown|slack|json`. Nothing is
-posted. The four commands support `--repo ALIAS`, `--offline` and `--json`.
-Use `--repo .` to see just this repository from any of its worktrees.
+posted. The four commands support `--offline` and `--json`. Limit the view
+to a [project](#group-repositories-into-projects) with `--project NAME` or one
+repository with `--repo ALIAS`. Use `--repo .` from any of its worktrees.
 
 Today keeps earlier merges out of the current queue unless there is new activity,
 an open task, parked work or another reason to act. Search the cockpit, open
@@ -1194,9 +1218,10 @@ looking at, the page says so instead of showing everything.
 level below the folders that already hold a repository of yours, and only when
 you select it. It lists the name and folder of each new repository and reads
 none of their settings. Add one from anywhere else by its path. Tick the ones
-you want, choose a project for them, and approve all of them once. If the page
-hands the selection to your terminal, the copied command uses the same preview
-and adds the full selection to the chosen project together.
+you want and optionally choose a project. Activity hooks and creating tasks
+you approve in chat are both on by default. You can turn either off for the
+selection before reviewing the setup. Approve the batch once. If the page
+offers a terminal command, it carries the same selection and settings.
 
 The page opens at once with what this computer already knows. **Updating…** at
 the top means that GitHub and your trackers are still being read. The
@@ -1276,8 +1301,8 @@ gaps and cached observations. A connected calendar shows today's free blocks.
 **Connect calendar** guides you through the
 [setup](#fit-work-into-your-day) and opens Google's approval page.
 
-Open **Usage** for each repository's delivery history, PR outcomes and
-Crossby usage. Expand the attempts to see the tool, model, stage, result,
+Open **Usage** for the selected repositories' delivery history, PR outcomes
+and Crossby usage. Expand the attempts to see the tool, model, stage, result,
 reported tokens and cost. Open a managed run under **Today** for its own
 breakdown. Each token counter shows how many invocations reported it.
 Session snapshots can overlap, so they appear separately in the attempt list.
@@ -1377,8 +1402,8 @@ If another tab changed a plan while you were editing it, WADE refuses the
 older version and shows your text and estimates beside the current one. The page doesn't
 offer `--publish-up-to`, which approves tasks before they exist.
 
-**Tasks** lists the open tasks of every repository, straight from their
-trackers, with the latest change first. It shows up to 50 of each. Choose one
+**Tasks** shows up to 50 open tasks per repository in the current view,
+straight from their trackers, with the latest change first. Choose one
 repository to get **Open by ID**, which reads any other task, such as `42` or
 `#42`. **New task** creates one after you confirm it. From a task you can **Start task** or **Plan first**.
 Open **Recipe and optional actions** to pick another recipe, skip planning
@@ -1436,9 +1461,9 @@ writer exits, **View checkpoint** opens the saved work.
 Running work from the page needs macOS or Linux and a server that you started
 in your own terminal. A server started by an agent or with redirected input
 shows commands to copy instead, and cannot answer a waiting question. With
-`--offline`, you can still save settings and register a project. Deliveries
+`--offline`, you can still save settings and register a repository. Deliveries
 show commands to copy, and one that is already running can be watched or
-stopped, not moved forward. Until a project is registered, its actions are
+stopped, not moved forward. Until a repository is registered, its actions are
 listed only when you run `wade ui` or `wade jobs` from that checkout. Finish
 active deliveries before registering a checkout with `wade repo add`. `wade
 repo remove` also asks you to finish deliveries and stop running browser actions.
@@ -1505,7 +1530,8 @@ change the window. The week covers weekdays in the seven days beginning
 today or on `--date`. Each estimate needs one continuous block. If a
 two-hour task won't fit, a smaller one can still use the gap. The report
 separates missing estimates, unavailable time, blocked tasks and excess
-demand. Use `--json` for structured results and `--repo` for one project.
+demand. Use `--json` for structured results, `--repo ALIAS` for one repository
+or `--project NAME` for a group.
 Only explicit `standup --plan` entries become commitments.
 
 ### Compare delivery outcomes

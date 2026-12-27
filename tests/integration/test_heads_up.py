@@ -22,7 +22,7 @@ from tests.integration import test_daily
 from tests.integration.test_briefing import ago, changed
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_daily import cli, files, git, github, link_github_issue, pull
-from tests.integration.test_usage_alerts import account, window
+from tests.integration.test_usage_alerts import account, current_window
 from wade.config.loader import ConfigError
 from wade.models.activity import Exclusions
 from wade.models.cockpit import Card, Share
@@ -90,7 +90,7 @@ def asked(project: Path, monkeypatch: pytest.MonkeyPatch) -> Mock:
     model = Mock(return_value=answer(SAID), issue=issue)
     monkeypatch.setattr(api, "ask", model)
     monkeypatch.setattr(api, "record_usage_attempt", Mock())
-    free = [(AIToolID.CLAUDE, account(window(10)))]
+    free = [(AIToolID.CLAUDE, account(current_window(10)))]
     monkeypatch.setattr(account_usage, "read_account_usage", lambda _: free)
     return model
 
@@ -334,7 +334,9 @@ def test_it_waits_for_the_developer_and_for_quota(
     monkeypatch.setattr(
         account_usage,
         "read_account_usage",
-        lambda _: [(AIToolID.CLAUDE, account(window(used["percent"]), status=used["status"]))],
+        lambda _: [
+            (AIToolID.CLAUDE, account(current_window(used["percent"]), status=used["status"]))
+        ],
     )
     with server() as ui:
         ui.check._scheduled()
@@ -359,8 +361,8 @@ def test_every_limit_of_the_account_counts(
     asked: Mock, monkeypatch: pytest.MonkeyPatch, model: str | None
 ) -> None:
     usage = account(
-        window(10, name="Current week (all models)", pool_id="all"),
-        window(95, name="Current week (Opus)", pool_id="opus"),
+        current_window(10, name="Current week (all models)", pool_id="all"),
+        current_window(95, name="Current week (Opus)", pool_id="opus"),
     )
     monkeypatch.setattr(account_usage, "read_account_usage", lambda _: [(AIToolID.CLAUDE, usage)])
     with server() as ui:
@@ -371,10 +373,10 @@ def test_every_limit_of_the_account_counts(
 @pytest.mark.parametrize(
     "usage,waits",
     [
-        (account(window(10)), False),
-        (account(window(10), status=UsageStatus.PARTIAL), True),
-        (account(window(10), window(None)), True),
-        (account(window(10), window(None, unlimited=True)), False),
+        (account(current_window(10)), False),
+        (account(current_window(10), status=UsageStatus.PARTIAL), True),
+        (account(current_window(10), current_window(None)), True),
+        (account(current_window(10), current_window(None, unlimited=True)), False),
         (account(status=UsageStatus.TIMED_OUT), True),
         (account(status=UsageStatus.UNAVAILABLE), True),
         (account(status=UsageStatus.UNSUPPORTED), False),

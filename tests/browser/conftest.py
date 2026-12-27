@@ -8,7 +8,7 @@ from functools import partial
 from typing import Any
 
 import pytest
-from playwright.sync_api import ConsoleMessage, Page, expect, sync_playwright
+from playwright.sync_api import ConsoleMessage, Page, Request, expect, sync_playwright
 
 from tests.integration import test_jobs
 from wade.services.cockpit_server import CockpitServer
@@ -27,7 +27,9 @@ def chromium() -> str:
 
 
 @contextmanager
-def _open(path: str, ui: CockpitServer, *, refusals: int = 0) -> Iterator[Page]:
+def _open(
+    path: str, ui: CockpitServer, *, refusals: int = 0, requests: list[Request] | None = None
+) -> Iterator[Page]:
     # Each thread needs its own Playwright. Fail on any script error or blocked resource.
     with sync_playwright() as driver, driver.chromium.launch(executable_path=path) as app:
         tab = app.new_context(viewport={"width": 1360, "height": 900}).new_page()
@@ -46,6 +48,8 @@ def _open(path: str, ui: CockpitServer, *, refusals: int = 0) -> Iterator[Page]:
 
         tab.on("pageerror", lambda error: problems.append(str(error)))
         tab.on("console", note)
+        if requests is not None:
+            tab.on("request", requests.append)
         tab.set_default_timeout(20_000)
         tab.goto(ui.url)
         yield tab
