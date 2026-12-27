@@ -23,8 +23,22 @@ export const repositories = () => sources().filter(s => s.source === "local");
 // A reload keeps it. A new `wade ui` has another address, so it starts with everything again.
 const ALL = {kind: "all"};
 const KEPT = "wade-view";
-let view = ALL;
-try { view = JSON.parse(sessionStorage.getItem(KEPT)) || ALL; } catch { /* Nothing was kept. */ }
+function savedView() {
+  let saved;
+  try { saved = sessionStorage.getItem(KEPT); } catch { return ALL; }
+  if (saved === null) return ALL;
+  try {
+    const {kind, id, name, expected} = JSON.parse(saved);
+    if (kind === "all") return ALL;
+    if ((expected == null || typeof expected === "string") && (name == null || typeof name === "string")) {
+      if (kind === "none") return {kind, expected};
+      if ((kind === "project" || kind === "repo") && typeof id === "string" && id)
+        return {kind, id, name, expected};
+    }
+  } catch { /* Treat a broken view like a deleted project, never as all repositories. */ }
+  return {kind: "project", id: "missing", name: "This saved view"};
+}
+let view = savedView();
 export const scope = () => view;
 export const refreshScope = ({kind, id, name}) => ({kind, id, name});
 export function narrow(next) {
@@ -39,12 +53,15 @@ export const referenceChanged = (at = view) => Boolean(at.expected) && at.expect
   at.kind === "repo" ? repoMark(at.id)
     : at.kind === "project" ? groupOf(at.id)?.mark : state.data?.projects?.ungrouped_mark
 );
-const members = {
-  all: () => repositories().map(s => s.project),
-  none: () => ungrouped(),
-  project: ({id}) => groupOf(id)?.repositories || [],
-  repo: ({id}) => repositories().some(s => s.project === id) ? [id] : [],
-};
+function members({kind, id}) {
+  switch (kind) {
+    case "all": return repositories().map(s => s.project);
+    case "none": return ungrouped();
+    case "project": return groupOf(id)?.repositories || [];
+    case "repo": return repositories().some(s => s.project === id) ? [id] : [];
+    default: return [];
+  }
+}
 // The aliases of a view. Something that is gone or empty has none, and never means everything.
 // Every row asks for them, so each view is worked out once for a reading.
 let known = {};
@@ -52,7 +69,7 @@ export function aliasesOf(at) {
   const {data} = state;
   if (known.data !== data || known.projects !== data?.projects) known = {data, projects: data?.projects, views: new Map()};
   const key = viewKey(at) + "." + (at.expected || "");
-  if (!known.views.has(key)) known.views.set(key, referenceChanged(at) ? [] : members[at.kind](at));
+  if (!known.views.has(key)) known.views.set(key, referenceChanged(at) ? [] : members(at));
   return known.views.get(key);
 }
 export const viewed = () => aliasesOf(view);

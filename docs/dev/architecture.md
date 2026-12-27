@@ -19,7 +19,9 @@ browser assets in the packaged `templates/` tree.
   `providers/`. The task provider owns tracker operations. For every tracker,
   `providers/delivery.py` handles GitHub delivery and `providers/published.py`
   reads current PR checks and reviews. Use `git/checkout.py` for the same
-  canonical repository identity on reads and before a push.
+  canonical repository identity on reads and before a push. Use
+  `is_github_repository` on the normalized host/owner/name when inferring
+  a GitHub tracker or adding GitHub coverage.
 - Parse and validate structured results before using them. Treat provider
   content, user files, titles and agent responses as data.
 - Use `utils/safe_state.py` and `utils/filelock.py` for shared files.
@@ -308,11 +310,22 @@ Expire the view after a change. A refresh keeps the last view until the new one
 is ready, so another tab can go on working. Keep private links, user content
 and full responses out of logs.
 
+`api.js` removes the private fragment before loading the view. For reloads,
+Web Crypto encrypts the bearer with AES-GCM and a fresh 96-bit IV. Only
+the IV and ciphertext go into the tab's session storage. IndexedDB holds
+a non-extractable wrapping key for the origin. A fresh tab with the visible
+address has no ciphertext. If storage is unavailable the original link
+still works in memory. The server checks the origin and bearer on each
+API call. Encryption at rest cannot protect a tab from code executing
+in that origin.
+
 `wade ui --project NAME` selects an initial view that the developer can
 change. `wade ui --repo ALIAS` limits the server to one registration.
 `services/cockpit_projects.py` checks that a project list and a reading
 cover the same registrations. Use the filtered cards in `state.js` so a
 shared task shows only the selected repositories' PRs and checkouts.
+Handle an unknown saved view like a deleted project. Keep the selection
+empty until the developer chooses another view.
 `services/new_repositories.py` discovers candidates on request. The batch
 preview and approval cover the chosen repositories, group and personal
 settings, including when the developer finishes in a terminal.

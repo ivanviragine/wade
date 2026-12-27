@@ -1474,9 +1474,11 @@ active deliveries before registering a checkout with `wade repo add`. `wade
 repo remove` also asks you to finish deliveries and stop running browser actions.
 
 Keep the private terminal link to yourself. Use `--no-open` to print it
-without launching the browser. Press Ctrl+C to
-stop the server and expire the link. Running actions continue. Open `wade ui`
-again to reach them.
+without launching the browser. The tab removes the key from the address
+and keeps an encrypted copy for reloads. To open a fresh tab, use the
+original link. You'll also need it after a reload if your browser blocks
+storage. Press Ctrl+C to stop the server and expire the link. Running
+actions continue. Open `wade ui` again to reach them.
 
 ### Fit work into your day
 

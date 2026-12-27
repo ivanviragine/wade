@@ -212,6 +212,11 @@ document.addEventListener("visibilitychange", () => recheck(RETURNED));
 addEventListener("focus", () => recheck(RETURNED));
 
 window.onhashchange = () => {
+  // Pasting the terminal link into a locked tab is a same-document navigation.
+  if (!linked() && location.hash && !location.hash.startsWith("#/")) {
+    location.reload();
+    return;
+  }
   arrive(render);
   resume();
 };

@@ -421,6 +421,8 @@ after checking the original launch, checkout and active child again.
 Keep cockpit templates in `templates/cockpit/` and reuse the packaged logo
 from `assets/wade.png`. Use plain text for provider
 data and never put a private link or a run payload in an HTTP log.
+Keep the cockpit bearer out of plaintext browser storage. Unreadable
+reload data must require the private link again.
 
 Project only run metadata into daily work through `services/daily_delivery.py`.
 `services/status_hints.py` owns verified task hints. `services/reminders.py`

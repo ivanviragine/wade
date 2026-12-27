@@ -14,7 +14,7 @@ from pathlib import Path
 
 import httpx
 
-from wade.git.checkout import snapshot
+from wade.git.checkout import is_github_repository, snapshot
 from wade.git.repo import GitError
 from wade.models.activity import Exclusions, Registration
 from wade.models.config import ProviderID, Tracker
@@ -344,7 +344,7 @@ def _linked_batches(
     yield active
 
     repo = facts.primary.repository
-    if not facts.historical or not repo or not repo.startswith("github.com/") or offline:
+    if not facts.historical or not repo or not is_github_repository(repo) or offline:
         return
     # Share the same page with the later GitHub refresh. Only follow links
     # still on that page, independent of the number of saved branches.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from wade.git.checkout import parse_origin_repository
+from wade.git.checkout import is_github_repository, parse_origin_repository
 from wade.git.repo import GitError
 
 
@@ -18,7 +18,25 @@ from wade.git.repo import GitError
     ],
 )
 def test_supported_origin_spellings(url: str) -> None:
-    assert parse_origin_repository(url) == "github.com/owner/repo"
+    repository = parse_origin_repository(url)
+    assert repository == "github.com/owner/repo"
+    assert is_github_repository(repository)
+
+
+@pytest.mark.parametrize(
+    "repository",
+    [
+        None,
+        "git.example/owner/repo",
+        "github.com.example/owner/repo",
+        "git.example/github.com/repo",
+        "github.com/owner",
+        "github.com//repo",
+        "github.com/owner/repo/extra",
+    ],
+)
+def test_only_github_repository_identities_enable_github(repository: str | None) -> None:
+    assert not is_github_repository(repository)
 
 
 @pytest.mark.parametrize(

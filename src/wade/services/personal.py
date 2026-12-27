@@ -145,6 +145,7 @@ def _tracker(
 ) -> Tracker | None:
     from wade.config.loader import ConfigError, is_delivery_data
     from wade.config.recipes import parse_settings
+    from wade.git.checkout import is_github_repository
 
     if project.provider:
         return project.provider
@@ -153,8 +154,7 @@ def _tracker(
             return parse_settings(contents).provider
         except ConfigError:
             raise PersonalError("Check the provider and project settings in .wade.yml.") from None
-    repository = origin()
-    return Tracker() if repository and repository.startswith("github.com/") else None
+    return Tracker() if is_github_repository(origin()) else None
 
 
 def settings_stamp(project: Registration) -> tuple[tuple[int, ...] | None, ...]:
