@@ -73,7 +73,9 @@ def launch(run_id: str) -> int:
                     flush=True,
                 )
             author = run.preview.recipe.writer
-            return AbstractAITool.get(author.tool).launch(
+            return runtime.interactive(
+                run,
+                AbstractAITool.get(author.tool),
                 working_dir=checkout,
                 model=author.model,
                 effort=runtime.effort(author),

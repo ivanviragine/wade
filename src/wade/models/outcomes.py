@@ -32,6 +32,11 @@ class Execution(Settings):
     blockers: int = 0
     advisory: int = 0
     source: Literal["crossby", "local", "panel", "missing"]
+    retry: bool = Field(False, exclude=True)
+    provider_seconds: float | None = Field(None, exclude=True)
+    fallback: RunUsage | None = Field(None, exclude=True)
+    panel_key: str | None = Field(None, exclude=True)
+    provider_outcome: str | None = Field(None, exclude=True)
     usage: RunUsage | None = None
     sessions: Sessions | None = None
 

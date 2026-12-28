@@ -1104,3 +1104,23 @@ def test_knowledge_publication_in_a_fresh_integration_clone(
     assert report["main_commit"] == published
     assert report["effective_base_commit"] == run.start
     assert [item["publication"] for item in report["entries"]] == ["integrated", "branch-local"]
+
+
+def test_unchanged_review_retry_in_next_round_keeps_its_cost(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paid = response(PASS).model_copy(
+        update={"usage": api.UsageReport(source="test", reported_cost_usd=0.18)}
+    )
+    host.review.side_effect = [api.AskError("No result"), paid]
+    fake_writer(host.root, monkeypatch, f"echo first > fix.py\n{SUBMIT} > ../first\n")
+    assert "No result" in invoke("implement", "42")
+    assert "Allow one more" in invoke("resume", "42")
+    assert "Ready for review" in invoke("resume", "42")
+    run = host.saved()
+    first, second = [a for a in run.attempts if a.stage == "implementation_review"]
+    assert first.round == 1 and second.round == 2
+    assert first.material == second.material and second.retry_of == first.id
+    receipt = json.loads(invoke("stats", "--by-task", "--offline", "--json"))
+    assert receipt["groups"][0]["retry_usd"] == "0.18"
+    assert receipt["reported_usd"] == "0.18"

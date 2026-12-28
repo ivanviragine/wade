@@ -219,6 +219,11 @@ class Attempt(BaseModel):
     assessment: Assessment | None = None
     docs_valid: bool | None = None
     usage: RunUsage | None = None
+    provider_outcome: str | None = Field(None, exclude_if=lambda v: v is None)
+    provider_seconds: float | None = Field(
+        None, ge=0, allow_inf_nan=False, exclude_if=lambda v: v is None
+    )
+    retry_of: str | None = Field(None, exclude_if=lambda v: v is None)
 
 
 class ProposedTask(Settings):

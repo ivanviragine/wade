@@ -156,7 +156,9 @@ def converse(plan: PlanRun) -> None:
                 raise DeliveryError("Unexpected plan submission event.")
             submitted = True
 
-    code = adapter.launch(
+    code = runtime.interactive(
+        plan,
+        adapter,
         working_dir=plan.checkout,
         prompt=None if deferred else prompt,
         model=person.model,
@@ -222,4 +224,5 @@ def generate(plan: PlanRun) -> PlanInput | None:
     except (PlanModeLaunchError, PlanSessionError) as exc:
         raise DeliveryError(f"Plan session stopped. {exc}") from exc
     finally:
+        runtime.read_interactive(plan, attempt)
         runtime.finish(plan, attempt)

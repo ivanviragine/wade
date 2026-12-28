@@ -1552,9 +1552,19 @@ Only explicit `standup --plan` entries become commitments.
 
 ```bash
 wade stats
+wade stats --by-task --offline
+wade stats --by-pr --json
 wade stats --repo payments --offline
 wade stats --json
 ```
+
+The task and PR reports also show non-draft deliveries by UTC publication
+day, work kind, complexity, recipe revision, routes and price basis. Compare
+median and nearest-rank p90 USD and seconds within each group. Shared work,
+unknown models, incomplete or conflicting prices and mixed bases stay in
+the receipt but are excluded from these comparisons. Check the sample size
+and exclusion counts before drawing conclusions. Session readings appear
+separately and never increase invocation spend.
 
 Use the current repository or a registered alias. WADE groups runs from
 its linked checkouts by kind of work, starting complexity and whether a
@@ -1574,8 +1584,22 @@ a PR remain visible. **Approvals** counts recorded decisions beyond launch.
 feedback push. A changed head alone doesn't tell you why someone changed it.
 
 Read costs as reported subtotals in USD. A missing price stays unknown.
-WADE flags partial panel totals when some tools reported no price. Even
-when every tool reported a price, a panel may lack per-turn coverage.
+Use the task and PR views separately. Each counts a shared execution once,
+with a separate bucket when more than one identity claims it. A retry or
+unsuccessful amount is part of the reported subtotal. JSON includes stage
+and alternative costs, provider outcomes, token counts, elapsed time from
+first to last execution and the sum of available provider durations.
+The Usage page offers the same breakdown. Missing prices, historical panel
+totals with unknown turn coverage and cumulative sessions stay visible.
+With a compatible Crossby build, a Claude launch or an existing Codex
+SessionStart hook can supply a session snapshot. WADE never uses the newest
+session in a checkout to infer spend.
+
+Comitia integration version 1 binds one approved external run to the
+checked material and a stable document origin. Decision debates provide
+advice. Findings require completed participants and all declared outputs.
+Magoo reports its initial review separately from later discussions.
+Older reports remain readable with unknown coverage.
 The median covers completed runs with timing evidence, including time
 spent parked. Compare sample sizes and gaps before drawing conclusions.
 Use `--json` for individual attempts, rounds, focused checks, outcomes,

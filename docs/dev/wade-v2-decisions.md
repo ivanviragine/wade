@@ -1222,3 +1222,20 @@ precedence and lens semantics in one place. No draft paths, instructions
 or tool access definitions enter the picker. A missing or older installation
 leaves manual entry available. The saved profile is still only a name.
 The launch check against the delivery base remains authoritative.
+
+## Task and PR receipts
+
+An attempt can appear in several saved runs. Build receipts from visible
+executions after applying the same exclusions as statistics. Use the exact
+tracker scope or PR identity for attribution. Keep local and shared readings
+separate until the amount's invocation scope is known. Show a session
+snapshot without adding it to a subtotal. Crossby owns native launch identity
+and reading. The controller accepts only a session receipt matching this
+attempt, checkout, tool and run.
+
+External panels own the measurements for their participants. Count a
+frozen panel segment once. Keep the native approval and evidence independent
+of measurement availability. Comitia v2 binds the approved plan and one
+launch key to a local run so a lost response is recoverable after deleting
+the temporary file. A separate stable document origin supports rechecks
+on later revisions. Legacy reports retain their own path-based verifier.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock
@@ -69,6 +70,15 @@ def test_real_crossby_join_failed_retry_interruption_and_shared_attempt(
     assert [a.outcome for a in report.attempts] == ["failed", "succeeded", "interrupted"]
     assert [a.source for a in report.attempts] == ["crossby", "crossby", "missing"]
     assert report.comparisons[0].attempts == 3
+    receipt = json.loads(invoke("stats", "--by-task", "--offline", "--json"))
+    assert receipt["reported_usd"] == "0.18"
+    assert receipt["groups"][0]["direct"] == 3
+    assert receipt["groups"][0]["direct_priced"] == 2
+    assert "direct priced" in invoke("stats", "--by-task", "--offline")
+    assert (
+        json.loads(invoke("stats", "--by-pr", "--offline", "--json"))["groups"][0]["bucket"]
+        == "unassigned"
+    )
     text = invoke("stats")
     assert "same input" not in report.model_dump_json() and "n=2" in text
     assert "\\n" not in text and "0.1800" in text and "cost for 1/3" in text
@@ -143,7 +153,7 @@ def test_missing_sources_and_excluded_work(
     monkeypatch.setattr(api, "query_usage_attempts", Mock(side_effect=api.UsageHistoryError()))
     report = stats("--repo", str(run.root), "--offline")
     read.assert_not_called()
-    assert report.totals.reported_usd == 0 and report.totals.missing_cost == 1
+    assert report.totals.reported_usd is None and report.totals.missing_cost == 2
     assert report.totals.missing_outcome == 1 and not report.samples[0].downstream
     assert "Crossby" in " ".join(report.gaps)
     assert "GitHub unavailable" in " ".join(stats("--repo", str(run.root)).gaps)

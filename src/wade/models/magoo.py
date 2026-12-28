@@ -119,6 +119,7 @@ class History(BaseModel):
     recipe: str
     prior: int | None
     target: Target
+    usage_summary_v1: object = None
     usage: Sessions | None = None
 
 
