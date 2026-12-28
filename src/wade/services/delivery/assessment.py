@@ -158,7 +158,7 @@ def _crossby(
             _prompt(run, stage, paths, docs, prior, patch),
             number=number,
             focused=prior is not None,
-            readable_dirs=(patch.parent,),
+            attachments=(patch, patch.with_name("corrections.diff")) if run.feedback else (patch,),
         )
 
 

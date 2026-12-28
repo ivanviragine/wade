@@ -421,3 +421,16 @@ def test_complete_bound_report_survives_launcher_exit(tmp_path, monkeypatch, exi
     assert attempt.outcome == "succeeded" and attempt.comitia.run_id == 1
     comitia.recover(plan, "resume")
     launched.assert_called_once()
+
+
+def test_review_material_uses_patch_bytes_and_prompt(tmp_path):
+    def key(folder, change, task="check"):
+        folder.mkdir(exist_ok=True)
+        diff = folder / "candidate.diff"
+        diff.write_bytes(change)
+        return runtime._material(f"{task} {diff}", (diff,))
+
+    original = key(tmp_path / "one", b"change")
+    assert key(tmp_path / "two", b"change") == original
+    assert key(tmp_path / "two", b"changed") != original
+    assert key(tmp_path / "two", b"change", "new") != original

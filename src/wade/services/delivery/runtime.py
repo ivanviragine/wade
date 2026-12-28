@@ -192,7 +192,7 @@ def review(
     *,
     number: int,
     focused: bool = False,
-    readable_dirs: tuple[Path, ...] = (),
+    attachments: tuple[Path, ...] = (),
 ) -> Assessment:
     return ask(
         run,
@@ -202,8 +202,17 @@ def review(
         Assessment,
         number=number,
         focused=focused,
-        readable_dirs=readable_dirs,
+        attachments=attachments,
     )
+
+
+def _material(prompt: str, attachments: tuple[Path, ...]) -> str:
+    # Temporary patch directories change between review rounds. Compare the
+    # exact prompt and patch contents without making that location a new review.
+    for path in attachments:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        prompt = prompt.replace(str(path), f"{path.name}@{digest}")
+    return hashlib.sha256(prompt.encode()).hexdigest()
 
 
 def ask(
@@ -215,9 +224,10 @@ def ask(
     *,
     number: int = 0,
     focused: bool = False,
-    readable_dirs: tuple[Path, ...] = (),
+    attachments: tuple[Path, ...] = (),
 ) -> _Response:
     """Record each read-only provider call with its own role and schema."""
+    readable_dirs = tuple(dict.fromkeys(path.parent for path in attachments))
     req = request(person, run.checkout, prompt, readable_dirs=readable_dirs, schema=schema)
     check_review(req)
     head: str | None
@@ -238,7 +248,7 @@ def ask(
         scope=scope,
         explanation=explanation,
         participant=person,
-        material=hashlib.sha256(prompt.encode()).hexdigest(),
+        material=_material(prompt, attachments),
         round=number,
         focused=focused,
     )
@@ -250,7 +260,8 @@ def ask(
             and a.material == attempt.material
             and a.participant == person
             and a.head == head
-            and a.round == number
+            and a.focused == focused
+            and a.explanation == explanation
             and a.scope == scope
             and a.base == base
         ),
