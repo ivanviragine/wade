@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.1.0](https://github.com/ivanviragine/wade/compare/v2.0.0...v2.1.0) (2026-12-28)
+
+
+### Features
+
+* **cockpit:** add task filters, guided tracker setup and recipe previews ([#690](https://github.com/ivanviragine/wade/issues/690)) ([14e7f17](https://github.com/ivanviragine/wade/commit/14e7f17b6b3ffcb55fa4f74443d80dfa1c30ce8c))
+
 ## [2.0.0](https://github.com/ivanviragine/wade/compare/v1.11.0...v2.0.0) (2026-12-28)
 
 WADE 2.0 brings everyday work and reviewed delivery together. Start a fix in
