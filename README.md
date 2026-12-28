@@ -867,6 +867,17 @@ permission settings alone. A separate clone or submodule needs its own
 registration. For a submodule or a checkout created with `--separate-git-dir`,
 register its primary checkout first so WADE can find its linked worktrees.
 
+After moving or upgrading WADE, run `wade repo add .` again in a registered
+checkout with hooks enabled. This refreshes the shared hooks and skills
+using the installation you ran. To enable collection and refresh just the
+hooks, use `wade activity on`.
+
+Codex and Claude Code use **WADE · Loading workspace context**, **WADE ·
+Recording activity** and **WADE · Checking task updates**. In Codex, review
+changed commands in **Settings → Hooks** or `/hooks`. Codex skips untrusted
+hooks until you approve them. Cursor identifies the hooks by their
+`wade.hooks.activity cursor` commands.
+
 If a tool's JSON settings contain duplicate keys, WADE names the file and
 leaves it untouched. Combine the duplicate entries before retrying hook
 setup with `wade repo add . --hooks`. Other tools can still register.

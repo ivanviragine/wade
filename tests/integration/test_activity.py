@@ -196,6 +196,12 @@ def test_refresh_personal_skills_updates_the_approved_interpreter(
     cli("repo", "add")
     for item in home.glob(".*/skills/wade*/SKILL.md"):
         assert shlex.quote(updated) in item.read_text()
+    cursor = json.loads((home / ".cursor/hooks.json").read_text())
+    assert cursor["version"] == 1
+    for entries in cursor["hooks"].values():
+        (handler,) = entries
+        assert set(handler) == {"command", "timeout"}
+        assert shlex.split(handler["command"])[0] == updated
     assert (home / "Codex settings/hooks.json").is_file()
     assert file.is_file()
 
@@ -649,6 +655,77 @@ def test_patch_line_endings_keep_exclusions_and_edits_in_their_project(home: Pat
     )
     assert [event.paths for event in events()] == [("visible",)]
     assert "secret.env" not in "".join(p.read_text() for p in (home / ".wade").rglob("*.json"))
+
+
+@pytest.mark.parametrize("host", ["claude", "codex"])
+@pytest.mark.parametrize("move", [False, True])
+def test_refresh_names_old_hooks_in_place_and_keeps_other_handlers(
+    home: Path, monkeypatch: pytest.MonkeyPatch, host: str, move: bool
+) -> None:
+    folder = home / "Codex settings"
+    folder.mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(folder))
+    config = folder / "config.toml"
+    config.write_text("[features]\nhooks = true\n")
+    with monkeypatch.context() as old:
+        if move:
+            old.setattr(sys, "executable", str(home / "old WADE's python"))
+        cli("repo", "add")
+    path = folder / "hooks.json" if host == "codex" else home / ".claude/settings.json"
+    settings = json.loads(path.read_text())
+    labels = {
+        "SessionStart": "WADE · Loading workspace context",
+        "PostToolUse": "WADE · Recording activity",
+        "Stop": "WADE · Checking task updates",
+    }
+    assert set(settings["hooks"]) == set(labels)
+    first = {"hooks": [{"type": "command", "command": "before"}]}
+    last = {"hooks": [{"type": "command", "command": "after"}]}
+    settings["description"] = "my settings"
+    for event, entries in settings["hooks"].items():
+        (row,) = entries
+        assert row["hooks"][0].pop("statusMessage") == labels[event]
+        # Simulate a pre-label registration and a duplicate from an earlier setup.
+        entries[:] = [first, row, row, last]
+    path.write_text(json.dumps(settings))
+    assert "Settings → Hooks or /hooks" in cli("activity", "on")
+    refreshed = json.loads(path.read_text())
+    assert refreshed["description"] == "my settings"
+    assert config.read_text() == "[features]\nhooks = true\n"
+    installed = next(i for i in personal.registry().installed if i.host == host)
+    assert shlex.split(installed.command)[0] == sys.executable
+    for event, entries in refreshed["hooks"].items():
+        before, row, after = entries
+        assert (before, after) == (first, last)
+        (handler,) = row["hooks"]
+        assert handler["statusMessage"] == labels[event]
+        assert shlex.split(handler["command"])[0] == sys.executable
+        assert row.get("matcher") == (installed.post_matcher if event == "PostToolUse" else None)
+    before_refresh = path.stat().st_ino
+    cli("repo", "add")
+    assert path.stat().st_ino == before_refresh
+    cli("activity", "off")
+    assert json.loads(path.read_text())["hooks"] == {event: [first, last] for event in labels}
+
+
+@pytest.mark.parametrize("settings_path", [".codex/hooks.json", ".claude/settings.json"])
+def test_opt_out_removes_legacy_rows_but_never_claims_a_custom_label(
+    home: Path, settings_path: str
+) -> None:
+    cli("repo", "add")
+    path = home / settings_path
+    settings = json.loads(path.read_text())
+    for entries in settings["hooks"].values():
+        entries[0]["hooks"][0].pop("statusMessage", None)
+    custom = settings["hooks"]["Stop"]
+    custom[0]["hooks"][0]["statusMessage"] = "My own command"
+    original = json.dumps(settings)
+    path.write_text(original)
+    result = runner.invoke(app, ["activity", "on"])
+    assert "modified WADE hook" in result.stderr
+    assert path.read_text() == original
+    cli("activity", "off")
+    assert json.loads(path.read_text()) == {"hooks": {"Stop": custom}}
 
 
 def test_manual_enrollment_leaves_existing_hooks_alone_and_updates_preserve_ownership(
