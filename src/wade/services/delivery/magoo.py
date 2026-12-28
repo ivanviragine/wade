@@ -177,14 +177,14 @@ def previous(attempts: list[Attempt] | tuple[Attempt, ...]) -> native.MagooRevie
 
 
 def _history(
-    root: Path, receipt: native.MagooReview, *, read_only: bool = False
+    root: Path, receipt: native.MagooReview, *, read_only: bool = False, timeout: int = 120
 ) -> native.History | None:
     # Magoo run numbers are scoped to a local repository. A number from a
     # different clone must never select an unrelated panel with the same ID.
     if not receipt.run_id or receipt.plan.root != str(root.resolve()):
         return None
     try:
-        result = _invoke(root, "report", str(receipt.run_id), "--usage-summary")
+        result = _invoke(root, "report", str(receipt.run_id), "--usage-summary", timeout=timeout)
         # The legacy command can write report files. Never run it from stats.
         legacy = result.returncode == 2 and not read_only
         if legacy:
@@ -220,12 +220,12 @@ def _capture(receipt: native.MagooReview, row: native.History) -> None:
             receipt.sessions = legacy
 
 
-def refresh(root: Path, receipt: native.MagooReview) -> ReviewDetails | None:
+def refresh(root: Path, receipt: native.MagooReview, *, timeout: int = 20) -> ReviewDetails | None:
     """Match a new discussion snapshot to the exact saved review without changing it."""
     sessions = receipt.sessions
     if not sessions or not sessions.summary:
         return None
-    row = _history(root, receipt, read_only=True)
+    row = _history(root, receipt, read_only=True, timeout=timeout)
     if not row or panel_usage(row.usage_summary_v1, "magoo", row.run) != sessions:
         return None
     latest = magoo_usage.details(row, sessions)

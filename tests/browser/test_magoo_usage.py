@@ -27,7 +27,7 @@ def test_magoo_usage(host: Host, panel: Path, tab: Any, monkeypatch: pytest.Monk
         review = web.locator("summary:visible", has_text="Magoo review 51 · revision 25")
         review.click()
         entry = review.locator("..")
-        expect(entry).to_contain_text("$0.0000 · 1/1 priced")
+        expect(entry).to_contain_text("$0.0000 · 1/1 priced · 0/1 timed")
         expect(entry).to_contain_text("4.0s (4/4 timed)")
         expect(entry).to_contain_text("2 claims · 0 confirmed · 2 dropped")
         expect(entry).to_contain_text("$0.1200 across 3 priced reviews")

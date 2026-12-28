@@ -1572,9 +1572,10 @@ individual metrics under `groups[].lines[].magoo`.
 
 The cockpit and ordinary reports use the saved snapshot. To include later
 discussions in the display, use `--refresh-magoo` with either breakdown
-without `--offline`. WADE reads local reports for visible reviews with a
-matching frozen summary. It never adds discussions to task or PR totals
-or rewrites saved receipts. A new review round with `--prior` still counts
+without `--offline`. WADE checks visible reviews with a matching frozen
+summary, newest first. It spends up to 20 seconds reading local Magoo
+reports and uses saved data for the rest. It never adds discussions to task
+or PR totals or rewrites saved receipts. A new review round with `--prior` still counts
 as its own review. Earlier versions of Magoo can supply a legacy subtotal
 without phase details.
 

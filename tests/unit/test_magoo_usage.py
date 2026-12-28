@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from wade.models.magoo import History, MagooReview, Preview, Target
+from wade.services import outcomes
 from wade.services.delivery import magoo
 
 
@@ -161,3 +162,33 @@ def test_refresh_matches_checkout_target_and_saved_snapshot(tmp_path, monkeypatc
     row.target = row.target.model_copy(update={"checkout_revision": "wrong"})
     call.return_value = CompletedProcess([], 0, row.model_dump_json())
     assert not magoo.refresh(tmp_path, receipt)
+
+
+def test_refresh_spends_one_deadline_on_recent_reviews_and_keeps_saved_data(
+    tmp_path, monkeypatch, receipt, row
+):
+    magoo._capture(receipt, row)
+    attempts = {i: Mock(id=i, started=i, panel_key=None) for i in ("a", "b", "c")}
+    panels = {i: receipt.model_copy(update={"run_id": n}) for n, i in enumerate(attempts, 1)}
+    clock = Mock()
+    clock.monotonic.side_effect = [100, 101, 119, 120]
+    monkeypatch.setattr(outcomes, "time", clock)
+    read = Mock(return_value=CompletedProcess([], 1, ""))
+    monkeypatch.setattr(magoo, "_invoke", read)
+    saved = attempts.copy()
+    gaps = []
+    outcomes._refresh_magoo(tmp_path, attempts, panels, gaps)
+    assert [(c.args[2], c.kwargs["timeout"]) for c in read.call_args_list] == [("3", 19), ("2", 1)]
+    assert attempts == saved
+    assert "saved" in gaps[-1] and "20 seconds" in gaps[-1]
+
+
+@pytest.mark.parametrize("metric,amount", [("reported_cost_usd", "0"), ("input_tokens", "800")])
+def test_inconsistent_phase_total_does_not_replace_review(receipt, row, metric, amount):
+    row.phases["reviewer"]["metrics"] = {
+        **row.phases["reviewer"]["metrics"],
+        metric: {**row.phases["reviewer"]["metrics"][metric], "amount": amount},
+    }
+    magoo._capture(receipt, row)
+    assert receipt.sessions.reported_cost_usd == 0.0001
+    assert receipt.details.phases == {}

@@ -43,8 +43,9 @@ def _activity(name: str, row: Activity) -> None:
     n = row.calls if row.calls is not None else "?"
     metrics = [f"{_money(price.amount)} · {price.reported}/{n} priced"]
     seconds = row.metrics.get("duration_seconds")
-    if seconds and seconds.amount is not None:
-        metrics.append(f"{seconds.amount:.1f}s ({seconds.reported}/{n} timed)")
+    if seconds:
+        timed = f"{seconds.reported}/{n} timed"
+        metrics.append(f"{seconds.amount:.1f}s ({timed})" if seconds.amount is not None else timed)
     metrics.extend(
         [
             f"{row.unsuccessful} unsuccessful",

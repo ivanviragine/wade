@@ -1256,3 +1256,8 @@ checks the checkout, target, recipe, prior and exact frozen measurements.
 A later discussion can advance independently. It never changes the recorded
 price, approval, or saved data. Skip the legacy report fallback here because
 that command can write files.
+
+Give the entire Magoo refresh 20 seconds, checking the newest reviews
+first so a slow local report cannot delay every receipt. Keep zero timed
+calls distinct from a measured duration of zero. Omit phase breakdowns
+that contradict the saved totals and retain the original subtotal.

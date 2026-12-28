@@ -399,6 +399,25 @@ def _sample(
     )
 
 
+def _refresh_magoo(
+    root: Path, attempts: dict[str, Execution], panels: dict[str, MagooReview], gaps: list[str]
+) -> None:
+    """Spend one window on visible reviews, newest first. Never rewrite a saved receipt."""
+    deadline = time.monotonic() + 20
+    for call in reversed(statistics.distinct(list(attempts.values()))):
+        receipt = panels.get(call.id)
+        if not receipt:
+            continue
+        remaining = int(deadline - time.monotonic())
+        if remaining <= 0:
+            gaps.append("Stopped refreshing Magoo after 20 seconds. Using saved data.")
+            break
+        if latest := magoo.refresh(root, receipt, timeout=remaining):
+            attempts[call.id] = call.model_copy(update={"magoo": latest})
+        else:
+            gaps.append(f"Magoo run {receipt.run_id} · refresh unavailable. Using saved data.")
+
+
 def collect(
     repo: str | None = None, *, offline: bool = False, refresh_magoo: bool = False
 ) -> Statistics:
@@ -502,17 +521,8 @@ def collect(
                 if call and call.outcome == "succeeded" and option.problem is not None:
                     attempts[call.id] = call.model_copy(update={"outcome": "proposal_failed"})
 
-    # Read only visible, distinct reviews. Even an explicit refresh leaves the
-    # recorded original price and delivery evidence untouched.
     if panels:
-        for call in statistics.distinct(list(attempts.values())):
-            if receipt := panels.get(call.id):
-                if latest := magoo.refresh(root, receipt):
-                    attempts[call.id] = call.model_copy(update={"magoo": latest})
-                else:
-                    gaps.append(
-                        f"Magoo run {receipt.run_id} · refresh unavailable. Using saved data."
-                    )
+        _refresh_magoo(root, attempts, panels, gaps)
 
     # Use the same completed receipt for a stage's outcome and its cost, even if
     # a more recently saved run still has a stale copy of a shared attempt.

@@ -58,12 +58,14 @@ function usageBreakdown(usage) {
 const amount = n => n == null ? "Unknown" : dollars(Number(n));
 
 function magooDetails({run, revision, phases, preview, impact, follow_up: later}) {
-  const list = el("details", "usage-entry", el("summary", "", "Magoo review " + run + " · revision " + revision));
+  const title = "Magoo review " + run + " · revision " + revision;
+  const list = el("details", "usage-entry", el("summary", "", title));
   function activity(name, row) {
     const {reported_cost_usd: price, duration_seconds: time} = row.metrics;
     const n = row.uncertain == null ? "?" : row.returned + row.uncertain;
+    const timed = time && time.reported + "/" + n + " timed";
     list.append(muted([name, amount(price.amount), price.reported + "/" + n + " priced",
-      time?.amount == null ? null : Number(time.amount).toFixed(1) + "s (" + time.reported + "/" + n + " timed)",
+      time?.amount == null ? timed : Number(time.amount).toFixed(1) + "s (" + timed + ")",
       row.unsuccessful + " unsuccessful", row.refused + " refused", (row.uncertain ?? "?") + " uncertain"
     ].filter(Boolean).join(" · ")));
   }
@@ -83,7 +85,7 @@ function magooDetails({run, revision, phases, preview, impact, follow_up: later}
   if (later && (later.returned || later.uncertain !== 0 || later.refused)) {
     activity("Discussion at revision " + later.revision + " (excluded)", later);
   }
-  return list;
+  return list.childElementCount === 1 ? muted(title + " · No breakdown available") : list;
 }
 
 export async function showReport(project, target, id) {

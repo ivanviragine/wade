@@ -668,7 +668,7 @@ def test_receipts_snapshot_review_and_refresh_only_visible_discussion(
         "magoo" not in a and "summary" not in (a["sessions"] or {}) for a in default["attempts"]
     )
     text = invoke("stats", "--by-task", "--offline")
-    assert "baseline · $0.0000 · 1/1 priced" in text
+    assert "baseline · $0.0000 · 1/1 priced · 0/1 timed" in text
     assert "Historical median · 4.1s across 4 reviews · $0.1200 across 3 priced reviews" in text
     assert "Discussion" not in text
     flag = "--refresh-magoo"
@@ -685,6 +685,8 @@ def test_receipts_snapshot_review_and_refresh_only_visible_discussion(
     assert group["panel_usd"] == "0.15001" and group["panels"] == 1
     (line,) = [line for line in group["lines"] if line["panel"]]
     assert line["magoo"]["follow_up"]["metrics"]["reported_cost_usd"]["amount"] == "3.99"
+    timing = line["magoo"]["phases"]["baseline"]["metrics"]["duration_seconds"]
+    assert timing["amount"] is None and timing["reported"] == 0
     assert line["magoo"]["impact"]["dropped_claims"] == 2
     assert line["panel_priced"] == line["panel_calls"] == 5
     assert json.loads(calls.read_text()[len(before) :]) == [

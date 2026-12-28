@@ -266,5 +266,8 @@ if mode == "usage":
             rechecked={},
         ),
     )
+    # Magoo supplies explicit coverage even when a phase lacks timing data.
+    history["phases"]["baseline"]["metrics"]["duration_seconds"].update(amount=None, reported=0)
+    history["usage_summary_v1"]["metrics"]["duration_seconds"].update(amount="4", reported=4)
 (home / str(number)).write_text(json.dumps(history))
 emit(result, code)

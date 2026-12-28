@@ -46,7 +46,8 @@ def _activity(value: object, review: Summary, name: str) -> Activity | None:
             metrics={
                 k: v
                 for k, v in part.metrics.items()
-                if _UNITS.get(k) == v.unit and (v.reported or k == "reported_cost_usd")
+                if _UNITS.get(k) == v.unit
+                and (v.reported or k in {"reported_cost_usd", "duration_seconds"})
             },
         )
     except ValueError:
@@ -57,9 +58,18 @@ def _within_review(result: ReviewDetails, review: Summary) -> bool:
     # Some phases may be absent or unsupported. The ones we show must fit
     # inside the sealed review, even when only some calls reported a price.
     phases = result.phases.values()
-    charges = [phase.metrics["reported_cost_usd"] for phase in phases]
-    cost = review.metrics["reported_cost_usd"]
     try:
+        for name, total in review.metrics.items():
+            readings = [p.metrics[name] for p in phases if name in p.metrics]
+            if not readings:
+                continue
+            count = sum(m.reported for m in readings)
+            amount = sum((m.amount or Decimal(0) for m in readings), Decimal(0))
+            if count > total.reported or amount > (total.amount or 0):
+                return False
+            # With complete coverage, there are no more readings to explain a difference.
+            if count == total.reported and amount != (total.amount or 0):
+                return False
         return (
             sum(p.returned for p in phases) <= review.returned
             and sum(p.refused for p in phases) <= review.refused
@@ -67,8 +77,6 @@ def _within_review(result: ReviewDetails, review: Summary) -> bool:
                 review.uncertain is None
                 or sum(p.uncertain or 0 for p in phases) <= review.uncertain
             )
-            and sum(c.reported for c in charges) <= cost.reported
-            and sum((c.amount or Decimal(0) for c in charges), Decimal(0)) <= (cost.amount or 0)
         )
     except DecimalException:
         return False
