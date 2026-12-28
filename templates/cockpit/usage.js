@@ -55,6 +55,37 @@ function usageBreakdown(usage) {
   return panel;
 }
 
+const amount = n => n == null ? "Unknown" : dollars(Number(n));
+
+function magooDetails({run, revision, phases, preview, impact, follow_up: later}) {
+  const list = el("details", "usage-entry", el("summary", "", "Magoo review " + run + " · revision " + revision));
+  function activity(name, row) {
+    const {reported_cost_usd: price, duration_seconds: time} = row.metrics;
+    const n = row.uncertain == null ? "?" : row.returned + row.uncertain;
+    list.append(muted([name, amount(price.amount), price.reported + "/" + n + " priced",
+      time?.amount == null ? null : Number(time.amount).toFixed(1) + "s (" + time.reported + "/" + n + " timed)",
+      row.unsuccessful + " unsuccessful", row.refused + " refused", (row.uncertain ?? "?") + " uncertain"
+    ].filter(Boolean).join(" · ")));
+  }
+  for (const [name, row] of Object.entries(phases)) activity(label(name), row);
+  if (preview) {
+    const cost = preview.usd == null ? "" : " · " + amount(preview.usd) + " across " + preview.cost_samples + " priced reviews";
+    list.append(muted("Historical median · " + Number(preview.seconds).toFixed(1) + "s across " + preview.samples + " reviews" + cost));
+  }
+  if (impact) {
+    list.append(muted(impact.claims + " claims · " + impact.confirmed_claims + " confirmed · " +
+      impact.dropped_claims + " dropped · " + impact.withheld + " findings withheld"));
+    for (const [name, counts] of [["Findings", impact.findings], ["Rechecked", impact.rechecked]]) {
+      const values = Object.entries(counts).map(([status, count]) => count + " " + status);
+      if (values.length) list.append(muted([name, ...values].join(" · ")));
+    }
+  }
+  if (later && (later.returned || later.uncertain !== 0 || later.refused)) {
+    activity("Discussion at revision " + later.revision + " (excluded)", later);
+  }
+  return list;
+}
+
 export async function showReport(project, target, id) {
   try {
     const batch = state.reports;
@@ -90,7 +121,6 @@ export async function showReport(project, target, id) {
         if (!receipts.length) continue;
         const section = el("details", "usage-entry");
         section.append(el("summary", "", kind === "pr" ? "By pull request" : "By task"));
-        const amount = n => n == null ? "Unknown" : dollars(Number(n));
         for (const r of receipts) {
           const name = r.task ? r.task.provider + " · " + r.task.scope + " · " + r.task.task_id
             : r.pr ? r.pr.repository + "#" + r.pr.number : label(r.bucket);
@@ -100,9 +130,13 @@ export async function showReport(project, target, id) {
               r.incomplete_panels + " with incomplete or unknown coverage"),
             muted("Direct " + amount(r.direct_usd) + " · Panels " + amount(r.panel_usd) +
               " · Unsuccessful " + amount(r.unsuccessful_usd) + " · Retries " + amount(r.retry_usd)));
-          for (const line of r.lines) row.append(muted([label(line.stage), line.actor, label(line.outcome),
-            amount(line.reported_usd), line.basis, line.reason,
-            line.session_usd == null ? null : "Session only " + amount(line.session_usd)].filter(Boolean).join(" · ")));
+          for (const line of r.lines) {
+            row.append(muted([label(line.stage), line.actor, label(line.outcome),
+              amount(line.reported_usd), line.basis, line.reason,
+              line.panel_priced == null ? null : line.panel_priced + "/" + (line.panel_calls ?? "?") + " priced",
+              line.session_usd == null ? null : "Session only " + amount(line.session_usd)].filter(Boolean).join(" · ")));
+            if (line.magoo) row.append(magooDetails(line.magoo));
+          }
           section.append(row);
         }
         target.append(section);

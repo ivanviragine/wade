@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from wade.models.magoo_usage import ReviewDetails
 from wade.models.review_panel import Disagreement, Sessions
 
 
@@ -120,7 +121,11 @@ class History(BaseModel):
     prior: int | None
     target: Target
     usage_summary_v1: object = None
-    usage: Sessions | None = None
+    usage: object = None
+    phases: object = None
+    preview: object = None
+    impact: object = None
+    follow_up: object = None
 
 
 class Incomplete(BaseModel):
@@ -165,6 +170,7 @@ class MagooReview(BaseModel):
     blockers: tuple[str, ...] = ()
     disagreements: tuple[Disagreement, ...] = ()
     sessions: Sessions | None = None
+    details: ReviewDetails | None = Field(None, exclude_if=lambda v: v is None)
 
 
 class RecipeSeat(BaseModel):

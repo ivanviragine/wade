@@ -608,6 +608,9 @@ effort and lenses. The picker uses the installed Magoo CLI to read built-in,
 personal and committed recipes at the current checkout. Local draft paths
 stay in Magoo. If the CLI lacks recipe details you can still type a profile.
 The launch preview checks the actual base and applied settings.
+Use `magoo ui` in the same checkout to compare recipes and inspect lens
+coverage before selecting a profile. To trace a finding through the review,
+open the saved run with `magoo report 7 --open` using its actual run number.
 
 The default Magoo profile is `standard`. At launch, check the tools and
 maximum sessions per round. Selecting Magoo in both stages pays for two
@@ -1554,9 +1557,26 @@ Only explicit `standup --plan` entries become commitments.
 wade stats
 wade stats --by-task --offline
 wade stats --by-pr --json
+wade stats --by-pr --refresh-magoo
 wade stats --repo payments --offline
 wade stats --json
 ```
+
+With Magoo 0.24.0, expand a **Magoo review** under **Usage → By task** or
+**By pull request**, or use either breakdown above. Each phase shows its
+reported spend, priced and timed calls, failures, refusals and uncertainty.
+The phase amounts are already in the original review subtotal. Check claim
+and finding counts alongside the historical median and its sample size.
+The cost comparison requires full price coverage. Add `--json` to inspect
+individual metrics under `groups[].lines[].magoo`.
+
+The cockpit and ordinary reports use the saved snapshot. To include later
+discussions in the display, use `--refresh-magoo` with either breakdown
+without `--offline`. WADE reads local reports for visible reviews with a
+matching frozen summary. It never adds discussions to task or PR totals
+or rewrites saved receipts. A new review round with `--prior` still counts
+as its own review. Earlier versions of Magoo can supply a legacy subtotal
+without phase details.
 
 The task and PR reports also show non-draft deliveries by UTC publication
 day, work kind, complexity, recipe revision, routes and price basis. Compare

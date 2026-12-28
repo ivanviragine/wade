@@ -8,6 +8,7 @@ from crossby.models.usage_history import RunUsage
 from pydantic import AwareDatetime, Field
 
 from wade.models.continuity import PullRequestKey, TaskKey
+from wade.models.magoo_usage import ReviewDetails
 from wade.models.recipe import Settings, Stage
 from wade.models.review_panel import Sessions
 from wade.models.task import Complexity
@@ -36,6 +37,7 @@ class Execution(Settings):
     provider_seconds: float | None = Field(None, exclude=True)
     fallback: RunUsage | None = Field(None, exclude=True)
     panel_key: str | None = Field(None, exclude=True)
+    magoo: ReviewDetails | None = Field(None, exclude=True)
     provider_outcome: str | None = Field(None, exclude=True)
     usage: RunUsage | None = None
     sessions: Sessions | None = None
