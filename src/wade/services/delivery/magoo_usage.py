@@ -47,6 +47,7 @@ def _activity(value: object, review: Summary, name: str) -> Activity | None:
                 k: v
                 for k, v in part.metrics.items()
                 if _UNITS.get(k) == v.unit
+                and (follow or (k in review.metrics and review.metrics[k].unit == v.unit))
                 and (v.reported or k in {"reported_cost_usd", "duration_seconds"})
             },
         )
@@ -60,12 +61,16 @@ def _within_review(result: ReviewDetails, review: Summary) -> bool:
     phases = result.phases.values()
     try:
         for name, total in review.metrics.items():
-            readings = [p.metrics[name] for p in phases if name in p.metrics]
-            if not readings:
+            measured = [p for p in phases if name in p.metrics]
+            if not measured:
                 continue
-            count = sum(m.reported for m in readings)
-            amount = sum((m.amount or Decimal(0) for m in readings), Decimal(0))
-            if count > total.reported or amount > (total.amount or 0):
+            count = sum(p.metrics[name].reported for p in measured)
+            # Only calls outside these phases could supply a missing reading.
+            unseen = review.returned - sum(p.returned for p in measured)
+            if not count <= total.reported <= count + unseen:
+                return False
+            amount = sum((p.metrics[name].amount or Decimal(0) for p in measured), Decimal(0))
+            if amount > (total.amount or 0):
                 return False
             # With complete coverage, there are no more readings to explain a difference.
             if count == total.reported and amount != (total.amount or 0):

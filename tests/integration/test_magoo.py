@@ -125,6 +125,12 @@ def test_branch_and_pr_use_distinct_targets_and_budgets(site: GitHub, panel: Pat
         assert "0 blockers" in invoke(*command)
     assert len(reviews(panel)) == 2
 
+    # Both reports predate frozen summaries. They have no discussion to refresh.
+    calls = (panel / "calls").read_bytes()
+    refreshed = json.loads(invoke("stats", "--by-pr", "--refresh-magoo", "--json"))
+    assert (panel / "calls").read_bytes() == calls
+    assert not any("refresh unavailable" in gap for gap in refreshed["gaps"])
+
 
 def test_branch_repair_costs_a_full_round(
     host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch

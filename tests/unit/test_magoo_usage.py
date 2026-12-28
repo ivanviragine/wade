@@ -192,3 +192,29 @@ def test_inconsistent_phase_total_does_not_replace_review(receipt, row, metric, 
     magoo._capture(receipt, row)
     assert receipt.sessions.reported_cost_usd == 0.0001
     assert receipt.details.phases == {}
+
+
+@pytest.mark.parametrize("returned", [1, 2])
+def test_only_unseen_calls_can_supply_a_missing_price(receipt, row, returned):
+    # The full review has one priced call out of two. The reviewer has no prices.
+    phase = row.phases["reviewer"]
+    phase.update(returned=returned, outcomes={"succeeded": returned})
+    phase["metrics"] = {
+        "reported_cost_usd": dict(amount=None, reported=0, unit="USD"),
+    }
+    magoo._capture(receipt, row)
+    assert receipt.sessions.reported_cost_usd == 0.0001
+    assert bool(receipt.details.phases) == (returned == 1)
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_only_compare_phase_metrics_with_matching_units(receipt, row, missing):
+    metrics = dict(row.usage_summary_v1["metrics"])
+    if missing:
+        del metrics["input_tokens"]
+    else:
+        metrics["input_tokens"] = dict(amount="750", reported=2, unit="bytes")
+    row.usage_summary_v1["metrics"] = metrics
+    magoo._capture(receipt, row)
+    assert "input_tokens" not in receipt.details.phases["reviewer"].metrics
+    assert "input_tokens" in receipt.details.follow_up.metrics

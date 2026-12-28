@@ -1255,7 +1255,9 @@ Ordinary statistics and the cockpit use the saved snapshot. An explicit
 checks the checkout, target, recipe, prior and exact frozen measurements.
 A later discussion can advance independently. It never changes the recorded
 price, approval, or saved data. Skip the legacy report fallback here because
-that command can write files.
+that command can write files. Skip receipts without a frozen summary
+because they cannot identify a later discussion. This keeps older reviews
+from producing a warning apiece on every refresh.
 
 Give the entire Magoo refresh 20 seconds, checking the newest reviews
 first so a slow local report cannot delay every receipt. Keep zero timed

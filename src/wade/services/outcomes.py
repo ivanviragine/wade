@@ -406,7 +406,7 @@ def _refresh_magoo(
     deadline = time.monotonic() + 20
     for call in reversed(statistics.distinct(list(attempts.values()))):
         receipt = panels.get(call.id)
-        if not receipt:
+        if not receipt or not receipt.sessions or not receipt.sessions.summary:
             continue
         remaining = int(deadline - time.monotonic())
         if remaining <= 0:
