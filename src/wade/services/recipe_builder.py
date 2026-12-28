@@ -6,7 +6,7 @@ import shlex
 from pathlib import Path
 
 from wade.config.loader import ConfigError
-from wade.config.recipes import copy_recipe, resolve_recipe
+from wade.config.recipes import copy_recipe, diagram_recipe
 from wade.git.checkout import checkout_locations
 from wade.git.delivery import MissingBaseError
 from wade.models.cockpit_settings import CopyRecipe, Draft, DrawRecipe, PlanState, TryTask
@@ -22,7 +22,12 @@ from wade.utils.task_identity import TaskIdentityError
 
 
 def _settings(root: Path, request: Draft) -> DeliveryConfig:
-    return preferences.draft(root, Edit(revision=request.revision, patch=request.patch))
+    patch = request.patch
+    if isinstance(request, (DrawRecipe, CopyRecipe)):
+        # No tracker participates in a diagram or a copy. An unfinished connection
+        # still has to pass validation for a real task preview and when saving.
+        patch = {key: value for key, value in patch.items() if key != "provider"}
+    return preferences.draft(root, Edit(revision=request.revision, patch=patch))
 
 
 def _draw(root: Path, request: DrawRecipe) -> RecipeView:
@@ -31,17 +36,18 @@ def _draw(root: Path, request: DrawRecipe) -> RecipeView:
     try:
         config = _settings(root, request)
         required = config.project.required_reviews
-        recipe = resolve_recipe(
+        recipe, problem = diagram_recipe(
             config,
-            None,
-            explicit=request.recipe,
+            request.recipe,
             has_plan=request.plan == "accepted",
             use_brief=request.plan == "brief",
             estimate=request.complexity,
         )
     except ConfigError as exc:
         return RecipeView(problem=str(exc)[:1200], stages=workflow.outline(required))
-    return RecipeView(stages=workflow.draw(config, recipe))
+    return RecipeView(
+        problem=problem, needs_pr_review=bool(problem), stages=workflow.draw(config, recipe)
+    )
 
 
 def respond(root: Path, request: DrawRecipe | CopyRecipe) -> RecipeView | RecipeCopy:

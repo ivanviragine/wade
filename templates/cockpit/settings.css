@@ -71,6 +71,12 @@
 .model-bar {align-items:end; gap:12px}
 .model-bar .form-field {flex:1 1 200px}
 .native-tags {gap:6px}
+.status-aliases {display:grid; gap:6px; grid-template-columns:minmax(0,1fr)}
+.status-aliases .native-tags:empty {display:none}
+.status-alias {background:var(--leaf); color:var(--teal); font-size:13px; border-radius:7px; gap:6px;
+  padding:5px 8px; max-width:100%; overflow-wrap:anywhere}
+.status-alias:hover {background:var(--chip-hover)}
+.status-alias .icon {width:13px; height:13px}
 .form-grid {display:grid; grid-template-columns:minmax(0,1fr); gap:10px}
 .form-row {display:grid; grid-template-columns:minmax(118px,1fr) minmax(0,1.9fr) minmax(0,1.65fr);
   align-items:center; gap:15px}
@@ -81,6 +87,10 @@
 .new-recipe .form-field {flex:1 1 200px}
 .new-recipe button {flex:none; height:40px}
 /* A recipe drawn as a graph. graph.js measures the nodes and draws the edges between them. */
+.recipe-bar {display:flex; gap:14px; align-items:end; flex-wrap:wrap}
+.recipe-bar > :first-child {flex:1 1 445px}
+.recipe-bar .secondary {height:40px}
+.settings-feedback.problem .text-button {margin-top:8px}
 .flow-conditions {display:grid; gap:15px 20px; grid-template-columns:repeat(3,minmax(0,1fr))}
 .flow-conditions .combo {width:100%}
 .settings-content p:empty,.flow-result:empty {display:none}
@@ -295,11 +305,56 @@
 .plan-form .actions {margin:4px 0}
 .plan-form > h2 + .meta {margin:8px 0 10px}
 .plan-text {max-height:560px; margin-top:8px}
-.task-filters {display:flex; flex-wrap:wrap; align-items:flex-end; gap:14px 20px}
-.task-filters > .form-field {flex:1 1 200px; margin:0}
+.task-tools {padding:18px 22px}
+.task-tools .task-expand {display:none}
+.task-filters,.task-facets {display:flex; flex-wrap:wrap; align-items:flex-end; gap:14px 18px}
+.task-filters > .form-field {flex:1 1 135px; margin:0}
+.task-filters > .form-field:nth-child(2) {flex:3 1 250px}
 .task-filters > div.form-field {flex-direction:row; align-items:flex-end}
 .task-filters > div.form-field .form-field {flex:1}
-.task-filters input,.task-filters select {width:100%}
+.task-facets:not(:empty) {margin-top:14px; padding-top:14px; border-top:1px solid var(--row-line)}
+.task-facets > .form-field {flex:1 1 128px}
+.task-facets .text-button {margin:0; min-height:40px}
+.task-facets .field-name,.task-filters .field-name {font-size:13px; color:var(--sub)}
+.task-results {font-size:14px; color:var(--sub); margin:0 2px 10px; flex-wrap:wrap}
+.task-results strong {color:var(--ink); font-weight:620}
+.task-results .muted,.task-results .text-button {margin:0}
+.task-columns {display:grid; grid-template-columns:minmax(0,1fr) 15% 11% 11% 11% 18px;
+  align-items:center; gap:12px; padding:15px 20px; overflow-wrap:anywhere}
+.task-head {color:var(--sub); background:var(--hover); font-size:12px; font-weight:650;
+  padding-block:10px; border-radius:15px 15px 0 0; border-bottom:1px solid var(--row-line)}
+.task-list .work {border-radius:0}
+.task-list .work:last-child {border-radius:0 0 15px 15px}
+.task-list .meta {margin-top:6px}
+.task-status,.task-priority {display:inline-flex; align-items:center; gap:6px; width:fit-content;
+  max-width:100%; font-weight:600; font-size:12.5px}
+.task-status::before {content:""; width:7px; height:7px; flex:none; background:currentColor; border-radius:50%}
+.task-priority {background:transparent}
+.task-priority::before {content:""; width:10px; height:11px; flex:none; background:currentColor;
+  clip-path:polygon(0 0,100% 0,75% 32%,100% 65%,15% 65%,15% 100%,0 100%)}
+.task-date,.task-empty {font-size:13px; font-variant-numeric:tabular-nums; color:var(--sub)}
+.task-empty {color:var(--muted)}
+.task-date.overdue {color:var(--red); font-weight:600}
+.task-date.overdue > :last-child {display:block; font-weight:450; font-size:12px}
+.task-list .date-caption {position:absolute; width:1px; height:1px; clip-path:inset(50%)}
+@media(max-width:800px) {
+  .task-head,.task-list .task-empty {display:none}
+  .work.task-columns {display:flex; flex-wrap:wrap; gap:8px 14px; padding:16px}
+  .task-list .summary {flex-basis:100%}
+  .task-list .date-caption {position:static; width:auto; height:auto; clip-path:none}
+  .task-date.overdue > :last-child {display:inline; margin-left:5px}
+}
+@media(max-width:560px) {
+  .task-tools {padding:14px}
+  .task-tools .task-expand:has(+ .task-facets:not(:empty)) {display:flex; margin-top:12px}
+  .task-expand[aria-expanded=false] + .task-facets {display:none}
+  .task-expand::after {content:"▾"}
+  .task-expand[aria-expanded=true]::after {content:"▴"}
+  .task-filters,.task-facets {gap:10px}
+  .task-filters > .form-field:nth-child(2) {order:-1; flex-basis:100%}
+  .task-filters .primary {order:-2}
+  .task-filters > .form-field:first-child {order:-3}
+}
 .list + .list,.muted + .list {margin-top:12px}
 .optional {margin:0}
 

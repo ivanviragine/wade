@@ -356,7 +356,9 @@ def test_clickup_filters_aliases_and_writes_only_the_verified_native_id(
     git(tracker, "commit", "-am", "Use team tracker")
     task = {
         "team_id": "team",
-        "list": {"id": "tray"},
+        "list": {"id": "tray", "name": "Payments"},
+        "due_date": "1800000000000",
+        "priority": {"id": "2"},
         "status": {"status": "Open"},
         "name": "Fix retries",
         "id": "01A/z",
@@ -392,6 +394,10 @@ def test_clickup_filters_aliases_and_writes_only_the_verified_native_id(
         [listed] = project_tasks.tasks(source, "open", 5)
     # People search for the workspace's own ID. A saved record keeps only the exact one.
     assert listed.custom_id == "PAY-142" and "PAY-142" not in listed.model_dump_json()
+    assert listed.native_status == "Open" and listed.list_name == "Payments"
+    assert listed.priority == "High"
+    assert listed.due == datetime.fromtimestamp(1800000000, UTC).astimezone().date()
+    assert "Payments" not in listed.model_dump_json()
     assert "002 depends on 01A/z" in invoke("task", "deps", "01A/z", "002")
     assert "01A/z" in invoke("task", "create", "--title", "Fix retries")
     assert post.call_args.args == ("/api/v2/list/tray/task",)

@@ -50,6 +50,7 @@ from wade.models.task import (
     TaskState,
     parse_complexity_from_body,
     parse_complexity_from_labels,
+    task_date,
 )
 from wade.providers.base import AbstractTaskProvider
 from wade.utils.filelock import file_lock
@@ -335,6 +336,8 @@ def _section_to_task(section: _Section) -> Task:
         title=section.title,
         body=section.body,
         state=state,
+        priority=section.meta.get("priority"),
+        due=task_date(section.meta.get("due")),
         complexity=parse_complexity_from_labels(labels) or parse_complexity_from_body(section.body),
         labels=labels,
         url=None,

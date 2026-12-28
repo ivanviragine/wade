@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from crossby.models.ai import AIToolID
-from pydantic import Field, JsonValue, StrictBool, TypeAdapter
+from pydantic import Field, JsonValue, SecretStr, StrictBool, TypeAdapter
 
 from wade.models.activity import Alias
 from wade.models.config import ProviderID
@@ -14,6 +14,7 @@ from wade.models.magoo import RecipeInfo
 from wade.models.preferences import Configuration, DirectoryQuery, ToolChoices
 from wade.models.project import StatusBoard
 from wade.models.recipe import Name, Recipes, Settings
+from wade.models.stage import WorkflowStage
 from wade.models.task import Complexity
 
 ProjectKey = Alias | Literal["."]
@@ -46,6 +47,7 @@ class Editor(Settings):
     magoo_recipes: tuple[RecipeInfo, ...] = ()
     confirmed: bool
     defaults: Recipes
+    outline: tuple[WorkflowStage, ...]
     stages: dict[str, tuple[str, ...]]
 
 
@@ -65,6 +67,7 @@ class Inspect(Selection):
 class LookupClickUp(Selection):
     action: Literal["clickup"]
     query: DirectoryQuery
+    token: SecretStr | None = Field(None, exclude=True, repr=False, min_length=1, max_length=4096)
 
 
 class LookupBoard(Selection):

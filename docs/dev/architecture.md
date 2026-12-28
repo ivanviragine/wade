@@ -146,7 +146,12 @@ assistant can use the same skill with no new session. See the
 
 The native drawer sends one bounded turn to `/api/chat` on an attended,
 online server. `services/ask_chat.py` reuses the filtered local and
-cached daily view. It offers the model one optional lookup through
+cached daily view. It removes the cache-only read's offline marker. It
+can report the last online failure for the same source, registration,
+exclusions, tracker and observation time. Daily reads start independent
+provider clocks after local inspection. `daily_sources.refresh_seconds`
+reads the operator's per-provider settings. It never reads a timeout from
+a target checkout. Chat offers the model one optional lookup through
 `project_tasks` and supplies the result in a second call. The Tasks page
 uses its project tracker. Other pages use the personal queue. Match
 reference indices to WADE's own work addresses. Every model call uses
@@ -337,7 +342,10 @@ requested scope. An unscoped launch also offers the primary checkout of
 the current directory. `templates/cockpit/settings.js` keeps a draft in
 the tab and sends a revision and a merge patch through `preferences`.
 Only an explicit lookup can read tracker choices. Offline mode skips
-lookups. The browser cannot choose a credential for a lookup. Settings and
+lookups. The browser can supply a temporary ClickUp token for the fixed
+directory endpoint. The token is excluded from serialization and never
+enters a settings patch. Only the default or a previously approved
+environment key can select a stored credential. Settings and
 registration changes run as jobs too, even offline or before a checkout is
 registered. The job rechecks the checkout and shows the exact change beside
 its question. An unattended server offers a command pinned to the
@@ -352,8 +360,12 @@ which always allows an unlisted one. Branches come from local refs. Comitia
 names its own recipes; Magoo cannot, so its profile is typed.
 
 The recipe builder draws a recipe and never decides one. `services/recipe_builder.py`
-merges the tab's draft in memory through `preferences.draft`, and `resolve_recipe`
-answers as it does for a launch. `services/delivery/workflow.py` names the stages
+merges the tab's draft in memory through `preferences.draft`. A drawing
+or copy ignores unfinished tracker changes. The shared resolver can return
+a diagram with an unassigned PR review. `resolve_recipe` refuses that launch.
+Setup, confirmation and `check-config` check automatic review requirements
+while inspection stays available to repair old files.
+`services/delivery/workflow.py` names the stages
 and the ways back in engine order. Add a stage or a repair path there when the
 engine gains one. If the resolver refuses a recipe, the page shows the reason and
 the bare stages. A way back names the stage that takes over in `to`, and

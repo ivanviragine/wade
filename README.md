@@ -189,16 +189,22 @@ primary checkout even when you launch from a linked worktree.
 
 1. In **Repository**, set the base branch, checks and required reviews.
 2. In **Task tracker**, choose GitHub Issues, ClickUp or Markdown. You can
-   connect an optional GitHub project board. For ClickUp, export
-   `CLICKUP_API_TOKEN` before launching WADE. Browse the workspace,
-   space and list or enter IDs. Keep the token out of the browser.
+   connect an optional GitHub project board. For ClickUp, paste a personal
+   API token and select **Connect ClickUp**, or choose **Use environment
+   token**. Pick a workspace, space and list in order. **Enter IDs manually**
+   also works offline. A pasted token is temporary and only browses lists
+   and statuses during setup. For regular task access, export
+   `CLICKUP_API_TOKEN` or your confirmed variable before launching WADE.
 3. Use **Task statuses** → **Load statuses** to see the actual column
-   or list choices. Map stages and set [status rules](#choose-when-to-move-tasks).
+   or list choices. Choose one **Destination** for each stage and add other
+   names under **Also recognize**. For example, both **Coding** and **Pairing**
+   can count as **In progress**. Pick each name or press Enter after typing it.
+   Select a name to remove it. Set [status rules](#choose-when-to-move-tasks).
    For example, map **In review** to **Peer review** and set **PR merged**
    to **Ready for QA** if QA still needs to sign off in ClickUp.
 4. In **AI & models**, choose a default tool and set a model and effort
    by complexity. **Use Crossby defaults** fills the selected tool's
-   rows. Under **Recipes**, map complexity to a named recipe and
+   rows. Under **Recipes** → **Edit recipe**, map complexity to a named recipe and
    [build your own](#build-a-recipe-in-the-browser).
    Models, effort levels, branches, loaded statuses and open tasks are
    dropdowns, here and on the other pages. The effort list follows the
@@ -699,9 +705,21 @@ shows its tool, model and round limit. Dashed lines lead back to the stage that
 takes over when something does not pass, such as a repair after a failed check
 or missing documentation. WADE adds those paths and the required checks itself.
 
+Recipes open in view mode. Explore a stage, switch recipes or try a different
+complexity and plan without changing settings. Choose **Edit recipe** or
+**Edit stage** to make changes. **View recipe** keeps any edits in the draft.
+
+If a stage says **Reviewer needed**, use **Set shared PR review** to choose
+reviewers, bots or Magoo for all recipes that inherit this setting. You can
+also edit a specific recipe's **PR review** stage. Listing an automatic bot
+in **Repository** only tells WADE that the bot runs on every push. Select it
+under **Bots** as well. If PR review is optional for your team, clear it under
+**Repository → Review requirements** and keep implementation review enabled.
+`wade check-config` and setup check the automatic recipe choices before use.
+
 To review implementations with Magoo in one kind of work:
 
-1. Enter a name such as `with-magoo`, choose `feature` under **Start from**
+1. Select **Edit recipe**. Enter a name such as `with-magoo`, choose `feature` under **Start from**
    and select **Create recipe**. A copy runs like its source. It keeps
    following your shared defaults for everything except what the source
    sets itself or a built-in does differently from `feature`, such as skipping
@@ -1041,6 +1059,10 @@ Use `--tool` to skip saving and try a tool with its own defaults. Add
 apply to the saved choice for one session. To replace that choice, run
 `wade config ask --tool TOOL` with the options you want to keep.
 In the cockpit, select **Ask WADE** on any page or press **⌘K** / **Ctrl+K**.
+Drag the left edge to resize the drawer. With that edge focused, use the
+arrow keys, Home or End. Phones use the full width. Chat reads Today's saved
+observations and reports the last matching refresh failure when available.
+Use **Refresh** for current pull requests and checks.
 Ask a follow-up, open a referenced item in Today or stop a reply. Close the
 drawer with **Esc** and reopen it on another page to continue. The chat and
 unsent drafts live in the tab until you start a new chat or reload.
@@ -1438,8 +1460,18 @@ If another tab changed a plan while you were editing it, WADE refuses the
 older version and shows your text and estimates beside the current one. The page doesn't
 offer `--publish-up-to`, which approves tasks before they exist.
 
-**Tasks** shows up to 50 open tasks per repository in the current view,
-straight from their trackers, with the latest change first. Choose one
+**Tasks** starts with 50 open tasks per repository, most recently updated first.
+Choose open, closed or all tasks. Search by title, exact ID, label or repository.
+Combine list, status, priority and due date filters. Sort by update, due date,
+priority, creation date or title. On a phone, expand **Filters and sort**.
+The count and filters apply to loaded tasks. **Load more** adds up to 50
+per repository, up to 250. **Clear filters** restores the default sort.
+
+Rows show tracker status, priority, due date and last update when available.
+GitHub issues use the configured board status for open cards, milestone due
+dates and priority labels such as `priority: high` or `P1`. ClickUp supplies
+its own status, priority and due date. Markdown tasks can include
+`priority: high` and `due: 2027-01-15` in the WADE metadata block. Choose one
 repository to get **Open by ID**, which reads any other task, such as `42` or
 `#42`. **New task** creates one after you confirm it. From a task you can **Start task** or **Plan first**.
 Open **Recipe and optional actions** to pick another recipe, skip planning
@@ -1480,7 +1512,12 @@ the first one counts. `wade resume` can answer the same delivery question.
 Each action runs in its own process. **Running** lists them at the top of
 every page, with the ones waiting for you first. Today and Tasks mark the work
 they belong to. An action that ends while you are elsewhere stays there until
-you open or dismiss it. The coding tool opens in a terminal inside the panel. You can reload, close the tab or stop `wade ui`
+you open or dismiss it. The coding tool opens in a **Live terminal** inside
+the panel. Click inside the terminal to type or use the arrow keys and Enter.
+If Codex offers an update during Plan startup, choose **Skip** to continue
+with the installed version. Crossby waits for your choice. If you choose
+to update and Codex exits, start a new session after the update finishes.
+You can reload, close the tab or stop `wade ui`
 and carry on later. **Finish session** closes a tool that has delivered its
 work and lets WADE continue. **Stop** ends the action and its tool, keeping
 your files. From a terminal, use:
@@ -1925,8 +1962,18 @@ explicit status checks continue while reminders are paused.
 
 #### Refresh coverage
 
-Each refresh starts with local work and shares a ten-second budget for
-collection. WADE checks the 25 most recently updated GitHub PRs and open
+Each repository gets ten seconds for GitHub and ten seconds for ClickUp.
+Local inspection happens separately. To change either limit, set
+`WADE_GITHUB_TIMEOUT_SECONDS` or `WADE_CLICKUP_TIMEOUT_SECONDS` before starting
+WADE. Each accepts whole seconds from 1 to 120. Other values use ten seconds.
+
+```sh
+WADE_GITHUB_TIMEOUT_SECONDS=25 WADE_CLICKUP_TIMEOUT_SECONDS=15 wade ui
+```
+
+A timeout means WADE stopped waiting. Coverage reports connection,
+authentication, permission and rate limit failures separately when the
+tracker identifies them. WADE checks the 25 most recently updated GitHub PRs and open
 issues, the first ClickUp task page and tasks linked to visible work. Older
 reports can miss PRs and reviews outside that window. Coverage shows partial
 results, failures and the time of a cached response. `--offline` skips

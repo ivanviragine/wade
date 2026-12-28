@@ -1,8 +1,9 @@
-"""Read tracker and PR facts under a shared deadline. Keep offline coverage explicit."""
+"""Read tracker and PR facts under independent deadlines. Keep offline coverage explicit."""
 
 from __future__ import annotations
 
 import hashlib
+import os
 import shlex
 import subprocess
 import time
@@ -50,6 +51,42 @@ PROVIDER_ERRORS = (
 DEFAULT_SECONDS = 10
 NEWS = timedelta(days=3)  # A task that could start last week is no news.
 _TIMEOUTS = (TimeoutError, subprocess.TimeoutExpired, httpx.TimeoutException)
+# A historical lookup can get here first. Share only a page or a safe failure reason.
+GitHubPages = dict[str, Feed | str]
+
+
+def refresh_seconds(source: ProviderID) -> int:
+    """Only the operator's environment controls network waits, never a checkout."""
+    name = f"WADE_{source.value.upper()}_TIMEOUT_SECONDS"
+    try:
+        seconds = int(os.environ.get(name, DEFAULT_SECONDS))
+    except ValueError:
+        return DEFAULT_SECONDS
+    return seconds if 1 <= seconds <= 120 else DEFAULT_SECONDS
+
+
+def deadline_for(source: ProviderID) -> float:
+    return time.monotonic() + refresh_seconds(source)
+
+
+def _failure(error: Exception) -> str:
+    if isinstance(error, _TIMEOUTS):
+        return "refresh timed out"
+    if isinstance(error, (MissingClickUpTokenError, sources.GitHubAccessError)):
+        return str(error)
+    if isinstance(error, APIError):
+        return {
+            401: "authentication failed",
+            403: "access denied",
+            408: "refresh timed out",
+            429: "rate limit reached",
+            504: "refresh timed out",
+        }.get(error.status_code, "refresh unavailable")
+    if isinstance(error, (httpx.NetworkError, ConnectionError)):
+        return "connection failed"
+    if isinstance(error, (KeyError, TypeError, AttributeError)):
+        return "unexpected provider response"
+    return "refresh unavailable"
 
 
 def list_statuses(tracker: Tracker, *, timeout: float = 10) -> tuple[DirectoryItem, ...]:
@@ -208,7 +245,7 @@ def link(
                 "Choose a tracker with wade repo add . --provider markdown or "
                 "--provider clickup --team-id WORKSPACE --list-id LIST."
             )
-        task = read_one(project, tracker, place, task_id, rules, time.monotonic() + DEFAULT_SECONDS)
+        task = read_one(project, tracker, place, task_id, rules, deadline_for(tracker.name))
         if not associations.permitted(task, rules):
             raise personal.PersonalError(
                 "Cannot verify eligibility under task and list exclusions."
@@ -263,7 +300,7 @@ def link(
                     project.root,
                     tracker.status_board,
                     (linked,),
-                    time.monotonic() + DEFAULT_SECONDS,
+                    deadline_for(ProviderID.GITHUB),
                 )
             status_hints.observe(project.common_dir, linked, tracker, None, allow_edits=True)
     return after
@@ -329,10 +366,11 @@ def _filter(
 def _linked_batches(
     facts: ProjectFacts,
     source: ProviderID,
-    github_pages: dict[str, Feed],
+    github_pages: GitHubPages,
     offline: bool,
     deadline: float,
-) -> Iterator[set[TaskKey]]:
+    limit: float | None,
+) -> Iterator[tuple[set[TaskKey], float]]:
     """Finish active tracker reads before spending any budget on older PRs."""
     active = {
         link.task.key
@@ -341,7 +379,7 @@ def _linked_batches(
     }
     if source == ProviderID.CLICKUP:
         active.update(facts.recheck)
-    yield active
+    yield active, deadline
 
     repo = facts.primary.repository
     if not facts.historical or not repo or not is_github_repository(repo) or offline:
@@ -350,24 +388,34 @@ def _linked_batches(
     # still on that page, independent of the number of saved branches.
     if repo not in github_pages:
         try:
-            github_pages[repo] = sources.github(repo, deadline, since=facts.since)
-        except PROVIDER_ERRORS:
-            return
-    recent = {p.key for p in github_pages[repo].pulls}
-    yield {
+            # A ClickUp/Markdown tracker can have a historical link to a PR.
+            # Only GitHub pays for that read. Its page is reused below.
+            start = time.monotonic()
+            end = deadline_for(ProviderID.GITHUB) if limit is None else limit
+            github_pages[repo] = sources.github(repo, end, since=facts.since)
+            if limit is None:
+                deadline += time.monotonic() - start
+        except PROVIDER_ERRORS as exc:
+            github_pages[repo] = _failure(exc)
+    page = github_pages[repo]
+    if isinstance(page, str):
+        return
+    recent = {p.key for p in page.pulls}
+    older = {
         link.task.key
         for name, link in facts.links.items()
         if name in facts.historical and name in facts.local and link.task and link.pr in recent
     } - active
+    yield older, deadline
 
 
 def refresh(
     facts: ProjectFacts,
     source: ProviderID,
-    github_pages: dict[str, Feed],
+    github_pages: GitHubPages,
     *,
     offline: bool,
-    deadline: float,
+    limit: float | None,
 ) -> tuple[Feed | None, Coverage]:
     project, tracker, place = facts.project, facts.tracker, facts.primary
     rules, links, hidden = facts.rules, facts.links, facts.hidden
@@ -408,12 +456,17 @@ def refresh(
             project=project.alias, source=source, state="unavailable", gaps=("task file excluded",)
         )
     if not skip:
+        # Local inspection and other tracker reads have finished before this clock starts.
+        deadline = deadline_for(source) if limit is None else limit
         try:
             # Clones can reuse this invocation's public GitHub observation.
             # Additional linked tasks and exclusions remain per registration.
             repo = place.repository if source == ProviderID.GITHUB else None
             if repo and repo in github_pages:
-                feed = github_pages[repo]
+                page = github_pages[repo]
+                if isinstance(page, str):
+                    raise sources.GitHubAccessError(page)
+                feed = page
             else:
                 if not local:
                     sources.remaining(deadline)
@@ -426,7 +479,10 @@ def refresh(
             timed_out = False
             extra = []
             if tracker and tracker.name == source:
-                for linked in _linked_batches(facts, source, github_pages, offline, deadline):
+                for linked, batch_end in _linked_batches(
+                    facts, source, github_pages, offline, deadline, limit
+                ):
+                    deadline = batch_end
                     if not linked:
                         continue
                     # A listed task can have dependencies outside the page. Resolve
@@ -536,14 +592,8 @@ def refresh(
                 state="current",
                 gaps=tuple(dict.fromkeys(gaps)),
             )
-        except _TIMEOUTS:
-            message = "refresh timed out"
-        except MissingClickUpTokenError as exc:
-            message = str(exc)
-        except (KeyError, TypeError, AttributeError):
-            message = "unexpected provider response"
-        except PROVIDER_ERRORS:
-            pass
+        except PROVIDER_ERRORS as exc:
+            message = _failure(exc)
     if cached:
         later = cached.since and facts.since and facts.since < cached.since
         return cached, Coverage(

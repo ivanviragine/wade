@@ -15,12 +15,12 @@ from pathlib import Path
 import yaml
 from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID
-from pydantic import JsonValue
+from pydantic import JsonValue, SecretStr
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 from wade.config.loader import CONFIG_FILENAME, ConfigError
-from wade.config.recipes import parse_settings
+from wade.config.recipes import parse_settings, validate_review_requirements
 from wade.config.status import validate_mapping
 from wade.git.checkout import checkout_locations, primary_checkout
 from wade.git.delivery import local_default, origin_fingerprint
@@ -46,8 +46,10 @@ _PREVIEW = "preview.json"
 _STALE = "Settings, checkout or proposal changed. Preview your changes again."
 
 
-def discover(query: DirectoryQuery, *, path: Path) -> Directory:
+def discover(query: DirectoryQuery, *, path: Path, token: SecretStr | None = None) -> Directory:
     """Never use an environment key supplied by a browser, an agent or an unapproved file."""
+    if token is not None:
+        return clickup_directory.discover(query, token=token)
     token_env = "CLICKUP_API_TOKEN"
     try:
         root = primary_checkout(path)
@@ -152,6 +154,7 @@ def _intended(source: bytes, patch: dict[str, JsonValue]) -> tuple[bool, Deliver
 
 def _render(source: bytes, patch: dict[str, JsonValue]) -> bytes:
     changed, config = _intended(source, patch)
+    validate_review_requirements(config)
     if not changed:
         return source
     provider = patch.get("provider")

@@ -9,8 +9,42 @@ import {viewSelect} from "./scope.js";
 import {cardFor, covers, go, markOf, only, refreshScope, repositories, scope, scoped, state, viewKey, viewMark, viewName} from "./state.js";
 import {taskPath} from "./tasks.js";
 
+function resizeChat(dialog) {
+  const edge = $("#chat-resize");
+  const minimum = Number(edge.getAttribute("aria-valuemin"));
+  const width = () => dialog.offsetWidth;
+  const resize = next => {
+    const px = Math.max(minimum, Math.min(next, window.innerWidth));
+    dialog.style.setProperty("--chat-width", px + "px");
+  };
+  let start;
+  edge.onpointerdown = event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    edge.setPointerCapture(event.pointerId);
+    start = event.clientX + width();
+  };
+  edge.onpointermove = event => {
+    if (edge.hasPointerCapture(event.pointerId)) resize(start - event.clientX);
+  };
+  edge.onkeydown = event => {
+    const sizes = {ArrowLeft: width() + 32, ArrowRight: width() - 32, Home: minimum, End: window.innerWidth};
+    if (!Object.hasOwn(sizes, event.key)) return;
+    event.preventDefault();
+    resize(sizes[event.key]);
+  };
+  const describe = () => {
+    if (!dialog.open) return;
+    edge.setAttribute("aria-valuemax", window.innerWidth);
+    edge.setAttribute("aria-valuenow", width());
+    edge.setAttribute("aria-valuetext", width() + " pixels wide");
+  };
+  new ResizeObserver(describe).observe(dialog);
+  window.addEventListener("resize", describe);
+}
+
 export function initChat(context) {
   const dialog = $("#chat");
+  resizeChat(dialog);
   const entry = $("#chat-question");
   const log = $("#chat-log");
   const scroll = $("#chat-scroll");

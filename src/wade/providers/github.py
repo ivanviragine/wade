@@ -23,6 +23,7 @@ from wade.models.task import (
     TaskState,
     parse_complexity_from_body,
     parse_complexity_from_labels,
+    task_date,
 )
 from wade.providers.base import AbstractTaskProvider
 from wade.utils.process import CommandError, run
@@ -59,6 +60,7 @@ def _parse_gh_task(raw: dict[str, Any]) -> Task:
 
     body = raw.get("body", "") or ""
     children = raw.get("sub_issues_summary") or {}
+    milestone = raw.get("milestone") or {}
 
     return Task(
         has_open_children=children.get("total", 0) > children.get("completed", 0),
@@ -72,6 +74,7 @@ def _parse_gh_task(raw: dict[str, Any]) -> Task:
         url=raw.get("url", ""),
         created_at=raw.get("createdAt"),
         updated_at=raw.get("updatedAt"),
+        due=task_date(milestone.get("dueOn") or milestone.get("due_on")),
     )
 
 
@@ -162,7 +165,7 @@ class GitHubProvider(AbstractTaskProvider):
         cmd.extend(
             [
                 "--json",
-                "number,title,state,labels,body,url,createdAt,updatedAt",
+                "number,title,state,labels,body,url,createdAt,updatedAt,milestone",
             ]
         )
 

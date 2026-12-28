@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, Field, TypeAdapter
@@ -20,7 +21,8 @@ class TaskRepository(Settings):
 class ListTasks(TaskRepository):
     action: Literal["list"]
     state: Literal["open", "closed", "all"] = "open"
-    purpose: Literal["project", "link"] = "project"
+    purpose: Literal["project", "link", "browse"] = "project"
+    limit: int = Field(50, ge=1, le=250, strict=True)
 
 
 class ReadTask(TaskRepository):
@@ -45,6 +47,11 @@ class TaskRow(Settings):
     title: str
     state: TaskState
     labels: tuple[str, ...]
+    status: str
+    stage: str | None
+    priority: str | None
+    due: date | None
+    created: AwareDatetime | None
     updated: AwareDatetime | None
     work: str  # The address of its page in Today, when it has one.
 
@@ -52,6 +59,8 @@ class TaskRow(Settings):
 class TaskList(Settings):
     project: Alias
     tracker: str
+    list_name: str | None = None
+    board_unavailable: bool = False
     tasks: tuple[TaskRow, ...]
     more: bool
 

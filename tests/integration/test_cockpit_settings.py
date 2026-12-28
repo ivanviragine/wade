@@ -254,6 +254,34 @@ def test_clickup_browsing_is_explicit_and_keeps_credentials_out_of_the_page(
                 get.assert_called_once()
 
 
+def test_clickup_token_is_only_for_the_requested_lookup(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLICKUP_API_TOKEN", raising=False)
+    key = "pk_discovery_test"
+    seen = []
+
+    def get(client: HTTPClient, path: str) -> dict[str, Any]:
+        seen.append((path, client._client.headers["Authorization"]))
+        return {"teams": [{"id": "001", "name": "Acme", "token": key}]}
+
+    monkeypatch.setattr(HTTPClient, "get", get)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        endpoint = "/api/settings"
+        body = {"action": "clickup", "project": ".", "query": {}}
+        result = tab.post(endpoint, json={**body, "token": key})
+        assert result.json()["items"] == [{"id": "001", "name": "Acme"}]
+        assert key not in result.text
+        for token in (None, "", " ", key + "\n"):
+            refused = tab.post(endpoint, json={**body, "token": token})
+            assert refused.status_code == 400 and key not in refused.text
+        ui.offline = True
+        assert tab.post(endpoint, json={**body, "token": key}).status_code == 400
+        assert seen == [("/api/v2/team", key)]
+        assert key not in str(settings(tab, "inspect")) and key not in test_daily.files()
+
+
 def test_existing_personal_connection_can_return_to_project_settings(
     project: Path, finish: Answer
 ) -> None:
@@ -292,6 +320,37 @@ def test_existing_personal_connection_can_return_to_project_settings(
     assert personal.by_alias("client").chat_tasks
     cli("repo", "add", "--no-chat-tasks")
     assert personal.by_alias("client").hooks and not personal.by_alias("client").chat_tasks
+
+
+def test_browse_tasks_uses_visible_github_cards_and_milestones(
+    board: test_board_status.Board, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    from subprocess import CompletedProcess
+
+    issue = {
+        "number": 42,
+        "title": "Retry checkout",
+        "state": "OPEN",
+        "url": test_board_status.ISSUE["url"],
+        "labels": [{"name": "priority:high"}],
+        "milestone": {"dueOn": "2030-12-03T00:00:00Z"},
+    }
+    read = Mock(return_value=CompletedProcess([], 0, json.dumps([issue])))
+    monkeypatch.setattr("wade.providers.github.run", read)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        mark = settings(tab, "projects")["projects"][0]["mark"]
+        body = {"action": "list", "project": "client", "mark": mark, "purpose": "browse"}
+        reply = tab.post("/api/tasks", json=body).raise_for_status().json()
+        [row] = reply["tasks"]
+        assert row["priority"] == "High" and row["due"] == "2030-12-03"
+        assert row["status"] == "Todo" and row["state"] == "open"
+        assert "milestone" in read.call_args.args[0][-1]
+        board.denied = True
+        reply = tab.post("/api/tasks", json=body).raise_for_status().json()
+        assert reply["board_unavailable"] and reply["tasks"][0]["status"] == "Open"
+        assert not board.writes
 
 
 def test_discover_and_correct_existing_github_cards(board: test_board_status.Board) -> None:

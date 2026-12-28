@@ -48,7 +48,7 @@ from wade.services import (
     registration,
     repo_groups,
 )
-from wade.services.delivery import comitia, magoo
+from wade.services.delivery import comitia, magoo, workflow
 
 _CHANGED = "Project or registration changed. Refresh Settings and try again."
 
@@ -144,6 +144,7 @@ def respond(
             magoo_recipes=magoo.recipes(root),
             confirmed=project_setup.confirmed_settings(root, project.common) is not None,
             defaults=recipe_defaults(),
+            outline=workflow.outline(),
             stages=DEFAULT_NAMES,
         )
     if isinstance(request, (LookupClickUp, LookupBoard)):
@@ -152,7 +153,7 @@ def respond(
         try:
             if isinstance(request, LookupBoard):
                 return preferences.board_options(root, request.board)
-            return preferences.discover(request.query, path=root)
+            return preferences.discover(request.query, path=root, token=request.token)
         except ValidationError:
             raise ConfigError("Check the selected tracker and try again.") from None
         except ValueError as exc:

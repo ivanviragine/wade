@@ -117,7 +117,12 @@ def test_tasks_of_every_repository_and_one_choice_for_all_pages(
         expect(rows.first).to_contain_text("Fix the twin")  # Changed last.
 
         show(web, "client")
-        expect(rows).to_have_text(["Fix the client#7Dec 24, 2026, " + web.evaluate(CLOCK)])
+        expect(rows).to_have_count(1)
+        expect(rows.locator(".summary")).to_have_text("Fix the client#7")
+        expect(rows.locator(".task-status")).to_have_text("Open")
+        updated = rows.locator("time")
+        expect(updated).to_have_attribute("datetime", "2026-12-24T10:00:00Z")
+        expect(updated).to_have_attribute("title", "Dec 24, 2026, " + web.evaluate(CLOCK))
         expect(web.get_by_label("Open by ID")).to_be_visible()
         places.get_by_role("button", name="Usage").click()
         expect(web.locator("#view .stack > section").last).to_contain_text("client")

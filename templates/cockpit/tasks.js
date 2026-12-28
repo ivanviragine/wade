@@ -8,9 +8,10 @@ import {begin, hold, launcher, load} from "./launch.js";
 import {swap} from "./place.js";
 import {prose} from "./rich.js";
 import {placeOptions} from "./scope.js";
-import {cardFor, go, inView, only, opener, repoMark, repositories, state, strayed, taskLinkMark, wholeCard} from "./state.js";
+import {cardFor, cards, go, inView, only, opener, repoMark, repositories, state, strayed, taskLinkMark, viewMark} from "./state.js";
 
-const shown = {state: "open", filter: ""};
+const defaults = {filter: "", project: "", status: "", priority: "", due: "", sort: "updated"};
+let shown = {};
 const blank = () => ({project: "", title: "", body: "", labels: "", job: null});
 let kept = blank();
 let update = () => {};
@@ -44,13 +45,56 @@ const listed = project => last?.marks.get(project) === repoMark(project)
 export function tasksPage() {
   if (!repositories().length) return register();
   if (state.data.offline) return muted("Run wade ui online to read your tasks.");
+  // Keep the selection when returning from a task, never across different registrations.
+  if (shown.scope !== viewMark()) shown = {...defaults, scope: viewMark(), state: "open", limit: 50};
   const list = div("");
+  const filters = div("task-facets");
+  filters.id = "task-facets";
+  const expand = action("text-button task-expand", () => {
+    expand.setAttribute("aria-expanded", expand.getAttribute("aria-expanded") !== "true");
+  }, "Filters and sort");
+  expand.setAttribute("aria-expanded", "false");
+  expand.setAttribute("aria-controls", filters.id);
   let draw = () => {};
   let rows;
   const show = pages => {
+    const tasks = pages.flatMap(({project, tasks}) => tasks.map(task => ({...task, project,
+      status: task.status || sentence(task.state.replaceAll("_", " ").toUpperCase())})));
+    const choices = (key, sort) => [...new Set(tasks.map(task => task[key]).filter(Boolean))]
+      .sort(sort).map(value => [value, value]);
+    const byList = pages.map(page => [page.project, page.project + (page.list_name ? " · " + page.list_name : "")]);
+    const controls = {};
+    function facet(key, title, options) {
+      if (!options.some(([value]) => value === shown[key])) shown[key] = options[0][0];
+      controls[key] = select(options, shown[key], value => { shown[key] = value; draw(); });
+      controls[key].setAttribute("aria-label", title);
+      return field(title, controls[key]);
+    }
+    const reset = action("text-button", () => {
+      Object.assign(shown, defaults);
+      filter.value = "";
+      for (const [key, control] of Object.entries(controls)) control.value = shown[key];
+      draw();
+      filter.focus();
+    }, "Clear filters");
+    filters.replaceChildren(...[
+      pages.length > 1 && facet("project", "List or repository", [["", "All lists"], ...byList]),
+      facet("status", "Status", [["", "All statuses"], ...choices("status")]),
+      facet("priority", "Priority", [["", "All priorities"], ...choices("priority", byPriority), ["-", "No priority"]]),
+      facet("due", "Due date", [["", "Any date"], ["late", "Overdue"], ["today", "Today"],
+        ["week", "Next 7 days"], ["none", "No due date"]]),
+      facet("sort", "Sort by", [["updated", "Recently updated"], ["due", "Earliest due"],
+        ["priority", "Highest priority"], ["created", "Newest first"], ["title", "Alphabetical"]]),
+      reset,
+    ].filter(Boolean));
     const node = rows = div("");
     let live;
-    draw = () => node.replaceChildren(...taskList(pages, read));
+    draw = () => {
+      reset.disabled = Object.keys(defaults).every(key => shown[key] === defaults[key]);
+      const active = Object.keys(controls).filter(key => shown[key] !== defaults[key]).length;
+      expand.textContent = "Filters and sort" + (active ? " (" + active + ")" : "");
+      node.replaceChildren(...taskList(pages, tasks, read));
+    };
     update = () => {
       const now = JSON.stringify(pages.flatMap(page => page.tasks).map(task => running({key: task.work})).map(job => job && describe(job)));
       if (now === live) return;
@@ -65,10 +109,15 @@ export function tasksPage() {
   async function read() {
     const mine = ++turn;
     const marks = new Map(chosen.map(name => [name, repoMark(name)]));
-    const wanted = JSON.stringify([[...marks], shown.state]);
-    list.replaceChildren(...last?.wanted === wanted ? show(last.pages) : [muted("Reading tasks…")]);
+    const wanted = JSON.stringify([[...marks], shown.state, shown.limit]);
+    if (last?.wanted === wanted) list.replaceChildren(...show(last.pages));
+    else {
+      filters.replaceChildren();
+      list.replaceChildren(muted("Reading tasks…"));
+    }
     // One tracker that fails must not hide the tasks of the others.
-    const pages = await Promise.all(chosen.map(project => request("tasks", {action: "list", project, mark: marks.get(project), state: shown.state})
+    const pages = await Promise.all(chosen.map(project => request("tasks", {action: "list", purpose: "browse",
+      project, mark: marks.get(project), state: shown.state, limit: shown.limit})
       .catch(error => ({project, tasks: [], problem: error.cause === "workflow" ? error.message : "Could not read this."}))));
     if (mine !== turn || !list.isConnected) return;
     // Replacing identical rows could swallow a click or a scroll that is under way.
@@ -78,6 +127,7 @@ export function tasksPage() {
   }
   const filter = textField(shown.filter, value => { shown.filter = value; draw(); });
   filter.type = "search";
+  filter.placeholder = "Title, exact ID, label or repository";
   const exact = textField("", () => {});
   exact.required = true;
   exact.placeholder = "Task ID";
@@ -85,37 +135,70 @@ export function tasksPage() {
   exact.onkeydown = e => { if (e.key === "Enter") open(); };
   // The page has to hold the list before an answer may replace it.
   queueMicrotask(read);
-  return div("stack", div("between", muted("Pick a task to plan or start, or write a new one."),
-    action("primary", () => go("new-task"), icon("task"), "New task")),
-  el("section", "panel panel-body plan-form task-filters",
+  return div("stack", el("section", "panel plan-form task-tools", div("task-filters",
     field("Show", select([["open", "Open tasks"], ["closed", "Closed tasks"], ["all", "All tasks"]], shown.state,
-      value => { shown.state = value; read(); })),
+      value => { shown.state = value; shown.limit = 50; read(); })),
     field("Filter this list", filter),
     // An ID alone names no repository.
-    chosen.length === 1 && div("form-field", field("Open by ID", exact), action("secondary", open, "Open"))), list);
+    chosen.length === 1 && div("form-field", field("Open by ID", exact), action("secondary", open, "Open")),
+    action("primary", () => go("new-task"), icon("task"), "New task")), expand, filters), list);
 }
 
-function taskList(pages, again) {
+const rank = value => ({Urgent: 0, P0: 0, High: 1, P1: 1, Normal: 2, Medium: 2, P2: 2, Low: 3, P3: 3, P4: 4})[value] ?? (value ? 5 : 6);
+const byPriority = (a,b) => rank(a) - rank(b);
+const updated = task => Date.parse(task.updated || task.created) || 0;
+const by = {
+  updated: (a,b) => updated(b) - updated(a),
+  created: (a,b) => (Date.parse(b.created) || 0) - (Date.parse(a.created) || 0),
+  due: (a,b) => a.due && b.due ? a.due.localeCompare(b.due) : Number(!a.due) - Number(!b.due),
+  priority: (a,b) => byPriority(a.priority, b.priority),
+  title: (a,b) => a.title.localeCompare(b.title),
+};
+
+function dueMatches(task) {
+  if (!shown.due) return true;
+  if (!task.due) return shown.due === "none";
+  const days = (Date.parse(task.due) - Date.parse(state.data.day)) / 86400000;
+  if (shown.due === "late") return days < 0 && task.state !== "closed";
+  if (shown.due === "today") return days === 0;
+  return shown.due === "week" && days >= 0 && days < 7;
+}
+
+function taskList(pages, tasks, again) {
   const several = pages.length > 1;
   const failed = pages.filter(page => page.problem).map(({project, problem}) => div("callout",
     el("p", "gap", (several ? project + " · " : "") + problem), action("text-button", again, "Try again")));
-  const tasks = pages.flatMap(({project, tasks}) => tasks.map(task => ({project, ...task})));
   const read = pages.filter(page => !page.problem);
   if (!read.length) return failed;
-  // Each tracker sorts its own tasks. Together, the latest change comes first.
-  if (several) tasks.sort((a, b) => (Date.parse(b.updated) || 0) - (Date.parse(a.updated) || 0));
-  const from = several ? countOf(read.length, "repository").replace(/ys$/, "ies") + " · Latest change first" : read[0].tracker;
+  const from = several ? countOf(read.length, "repository").replace(/ys$/, "ies")
+    : [read[0].list_name, read[0].tracker].filter(Boolean).join(" · ");
   if (!tasks.length) return [...failed, div("panel panel-body", el("h2", "", "No tasks here"), muted(from))];
-  const search = shown.filter.trim().toLowerCase();
-  const found = tasks.filter(task => [task.id, task.label, task.title, task.project, ...task.labels]
-    .some(text => text.toLowerCase().includes(search)));
+  const query = shown.filter.trim();
+  const search = query.toLowerCase();
+  const found = tasks.filter(task =>
+    (!shown.project || task.project === shown.project) &&
+    (!shown.status || task.status === shown.status) &&
+    (!shown.priority || (task.priority || "-") === shown.priority) && dueMatches(task) &&
+    (!query || task.id === query || task.label === query ||
+      [task.title, task.project, task.status, task.priority, ...shownLabels(task.labels)]
+        .some(text => text?.toLowerCase().includes(search))));
+  found.sort((a,b) => by[shown.sort](a,b) || by.updated(a,b));
   const long = read.filter(page => page.more).map(page => page.project);
-  const more = long.length && (several ? " · Not every task of " + long.join(", ") : " · The first " + tasks.length)
-    + ". Press / to open any other task by its ID.";
-  return [...failed, muted(from + (more || "")),
-    div("panel list", ...found.length ? found.map(task => taskRow(task.project, task, several))
-      : [div("panel-body", muted("None of these tasks match." + (long.length ? " Press / to open an older one by its ID." : "")))])];
+  const missing = read.filter(page => page.board_unavailable).map(page => page.project);
+  const count = span("task-count", el("strong", "", found.length + " of " + countOf(tasks.length, "task")), " · ", from);
+  count.setAttribute("role", "status");
+  const info = div("between task-results", count, long.length > 0 && div("editor-buttons",
+    span("muted", "Partial list for " + long.join(", ")),
+    shown.limit < 250 ? action("text-button", () => { shown.limit += 50; again(); }, "Load more")
+      : hintById()));
+  const columns = div("task-columns task-head", ...["Task", "Status", "Priority", "Due", "Updated"].map(name => span("", name)));
+  columns.setAttribute("aria-hidden","true");
+  return [...failed, ...missing.length ? [muted("Showing issue states. Board status unavailable for " + missing.join(", ") + ".")] : [],
+    info, div("panel list task-list", ...found.length ? [columns, ...found.map(task => taskRow(task.project, task, several))]
+      : [div("panel-body", muted("None of these tasks match."), long.length > 0 && hintById())])];
 }
+
+const hintById = () => muted("Press / to open another task by ID.");
 
 // Notes that WADE's tools leave on a task. They say nothing about the work itself.
 const internal = /^(planned|implemented|review-addressed)-(by|model):/i;
@@ -131,13 +214,40 @@ function labelTags(labels) {
   return [...kept.slice(0, MOST_LABELS).map(labelTag), more];
 }
 
+function taskStatus(task) {
+  const tone = {blocked:"red", done:"teal", in_progress:"blue", in_review:"violet"}[task.stage];
+  const text = task.status || sentence(task.state.replaceAll("_", " ").toUpperCase());
+  return tag(text, "task-status " + (task.state === "closed" ? "teal" : tone || ""));
+}
+
+function priorityTag(value) {
+  const tone = ["red", "amber", "blue", "", ""][rank(value)] || "";
+  return span("task-priority " + tone, span("sr", "Priority "), value);
+}
+
+function taskDate(task, due) {
+  const value = due ? task.due : task.updated;
+  if (!value) return span("task-empty", "—");
+  const date = new Date(due ? value + "T12:00:00" : value);
+  const late = due && value < state.data.day && task.state !== "closed";
+  const label = due && value === state.data.day ? "Today" : date.toLocaleDateString([], {
+    month:"short", day:"numeric", year:date.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+  });
+  const text = el("time", "task-date" + (late ? " overdue" : ""),
+    span("date-caption", due ? "Due " : "Updated "), label, late && span("", "Overdue"));
+  text.dateTime = value;
+  text.title = due ? value : when(value);
+  return text;
+}
+
 function taskRow(project, task, several) {
   const job = running({key: task.work});
-  return opener("work", "task/" + taskPath(project, task.id), span("badge" + (job ? " live" : ""), icon(job ? "refresh" : task.state === "closed" ? "check" : "task")),
+  return opener("work task-columns", "task/" + taskPath(project, task.id),
     span("summary", span("work-title", task.title),
-      span("meta", runningTag(job), several && span("repo", project), span("repo", task.label), task.state === "closed" && tag("Closed"),
-        cardFor(task.work) && tag("In Today", "teal"), ...labelTags(task.labels),
-        task.updated && muted(when(task.updated)))), icon("right"));
+      span("meta", runningTag(job), several && span("repo", project), span("repo", task.label),
+        cardFor(task.work) && tag("In Today", "teal"), ...labelTags(task.labels))),
+    taskStatus(task), task.priority ? priorityTag(task.priority) : span("task-empty", "—"),
+    taskDate(task, true), taskDate(task, false), icon("right"));
 }
 
 export function taskPage(alias, id, mark = taskLinkMark(alias)) {
@@ -148,7 +258,7 @@ export function taskPage(alias, id, mark = taskLinkMark(alias)) {
   // The list or Today may know the title already. The tracker confirms it.
   const known = listed(alias)?.tasks.find(task => task.id === id);
   // Another repository can have its PR and a tracker without this task.
-  const card = state.data.cards.find(({work}) => work.task?.key.task_id === id && work.parts[alias]?.lists);
+  const card = cards().find(({work}) => work.task?.key.task_id === id && work.parts[alias]?.lists);
   const observed = card?.work.parts[alias]?.task || card?.work.task;
   heading(known?.title || observed?.title || "Task");
   const body = div("", muted("Reading this task…"));
@@ -158,7 +268,7 @@ export function taskPage(alias, id, mark = taskLinkMark(alias)) {
 
 function drawTask({project, tracker, task, url, body, depends_on: needs, target}) {
   heading(task.title);
-  const card = wholeCard(task.work);
+  const card = cardFor(task.work);
   const busy = card?.work.local.some(row => row.project === project && row.delivery);
   const next = el("section", "panel panel-body");
   const today = tone => action(tone, () => go("work/" + card.key), icon("today"), "Open in Today");
@@ -185,7 +295,9 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target}
     next.replaceChildren(...job ? inProgress(job) : idle());
   };
   update();
-  return div("", div("work-head", span("meta", span("repo", project), tag(task.state === "closed" ? "Closed" : "Open"),
+  return div("", div("work-head", span("meta", span("repo", project), taskStatus(task),
+    task.priority && priorityTag(task.priority), task.due && taskDate(task, true),
+    task.created && span("", "Created " + when(task.created)), task.updated && span("", "Updated " + when(task.updated)),
     ...shownLabels(task.labels).map(labelTag)), url && div("refs", link(tracker + " · " + task.label, url))),
   div("layout task-layout", el("section", "panel panel-body", subhead("task", "Description"),
     body.trim() ? prose(body) : muted("No description.")),

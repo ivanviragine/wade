@@ -1282,3 +1282,43 @@ first so a slow local report cannot delay every receipt. Preserve explicit
 coverage for each measurement. Zero timed calls, a measured duration of
 zero and an omitted metric mean different things. Omit phase breakdowns
 that contradict the saved totals and retain the original subtotal.
+
+## Cockpit refresh, setup and task browsing
+
+Local Git inspection and ClickUp could leave GitHub less time than one
+successful PR query needed. Give each provider its own clock per repository,
+starting at the read. Keep the defaults at ten seconds each. Operators with
+slow trackers can change them independently. A refresh across repositories
+can take longer as a result. Preserve an explicit overall limit for callers
+that provide one. Read visible repositories first.
+
+Chat rechecks exclusions against saved observations. An offline read
+describes how WADE obtained the data. It establishes nothing about the
+service. Only reuse a failure reason from a matching online observation.
+Classify provider failures without retaining stderr or payloads.
+
+Keep the ClickUp token in memory for directory requests in one checkout.
+A pasted token never authorizes a job or selects an environment variable.
+Regular tracker access still uses the approved environment variable.
+A stage has one write destination and any number of additional names for
+reads. Pick names individually so a comma in a status survives a round trip.
+
+Keep parsing available when a required PR review lacks an assignee.
+The diagram can show that missing choice alongside the other stages.
+Validation at setup checks the automatic recipe choices, including their
+overrides. An explicit run still checks its own recipe and actual plan.
+Automatic bots describe how a selected bot starts. They cannot select one.
+
+The Tasks page filters the rows it has already loaded within the selected
+scope. Loading more increases the bounded read instead of caching another
+tracker or starting one request per filter change. Native statuses, due
+dates, priorities and list names are display fields. They stay out of
+delivery snapshots. GitHub card status never decides issue closure.
+
+The browser sends terminal input through the existing Crossby attachment.
+A focus indicator helps the developer see where keystrokes will go. Native
+prompt recognition belongs to Crossby. Never inject a response to an
+update, folder trust or login prompt from WADE. Require Crossby 0.93.1
+or later in the 0.93 series so an operator can answer the Codex update
+menu before the first composer. Earlier versions stop automatic Plan
+startup when the operator presses a key on that menu.

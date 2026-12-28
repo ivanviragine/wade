@@ -10,9 +10,10 @@ from wade.models.task import Complexity
 
 
 class RecipeView(Settings):
-    """`problem` replaces the details, never the stages. They are where to fix it."""
+    """Keep the stages available alongside a problem so it can be fixed in place."""
 
     problem: str = ""
+    needs_pr_review: bool = False
     stages: tuple[WorkflowStage, ...]
 
 

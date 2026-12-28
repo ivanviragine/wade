@@ -193,6 +193,46 @@ def copy_recipe(config: DeliveryConfig, source: str) -> Recipe:
     return named.model_copy(update=changes)
 
 
+def _pr_problem(config: DeliveryConfig, name: str, review: Review | None) -> str:
+    if review and (review.runner == "magoo" or review.bots or review.reviewers):
+        return ""
+    required = config.project.required_reviews
+    message = (
+        f"{name} requires PR review. In Settings → Recipes → Edit recipe, open Shared "
+        "defaults → PR review or the recipe PR review stage. Name a PR reviewer or bot, "
+        "or select Magoo. Automatic bots alone do not select a reviewer."
+    )
+    if (
+        "pr_review" in required
+        and name != "pr-only"
+        and _review(config, name, "implementation_review")
+    ):
+        return message + " Or turn off PR review in Repository → Review requirements."
+    if (
+        name == "pr-only"
+        and "pr_review" not in required
+        and _review(config, "quick-fix", "implementation_review")
+    ):
+        return message + " Or choose quick-fix."
+    return message
+
+
+def validate_review_requirements(config: DeliveryConfig) -> None:
+    """Check the automatic choices without requiring a particular task or plan."""
+    required = config.project.required_reviews
+    names = dict.fromkeys(
+        config.recipes.by_complexity.get(tier, name) for tier, name in DEFAULTS.items()
+    )
+    for name in names:
+        implementation = _review(config, name, "implementation_review")
+        if not implementation and "implementation_review" in required:
+            raise ConfigError(f"{name} cannot skip implementation_review. Enable it in Recipes.")
+        if ("pr_review" in required or not implementation) and (
+            problem := _pr_problem(config, name, _review(config, name, "pr_review"))
+        ):
+            raise ConfigError(problem)
+
+
 def resolve_recipe(
     config: DeliveryConfig,
     task: Task | None,
@@ -203,6 +243,44 @@ def resolve_recipe(
     plan_requested: bool = False,
     estimate: Complexity | None = None,
 ) -> ResolvedRecipe:
+    recipe, problem = _resolve(
+        config,
+        task,
+        explicit=explicit,
+        has_plan=has_plan,
+        use_brief=use_brief,
+        plan_requested=plan_requested,
+        estimate=estimate,
+    )
+    if problem:
+        raise ConfigError(problem)
+    return recipe
+
+
+def diagram_recipe(
+    config: DeliveryConfig,
+    name: str,
+    *,
+    has_plan: bool,
+    use_brief: bool,
+    estimate: Complexity | None,
+) -> tuple[ResolvedRecipe, str]:
+    """Keep a required, unassigned review in the diagram. Only resolve_recipe permits a launch."""
+    return _resolve(
+        config, None, explicit=name, has_plan=has_plan, use_brief=use_brief, estimate=estimate
+    )
+
+
+def _resolve(
+    config: DeliveryConfig,
+    task: Task | None,
+    *,
+    explicit: str | None = None,
+    has_plan: bool = False,
+    use_brief: bool = False,
+    plan_requested: bool = False,
+    estimate: Complexity | None = None,
+) -> tuple[ResolvedRecipe, str]:
     complexity = (
         (
             parse_complexity_from_labels(task.labels)
@@ -257,33 +335,21 @@ def resolve_recipe(
     planner = participant(named.planner or defaults.planner or writer.tool) if needs_plan else None
     implementation = _review(config, name, "implementation_review") if name != "pr-only" else None
     required = config.project.required_reviews
-    offer_quick_fix = (
-        name == "pr-only"
-        and "pr_review" not in required
-        and _review(config, "quick-fix", "implementation_review") is not None
-    )
+    published_review = _review(config, name, "pr_review")
+    problem = ""
+    if "pr_review" in required or not implementation:
+        problem = _pr_problem(config, name, published_review)
 
     def stage_choice(stage: Stage, settings: Review | None) -> ReviewChoice | None:
         published = stage == "pr_review"
         mandatory = stage in required or (published and implementation is None)
         if settings is None:
-            if mandatory:
-                suggestion = (
-                    "Choose quick-fix."
-                    if offer_quick_fix
-                    else "Choose a recipe that includes this stage."
+            if mandatory and not published:
+                raise ConfigError(
+                    f"{name} cannot skip {stage}. Choose a recipe that includes this stage."
                 )
-                raise ConfigError(f"{name} cannot skip {stage}. {suggestion}")
             return None
         runner = settings.runner or _RUNNERS[stage][0]
-        if (
-            published
-            and mandatory
-            and runner == "github"
-            and not (settings.bots or settings.reviewers)
-        ):
-            hint = " Or choose quick-fix." if offer_quick_fix else ""
-            raise ConfigError(f"Name a PR reviewer or bot, or select Magoo.{hint}")
         author = planner if stage == "plan_review" else writer
         reviewer = (
             participant(settings.tool or (author.tool if author else None))
@@ -306,7 +372,7 @@ def resolve_recipe(
             optional=published and name == "quick-fix" and not mandatory,
         )
 
-    return ResolvedRecipe(
+    recipe = ResolvedRecipe(
         name=name,
         reason=reason,
         complexity=complexity,
@@ -326,6 +392,7 @@ def resolve_recipe(
         if needs_plan
         else None,
         implementation_review=stage_choice("implementation_review", implementation),
-        pr_review=stage_choice("pr_review", _review(config, name, "pr_review")),
+        pr_review=stage_choice("pr_review", published_review),
         max_repairs=named.max_repairs or defaults.max_repairs or 2,
     )
+    return recipe, problem

@@ -55,6 +55,7 @@ def test_start_type_and_finish_a_task_without_leaving_the_page(
     fake_writer(
         host.root,
         monkeypatch,
+        'printf "Update available. Type 2 to skip> "\nread -r choice\n[ "$choice" = 2 ] || exit 1\n'
         f'printf "Ready to write> "\nread -r text\necho "$text" > fix.py\n{SUBMIT} > ../reply\n'
         "exec sleep 120\n",
     )
@@ -74,6 +75,11 @@ def test_start_type_and_finish_a_task_without_leaving_the_page(
             web.locator("#running button").click()
             question.get_by_role("button", name="Start").click()
             shell = web.frame_locator("#job-screen iframe")
+            expect(panel.get_by_text("Live terminal")).to_be_visible()
+            expect(shell.locator("body")).to_contain_text("Update available")
+            shell.locator("body").click()
+            web.keyboard.press("2")
+            web.keyboard.press("Enter")
             expect(shell.locator("body")).to_contain_text("Ready to write>")
             shell.locator("body").click()
             web.keyboard.type("typed in the page\n")
@@ -676,6 +682,7 @@ def test_choose_a_status_from_the_tracker_list(
         web.get_by_role("button", name="Set up a repository").click()
         web.get_by_role("button", name="Task tracker").click()
         web.get_by_label("Provider").select_option("clickup")
+        web.get_by_role("button", name="Enter IDs manually").click()
         web.get_by_label("Workspace ID").fill("700")
         web.get_by_label("List ID").fill("900")
         web.get_by_role("button", name="Task statuses", exact=True).click()
@@ -779,3 +786,65 @@ def test_choose_feedback_without_losing_what_was_typed(
         f" || {SUBMIT} > ../reply\n",
     )
     work_through(monkeypatch, visit)
+
+
+def test_clickup_guided_connection_and_multi_status_mapping(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    responses = {
+        "/api/v2/team": {"teams": [{"id": "007", "name": "Team"}]},
+        "/api/v2/team/007/space": {"spaces": [{"id": "8", "name": "Product"}]},
+        "/api/v2/space/8/list": {"lists": [{"id": "09", "name": "Checkout"}]},
+        "/api/v2/space/8/folder": {"folders": []},
+        "/api/v2/list/09": {
+            "id": "09",
+            "statuses": [{"status": s} for s in ("Building", "Coding", "Review, internal")],
+        },
+    }
+    key = "pk_dummy_setup"
+
+    def read(client: HTTPClient, path: str) -> dict[str, Any]:
+        assert client._client.headers["Authorization"] == key
+        return responses[path]
+
+    monkeypatch.setattr(HTTPClient, "get", read)
+    requests: list[Any] = []
+    with (
+        CockpitServer(None, offline=False, quota=None) as ui,
+        browser(ui),
+        tab(ui, requests=requests) as web,
+    ):
+        web.get_by_role("button", name="Set up a repository").click()
+        web.get_by_role("button", name="Task tracker").click()
+        web.get_by_label("Provider").select_option("clickup")
+        expect(web.get_by_label("List ID")).to_have_count(0)
+        token = web.get_by_label("ClickUp API token")
+        expect(token).to_have_attribute("type", "password")
+        token.fill(key)
+        web.get_by_role("button", name="Connect ClickUp").click()
+        web.get_by_role("combobox", name="Workspace", exact=True).select_option("007")
+        web.get_by_label("Space", exact=True).select_option("8")
+        web.get_by_label("List", exact=True).select_option("09")
+        web.get_by_role("button", name="Configure statuses").click()
+        web.get_by_role("button", name="Load statuses").click()
+        web.get_by_label("In progress destination").select_option("Building")
+        aliases = web.get_by_label("In progress aliases")
+        aliases.select_option("Coding")
+        aliases.select_option("Review, internal")
+        expect(aliases.locator("option[value=Coding]")).to_be_disabled()
+        web.get_by_role("button", name="Remove Coding from In progress").click()
+        aliases.select_option(label="Other status…")
+        aliases.fill("Pairing")
+        aliases.press("Enter")
+        web.get_by_role("button", name="Review changes").click()
+        diff = web.locator(".settings-diff")
+        for name in ("Building", "Review, internal", "Pairing"):
+            expect(diff).to_contain_text(name)
+        expect(diff).not_to_contain_text("Coding")
+        expect(diff).not_to_contain_text(key)
+        for req in requests:
+            if key in (req.post_data or ""):
+                assert (
+                    req.url.endswith("/api/settings") and req.post_data_json["action"] == "clickup"
+                )
+        assert key not in web.evaluate("JSON.stringify([localStorage, sessionStorage])")

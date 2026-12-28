@@ -7,6 +7,7 @@ import re
 from typing import Any
 
 import httpx
+from pydantic import SecretStr
 
 from wade.models.preferences import Directory, DirectoryItem, DirectoryQuery
 from wade.providers.clickup import MissingClickUpTokenError, _segment
@@ -55,26 +56,40 @@ def _read(client: HTTPClient, query: DirectoryQuery) -> Directory:
 
 
 def discover(
-    query: DirectoryQuery, *, token_env: str = "CLICKUP_API_TOKEN", timeout: float = 10
+    query: DirectoryQuery,
+    *,
+    token_env: str = "CLICKUP_API_TOKEN",
+    token: SecretStr | None = None,
+    timeout: float = 10,
 ) -> Directory:
     """The caller selects one parent at a time. Never scan every list on startup."""
     if sum(bool(item) for item in (query.workspace, query.space, query.list_id)) > 1:
         raise ValueError("Select just one workspace, space or list to browse.")
     if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", token_env):
         raise ValueError("Supply a token variable name, never its value.")
-    token = os.environ.get(token_env)
-    if not token:
+    key = token.get_secret_value() if token is not None else os.environ.get(token_env)
+    if not key:
         message = (
             "Set CLICKUP_API_TOKEN"
             if token_env == "CLICKUP_API_TOKEN"
             else "Set the approved ClickUp token variable"
         )
         raise MissingClickUpTokenError(message + " before browsing ClickUp.")
+    if not key.isascii() or not key.isprintable() or key.strip() != key:
+        raise ValueError("Check the ClickUp token and try again.")
     try:
         with HTTPClient(
-            base_url="https://api.clickup.com", headers={"Authorization": token}, timeout=timeout
+            base_url="https://api.clickup.com", headers={"Authorization": key}, timeout=timeout
         ) as client:
-            return _read(client, query)
+            result = _read(client, query)
+            if token is not None and any(
+                key in value
+                for item in result.items
+                for value in (item.id, item.name, item.type, item.folder)
+                if value
+            ):
+                raise ValueError
+            return result
     except APIError as exc:
         hint = {
             401: "Check your token.",

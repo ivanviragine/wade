@@ -1279,3 +1279,100 @@ def test_the_link_can_start_with_a_project_and_one_repository_stays_a_boundary(
         expect(web.locator("#fresh")).to_contain_text("Updated")
         expect(web.locator("#scope")).to_be_hidden()
         expect(web.locator("#view .queue")).not_to_contain_text(TITLES["web"])
+
+
+def test_tasks_filter_loaded_lists_priorities_dates_and_statuses(repos: None, tab: Any) -> None:
+    day = datetime.now().astimezone().date()
+    calls = []
+
+    def read(route: Route) -> None:
+        request = route.request.post_data_json
+        name = request["project"]
+        calls.append(request)
+        base = {
+            "labels": ["bug"],
+            "work": "task-" + name,
+            "state": "open",
+            "updated": day.isoformat() + "T15:00:00Z",
+        }
+        rows = {
+            "api": [
+                dict(
+                    base,
+                    id="a0",
+                    label="PAY-42",
+                    title="Fix recurring payments",
+                    status="Building",
+                    stage="in_progress",
+                    priority="High",
+                    due=(day - timedelta(days=1)).isoformat(),
+                ),
+                dict(
+                    base,
+                    id="b1",
+                    label="PAY-43",
+                    title="Check refunds",
+                    status="In review",
+                    stage="in_review",
+                    priority="Low",
+                    due=day.isoformat(),
+                ),
+            ],
+            "web": [
+                dict(
+                    base,
+                    id="007",
+                    label="#007",
+                    title="Show tax breakdown",
+                    status="Blocked",
+                    stage="blocked",
+                    priority="Urgent",
+                ),
+            ],
+        }
+        route.fulfill(
+            json={
+                "project": name,
+                "tracker": "ClickUp",
+                "list_name": "Checkout " + name,
+                "tasks": rows.get(name, []),
+                "more": name == "api" and request["limit"] == 50,
+            }
+        )
+
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        web.route("**/api/tasks", read)
+        web.get_by_role("button", name="Tasks", exact=True).click()
+        rows = web.locator(".task-list .work")
+        expect(rows).to_have_count(3)
+        expect(web.locator(".task-results")).to_contain_text("3 of 3 tasks")
+        count = len(calls)
+        web.get_by_label("Sort by", exact=True).select_option("priority")
+        expect(rows.first).to_contain_text("Show tax breakdown")
+        web.get_by_label("Sort by", exact=True).select_option("due")
+        expect(rows.first).to_contain_text("Overdue")
+        expect(rows.last).to_contain_text("Show tax breakdown")
+        web.get_by_label("List or repository").select_option("api")
+        expect(rows).to_have_count(2)
+        web.get_by_label("Status", exact=True).select_option("Building")
+        web.get_by_label("Priority", exact=True).select_option("High")
+        web.get_by_label("Due date", exact=True).select_option("late")
+        expect(rows).to_have_count(1)
+        expect(rows).to_contain_text("PAY-42")
+        web.get_by_label("Due date", exact=True).select_option("today")
+        expect(rows).to_have_count(0)
+        web.get_by_role("button", name="Clear filters").click()
+        expect(rows).to_have_count(3)
+        assert len(calls) == count
+        web.get_by_role("button", name="Load more", exact=True).click()
+        expect(web.locator(".task-results")).not_to_contain_text("Partial list")
+        expect(rows).to_have_count(3)
+        assert calls[-1]["limit"] == 100
+        web.set_viewport_size({"width": 375, "height": 812})
+        assert web.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        expect(web.locator(".task-facets")).to_be_hidden()
+        web.get_by_role("button", name="Filters and sort").click()
+        expect(web.locator(".task-facets")).to_be_visible()
+        web.get_by_label("Filter this list").fill("PAY-42")
+        expect(rows).to_have_count(1)
+        expect(rows).to_contain_text("Building")

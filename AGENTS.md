@@ -194,6 +194,11 @@ Route configuration reads, previews and confirmations through
 `services/preferences.py`. Only `project_setup` writes the approved file.
 Use `providers/clickup_directory.py` for explicit, read-only discovery and
 keep raw provider responses and tokens out of settings and agent output.
+A pasted ClickUp token is private input to directory discovery only. Never
+copy it to a draft, job, saved record or browser storage. Use approved
+environment keys for regular tracker reads. Validate automatic review
+requirements before approving settings. Keep incomplete settings readable
+for repair in the recipe diagram. Only `resolve_recipe` supplies a launch.
 
 Keep optional specialist jobs in `services/delivery/specialists.py`.
 Test and docs writers propose structured edits through Crossby's read-only
@@ -340,7 +345,9 @@ Preserve the PR number for a PR-backed status suggestion.
 
 Use `services/daily.py` for the common view of local work and provider
 observations. Keep deadlines, filtering and caching in `daily_sources.py`
-and grouping and attribution out of CLI commands. Connections and branch
+and grouping and attribution out of CLI commands. Start separate GitHub
+and ClickUp clocks after local reads. Only reuse a refresh failure in chat
+for the same registration, tracker, exclusions and observation. Connections and branch
 links in `~/.wade/personal/` grant no delivery or tracker authority. Apply
 the same exclusions before saving facts and when reading offline.
 Keep the PR used to resume a parked handoff separate from the current

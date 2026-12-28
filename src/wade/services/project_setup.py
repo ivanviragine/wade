@@ -14,7 +14,7 @@ from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
 from wade.config.loader import CONFIG_FILENAME, ConfigError
-from wade.config.recipes import DEFAULTS, parse_settings
+from wade.config.recipes import DEFAULTS, parse_settings, validate_review_requirements
 from wade.git.checkout import checkout_locations, primary_checkout
 from wade.git.delivery import (
     local_default,
@@ -66,7 +66,9 @@ def check_local(root: Path) -> DeliveryConfig:
         raise ConfigError(f"Cannot read {root / CONFIG_FILENAME}. Check file permissions.") from exc
     if data is None:
         raise ConfigError(f"Cannot read {root / CONFIG_FILENAME}.")
-    return parse_settings(data)
+    config = parse_settings(data)
+    validate_review_requirements(config)
+    return config
 
 
 def _documented_checks(root: Path) -> tuple[str, ...]:
@@ -120,7 +122,7 @@ def propose(
     existing = content is not None
     hints: list[str] = []
     if content is not None:
-        parse_settings(content)
+        validate_review_requirements(parse_settings(content))
         if any((ai, base, provider, checks, team_id, list_id)):
             raise ConfigError(
                 "Edit the existing .wade.yml directly, then run wade init to confirm it."
@@ -240,6 +242,7 @@ def save_setup(
     replace: bytes | None = None,
 ) -> bool:
     """A flag may create a draft. Only an interactive confirmation conveys trust."""
+    validate_review_requirements(parse_settings(setup.content))
     if replace is not None and (draft_only or not setup.existing):
         raise ConfigError("Existing settings require confirmation.")
     question = "Use these exact settings until the target branch has a .wade.yml?"
