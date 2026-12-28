@@ -1260,6 +1260,7 @@ because they cannot identify a later discussion. This keeps older reviews
 from producing a warning apiece on every refresh.
 
 Give the entire Magoo refresh 20 seconds, checking the newest reviews
-first so a slow local report cannot delay every receipt. Keep zero timed
-calls distinct from a measured duration of zero. Omit phase breakdowns
+first so a slow local report cannot delay every receipt. Preserve explicit
+coverage for each measurement. Zero timed calls, a measured duration of
+zero and an omitted metric mean different things. Omit phase breakdowns
 that contradict the saved totals and retain the original subtotal.

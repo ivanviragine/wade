@@ -28,7 +28,7 @@ def executable() -> str:
     return str(Path(binary).absolute())
 
 
-def _invoke(root: Path, *args: str, timeout: int = 120) -> subprocess.CompletedProcess[str]:
+def _invoke(root: Path, *args: str, timeout: float = 120) -> subprocess.CompletedProcess[str]:
     try:
         return process.run_project_command(
             [executable(), *args, "--json"], cwd=root, timeout=timeout
@@ -177,7 +177,7 @@ def previous(attempts: list[Attempt] | tuple[Attempt, ...]) -> native.MagooRevie
 
 
 def _history(
-    root: Path, receipt: native.MagooReview, *, read_only: bool = False, timeout: int = 120
+    root: Path, receipt: native.MagooReview, *, read_only: bool = False, timeout: float = 120
 ) -> native.History | None:
     # Magoo run numbers are scoped to a local repository. A number from a
     # different clone must never select an unrelated panel with the same ID.
@@ -220,7 +220,9 @@ def _capture(receipt: native.MagooReview, row: native.History) -> None:
             receipt.sessions = legacy
 
 
-def refresh(root: Path, receipt: native.MagooReview, *, timeout: int = 20) -> ReviewDetails | None:
+def refresh(
+    root: Path, receipt: native.MagooReview, *, timeout: float = 20
+) -> ReviewDetails | None:
     """Match a new discussion snapshot to the exact saved review without changing it."""
     sessions = receipt.sessions
     if not sessions or not sessions.summary:

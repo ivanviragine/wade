@@ -171,14 +171,17 @@ def test_refresh_spends_one_deadline_on_recent_reviews_and_keeps_saved_data(
     attempts = {i: Mock(id=i, started=i, panel_key=None) for i in ("a", "b", "c")}
     panels = {i: receipt.model_copy(update={"run_id": n}) for n, i in enumerate(attempts, 1)}
     clock = Mock()
-    clock.monotonic.side_effect = [100, 101, 119, 120]
+    clock.monotonic.side_effect = [100, 101, 119.75, 120]
     monkeypatch.setattr(outcomes, "time", clock)
     read = Mock(return_value=CompletedProcess([], 1, ""))
     monkeypatch.setattr(magoo, "_invoke", read)
     saved = attempts.copy()
     gaps = []
     outcomes._refresh_magoo(tmp_path, attempts, panels, gaps)
-    assert [(c.args[2], c.kwargs["timeout"]) for c in read.call_args_list] == [("3", 19), ("2", 1)]
+    assert [(c.args[2], c.kwargs["timeout"]) for c in read.call_args_list] == [
+        ("3", 19),
+        ("2", 0.25),
+    ]
     assert attempts == saved
     assert "saved" in gaps[-1] and "20 seconds" in gaps[-1]
 
@@ -218,3 +221,19 @@ def test_only_compare_phase_metrics_with_matching_units(receipt, row, missing):
     magoo._capture(receipt, row)
     assert "input_tokens" not in receipt.details.phases["reviewer"].metrics
     assert "input_tokens" in receipt.details.follow_up.metrics
+
+
+def test_no_token_readings_is_distinct_from_an_omitted_metric(receipt, row):
+    # Both calls reported input tokens in the original review.
+    phase = row.phases["reviewer"]
+    phase["metrics"] = {
+        **phase["metrics"],
+        "input_tokens": dict(amount=None, reported=0, unit="tokens"),
+    }
+    magoo._capture(receipt, row)
+    assert not receipt.details.phases
+    assert receipt.sessions.summary.metrics["input_tokens"].reported == 2
+
+    del phase["metrics"]["input_tokens"]
+    magoo._capture(receipt, row)
+    assert "reviewer" in receipt.details.phases

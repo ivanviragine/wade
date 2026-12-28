@@ -48,7 +48,6 @@ def _activity(value: object, review: Summary, name: str) -> Activity | None:
                 for k, v in part.metrics.items()
                 if _UNITS.get(k) == v.unit
                 and (follow or (k in review.metrics and review.metrics[k].unit == v.unit))
-                and (v.reported or k in {"reported_cost_usd", "duration_seconds"})
             },
         )
     except ValueError:

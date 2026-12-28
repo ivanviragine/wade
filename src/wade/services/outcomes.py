@@ -408,7 +408,7 @@ def _refresh_magoo(
         receipt = panels.get(call.id)
         if not receipt or not receipt.sessions or not receipt.sessions.summary:
             continue
-        remaining = int(deadline - time.monotonic())
+        remaining = deadline - time.monotonic()
         if remaining <= 0:
             gaps.append("Stopped refreshing Magoo after 20 seconds. Using saved data.")
             break
