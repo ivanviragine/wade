@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.0.0](https://github.com/ivanviragine/wade/compare/v1.11.0...v2.0.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* WADE v2 requires a fresh `version: 3` project configuration. Finish v1 sessions with the original installation before upgrading. WADE does not migrate v1 sessions. Registering a checkout with `wade repo add` enables activity hooks by default. Importing DALE history with `wade import dale` is optional.
+
+### Features
+
+* deliver WADE v2 ([4056a87](https://github.com/ivanviragine/wade/commit/4056a87cf555f778fa07f244adfd2b5108dccecd))
+* **stats:** show Magoo review costs separately with Crossby 0.91 ([#688](https://github.com/ivanviragine/wade/issues/688)) ([7a172bc](https://github.com/ivanviragine/wade/commit/7a172bcded28983f9885e93b452ce7e51370fee7))
+
+
+### Bug Fixes
+
+* **hooks:** name WADE activity handlers and refresh legacy registrations ([#689](https://github.com/ivanviragine/wade/issues/689)) ([c3484b3](https://github.com/ivanviragine/wade/commit/c3484b3a78838bc888ef7101cbbd88731961e7c1))
+
 ## [1.11.0](https://github.com/ivanviragine/wade/compare/v1.10.0...v1.11.0) (2026-12-22)
 
 

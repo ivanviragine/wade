@@ -1411,7 +1411,7 @@ wheels = [
 
 [[package]]
 name = "wade-cli"
-version = "1.11.0"
+version = "2.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "crossby" },
