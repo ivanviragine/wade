@@ -10,7 +10,7 @@ WADE can show you what changed yesterday, remember where you stopped and
 connect an existing branch to an issue. When you want a coding agent to take
 a task, preview the plan, tools, review rounds and target branch before it starts.
 
-- [Set up the v2 development build](#installation)
+- [Install WADE](#installation) or [upgrade from v1](#upgrade-from-v1)
 - [Track work across Claude Code, Codex and Cursor](#track-everyday-work-across-tools)
 - [Ask WADE what to work on](#ask-wade-what-to-work-on)
 - [Configure a project](#set-up-and-preview-a-v2-task), [choose a recipe](#choose-a-v2-recipe) and [set project methods](#choose-project-methods)
@@ -20,55 +20,61 @@ a task, preview the plan, tools, review rounds and target branch before it start
 
 ## Installation
 
-### Try v2 from source
-
-This guide covers WADE v2. Use a separate checkout and environment to
-try it from source. Until v2 ships, PyPI installs v1. Find its
-[documentation on the release tag](https://github.com/ivanviragine/wade/blob/v1.11.0/README.md).
-Keep v1 projects and unfinished sessions on their original installation.
-
-Use Python 3.11 or newer, Git and [uv](https://docs.astral.sh/uv/).
-For GitHub tasks and PRs, sign in with [GitHub CLI](https://cli.github.com/).
-For managed work, install the coding tools selected by your project.
-Comitia and Magoo are optional until a recipe uses them.
-
-If you are testing the combined v2 PR while `main` still has v1, run
-`git switch wade-v2` after cloning and before `uv sync`. For tasks in
-WADE itself during that window, use `wade implement 42 --base wade-v2 --preview`
-and keep the same `--base` when starting the work.
-
-```bash
-git clone https://github.com/ivanviragine/wade.git
-cd wade
-uv sync --locked --all-extras
-.venv/bin/wade check-config
-source .venv/bin/activate
-wade --help
-wade start --help
-```
-
-Keep that environment active as you change directories. Hooks and skills
-record the installation you used when registering a checkout. Review the
-paths in the registration preview before confirming. Until v2 is released,
-the development build can still report a v1 version. If `wade start --help`
-is missing, check `command -v wade` and activate the v2 environment again.
+This guide covers WADE 2.x. If you use v1, [finish your active sessions
+before upgrading](#upgrade-from-v1).
 
 ### Install the published release
 
-For the published CLI, open a shell outside the source environment.
+Use Git, Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
+Run these commands outside any project virtual environment.
 
 ```bash
 uv tool install wade-cli
 wade --version
 ```
 
-To upgrade an existing installation, run `uv tool upgrade wade-cli`.
-The [installer](install.sh) in this checkout also installs the published
-package. Run `./install.sh` to bootstrap `uv` if needed. It uses `curl`
-for that download and verifies the executable in uv's tool bin directory.
-If `wade` is missing or launches a different version, compare `command -v wade`
-with `uv tool dir --bin`. To use the published CLI in this shell, run
-`export PATH="$(uv tool dir --bin):$PATH"` and retry `wade --version`.
+For updates within v2, run `uv tool upgrade wade-cli`. If `wade` is missing
+or shows an unexpected version, compare `command -v wade` with `uv tool dir --bin`.
+Run `export PATH="$(uv tool dir --bin):$PATH"` and check `wade --version` again.
+From a source checkout, [`./install.sh`](https://github.com/ivanviragine/wade/blob/main/install.sh)
+can bootstrap uv and install the PyPI package. To run the checkout itself,
+use the [development setup](#development).
+
+### Start in a Git repository
+
+- **Track work across tools.** Run `wade repo add .` in a terminal. Review the
+  proposed hooks and skills, confirm and reload your coding tools. Open
+  `wade ui` or run `wade today`. This works [without project setup](#track-everyday-work-across-tools).
+- **Deliver a task.** In the primary checkout, [set up the project](#set-up-and-preview-a-v2-task)
+  with `wade init` or **Settings** in `wade ui`. Preview an existing task with
+  `wade implement 42 --preview`. Personal registration is optional.
+
+For GitHub tasks and pull requests, sign in with [GitHub CLI](https://cli.github.com/).
+Delivery needs a writable GitHub origin and the coding tools in your recipe.
+Install Comitia or Magoo only if you use them.
+
+### Upgrade from v1
+
+1. Run `wade worktree list` with your [v1 installation](https://github.com/ivanviragine/wade/blob/v1.11.0/README.md)
+   and finish active sessions there. WADE v2 cannot resume them. An
+   in-place upgrade removes the `wade-hook` executable used by v1 worktrees.
+   To keep using them, try v2 in a [separate clone and environment](#development).
+2. Run `uv tool upgrade wade-cli`. If you pinned an exact v1 version,
+   replace the pin with `uv tool install 'wade-cli>=2,<3'`. For other
+   installation methods, upgrade `wade-cli` with the original package
+   manager. Verify that `wade --version` reports 2.x.
+3. For managed delivery, move the old `.wade.yml` to a safe place outside
+   the checkout. Run `wade init` in the primary checkout to create a fresh
+   `version: 3` file. Review the tracker, models and checks, then run
+   `wade check-config`. Changing the version number alone does not migrate
+   the settings.
+4. If the target branch already contains a v1 file, land the replacement
+   there through your usual Git review process **before** starting a v2
+   delivery. A valid local file cannot override the target's settings.
+
+To use the personal skill and activity hooks, [register each clone](#track-everyday-work-across-tools)
+with the installation you plan to keep. [Importing DALE history](#bring-over-a-dale-history)
+is optional.
 
 ## Commands
 
@@ -111,12 +117,14 @@ default branch stay separate.
 
 ### Set up and preview a v2 task
 
-Run these commands from the primary checkout of a fresh project using the
-development build. For a shared integration branch, create the branch on
-`origin` first. Omit `--base` to follow the repository's default branch.
+In the primary checkout of a new project, choose your coding tool, a check
+that runs in this repository and an existing task ID. This example uses
+Codex, `./scripts/check.sh` and issue 42 on the repository's default branch.
+To target a [shared branch](#base-branch) instead, add `--base feature/checkout`
+to `wade init` after creating that branch on `origin`.
 
 ```bash
-wade init --base feature/checkout --ai codex --check ./scripts/check.sh
+wade init --ai codex --check ./scripts/check.sh
 wade check-config
 wade implement 42 --preview
 wade implement 42 --preview --recipe rigorous --use-brief
@@ -128,24 +136,24 @@ For a new Claude Code project, use `wade init --ai claude` with
 Crossby defaults to Sonnet 5.6 for medium and complex tasks and Opus 5.6
 for very complex tasks. Existing projects keep their configured models.
 
+For a new file, `wade init` suggests GitHub Issues unless it finds `ISSUES.md`.
+Use `--provider github` or `--provider markdown` to choose explicitly. For
+ClickUp, use `--provider clickup --team-id TEAM --list-id LIST` and keep
+the token in `CLICKUP_API_TOKEN`.
+
 Review the proposed file in your terminal. WADE saves `.wade.yml` locally
 and leaves the commit to you. `wade init --yes` creates a draft only. To
-change an existing file, edit it directly and run `wade init` to confirm it.
-WADE refuses confirmation from detected agents and piped input. Choose `--provider markdown` for
-`ISSUES.md` or `--provider clickup --team-id TEAM --list-id LIST` for ClickUp.
-Keep the ClickUp token in `CLICKUP_API_TOKEN`. To also track work outside
-managed runs, [register the checkout](#track-everyday-work-across-tools)
-separately with `wade repo add .`.
+change an existing v3 file, edit it directly and run `wade init` to confirm
+it. WADE refuses confirmation from detected agents and piped input.
 
-Until the target branch has its own config, WADE uses the exact settings you
-approved for that branch, even if a local commit contains an older draft.
-If the draft changes, WADE uses the primary checkout’s committed preference.
-A different target such as `--base main` needs its own committed v3 settings.
-Once the file lands on the approved branch, WADE remembers the branch but
-uses its committed rules.
-Removing that file cannot reactivate the draft. An invalid or older file there
-stops delivery. Keep the old file separately if you need it. WADE v2 requires
-`version: 3` and does no automatic migration.
+`wade check-config` validates the local file. For delivery, WADE reads
+`.wade.yml` from the target branch on `origin`. If that branch has no file
+yet, WADE can use the exact settings you approved for that branch at setup.
+Editing the draft ends the match. The primary checkout's committed settings
+can still select the base. A different target needs its own committed
+`version: 3` file. Once WADE sees the file on the approved branch, removing
+it cannot reactivate the draft. [Older settings](#upgrade-from-v1) or an
+invalid file on the target stop delivery.
 
 The preview reads the task and verifies the remote branch. It shows which
 recipe WADE selected, what will run and when it will ask for another decision.
@@ -169,7 +177,7 @@ the regular checks and review. Acceptance alone leaves the claim unverified.
 Use `wade knowledge check ENTRY current --file src/retry.py --note 'Read the limit' --proposal ID`
 to record evidence separately. To add a note of your own in the parked checkout,
 use `wade knowledge add --session implementation --text 'Retry only once.'`.
-See [maintaining project notes](docs/dev/knowledge.md#maintaining-project-notes)
+See [maintaining project notes](https://github.com/ivanviragine/wade/blob/main/docs/dev/knowledge.md#maintaining-project-notes)
 for tags, older entries, proposal decisions and duplicate checks.
 
 ### Configure a project in Settings
@@ -680,7 +688,7 @@ recipes:
 
 Set `project.required_reviews: [implementation_review]` to require an internal
 review for every change. Adding `plan_review` requires a reviewed plan even for
-small changes. See [recipe selection](docs/dev/wade-v2-spec.md#5-recipes)
+small changes. See [recipe selection](https://github.com/ivanviragine/wade/blob/main/docs/dev/wade-v2-spec.md#5-recipes)
 for the three review stages, optional tools and round limits.
 
 ### Build a recipe in the browser
@@ -735,10 +743,12 @@ methods:
   implementation_review: project:review
 ```
 
-For this example, land the edited `.wade.yml`, `team/methods/build/SKILL.md`
-and `.agents/skills/review/SKILL.md` together on `origin/feature/checkout`.
+This example uses the [shared branch from the recipe above](#choose-a-v2-recipe).
+Land the edited `.wade.yml`, `team/methods/build/SKILL.md` and
+`.agents/skills/review/SKILL.md` together on that branch. If you use the
+repository default, land them there and omit `--base feature/checkout` below.
 A `path:` points to the directory. A `project:` name looks in the project's supported skill
-folders. [Method lookup](docs/dev/skills-system.md#recipe-methods) describes
+folders. [Method lookup](https://github.com/ivanviragine/wade/blob/main/docs/dev/skills-system.md#recipe-methods) describes
 how WADE handles multiple matches.
 
 ```bash
@@ -2216,11 +2226,30 @@ items, edit issues/status/schema, clear fields or reorder the board.
 
 ## Development
 
-See the [contributor guide](CONTRIBUTING.md), [testing guide](docs/dev/testing.md)
-and [architecture](docs/dev/architecture.md). The [v2 specification](docs/dev/wade-v2-spec.md),
-[delivery map](docs/dev/wade-v2-delivery.md) and [decision log](docs/dev/wade-v2-decisions.md)
-explain the design and implementation order.
+Use a dedicated clone to run WADE from source alongside an installed release.
+
+```bash
+git clone https://github.com/ivanviragine/wade.git
+cd wade
+uv sync --locked --all-extras
+.venv/bin/wade check-config
+source .venv/bin/activate
+wade --version
+wade start --help
+```
+
+Keep the environment active when switching to a test repository. Hooks
+and skills record the installation that registered the checkout. Check
+the paths in the `wade repo add` preview before confirming.
+
+See the [contributor guide](https://github.com/ivanviragine/wade/blob/main/CONTRIBUTING.md),
+[testing guide](https://github.com/ivanviragine/wade/blob/main/docs/dev/testing.md)
+and [architecture](https://github.com/ivanviragine/wade/blob/main/docs/dev/architecture.md).
+The [v2 specification](https://github.com/ivanviragine/wade/blob/main/docs/dev/wade-v2-spec.md),
+[delivery map](https://github.com/ivanviragine/wade/blob/main/docs/dev/wade-v2-delivery.md)
+and [decision log](https://github.com/ivanviragine/wade/blob/main/docs/dev/wade-v2-decisions.md)
+explain how v2 was designed and built.
 
 ## License
 
-[MIT](LICENSE).
+[MIT](https://github.com/ivanviragine/wade/blob/main/LICENSE).

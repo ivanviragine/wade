@@ -3,25 +3,26 @@
 Crossby, Comitia, WADE and Magoo use the same release-PR process. Each package
 keeps its own version, compatibility requirements and package checks.
 
-## Preparing the combined v2 change
+## Preparing a release candidate
 
-PRs to integration branches run CI without starting a release.
-Before merging the combined PR to `main`, verify the [release scenarios](testing.md#validate-the-release-candidate)
-and [terminal attachment](testing.md#test-browser-attachment) from a clean
-install of the declared dependencies. Use the published Crossby package.
-Keep its dependency floor, lock and contract test in sync.
+Pull requests to integration branches run CI. Release preparation starts
+when changes reach `main`. For a combined change, bring the branch up to
+date with `main` first. Preserve the latest release metadata and use a
+[breaking commit](#versions-and-compatibility) for incompatible changes.
 
-Verify that the combined branch includes the current `main` tip. If
-`main` advanced, bring it in through a reviewed sync PR and preserve
-its released version, manifest and changelog. Keep the lockfile in sync.
+Check the [installation instructions](../../README.md#installation) against
+clean installs of the candidate wheel and source archive. The README also
+serves as the PyPI description. Use links that work outside the checkout.
+Exercise the [release scenarios](testing.md#validate-the-release-candidate)
+and [terminal attachment](testing.md#test-browser-attachment) with the
+published Crossby package. Keep its dependency floor, lock and contract
+test in sync.
 
-Use a breaking squash title such as `feat!: deliver WADE v2`. Check that
-a fresh WADE task follows the repository default branch and that the
-example download in `install.sh` points to `main`.
-The release notes should explain fresh `version: 3` setup, the absence of
-v1 session migration, registration with hooks enabled by default and
-the optional DALE import. Check the installation guide against the actual
-package before approving publication.
+The release PR description supplies the draft notes. The matching
+`CHANGELOG.md` section is the fallback if the draft is missing. Edit both
+when clarifying features or upgrade steps. Keep the generated version
+heading and PR delimiters intact. A refresh can replace manual edits.
+Keep a copy and compare both versions after the last refresh, before merging.
 
 ## Approving a release
 
