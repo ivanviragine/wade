@@ -6,9 +6,10 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime, Field
 
 from wade.models.continuity import PullRequestKey, TaskKey
+from wade.models.magoo_usage import ReviewDetails
 from wade.models.recipe import Settings
 from wade.models.task import Complexity
 
@@ -28,6 +29,7 @@ class Line(Settings):
     provider_seconds: float | None
     panel_calls: int | None
     panel_priced: int | None
+    magoo: ReviewDetails | None = Field(None, exclude_if=lambda v: v is None)
     tokens: dict[str, int]
     session_tokens: dict[str, int]
     session_usd: Decimal | None

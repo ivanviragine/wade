@@ -636,3 +636,77 @@ def test_shared_base_advances_after_review_without_changing_the_pr(
     assert not json.loads(invoke(*MERGE, "--json"))["blockers"]
     assert "Waiting for review from Magoo" not in invoke("status")
     assert "No additional" in invoke(*REVIEW, "--request")
+
+
+def test_receipts_snapshot_review_and_refresh_only_visible_discussion(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = site.host
+    settings(dev, branch=1)
+    monkeypatch.setenv("MAGOO_MODE", "usage")
+    assert "Ready for review" in invoke("implement", "42")
+    saved = dev.saved().attempts[-1].magoo
+    assert saved and saved.details and saved.details.run == 51
+    calls = panel / "calls"
+    before = calls.read_text()
+    path = panel / "51"
+    report = json.loads(path.read_text())
+    report["follow_up"] = dict(
+        report["phases"]["baseline"],
+        revision=32,
+        frozen=False,
+        segment="follow_up",
+        members=[{"attempt_id": "private-id"}],
+    )
+    report["follow_up"]["metrics"]["reported_cost_usd"]["amount"] = "3.99"
+    report["usage"]["reported_cost_usd"] = 4.14001
+    path.write_text(json.dumps(report))
+
+    default = json.loads(invoke("stats", "--json"))
+    assert default["totals"]["reported_usd"] == 0.15001
+    assert all(
+        "magoo" not in a and "summary" not in (a["sessions"] or {}) for a in default["attempts"]
+    )
+    text = invoke("stats", "--by-task", "--offline")
+    assert "baseline · $0.0000 · 1/1 priced" in text
+    assert "Historical median · 4.1s across 4 reviews · $0.1200 across 3 priced reviews" in text
+    assert "Discussion" not in text
+    flag = "--refresh-magoo"
+    invoke("stats", flag, code=2)
+    invoke("stats", flag, "--by-task", "--offline", code=2)
+    assert calls.read_text() == before
+
+    args = ("stats", "--by-pr", flag)
+    body = invoke(*args, "--json")
+    assert "private-id" not in body and str(dev.root) not in body
+    data = json.loads(body)
+    assert data["reported_usd"] == "0.15001"
+    (group,) = data["groups"]
+    assert group["panel_usd"] == "0.15001" and group["panels"] == 1
+    (line,) = [line for line in group["lines"] if line["panel"]]
+    assert line["magoo"]["follow_up"]["metrics"]["reported_cost_usd"]["amount"] == "3.99"
+    assert line["magoo"]["impact"]["dropped_claims"] == 2
+    assert line["panel_priced"] == line["panel_calls"] == 5
+    assert json.loads(calls.read_text()[len(before) :]) == [
+        "report",
+        "51",
+        "--usage-summary",
+        "--json",
+    ]
+    assert "Discussion at revision 32 (excluded) · $3.9900" in invoke(*args)
+    assert dev.saved().attempts[-1].magoo == saved
+
+    report["usage_summary_v1"]["revision"] += 1
+    path.write_text(json.dumps(report))
+    stale = invoke(*args)
+    assert "refresh unavailable" in stale and "Discussion" not in stale
+    report.pop("usage_summary_v1")
+    path.write_text(json.dumps(report))
+    before = calls.read_text()
+    assert "refresh unavailable" in invoke(*args)
+    assert len(calls.read_text()[len(before) :].splitlines()) == 1  # no writable fallback
+    before = calls.read_text()
+    with (dev.root / ".wade.yml").open("a") as file:
+        file.write("\nexclude: {tasks: ['42']}\n")
+    assert json.loads(invoke(*args, "--json"))["groups"] == []
+    assert calls.read_text() == before

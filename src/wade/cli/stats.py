@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Annotated
 
 import typer
 
 from wade.cli.activity import personal_errors
 from wade.cli.daily import Json, Offline
 from wade.cli.scopes import Repo
+from wade.models.magoo_usage import Activity, ReviewDetails
 from wade.models.outcomes import Counts
 from wade.services import outcomes, receipts
 from wade.ui.console import literal
@@ -36,18 +38,69 @@ def _money(value: Decimal | None) -> str:
     return "unknown" if value is None else f"${value:.4f}"
 
 
+def _activity(name: str, row: Activity) -> None:
+    price = row.metrics["reported_cost_usd"]
+    n = row.calls if row.calls is not None else "?"
+    metrics = [f"{_money(price.amount)} · {price.reported}/{n} priced"]
+    seconds = row.metrics.get("duration_seconds")
+    if seconds and seconds.amount is not None:
+        metrics.append(f"{seconds.amount:.1f}s ({seconds.reported}/{n} timed)")
+    metrics.extend(
+        [
+            f"{row.unsuccessful} unsuccessful",
+            f"{row.refused} refused",
+            f"{row.uncertain if row.uncertain is not None else '?'} uncertain",
+        ]
+    )
+    typer.echo(literal(f"      {name} · " + " · ".join(metrics)))
+
+
+def _magoo(info: ReviewDetails) -> None:
+    typer.echo(f"    Magoo review {info.run} · revision {info.revision}")
+    for phase, activity in info.phases.items():
+        _activity(phase, activity)
+    if (preview := info.preview) and preview.seconds is not None:
+        text = f"Historical median · {preview.seconds:.1f}s across {preview.samples} reviews"
+        if preview.usd is not None:
+            text += f" · {_money(preview.usd)} across {preview.cost_samples} priced reviews"
+        typer.echo("      " + text)
+    if impact := info.impact:
+        typer.echo(
+            f"      {impact.claims} claims · {impact.confirmed_claims} confirmed · "
+            f"{impact.dropped_claims} dropped · {impact.withheld} findings withheld"
+        )
+        for label, counts in (("Findings", impact.findings), ("Rechecked", impact.rechecked)):
+            if counts:
+                typer.echo(
+                    "      " + label + " · " + " · ".join(f"{v} {k}" for k, v in counts.items())
+                )
+    if (later := info.follow_up) and (later.calls != 0 or later.refused):
+        _activity(f"Discussion at revision {later.revision} (excluded)", later)
+
+
 def stats_cmd(
     repo: Repo = None,
     offline: Offline = False,
     as_json: Json = False,
     by_task: bool = False,
     by_pr: bool = False,
+    refresh_magoo: Annotated[
+        bool,
+        typer.Option(
+            "--refresh-magoo",
+            help="Read local Magoo discussion snapshots for --by-task or --by-pr.",
+        ),
+    ] = False,
 ) -> None:
     """Compare recipes, tools and reviewers on similar work in this repository."""
     with personal_errors():
         if by_task and by_pr:
             raise typer.BadParameter("Choose --by-task or --by-pr. The views overlap.")
-        report = outcomes.collect(repo, offline=offline)
+        if refresh_magoo and (offline or not (by_task or by_pr)):
+            raise typer.BadParameter(
+                "Use --refresh-magoo with --by-task or --by-pr and without --offline."
+            )
+        report = outcomes.collect(repo, offline=offline, refresh_magoo=refresh_magoo)
         if by_task or by_pr:
             projection = receipts.project(report, "task" if by_task else "pr")
             if as_json:
@@ -78,11 +131,17 @@ def stats_cmd(
                     f" · Retries {_money(group.retry_usd)}"
                 )
                 for line in group.lines:
+                    calls = line.panel_calls if line.panel_calls is not None else "?"
                     typer.echo(
                         literal(
                             f"  {line.stage} · {line.actor} · {line.outcome}"
                             f" · {_money(line.reported_usd)}"
                             + (" · " + line.basis if line.basis else "")
+                            + (
+                                f" · {line.panel_priced}/{calls} priced"
+                                if line.panel_priced is not None
+                                else ""
+                            )
                             + (" · " + line.reason if line.reason else "")
                             + (
                                 f" · separate session {_money(line.session_usd)}"
@@ -91,6 +150,8 @@ def stats_cmd(
                             )
                         )
                     )
+                    if line.magoo:
+                        _magoo(line.magoo)
             for cohort in projection.deliveries:
                 typer.echo(
                     literal(

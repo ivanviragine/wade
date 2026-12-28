@@ -248,7 +248,9 @@ the delivery. A PR review reserves a round in the shared PR allowance
 before dispatch and stores its findings there. Keep these reviews local
 and distinct from GitHub approvals. A follow-up must verify the earlier
 run number and spend a full round. Both external CLIs share the usage
-and disagreement formats in `models/review_panel.py`.
+and disagreement formats in `models/review_panel.py`. Keep Magoo phase and
+discussion snapshots separate from panel prices. Only an explicit statistics
+refresh may reread visible reviews, using the read-only usage report.
 
 Resolve explicit document references in `services/requirements.py` on the
 selected base. Keep file contents out of tracker updates and PR summaries.
