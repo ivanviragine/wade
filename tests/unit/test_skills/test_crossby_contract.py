@@ -18,7 +18,7 @@ from wade.services.delivery import runtime
 
 
 def test_crossby_version_and_skill_root_mapping_contract() -> None:
-    assert version("crossby") == "0.90.0"
+    assert version("crossby") == "0.91.0"
     assert SKILLS_DIR == {
         AIToolID.CLAUDE: ".claude/skills",
         AIToolID.CURSOR: ".cursor/skills",
@@ -38,6 +38,8 @@ def test_public_terminal_contract() -> None:
     assert callable(api.pty_supported)
     assert callable(api.open_terminal)
     assert callable(api.terminal_url)
+    assert callable(api.record_codex_start)
+    assert api.InteractiveUsage().usage is None
 
 
 def test_complete_session_contract_is_distinct_from_legacy_launch(tmp_path: Path) -> None:
@@ -79,6 +81,7 @@ def test_complete_session_contract_is_distinct_from_legacy_launch(tmp_path: Path
 
 def test_review_requests_require_structured_output_and_read_only_access(tmp_path: Path) -> None:
     request = runtime.request(Participant(tool=AIToolID.CLAUDE), tmp_path, "Review")
+    assert request.usage_details is True
     assert request.response_schema == Assessment.model_json_schema()
     assert request.require_blocked == {
         api.RestrictionChannel.FILE_EDITS,
