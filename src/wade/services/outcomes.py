@@ -14,6 +14,7 @@ from wade.git.checkout import checkout_locations, origin_repository, primary_che
 from wade.git.delivery import origin_fingerprint
 from wade.models.activity import Exclusions
 from wade.models.continuity import Checkout, PullRequestKey
+from wade.models.magoo import MagooReview
 from wade.models.outcomes import Downstream, Execution, Review, Sample, Statistics
 from wade.models.published import BOT_LOGINS, PullHealth
 from wade.models.recipe import Stage
@@ -27,7 +28,7 @@ from wade.services import (
     project_setup,
     statistics,
 )
-from wade.services.delivery import gates, records
+from wade.services.delivery import gates, magoo, records
 
 
 def _usage(root: Path, gaps: list[str]) -> dict[str, api.UsageAttempt]:
@@ -118,6 +119,7 @@ def _execution(
         else "missing",
         fallback=fallback,
         panel_key=panel_key,
+        magoo=item.magoo.details if item.magoo else None,
         provider_outcome=item.provider_outcome,
         provider_seconds=item.provider_seconds,
         retry=item.retry_of is not None,
@@ -397,7 +399,28 @@ def _sample(
     )
 
 
-def collect(repo: str | None = None, *, offline: bool = False) -> Statistics:
+def _refresh_magoo(
+    root: Path, attempts: dict[str, Execution], panels: dict[str, MagooReview], gaps: list[str]
+) -> None:
+    """Spend one window on visible reviews, newest first. Never rewrite a saved receipt."""
+    deadline = time.monotonic() + 20
+    for call in reversed(statistics.distinct(list(attempts.values()))):
+        receipt = panels.get(call.id)
+        if not receipt or not receipt.sessions or not receipt.sessions.summary:
+            continue
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            gaps.append("Stopped refreshing Magoo after 20 seconds. Using saved data.")
+            break
+        if latest := magoo.refresh(root, receipt, timeout=remaining):
+            attempts[call.id] = call.model_copy(update={"magoo": latest})
+        else:
+            gaps.append(f"Magoo run {receipt.run_id} · refresh unavailable. Using saved data.")
+
+
+def collect(
+    repo: str | None = None, *, offline: bool = False, refresh_magoo: bool = False
+) -> Statistics:
     path, _ = continuity.resume_target(repo)
     root = primary_checkout(path)
     _, common = checkout_locations(root)
@@ -453,6 +476,7 @@ def collect(repo: str | None = None, *, offline: bool = False) -> Statistics:
         if followup.feedback and followup.pr:
             corrections[followup.pr, followup.start].append(followup)
     attempts: dict[str, Execution] = {}
+    panels: dict[str, MagooReview] = {}
     ids: dict[str, tuple[str, ...]] = {}
     work_items: list[Run | PlanRun] = [*runs, *standalone]
     work_items.sort(key=lambda w: w.updated, reverse=True)
@@ -478,6 +502,10 @@ def collect(repo: str | None = None, *, offline: bool = False) -> Statistics:
                 not item.finished or (previous.finished and previous.finished >= item.finished)
             ):
                 continue
+            if refresh_magoo and not offline:
+                panels.pop(item.id, None)
+                if item.magoo and item.outcome == "succeeded" and item.magoo.method_version:
+                    panels[item.id] = item.magoo
             attempts[item.id] = _execution(
                 item,
                 history.get(item.id),
@@ -492,6 +520,9 @@ def collect(repo: str | None = None, *, offline: bool = False) -> Statistics:
                 call = attempts.get(option.attempt_id or "")
                 if call and call.outcome == "succeeded" and option.problem is not None:
                     attempts[call.id] = call.model_copy(update={"outcome": "proposal_failed"})
+
+    if panels:
+        _refresh_magoo(root, attempts, panels, gaps)
 
     # Use the same completed receipt for a stage's outcome and its cost, even if
     # a more recently saved run still has a stale copy of a shared attempt.

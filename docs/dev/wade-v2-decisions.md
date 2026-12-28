@@ -1247,3 +1247,28 @@ of measurement availability. Comitia v2 binds the approved plan and one
 launch key to a local run so a lost response is recoverable after deleting
 the temporary file. A separate stable document origin supports rechecks
 on later revisions. Legacy reports retain their own path-based verifier.
+
+WADE requires Crossby 0.91.x for native usage details and interactive
+session capture. The lockfile and contract tests verify the published
+version. An individual tool can still omit a reading.
+
+Magoo 0.24.0 seals the review at its first successful finish. Count that
+segment once and show its phases, pricing coverage, historical medians and
+outcomes as context. Keep only aggregate metrics and status counts. Ignore
+the whole-run total on this path because it includes later discussions.
+A new round using `--prior` has its own run number and its own cost.
+
+Ordinary statistics and the cockpit use the saved snapshot. An explicit
+`--refresh-magoo` reads the local summary once per visible review and
+checks the checkout, target, recipe, prior and exact frozen measurements.
+A later discussion can advance independently. It never changes the recorded
+price, approval, or saved data. Skip the legacy report fallback here because
+that command can write files. Skip receipts without a frozen summary
+because they cannot identify a later discussion. This keeps older reviews
+from producing a warning apiece on every refresh.
+
+Give the entire Magoo refresh 20 seconds, checking the newest reviews
+first so a slow local report cannot delay every receipt. Preserve explicit
+coverage for each measurement. Zero timed calls, a measured duration of
+zero and an omitted metric mean different things. Omit phase breakdowns
+that contradict the saved totals and retain the original subtotal.

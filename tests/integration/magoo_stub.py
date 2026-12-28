@@ -32,7 +32,10 @@ def ref(name: str) -> str:
 
 assert args.pop() == "--json"
 if args[0] == "report":
-    emit(json.loads((home / args[1]).read_text()))
+    history = json.loads((home / args[1]).read_text())
+    if "--usage-summary" in args and "usage_summary_v1" not in history:
+        sys.exit(2)  # Magoo before 0.24
+    emit(history)
 
 checking = args[0] == "check"
 if checking:
@@ -220,5 +223,51 @@ history = dict(
         },
     ),
 )
+if mode == "usage":
+
+    def segment(name: str, calls: int, amount: str | None) -> dict[str, Any]:
+        return dict(
+            version=1,
+            owner="magoo",
+            segment=name,
+            run=number,
+            revision=25,
+            frozen=name != "follow_up",
+            scope="invocation",
+            source="owner",
+            returned=calls,
+            refused=0,
+            uncertain=0,
+            outcomes={"succeeded": calls},
+            basis="list" if calls else None,
+            metrics={
+                "reported_cost_usd": dict(amount=amount, reported=calls, unit="USD"),
+                "duration_seconds": dict(
+                    amount=str(calls) if calls else None, reported=calls, unit="seconds"
+                ),
+            },
+        )
+
+    history.update(
+        usage_summary_v1=segment("review", 5, "0.15001"),
+        phases={
+            "baseline": segment("baseline", 1, "0"),
+            "reviewer": segment("reviewer", 4, "0.15001"),
+        },
+        follow_up=segment("follow_up", 0, None),
+        preview=dict(usd=0.12, cost_samples=3, seconds=4.1, samples=4),
+        impact=dict(
+            claims=2,
+            confirmed_claims=0,
+            dropped_claims=2,
+            findings={},
+            withheld=0,
+            prior=prior,
+            rechecked={},
+        ),
+    )
+    # Magoo supplies explicit coverage even when a phase lacks timing data.
+    history["phases"]["baseline"]["metrics"]["duration_seconds"].update(amount=None, reported=0)
+    history["usage_summary_v1"]["metrics"]["duration_seconds"].update(amount="4", reported=4)
 (home / str(number)).write_text(json.dumps(history))
 emit(result, code)

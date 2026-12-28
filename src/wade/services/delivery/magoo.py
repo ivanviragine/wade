@@ -9,11 +9,12 @@ import subprocess
 from pathlib import Path
 
 from wade.models import magoo as native
+from wade.models.magoo_usage import ReviewDetails
 from wade.models.published import PullHealth
-from wade.models.review_panel import Refusal, panel_usage
+from wade.models.review_panel import Refusal, Sessions, panel_usage
 from wade.models.run import Attempt, Finding, Run
 from wade.services import jobs, requirements
-from wade.services.delivery import records
+from wade.services.delivery import magoo_usage, records
 from wade.services.delivery.records import DeliveryError
 from wade.ui.console import literal
 from wade.utils import process
@@ -27,7 +28,7 @@ def executable() -> str:
     return str(Path(binary).absolute())
 
 
-def _invoke(root: Path, *args: str, timeout: int = 120) -> subprocess.CompletedProcess[str]:
+def _invoke(root: Path, *args: str, timeout: float = 120) -> subprocess.CompletedProcess[str]:
     try:
         return process.run_project_command(
             [executable(), *args, "--json"], cwd=root, timeout=timeout
@@ -175,14 +176,18 @@ def previous(attempts: list[Attempt] | tuple[Attempt, ...]) -> native.MagooRevie
     return next((a.magoo for a in reversed(attempts) if a.magoo and a.outcome == "succeeded"), None)
 
 
-def _history(root: Path, receipt: native.MagooReview) -> native.History | None:
+def _history(
+    root: Path, receipt: native.MagooReview, *, read_only: bool = False, timeout: float = 120
+) -> native.History | None:
     # Magoo run numbers are scoped to a local repository. A number from a
     # different clone must never select an unrelated panel with the same ID.
     if not receipt.run_id or receipt.plan.root != str(root.resolve()):
         return None
     try:
-        result = _invoke(root, "report", str(receipt.run_id), "--usage-summary")
-        if result.returncode == 2:
+        result = _invoke(root, "report", str(receipt.run_id), "--usage-summary", timeout=timeout)
+        # The legacy command can write report files. Never run it from stats.
+        legacy = result.returncode == 2 and not read_only
+        if legacy:
             result = _invoke(root, "report", str(receipt.run_id))
         row = native.History.model_validate_json(result.stdout, strict=True)
     except (ValueError, DeliveryError, subprocess.TimeoutExpired):
@@ -195,9 +200,45 @@ def _history(root: Path, receipt: native.MagooReview) -> native.History | None:
         or row.recipe != receipt.plan.recipe
     ):
         return None
-    if row.usage_summary_v1 is not None:
-        row.usage = panel_usage(row.usage_summary_v1, "magoo", row.run)
+    # A modern report also carries the old, discussion-inclusive total.
+    if not legacy:
+        row.usage = None
     return row
+
+
+def _capture(receipt: native.MagooReview, row: native.History) -> None:
+    if "usage_summary_v1" in row.model_fields_set:
+        receipt.sessions = panel_usage(row.usage_summary_v1, "magoo", row.run)
+        if receipt.sessions:
+            receipt.details = magoo_usage.details(row, receipt.sessions)
+    elif row.usage is not None:
+        try:
+            legacy = Sessions.model_validate(row.usage)
+        except ValueError:
+            return
+        if not legacy.summary:
+            receipt.sessions = legacy
+
+
+def refresh(
+    root: Path, receipt: native.MagooReview, *, timeout: float = 20
+) -> ReviewDetails | None:
+    """Match a new discussion snapshot to the exact saved review without changing it."""
+    sessions = receipt.sessions
+    if not sessions or not sessions.summary:
+        return None
+    row = _history(root, receipt, read_only=True, timeout=timeout)
+    if not row or panel_usage(row.usage_summary_v1, "magoo", row.run) != sessions:
+        return None
+    latest = magoo_usage.details(row, sessions)
+    if not latest.follow_up:
+        return None
+    saved = receipt.details
+    if saved:
+        if saved.follow_up and latest.follow_up.revision <= saved.follow_up.revision:
+            return saved if latest.follow_up == saved.follow_up else None
+        return saved.model_copy(update={"follow_up": latest.follow_up})
+    return latest
 
 
 def preview(
@@ -362,7 +403,7 @@ def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Findi
         if f.status == "open" and _blocker(f)
     )
     if row := _history(Path(plan.root), receipt):
-        receipt.sessions = row.usage
+        _capture(receipt, row)
     attempt.outcome = "succeeded"
     return findings
 
