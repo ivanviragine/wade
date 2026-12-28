@@ -120,8 +120,10 @@ def test_the_repositories_on_screen_are_read_first(
         cli("repo", "add", str(code / name), "--as", name[:3])
     asked: list[tuple[str, float]] = []
 
-    def slow(facts: ProjectFacts, *_: object, deadline: float, **__: object) -> ProjectFacts:
-        asked.append((facts.project.alias, round(deadline - time.monotonic(), -1)))
+    def slow(facts: ProjectFacts, *_: object, deadline: float | None, **__: object) -> ProjectFacts:
+        asked.append(
+            (facts.project.alias, round(deadline - time.monotonic(), -1) if deadline else 0)
+        )
         return facts
 
     monkeypatch.setattr(daily, "_providers", slow)

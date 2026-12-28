@@ -23,6 +23,7 @@ export function createRecipes(kit) {
   const {get, set, select, field, label, pair, panel, count, hint, ask, notify, perform, errorText,
     redraw} = kit;
   let recipe, open, scenario, view, trial, graph, facts, inspector, problem, note, result;
+  let editing = false;
   let turn = 0, project = 0, reads = 0, waiting = null, timer;
 
   const builtins = () => kit.info().defaults.definitions;
@@ -214,7 +215,13 @@ export function createRecipes(kit) {
       stage.lines.length > 0 && el("ul", "inspector-lines", ...stage.lines.map(text => el("li", "", text))),
       stage.routes.length > 0 && el("ul", "inspector-routes", ...stage.routes.map(({when, then, to}) =>
         el("li", before.includes(to) ? "is-back" : "", el("strong", "", when), span("sr", ": "), icon("arrow"), span("", then)))),
-      projectStages[open] && action("text-button", () => kit.go("project"), projectStages[open]),
+      editing && projectStages[open] && action("text-button", () => kit.go("project"), projectStages[open]),
+      !editing && editable(open) && action("text-button", () => {
+        editing = true;
+        redraw();
+        inspector.scrollIntoView({block: "nearest"});
+        inspector.querySelector("select, input")?.focus({preventScroll: true});
+      }, icon("edit"), "Edit stage"),
     ].filter(Boolean));
   }
 
@@ -224,7 +231,7 @@ export function createRecipes(kit) {
     inspector.hidden = !key;
     if (!key) return inspector.replaceChildren();
     const close = action("inspector-close", () => { toggle(null); graph.focus(key); }, icon("close"), span("sr", "Close"));
-    inspector.replaceChildren(facts, ...editable(key) ? [form(key)] : [], close);
+    inspector.replaceChildren(facts, ...editing && editable(key) ? [form(key)] : [], close);
     explain();
   }
 
@@ -232,10 +239,16 @@ export function createRecipes(kit) {
     view = next;
     problem.hidden = !next.problem;
     problem.textContent = next.problem || "";
+    if (next.needs_pr_review) problem.append(" ", action("text-button", () => {
+      editing = true;
+      choose("");
+      redraw();
+      const target = document.querySelector("#shared-pr_review");
+      target.scrollIntoView({block: "center"});
+      target.querySelector("select")?.focus({preventScroll: true});
+    }, "Set shared PR review"));
+    if (next.retry) problem.append(action("text-button", () => schedule(0), icon("refresh"), "Retry diagram"));
     graph.node.removeAttribute("aria-busy");
-    graph.node.hidden = !next.stages;
-    inspector.hidden = !open || !next.stages;
-    if (!next.stages) return;
     graph.draw(next.stages);
     explain();
   }
@@ -245,14 +258,15 @@ export function createRecipes(kit) {
     clearTimeout(timer);
     const now = ++turn;
     if (!recipe) return;
+    const outline = kit.info().outline;
     timer = setTimeout(async () => {
       graph.node.setAttribute("aria-busy", "true");
       let next;
       try {
         next = await ask("recipe", {...kit.draft(), recipe, plan: scenario.plan, complexity: scenario.complexity || null});
       } catch (error) {
-        // Keep the last draft, never a discarded task's drawing.
-        next = {problem: errorText(error), stages: view?.stages};
+        // The outline is always safe to explore. A previous task's details are not.
+        next = {problem: errorText(error), stages: outline, retry: true};
       }
       if (now === turn) show(next);
     }, delay);
@@ -295,14 +309,14 @@ export function createRecipes(kit) {
   }
 
   // What the recipe would meet. None of it is saved. An accepted plan skips planning for that task only.
-  function conditions() {
+  function conditions(choice) {
     const complexity = select({"": "Not set", ...levels}, scenario.complexity, value => {
       scenario.complexity = value;
       changed();
     }, "Task complexity");
     const plan = select(plans, scenario.plan, value => { scenario.plan = value; changed(); }, "Plan");
-    const fields = [label("Task complexity", complexity), label("Plan", plan)];
-    if (kit.offline()) return [pair(...fields)];
+    const fields = div("flow-conditions", choice, label("Task complexity", complexity), label("Plan", plan));
+    if (kit.offline()) return [fields];
     const read = action("secondary", async () => {
       const box = result, mine = ++reads;
       read.disabled = true;
@@ -345,8 +359,7 @@ export function createRecipes(kit) {
       if (clearTrial()) schedule(0);
       say("");
     }, {blank: "Any task", hint: "Task ID", name: "Task"});
-    return [div("flow-conditions", label("Task", task), ...fields), div("editor-buttons", read,
-      hint("A preview sets the complexity and plan to the task’s own."))];
+    return [fields, div("model-bar", label("Task", task), read)];
   }
 
   function creator() {
@@ -416,28 +429,45 @@ export function createRecipes(kit) {
     result = div("flow-result");
     note = el("p");
     note.setAttribute("role", "status");
-    const edit = select({...Object.fromEntries(names().map(name => [name, name])), "": "Shared defaults"},
+    const options = Object.fromEntries(names().map(name => [name, name]));
+    if (editing) options[""] = "Shared defaults";
+    const edit = select(options,
       recipe, value => { choose(value); redraw(); }, "Recipe");
+    const mode = action("secondary", () => {
+      editing = !editing;
+      if (!recipe) choose("feature");
+      redraw();
+    }, icon(editing ? "recipes" : "edit"), editing ? "View recipe" : "Edit recipe");
+    const choice = label("Recipe", edit);
+    const [fields, task] = recipe ? conditions(choice) : [choice];
+    const tiers = Object.keys(levels).filter(key => usual(key) === recipe).map(key => levels[key]);
+    const usage = tiers.length ? "Default for " + tiers.join(", ") + ". " : "";
     const parts = recipe ? [
-      panel("Workflow", recipe === "pr-only"
-        ? "A shortcut for trivial work. The published PR gets the first review."
-        : "Select a stage to see or change it. WADE adds the checks and the ways back.",
-      ...conditions(), note, result, problem, graph.node, inspector, div("editor-buttons", remove())),
+      panel("Recipes", usage + (editing ? "Select a stage to inspect or change it." :
+        "Select a stage to see what runs. Changing the scenario leaves your settings alone."),
+      div("recipe-bar", fields, mode), problem, graph.node, inspector,
+      editing && div("editor-buttons", remove())),
+      task && panel("Preview with a task", "Use the task’s complexity and plan for this diagram.", task, note, result),
     ] : [
       panel("Shared defaults", "Every recipe starts from these. A recipe’s own settings take precedence.",
-        ...Object.keys(forms).map(key => div("review-stage", el("h3", "", forms[key].title), form(key))),
+        div("recipe-bar", fields, mode),
+        ...Object.keys(forms).map(key => {
+          const row = div("review-stage", el("h3", "", forms[key].title), form(key));
+          row.id = "shared-" + key;
+          return row;
+        }),
         div("editor-buttons", remove())),
     ];
     toggle(open);
-    if (recipe && view) show(view);
+    if (recipe) show(view || {stages: kit.info().outline});
     showTrial();
     if (!trial) schedule(0);
     return [
-      panel("Select by complexity", "You can always override this choice when launching a run.",
+      ...parts.filter(Boolean),
+      editing && panel("Copy a recipe", "Start from an existing recipe and give it a new name.", creator()),
+      editing && panel("Select by complexity", "You can always override this choice when launching a run.",
         div("tier-grid", ...mapping())),
-      panel("Recipes", "Edit a built-in recipe, or copy one and give it a name.", label("Recipe", edit), creator()),
-      ...parts,
-    ];
+    ].filter(Boolean);
   }
 
   return {
@@ -449,6 +479,7 @@ export function createRecipes(kit) {
       project++;
       turn++;
       clearTimeout(timer);
+      editing = false;
       choose("feature");
     },
   };

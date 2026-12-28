@@ -85,6 +85,10 @@ def _parse_clickup_task(raw: dict[str, Any]) -> Task:
         tags.append(Label(name=tag.get("name", ""), color=color))
 
     body = raw.get("markdown_description") or raw.get("description") or ""
+    due = _epoch_ms_to_datetime(raw.get("due_date"))
+    priority = raw["priority"] if isinstance(raw.get("priority"), dict) else {}
+    home = raw["list"] if isinstance(raw.get("list"), dict) else {}
+    levels = {"1": "Urgent", "2": "High", "3": "Normal", "4": "Low"}
 
     return Task(
         has_open_children=any(
@@ -97,6 +101,10 @@ def _parse_clickup_task(raw: dict[str, Any]) -> Task:
         title=raw.get("name", ""),
         body=body,
         state=state,
+        native_status=status_obj.get("status"),
+        list_name=home.get("name"),
+        due=due.astimezone().date() if due else None,
+        priority=levels.get(str(priority.get("id")), priority.get("priority")),
         complexity=parse_complexity_from_labels(tags) or parse_complexity_from_body(body),
         labels=tags,
         url=raw.get("url", ""),

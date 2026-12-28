@@ -290,6 +290,42 @@ def _pull(
     )
 
 
+class GitHubAccessError(ValueError):
+    """A bounded diagnosis. Never propagate gh stderr or the response body."""
+
+
+def _github_failure(stderr: str, errors: object = None) -> None:
+    types = (
+        {e.get("type") for e in errors if isinstance(e, dict)}
+        if isinstance(errors, list)
+        else set()
+    )
+    text = stderr.lower()
+    if "RATE_LIMITED" in types or "rate limit" in text or "http 429" in text:
+        raise GitHubAccessError("rate limit reached")
+    if any(part in text for part in ("timed out", "timeout", "deadline exceeded", "http 504")):
+        raise TimeoutError
+    if "UNAUTHORIZED" in types or any(
+        part in text
+        for part in ("http 401", "bad credentials", "gh auth login", "authentication required")
+    ):
+        raise GitHubAccessError("authentication failed. Check gh auth status")
+    if "FORBIDDEN" in types or "http 403" in text or "resource not accessible" in text:
+        raise GitHubAccessError("access denied. Check repository permissions")
+    if any(
+        part in text
+        for part in (
+            "error connecting",
+            "connection refused",
+            "no such host",
+            "network is unreachable",
+            "could not resolve host",
+            "connection reset",
+        )
+    ):
+        raise GitHubAccessError("connection failed")
+
+
 class PullNotFoundError(ValueError):
     """The requested PR was unavailable in an otherwise accessible repository."""
 
@@ -323,7 +359,11 @@ def github(
         timeout=remaining(deadline),
         check=False,
     )
-    result = json.loads(response.stdout)
+    try:
+        result = json.loads(response.stdout)
+    except json.JSONDecodeError:
+        _github_failure(response.stderr or "")
+        raise ValueError("GitHub returned an incomplete response.") from None
     if response.returncode or result.get("errors"):
         # gh exits nonzero even for one unknown number. Never use a partial
         # page to link work or treat a wider provider failure as a missing PR.
@@ -333,6 +373,7 @@ def github(
                 "errors": [{"type": "NOT_FOUND", "path": ["repository", "requested"]}],
             } if requested:
                 raise PullNotFoundError
+        _github_failure(response.stderr or "", result.get("errors"))
         raise ValueError("GitHub returned an incomplete response.")
     data = result["data"]
     repo = data["repository"]

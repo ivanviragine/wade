@@ -54,6 +54,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   const indicator = span("editor-state");
   let workspace, project, info, draft, offline, busy = false, generation = 0;
   let section = "project", tool, lookup, identities;
+  let browseToken; // Only for ClickUp directory requests in this checkout. Never part of draft.
   let mounted = false;
   let under = ""; // What the header showed when this repository was opened.
   const near = item => item.alias ? covers([item.alias]) && item.mark === repoMark(item.alias) : everything();
@@ -200,6 +201,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     side.append(tabs,div("location",span("eyebrow","Primary checkout"), el("p","",project.root)));
   }
   function begin() {
+    browseToken = undefined;
     draft = structuredClone(info.config.settings);
     tool = currentTool() || info.config.tools.find(t => t.installed)?.tool || info.config.tools[0].tool;
     lookup = {};
@@ -221,6 +223,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   }
 
   async function load(key, success="") {
+    browseToken = undefined;
     const selectedScope = viewMark();
     const expected = !success && workspace?.projects.find(item => item.key === key)?.mark;
     const turn = ++generation;
@@ -408,6 +411,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   }
 
   function changeProvider(name) {
+    browseToken = undefined;
     identities.set(provider(),get("provider"));
     set(["provider"],identities.has(name) ? identities.get(name) : {name});
     lookup = {};
@@ -420,11 +424,15 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       action("text-button",() => {section="activity"; showSection();},"Manage personal setup"));
   }
 
-  function browse(query) {
+  function browse(query, token = browseToken) {
     perform("Reading tracker options…", async () => {
       const options = provider() === "github" ?
         await ask("board",{board:get("provider","status_board")}) :
-        await ask("clickup",{query});
+        await ask("clickup",{query,token});
+      if (options.kind === "workspaces") {
+        lookup = {};
+        browseToken = options.items.length ? token : undefined;
+      }
       lookup[options.kind] = options.items;
       showSection();
       if (!options.items.length) notify("No " + options.kind + " found. Verify the selected tracker and access.");
@@ -467,8 +475,50 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       rows.push(panel("GitHub Issues","Issues are open or closed. An optional board adds intermediate stages for existing cards.",
         toggle, fields,editStatuses));
     } else {
-      const browseButton = action("secondary",() => browse({}),icon("search"),"Browse ClickUp");
-      browseButton.disabled = offline;
+      const browsing = lookup.workspaces?.length;
+      const manual = offline || lookup.manual || (!browsing && (get(...target,"team_id") || get(...target,"list_id")));
+      const variable = get("provider","api_token_env") || "CLICKUP_API_TOKEN";
+      const guide = advanced("Use your token for regular task access",
+        hint("Before starting WADE, set " + variable + " in your shell. For Bash or Zsh, run this, paste the token at the blank prompt and press Enter."),
+        el("code","command","read -rs CLICKUP_API_TOKEN && export CLICKUP_API_TOKEN && wade ui"),
+        hint("If your repository uses a custom variable, substitute its confirmed name. Reopen the private link and choose Use environment token."));
+      const manualButton = action("text-button",() => {
+        lookup = {manual:true};
+        showSection();
+      },"Enter IDs manually");
+      const forget = action("text-button",() => {
+        browseToken = undefined;
+        lookup = {};
+        showSection();
+      },"Change connection");
+      if (browsing || browseToken) {
+        rows.push(panel("ClickUp connection", browseToken
+          ? "Using a temporary token for setup. Export " + variable + " before starting WADE for regular task access."
+          : "Using the token from your WADE environment.",
+          div("editor-buttons",forget, !manual && manualButton), browseToken && guide));
+      } else if (!offline) {
+        const token = field("","Paste your API token",() => {},"password");
+        token.maxLength = 4096;
+        const connect = action("primary",() => {
+          const key = token.value.trim();
+          token.value = "";
+          connect.disabled = true;
+          if (key) browse({},key);
+        },"Connect ClickUp");
+        token.oninput = () => { connect.disabled = !token.value.trim(); };
+        token.onkeydown = e => { if (e.key === "Enter") connect.click(); };
+        connect.disabled = true;
+        rows.push(panel("Connect ClickUp",
+          "Copy your personal API token from ClickUp settings. Connect to choose a workspace, space and list.",
+          label("ClickUp API token",token,"Used only to browse lists and statuses in this tab. WADE does not save it."),
+          div("editor-buttons",connect,action("secondary",() => {
+            token.value = "";
+            connect.disabled = true;
+            browse({});
+          },"Use environment token"), !manual && manualButton),
+          hint("Use environment token reads CLICKUP_API_TOKEN or the variable you previously confirmed."), guide));
+      }
+      if (!manual && !browsing) return rows;
       function pick(key, caption, group, next, clear) {
         const path = [...target,key];
         const update = v => {
@@ -479,34 +529,96 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
             delete lookup[kind];
           }
         };
-        if (!lookup[group]?.length) {
+        if (manual) {
           const entry = field(get(...path),"Enter ID",update);
           return label(caption + (key === "space_id" ? " ID (optional)" : " ID"),entry);
         }
+        if (!lookup[group]?.length) return null;
         const names = Object.fromEntries(lookup[group].map(item =>
           [item.id, (item.folder ? item.folder + " / " : "") + item.name + " · " + item.id]));
-        const control = select({"":"Choose " + caption.toLowerCase(),...names},get(...path),v => {
+        // An existing selection must be selectable again to fetch its children.
+        const children = next === "workspace" ? lookup.spaces : lookup.lists;
+        const chosen = next && !children?.length ? "" : get(...path);
+        const control = select({"":"Choose " + caption.toLowerCase(),...names},chosen,v => {
           update(v);
           showSection();
           if (next && v) browse({[next]:v});
-        });
+        }, caption);
         // Numeric ClickUp IDs sort before a blank key in JS objects.
         control.prepend([...control.options].find(opt => !opt.value));
         return label(caption,control);
       }
-      rows.push(panel("ClickUp list",
-        offline ? "Enter IDs manually while offline." :
-          "Enter IDs or browse using CLICKUP_API_TOKEN or your previously confirmed variable.",
-        div("editor-buttons",browseButton, Object.keys(lookup).length > 0 &&
-          action("text-button",() => { lookup = {}; showSection(); },"Enter IDs manually")),
+      rows.push(panel("ClickUp list", manual ? "Enter the workspace and list IDs. The space ID is optional." :
+          "Select a workspace, then a space to see its lists.",
         pair(pick("team_id","Workspace","workspaces","workspace",[["space_id","spaces"],["list_id","lists"]]),
           pick("space_id","Space","spaces","space",[["list_id","lists"]])),
         pick("list_id","List","lists",null,[]),
-        advanced("Credentials",label("Token environment variable",text(["provider","api_token_env"],"CLICKUP_API_TOKEN"),
-          "Enter only the variable name. Keep its value in your shell.")),
+        advanced("Token for regular task access",label("Token environment variable",text(["provider","api_token_env"],"CLICKUP_API_TOKEN"),
+          "Enter only the variable name. A new name takes effect after confirming settings.")),
         editStatuses));
     }
     return rows;
+  }
+
+  // Each picked name stays intact, even if the tracker uses commas in its statuses.
+  function statusAliases(title, known, defaults, values, change) {
+    const listed = div("native-tags");
+    const box = div("status-aliases", listed);
+    const names = values?.slice(1) || [];
+    let destination = values?.[0] || "";
+    const picker = combo(known, "", () => {}, {name:title + " aliases", other:"Other status…"});
+    const current = () => destination || defaults[0];
+    const same = (a,b) => a.toLowerCase() === b.toLowerCase();
+    const available = name => !same(name,current()) && !names.some(other => same(name,other));
+    function update() {
+      change(destination || names.length ? [current(),...names] : undefined);
+      draw();
+    }
+    function add(input) {
+      const name = input.tagName === "SELECT" ? input.value : input.value.trim();
+      input.value = "";
+      if (name && available(name)) {
+        names.push(name);
+        update();
+      }
+    }
+    function draw() {
+      listed.replaceChildren(...names.map((name,i) => {
+        const remove = action("status-alias", () => {
+          names.splice(i,1);
+          update();
+          (listed.children[i] || picker.firstChild).focus();
+        }, name, icon("close"));
+        remove.setAttribute("aria-label","Remove " + name + " from " + title);
+        return remove;
+      }));
+      const hint = !destination && !names.length && defaults.length > 1
+        ? "Default · " + defaults.slice(1).join(", ") : "Add status…";
+      const entry = picker.firstChild;
+      if (entry.tagName === "SELECT") {
+        entry.options[0].textContent = hint;
+        for (const option of Array.from(entry.options).slice(1,-1)) option.disabled = !available(option.value);
+      } else entry.placeholder = hint;
+    }
+    // Other status replaces the select with a text field. Commit only a finished name.
+    picker.onfocusin = draw;
+    picker.onkeydown = event => {
+      if (event.key === "Enter" && event.target.tagName === "INPUT" && !event.isComposing) {
+        event.preventDefault();
+        add(event.target);
+      }
+    };
+    picker.onchange = event => {
+      if (picker.contains(event.target)) add(event.target);
+    };
+    box.append(picker);
+    draw();
+    return {box, move(name) {
+      destination = name;
+      const index = names.findIndex(alias => same(alias,current()));
+      if (index >= 0) names.splice(index,1);
+      update();
+    }};
   }
 
   function statusPage() {
@@ -525,15 +637,8 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       const rows = Object.entries(stages).map(([key,title]) => {
         const path = ["provider","status_aliases",key];
         const values = get(...path);
-        let target = values?.[0] || "";
-        const first = native(target,defaults(key)[0], v => { target = v; update(); },title + " destination");
-        const more = field(values?.slice(1).join(", "),values ? "Optional" :
-          defaults(key).slice(1).join(", ") || "Optional",() => update());
-        more.setAttribute("aria-label",title + " aliases");
-        function update() {
-          const names = split(more.value,",");
-          set(path, target || names.length ? [target || defaults(key)[0],...names] : undefined);
-          more.placeholder = target ? "Optional" : defaults(key).slice(1).join(", ") || "Optional";
+        const aliases = statusAliases(title,known,defaults(key),values, names => {
+          set(path,names);
           for (const box of content.querySelectorAll("[data-stage]")) {
             if (box.dataset.stage !== key) continue;
             const now = get(...path)?.[0] || defaults(key)[0];
@@ -541,16 +646,16 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
             if (control.tagName === "SELECT") control.options[0].textContent = "Default · " + now;
             else control.placeholder = now;
           }
-        }
-        return div("form-row",span("field-name",title),cell("Destination",first),cell("Aliases",more));
+        });
+        const first = native(values?.[0],defaults(key)[0],aliases.move,title + " destination");
+        return div("form-row",span("field-name",title),cell("Destination",first),cell("Also recognize",aliases.box));
       });
       panels.push(panel("Status mapping",
-        "WADE moves tasks to the destination and recognizes any aliases already in use. Leave a row blank to keep its defaults.",
+        "Choose one destination for moves. Add as many other statuses as you need for the same stage. Press Enter after typing each name.",
         providerWarning(), div("editor-buttons",load,
           hint(load.disabled ? offline ? "Browsing is offline." : "Complete the tracker details first." :
             clickup ? "ClickUp list " + listId : board.owner + " · Board " + board.number)),
-        lookup.statuses?.length > 0 && div("native-tags", ...lookup.statuses.map(item => tag(item.name))),
-        div("form-grid",columns("WADE stage","Destination","Aliases, comma-separated"),...rows)));
+        div("form-grid",columns("WADE stage","Destination","Also recognize"),...rows)));
     }
     const events = {started:["Work starts","in_progress"],ready:["PR ready","in_review"],
       draft:["Back to draft","in_progress"],merged:["PR merged","done"]};
@@ -646,6 +751,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     },
     reset() {
       if (!changing()) return false;
+      browseToken = undefined;
       generation++;
       mounted = false;
       draft = null;

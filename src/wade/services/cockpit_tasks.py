@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import shlex
+from contextlib import suppress
 
 from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
+from wade.config.status import meaning
+from wade.git.repo import GitError
 from wade.models.activity import Registration
 from wade.models.cockpit_launch import Ready, Selected
 from wade.models.cockpit_tasks import (
@@ -30,10 +34,13 @@ from wade.models.task import (
     task_id_from_target,
 )
 from wade.models.task_creation import TaskDraft
+from wade.providers.daily import task_fact
 from wade.services import (
     associations,
+    board_status,
     cockpit_actions,
     cockpit_targets,
+    daily_sources,
     delivery_preview,
     jobs,
     personal,
@@ -42,8 +49,6 @@ from wade.services import (
 )
 from wade.services.cockpit_targets import Offered
 from wade.services.continuity import task_key
-
-_LIMIT = 50
 
 
 def _tracker(source: project_tasks.Project) -> str:
@@ -55,12 +60,55 @@ def _tracker(source: project_tasks.Project) -> str:
     return f"GitHub · {source.scope}"
 
 
-def _row(source: project_tasks.Project, task: Task, key: TaskKey, custom_id: str | None) -> TaskRow:
+def _priority(task: Task) -> str | None:
+    if task.priority:
+        return task.priority.capitalize()
+    for label in task.labels:
+        if found := re.fullmatch(
+            r"(?:priority:\s*)?(urgent|high|normal|medium|low|p[0-4])", label.name, re.I
+        ):
+            return found[1].capitalize()
+    return None
+
+
+def _board(
+    source: project_tasks.Project, tasks: list[tuple[Task, TaskKey]]
+) -> tuple[dict[str, str], bool]:
+    board = source.config.provider.status_board
+    if not board:
+        return {}, False
+    facts = tuple(task_fact(task, key) for task, key in tasks)
+    try:
+        rows = board_status.attach(
+            source.root, board, facts, daily_sources.deadline_for(ProviderID.GITHUB)
+        )
+    except (GitError, OSError, ValueError):
+        return {}, True  # The issues still have their own open or closed state.
+    return {row.key.task_id: row.board_status for row in rows if row.board_status}, False
+
+
+def _row(
+    source: project_tasks.Project,
+    task: Task,
+    key: TaskKey,
+    custom_id: str | None,
+    board: dict[str, str],
+) -> TaskRow:
+    tracker = source.config.provider
+    status = board.get(key.task_id) or task.native_status
+    stage = None
+    with suppress(ValueError):  # A conflicting mapping cannot decide the display color.
+        stage = meaning(tracker, status or task.state.value)
     return TaskRow(
         id=key.task_id,
-        label=custom_id or format_task_ref(key.task_id, source.config.provider.name),
+        label=custom_id or format_task_ref(key.task_id, tracker.name),
         title=task.title,
         state=task.state,
+        status=status or task.state.value.replace("_", " ").capitalize(),
+        stage=stage,
+        priority=_priority(task),
+        due=task.due,
+        created=task.created_at,
         labels=tuple(label.name for label in task.labels),
         updated=task.updated_at,
         work=cockpit_actions.task_address(key),
@@ -74,18 +122,20 @@ def _list(project: Registration, request: ListTasks) -> TaskList:
     with project_tasks.access(
         project.root, repo=repo, extra=personal.exclusions(project)
     ) as source:
-        found = project_tasks.tasks(source, request.state, _LIMIT + 1)
+        found = project_tasks.tasks(source, request.state, request.limit + 1)
         provider = source.config.provider
-        rows = [
-            _row(source, task, task_key(source.checkout, provider, task.id), task.custom_id)
-            for task in found[:_LIMIT]
+        visible = [
+            (task, task_key(source.checkout, provider, task.id)) for task in found[: request.limit]
         ]
+        board, missing = _board(source, visible) if request.purpose == "browse" else ({}, False)
         repo_groups.covered(scope)
         return TaskList(
             project=project.alias,
             tracker=_tracker(source),
-            tasks=tuple(rows),
-            more=len(found) > _LIMIT,
+            list_name=next((task.list_name for task, _ in visible if task.list_name), None),
+            board_unavailable=missing,
+            tasks=tuple(_row(source, task, key, task.custom_id, board) for task, key in visible),
+            more=len(found) > request.limit,
         )
 
 
@@ -98,7 +148,8 @@ def _read(project: Registration, request: ReadTask, offered: Offered) -> TaskPag
         )
         if not associations.allowed(key, custom_id, list_id, personal.exclusions(project)):
             raise ConfigError("This task is excluded.")
-        row = _row(source, task, key, custom_id)
+        board, _ = _board(source, [(task, key)])
+        row = _row(source, task, key, custom_id, board)
         name = source.config.provider.name
         needs = parse_dependency_refs(task.body, name)["depends_on"]
         target = None

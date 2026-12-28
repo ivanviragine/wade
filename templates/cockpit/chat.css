@@ -1,7 +1,11 @@
 /* The chat stays above the current page, even while a terminal has the rest of the screen. */
 .sheet-head [data-chat] {margin:0 0 0 auto; white-space:nowrap}
-#chat {width:min(504px,100%); overflow:hidden; --side:24px}
+#chat {width:min(var(--chat-width,680px),100%); overflow:hidden; --side:24px}
 #chat[open] {display:grid; grid-template: auto auto minmax(0,1fr) auto / minmax(0,1fr)}
+#chat-resize {position:absolute; inset:0 auto 0 0; width:14px; z-index:2; cursor:ew-resize;
+  display:grid; place-items:center; touch-action:none; user-select:none}
+#chat-resize::after {content:""; width:4px; height:56px; border-radius:4px; background:var(--control)}
+#chat-resize:is(:hover,:focus-visible,:active)::after {background:var(--teal)}
 #chat .sheet-head {padding:15px var(--side); gap:18px; border:0}
 #chat-title {font-size:21px; letter-spacing:-.55px; gap:10px; margin-right:auto}
 #chat-title .icon {width:26px; height:26px; color:var(--teal)}
@@ -69,7 +73,8 @@
   @keyframes waiting {to {opacity:.35; transform:scale(.7)}}
 }
 @media(max-width:520px) {
-  #chat {--side:16px}
+  #chat {--side:16px; width:100%}
+  #chat-resize {display:none}
   #chat-tools {gap:5px}
   #chat-tools select {padding:0 4px}
   #chat-tools > .text-button .icon {display:none}

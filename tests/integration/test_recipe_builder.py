@@ -152,6 +152,24 @@ def test_a_recipe_that_cannot_run_keeps_every_stage_within_reach(project: Path) 
         assert "Run wade ui online" in refused(tab, "try_task", task="42", recipe="feature", **ask)
 
 
+def test_unfinished_tracker_setup_does_not_block_viewing_or_copying(project: Path) -> None:
+    (project / ".wade.yml").write_text(RULES)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        editor = settings(tab, "inspect")
+        assert len(editor["outline"]) == 12
+        draft = {
+            "revision": editor["config"]["revision"],
+            "patch": {"provider": {"name": "clickup"}, **MINE},
+        }
+        view = settings(tab, "recipe", recipe="with-magoo", **draft)
+        assert by_key(view)["implementation_review"]["tools"] == ["magoo"]
+        copied = settings(tab, "copy_recipe", source="with-magoo", **draft)
+        assert copied["settings"]["implementation_review"]["max_rounds"] == 1
+        assert "list_id" in refused(tab, "try_task", recipe="with-magoo", task="42", **draft)
+        assert "list_id" in refused(tab, "preview", **draft)
+
+
 def test_a_draft_cannot_choose_where_tasks_are_read(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -456,3 +474,35 @@ def test_a_linked_document_hidden_here_is_never_read(
         # The draft drops the filter, so the published settings would read the document.
         said, repeatable = attempt({"exclude": None})
         assert "Excluded" in said and not repeatable
+
+
+def test_required_review_needs_an_assignee_but_settings_stay_editable(project: Path) -> None:
+    missing = RULES + (
+        "project:\n  required_reviews: [implementation_review, pr_review]\n"
+        "  automatic_bots: [bugbot]\n"
+    )
+    (project / ".wade.yml").write_text(missing)
+    result = CliRunner().invoke(app, ["check-config"])
+    assert result.exit_code == 3 and "Shared defaults" in result.output
+    assert "Repository → Review requirements" in result.output
+    with CockpitServer(None, offline=True, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        revision = settings(tab, "inspect")["config"]["revision"]
+        ask = {"revision": revision, "patch": {}}
+        assert "Name a PR reviewer" in refused(tab, "preview", **ask)
+        for name in ("quick-fix", "feature", "rigorous"):
+            view = settings(tab, "recipe", recipe=name, **ask)
+            assert "Automatic bots" in view["problem"]
+            stages = by_key(view)
+            assert all(stage["state"] != "unknown" for stage in stages.values())
+            assert stages["pr_review"]["note"] == "Reviewer needed"
+            assert stages["implementation_review"]["routes"]
+        for review in ({"bots": ["bugbot"]}, {"reviewers": ["person"]}, {"runner": "magoo"}):
+            patch = {"recipes": {"defaults": {"pr_review": review}}}
+            assert settings(tab, "preview", revision=revision, patch=patch)["diff"]
+            assert not settings(tab, "recipe", revision=revision, recipe="feature", patch=patch)[
+                "problem"
+            ]
+        patch = {"project": {"required_reviews": ["implementation_review"]}}
+        assert settings(tab, "preview", revision=revision, patch=patch)["diff"]
+    assert (project / ".wade.yml").read_text() == missing

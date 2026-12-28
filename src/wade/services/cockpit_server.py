@@ -357,7 +357,7 @@ class CockpitServer(ThreadingHTTPServer):
         elif path == "/api/chat":
             if offline or not self.attended:
                 raise ConfigError("Run wade ui online in your own terminal to chat.")
-            return self.chat.respond(repo, body)
+            return self.chat.respond(repo, body, self.view)
         elif path == "/api/alerts":
             if offline:
                 raise ConfigError("Run wade ui online to watch your AI accounts.")

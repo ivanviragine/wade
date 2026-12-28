@@ -31,8 +31,8 @@ from wade.models.ask_chat import (
     Stop,
     Turn,
 )
-from wade.models.cockpit import Outcome
-from wade.models.daily import Daily, Work
+from wade.models.cockpit import Outcome, Overview
+from wade.models.daily import Coverage, Daily, Work
 from wade.models.recipe import Participant, ResolvedRecipe, ReviewChoice
 from wade.models.repo_groups import Scope
 from wade.models.run import Attempt
@@ -200,7 +200,43 @@ def _work_page(page: Page, view: Daily) -> Page:
     return Page(name="Work")
 
 
-def answer(repo: str | None, turn: Turn, cancel: threading.Event, limits: Limits) -> Reply:
+def _chat_coverage(source: Coverage, view: Daily, today: Overview | None) -> Coverage:
+    """The offline flag describes how chat read Today, not the provider's health."""
+    if source.gaps[:1] != ("offline",):
+        return source
+    # Reuse only the reason for a failed online refresh of this same observation.
+    alias = source.project
+    if (
+        today
+        and not today.offline
+        and not today.saved
+        and today.marks.get(alias) == view.marks[alias]
+        and today.trackers.get(alias) == view.trackers.get(alias)
+        and today.rules.get(alias) == view.rules.get(alias)
+    ):
+        for reading in today.standup.coverage:
+            if (
+                reading.project == alias
+                and reading.source == source.source
+                and reading.at == source.at
+                and reading.state == source.state
+                and reading.gaps
+                and reading.gaps[0] != "offline"
+            ):
+                return source.model_copy(update={"gaps": (reading.gaps[0], *source.gaps[1:])})
+    gaps = source.gaps[1:]
+    if source.state == "unavailable":
+        gaps = ("no saved observation", *gaps)
+    return source.model_copy(update={"gaps": gaps})
+
+
+def answer(
+    repo: str | None,
+    turn: Turn,
+    cancel: threading.Event,
+    limits: Limits,
+    today: Overview | None = None,
+) -> Reply:
     if turn.choice.tool not in SUPPORTED:
         raise ConfigError("Choose Claude Code or Codex for chat.")
     if not turn.question.strip():
@@ -228,6 +264,11 @@ def answer(repo: str | None, turn: Turn, cancel: threading.Event, limits: Limits
     if view.marks != {name: repo_groups.mark([item]) for name, item in projects.items()}:
         raise ConfigError("Your repositories changed meanwhile. Refresh, then ask again.")
     summary = ask.summarize(view)
+    summary = summary.model_copy(
+        update={
+            "coverage": tuple(_chat_coverage(source, view, today) for source in summary.coverage)
+        }
+    )
     page = _work_page(turn.page, view) if turn.page.name == "Work" else turn.page
     facts = turn.model_dump(mode="json", include={"question", "history", "draft"})
     facts["page"] = page.model_dump(mode="json", exclude={"work"})
@@ -306,7 +347,9 @@ class Chat:
             if self._current and identifier in (None, self._current[0]):
                 self._current[1].set()
 
-    def respond(self, repo: str | None, body: bytes) -> Reply | Busy | Outcome:
+    def respond(
+        self, repo: str | None, body: bytes, today: Overview | None = None
+    ) -> Reply | Busy | Outcome:
         try:
             turn = REQUEST.validate_json(body)
         except ValidationError:
@@ -320,7 +363,7 @@ class Chat:
                 return Busy(busy=self._current[0])
             self._current = (turn.id, cancel)
         try:
-            return answer(repo, turn, cancel, self._limits)
+            return answer(repo, turn, cancel, self._limits, today)
         finally:
             with self._lock:
                 self._current = None

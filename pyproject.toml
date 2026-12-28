@@ -24,7 +24,7 @@ classifiers = [
     "Topic :: Software Development :: Version Control :: Git",
 ]
 dependencies = [
-    "crossby>=0.91.0,<0.92.0",
+    "crossby>=0.93.1,<0.94.0",
     "typer>=0.12,<0.26",
     "pydantic>=2.12",
     "pyyaml>=6.0",

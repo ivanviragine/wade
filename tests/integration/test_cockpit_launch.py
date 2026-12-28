@@ -365,11 +365,17 @@ def test_open_tasks_include_those_in_progress_and_respect_the_tracker_filter(
 ) -> None:
     file = host.root / "ISSUES.md"
     file.write_text(
-        file.read_text() + "\n## #77 Half done\n\n<!-- wade\nstate: in_progress\n-->\n\nMore.\n"
+        file.read_text() + "\n## #77 Half done\n\n<!-- wade\nstate: in_progress\n"
+        "priority: high\ndue: 2030-12-01\n-->\n\nMore.\n"
     )
     git(host.root, "commit", "-qam", "Track")
     listed = tab.ask("tasks", action="list", project="client")["tasks"]
-    assert {t["id"]: t["state"] for t in listed}["77"] == "in_progress"
+    [row] = [t for t in listed if t["id"] == "77"]
+    assert row["state"] == "in_progress" and row["status"] == "In progress"
+    assert row["priority"] == "High" and row["due"] == "2030-12-01"
+    limited = tab.ask("tasks", action="list", project="client", limit=1)
+    assert limited["more"] and len(limited["tasks"]) == 1
+    assert "message" in tab.ask("tasks", action="list", project="client", limit=251)
     assert "Half done" in invoke("task", "list")
     done = tab.ask("tasks", action="list", project="client", state="closed")["tasks"]
     assert "77" not in {t["id"] for t in done}

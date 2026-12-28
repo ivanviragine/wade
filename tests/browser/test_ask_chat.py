@@ -25,6 +25,31 @@ from wade.models.job import Job
 from wade.services.cockpit_server import CockpitServer
 
 
+def test_chat_resizes_from_the_left_and_fits_a_phone(page: Api, tab: Any) -> None:
+    with tab(page.server) as web:
+        web.get_by_role("button", name="Ask WADE").click()
+        chat = web.locator("#chat")
+        edge = chat.get_by_role("separator", name="Resize chat")
+        expect(chat).to_have_css("width", "680px")
+        edge.hover()
+        web.mouse.down()
+        web.mouse.move(587, 450)
+        web.mouse.up()
+        expect(chat).to_have_css("width", "780px")
+        edge.press("ArrowRight")
+        expect(chat).to_have_css("width", "748px")
+        edge.press("Escape")
+        web.get_by_role("button", name="Ask WADE").click()
+        expect(chat).to_have_css("width", "748px")
+        edge.press("Home")
+        expect(chat).to_have_css("width", "420px")
+        edge.press("End")
+        expect(chat).to_have_css("width", "1360px")
+        web.set_viewport_size({"width": 375, "height": 760})
+        expect(edge).to_be_hidden()
+        expect(chat).to_have_css("width", "375px")
+
+
 def test_chat_revises_a_task_across_pages_and_submits_once(
     host: Host,
     page: Api,

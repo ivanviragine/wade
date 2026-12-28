@@ -21,7 +21,6 @@ from wade.models.daily import (
     Coverage,
     Daily,
     EarlierHandoff,
-    Feed,
     LocalWork,
     Part,
     ProjectFacts,
@@ -201,7 +200,7 @@ def _check_links(facts: ProjectFacts) -> None:
 
 
 def _share(deadline: float, remaining: int) -> float:
-    """Leave time for later sources. Unused time stays in the shared budget."""
+    """Reserve time for later repositories when the caller supplies an overall cap."""
     now = time.monotonic()
     return min(deadline, now + (deadline - now) / remaining)
 
@@ -215,15 +214,20 @@ def _sources(facts: ProjectFacts) -> list[ProviderID]:
 
 
 def _providers(
-    facts: ProjectFacts, pages: dict[str, Feed], *, day: date, offline: bool, deadline: float
+    facts: ProjectFacts,
+    pages: daily_sources.GitHubPages,
+    *,
+    day: date,
+    offline: bool,
+    deadline: float | None,
 ) -> ProjectFacts:
     tracker = facts.tracker
     sources = _sources(facts)
     if ProviderID.CLICKUP not in sources:
         _check_links(facts)
-    for index, source in enumerate(sources):
+    for source in sources:
         feed, coverage = daily_sources.refresh(
-            facts, source, pages, offline=offline, deadline=_share(deadline, len(sources) - index)
+            facts, source, pages, offline=offline, limit=deadline
         )
         if (
             source == ProviderID.CLICKUP
@@ -347,7 +351,7 @@ def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> 
     )
     if not candidates:
         return None
-    deadline = time.monotonic() + daily_sources.DEFAULT_SECONDS
+    deadline = daily_sources.deadline_for(ProviderID.GITHUB)
     unavailable = (
         f"PR #{number} is unavailable in this project. Check the number or resume by branch."
     )
@@ -360,7 +364,7 @@ def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> 
             f"Could not verify PR #{number} on GitHub. Check the number and access, "
             "or resume by branch."
         ) from None
-    facts = _providers(facts, {repository: page}, day=day, offline=False, deadline=deadline)
+    facts = _providers(facts, {repository: page}, day=day, offline=False, deadline=None)
     if not _fresh(facts, ProviderID.GITHUB):
         raise continuity.ContinuityError("Could not refresh GitHub. Resume by branch.")
     pull = facts.pulls.get(key)
@@ -943,13 +947,13 @@ def collect(
     offline: bool = False,
     starting: Association | None = None,
     day: date | None = None,
-    seconds: float = daily_sources.DEFAULT_SECONDS,
+    seconds: float | None = None,
     include_declined: bool = False,
     every_open_pull: bool = False,
     first: Collection[str] = (),
     expected_registry: str | None = None,
 ) -> Daily:
-    """`first` names the repositories on screen. They get the time that all of them share."""
+    """Read visible repositories first. Callers can impose an explicit overall deadline."""
     day = day or date.today()
     state, projects = repo_groups.select(scope)
     registered = repo_groups.mark(state.projects)
@@ -957,9 +961,9 @@ def collect(
         raise personal.PersonalError("Your repositories changed. Refresh, then ask again.")
     gaps = {}
     observations = {}
-    deadline = time.monotonic() + seconds
+    deadline = time.monotonic() + seconds if seconds is not None else None
     groups: dict[TaskKey | PullRequestKey | str, Work] = {}
-    pages: dict[str, Feed] = {}
+    pages: daily_sources.GitHubPages = {}
     preferred = frozenset(first)
     ahead: list[int] = []
     behind: list[int] = []
@@ -983,7 +987,11 @@ def collect(
         for turn, (index, facts) in enumerate(ready):
             waiting = len(ready) - turn + (lane == 0 and bool(behind))
             observations[index] = _providers(
-                facts, pages, day=day, offline=offline, deadline=_share(deadline, waiting)
+                facts,
+                pages,
+                day=day,
+                offline=offline,
+                deadline=_share(deadline, waiting) if deadline is not None else None,
             )
     coverage = [gaps[index] for index in sorted(gaps)]
     valid = [observations[index] for index in sorted(observations)]
@@ -1144,7 +1152,14 @@ def collect(
                         or status_hints.used(item, event, target)
                         or (
                             event == "merged"
-                            and not _handoff(by_alias[alias], item.pulls[0].base, target, deadline)
+                            and not _handoff(
+                                by_alias[alias],
+                                item.pulls[0].base,
+                                target,
+                                deadline
+                                if deadline is not None
+                                else daily_sources.deadline_for(ProviderID.CLICKUP),
+                            )
                         )
                     ):
                         # A link alone cannot establish full task coverage.

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from itertools import pairwise
 from pathlib import Path
@@ -113,6 +113,11 @@ class Task(BaseModel):
     url: str | None = None
     # The workspace's own name for a ClickUp task. Saved records keep only the exact ID.
     custom_id: str | None = Field(None, exclude=True)
+    # Live display metadata. Never change saved task snapshots or infer closure from it.
+    native_status: str | None = Field(None, exclude=True)
+    due: date | None = Field(None, exclude=True)
+    priority: str | None = Field(None, exclude=True)
+    list_name: str | None = Field(None, exclude=True)
     parent_id: str | None = None
     subtask_ids: list[str] = []
     has_open_children: bool = False
@@ -129,6 +134,16 @@ class Task(BaseModel):
     @property
     def keep_open(self) -> bool:
         return self.has_open_children or self.blocked
+
+
+def task_date(value: object) -> date | None:
+    """Keep the calendar day of an optional date or ISO timestamp from a tracker."""
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value.partition("T")[0])
+        except ValueError:
+            pass
+    return None
 
 
 # Only block structure and the original field text matter for task metadata.

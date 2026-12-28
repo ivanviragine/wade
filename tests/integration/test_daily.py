@@ -1533,3 +1533,58 @@ def test_an_offline_copy_read_for_a_later_day_says_so(
     assert "read for a later day" in json.dumps(
         daily.collect(day=yesterday, offline=True).model_dump(mode="json")["coverage"]
     )
+
+
+def test_clickup_and_local_work_cannot_spend_github_refresh_time(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    connect()
+    clickup_request = clickup(monkeypatch)
+    github_request = github(monkeypatch, [pull()])
+    monkeypatch.setenv("WADE_CLICKUP_TIMEOUT_SECONDS", "6")
+    monkeypatch.setenv("WADE_GITHUB_TIMEOUT_SECONDS", "12")
+    # No sleeping or live network. Earlier work took 5s and a 7.6s PR query still fits.
+    now = 100.0
+    clock = Mock()
+    clock.monotonic.side_effect = lambda: now
+    for module in (daily, daily_sources, daily.provider):
+        monkeypatch.setattr(module, "time", clock)
+    get = clickup_request.side_effect
+
+    def slow(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        nonlocal now
+        now += 2.5
+        return get(*args, **kwargs)
+
+    clickup_request.side_effect = slow
+    view = daily.collect()
+    assert [call.kwargs["timeout"] for call in clickup_request.call_args_list] == [6, 3.5]
+    assert github_request.call_args.kwargs["timeout"] == 12
+    assert all(read.state == "current" for read in view.coverage)
+    monkeypatch.setenv("WADE_GITHUB_TIMEOUT_SECONDS", "infinite")
+    assert daily_sources.refresh_seconds(ProviderID.GITHUB) == 10
+
+
+def test_refresh_failure_reasons_are_specific_and_private(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    connect()
+    tracker = clickup(monkeypatch)
+    gh = github(monkeypatch, [])
+    daily.collect()
+    for stderr, reason, error in (
+        ("dial tcp: i/o timeout", "timed out", TimeoutError()),
+        ("error connecting to api.github.com", "connection failed", ConnectionError()),
+        ("Bad credentials (HTTP 401)", "authentication failed", APIError(401, "PRIVATE")),
+        ("HTTP 403", "access denied", APIError(403, "PRIVATE")),
+        ("rate limit exceeded (HTTP 403)", "rate limit", APIError(429, "PRIVATE")),
+    ):
+        tracker.side_effect = error
+        gh.return_value = subprocess.CompletedProcess([], 1, "", stderr + " PRIVATE")
+        view = daily.collect()
+        failures = [reading for reading in view.coverage if reading.state == "cached"]
+        assert {item.source for item in failures} == {"github", "clickup"}
+        assert all(reason in item.gaps[0] for item in failures)
+        assert "PRIVATE" not in view.model_dump_json()

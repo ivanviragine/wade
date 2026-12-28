@@ -74,6 +74,7 @@ def test_copy_a_recipe_change_a_stage_and_save_it(
         ui.hosts = ui.attended = True
         web.get_by_role("button", name="Settings", exact=True).click()
         web.get_by_role("button", name="Recipes", exact=True).click()
+        web.get_by_role("button", name="Edit recipe", exact=True).click()
         stage = {
             key: web.locator(f".flow-stage[data-stage={key}]")
             for key in ("plan", "plan_review", "implementation_review", "docs", "checks")
@@ -165,6 +166,7 @@ def test_fix_a_recipe_that_the_project_refuses(
     with CockpitServer(None, offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
         web.get_by_role("button", name="Settings", exact=True).click()
         web.get_by_role("button", name="Recipes", exact=True).click()
+        web.get_by_role("button", name="Edit recipe", exact=True).click()
         recipe = web.get_by_label("Recipe", exact=True)
         recipe.select_option("quick-fix")
         problem = web.locator(".settings-feedback.problem")
@@ -256,6 +258,7 @@ def test_clearing_the_reviewers_asks_nobody(project: Path, tab: Any) -> None:
     with CockpitServer(None, offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
         web.get_by_role("button", name="Settings", exact=True).click()
         web.get_by_role("button", name="Recipes", exact=True).click()
+        web.get_by_role("button", name="Edit recipe", exact=True).click()
         web.get_by_label("Recipe", exact=True).select_option("mine")
         review = web.locator("[data-stage=pr_review]")
         expect(review).to_contain_text("pat")
@@ -281,6 +284,7 @@ def test_a_late_answer_never_lands_in_another_visit(
         web.get_by_role("button", name="Settings", exact=True).click()
         recipes = web.get_by_role("button", name="Recipes", exact=True)
         recipes.click()
+        web.get_by_role("button", name="Edit recipe", exact=True).click()
         held: list[Any] = []
 
         def hold(route: Any) -> None:
@@ -431,8 +435,9 @@ def test_leaving_a_task_preview_restores_the_draft_checks(
         )
         task.fill("")
         expect(web.get_by_text("Settings changed on disk.")).to_be_visible()
-        expect(checks).to_be_hidden()
-        expect(inspector).to_be_hidden()
+        expect(checks).to_have_class("flow-stage is-unknown")
+        expect(inspector).not_to_contain_text("Knowledge history")
+        expect(web.locator(".edge")).to_have_count(0)
 
         # A fresh preview restores the graph. A failed retry returns to the draft.
         task.fill("42")
@@ -506,6 +511,7 @@ def test_inspect_magoo_profile_in_both_review_stages(
     with CockpitServer(None, offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
         web.get_by_role("button", name="Settings", exact=True).click()
         web.get_by_role("button", name="Recipes", exact=True).click()
+        web.get_by_role("button", name="Edit recipe", exact=True).click()
         panel = web.locator("#flow-inspector")
         for stage in ("implementation_review", "pr_review"):
             web.locator(f".flow-stage[data-stage={stage}] .flow-card").click()
@@ -521,3 +527,68 @@ def test_inspect_magoo_profile_in_both_review_stages(
             expect(web.locator(f".flow-stage[data-stage={stage}]")).to_contain_text("team-deep")
         web.get_by_role("button", name="Review changes", exact=True).click()
         expect(web.locator(".settings-diff")).to_contain_text("team-deep")
+
+
+def test_view_a_recipe_retry_its_diagram_then_edit_one_stage(project: Path, tab: Any) -> None:
+    (project / ".wade.yml").write_text(TEAM)
+    with (
+        CockpitServer(None, offline=True, quota=None) as ui,
+        browser(ui),
+        tab(ui, refusals=1) as web,
+    ):
+        web.get_by_role("button", name="Settings", exact=True).click()
+        recipes = web.get_by_role("button", name="Recipes", exact=True)
+        expect(recipes).to_be_enabled()
+        web.route(
+            "**/api/settings",
+            lambda route: route.fulfill(status=400, json={"message": "Cannot draw this yet."}),
+            times=1,
+        )
+        recipes.click()
+        expect(web.locator(".flow-stage.is-unknown")).to_have_count(12)
+        web.get_by_role("button", name="Retry diagram").click()
+        expect(edge(web, "prepare", "plan")).to_have_count(1)
+        expect(web.locator(".flow")).to_be_in_viewport()
+        expect(web.get_by_label("New recipe name")).to_have_count(0)
+        web.get_by_label("Recipe", exact=True).select_option("rigorous")
+        web.get_by_label("Plan", exact=True).select_option("accepted")
+        expect(edge(web, "prepare", "write")).to_have_count(1)
+        web.locator("[data-stage=write] .flow-card").click()
+        inspector = web.locator("#flow-inspector")
+        expect(inspector).to_contain_text("codex")
+        expect(inspector.locator("input, select")).to_have_count(0)
+        expect(web.get_by_text("Unsaved changes")).to_have_count(0)
+        inspector.get_by_role("button", name="Edit stage").click()
+        inspector.get_by_label("Writer").select_option("claude")
+        web.get_by_role("button", name="View recipe", exact=True).click()
+        expect(inspector).to_contain_text("claude")
+        expect(inspector.locator("input, select")).to_have_count(0)
+        expect(web.get_by_text("Unsaved changes")).to_be_visible()
+        expect(web.get_by_label("Recipe", exact=True)).to_have_value("rigorous")
+        assert (project / ".wade.yml").read_text() == TEAM
+
+
+def test_required_review_keeps_graph_and_shared_defaults_accessible(
+    project: Path, tab: Any
+) -> None:
+    (project / ".wade.yml").write_text(
+        RULES + "project: {required_reviews: [implementation_review, pr_review], "
+        "automatic_bots: [bugbot]}\n"
+    )
+    with CockpitServer(None, offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
+        web.get_by_role("button", name="Settings", exact=True).click()
+        web.get_by_role("button", name="Recipes", exact=True).click()
+        recipe = web.get_by_label("Recipe", exact=True)
+        review = web.locator(".flow-stage[data-stage=pr_review]")
+        for name in ("quick-fix", "feature", "rigorous"):
+            recipe.select_option(name)
+            expect(review).to_contain_text("Reviewer needed")
+            expect(web.locator(".edge").first).to_be_visible()
+            expect(web.locator(".flow-stage.is-unknown")).to_have_count(0)
+        web.get_by_role("button", name="Set shared PR review").click()
+        web.get_by_label("Bots", exact=True).fill("bugbot")
+        recipe.select_option("feature")
+        expect(review).to_contain_text("bugbot")
+        expect(web.locator(".settings-feedback.problem")).to_be_hidden()
+        web.get_by_role("button", name="Review changes").click()
+        expect(web.locator(".settings-diff")).to_contain_text("pr_review")

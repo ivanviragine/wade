@@ -64,6 +64,40 @@ def setup(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(api, "ask", Mock(side_effect=AssertionError("unexpected provider call")))
 
 
+def test_chat_distinguishes_saved_github_coverage_from_connectivity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    test_daily.git("remote", "add", "origin", test_daily.ORIGIN)
+    read = test_daily.github(monkeypatch, [], more=("open",))
+    ask = Mock(return_value=reply())
+    monkeypatch.setattr(api, "ask", ask)
+    with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.attended = True
+
+        def coverage() -> dict[str, object]:
+            tab.post("/api/chat", json=TURN).raise_for_status()
+            facts = json.loads(ask.call_args.args[0].prompt.splitlines()[-1])
+            [github] = [r for r in facts["today"]["coverage"] if r["source"] == "github"]
+            return github
+
+        missing = coverage()
+        assert missing["state"] == "unavailable" and missing["gaps"] == ["no saved observation"]
+        read.assert_not_called()
+        tab.post("/api/today").raise_for_status()
+        read.reset_mock()
+        saved = coverage()
+        assert saved["state"] == "cached" and saved["at"]
+        assert saved["gaps"] and "offline" not in str(saved["gaps"])
+        read.assert_not_called()
+        read.side_effect = TimeoutError("PRIVATE")
+        tab.post("/api/today").raise_for_status()
+        read.reset_mock()
+        failed = coverage()
+        assert failed["at"] == saved["at"] and "refresh timed out" in str(failed["gaps"])
+        assert "PRIVATE" not in str(failed)
+        read.assert_not_called()
+
+
 def test_native_conversation_is_read_only_and_shows_only_real_references(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

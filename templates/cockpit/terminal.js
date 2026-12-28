@@ -1,4 +1,4 @@
-import {el} from "./dom.js";
+import {div, el, icon, span} from "./dom.js";
 
 const attached = new Map();
 
@@ -26,5 +26,8 @@ export function embed(address, title, closed) {
   };
   attached.set(frame, detach);
   window.addEventListener("message", listener);
-  return frame;
+  const hint = div("terminal-input", icon("terminal"), el("strong", "", "Live terminal"),
+    span("terminal-prompt", "Click inside to answer tool prompts."),
+    span("terminal-focus", "Keyboard focused here"));
+  return div("terminal-pane", hint, frame);
 }

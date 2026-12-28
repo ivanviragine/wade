@@ -203,6 +203,16 @@ def test_active_task_details_get_time_before_inactive_pr_history(
     cli("status")
     assert calls == ["current", "github", "older"]
 
+    # A failed historical lookup is also the GitHub observation for this refresh.
+    # The caller's overall cap still applies to this early read.
+    pages.reset_mock()
+    pages.side_effect = TimeoutError()
+    view = daily.collect(seconds=4)
+    assert pages.call_count == 1
+    assert 0 < pages.call_args.kwargs["timeout"] <= 4
+    [coverage] = [item for item in view.coverage if item.source == "github"]
+    assert coverage.gaps[0] == "refresh timed out"
+
 
 def test_no_false_dismissal_if_another_session_changed_the_suggestion(
     project: Path, monkeypatch: pytest.MonkeyPatch

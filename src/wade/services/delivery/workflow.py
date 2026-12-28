@@ -188,6 +188,12 @@ def _published(choice: ReviewChoice | None) -> dict[str, object]:
     if not choice:
         return _skipped("WADE requests no review")
     names = ", ".join((*choice.reviewers, *choice.bots))
+    if choice.required and choice.runner == "github" and not names:
+        return _runs(
+            "Choose a reviewer or bot, or select Magoo before starting.",
+            tools=("github",),
+            note="Reviewer needed",
+        )
     who = names or ("Open for human review" if choice.runner == "github" else choice.profile or "")
     fix = Route(when="Changes requested", then="Fix them in the same pull request", to="write")
     stage = _runs(
