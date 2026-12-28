@@ -4,13 +4,23 @@ Use the [specification](wade-v2-spec.md) for product behavior and the [delivery 
 
 ## Integration and release
 
-The v2 task branches started from `wade-v2`. Check that the reviewed head includes the latest target tip and all checks pass before merging. After a base change, sync the task branch and rerun checks.
+The v2 task branches started from `wade-v2`. We grouped delivery IDs when
+one user workflow exercised them together. This let us test smaller PRs
+against the shared branch while keeping the published CLI available.
 
 Use a separate checkout with its own locked environment. This lets us test an unfinished CLI without changing the developer's installed command, hooks or project configuration.
 
-Keep the delivery IDs in PR descriptions. Group related changes when one observable workflow exercises them together. Each PR should be independently testable against the integration branch.
+Check that the reviewed head includes the latest target tip and all checks
+pass before merging. After a base change, sync the task branch and rerun
+checks. CI and title checks run for PRs to any branch. Push builds and
+release preparation run on `main`.
 
-**P5 — Retire the integration settings.** Removing this project's temporary `project.base_branch` lets new tasks follow the repository default, even after the integration branch disappears. Existing PRs retain their target. Run CI and title checks for PRs to any branch so the last integration PR and future shared branches get the same checks. Keep push builds and release preparation on `main`. Use a breaking `feat!:` squash commit for the combined change so [Release Please](releases.md) proposes the major version. Shipping requires separate approval of the release PR.
+**P5 — Retire the integration settings.** Removing this project's
+temporary `project.base_branch` lets new tasks follow `main`. Existing
+PRs retain their target. The breaking squash commit for
+[PR #681](https://github.com/ivanviragine/wade/pull/681) prompted
+[Release Please](releases.md) to propose 2.0.0. Shipping requires
+separate approval of the release PR.
 
 ## Crossby capability check for F5, F6, R1–R3 and U3
 

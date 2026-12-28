@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.0.0](https://github.com/ivanviragine/wade/compare/v1.11.0...v2.0.0) (2026-12-28)
+
+WADE 2.0 brings everyday work and reviewed delivery together. Start a fix in
+your coding tool, pick it up in another and take it through review on the same PR.
+
+### ⚠ BREAKING CHANGES
+
+* Finish active v1 sessions with the original installation before upgrading. WADE v2 cannot resume v1 sessions.
+* Managed delivery requires a fresh `version: 3` configuration. Save the old `.wade.yml` elsewhere, run `wade init` and verify it with `wade check-config`. If the target branch has a v1 file, land the new settings there first. See the [upgrade guide](https://github.com/ivanviragine/wade/blob/v2.0.0/README.md#upgrade-from-v1).
+* Registering a checkout with `wade repo add .` enables activity hooks by default in detected Claude Code, Codex and Cursor installations. Use `--no-hooks` to install the skill without enabling hooks. After moving WADE, repeat `wade repo add .` to refresh the hooks and shortcuts. In Codex, review changed commands in Settings → Hooks or `/hooks`.
+
+### Features
+
+* **Pick up where you left off.** Link a branch to a task, park a next step and resume by task or PR number. `wade today` and `wade standup` include work outside managed runs. Importing DALE history with `wade import dale` is optional.
+* **Work from your editor or browser.** Use the WADE skill in your coding tool or open `wade ui` to see priorities, reconnect to a running writer and ask questions. Ask WADE can draft a task from any page for you to review and confirm.
+* **Choose the review depth.** Preview a task with `wade implement 42 --preview`. Edit recipes by complexity, skip planning for a clear brief and configure separate plan, implementation and PR reviews. Use Comitia for design discussions and Magoo for branch or PR reviews.
+* **Deliver on a shared branch.** Set `project.base_branch` for a series of PRs. Adopt existing work, address feedback and check the merge destination before approval.
+* **See the cost of a change.** Inspect reported usage and costs by task or PR in the cockpit or with `wade stats --by-task` and `wade stats --by-pr`. With Magoo 0.24.0 you can see costs by review phase and refresh later discussions separately with `--refresh-magoo`.
+
+See [WADE v2](https://github.com/ivanviragine/wade/pull/681) ([4056a87](https://github.com/ivanviragine/wade/commit/4056a87cf555f778fa07f244adfd2b5108dccecd)), [Crossby 0.91 and Magoo usage](https://github.com/ivanviragine/wade/pull/688) ([7a172bc](https://github.com/ivanviragine/wade/commit/7a172bcded28983f9885e93b452ce7e51370fee7)) and [hook updates](https://github.com/ivanviragine/wade/pull/689) ([c3484b3](https://github.com/ivanviragine/wade/commit/c3484b3a78838bc888ef7101cbbd88731961e7c1)).
+
 ## [1.11.0](https://github.com/ivanviragine/wade/compare/v1.10.0...v1.11.0) (2026-12-22)
 
 

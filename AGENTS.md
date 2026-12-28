@@ -10,11 +10,10 @@ uses the checked-in `.wade.yml` and follows the repository default branch
 Use a dedicated clone. Run `uv sync --locked --all-extras`, then
 `.venv/bin/wade check-config` and `.venv/bin/wade implement <id> --preview`.
 Check the target in the preview. For work on a shared integration branch,
-pass `--base <branch>` to both preview and launch. While `main` still
-uses the v1 configuration, use `--base wade-v2` for v2 work here.
-Keep the released installation separate. See the
-[delivery map](docs/dev/wade-v2-delivery.md) and record design choices in
-the [decision log](docs/dev/wade-v2-decisions.md).
+pass `--base <branch>` to both preview and launch. Keep the released
+installation separate. See the [delivery map](docs/dev/wade-v2-delivery.md)
+for the original acceptance scenarios and record design choices in the
+[decision log](docs/dev/wade-v2-decisions.md).
 
 ## Terminology
 
@@ -185,7 +184,9 @@ yes to that preview. Require the project's personal `chat_tasks` choice
 and preserve it on unrelated registration updates. This exception grants
 no delivery or editing rights.
 
-The WADE v2 development build uses `version: 3` for fresh project setup.
+WADE v2 requires `version: 3` for managed delivery. A v1 file on the
+target branch blocks delivery even after local setup. See the
+[upgrade guide](README.md#upgrade-from-v1).
 Use `services/project_setup.py` to verify the target branch and load the
 approved settings, then `services/delivery_preview.py` to select work.
 Keep `config/recipes.py` free of network and filesystem access.

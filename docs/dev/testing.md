@@ -100,8 +100,28 @@ copies of a named method on the target produce a clear error.
 
 ## Validate the release candidate
 
-Use the [three P5 scenarios](wade-v2-delivery.md#8-release-together) on a
-fresh installation. Record the WADE revision, dependency versions and
+Use an empty output directory to retain the wheel and source archive
+after the clean-install checks. The default command removes its temporary
+builds on exit.
+
+```bash
+out="$(mktemp -d)"
+./scripts/check-package.sh --out-dir "$out"
+```
+
+Compare the [installation guide](../../README.md#installation) with the
+installed CLI. Check the README in the wheel's `METADATA` and the source
+archive's `PKG-INFO`. Render it as Markdown and follow the links from
+outside the repository.
+
+For a [v1 upgrade](../../README.md#upgrade-from-v1), use a disposable
+project. Verify that a v1 file on the target branch blocks delivery even
+after the new local file passes `wade check-config`. Commit the v3 settings
+to the fixture's target branch and repeat the preview. With no base
+override or accepted plan, verify that the default branch is selected.
+
+Use the [three release scenarios](wade-v2-delivery.md#8-release-together)
+on a fresh installation. Record the WADE revision, dependency versions and
 which checks used simulated providers. Run the scenarios in a disposable
 profile with a primary checkout and an integration branch.
 

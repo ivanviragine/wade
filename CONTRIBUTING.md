@@ -2,11 +2,10 @@
 
 ## Development Setup
 
-Use a dedicated checkout. Tests use disposable provider
-fixtures. Only operations against a real GitHub repository need an
-authenticated [GitHub CLI](https://cli.github.com/).
-To test the combined v2 PR before it lands, follow the
-[source checkout instructions](README.md#try-v2-from-source) first.
+Use a dedicated clone of `main`, Git, Python 3.11 or newer and
+[uv](https://docs.astral.sh/uv/). The default tests use disposable provider
+fixtures. Sign in with [GitHub CLI](https://cli.github.com/) for operations
+against a real GitHub repository.
 
 ```bash
 git clone https://github.com/ivanviragine/wade.git
@@ -14,6 +13,10 @@ cd wade
 uv sync --locked --all-extras
 .venv/bin/wade check-config
 ```
+
+Use `.venv/bin/wade` to test this checkout. To try it in another project,
+[activate the environment](README.md#development) first. Personal hooks
+and skills keep the path to the installation used for registration.
 
 `uv.lock` is tracked for reproducible dependency validation. When adopting a
 Crossby release, update the declaration, lockfile and contract tripwire together;
@@ -80,9 +83,9 @@ points are retired. Personal activity hooks are configured separately with
 
 Branch from and open PRs against `main` unless the work targets a shared
 integration branch. CI and title checks run on PRs to either destination.
-When following the [v2 delivery map](docs/dev/wade-v2-delivery.md), include
-the delivery IDs and explain design choices in the
-[decision log](docs/dev/wade-v2-decisions.md).
+The [v2 delivery map](docs/dev/wade-v2-delivery.md) records the original
+milestones and acceptance scenarios. Document new design trade-offs in
+the [decision log](docs/dev/wade-v2-decisions.md).
 
 | Topic | File |
 |-------|------|
