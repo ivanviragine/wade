@@ -701,6 +701,14 @@ WADE manages. Check every object before rewriting a host file. Report the
 affected file and continue with other tools so one ambiguous file cannot
 block registration.
 
+**Refresh previously installed hooks in place.** Codex uses the command's
+`statusMessage` for its hook title and Claude Code for progress. Keep
+Cursor's flat command format. Recognize the exact rows generated for
+the saved and requested installations, including the earlier unnamed form.
+Keeping the first matching position preserves the order of other handlers.
+An edited command, label or matcher belongs to the developer. Codex owns
+trust for each updated definition.
+
 ## Status rules for personal and managed work
 
 **List tasks from the tracker that will resolve the ID.** Personal branch

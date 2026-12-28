@@ -297,6 +297,8 @@ def describe(
             *(f"  {item.host} · {item.file}" for item in change.after.installed),
             "Reload your tools and check host permissions. Use wade activity off to stop.",
         ]
+        if any(item.host == "codex" for item in change.after.installed):
+            lines.append("Review new or changed WADE hooks in Codex Settings → Hooks or /hooks.")
     return lines
 
 

@@ -24,6 +24,11 @@ _FILES: dict[Host, str] = {
     "cursor": ".cursor/hooks.json",
 }
 _EVENTS = {"SessionStart": "session_start", "PostToolUse": "post_tool_use", "Stop": "stop"}
+_STATUS = {
+    "SessionStart": "WADE · Loading workspace context",
+    "PostToolUse": "WADE · Recording activity",
+    "Stop": "WADE · Checking task updates",
+}
 _CURSOR = {
     "sessionStart": "session_start",
     "afterFileEdit": "afterFileEdit",
@@ -65,7 +70,7 @@ def detected() -> tuple[HostInstall, ...]:
     return tuple(result)
 
 
-def _rows(install: HostInstall) -> dict[str, dict[str, Any]]:
+def _rows(install: HostInstall, *, legacy: bool = False) -> dict[str, dict[str, Any]]:
     cursor = install.host == "cursor"
     rows: dict[str, dict[str, Any]] = {}
     for name, event in (_CURSOR if cursor else _EVENTS).items():
@@ -73,9 +78,10 @@ def _rows(install: HostInstall) -> dict[str, dict[str, Any]]:
         if cursor:
             rows[name] = {"command": command, "timeout": 5}
         else:
-            entry: dict[str, Any] = {
-                "hooks": [{"type": "command", "command": command, "timeout": 5}]
-            }
+            handler = {"type": "command", "command": command, "timeout": 5}
+            if not legacy:
+                handler["statusMessage"] = _STATUS[name]
+            entry: dict[str, Any] = {"hooks": [handler]}
             if event == "post_tool_use" and install.post_matcher:
                 entry["matcher"] = install.post_matcher
             rows[name] = entry
@@ -138,31 +144,38 @@ def update_host(old: HostInstall | None, new: HostInstall | None) -> None:
             raise PersonalError("Unsupported Cursor hooks version.")
         hooks = settings.setdefault("hooks", {})
         changed = False
-        if old:
-            for event, row in _rows(old).items():
-                entries = hooks.get(event, [])
-                if not isinstance(entries, list):
-                    raise PersonalError(f"Unexpected {event} configuration.")
-                if row in entries and old != new:
-                    entries.remove(row)
-                    if not entries:
-                        del hooks[event]
-                    changed = True
-        if new:
-            if new.host == "cursor" and "version" not in settings:
-                settings["version"] = 1
-                changed = True
-            for event, row in _rows(new).items():
-                entries = hooks.setdefault(event, [])
-                if not isinstance(entries, list):
-                    raise PersonalError(f"Unexpected {event} configuration.")
-                if row in entries:
-                    continue
-                if any(" -m wade.hooks.activity " in json.dumps(e) for e in entries):
+        if new and new.host == "cursor" and "version" not in settings:
+            settings["version"] = 1
+            changed = True
+
+        previous = _rows(old) if old else {}
+        desired = _rows(new) if new else {}
+        # Older registrations have no statusMessage. Only an exact generated
+        # row for the recorded or requested interpreter and matcher belongs to us.
+        known = [previous, desired]
+        for item in (old, new):
+            if item and item.host != "cursor":
+                known.append(_rows(item, legacy=True))
+        for event in previous | desired:
+            entries = hooks.get(event, [])
+            if not isinstance(entries, list):
+                raise PersonalError(f"Unexpected {event} configuration.")
+            owned = [rows[event] for rows in known if event in rows]
+            updated = [entry for entry in entries if entry not in owned]
+            if event in desired:
+                if any(" -m wade.hooks.activity " in json.dumps(e) for e in updated):
                     raise PersonalError(
                         "Found a modified WADE hook. Check its command before updating."
                     )
-                entries.append(row)
-                changed = True
+                # Replace in place, collapsing duplicates without reordering other hooks.
+                index = next((i for i, row in enumerate(entries) if row in owned), len(entries))
+                updated.insert(index, desired[event])
+            if updated == entries:
+                continue
+            if updated:
+                hooks[event] = updated
+            else:
+                del hooks[event]
+            changed = True
         if changed:
             _save(path, original, settings)
