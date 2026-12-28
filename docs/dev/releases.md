@@ -3,6 +3,26 @@
 Crossby, Comitia, WADE and Magoo use the same release-PR process. Each package
 keeps its own version, compatibility requirements and package checks.
 
+## Preparing the combined v2 change
+
+PRs to integration branches run CI without starting a release.
+Before merging the combined PR to `main`, verify the [release scenarios](testing.md#validate-the-release-candidate)
+and [terminal attachment](testing.md#test-browser-attachment) from a clean
+install of the declared dependencies. Use the published Crossby package.
+Keep its dependency floor, lock and contract test in sync.
+
+Verify that the combined branch includes the current `main` tip. If
+`main` advanced, bring it in through a reviewed sync PR and preserve
+its released version, manifest and changelog. Keep the lockfile in sync.
+
+Use a breaking squash title such as `feat!: deliver WADE v2`. Check that
+a fresh WADE task follows the repository default branch and that the
+example download in `install.sh` points to `main`.
+The release notes should explain fresh `version: 3` setup, the absence of
+v1 session migration, registration with hooks enabled by default and
+the optional DALE import. Check the installation guide against the actual
+package before approving publication.
+
 ## Approving a release
 
 Normal PR merges update one pending release PR. They do not independently bump
@@ -35,8 +55,8 @@ an authorized agent. The automation never enables auto-merge itself.
 
 WADE's release quality gate and clean installations use Python 3.13, which is
 in the existing Python 3.11/3.12/3.13 CI matrix. Docker E2E remains required.
-The package gate checks both declared CLIs and every bundled workflow/skill
-template as well as installed distribution and module versions.
+The package gate checks the declared CLI and all bundled skill, prompt and cockpit
+assets as well as installed distribution and module versions.
 
 ## Versions and compatibility
 

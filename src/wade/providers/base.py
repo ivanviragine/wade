@@ -1,25 +1,15 @@
-"""Abstract base class for task backend providers.
-
-Each provider wraps a project management system (GitHub Issues, Linear, etc.)
-and exposes a uniform interface for task CRUD, label management, and PR ops.
-"""
+"""Task operations shared across trackers. PRs use the repository on origin."""
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
 from wade.models.config import ProviderConfig
-from wade.models.review import PRComment, PRReviewStatus, ReviewThread
 from wade.models.task import CloseReason, Label, Task, TaskState
 
 
 class AbstractTaskProvider(ABC):
-    """Base for all task backends.
-
-    Each concrete provider wraps a project management system
-    (GitHub Issues, ClickUp, Jira, Linear, etc.) and exposes
-    a uniform interface for task CRUD, label management, and PR ops.
-    """
+    """Task bodies, labels, comments and state on the configured tracker."""
 
     def __init__(self, config: ProviderConfig | None = None) -> None:
         self._config = config or ProviderConfig()
@@ -124,66 +114,3 @@ class AbstractTaskProvider(ABC):
     @abstractmethod
     def remove_label(self, task_id: str, label_name: str) -> None:
         """Remove a label from a task (non-fatal on failure)."""
-
-    # --- PR review operations (optional) ---
-
-    def get_pr_review_threads(
-        self,
-        pr_number: int,
-    ) -> list[ReviewThread]:
-        """Fetch PR review threads. Returns empty list by default."""
-        raise NotImplementedError(f"{type(self).__name__} does not support review threads")
-
-    def resolve_review_thread(self, thread_id: str) -> bool:
-        """Mark a PR review thread as resolved. Returns True on success."""
-        raise NotImplementedError(f"{type(self).__name__} does not support resolving threads")
-
-    def get_pr_issue_comments(
-        self,
-        pr_number: int,
-    ) -> list[PRComment]:
-        """Fetch PR-level issue comments (not inline review comments).
-
-        Returns an empty list by default. Concrete providers override this
-        to surface PR comments — used downstream by review-bot status
-        detection (``detect_coderabbit_review_status``).
-        """
-        return []
-
-    def get_pr_review_status(
-        self,
-        pr_number: int,
-    ) -> PRReviewStatus:
-        """Fetch comprehensive PR review status in a single call.
-
-        Returns a :class:`PRReviewStatus` combining inline threads, PR-level
-        review submissions, pending reviewer assignments, and bot status.
-        """
-        raise NotImplementedError(
-            f"{type(self).__name__} does not support comprehensive review status"
-        )
-
-    # --- Repository info ---
-
-    def get_repo_nwo(self) -> str:
-        """Get the repo name-with-owner (e.g., 'owner/repo')."""
-        raise NotImplementedError(f"{type(self).__name__} does not support repo info")
-
-    # --- Parent issue detection ---
-
-    def find_parent_issue(self, task_id: str, label: str | None = None) -> str | None:
-        """Find parent/tracking issue containing task_id in a checklist.
-
-        Returns the parent issue number or None.
-        """
-        return None
-
-    # --- Project board operations ---
-
-    def move_to_in_progress(self, task_id: str) -> bool:
-        """Move a task to 'In Progress' on a project board.
-
-        Returns True if successful, False otherwise.
-        Not all providers support project boards.
-        """
-        return False

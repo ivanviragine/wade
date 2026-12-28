@@ -20,6 +20,14 @@ def require_wade() -> None:
         pytest.fail("wade CLI not found in PATH (required for deterministic e2e tests)")
 
 
+@pytest.fixture(autouse=True)
+def isolated_user(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+
+
 @pytest.fixture
 def e2e_repo(tmp_path: Path) -> Path:
     """Create a fully initialized wade project with config and initial commit."""
@@ -37,32 +45,10 @@ def e2e_repo(tmp_path: Path) -> Path:
     _git(["add", "."], cwd=repo)
     _git(["commit", "-m", "Initial commit"], cwd=repo)
 
-    (repo / ".wade.yml").write_text(
-        f"""\
-version: 2
-
-project:
-  main_branch: {MAIN_BRANCH}
-  issue_label: feature-plan
-  worktrees_dir: ../.worktrees
-  branch_prefix: feat
-  merge_strategy: PR
-
-ai:
-  default_tool: claude
-""",
-        encoding="utf-8",
-    )
-
-    # Commit .wade.yml and a basic .gitignore (tracked so --skip-worktree works in worktrees)
+    (repo / ".wade.yml").write_text("version: 3\n", encoding="utf-8")
     (repo / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
     _git(["add", ".wade.yml", ".gitignore"], cwd=repo)
     _git(["commit", "-m", "chore: initialize wade"], cwd=repo)
-
-    # Create .wade/ self-ignoring runtime dir
-    wade_dir = repo / ".wade"
-    wade_dir.mkdir()
-    (wade_dir / ".gitignore").write_text("*\n", encoding="utf-8")
 
     return repo
 
@@ -77,11 +63,8 @@ def mock_gh_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MockGhCli:
 
     state = {
         "next_issue": 1,
-        "next_pr": 1,
         "issues": {},
-        "prs": {},
         "labels": {},
-        "review_threads": {},
     }
     state_file.write_text(json.dumps(state), encoding="utf-8")
 

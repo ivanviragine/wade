@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from wade.git.branch import make_branch_name
-from wade.services.implementation_service._shared import extract_issue_from_branch
 from wade.utils.task_identity import (
     MAX_TASK_ID_BYTES,
     TaskIdentityError,
@@ -143,7 +142,6 @@ class TestBranches:
     )
     def test_decodes_only_the_final_identity_token(self, branch: str, expected: str) -> None:
         assert task_id_from_branch(branch) == expected
-        assert extract_issue_from_branch(branch) == expected
 
     @pytest.mark.parametrize(
         "branch",

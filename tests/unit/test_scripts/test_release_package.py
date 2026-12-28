@@ -26,9 +26,13 @@ def artifacts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[ModuleTy
     package.mkdir(parents=True)
     (package / "__init__.py").write_text('__version__ = "1.2.3"\n')
     (package / "models.json").write_text('{"model":"sample"}\n')
-    template = source / "templates" / "workflows" / "plan.md"
-    template.parent.mkdir(parents=True)
-    template.write_text("# Packaged workflow\n")
+    resources = {
+        "templates/workflows/plan.md": b"# Packaged workflow\n",
+        "assets/wade.png": b"\x89PNG",
+    }
+    for name, data in resources.items():
+        (source / name).parent.mkdir(parents=True)
+        (source / name).write_bytes(data)
     (source / "pyproject.toml").write_text(
         '[project]\nname="sample-cli"\nversion="1.2.3"\n'
         '[project.scripts]\nsample="sample.cli:main"\n'
@@ -40,11 +44,12 @@ def artifacts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[ModuleTy
         archive.writestr("sample_cli-1.2.3.dist-info/METADATA", metadata)
         for path in package.iterdir():
             archive.writestr("sample/" + path.name, path.read_bytes())
-        archive.writestr("sample/templates/workflows/plan.md", template.read_bytes())
+        for name, data in resources.items():
+            archive.writestr("sample/" + name, data)
     with tarfile.open(dist / "sample_cli-1.2.3.tar.gz", "w:gz") as archive:
         files = {"PKG-INFO": metadata, "pyproject.toml": (source / "pyproject.toml").read_bytes()}
         files.update({"src/sample/" + path.name: path.read_bytes() for path in package.iterdir()})
-        files["templates/workflows/plan.md"] = template.read_bytes()
+        files.update(resources)
         for name, payload in files.items():
             entry = tarfile.TarInfo("sample_cli-1.2.3/" + name)
             entry.size = len(payload)
@@ -91,16 +96,15 @@ def test_source_archive_must_preserve_reviewed_project_metadata(
         module.inspect(directory, root=source)
 
 
-def test_wheel_must_include_the_reviewed_workflow_templates(
-    artifacts: tuple[ModuleType, Path, Path],
+@pytest.mark.parametrize("resource", ["templates/workflows/plan.md", "assets/wade.png"])
+def test_wheel_must_include_reviewed_resources(
+    artifacts: tuple[ModuleType, Path, Path], resource: str
 ) -> None:
     module, source, directory = artifacts
     path = directory / "sample_cli-1.2.3-py3-none-any.whl"
     with zipfile.ZipFile(path) as archive:
         files = {
-            name: archive.read(name)
-            for name in archive.namelist()
-            if name != "sample/templates/workflows/plan.md"
+            name: archive.read(name) for name in archive.namelist() if name != "sample/" + resource
         }
     with zipfile.ZipFile(path, "w") as archive:
         for name, payload in files.items():
@@ -109,20 +113,21 @@ def test_wheel_must_include_the_reviewed_workflow_templates(
         module.inspect(directory, root=source)
 
 
-def test_source_archive_must_preserve_workflow_template_bytes(
-    artifacts: tuple[ModuleType, Path, Path],
+@pytest.mark.parametrize("resource", ["templates/workflows/plan.md", "assets/wade.png"])
+def test_source_archive_must_preserve_resource_bytes(
+    artifacts: tuple[ModuleType, Path, Path], resource: str
 ) -> None:
     module, source, directory = artifacts
-    (source / "templates/workflows/plan.md").write_text("unreviewed template")
+    (source / resource).write_bytes(b"changed")
     # Keep the wheel aligned so this exercises the source-archive check.
     wheel = directory / "sample_cli-1.2.3-py3-none-any.whl"
     with zipfile.ZipFile(wheel) as archive:
         files = {name: archive.read(name) for name in archive.namelist()}
-    files["sample/templates/workflows/plan.md"] = b"unreviewed template"
+    files["sample/" + resource] = b"changed"
     with zipfile.ZipFile(wheel, "w") as archive:
         for name, payload in files.items():
             archive.writestr(name, payload)
-    with pytest.raises(ValueError, match="changed template"):
+    with pytest.raises(ValueError, match="changed resource"):
         module.inspect(directory, root=source)
 
 

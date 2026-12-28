@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from wade.models.config import KnowledgeConfig
+    from wade.services.knowledge_settings import KnowledgeSettings
 
 knowledge_app = typer.Typer(
     help="Project knowledge management.",
@@ -21,33 +22,10 @@ knowledge_app.add_typer(tag_app, name="tag")
 VALID_SESSION_TYPES = ("plan", "implementation")
 
 
-def _refuse_write_in_throwaway_session(project_root: Path, command: str) -> None:
-    """Render + exit when a knowledge *write* is refused in a throwaway detached session.
-
-    The git-state policy (is this a throwaway detached-HEAD plan / ``task deps`` worktree?
-    is a plan dir present?) lives in :func:`knowledge_service.refusal_for_throwaway_write`;
-    this CLI helper only renders the returned domain result and performs the Typer exit.
-    """
-    from wade.services.knowledge_service import refusal_for_throwaway_write
-    from wade.ui.console import console
-
-    refusal = refusal_for_throwaway_write(project_root, command)
-    if refusal is None:
-        return
-    console.error(
-        "This worktree is discarded at session end and has no PR to carry the edit, "
-        f"so `{refusal.command}` is unavailable here."
-    )
-    if refusal.plan_hint:
-        console.hint(
-            "Record the learning in the plan file; the implementation session will capture it."
-        )
-    raise typer.Exit(1)
-
-
 @knowledge_app.command()
 def add(
     session: str = typer.Option(..., "--session", "-s", help="Session type (plan/implementation)."),
+    text: str | None = typer.Option(None, "--text", help="Entry text for an interactive terminal."),
     issue: str | None = typer.Option(None, "--issue", "-i", help="Issue number."),
     kind: str = typer.Option(
         "note", "--kind", help="Semantic claim kind; session labels are not kinds."
@@ -60,17 +38,9 @@ def add(
         list[str] | None, typer.Option("--tag", help="Tag for the entry (repeatable).")
     ] = None,
 ) -> None:
-    """Add a knowledge entry (reads content from stdin)."""
-    from pathlib import Path
-
-    from wade.config.loader import load_config
-    from wade.services.knowledge_service import (
-        append_knowledge,
-        find_entry_id,
-        record_supersede,
-        resolve_canonical_knowledge_path,
-        resolve_ratings_path,
-    )
+    """Add a knowledge entry to the parked worktree."""
+    from wade.services.knowledge_service import append_knowledge
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
     if session not in VALID_SESSION_TYPES:
@@ -79,31 +49,22 @@ def add(
         )
         raise typer.Exit(1)
 
-    if sys.stdin.isatty():
-        console.error("No content provided. Pipe content via stdin.")
-        console.hint('echo "Some learning" | wade knowledge add --session plan --issue 1')
+    if text is None and sys.stdin.isatty():
+        console.error("Supply the entry with --text.")
         raise typer.Exit(1)
 
-    content = sys.stdin.read().strip()
+    content = (text if text is not None else sys.stdin.read()).strip()
     if not content:
         console.error("Empty content — nothing to add.")
         raise typer.Exit(1)
 
-    config = load_config()
+    config = knowledge_settings()
     if not config.knowledge.enabled:
-        console.warn("Knowledge capture is not enabled. Run `wade init` to enable it.")
+        console.warn("Knowledge capture is not enabled. Set knowledge.enabled in .wade.yml.")
         raise typer.Exit(1)
 
-    project_root = Path(config.project_root) if config.project_root else Path.cwd()
-    # `add` writes an entry that must ride to origin in a PR. A throwaway
-    # detached-HEAD plan/deps worktree has none, so refuse (see helper).
-    _refuse_write_in_throwaway_session(project_root, "wade knowledge add")
+    project_root = config.project_root
     try:
-        knowledge_path = resolve_canonical_knowledge_path(project_root, config.knowledge)
-        if supersedes and not find_entry_id(knowledge_path, supersedes):
-            console.error(f"Entry ID '{supersedes}' not found in knowledge file.")
-            raise typer.Exit(1)
-
         result = append_knowledge(
             project_root=project_root,
             config=config.knowledge,
@@ -113,11 +74,10 @@ def add(
             tags=tag,
             kind=kind,
             claim_key=claim_key,
+            supersedes=supersedes,
         )
 
         if supersedes:
-            ratings_path = resolve_ratings_path(knowledge_path)
-            record_supersede(ratings_path, supersedes, result.entry_id)
             console.success(
                 f"Knowledge entry {result.entry_id} added to {result.path} "
                 f"(supersedes {supersedes})"
@@ -126,13 +86,7 @@ def add(
             console.success(f"Knowledge entry {result.entry_id} added to {result.path}")
     except typer.Exit:
         raise
-    except ValueError as exc:
-        console.error_with_fix(
-            str(exc),
-            "Update .wade.yml so knowledge.path points to a file inside the current project",
-        )
-        raise typer.Exit(1) from exc
-    except OSError as exc:
+    except (ValueError, OSError) as exc:
         console.error(str(exc))
         raise typer.Exit(1) from exc
 
@@ -162,18 +116,16 @@ def get(
     ),
 ) -> None:
     """Print the project knowledge file to stdout."""
-    from pathlib import Path
-
-    from wade.config.loader import load_config
     from wade.services.knowledge_service import get_annotated_knowledge
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
-    config = load_config()
+    config = knowledge_settings()
     if not config.knowledge.enabled:
-        console.error("Knowledge capture is not enabled. Run `wade init` to enable it.")
+        console.error("Knowledge capture is not enabled. Set knowledge.enabled in .wade.yml.")
         raise typer.Exit(1)
 
-    project_root = Path(config.project_root) if config.project_root else Path.cwd()
+    project_root = config.project_root
     try:
         result = get_annotated_knowledge(
             project_root,
@@ -201,85 +153,18 @@ def get(
 
 
 @knowledge_app.command()
-def rate(
-    entry_id: str = typer.Argument(help="Entry ID to rate."),
-    direction: str = typer.Argument(help="Rating direction: up, down, or stale."),
-) -> None:
-    """Rate a knowledge entry (up, down, or stale)."""
-    from pathlib import Path
-
-    from wade.config.loader import load_config
-    from wade.services.knowledge_service import (
-        find_entry_id,
-        record_rating_for_session,
-        resolve_knowledge_path,
-    )
-    from wade.ui.console import console
-
-    if direction not in ("up", "down", "stale"):
-        console.error(f"Invalid direction '{direction}'. Must be 'up', 'down', or 'stale'.")
-        raise typer.Exit(1)
-
-    config = load_config()
-    if not config.knowledge.enabled:
-        console.error("Knowledge capture is not enabled. Run `wade init` to enable it.")
-        raise typer.Exit(1)
-
-    project_root = Path(config.project_root) if config.project_root else Path.cwd()
-    try:
-        # A detached plan/deps worktree has the committed knowledge snapshot in
-        # its own tree. Validate there so an otherwise-contained vote never
-        # needs even read access to the main checkout before it can be staged.
-        knowledge_path = resolve_knowledge_path(project_root, config.knowledge)
-        if not find_entry_id(knowledge_path, entry_id):
-            console.error(f"Entry ID '{entry_id}' not found in knowledge file.")
-            raise typer.Exit(1)
-
-        record_rating_for_session(project_root, config.knowledge, entry_id, direction)
-    except typer.Exit:
-        raise
-    except ValueError as exc:
-        console.error_with_fix(
-            str(exc),
-            "Update .wade.yml so knowledge.path points to a file inside the current project",
-        )
-        raise typer.Exit(1) from exc
-    except OSError as exc:
-        console.error(str(exc))
-        raise typer.Exit(1) from exc
-    console.warn(
-        "Deprecated historical utility feedback; votes never establish correctness or hide claims."
-    )
-    from wade.services.knowledge_ownership import actor
-
-    if not actor(project_root).author:
-        console.info(
-            "Historical feedback retained as a pending owner-bound proposal; "
-            "inspect `knowledge proposals list`."
-        )
-        return
-    if direction == "stale":
-        console.success(f"Recorded stale vote for entry {entry_id}")
-    else:
-        symbol = "+" if direction == "up" else "-"
-        console.success(f"Recorded {symbol}1 for entry {entry_id}")
-
-
-@knowledge_app.command()
 def status() -> None:
-    """Report local knowledge/ratings state, including detached staged votes."""
-    from pathlib import Path
-
-    from wade.config.loader import load_config
+    """Report local knowledge/ratings state, including pending proposals."""
     from wade.services.knowledge_service import knowledge_status
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
-    config = load_config()
+    config = knowledge_settings()
     if not config.knowledge.enabled:
-        console.error("Knowledge capture is not enabled. Run `wade init` to enable it.")
+        console.error("Knowledge capture is not enabled. Set knowledge.enabled in .wade.yml.")
         raise typer.Exit(1)
 
-    project_root = Path(config.project_root) if config.project_root else Path.cwd()
+    project_root = config.project_root
     try:
         result = knowledge_status(project_root, config.knowledge)
     except (ValueError, OSError, RuntimeError) as exc:
@@ -289,13 +174,8 @@ def status() -> None:
     if (
         not result.dirty_paths
         and not result.legacy_migration_pending
-        and not result.staged_vote_count
         and not result.pending_proposal_count
         and not result.proposal_error
-        # An unreadable staging log is a dirty session, not a clean one: the
-        # handoff to main's spool will fail, and this command is how that gets
-        # diagnosed (#462 review).
-        and not result.staging_error
     ):
         console.success("Knowledge is clean — no uncommitted knowledge or ratings changes.")
         return
@@ -316,79 +196,8 @@ def status() -> None:
     if result.legacy_migration_pending:
         console.info(
             "A legacy ratings YAML file is pending migration to .ratings.jsonl "
-            "(converts on the next `wade knowledge rate`)."
+            "(converts on the next knowledge history edit)."
         )
-    if result.staged_vote_count:
-        assert result.staging_path is not None
-        console.info(
-            f"{result.staged_vote_count} detached-session rating vote(s) staged at "
-            f"{result.staging_path}; wade will flush them before this session is removed."
-        )
-    if result.staging_error:
-        console.warn(
-            f"Staged rating votes cannot be read ({result.staging_error}); the handoff to "
-            "the main ratings spool will fail until this is repaired."
-        )
-        if result.staging_path is not None:
-            console.hint(
-                f"Inspect {result.staging_path} — repair or remove the offending line(s). "
-                "Removing the file discards those votes."
-            )
-
-
-@knowledge_app.command()
-def enable(
-    path: str | None = typer.Option(
-        None, "--path", help="Custom path for knowledge file (relative to project root)."
-    ),
-) -> None:
-    """Enable knowledge capture and optionally set the knowledge file path."""
-    from pathlib import Path
-
-    from wade.services.knowledge_service import enable_knowledge
-    from wade.ui.console import console
-
-    project_root = Path.cwd()
-    try:
-        enable_knowledge(project_root, path=path)
-        if path:
-            console.success(f"Knowledge capture enabled with path: {path}")
-        else:
-            console.success("Knowledge capture enabled")
-    except FileNotFoundError as exc:
-        console.error(str(exc))
-        console.hint("Run `wade init` to initialize the project")
-        raise typer.Exit(1) from exc
-    except ValueError as exc:
-        console.error(str(exc))
-        raise typer.Exit(1) from exc
-    except OSError as exc:
-        console.error(f"Failed to enable knowledge: {exc}")
-        raise typer.Exit(1) from exc
-
-
-@knowledge_app.command()
-def disable() -> None:
-    """Disable knowledge capture."""
-    from pathlib import Path
-
-    from wade.services.knowledge_service import disable_knowledge
-    from wade.ui.console import console
-
-    project_root = Path.cwd()
-    try:
-        disable_knowledge(project_root)
-        console.success("Knowledge capture disabled")
-    except FileNotFoundError as exc:
-        console.error(str(exc))
-        console.hint("Run `wade init` to initialize the project")
-        raise typer.Exit(1) from exc
-    except ValueError as exc:
-        console.error(str(exc))
-        raise typer.Exit(1) from exc
-    except OSError as exc:
-        console.error(f"Failed to disable knowledge: {exc}")
-        raise typer.Exit(1) from exc
 
 
 @tag_app.command("add")
@@ -397,21 +206,18 @@ def tag_add(
     tag: str = typer.Argument(help="Tag to add."),
 ) -> None:
     """Add a tag to an existing knowledge entry."""
-    from pathlib import Path
-
-    from wade.config.loader import load_config
-    from wade.services.knowledge_service import add_tag_to_entry, resolve_canonical_knowledge_path
+    from wade.services.knowledge_service import add_tag_to_entry, resolve_knowledge_path
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
-    config = load_config()
+    config = knowledge_settings()
     if not config.knowledge.enabled:
-        console.error("Knowledge capture is not enabled. Run `wade init` to enable it.")
+        console.error("Knowledge capture is not enabled. Set knowledge.enabled in .wade.yml.")
         raise typer.Exit(1)
 
-    project_root = Path(config.project_root) if config.project_root else Path.cwd()
-    _refuse_write_in_throwaway_session(project_root, "wade knowledge tag add")
+    project_root = config.project_root
     try:
-        knowledge_path = resolve_canonical_knowledge_path(project_root, config.knowledge)
+        knowledge_path = resolve_knowledge_path(project_root, config.knowledge)
         add_tag_to_entry(knowledge_path, entry_id, tag)
         console.success(f"Tag '{tag}' added to entry {entry_id}")
     except typer.Exit:
@@ -430,24 +236,21 @@ def tag_remove(
     tag: str = typer.Argument(help="Tag to remove."),
 ) -> None:
     """Remove a tag from an existing knowledge entry."""
-    from pathlib import Path
-
-    from wade.config.loader import load_config
     from wade.services.knowledge_service import (
         remove_tag_from_entry,
-        resolve_canonical_knowledge_path,
+        resolve_knowledge_path,
     )
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
-    config = load_config()
+    config = knowledge_settings()
     if not config.knowledge.enabled:
-        console.error("Knowledge capture is not enabled. Run `wade init` to enable it.")
+        console.error("Knowledge capture is not enabled. Set knowledge.enabled in .wade.yml.")
         raise typer.Exit(1)
 
-    project_root = Path(config.project_root) if config.project_root else Path.cwd()
-    _refuse_write_in_throwaway_session(project_root, "wade knowledge tag remove")
+    project_root = config.project_root
     try:
-        knowledge_path = resolve_canonical_knowledge_path(project_root, config.knowledge)
+        knowledge_path = resolve_knowledge_path(project_root, config.knowledge)
         remove_tag_from_entry(knowledge_path, entry_id, tag)
         console.success(f"Tag '{tag}' removed from entry {entry_id}")
     except typer.Exit:
@@ -465,18 +268,16 @@ def tag_list(
     entry_id: str | None = typer.Argument(None, help="Entry ID (omit to list all tags)."),
 ) -> None:
     """List tags — all unique tags or tags for a specific entry."""
-    from pathlib import Path
-
-    from wade.config.loader import load_config
     from wade.services.knowledge_service import list_tags, resolve_knowledge_path
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
-    config = load_config()
+    config = knowledge_settings()
     if not config.knowledge.enabled:
-        console.error("Knowledge capture is not enabled. Run `wade init` to enable it.")
+        console.error("Knowledge capture is not enabled. Set knowledge.enabled in .wade.yml.")
         raise typer.Exit(1)
 
-    project_root = Path(config.project_root) if config.project_root else Path.cwd()
+    project_root = config.project_root
     try:
         knowledge_path = resolve_knowledge_path(project_root, config.knowledge)
         result = list_tags(knowledge_path, entry_id=entry_id)
@@ -539,17 +340,20 @@ def check_entry(
     console.raw(event.model_dump_json(indent=2))
 
 
-def _knowledge_context() -> tuple[Path, KnowledgeConfig]:
-    from pathlib import Path
-
-    from wade.config.loader import load_config
+def _enabled_settings() -> KnowledgeSettings:
+    from wade.services.knowledge_settings import knowledge_settings
     from wade.ui.console import console
 
-    config = load_config()
+    config = knowledge_settings()
     if not config.knowledge.enabled:
         console.error("Knowledge capture is not enabled")
         raise typer.Exit(1)
-    return Path(config.project_root) if config.project_root else Path.cwd(), config.knowledge
+    return config
+
+
+def _knowledge_context() -> tuple[Path, KnowledgeConfig]:
+    config = _enabled_settings()
+    return config.project_root, config.knowledge
 
 
 @knowledge_app.command("feedback")
@@ -573,7 +377,7 @@ def feedback_entry(
     except (ValueError, OSError, RuntimeError) as exc:
         console.error(str(exc))
         raise typer.Exit(1) from exc
-    console.raw(result if isinstance(result, str) else result.model_dump_json(indent=2))
+    console.raw(result)
 
 
 @knowledge_app.command("identify")
@@ -605,21 +409,20 @@ def reconcile(
     ),
 ) -> None:
     """Derive assessment, publication and duplicate state from committed trees."""
-    from wade.config.loader import load_config
     from wade.services.knowledge_reconcile import reconcile_knowledge, render_report
     from wade.ui.console import console
 
-    root, config = _knowledge_context()
+    settings = _enabled_settings()
     if check and apply:
         console.error("Choose either --check or --apply")
         raise typer.Exit(1)
     try:
         report = reconcile_knowledge(
-            root,
-            config,
+            settings.project_root,
+            settings.knowledge,
             against=against,
-            main_ref=load_config(root).project.main_branch,
-            effective_base=base,
+            main_ref=settings.main_ref,
+            effective_base=base or settings.effective_base,
             apply=apply,
         )
     except (ValueError, OSError, RuntimeError) as exc:
@@ -693,31 +496,6 @@ def _proposal_disposition(
     root, _ = _knowledge_context()
     try:
         console.raw(disposition(root, proposal_id, action, note).model_dump_json(indent=2))
-    except (ValueError, OSError, RuntimeError) as exc:
-        console.error(str(exc))
-        raise typer.Exit(1) from exc
-
-
-@proposal_app.command("recover")
-def recover_proposals(
-    worktree: str = typer.Option(..., "--worktree", help="Original retained parent worktree."),
-    from_main: bool = typer.Option(
-        False,
-        "--from-main",
-        help="Recover this parent's explicit pending handoff IDs; preserve main bytes.",
-    ),
-) -> None:
-    """Archive a legacy transport under its original owner, preserving all bytes."""
-    import json
-    from pathlib import Path
-
-    from wade.services.knowledge_proposals import recover_legacy
-    from wade.ui.console import console
-
-    root, config = _knowledge_context()
-    try:
-        result = recover_legacy(root, Path(worktree).resolve(), config, from_main=from_main)
-        console.raw(json.dumps([proposal.model_dump(mode="json") for proposal in result], indent=2))
     except (ValueError, OSError, RuntimeError) as exc:
         console.error(str(exc))
         raise typer.Exit(1) from exc

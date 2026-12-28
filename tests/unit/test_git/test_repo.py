@@ -9,7 +9,9 @@ import pytest
 
 from wade.git.repo import (
     GitError,
+    _run_git,
     _run_git_with_retry,
+    changed_files,
     diff_between,
     diff_worktree,
     get_main_worktree_path,
@@ -34,6 +36,24 @@ class TestDiffBetween:
             mock_run.return_value.stdout = ""
             result = diff_between(tmp_path, "main", "HEAD")
             assert result == ""
+
+
+def test_changed_files_count_lines_and_follow_renames(tmp_git_repo: Path) -> None:
+    root = tmp_git_repo
+    (root / "old name.txt").write_text("one\ntwo\nthree\nfour\n")
+    _run_git("add", ".", cwd=root)
+    _run_git("commit", "-qm", "before", cwd=root)
+    _run_git("mv", "old name.txt", "new\tname.txt", cwd=root)
+    (root / "image.bin").write_bytes(b"\0\1\2")
+    (root / "added.py").write_text("a\nb\n")
+    _run_git("add", ".", cwd=root)
+    _run_git("commit", "-qm", "after", cwd=root)
+    assert sorted(changed_files(root, "HEAD~1", "HEAD")) == [
+        ("added.py", 2, 0),
+        ("image.bin", 0, 0),
+        ("new\tname.txt", 0, 0),
+    ]
+    assert changed_files(root, "missing", "HEAD") == []
 
 
 class TestDiffWorktree:

@@ -6,14 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from wade.skills.catalog import BUILTIN_METHODOLOGY_SKILLS
+from wade.models.skill import BUILTIN_METHODOLOGY_SKILLS
 
 _SKILLS = Path(__file__).resolve().parents[3] / "templates/skills"
 _FORBIDDEN = ("wade ", ".wade/", "implementation-session", "plan-session", "reviewed@")
 
 
-def test_feedback_fix_review_is_a_registered_builtin_method() -> None:
-    assert "feedback-fix-review" in BUILTIN_METHODOLOGY_SKILLS
+def test_methods_match_the_shipped_files() -> None:
+    assert {p.parent.name for p in _SKILLS.glob("*/SKILL.md")} == set(BUILTIN_METHODOLOGY_SKILLS)
 
 
 @pytest.mark.parametrize("name", BUILTIN_METHODOLOGY_SKILLS)

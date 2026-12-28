@@ -8,9 +8,28 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
+from tests.integration import test_delivery
+from tests.integration.test_delivery import CONFIG, Host, change_base, submitted
+from tests.integration.test_knowledge_delivery import park
 from wade.cli.main import app
 
+host = test_delivery.host
+
 runner = CliRunner()
+
+
+@pytest.fixture
+def tmp_wade_project(tmp_git_repo: Path) -> Path:
+    (tmp_git_repo / ".wade.yml").write_text("version: 3\n")
+    return tmp_git_repo
+
+
+@pytest.fixture
+def parked(host: Host) -> Path:
+    change_base(host, ".wade.yml", CONFIG + "knowledge: {enabled: true}\n")
+    run = submitted(host)
+    park(run)
+    return run.checkout
 
 
 def _write_knowledge_config(
@@ -21,84 +40,19 @@ def _write_knowledge_config(
     config["knowledge"] = {"enabled": enabled, "path": path}
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
 
-    # Enabling knowledge in an existing session requires an explicit refresh.
-    from wade.config.loader import load_config
-    from wade.models.workflow import SessionKind
-    from wade.services.session_composition_service import compose_session
-
-    compose_session(
-        project_root,
-        project_root,
-        load_config(project_root),
-        kind=SessionKind.IMPLEMENTATION,
-        task_id="42",
-        refresh=True,
-    )
-
-
-@pytest.fixture
-def tmp_wade_project(tmp_wade_project: Path) -> Path:
-    """Exercise CLI writes in a genuinely composed owning linked worktree."""
-    import subprocess
-
-    from wade.config.loader import load_config
-    from wade.models.workflow import SessionKind
-    from wade.services.session_composition_service import compose_session
-
-    main = tmp_wade_project
-    subprocess.run(["git", "add", ".wade.yml"], cwd=main, check=True, capture_output=True)
-    subprocess.run(
-        ["git", "commit", "-m", "chore: fixture configuration"],
-        cwd=main,
-        check=True,
-        capture_output=True,
-    )
-    root = main.parent / "owned-knowledge"
-    subprocess.run(
-        ["git", "worktree", "add", "-b", "feat/42-owned", str(root)],
-        cwd=main,
-        check=True,
-        capture_output=True,
-    )
-    compose_session(root, main, load_config(root), kind=SessionKind.IMPLEMENTATION, task_id="42")
-    return root
-
 
 class TestKnowledgeAdd:
-    def test_add_appends_knowledge_entry(
+    def test_add_in_an_unmanaged_checkout_never_writes(
         self, tmp_wade_project: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _write_knowledge_config(tmp_wade_project, path="docs/KNOWLEDGE.md")
-
+        _write_knowledge_config(tmp_wade_project)
         monkeypatch.chdir(tmp_wade_project)
         result = runner.invoke(
-            app,
-            ["knowledge", "add", "--session", "plan", "--issue", "7"],
-            input="Prefer task labels over body metadata.\n",
+            app, ["knowledge", "add", "--session", "implementation", "--text", "Unowned"]
         )
-
-        assert result.exit_code == 0
-        knowledge_path = tmp_wade_project / "docs" / "KNOWLEDGE.md"
-        assert knowledge_path.exists()
-        text = knowledge_path.read_text(encoding="utf-8")
-        assert "| plan | kind: note | Issue #7" in text
-        assert "Prefer task labels over body metadata." in text
-
-    def test_add_invalid_path_exits_cleanly(
-        self, tmp_wade_project: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _write_knowledge_config(tmp_wade_project, path="../escape.md")
-
-        monkeypatch.chdir(tmp_wade_project)
-        result = runner.invoke(
-            app,
-            ["knowledge", "add", "--session", "implementation", "--issue", "9"],
-            input="This should fail cleanly.\n",
-        )
-
         assert result.exit_code == 1
-        assert "must be inside project root" in result.output
-        assert not (tmp_wade_project.parent / "escape.md").exists()
+        assert "Park the owning delivery" in result.output
+        assert not (tmp_wade_project / "KNOWLEDGE.md").exists()
 
     def test_add_rejects_invalid_session_type(
         self, tmp_wade_project: Path, monkeypatch: pytest.MonkeyPatch
@@ -183,48 +137,13 @@ class TestKnowledgeGet:
         assert "must be inside project root" in result.output
 
 
-class TestKnowledgeRate:
-    def test_rate_updates_sidecar_file(
-        self, tmp_wade_project: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _write_knowledge_config(tmp_wade_project)
-        (tmp_wade_project / "KNOWLEDGE.md").write_text(
-            (
-                "# Project Knowledge\n\n---\n\n## a1b2c3d4 | 2026-03-24 | plan\n\n"
-                "Prefer labels.\n\n---\n"
-            ),
-            encoding="utf-8",
-        )
-
-        monkeypatch.chdir(tmp_wade_project)
-        result = runner.invoke(app, ["knowledge", "rate", "a1b2c3d4", "up"])
-
-        assert result.exit_code == 0
-        from wade.services.knowledge_service import read_ratings
-
-        ratings = read_ratings(tmp_wade_project / "KNOWLEDGE.ratings.jsonl")
-        assert ratings["a1b2c3d4"].up == 1
-
-    def test_rate_invalid_path_exits_cleanly(
-        self, tmp_wade_project: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _write_knowledge_config(tmp_wade_project, path="../escape.md")
-
-        monkeypatch.chdir(tmp_wade_project)
-        result = runner.invoke(app, ["knowledge", "rate", "a1b2c3d4", "up"])
-
-        assert result.exit_code == 1
-        assert "must be inside project root" in result.output
-
-
 class TestKnowledgeTagWorkflow:
     """Integration test for the full tag workflow."""
 
     def test_add_with_tags_then_tag_crud(
-        self, tmp_wade_project: Path, monkeypatch: pytest.MonkeyPatch
+        self, parked: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _write_knowledge_config(tmp_wade_project)
-        monkeypatch.chdir(tmp_wade_project)
+        monkeypatch.chdir(parked)
 
         # Add entry with tags
         result = runner.invoke(
@@ -237,7 +156,7 @@ class TestKnowledgeTagWorkflow:
         entry_id = result.output.split("entry ")[1].split(" ")[0]
 
         # Verify tags in file
-        text = (tmp_wade_project / "KNOWLEDGE.md").read_text(encoding="utf-8")
+        text = (parked / "KNOWLEDGE.md").read_text(encoding="utf-8")
         assert "tags: git, worktree" in text
 
         # Add another tag
@@ -271,11 +190,8 @@ class TestKnowledgeTagWorkflow:
 class TestKnowledgeSearchWorkflow:
     """Integration test for search + tag filtering."""
 
-    def test_search_and_tag_filter(
-        self, tmp_wade_project: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _write_knowledge_config(tmp_wade_project)
-        monkeypatch.chdir(tmp_wade_project)
+    def test_search_and_tag_filter(self, parked: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.chdir(parked)
 
         # Add entries with different tags and content
         result = runner.invoke(

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from wade.models.config import ProjectConfig
+from wade.models.config import ProviderID, Tracker
 from wade.models.project import (
     GitHubProjectsConfig,
     ProjectDescriptor,
@@ -22,6 +22,7 @@ from wade.models.project import (
     ProjectSort,
     ProjectValue,
 )
+from wade.models.recipe import DeliveryConfig
 from wade.providers.github_projects import GitHubProjectsProvider
 from wade.services.project_service import bind, evaluate, execute
 
@@ -391,9 +392,15 @@ class FakeProvider(GitHubProjectsProvider):
         )
 
 
+@pytest.fixture(autouse=True)
+def operator(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("wade.services.approval.can_confirm", lambda: True)
+    monkeypatch.setattr("wade.services.approval.prompts.confirm", lambda *a, **kw: True)
+
+
 def run_sync(provider: FakeProvider, **options: object):
-    config = ProjectConfig(github_projects=settings())
-    with patch("wade.services.check_service._github_hostname", return_value="github.com"):
+    config = DeliveryConfig(version=3, github_projects=settings())
+    with patch("wade.services.project_service._github_hostname", return_value="github.com"):
         return execute(
             ProjectRequest.model_validate({"operation": "sync", **options}),
             provider=provider,
@@ -450,11 +457,11 @@ def test_sync_drift_after_confirmed_success_stops_remaining_writes() -> None:
     # Only score output makes the next operation belong to another item.
     config = settings()
     config.outputs.rank = None
-    with patch("wade.services.check_service._github_hostname", return_value="github.com"):
+    with patch("wade.services.project_service._github_hostname", return_value="github.com"):
         result = execute(
             ProjectRequest(operation="sync", apply=True),
             provider=provider,
-            project_config=ProjectConfig(github_projects=config),
+            project_config=DeliveryConfig(version=3, github_projects=config),
         )
     assert [o.status for o in result.operations] == ["confirmed", "failed"]
     assert len(provider.writes) == 1 and not result.success
@@ -475,8 +482,7 @@ def test_sync_write_verification_failure_and_read_only_permission() -> None:
 
 
 def test_non_github_provider_rejected_without_queries() -> None:
-    config = ProjectConfig()
-    config.provider.name = "markdown"
+    config = DeliveryConfig(version=3, provider=Tracker(name=ProviderID.MARKDOWN))
     with pytest.raises(ProjectError, match=r"provider.name: github"):
         execute(ProjectRequest(operation="items"), project_config=config)
 
@@ -586,11 +592,11 @@ def test_default_pick_matches_current_repository_identity_without_case_loss(remo
     )
     with (
         patch("wade.services.project_service.repo.get_remote_url", return_value=remote),
-        patch("wade.services.check_service._github_hostname", return_value="github.com"),
+        patch("wade.services.project_service._github_hostname", return_value="github.com"),
     ):
         result = execute(
             ProjectRequest(operation="pick"),
-            project_config=ProjectConfig(github_projects=settings()),
+            project_config=DeliveryConfig(version=3, github_projects=settings()),
             provider=provider,
         )
     assert [row.item.repository for row in result.rows] == ["Org/Repo"]
@@ -626,11 +632,11 @@ def test_pick_explicit_repository_filter_never_injects_origin(alias: str) -> Non
             "wade.services.project_service.repo.get_remote_url",
             side_effect=AssertionError("Explicit repository filter must not infer origin"),
         ),
-        patch("wade.services.check_service._github_hostname", return_value="github.com"),
+        patch("wade.services.project_service._github_hostname", return_value="github.com"),
     ):
         result = execute(
             ProjectRequest(operation="pick", filters=[f"{alias}=other/repo"]),
-            project_config=ProjectConfig(github_projects=config),
+            project_config=DeliveryConfig(version=3, github_projects=config),
             provider=provider,
         )
     assert [row.item.repository for row in result.rows] == ["other/repo"]
@@ -661,10 +667,10 @@ def test_generic_assignee_identity_filters_preserve_api_spelling(alias: str) -> 
     if alias == "owners":
         config.fields[alias] = ProjectFieldRef(id="USERS", type="ASSIGNEES")
         provider.board.fields.append(ProjectField(id="USERS", name="Assignees", type="ASSIGNEES"))
-    with patch("wade.services.check_service._github_hostname", return_value="github.com"):
+    with patch("wade.services.project_service._github_hostname", return_value="github.com"):
         result = execute(
             ProjectRequest(operation="pick", repository="org/repo", filters=[f"{alias}=dev"]),
-            project_config=ProjectConfig(github_projects=config),
+            project_config=DeliveryConfig(version=3, github_projects=config),
             provider=provider,
         )
     assert [row.item.assignees for row in result.rows] == [["Dev"]]
@@ -675,3 +681,23 @@ def test_generic_assignee_identity_filters_preserve_api_spelling(alias: str) -> 
         ).rows
         == []
     )
+
+
+def test_standalone_board_mutations_require_an_operator_even_with_apply() -> None:
+    provider = FakeProvider([item(1, 10)])
+    config = DeliveryConfig(version=3, github_projects=settings())
+    request = ProjectRequest(operation="sync", apply=True)
+    with patch("wade.services.project_service._github_hostname", return_value="github.com"):
+        with (
+            patch("wade.services.approval.can_confirm", return_value=False),
+            pytest.raises(ProjectError, match="separate terminal"),
+        ):
+            execute(request, provider=provider, project_config=config)
+        assert provider.writes == []
+        with (
+            patch("wade.services.approval.can_confirm", return_value=True),
+            patch("wade.services.approval.prompts.confirm", return_value=True) as confirm,
+        ):
+            result = execute(request, provider=provider, project_config=config)
+        assert "score_out" in confirm.call_args.args[0]
+        assert result.success and len(provider.writes) == 2

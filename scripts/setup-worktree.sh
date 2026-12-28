@@ -1,13 +1,6 @@
 #!/usr/bin/env bash
-# Set up a new worktree with dev dependencies and git hooks.
-#
-# This script is called automatically by the post_worktree_create hook
-# when a new worktree is created via `wade implement`.
-#
-# It installs:
-# - Dev dependencies via `uv pip install -e ".[dev]"`
-# - Git hooks via `scripts/install-hooks.sh`
-
+# Optional manual setup for a WADE development checkout.
+# The project now configures its own setup commands in .wade.yml.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -18,12 +11,7 @@ echo ""
 
 # Create/ensure virtual environment and install dev dependencies
 echo "Installing dev dependencies..."
-uv sync --all-extras
-echo ""
-
-# Install git hooks
-echo "Installing git hooks..."
-"${SCRIPT_DIR}/install-hooks.sh"
+uv sync --locked --all-extras
 echo ""
 
 echo "✓ Worktree setup complete!"

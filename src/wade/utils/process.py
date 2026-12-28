@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 import shutil
+import signal
 import subprocess
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import structlog
@@ -39,7 +42,7 @@ def _decode_stream(value: str | bytes | None) -> str | None:
 def run(
     command: list[str],
     cwd: Path | str | None = None,
-    timeout: int = 120,
+    timeout: float = 120,
     check: bool = True,
     capture: bool = True,
     input_text: str | None = None,
@@ -132,6 +135,35 @@ def run(
             raise CommandError(command, result.returncode, stderr)
 
         return result
+
+
+def run_project_command(
+    command: str | list[str], *, cwd: Path, timeout: int
+) -> subprocess.CompletedProcess[str]:
+    """Stop the command and its children together. Only project strings need a shell."""
+    args = ["/bin/sh", "-c", command] if isinstance(command, str) else command
+    try:
+        child = subprocess.Popen(
+            args,
+            cwd=cwd,
+            stdin=None if isinstance(command, str) else subprocess.DEVNULL,
+            start_new_session=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+        )
+    except OSError as exc:
+        raise CommandError(args, 127, str(exc)) from exc
+    with child:
+        try:
+            stdout, stderr = child.communicate(timeout=timeout)
+        except BaseException:
+            # The shell may have exited while a descendant still holds a pipe.
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+            raise
+    return subprocess.CompletedProcess(args, child.returncode, stdout, stderr)
 
 
 def run_with_transcript(

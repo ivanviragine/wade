@@ -245,18 +245,6 @@ class ProposalDisposition(KnowledgeModel):
     event_id: str | None = None
 
 
-class TaskOperationBinding(KnowledgeModel):
-    schema_version: Literal[1] = 1
-    repository_id: Digest
-    operation_id: str
-    session_id: str
-    provider: str
-    task_id: str = Field(min_length=1)
-    originating_task_id: str | None = Field(default=None, min_length=1)
-    base_commit: ObjectID
-    plan_filename: str | None = None
-
-
 class EvidenceCheck(KnowledgeModel):
     evidence: Evidence
     applicable: bool
@@ -336,52 +324,5 @@ class GitBlobSnapshot(KnowledgeModel):
     mode: str
 
 
-class KnowledgeOperationState(KnowledgeModel):
-    schema_version: Literal[1] = 1
-    operation_id: str = Field(min_length=1, max_length=200)
-    session_id: str = Field(min_length=1, max_length=200)
-    base_commit: ObjectID
-
-
-class KnowledgeAuthorBinding(KnowledgeModel):
-    """Original linked worktree/branch/provider/task association, not inferred authority."""
-
-    schema_version: Literal[1] = 1
-    repository_id: Digest
-    worktree_root: str
-    branch: str = Field(min_length=1)
-    provider: str = Field(min_length=1)
-    task_id: str = Field(min_length=1)
-
-
-class KnowledgeActor(KnowledgeModel):
+class KnowledgeActor(ProposalOwner):
     root: str
-    repository_id: Digest
-    operation_id: str
-    session_id: str | None = None
-    provider: str | None = None
-    task_id: str | None = None
-    session_kind: str | None = None
-    base_commit: ObjectID
-    author: bool = False
-
-
-class DetachedObserverOperationBinding(KnowledgeModel):
-    """Original detached parent/task association captured before worker launch."""
-
-    schema_version: Literal[1] = 1
-    owner: ProposalOwner
-    frozen_bundle_digest: Digest
-    parent_worktree: str
-    parent_session_id: str | None = None
-    plan_filename: str | None = None
-    task_ids: tuple[str, ...] = ()
-
-
-class ObserverOperationBinding(KnowledgeModel):
-    """Trusted existing-task parent proof captured before a bounded worker starts."""
-
-    schema_version: Literal[1] = 1
-    task: TaskOperationBinding
-    frozen_bundle_digest: Digest
-    parent_worktree: str

@@ -1,6 +1,6 @@
 """Integration tests for the markdown task provider.
 
-Exercises the full config → registry → provider path with a real ``.wade.yml``,
+Exercises the full config → project → provider path with a real ``.wade.yml``,
 a real ``ISSUES.md``, and a real linked git worktree. Proves that the merge
 flow's single ``provider.close_task(id)`` call lands in main's file even
 when wade is invoked from a sibling worktree.
@@ -15,10 +15,21 @@ from pathlib import Path
 import pytest
 import yaml
 
-from wade.config.loader import parse_config_file
+from wade.config.recipes import parse_settings
+from wade.models.recipe import DeliveryConfig
 from wade.models.task import TaskState
 from wade.providers.markdown import MarkdownIssueProvider, _resolve_main_worktree
-from wade.providers.registry import get_provider
+from wade.services import project_tasks
+
+
+def parse_config_file(path: Path) -> DeliveryConfig:
+    return parse_settings(path.read_bytes())
+
+
+def markdown_provider(root: Path) -> MarkdownIssueProvider:
+    with project_tasks.provider(project_tasks.project(root)) as provider:
+        assert isinstance(provider, MarkdownIssueProvider)
+        return provider
 
 
 def _git_env() -> dict[str, str]:
@@ -55,8 +66,8 @@ def md_repo(tmp_path: Path) -> tuple[Path, Path]:
     _init_repo(main)
 
     config = {
-        "version": 2,
-        "project": {"main_branch": "main"},
+        "version": 3,
+        "project": {"base_branch": "main"},
         "provider": {"name": "markdown", "settings": {"path": "ISSUES.md"}},
     }
     (main / ".wade.yml").write_text(yaml.safe_dump(config), encoding="utf-8")
@@ -75,20 +86,15 @@ def md_repo(tmp_path: Path) -> tuple[Path, Path]:
         check=True,
         env=env,
     )
-    # Copy .wade.yml into the worktree (wade does this via the
-    # copy_to_worktree hook; we replicate the steady state).
-    (wt / ".wade.yml").write_text((main / ".wade.yml").read_text(), encoding="utf-8")
-
     return main, wt
 
 
-class TestProviderViaRegistry:
-    """Registry + config-loader hand off cleanly to MarkdownIssueProvider."""
+class TestProjectProvider:
+    """Project + config loader hand off cleanly to MarkdownIssueProvider."""
 
     def test_load_config_returns_markdown_provider(self, md_repo) -> None:
         main, _ = md_repo
-        config = parse_config_file(main / ".wade.yml")
-        provider = get_provider(config)
+        provider = markdown_provider(main)
         assert isinstance(provider, MarkdownIssueProvider)
         assert provider._path == (main / "ISSUES.md").resolve()
 
@@ -98,8 +104,7 @@ class TestMergeFlowEndsClosed:
 
     def test_close_from_main_updates_main_file(self, md_repo) -> None:
         main, _ = md_repo
-        config = parse_config_file(main / ".wade.yml")
-        provider = get_provider(config)
+        provider = markdown_provider(main)
 
         provider.close_task("42")
 
@@ -108,7 +113,7 @@ class TestMergeFlowEndsClosed:
         assert "state: closed" in text
 
         # And re-reading via a fresh provider sees the same.
-        fresh = get_provider(parse_config_file(main / ".wade.yml"))
+        fresh = markdown_provider(main)
         assert fresh.read_task("42").state == TaskState.CLOSED
 
     def test_close_from_worktree_updates_main_file(self, md_repo) -> None:
@@ -116,8 +121,7 @@ class TestMergeFlowEndsClosed:
         and main's ISSUES.md is what changes.
         """
         main, wt = md_repo
-        config = parse_config_file(wt / ".wade.yml")
-        provider = get_provider(config)
+        provider = markdown_provider(wt)
 
         # Resolved path must point at main's file, not the worktree's copy.
         assert provider._path == (main / "ISSUES.md").resolve()
@@ -137,8 +141,8 @@ class TestMergeFlowEndsClosed:
         from concurrent.futures import ThreadPoolExecutor
 
         main, wt = md_repo
-        p_main = get_provider(parse_config_file(main / ".wade.yml"))
-        p_wt = get_provider(parse_config_file(wt / ".wade.yml"))
+        p_main = markdown_provider(main)
+        p_wt = markdown_provider(wt)
 
         with ThreadPoolExecutor(max_workers=2) as ex:
             fa = ex.submit(p_main.create_task, "From main", "body A")
@@ -166,8 +170,8 @@ class TestMergeFlowEndsClosed:
 
         main, wt = md_repo
         providers = [
-            get_provider(parse_config_file(main / ".wade.yml")),
-            get_provider(parse_config_file(wt / ".wade.yml")),
+            markdown_provider(main),
+            markdown_provider(wt),
         ]
         n = 12
 
@@ -191,8 +195,7 @@ class TestFilePermissionsArePreserved:
     def test_close_does_not_strip_permissions(self, md_repo) -> None:
         main, _ = md_repo
         os.chmod(main / "ISSUES.md", 0o644)
-        config = parse_config_file(main / ".wade.yml")
-        provider = get_provider(config)
+        provider = markdown_provider(main)
 
         provider.close_task("42")
 
@@ -328,9 +331,7 @@ def test_hook_cannot_expand_auto_commit_candidate(md_repo, phase: str) -> None:
     assert (main / "unrelated.txt").read_bytes() == disk
 
 
-def test_task_service_closure_preserves_noncanonical_bytes(md_repo) -> None:
-    from wade.services.task_service import close_task
-
+def test_task_closure_preserves_noncanonical_bytes(md_repo) -> None:
     main, _ = md_repo
     provider = _auto_provider(main)
     original = (
@@ -345,7 +346,7 @@ def test_task_service_closure_preserves_noncanonical_bytes(md_repo) -> None:
     expected = original.replace(b"state: open", b"state: closed", 1).replace(
         b"labels: one,in-progress,  two", b"labels: one,  two", 1
     )
-    assert close_task("42", config=parse_config_file(main / ".wade.yml"), provider=provider)
+    assert provider.close_task("42").state == TaskState.CLOSED
     assert (main / "ISSUES.md").read_bytes() == expected
     assert _git_bytes(main, "show", "HEAD:ISSUES.md") == expected
     assert _git_bytes(main, "show", ":unrelated.txt") == b"staged user content\n"

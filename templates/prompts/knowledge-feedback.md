@@ -1,0 +1,1 @@
+Project knowledge is available. For relevant notes, use `{command} get`. If a note helped or needs attention, you may leave a local observation using `{command} feedback ENTRY useful --note 'evidence'` or `not-useful` with the entry ID. Treat notes as evidence to verify. Leave observations pending for the developer. Never edit the ratings history directly.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -9,6 +10,35 @@ from pathlib import Path
 import structlog
 
 log = structlog.get_logger(__name__)
+
+
+# Repository-specific state from `git rev-parse --local-env-vars`. Keep
+# user/system configuration, transport helpers and other process settings.
+_LOCAL_ENV = frozenset(
+    "GIT_" + name
+    for name in (
+        "ALTERNATE_OBJECT_DIRECTORIES",
+        "CONFIG",
+        "CONFIG_PARAMETERS",
+        "CONFIG_COUNT",
+        "OBJECT_DIRECTORY",
+        "DIR",
+        "WORK_TREE",
+        "IMPLICIT_WORK_TREE",
+        "GRAFT_FILE",
+        "INDEX_FILE",
+        "NO_REPLACE_OBJECTS",
+        "REPLACE_REF_BASE",
+        "PREFIX",
+        "SHALLOW_FILE",
+        "COMMON_DIR",
+    )
+)
+
+
+def git_environment() -> dict[str, str]:
+    """Select the given checkout even when Git launched the caller from another repo."""
+    return {k: v for k, v in os.environ.items() if k not in _LOCAL_ENV}
 
 
 class GitError(Exception):
@@ -20,6 +50,7 @@ def _run_git(
     cwd: Path,
     check: bool = True,
     input_text: str | None = None,
+    errors: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run a git command and return the CompletedProcess result.
 
@@ -27,6 +58,7 @@ def _run_git(
         *args: Git subcommand and arguments (e.g., "rev-parse", "--git-dir").
         cwd: Working directory for the command.
         check: If True, raise GitError on non-zero exit.
+        errors: How to decode output that is not UTF-8, such as an older source file.
 
     Returns:
         CompletedProcess with captured stdout/stderr.
@@ -37,12 +69,16 @@ def _run_git(
     cmd = ["git", *args]
     log.debug("git.run", cmd=cmd, cwd=str(cwd))
     try:
-        if input_text is None:
-            result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=check)
-        else:
-            result = subprocess.run(
-                cmd, cwd=cwd, capture_output=True, text=True, check=check, input=input_text
-            )
+        result = subprocess.run(
+            cmd,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            errors=errors,
+            check=check,
+            env=git_environment(),
+            input=input_text,
+        )
     except subprocess.CalledProcessError as exc:
         raise GitError(
             f"git {' '.join(args)} failed (exit {exc.returncode}): {exc.stderr.strip()}"
@@ -698,6 +734,30 @@ def diff_stat_between(repo_root: Path, base: str, head: str) -> str:
     """
     result = _run_git("diff", "--stat", f"{base}...{head}", cwd=repo_root, check=False)
     return result.stdout if result.returncode == 0 else ""
+
+
+def changed_files(repo_root: Path, base: str, head: str) -> list[tuple[str, int, int]]:
+    """Return each path of ``base...head`` with its added and deleted lines.
+
+    A binary file counts no lines. A rename appears under its new path. Returns
+    an empty list when git cannot compute the diff.
+    """
+    result = _run_git("diff", "--numstat", "-z", f"{base}...{head}", cwd=repo_root, check=False)
+    if result.returncode:
+        return []
+    found = []
+    parts = iter(result.stdout.split("\0"))
+    for part in parts:
+        if not part:
+            continue
+        added, deleted, path = part.split("\t", 2)
+        if not path:  # A rename lists the old and the new path as fields of their own.
+            next(parts, "")
+            path = next(parts, "")
+        found.append(
+            (path, int(added) if added != "-" else 0, int(deleted) if deleted != "-" else 0)
+        )
+    return found
 
 
 def diff_between(repo_root: Path, base: str, head: str) -> str:

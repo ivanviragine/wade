@@ -8,8 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from wade.utils.runtime_env import CODEX_IDENTITY_ENV_VARS, SANDBOX_SIGNAL_ENV_VARS
-
 
 @pytest.fixture(autouse=True)
 def _isolate_crossby_history(
@@ -21,19 +19,46 @@ def _isolate_crossby_history(
 
 
 @pytest.fixture(autouse=True)
-def _neutral_sandbox_signals(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Assess the parent runtime as ``UNKNOWN`` unless a test says otherwise.
-
-    ``utils.runtime_env`` reads real environment variables, so a suite run from
-    *inside* a sandboxed Codex session would otherwise see a genuine
-    ``SANDBOXED`` verdict and take relaunch branches the test never asked for.
-    Codex's managed runtime exports session/thread identity markers even when it
-    omits the older ``CODEX_CLI`` marker, so clear that one runtime's real-process
-    markers too. Tests that need an enclosing parent set their own marker.
-    """
-    for name in SANDBOX_SIGNAL_ENV_VARS:
+def _isolate_trackers(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """Only explicit live tests can use the developer's tracker credentials."""
+    if request.path.is_relative_to(Path(__file__).parent / "live"):
+        return
+    for name in (
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+        "CLICKUP_API_TOKEN",
+    ):
         monkeypatch.delenv(name, raising=False)
-    for name in CODEX_IDENTITY_ENV_VARS:
+    monkeypatch.setenv("GH_CONFIG_DIR", str(tmp_path_factory.getbasetemp() / "gh"))
+    monkeypatch.setenv("GH_PROMPT_DISABLED", "1")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_accounts(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks the developer's AI accounts for limits or notifies their desktop."""
+    if request.path.is_relative_to(Path(__file__).parent / "live"):
+        return
+    monkeypatch.setattr("crossby.ai_tools.account_usage.read_account_usage", lambda _tools: [])
+    monkeypatch.setattr("crossby.ai_tools.grok_build._model_ids", lambda *_: ())
+    monkeypatch.setattr("wade.utils.desktop.notify", lambda _title, _body: False)
+
+
+@pytest.fixture(autouse=True)
+def _neutral_sandbox_signals(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start host simulations outside a detected Codex session."""
+    for name in (
+        "CODEX_CLI",
+        "CODEX_SESSION_ID",
+        "CODEX_THREAD_ID",
+        "CODEX_SANDBOX",
+        "CODEX_SANDBOX_NETWORK_DISABLED",
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -69,41 +94,6 @@ def tmp_git_repo(tmp_path: Path) -> Path:
         check=True,
     )
     return repo
-
-
-@pytest.fixture
-def tmp_wade_project(tmp_git_repo: Path) -> Path:
-    """Create a temporary git repo with a .wade.yml config file.
-
-    Returns the path to the repo root.
-    """
-    config = tmp_git_repo / ".wade.yml"
-    config.write_text(
-        """\
-version: 2
-
-project:
-  main_branch: main
-  issue_label: feature-plan
-  worktrees_dir: ../.worktrees
-  branch_prefix: feat
-  merge_strategy: PR
-
-ai:
-  default_tool: claude
-"""
-    )
-    return tmp_git_repo
-
-
-@pytest.fixture
-def monkeypatch_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
-    """Provide monkeypatch with common env var cleanup."""
-    # Clear any WADE_ env vars that might leak from the test runner's environment
-    for key in list(os.environ):
-        if key.startswith("WADE_"):
-            monkeypatch.delenv(key, raising=False)
-    return monkeypatch
 
 
 @pytest.fixture

@@ -1,74 +1,97 @@
-"""Admin commands — init, update, deinit, check-config, shell-init."""
+"""Admin commands — init, check-config, shell-init."""
 
 from __future__ import annotations
 
 import os
+import shlex
 from pathlib import Path
+from typing import Annotated
 
 import typer
+from crossby.models.ai import AIToolID
+
+from wade.config.loader import find_config_file
+from wade.models.config import ProviderID
 
 admin_app = typer.Typer()
 
 
 @admin_app.command()
 def init(
-    ai: str | None = typer.Option(None, "--ai", help="AI tool to configure."),
-    non_interactive: bool = typer.Option(False, "--yes", "-y", help="Non-interactive mode."),
-) -> None:
-    """Initialize wade in the current project."""
-    from wade.services.init_service import init as do_init
-
-    success = do_init(
-        project_root=Path.cwd(),
-        ai_tool=ai,
-        non_interactive=non_interactive,
-    )
-    raise typer.Exit(0 if success else 1)
-
-
-@admin_app.command()
-def update(
-    skip_self_upgrade: bool = typer.Option(
-        False,
-        "--skip-self-upgrade",
-        help="Skip source-version self-upgrade check.",
+    ai: Annotated[AIToolID | None, typer.Option("--ai", help="Default coding tool.")] = None,
+    base: str | None = typer.Option(None, "--base", help="Project branch for new PRs."),
+    provider: Annotated[ProviderID | None, typer.Option("--provider", help="Task tracker.")] = None,
+    team_id: str | None = typer.Option(None, "--team-id", help="ClickUp workspace ID."),
+    list_id: str | None = typer.Option(None, "--list-id", help="ClickUp list ID."),
+    check: Annotated[
+        list[str] | None, typer.Option("--check", help="Repeat for each check command.")
+    ] = None,
+    draft: bool = typer.Option(
+        False, "--yes", "-y", help="Write a draft without granting approval."
     ),
 ) -> None:
-    """Re-sync managed files from newer wade version."""
-    from wade.services.init_service import update as do_update
+    """Propose or confirm fresh settings from the primary Git checkout."""
+    from wade.services.project_setup import SETUP_ERRORS, propose, save_setup
+    from wade.ui.console import literal
 
-    success = do_update(
-        project_root=Path.cwd(),
-        skip_self_upgrade=skip_self_upgrade,
-    )
-    raise typer.Exit(0 if success else 1)
-
-
-@admin_app.command()
-def deinit(
-    force: bool = typer.Option(False, "--force", "-f", help="Skip confirmation prompt."),
-) -> None:
-    """Remove wade from the current project."""
-    from wade.services.init_service import deinit as do_deinit
-
-    success = do_deinit(project_root=Path.cwd(), force=force)
-    raise typer.Exit(0 if success else 1)
+    checks = tuple(check or ())
+    try:
+        setup = propose(
+            Path.cwd(),
+            ai=ai,
+            base=base,
+            provider=provider,
+            checks=checks,
+            team_id=team_id,
+            list_id=list_id,
+        )
+        typer.echo(f"Project  {literal(str(setup.root))}")
+        typer.echo(
+            f"Default branch  {literal(setup.default_branch or 'verify on origin before starting')}"
+        )
+        for hint in setup.hints:
+            typer.echo(hint)
+        typer.echo("\n".join(literal(line) for line in setup.content.decode().split("\n")))
+        command = ["wade", "init"]
+        for option, value in (
+            ("--ai", ai),
+            ("--base", base),
+            ("--provider", provider),
+            ("--team-id", team_id),
+            ("--list-id", list_id),
+        ):
+            if value:
+                command.extend((option, str(value)))
+        for item in checks:
+            command.extend(("--check", item))
+        if not save_setup(setup, draft_only=draft, continuation=shlex.join(command)):
+            typer.echo("Setup cancelled. No changes made.")
+            raise typer.Exit(1)
+    except SETUP_ERRORS as exc:
+        typer.echo(literal(str(exc)), err=True)
+        raise typer.Exit(1) from None
+    if draft:
+        typer.echo("Local .wade.yml only. Run wade init in a terminal to approve the first run.")
+    else:
+        typer.echo("Approved this .wade.yml for first use. No files were committed.")
+    typer.echo("Track work across coding tools with wade repo add . (optional, local only).")
 
 
 @admin_app.command("check-config")
 def check_config() -> None:
-    """Validate .wade.yml with field-level errors.
+    """Check the local file without changing or approving it."""
+    from wade.services import project_setup
 
-    Exit codes:
-      0  valid config
-      1  config not found
-      3  invalid config
-    """
-    from wade.services.check_service import validate_config
-
-    result = validate_config(Path.cwd())
-    typer.echo(result.format_output())
-    raise typer.Exit(result.exit_code)
+    path = find_config_file(Path.cwd())
+    if not path:
+        typer.echo("CONFIG_NOT_FOUND")
+        raise typer.Exit(1)
+    try:
+        project_setup.check_local(path.parent)
+    except project_setup.SETUP_ERRORS as exc:
+        typer.echo(f"INVALID_CONFIG\npath={path}\nerror: {exc}")
+        raise typer.Exit(3) from None
+    typer.echo(f"VALID_CONFIG\npath={path}")
 
 
 @admin_app.command("shell-init")

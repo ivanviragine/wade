@@ -1,8 +1,4 @@
-"""Pinned Crossby contracts used by WADE project-skill discovery.
-
-Re-run and inspect this file whenever the Crossby dependency range changes.
-These APIs intentionally include a semi-private scan-order contract.
-"""
+"""Public Crossby contracts used by the personal workflow, planner and review runner."""
 
 from __future__ import annotations
 
@@ -10,23 +6,15 @@ from importlib.metadata import version
 from pathlib import Path
 
 import pytest
+from crossby import api
 from crossby.ai_tools import AbstractAITool, preflight_plan_session
-from crossby.config.skills import (
-    SKILLS_DIR,
-    detect_skills_source,
-    get_skills_target,
-    list_skills,
-)
+from crossby.config.skills import SKILLS_DIR
 from crossby.models.ai import AIToolID, PlanSessionRequest, PlanSessionResult
-from crossby.sync.readers import detect_skills
 from pydantic import ValidationError
 
-
-def _skill(root: Path, relative: str, name: str) -> Path:
-    skill = root / relative / name
-    skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text(f"---\nname: {name}\n---\n", encoding="utf-8")
-    return skill
+from wade.models.recipe import Participant
+from wade.models.run import Assessment
+from wade.services.delivery import runtime
 
 
 def test_crossby_version_and_skill_root_mapping_contract() -> None:
@@ -44,6 +32,12 @@ def test_crossby_version_and_skill_root_mapping_contract() -> None:
         AIToolID.VSCODE,
         AIToolID.OPENCODE,
     }
+
+
+def test_public_terminal_contract() -> None:
+    assert callable(api.pty_supported)
+    assert callable(api.open_terminal)
+    assert callable(api.terminal_url)
 
 
 def test_complete_session_contract_is_distinct_from_legacy_launch(tmp_path: Path) -> None:
@@ -83,41 +77,15 @@ def test_complete_session_contract_is_distinct_from_legacy_launch(tmp_path: Path
     assert not AbstractAITool.get("copilot").capabilities().supports_plan_session
 
 
-def test_crossby_detects_symlinked_roots_and_skill_directories(tmp_path: Path) -> None:
-    _skill(tmp_path, ".claude/skills", "alpha")
-    agents = tmp_path / ".agents"
-    agents.mkdir()
-    (agents / "skills").symlink_to(Path("../.claude/skills"))
-    (tmp_path / ".cursor").mkdir()
-    (tmp_path / ".cursor" / "skills").symlink_to(Path("../.claude/skills"))
-
-    found = detect_skills(tmp_path)
-    assert found[AIToolID.CLAUDE] == ".claude/skills"
-    assert found[AIToolID.CODEX] == ".agents/skills"
-    assert found[AIToolID.ANTIGRAVITY_CLI] == ".agents/skills"
-    assert found[AIToolID.CURSOR] == ".cursor/skills"
-    assert list_skills(tmp_path / found[AIToolID.CODEX]) == ["alpha"]
-
-
-def test_crossby_source_prefers_real_claude_root_and_targets_are_project_relative(
-    tmp_path: Path,
-) -> None:
-    _skill(tmp_path, ".claude/skills", "alpha")
-    _skill(tmp_path, ".agents/skills", "beta")
-
-    assert detect_skills_source(tmp_path) == tmp_path / ".claude/skills"
-    assert get_skills_target(AIToolID.CODEX, tmp_path) == tmp_path / ".agents/skills"
-    assert get_skills_target(AIToolID.OPENCODE, tmp_path) is None
-
-
-def test_crossby_list_skills_is_sorted_and_requires_skill_markdown(
-    tmp_path: Path,
-) -> None:
-    _skill(tmp_path, ".claude/skills", "zeta")
-    _skill(tmp_path, ".claude/skills", "alpha")
-    (tmp_path / ".claude/skills/not-a-skill").mkdir()
-
-    assert list_skills(tmp_path / ".claude/skills") == ["alpha", "zeta"]
+def test_review_requests_require_structured_output_and_read_only_access(tmp_path: Path) -> None:
+    request = runtime.request(Participant(tool=AIToolID.CLAUDE), tmp_path, "Review")
+    assert request.response_schema == Assessment.model_json_schema()
+    assert request.require_blocked == {
+        api.RestrictionChannel.FILE_EDITS,
+        api.RestrictionChannel.SHELL_WRITES,
+    }
+    for entry in (api.under_agent, api.preflight, api.ask, api.record_usage_attempt):
+        assert callable(entry)
 
 
 def test_interactive_plan_startup_events_contract() -> None:

@@ -12,7 +12,7 @@ from pydantic import TypeAdapter
 
 from wade.git import knowledge as git_knowledge
 from wade.models.config import KnowledgeConfig
-from wade.models.knowledge import AssessmentEvent, Evidence, UtilityEvent
+from wade.models.knowledge import AssessmentEvent, Evidence, ProposalAcceptanceEvent, UtilityEvent
 from wade.services import knowledge_ownership, knowledge_proposals
 from wade.services.knowledge_store import append_event
 from wade.utils.filelock import file_lock
@@ -51,7 +51,7 @@ def check_entry(
     proposal_id: str | None = None,
 ) -> AssessmentEvent:
     """Derive proof from HEAD; never assess dirty source or auto-run tests/network."""
-    knowledge_ownership.assert_author(root)
+    author = knowledge_ownership.assert_author(root)
     head = git_knowledge.resolve_commit(root, "HEAD")
     evidence: list[Evidence] = []
     for spec in files:
@@ -78,21 +78,30 @@ def check_entry(
         raise ValueError("A check requires --file or explicitly typed --evidence-file proof")
     knowledge = resolve_knowledge_path(root, config)
     ratings = resolve_ratings_path(knowledge)
-    with file_lock(knowledge):
+    with knowledge_ownership.edit(author) as run, file_lock(knowledge):
         if head != git_knowledge.resolve_commit(root, "HEAD"):
             raise ValueError("HEAD changed while gathering evidence; retry the check")
         for item in evidence:
             if item.type == "git_file":
                 git_knowledge.assert_source_clean(root, item.path)
         entry = _entry(knowledge, entry_id)
+        history = decode_history(ratings.read_text() if ratings.exists() else "")
         if proposal_id is not None:
-            knowledge_proposals.verify_acceptance(root, config, proposal_id, entry_id)
-            if not any(
-                d.proposal_id == proposal_id and d.action == "accepted"
+            proposal = knowledge_proposals.verify_acceptance(root, config, proposal_id, entry_id)
+            accepted = {
+                d.event_id
                 for d in knowledge_proposals.dispositions(root)
+                if d.proposal_id == proposal_id and d.action == "accepted"
+            }
+            if not any(
+                isinstance(e, ProposalAcceptanceEvent)
+                and e.event_id in accepted
+                and e.proposal_id == proposal_id
+                and e.entry_id == entry_id
+                and e.body_digest == proposal.body_digest
+                for e in history.events
             ):
                 raise ValueError("Explicitly accept the matching proposal before a fresh check")
-        history = decode_history(ratings.read_text() if ratings.exists() else "")
         event = AssessmentEvent(
             event_id=uuid.uuid4().hex,
             entry_id=entry_id,
@@ -109,7 +118,7 @@ def check_entry(
         )
         if history.problems or candidate.problems:
             raise ValueError("; ".join((*history.problems, *candidate.problems)))
-        append_event(ratings, event.model_dump(mode="json"))
+        append_event(ratings, event.model_dump(mode="json"), run=run)
         if proposal_id is not None:
             knowledge_proposals.disposition(
                 root, proposal_id, "assessed", "Fresh committed-evidence assessment", event.event_id
@@ -124,7 +133,7 @@ def feedback(
     value: Literal["useful", "not-useful"],
     *,
     note: str = "",
-) -> UtilityEvent | str:
+) -> str:
     event = UtilityEvent(
         event_id=uuid.uuid4().hex,
         entry_id=entry_id,
@@ -134,19 +143,16 @@ def feedback(
     )
     path = resolve_knowledge_path(root, config)
     _entry(path, entry_id)
-    if not knowledge_ownership.actor(root).author:
-        return knowledge_proposals.stage_proposal(
-            root, config, entry_id, event.model_dump(mode="json")
-        ).proposal_id
-    append_event(resolve_ratings_path(path), event.model_dump(mode="json"))
-    return event
+    return knowledge_proposals.stage_proposal(
+        root, config, entry_id, event.model_dump(mode="json")
+    ).proposal_id
 
 
 def assign_identity(root: Path, config: KnowledgeConfig, position: int) -> str:
     """Explicitly identify one previously plain entry by its displayed position."""
-    knowledge_ownership.assert_author(root)
+    author = knowledge_ownership.assert_author(root)
     path = resolve_knowledge_path(root, config)
-    with file_lock(path):
+    with knowledge_ownership.edit(author), file_lock(path):
         text = path.read_text()
         entries = parse_entries(text)
         if position < 1 or position > len(entries):

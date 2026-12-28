@@ -138,6 +138,34 @@ class TestParseComplexityFromBody:
     def test_case_insensitive_heading(self) -> None:
         assert parse_complexity_from_body("## COMPLEXITY\neasy\n") == Complexity.EASY
 
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "~~~md\n## Complexity\neasy\n~~~",
+            "Example\n\n    ## Complexity\n    easy",
+            "- Example\n\n  ## Complexity\n  easy",
+            "## Complexity analysis\ncomplex",
+            "## Complexity\nComplexity is linear.",
+            "## Complexity\n\n    easy",
+            "## Complexity\n\n~~~\neasy\n~~~",
+            "## Complexity\n\n### Notes\neasy",
+        ],
+    )
+    def test_examples_and_prose_do_not_set_complexity(self, body: str) -> None:
+        assert parse_complexity_from_body(body) is None
+
+    def test_complexity_can_have_an_explanation(self) -> None:
+        body = "##  Complexity  ##\r\n\r\nVery_Complex — coordinated migration\r\n"
+        assert parse_complexity_from_body(body) == Complexity.VERY_COMPLEX
+
+    def test_issue_template_instructions_do_not_mask_the_answer(self) -> None:
+        body = "## Complexity\n<!-- Example\neasy\n-->\ncomplex\n"
+        assert parse_complexity_from_body(body) == Complexity.COMPLEX
+
+    def test_empty_template_field_does_not_hide_a_completed_field(self) -> None:
+        body = "## Complexity\n\n## Notes\nmedium\n\n## Complexity\ncomplex"
+        assert parse_complexity_from_body(body) == Complexity.COMPLEX
+
 
 class TestParseBaseBranchFromBody:
     def test_simple_value(self) -> None:

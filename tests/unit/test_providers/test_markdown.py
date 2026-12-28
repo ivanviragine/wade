@@ -9,8 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from wade.models.config import ProjectConfig, ProviderConfig, ProviderID
-from wade.models.review import PRComment, PRReviewStatus
+from wade.models.config import ProviderConfig, ProviderID
 from wade.models.task import Complexity, TaskState
 from wade.providers.markdown import (
     DEFAULT_FILE_HEADER,
@@ -21,7 +20,6 @@ from wade.providers.markdown import (
     _parse_meta_block,
     _parse_sections,
 )
-from wade.providers.registry import get_provider
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -459,41 +457,7 @@ class TestCommentOnTask:
 
 
 # ---------------------------------------------------------------------------
-# Tracking-issue / parent detection
-# ---------------------------------------------------------------------------
-
-
-class TestFindParentIssue:
-    def test_finds_parent_with_checked_or_unchecked_ref(self, config_factory) -> None:
-        content = (
-            "## #100 Tracking: feature umbrella\n\n"
-            "<!-- wade\nstate: open\nlabels: feature-plan\n-->\n\n"
-            "- [ ] #1 sub one\n"
-            "- [x] #2 sub two (done)\n\n"
-            "## #1 Sub one\n\n<!-- wade\nstate: open\n-->\n\nbody\n\n"
-            "## #2 Sub two\n\n<!-- wade\nstate: closed\n-->\n\nbody\n"
-        )
-        provider = config_factory(content)
-        assert provider.find_parent_issue("1") == "100"
-        assert provider.find_parent_issue("2") == "100"
-
-    def test_returns_none_when_no_parent(self, config_factory) -> None:
-        provider = config_factory(SAMPLE_FILE)
-        assert provider.find_parent_issue("1") is None
-
-    def test_label_filter_excludes_non_matching_parents(self, config_factory) -> None:
-        content = (
-            "## #100 Tracking umbrella\n\n<!-- wade\nstate: open\nlabels: other\n-->\n\n"
-            "- [ ] #5 child\n\n"
-            "## #5 Child\n\n<!-- wade\nstate: open\n-->\n\nbody\n"
-        )
-        provider = config_factory(content)
-        assert provider.find_parent_issue("5", label="feature-plan") is None
-        assert provider.find_parent_issue("5") == "100"
-
-
-# ---------------------------------------------------------------------------
-# Auto-commit setting
+# Markdown commits
 # ---------------------------------------------------------------------------
 
 
@@ -598,23 +562,7 @@ class TestEnsureLabel:
 
 
 # ---------------------------------------------------------------------------
-# Project board ops
-# ---------------------------------------------------------------------------
-
-
-class TestMoveToInProgress:
-    def test_marks_in_progress(self, config_factory) -> None:
-        provider = config_factory(SAMPLE_FILE)
-        assert provider.move_to_in_progress("1") is True
-        assert provider.read_task("1").state == TaskState.IN_PROGRESS
-
-    def test_unknown_returns_false(self, config_factory) -> None:
-        provider = config_factory(SAMPLE_FILE)
-        assert provider.move_to_in_progress("999") is False
-
-
-# ---------------------------------------------------------------------------
-# Round-trip: file remains parseable after multiple operations.
+# Full tracker lifecycle
 # ---------------------------------------------------------------------------
 
 
@@ -625,17 +573,13 @@ class TestRoundTrip:
         b = provider.create_task("Task B", "Body B")
         assert a.id != b.id
         assert re.fullmatch(r"[1-9][0-9]{7}", a.id)
-        # Decimal IDs survive int() — needed by wade's branch naming and
-        # merge-flow paths that cast issue_number to int.
-        assert str(int(a.id)) == a.id
 
         provider.add_label(a.id, "complexity:complex")
         provider.update_task(b.id, body="Updated body for B")
-        provider.move_to_in_progress(a.id)
         provider.close_task(b.id)
 
         # Reload from disk via the same provider instance.
-        assert provider.read_task(a.id).state == TaskState.IN_PROGRESS
+        assert provider.read_task(a.id).state == TaskState.OPEN
         assert provider.read_task(b.id).state == TaskState.CLOSED
         assert provider.read_task(a.id).complexity == Complexity.COMPLEX
         assert provider.read_task(b.id).body == "Updated body for B"
@@ -643,12 +587,12 @@ class TestRoundTrip:
     def test_custom_metadata_keys_survive_writes(self, config_factory) -> None:
         # User has hand-added metadata keys wade doesn't manage.
         content = (
-            "## #1 Title\n\n<!-- wade\nstate: open\npriority: high\nowner: alice\n-->\n\nbody\n"
+            "## #1 Title\n\n<!-- wade\nstate: in_progress\n"
+            "priority: high\nowner: alice\n-->\n\nbody\n"
         )
         provider = config_factory(content)
         # Trigger writes that don't touch the custom keys.
         provider.add_label("1", "feature")
-        provider.move_to_in_progress("1")
         provider.update_task("1", body="updated body")
 
         text = provider._path.read_text(encoding="utf-8")
@@ -660,85 +604,8 @@ class TestRoundTrip:
 
 
 # ---------------------------------------------------------------------------
-# Registry integration
+# State updates and preserved Markdown
 # ---------------------------------------------------------------------------
-
-
-class TestRegistryIntegration:
-    def test_registry_returns_markdown_provider(self, tmp_path: Path) -> None:
-        config = ProjectConfig(
-            provider=ProviderConfig(
-                name=ProviderID.MARKDOWN,
-                settings={"path": "ISSUES.md"},
-            ),
-            project_root=str(tmp_path),
-        )
-        provider = get_provider(config)
-        assert isinstance(provider, MarkdownIssueProvider)
-        assert provider._path == (tmp_path / "ISSUES.md").resolve()
-
-
-# ---------------------------------------------------------------------------
-# PR-review delegation to GitHub
-# ---------------------------------------------------------------------------
-
-
-class TestPRReviewDelegation:
-    """Markdown issues live in a GitHub repo; PR-review ops delegate to gh."""
-
-    def _build(self, tmp_path: Path) -> tuple[MarkdownIssueProvider, MagicMock]:
-        gh = MagicMock()
-        provider = MarkdownIssueProvider(
-            ProviderConfig(name=ProviderID.MARKDOWN),
-            project_root=tmp_path,
-            github_provider=gh,
-        )
-        return provider, gh
-
-    def test_get_pr_review_threads_delegates(self, tmp_path: Path) -> None:
-        provider, gh = self._build(tmp_path)
-        gh.get_pr_review_threads.return_value = ["t1", "t2"]
-        assert provider.get_pr_review_threads(42) == ["t1", "t2"]
-        gh.get_pr_review_threads.assert_called_once_with(42)
-
-    def test_resolve_review_thread_delegates(self, tmp_path: Path) -> None:
-        provider, gh = self._build(tmp_path)
-        gh.resolve_review_thread.return_value = True
-        assert provider.resolve_review_thread("THREAD_ID") is True
-        gh.resolve_review_thread.assert_called_once_with("THREAD_ID")
-
-    def test_get_pr_issue_comments_delegates(self, tmp_path: Path) -> None:
-        provider, gh = self._build(tmp_path)
-        expected = [PRComment(login="u", body="hi")]
-        gh.get_pr_issue_comments.return_value = expected
-        assert provider.get_pr_issue_comments(7) == expected
-        gh.get_pr_issue_comments.assert_called_once_with(7)
-
-    def test_get_pr_review_status_delegates(self, tmp_path: Path) -> None:
-        provider, gh = self._build(tmp_path)
-        status = PRReviewStatus()
-        gh.get_pr_review_status.return_value = status
-        assert provider.get_pr_review_status(99) is status
-        gh.get_pr_review_status.assert_called_once_with(99)
-
-    def test_get_repo_nwo_delegates(self, tmp_path: Path) -> None:
-        provider, gh = self._build(tmp_path)
-        gh.get_repo_nwo.return_value = "owner/repo"
-        assert provider.get_repo_nwo() == "owner/repo"
-        gh.get_repo_nwo.assert_called_once_with()
-
-    def test_inner_github_provider_lazy_init(self, tmp_path: Path) -> None:
-        # No github_provider injected — should not construct one until needed.
-        provider = MarkdownIssueProvider(
-            ProviderConfig(name=ProviderID.MARKDOWN),
-            project_root=tmp_path,
-        )
-        assert provider._pr_github is None
-        # Calling _pr_gh() should construct one lazily.
-        gh = provider._pr_gh()
-        assert gh is not None
-        # And cache it.
-        assert provider._pr_gh() is gh
 
 
 @pytest.mark.parametrize(

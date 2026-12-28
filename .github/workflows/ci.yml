@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
@@ -76,6 +75,27 @@ jobs:
       - name: Run top-level CLI contract smoke
         run: ./scripts/test.sh tests/test_cli_basics.py
 
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "latest"
+      - name: Set up Python
+        run: uv python install 3.13
+      - name: Install dependencies
+        run: uv sync --all-extras --locked
+      - name: Configure git
+        run: |
+          git config --global user.email "test@wade.dev"
+          git config --global user.name "wade test"
+          git config --global init.defaultBranch main
+      - name: Work through the local UI in Chromium
+        run: ./scripts/test-browser.sh
+
   e2e_docker:
     runs-on: ubuntu-latest
     steps:
@@ -94,7 +114,7 @@ jobs:
       - name: Install the engine bundled in the pinned Release Please action
         run: >-
           npm install --prefix "$RUNNER_TEMP/release-engine" --ignore-scripts
-          --no-audit --no-fund release-please@17.6.1
+          --no-audit --no-fund release-please@17.13.1
       - name: Exercise actual version, lockfile and explicit override paths
         env:
           RELEASE_PLEASE_MODULE: ${{ runner.temp }}/release-engine/node_modules/release-please

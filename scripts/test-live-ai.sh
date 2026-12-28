@@ -14,7 +14,7 @@ export WADE_LIVE_AI_MODEL="${WADE_LIVE_AI_MODEL:-claude-haiku-4.5}"
 export WADE_LIVE_AI_TIMEOUT="${WADE_LIVE_AI_TIMEOUT:-45}"
 
 if [[ "${WADE_LIVE_AI_TOOL}" != "claude" ]]; then
-  echo "Wave 1 supports only WADE_LIVE_AI_TOOL=claude (got '${WADE_LIVE_AI_TOOL}')."
+  echo "This optional smoke test supports only WADE_LIVE_AI_TOOL=claude (got '${WADE_LIVE_AI_TOOL}')."
   exit 1
 fi
 if [[ -z "${ANTHROPIC_API_KEY:-}" ]]; then

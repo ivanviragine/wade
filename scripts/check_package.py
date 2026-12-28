@@ -89,12 +89,12 @@ def inspect(directory: Path, *, root: Path = ROOT) -> None:
         and "__pycache__" not in path.parts
         and path.suffix in {".py", ".json", ".yaml", ".yml", ".md", ".txt", ".toml"}
     }
-    templates = root / "templates"
-    template_files = {
-        str(path.relative_to(templates)): path.read_bytes()
-        for path in templates.rglob("*")
+    resources = {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in (root / "templates").rglob("*")
         if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"
     }
+    resources["assets/wade.png"] = (root / "assets/wade.png").read_bytes()
     wheel = next(directory.glob("*.whl"))
     with zipfile.ZipFile(wheel) as archive:
         metadata = [name for name in archive.namelist() if name.endswith(".dist-info/METADATA")]
@@ -106,9 +106,9 @@ def inspect(directory: Path, *, root: Path = ROOT) -> None:
         for name, payload in required.items():
             if archive.read(name) != payload:
                 raise ValueError("Wheel is missing or changed source data: " + name)
-        for name, payload in template_files.items():
-            if archive.read(module + "/templates/" + name) != payload:
-                raise ValueError("Wheel is missing or changed template: " + name)
+        for name, payload in resources.items():
+            if archive.read(module + "/" + name) != payload:
+                raise ValueError("Wheel is missing or changed resource: " + name)
     with tarfile.open(next(directory.glob("*.tar.gz")), "r:gz") as archive:
         prefix = archive.getmembers()[0].name.split("/")[0]
         metadata_file = archive.extractfile(prefix + "/PKG-INFO")
@@ -124,10 +124,10 @@ def inspect(directory: Path, *, root: Path = ROOT) -> None:
             member = archive.extractfile(prefix + "/src/" + name)
             if member is None or member.read() != payload:
                 raise ValueError("Source archive is missing or changed source data: " + name)
-        for name, payload in template_files.items():
-            member = archive.extractfile(prefix + "/templates/" + name)
+        for name, payload in resources.items():
+            member = archive.extractfile(prefix + "/" + name)
             if member is None or member.read() != payload:
-                raise ValueError("Source archive is missing or changed template: " + name)
+                raise ValueError("Source archive is missing or changed resource: " + name)
 
 
 def main() -> None:
