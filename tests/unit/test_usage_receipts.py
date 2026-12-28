@@ -286,3 +286,57 @@ def test_delivery_comparison_excludes_partial_mixed_and_shared_work():
     assert cohort.median_seconds == 45 and cohort.p90_seconds == 80
     assert data.excluded == {"shared": 2, "incomplete": 1, "unknown_or_mixed_basis": 1}
     assert data.reported_usd == sum(range(13))
+
+
+@pytest.mark.parametrize("state", [None, "awaiting_report", "running", "starting", "waiting"])
+def test_unavailable_launch_keeps_original_key_without_legacy_abandonment(
+    tmp_path, monkeypatch, state
+):
+    receipt = native.ComitiaReview(
+        version=2,
+        integration_version=1,
+        origin="wade-sample-review",
+        launch_key="a" * 32,
+        root=str(tmp_path.resolve()),
+        plan_id="abcd",
+        recipe="review",
+        recipe_sha="b" * 64,
+        status=state,
+        approval="host",
+        prior=None,
+        format="independent",
+        goal="review",
+        declared={"report": "findings"},
+        primary="report",
+        refusals=[],
+        require_blocked=["file_edits", "shell_writes"],
+        seats=[
+            dict(
+                id="reader",
+                role="participant",
+                tool="claude",
+                model=None,
+                effort=None,
+                commands=False,
+            )
+        ],
+        material=[dict(path="proposal.md", sha256="c" * 64)],
+    )
+    attempt = Attempt(
+        stage="plan_review",
+        comitia=receipt,
+        material="c" * 64,
+        outcome="failed" if state else "running",
+    )
+    plan = SimpleNamespace(attempts=[attempt], checkout=tmp_path, id="sample")
+    abandon = Mock(return_value=True)
+    monkeypatch.setattr(comitia.approval, "confirm_action", abandon)
+    monkeypatch.setattr(comitia, "executable", lambda: "comitia")
+    lookup = Mock(side_effect=DeliveryError("temporarily unavailable"))
+    monkeypatch.setattr(comitia, "_read", lookup)
+    for _ in range(2):
+        with pytest.raises(DeliveryError, match="temporarily unavailable"):
+            comitia.recover(plan, "resume")
+        assert receipt.status == state and attempt.outcome == "running"
+        assert lookup.call_args.args[-3:] == ("integration", "--launch-key", "a" * 32)
+    abandon.assert_not_called()

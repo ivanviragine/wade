@@ -294,6 +294,11 @@ def _last_review(plan: PlanRun) -> ComitiaReview | None:
     )
 
 
+def _pending(receipt: ComitiaReview) -> bool:
+    # An absent or unrecognized state is never authority for a second launch.
+    return receipt.version == 2 and receipt.status not in {"done", "partial", "failed", "stopped"}
+
+
 def recover(plan: PlanRun, command: str) -> None:
     """Consult the matching run after a controller restart or interrupted read."""
     if not plan.attempts:
@@ -303,7 +308,7 @@ def recover(plan: PlanRun, command: str) -> None:
     if not receipt or (
         attempt.outcome != "running"
         and receipt.status != "awaiting_report"
-        and not (receipt.version == 2 and receipt.status in ("running", "starting"))
+        and not (attempt.outcome == "failed" and _pending(receipt))
     ):
         return
     if receipt.version == 2:
@@ -313,17 +318,22 @@ def recover(plan: PlanRun, command: str) -> None:
         if len(receipt.material) != 1 or receipt.material[0].sha256 != attempt.material:
             raise DeliveryError("Comitia material does not match the saved attempt.")
     attempt.outcome = "running"
-    receipt.status = "awaiting_report"
+    if receipt.version != 2:
+        receipt.status = "awaiting_report"
     previous = _last_review(plan) if receipt.prior else None
     try:
         result = _report(plan.checkout, executable(), receipt, previous)
     except DeliveryError as exc:
-        if receipt.status in ("running", "starting"):
+        if receipt.status in ("running", "starting") or _pending(receipt):
             raise
         attempt.outcome = "failed"
-        if receipt.status != "awaiting_report" or not approval.confirm_action(
-            f"{exc} Leave the result unverified and allow a new paid attempt within the limit?",
-            command,
+        if (
+            receipt.version == 2
+            or receipt.status != "awaiting_report"
+            or not approval.confirm_action(
+                f"{exc} Leave the result unverified and allow a new paid attempt within the limit?",
+                command,
+            )
         ):
             raise
         receipt.status = "unavailable"
