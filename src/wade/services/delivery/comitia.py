@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TypeVar
+from uuid import uuid4
 
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 
+from wade.models import comitia as native
 from wade.models.comitia import (
     Answer,
     ComitiaReview,
@@ -21,7 +24,7 @@ from wade.models.comitia import (
     Recipes,
     Report,
 )
-from wade.models.review_panel import Refusal
+from wade.models.review_panel import Refusal, panel_usage
 from wade.models.run import Assessment, Attempt, Finding, PlanRun
 from wade.services import approval, jobs, requirements
 from wade.services.delivery import records, runtime, terminal
@@ -96,6 +99,8 @@ def _report(
     # material path, even if another Comitia user ran a different panel concurrently.
     if receipt.prior != (previous.run_id if previous else None):
         raise DeliveryError("Cannot verify the earlier Comitia review.")
+    if receipt.version == 2:
+        return _linked_report(root, binary, receipt, previous)
     paths = tuple(item.path for item in receipt.material)
     history = _read(root, binary, History, "runs")
     matches = [row for row in history.runs if row.material == paths]
@@ -185,7 +190,25 @@ def _run(
         args = [profile, "--material", str(file), "--goal", goal]
         if prior:
             args.extend(["--prior", str(prior)])
-        check = _read(root, binary, Preview, "check", *args)
+        # An earlier linked review must never downgrade to path matching.
+        check = (
+            None
+            if previous and previous.version == 2
+            else _read(root, binary, Preview, "check", *args)
+        )
+        if check is None or check.version == 2:
+            origin = "wade-" + plan.id + ("-review" if head else "-discussion")
+            key = uuid4().hex
+            args.extend(["--origin", origin, "--launch-key", key])
+            check = _read(root, binary, Preview, "check", *args)
+            _verify_contract(check, origin, key, review=bool(head))
+        elif (
+            check.version != 1
+            or check.integration_version is not None
+            or any(s.role == "synthesizer" for s in check.seats)
+        ):
+            raise DeliveryError("Unsupported Comitia preview. Check the installed integration.")
+
         if (
             check.refusals
             or check.root != str(root)
@@ -196,8 +219,8 @@ def _run(
             or check.material[0].path != str(file)
             or check.material[0].sha256 != digest
             or not any(s.role == "participant" for s in check.seats)
-            or sum(s.role == "report writer" for s in check.seats) != 1
-            or any(s.commands for s in check.seats)
+            or (check.version == 1 and sum(s.role == "report writer" for s in check.seats) != 1)
+            or any(s.commands or s.mcp for s in check.seats)
         ):
             raise DeliveryError(f"Cannot verify a read-only Comitia plan for {profile}.")
         receipt = ComitiaReview(**check.model_dump())
@@ -325,6 +348,8 @@ def describe(attempt: Attempt, checkout: Path, *, findings: bool = False) -> lis
     lines = [
         f"Comitia {panel.recipe} · {attempt.outcome} · comitia report {panel.run_id} in {checkout}"
     ]
+    if panel.advice:
+        lines.append("Advice · " + panel.advice)
     if findings:
         lines += [f"{f.id} · {f.title}\n{f.detail}".strip() for f in panel.findings]
     return lines + ["Disagreement · " + d.describe() for d in panel.disagreements]
@@ -357,3 +382,99 @@ def discuss(plan: PlanRun) -> None:
         raise DeliveryError("No approach selected. The discussion is saved.")
     plan.approach = plan.options[index - 1]
     records.save(plan)
+
+
+def _verify_contract(preview: Preview, origin: str, key: str, *, review: bool) -> None:
+    kind = "findings" if review else "decision"
+    if (
+        preview.version != 2
+        or preview.integration_version != 1
+        or preview.origin != origin
+        or preview.launch_key != key
+        or not preview.recipe_sha
+        or not preview.primary
+        or preview.declared.get(preview.primary) != kind
+        or len(set(s.id for s in preview.seats)) != len(preview.seats)
+        or any(s.role == "report writer" or s.tool == "human" for s in preview.seats)
+        or not {"file_edits", "shell_writes"} <= set(preview.require_blocked)
+        or preview.format == "delphi"
+    ):
+        raise DeliveryError(f"Comitia must support integration v1 with a read-only {kind} output.")
+
+
+def _linked_report(
+    root: Path, binary: str, receipt: ComitiaReview, previous: ComitiaReview | None
+) -> Assessment:
+    if not receipt.launch_key or receipt.root != str(root.resolve()):
+        raise DeliveryError("Cannot verify this Comitia launch.")
+    report = _read(
+        root, binary, native.LinkedReport, "integration", "--launch-key", receipt.launch_key
+    )
+    if (
+        report.plan_id != receipt.plan_id
+        or report.recipe_sha != receipt.recipe_sha
+        or report.run != (receipt.run_id or report.run)
+        or report.root != receipt.root
+        or report.origin != receipt.origin
+        or report.launch_key != receipt.launch_key
+        or report.material != receipt.material
+        or report.recipe != receipt.recipe
+        or report.goal != receipt.goal
+        or report.format != receipt.format
+        or report.declared != receipt.declared
+        or report.primary != receipt.primary
+        or report.prior != receipt.prior
+        or report.approval != receipt.approval
+        or not report.approved_via.strip()
+    ):
+        raise DeliveryError("The Comitia run differs from the approved plan.")
+    receipt.run_id = report.run
+    receipt.status = report.status
+    receipt.sessions = panel_usage(report.usage_summary_v1, "comitia", report.run)
+    receipt.disagreements = report.disagreements
+    if (
+        report.status != "done"
+        or report.failures
+        or report.completed != tuple(s.id for s in receipt.seats)
+        or set(report.outputs) != set(report.declared)
+        or any(
+            out.type != report.declared[key] or out.status != "available" or out.value is None
+            for key, out in report.outputs.items()
+        )
+    ):
+        raise DeliveryError(f"Comitia run {report.run} has incomplete evidence. No review credit.")
+    primary = report.outputs[report.primary]
+    if primary.type == "decision" and isinstance(primary.value, str) and primary.value.strip():
+        receipt.advice = primary.value
+    elif primary.type == "findings":
+        try:
+            receipt.findings = TypeAdapter(tuple[native.Finding, ...]).validate_json(
+                json.dumps(primary.value), strict=True
+            )
+        except ValueError:
+            raise DeliveryError("Invalid Comitia findings.") from None
+        ids = {f.id for f in receipt.findings}
+        if len(ids) != len(receipt.findings) or (
+            previous and any(f.id not in ids for f in previous.findings if f.status == "open")
+        ):
+            raise DeliveryError("Comitia did not account for each prior finding.")
+    else:
+        raise DeliveryError("Unexpected Comitia output.")
+    receipt.approved_via = report.approved_via
+    return Assessment(
+        summary=f"Comitia {receipt.recipe} · run {report.run}",
+        findings=tuple(
+            Finding(
+                description=f"{f.id} · {f.title}\n{f.detail}".strip(),
+                paths=(),
+                blocking=f.severity == "blocker",
+            )
+            for f in receipt.findings
+            if f.status == "open"
+        ),
+        risks=tuple(d.describe() for d in report.disagreements),
+        covers_task=primary.type == "findings",
+        docs="not_applicable",
+        docs_reason="Plan only",
+        docs_paths=(),
+    )

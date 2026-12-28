@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 import typer
 
 from wade.cli.activity import personal_errors
 from wade.cli.daily import Json, Offline
 from wade.cli.scopes import Repo
 from wade.models.outcomes import Counts
-from wade.services import outcomes
+from wade.services import outcomes, receipts
 from wade.ui.console import literal
 
 
@@ -30,12 +32,70 @@ def _metrics(row: Counts) -> str:
     )
 
 
-def stats_cmd(repo: Repo = None, offline: Offline = False, as_json: Json = False) -> None:
+def _money(value: Decimal | None) -> str:
+    return "unknown" if value is None else f"${value:.4f}"
+
+
+def stats_cmd(
+    repo: Repo = None,
+    offline: Offline = False,
+    as_json: Json = False,
+    by_task: bool = False,
+    by_pr: bool = False,
+) -> None:
     """Compare recipes, tools and reviewers on similar work in this repository."""
     with personal_errors():
+        if by_task and by_pr:
+            raise typer.BadParameter("Choose --by-task or --by-pr. The views overlap.")
         report = outcomes.collect(repo, offline=offline)
+        if by_task or by_pr:
+            projection = receipts.project(report, "task" if by_task else "pr")
+            if as_json:
+                typer.echo(projection.model_dump_json())
+                return
+            typer.echo(
+                f"Reported USD · {_money(projection.reported_usd)} · "
+                f"{projection.as_of:%Y-%m-%d %H:%M UTC}"
+            )
+            for group in projection.groups:
+                name = (
+                    f"{group.task.provider} · {group.task.scope} · {group.task.task_id}"
+                    if group.task
+                    else f"{group.pr.repository}#{group.pr.number}"
+                    if group.pr
+                    else group.bucket
+                )
+                typer.echo(
+                    literal(
+                        f"{name} · {_money(group.reported_usd)} · "
+                        f"{group.direct_priced}/{group.direct} direct priced"
+                        f" · {group.panels} panels ({group.incomplete_panels} incomplete)"
+                    )
+                )
+                typer.echo(
+                    f"  Direct {_money(group.direct_usd)} · Panels {_money(group.panel_usd)}"
+                    f" · Unsuccessful {_money(group.unsuccessful_usd)}"
+                    f" · Retries {_money(group.retry_usd)}"
+                )
+                for line in group.lines:
+                    typer.echo(
+                        literal(
+                            f"  {line.stage} · {line.actor} · {line.outcome}"
+                            f" · {_money(line.reported_usd)}"
+                            + (" · " + line.reason if line.reason else "")
+                        )
+                    )
+            for gap in report.gaps:
+                typer.echo(literal(gap))
+            return
         if as_json:
-            typer.echo(report.model_dump_json())
+            typer.echo(
+                report.model_dump_json(
+                    exclude={
+                        "attempts": {"__all__": {"usage": {"details"}, "sessions": {"summary"}}}
+                    }
+                )
+            )
             return
         if not report.samples:
             typer.echo("No visible recorded runs in this repository.")

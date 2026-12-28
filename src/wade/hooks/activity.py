@@ -34,6 +34,16 @@ def main() -> None:
             if event.raw and (not event.event or event.event == expected):
                 if not event.event:
                     event = parse_event(payload, event=expected)
+                if host == "codex" and event.event == "session_start":
+                    with suppress(Exception):
+                        from crossby import api
+
+                        if record := getattr(api, "record_codex_start", None):
+                            record(
+                                event.raw.get("session_id"),
+                                event.raw.get("cwd"),
+                                event.raw.get("source"),
+                            )
                 note = observe(cast(Host, host), event)
         if expected == "stop":
             output = emit_stop_decision(bool(note), note or "", stop_dialect_for(AIToolID(host)))

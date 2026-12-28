@@ -486,3 +486,8 @@ See the [documentation policy](docs/dev/documentation-policies.md).
 | Run lifecycle and methodology | `docs/dev/workflows-and-skills.md` |
 | Knowledge evidence and proposals | `docs/dev/knowledge.md` |
 | Product and acceptance criteria | `docs/dev/wade-v2-spec.md`, `docs/dev/wade-v2-delivery.md` |
+
+Use services/receipts.py for the task and PR cost views. Keep the default
+statistics JSON compatible. Per-call measurements and review evidence
+have independent validators. Comitia integration v1 binds a launch key
+before provider dispatch. Do not substitute a new run on ambiguous lookup.

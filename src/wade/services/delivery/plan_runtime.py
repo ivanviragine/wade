@@ -156,7 +156,9 @@ def converse(plan: PlanRun) -> None:
                 raise DeliveryError("Unexpected plan submission event.")
             submitted = True
 
-    code = adapter.launch(
+    code = runtime.interactive(
+        plan,
+        adapter,
         working_dir=plan.checkout,
         prompt=None if deferred else prompt,
         model=person.model,
@@ -195,6 +197,7 @@ def generate(plan: PlanRun) -> PlanInput | None:
                 plan.checkout,
             ):
                 raise DeliveryError("The planner did not finish. The checkout is preserved.")
+            runtime.read_interactive(plan, attempt)
             value = plan_input.take(plan)
         else:
             result = adapter.run_plan_session(

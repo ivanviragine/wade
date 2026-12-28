@@ -6,6 +6,7 @@ import time
 from collections import Counter, defaultdict
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 from crossby import api
 
@@ -31,7 +32,8 @@ from wade.services.delivery import gates, records
 
 def _usage(root: Path, gaps: list[str]) -> dict[str, api.UsageAttempt]:
     try:
-        history = api.query_usage_attempts(project=root)
+        options: dict[str, Any] = {"include_details": True} if hasattr(api, "UsageDetails") else {}
+        history = api.query_usage_attempts(project=root, **options)
     except (api.UsageHistoryError, OSError, ValueError):
         gaps.append("Crossby history unavailable. Using local receipts.")
         return {}
@@ -65,14 +67,30 @@ def _execution(
     match = (
         row
         and person
+        and row.attempt_id == item.id
+        and row.app == "wade"
         and row.workflow == "wade." + item.stage
         and row.tool == person.tool
         and row.model == person.model
         and row.started_at == item.started
     )
     shared = row.usage if row and match else None
-    if shared and shared.reported_cost_usd is None and item.usage:
-        shared = shared.model_copy(update={"reported_cost_usd": item.usage.reported_cost_usd})
+    local = item.usage
+    usage = shared or local
+    fallback = None
+    if local and shared and local != shared:
+        # A cumulative price cannot be copied onto an invocation. Preserve
+        # the two sources so callers can explain a local fallback or conflict.
+        if shared.scope == "session" and local.scope == "invocation":
+            usage = local
+            fallback = shared
+        else:
+            fallback = local
+    panel_key = None
+    if panel and panel.run_id:
+        owner = "magoo" if item.magoo else "comitia"
+        project = item.magoo.plan.root if item.magoo else item.comitia.root if item.comitia else ""
+        panel_key = f"{owner}:{project}:{panel.run_id}"
     outcome = str(item.outcome)
     if outcome == "running" and not active:
         outcome = "interrupted"
@@ -91,8 +109,19 @@ def _execution(
         docs_valid=item.docs_valid,
         started=item.started,
         finished=item.finished,
-        source="crossby" if shared else "local" if item.usage else "panel" if panel else "missing",
-        usage=shared or item.usage,
+        source="panel"
+        if panel
+        else "crossby"
+        if shared and usage is shared
+        else "local"
+        if usage
+        else "missing",
+        fallback=fallback,
+        panel_key=panel_key,
+        provider_outcome=item.provider_outcome,
+        provider_seconds=item.provider_seconds,
+        retry=item.retry_of is not None,
+        usage=usage if not panel else None,
         sessions=panel.sessions if panel else None,
         blockers=sum(f.blocking for f in findings),
         advisory=sum(not f.blocking for f in findings),

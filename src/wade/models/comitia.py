@@ -22,8 +22,9 @@ class Person(BaseModel):
 
 class Seat(Person):
     id: str
-    role: Literal["participant", "report writer"]
+    role: Literal["participant", "report writer", "synthesizer"]
     commands: bool
+    mcp: tuple[object, ...] = ()
 
 
 class Material(BaseModel):
@@ -32,6 +33,14 @@ class Material(BaseModel):
 
 
 class Preview(BaseModel):
+    version: int = 1
+    integration_version: int | None = None
+    origin: str | None = None
+    launch_key: str | None = None
+    recipe_sha: str | None = None
+    primary: str | None = None
+    declared: dict[str, str] = {}
+    require_blocked: tuple[str, ...] = ()
     plan_id: str = Field(pattern=r"^[a-f0-9]+$")
     root: str
     recipe: str
@@ -82,9 +91,41 @@ class Report(Entry):
     disagreements: tuple[Disagreement, ...]
 
 
+class NamedOutput(BaseModel):
+    type: str
+    status: str
+    value: object = None
+
+
+class LinkedReport(BaseModel):
+    integration_version: Literal[1]
+    origin: str
+    launch_key: str
+    plan_id: str
+    root: str
+    recipe_sha: str
+    declared: dict[str, str]
+    primary: str
+    material: tuple[Material, ...]
+    run: int = Field(gt=0)
+    approval: str
+    approved_via: str
+    recipe: str
+    format: str
+    goal: str
+    prior: int | None
+    status: str
+    completed: tuple[str, ...]
+    outputs: dict[str, NamedOutput]
+    failures: tuple[object, ...]
+    disagreements: tuple[Disagreement, ...]
+    usage_summary_v1: object = None
+
+
 class ComitiaReview(Preview):
     """A local reference to one concrete method. Comitia keeps its own transcripts."""
 
+    advice: str | None = None
     run_id: int | None = None
     approved_via: str | None = None
     status: str | None = None

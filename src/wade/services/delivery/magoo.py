@@ -10,7 +10,7 @@ from pathlib import Path
 
 from wade.models import magoo as native
 from wade.models.published import PullHealth
-from wade.models.review_panel import Refusal
+from wade.models.review_panel import Refusal, panel_usage
 from wade.models.run import Attempt, Finding, Run
 from wade.services import jobs, requirements
 from wade.services.delivery import records
@@ -181,7 +181,9 @@ def _history(root: Path, receipt: native.MagooReview) -> native.History | None:
     if not receipt.run_id or receipt.plan.root != str(root.resolve()):
         return None
     try:
-        result = _invoke(root, "report", str(receipt.run_id))
+        result = _invoke(root, "report", str(receipt.run_id), "--usage-summary")
+        if result.returncode == 2:
+            result = _invoke(root, "report", str(receipt.run_id))
         row = native.History.model_validate_json(result.stdout, strict=True)
     except (ValueError, subprocess.TimeoutExpired):
         return None
@@ -193,6 +195,8 @@ def _history(root: Path, receipt: native.MagooReview) -> native.History | None:
         or row.recipe != receipt.plan.recipe
     ):
         return None
+    if row.usage_summary_v1 is not None:
+        row.usage = panel_usage(row.usage_summary_v1, "magoo", row.run)
     return row
 
 

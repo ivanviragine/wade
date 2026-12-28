@@ -85,6 +85,28 @@ export async function showReport(project, target, id) {
           countOf(t.missing_cost, "missing cost") + " · " + countOf(t.partial_panels, "partial panel total")),
         muted(t.merged_unchanged + " merged unchanged · " + t.changed + " changed · " + countOf(t.missing_outcome, "unknown outcome")));
     }
+    if (!id && report.receipts) {
+      for (const [kind, receipts] of Object.entries(report.receipts)) {
+        if (!receipts.length) continue;
+        const section = el("details", "usage-entry");
+        section.append(el("summary", "", kind === "pr" ? "By pull request" : "By task"));
+        const amount = n => n == null ? "Unknown" : dollars(Number(n));
+        for (const r of receipts) {
+          const name = r.task ? r.task.provider + " · " + r.task.task_id
+            : r.pr ? r.pr.repository + "#" + r.pr.number : label(r.bucket);
+          const row = el("details", "usage-entry");
+          row.append(el("summary", "", name + " · " + amount(r.reported_usd) + " reported"),
+            muted(r.direct_priced + "/" + r.direct + " direct priced · " + r.panels + " panels · " +
+              r.incomplete_panels + " with incomplete or unknown coverage"),
+            muted("Direct " + amount(r.direct_usd) + " · Panels " + amount(r.panel_usd) +
+              " · Unsuccessful " + amount(r.unsuccessful_usd) + " · Retries " + amount(r.retry_usd)));
+          for (const line of r.lines) row.append(muted([label(line.stage), line.actor, label(line.outcome),
+            amount(line.reported_usd), line.basis, line.reason].filter(Boolean).join(" · ")));
+          section.append(row);
+        }
+        target.append(section);
+      }
+    }
     const usage = id ? report.run_usage[id] : report.usage;
     if (usage) target.append(usageBreakdown(usage));
     for (const gap of report.gaps) target.append(el("p","gap",gap));

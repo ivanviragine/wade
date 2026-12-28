@@ -55,8 +55,10 @@ from wade.services import (
     outcomes,
     patches,
     personal,
+    receipts,
     repo_groups,
     standing,
+    statistics,
     time_planning,
 )
 from wade.services.account_limits import Readings
@@ -266,7 +268,9 @@ def _usage(attempts: Iterable[Execution]) -> Usage:
                 total_tokens=usage.total_tokens if usage else None,
                 premium_requests=usage.premium_requests if usage else None,
                 tool_steps=usage.tool_steps if usage else None,
-                reported_usd=usage.reported_cost_usd if usage else None,
+                reported_usd=statistics.price(attempt)
+                if usage and usage.scope == "invocation"
+                else None,
             )
         )
     calls = [entry for entry in entries if entry.scope == "invocation"]
@@ -555,6 +559,15 @@ def report(view: Overview, alias: str, *, mark: str | None = None) -> Report:
         project=alias,
         at=data.as_of,
         totals=data.totals,
+        receipts={
+            "task": tuple(
+                r.model_copy(update={"task": r.task.model_copy(update={"scope": "local"})})
+                if r.task
+                else r
+                for r in receipts.project(data, "task").groups
+            ),
+            "pr": receipts.project(data, "pr").groups,
+        },
         usage=_usage(attempts.values()),
         run_usage={s.id: _usage(attempts[key] for key in s.attempts) for s in runs},
         reviews={s.id: s.reviews for s in runs},

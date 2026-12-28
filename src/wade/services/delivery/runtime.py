@@ -10,7 +10,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, TypeVar
+from typing import Any, Literal, TypeVar
 
 from crossby import api
 from crossby.ai_tools import AbstractAITool
@@ -21,6 +21,7 @@ from wade.models.run import Assessment, Attempt, Changes, PlanRun, Proposal, Reg
 from wade.services import jobs, requirements
 from wade.services.delivery import records
 from wade.services.delivery.records import DeliveryError
+from wade.utils import safe_state
 from wade.utils.templates import load_prompt_template
 
 
@@ -55,7 +56,7 @@ def request(
     readable_dirs: tuple[Path, ...] = (),
     schema: type[BaseModel] = Assessment,
 ) -> api.AskRequest:
-    return api.AskRequest(
+    req = api.AskRequest(
         backend=api.CliBackend(tool=person.tool, model=person.model, effort=effort(person)),
         workspace=api.ProjectWorkspace(path=root),
         prompt=prompt,
@@ -66,6 +67,9 @@ def request(
         ),
         response_schema=schema.model_json_schema(),
     )
+    if "usage_details" in api.AskRequest.model_fields:
+        return req.model_copy(update={"usage_details": True})
+    return req
 
 
 def check_review(req: api.AskRequest) -> None:
@@ -238,6 +242,22 @@ def ask(
         round=number,
         focused=focused,
     )
+    prior = next(
+        (
+            a
+            for a in reversed(run.attempts)
+            if a.stage == stage
+            and a.material == attempt.material
+            and a.participant == person
+            and a.head == head
+            and a.round == number
+            and a.scope == scope
+            and a.base == base
+        ),
+        None,
+    )
+    if prior and prior.outcome in {"failed", "timed_out", "invalid_output"}:
+        attempt.retry_of = prior.id
     run.attempts.append(attempt)
     records.save(run)
     try:
@@ -255,6 +275,8 @@ def collect(
     attempt.outcome = "failed"
     try:
         result = receive()
+        attempt.provider_outcome = result.status.value
+        attempt.provider_seconds = result.duration_seconds
         if result.usage:
             attempt.usage = api.RunUsage.model_validate(
                 result.usage.model_dump(exclude={"complete"})
@@ -282,3 +304,63 @@ def collect(
         raise DeliveryError(
             f"{person.tool} could not start or complete {attempt.stage}. {exc}"
         ) from exc
+
+
+_SNAPSHOTS = ("delivery", "usage")
+
+
+def _ticket(attempt: Attempt) -> str:
+    return hashlib.sha256(attempt.id.encode()).hexdigest() + ".json"
+
+
+def interactive(run: Run | PlanRun, adapter: AbstractAITool, **kwargs: Any) -> int:
+    """Pass only counters from the interactive child back to the controller."""
+    factory = getattr(api, "InteractiveUsage", None)
+    if not factory or not run.attempts or adapter.TOOL_ID not in {"claude", "codex"}:
+        return adapter.launch(**kwargs)
+    attempt = run.attempts[-1]
+    capture = factory()
+    try:
+        kwargs["usage_capture"] = capture
+        return adapter.launch(**kwargs)
+    finally:
+        if capture.usage is not None:
+            with suppress(ValueError, OSError):
+                usage = api.RunUsage.model_validate(
+                    {
+                        **capture.usage.model_dump(include=set(api.RunUsage.model_fields)),
+                        "source": "native launch",
+                        "scope": "session",
+                    }
+                )
+                data = json.dumps(
+                    [
+                        run.id,
+                        attempt.id,
+                        str(adapter.TOOL_ID),
+                        str(run.checkout),
+                        usage.model_dump(mode="json"),
+                    ]
+                ).encode()
+                safe_state.atomic_write_state_file(run.common, _SNAPSHOTS, _ticket(attempt), data)
+
+
+def read_interactive(run: Run | PlanRun, attempt: Attempt) -> None:
+    if not attempt.participant or attempt.usage:
+        return
+    with suppress(ValueError, OSError, TypeError):
+        name = _ticket(attempt)
+        raw = safe_state.read_state_file(run.common, _SNAPSHOTS, name, max_bytes=16384)
+        if not raw:
+            return
+        value = json.loads(raw)
+        if isinstance(value, list) and value[:-1] == [
+            run.id,
+            attempt.id,
+            str(attempt.participant.tool),
+            str(run.checkout),
+        ]:
+            usage = api.RunUsage.model_validate(value[-1])
+            if usage.scope == "session" and usage.source == "native launch":
+                attempt.usage = usage
+                safe_state.delete_state_file(run.common, _SNAPSHOTS, name)

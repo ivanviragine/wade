@@ -23,20 +23,54 @@ _COMPLETE = {
 _Key = tuple[str, Complexity | None, bool, Literal["recipe", "pair", "reviewer"], str, Stage | None]
 
 
+def price(item: Execution) -> float | None:
+    if item.sessions:
+        return item.sessions.reported_cost_usd
+    for candidate in (item.usage, item.fallback):
+        if (
+            candidate
+            and candidate.scope == "invocation"
+            and candidate.source.strip()
+            and candidate.reported_cost_usd is not None
+        ):
+            return candidate.reported_cost_usd
+    return None
+
+
+def distinct(items: list[Execution]) -> list[Execution]:
+    chosen: dict[str, Execution] = {}
+    for item in sorted(items, key=lambda a: (a.started, a.id)):
+        key = item.panel_key or item.id
+        old = chosen.get(key)
+        if not old or (
+            item.sessions
+            and (
+                not old.sessions
+                or (
+                    item.sessions.summary
+                    and (
+                        not old.sessions.summary
+                        or old.sessions.summary.revision < item.sessions.summary.revision
+                    )
+                )
+            )
+        ):
+            chosen[key] = item
+    return list(chosen.values())
+
+
 def _counts(samples: list[Sample], attempts: dict[str, Execution]) -> Counts:
     ids = {key for sample in samples for key in sample.attempts}
     elapsed = [s.elapsed_seconds for s in samples if s.elapsed_seconds is not None]
     observed = [s.downstream for s in samples if s.downstream]
     costs = []
     partial_panels = 0
-    for key in ids:
-        item = attempts[key]
-        usage = item.usage or item.sessions
-        if usage and usage.reported_cost_usd is not None:
-            costs.append(usage.reported_cost_usd)
-            if item.sessions and set(item.sessions.tokens_by_tool) - set(
-                item.sessions.cost_reported_by
-            ):
+    work = distinct([attempts[key] for key in ids])
+    for item in work:
+        cost = price(item)
+        if cost is not None:
+            costs.append(cost)
+            if item.sessions and not item.sessions.fully_priced:
                 partial_panels += 1
     return Counts(
         samples=len(samples),
@@ -46,10 +80,10 @@ def _counts(samples: list[Sample], attempts: dict[str, Execution]) -> Counts:
         ),
         changed=sum(d.changed_base or d.changed_head for d in observed),
         missing_outcome=sum(s.delivered is not None and not s.downstream for s in samples),
-        attempts=len(ids),
-        failed_attempts=sum(attempts[k].outcome not in {"running", "succeeded"} for k in ids),
+        attempts=len(work),
+        failed_attempts=sum(item.outcome not in {"running", "succeeded"} for item in work),
         reported_usd=fsum(costs) if costs else None,
-        missing_cost=len(ids) - len(costs),
+        missing_cost=len(work) - len(costs),
         partial_panels=partial_panels,
         median_elapsed_seconds=median(elapsed) if elapsed else None,
         missing_elapsed=len(samples) - len(elapsed),

@@ -190,6 +190,7 @@ def _serve(run: Run, advance: Advance) -> None:
                 code = 0  # The developer closed it. The tool did not fail.
             run.writer = None
             attempt.outcome = "cancelled" if stopped else "succeeded" if code == 0 else "failed"
+            runtime.read_interactive(run, attempt)
             runtime.finish(run, attempt)
     if run.phase == "writing":
         run.phase = "parked"

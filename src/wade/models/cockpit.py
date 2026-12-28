@@ -20,6 +20,7 @@ from wade.models.daily import Action, ReportLine, Standup, TrackerReading, Work
 from wade.models.job import MOST_FINDINGS, Answer, Fact, FollowUp, JobState, Question
 from wade.models.outcomes import Counts, Review
 from wade.models.published import ReviewSignal
+from wade.models.receipts import Receipt
 from wade.models.recipe import Settings
 from wade.models.repo_groups import Key
 from wade.models.run import FeedbackItem
@@ -340,6 +341,7 @@ class Report(Settings):
     project: Alias
     at: AwareDatetime
     totals: Counts
+    receipts: dict[str, tuple[Receipt, ...]] = Field(default_factory=dict)
     usage: Usage
     run_usage: dict[str, Usage]
     reviews: dict[str, tuple[Review, ...]]
