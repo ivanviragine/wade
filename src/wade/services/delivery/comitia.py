@@ -250,13 +250,9 @@ def _run(
             if code in (2, 3):
                 attempt.outcome = "cancelled"
                 raise DeliveryError("Comitia declined or refused the plan. No round spent.")
-            if code and receipt.version == 2:
-                # An interrupted CLI can still have a paid, recoverable run.
-                # Verify the existing binding before permitting another launch.
-                receipt.status = "awaiting_report"
-                records.save(plan)
-                _report(root, binary, receipt, previous)
-            if code:
+            # A v2 launcher can exit after the owner persisted a complete report.
+            # The same verified lookup decides the outcome after either exit.
+            if code and receipt.version != 2:
                 raise DeliveryError(f"Comitia failed. Inspect comitia runs in {root}.")
             receipt.status = "awaiting_report"
             records.save(plan)

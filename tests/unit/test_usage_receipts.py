@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -340,3 +341,83 @@ def test_unavailable_launch_keeps_original_key_without_legacy_abandonment(
         assert receipt.status == state and attempt.outcome == "running"
         assert lookup.call_args.args[-3:] == ("integration", "--launch-key", "a" * 32)
     abandon.assert_not_called()
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_complete_bound_report_survives_launcher_exit(tmp_path, monkeypatch, exit_code):
+    plan = SimpleNamespace(
+        id="example",
+        checkout=tmp_path,
+        root=tmp_path,
+        attempts=[],
+        target=SimpleNamespace(revision="base"),
+        explanation="",
+    )
+    monkeypatch.setattr(comitia.approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(comitia, "executable", lambda: "comitia")
+    monkeypatch.setattr(comitia.records, "save", Mock())
+    monkeypatch.setattr(comitia.requirements, "plan_scope", lambda p: "scope")
+    monkeypatch.setattr(comitia.jobs, "current", lambda: None)
+    launched = Mock(return_value=SimpleNamespace(returncode=exit_code))
+    monkeypatch.setattr(comitia.subprocess, "run", launched)
+    binding = {}
+
+    def read(root, binary, schema, cmd, *args):
+        if cmd == "check":
+            options = dict(zip(args[1::2], args[2::2], strict=True))
+            binding.update(
+                integration_version=1,
+                origin=options.get("--origin"),
+                launch_key=options.get("--launch-key"),
+                root=str(root),
+                plan_id="abcd",
+                recipe=args[0],
+                recipe_sha="b" * 64,
+                approval="host",
+                prior=None,
+                format="independent",
+                goal=options["--goal"],
+                declared={"report": "findings"},
+                primary="report",
+                material=[
+                    dict(path=options["--material"], sha256=hashlib.sha256(b"bundle").hexdigest())
+                ],
+            )
+            return schema(
+                **binding,
+                version=2,
+                refusals=[],
+                require_blocked=["file_edits", "shell_writes"],
+                seats=[
+                    dict(
+                        id="reader",
+                        role="participant",
+                        tool="claude",
+                        model=None,
+                        effort=None,
+                        commands=False,
+                    )
+                ],
+            )
+        assert cmd == "integration" and args == (
+            "--launch-key",
+            plan.attempts[0].comitia.launch_key,
+        )
+        return schema(
+            **binding,
+            status="done",
+            approved_via="terminal",
+            run=1,
+            completed=["reader"],
+            outputs={"report": dict(type="findings", status="available", value=[])},
+            failures=[],
+            disagreements=[],
+        )
+
+    monkeypatch.setattr(comitia, "_read", read)
+    result = comitia._run(plan, "review", "bundle", head="revision")
+    (attempt,) = plan.attempts
+    assert result.covers_task and attempt.assessment == result
+    assert attempt.outcome == "succeeded" and attempt.comitia.run_id == 1
+    comitia.recover(plan, "resume")
+    launched.assert_called_once()
