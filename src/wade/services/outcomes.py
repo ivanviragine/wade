@@ -74,8 +74,8 @@ def _execution(
         and row.model == person.model
         and row.started_at == item.started
     )
-    shared = row.usage if row and match else None
-    local = item.usage
+    shared = row.usage if row and match and row.usage and row.usage.source.strip() else None
+    local = item.usage if item.usage and item.usage.source.strip() else None
     usage = shared or local
     fallback = None
     if local and shared and local != shared:

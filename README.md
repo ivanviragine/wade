@@ -1558,6 +1558,14 @@ wade stats --repo payments --offline
 wade stats --json
 ```
 
+The task and PR reports also show non-draft deliveries by UTC publication
+day, work kind, complexity, recipe revision, routes and price basis. Compare
+median and nearest-rank p90 USD and seconds within each group. Shared work,
+unknown models, incomplete or conflicting prices and mixed bases stay in
+the receipt but are excluded from these comparisons. Check the sample size
+and exclusion counts before drawing conclusions. Session readings appear
+separately and never increase invocation spend.
+
 Use the current repository or a registered alias. WADE groups runs from
 its linked checkouts by kind of work, starting complexity and whether a
 plan was already available. Compare recipe revisions, reviewers and

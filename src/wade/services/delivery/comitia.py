@@ -250,6 +250,12 @@ def _run(
             if code in (2, 3):
                 attempt.outcome = "cancelled"
                 raise DeliveryError("Comitia declined or refused the plan. No round spent.")
+            if code and receipt.version == 2:
+                # An interrupted CLI can still have a paid, recoverable run.
+                # Verify the existing binding before permitting another launch.
+                receipt.status = "awaiting_report"
+                records.save(plan)
+                _report(root, binary, receipt, previous)
             if code:
                 raise DeliveryError(f"Comitia failed. Inspect comitia runs in {root}.")
             receipt.status = "awaiting_report"
@@ -294,8 +300,18 @@ def recover(plan: PlanRun, command: str) -> None:
         return
     attempt = plan.attempts[-1]
     receipt = attempt.comitia
-    if not receipt or (attempt.outcome != "running" and receipt.status != "awaiting_report"):
+    if not receipt or (
+        attempt.outcome != "running"
+        and receipt.status != "awaiting_report"
+        and not (receipt.version == 2 and receipt.status in ("running", "starting"))
+    ):
         return
+    if receipt.version == 2:
+        review = attempt.stage == "plan_review"
+        origin = "wade-" + plan.id + ("-review" if review else "-discussion")
+        _verify_contract(receipt, origin, receipt.launch_key or "", review=review)
+        if len(receipt.material) != 1 or receipt.material[0].sha256 != attempt.material:
+            raise DeliveryError("Comitia material does not match the saved attempt.")
     attempt.outcome = "running"
     receipt.status = "awaiting_report"
     previous = _last_review(plan) if receipt.prior else None
@@ -392,6 +408,8 @@ def _verify_contract(preview: Preview, origin: str, key: str, *, review: bool) -
         or preview.origin != origin
         or preview.launch_key != key
         or not preview.recipe_sha
+        or len(preview.recipe_sha) != 64
+        or any(c not in "0123456789abcdef" for c in preview.recipe_sha)
         or not preview.primary
         or preview.declared.get(preview.primary) != kind
         or len(set(s.id for s in preview.seats)) != len(preview.seats)

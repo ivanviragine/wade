@@ -197,7 +197,6 @@ def generate(plan: PlanRun) -> PlanInput | None:
                 plan.checkout,
             ):
                 raise DeliveryError("The planner did not finish. The checkout is preserved.")
-            runtime.read_interactive(plan, attempt)
             value = plan_input.take(plan)
         else:
             result = adapter.run_plan_session(
@@ -225,4 +224,5 @@ def generate(plan: PlanRun) -> PlanInput | None:
     except (PlanModeLaunchError, PlanSessionError) as exc:
         raise DeliveryError(f"Plan session stopped. {exc}") from exc
     finally:
+        runtime.read_interactive(plan, attempt)
         runtime.finish(plan, attempt)

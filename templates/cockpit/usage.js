@@ -92,7 +92,7 @@ export async function showReport(project, target, id) {
         section.append(el("summary", "", kind === "pr" ? "By pull request" : "By task"));
         const amount = n => n == null ? "Unknown" : dollars(Number(n));
         for (const r of receipts) {
-          const name = r.task ? r.task.provider + " · " + r.task.task_id
+          const name = r.task ? r.task.provider + " · " + r.task.scope + " · " + r.task.task_id
             : r.pr ? r.pr.repository + "#" + r.pr.number : label(r.bucket);
           const row = el("details", "usage-entry");
           row.append(el("summary", "", name + " · " + amount(r.reported_usd) + " reported"),
@@ -101,7 +101,8 @@ export async function showReport(project, target, id) {
             muted("Direct " + amount(r.direct_usd) + " · Panels " + amount(r.panel_usd) +
               " · Unsuccessful " + amount(r.unsuccessful_usd) + " · Retries " + amount(r.retry_usd)));
           for (const line of r.lines) row.append(muted([label(line.stage), line.actor, label(line.outcome),
-            amount(line.reported_usd), line.basis, line.reason].filter(Boolean).join(" · ")));
+            amount(line.reported_usd), line.basis, line.reason,
+            line.session_usd == null ? null : "Session only " + amount(line.session_usd)].filter(Boolean).join(" · ")));
           section.append(row);
         }
         target.append(section);

@@ -185,7 +185,7 @@ def _history(root: Path, receipt: native.MagooReview) -> native.History | None:
         if result.returncode == 2:
             result = _invoke(root, "report", str(receipt.run_id))
         row = native.History.model_validate_json(result.stdout, strict=True)
-    except (ValueError, subprocess.TimeoutExpired):
+    except (ValueError, DeliveryError, subprocess.TimeoutExpired):
         return None
     if (
         result.returncode

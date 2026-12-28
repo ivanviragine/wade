@@ -82,9 +82,34 @@ def stats_cmd(
                         literal(
                             f"  {line.stage} · {line.actor} · {line.outcome}"
                             f" · {_money(line.reported_usd)}"
+                            + (" · " + line.basis if line.basis else "")
                             + (" · " + line.reason if line.reason else "")
+                            + (
+                                f" · separate session {_money(line.session_usd)}"
+                                if line.session_usd is not None
+                                else ""
+                            )
                         )
                     )
+            for cohort in projection.deliveries:
+                typer.echo(
+                    literal(
+                        f"Delivered {cohort.day} UTC · {cohort.kind} · {cohort.complexity} · "
+                        f"{cohort.recipe}@{cohort.revision} · {', '.join(cohort.actors)}"
+                        f" · {cohort.basis}"
+                        f" · n={cohort.samples} · median {_money(cohort.median_usd)}"
+                        f" / {cohort.median_seconds:.1f}s"
+                        f" · p90 {_money(cohort.p90_usd)} / {cohort.p90_seconds:.1f}s"
+                        f" · {cohort.retries} retries · {cohort.reworked} reworked"
+                    )
+                )
+            if projection.excluded:
+                typer.echo(
+                    "Excluded from delivery comparisons · "
+                    + ", ".join(
+                        f"{n} {k.replace('_', ' ')}" for k, n in projection.excluded.items()
+                    )
+                )
             for gap in report.gaps:
                 typer.echo(literal(gap))
             return

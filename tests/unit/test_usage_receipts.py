@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -17,7 +18,7 @@ from wade.models.recipe import Participant
 from wade.models.review_panel import panel_usage
 from wade.models.run import Attempt
 from wade.services import outcomes, receipts, statistics
-from wade.services.delivery import comitia
+from wade.services.delivery import comitia, plan_runtime, runtime
 from wade.services.delivery.records import DeliveryError
 
 
@@ -84,6 +85,8 @@ def test_session_never_supplies_invocation_and_shared_attempt_counts_once(tmp_pa
     groups = receipts.project(report, "task")
     assert groups.reported_usd == Decimal(".18")
     assert groups.groups[0].reported_usd == 0
+    pending = next(line for line in groups.groups[0].lines if line.reported_usd is None)
+    assert pending.session_usd == 2 and pending.tokens == {"input_tokens": 3}
     assert groups.groups[1].reported_usd is None
     assert groups.groups[2].bucket == "shared" and groups.groups[2].direct == 1
 
@@ -178,3 +181,108 @@ def test_native_named_outputs_and_coverage(tmp_path: Path, monkeypatch, kind):
         read.return_value = answer.model_copy(update=change)
         with pytest.raises(DeliveryError):
             comitia._report(tmp_path, "comitia", checked, None)
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+def test_failed_planner_collects_one_bound_session(tmp_path, monkeypatch, terminal):
+    plan = SimpleNamespace(
+        recipe=SimpleNamespace(planner=Participant(tool="claude")),
+        attempts=[],
+        id="example",
+        checkout=tmp_path,
+        common=tmp_path,
+        root=tmp_path,
+        target=SimpleNamespace(revision="base"),
+        scope_digest="scope",
+    )
+    adapter = Mock(TOOL_ID="claude")
+    adapter.launch.return_value = 1
+    monkeypatch.setattr(plan_runtime.AbstractAITool, "get", lambda tool: adapter)
+    monkeypatch.setattr(plan_runtime, "instructions", lambda p: "example")
+    monkeypatch.setattr(plan_runtime.records, "save", Mock())
+    monkeypatch.setattr(plan_runtime.jobs, "current", lambda: terminal)
+    saved = Mock()
+    monkeypatch.setattr(api, "record_usage_attempt", saved)
+    usage = api.RunUsage(scope="session", source="native", reported_cost_usd=2, input_tokens=9)
+    monkeypatch.setattr(
+        api, "InteractiveUsage", lambda: SimpleNamespace(usage=usage), raising=False
+    )
+
+    def launch(*args):
+        code = runtime.interactive(plan, adapter)
+        if terminal:
+            return code
+        raise DeliveryError("failed")
+
+    monkeypatch.setattr(plan_runtime, "converse", launch)
+    monkeypatch.setattr(plan_runtime.terminal, "converse", launch)
+    with pytest.raises(DeliveryError):
+        plan_runtime.generate(plan)
+    (attempt,) = plan.attempts
+    assert attempt.outcome == "failed" and attempt.usage.input_tokens == 9
+    assert saved.call_args.args[0].usage.scope == "session"
+    assert statistics.price(outcomes._execution(attempt, None, False, {})) is None
+    attempt.usage = None
+    runtime.read_interactive(plan, attempt)
+    assert attempt.usage is None
+
+
+def test_delivery_comparison_excludes_partial_mixed_and_shared_work():
+    now = datetime.now(UTC)
+    records = []
+    calls = {}
+    for i in range(13):
+        # A frozen panel can provide the basis even on older Crossby installations.
+        sessions = panel_usage(
+            dict(
+                version=1,
+                owner="magoo",
+                segment="review",
+                run=i + 1,
+                revision=1,
+                frozen=True,
+                scope="invocation",
+                source="owner",
+                returned=2 if i == 10 else 1,
+                uncertain=0,
+                refused=0,
+                basis="mixed" if i == 11 else "list",
+                metrics={"reported_cost_usd": {"amount": str(i), "reported": 1, "unit": "USD"}},
+            ),
+            "magoo",
+            i + 1,
+        )
+        a = outcomes._execution(
+            Attempt(stage="pr_review", material="test", outcome="succeeded"), None, False, {}
+        )
+        calls[a.id] = a.model_copy(
+            update={"source": "panel", "actor": "magoo/fast (claude/sonnet)", "sessions": sessions}
+        )
+        records.append(
+            Sample(
+                id=str(i),
+                task=None,
+                kind="implementation",
+                recipe="quick",
+                revision="1",
+                complexity="medium",
+                planning="skip",
+                had_plan=False,
+                phase="published",
+                started=now,
+                elapsed_seconds=i * 10,
+                delivered=now,
+                draft=False,
+                interventions=0,
+                repairs=0,
+                attempts=(a.id,),
+                reviews=(),
+            )
+        )
+    records.append(records[-1].model_copy(update={"id": "duplicate"}))
+    data = receipts.project(statistics.compare(records, calls, []), "task")
+    (cohort,) = data.deliveries
+    assert cohort.samples == 10 and cohort.median_usd == Decimal("4.5") and cohort.p90_usd == 8
+    assert cohort.median_seconds == 45 and cohort.p90_seconds == 80
+    assert data.excluded == {"shared": 2, "incomplete": 1, "unknown_or_mixed_basis": 1}
+    assert data.reported_usd == sum(range(13))

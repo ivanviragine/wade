@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable
+from datetime import UTC, date
 from decimal import Decimal
+from statistics import median
 from typing import Literal
 
 from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.outcomes import Execution, Sample, Statistics
-from wade.models.receipts import Line, Receipt, Receipts
+from wade.models.receipts import DeliveryCohort, Line, Receipt, Receipts
+from wade.models.task import Complexity
 from wade.services.statistics import distinct, price
 
 _Key = TaskKey | PullRequestKey | Literal["shared", "unassigned"]
@@ -29,6 +32,7 @@ def _line(a: Execution, selected: set[str], choices: set[str]) -> Line:
         a.usage if a.usage and a.usage.scope == "invocation" and a.usage.source.strip() else None
     )
     source: str | None = a.source if direct else None
+    conflict = None
     reason = None
     reading = direct
     if a.fallback and a.fallback.scope == "invocation":
@@ -36,11 +40,17 @@ def _line(a: Execution, selected: set[str], choices: set[str]) -> Line:
             reading = a.fallback
             source = "local"
         elif amount is not None and a.fallback.reported_cost_usd not in (None, cost):
+            conflict = Decimal(str(a.fallback.reported_cost_usd))
             reason = "Local and shared prices differ. Using the shared reading."
-    basis = getattr(getattr(reading, "details", None), "cost_basis", None)
+    details = getattr(reading, "details", None)
+    basis = getattr(details, "cost_basis", None)
+    session = next((r for r in (a.usage, a.fallback) if r and r.scope == "session"), None)
     duration = a.provider_seconds
-    tokens = {}
-    if direct:
+    tokens: dict[str, int] = {}
+    session_tokens: dict[str, int] = {}
+    for candidate, dest in ((direct, tokens), (session, session_tokens)):
+        if not candidate:
+            continue
         for name in (
             "input_tokens",
             "output_tokens",
@@ -51,9 +61,11 @@ def _line(a: Execution, selected: set[str], choices: set[str]) -> Line:
             "cache_creation_tokens",
             "reasoning_tokens",
         ):
-            value = getattr(direct, name, getattr(getattr(direct, "details", None), name, None))
+            value = getattr(
+                candidate, name, getattr(getattr(candidate, "details", None), name, None)
+            )
             if value is not None:
-                tokens[name] = value
+                dest[name] = value
     if panel:
         source = "owner"
         if summary:
@@ -90,6 +102,13 @@ def _line(a: Execution, selected: set[str], choices: set[str]) -> Line:
         panel_calls=summary.eligible if summary else None,
         panel_priced=summary.metrics["reported_cost_usd"].reported if summary else None,
         tokens=tokens,
+        session_tokens=session_tokens,
+        session_usd=Decimal(str(session.reported_cost_usd))
+        if session and session.reported_cost_usd is not None
+        else None,
+        conflicting_usd=conflict,
+        observed_models=tuple(m.model for m in getattr(details, "models", ())),
+        provider=getattr(details, "provider", None),
         reason=reason,
         retry=a.retry,
         unselected=a.id in choices - selected,
@@ -141,6 +160,103 @@ def _receipt(
     )
 
 
+_DeliveryKey = tuple[date, str, Complexity, str, str, tuple[str, ...], str]
+
+
+def _deliveries(
+    report: Statistics, calls: dict[str, Execution]
+) -> tuple[tuple[DeliveryCohort, ...], dict[str, int]]:
+    """Compare confirmed deliveries, separately from the attempt-start spending view."""
+    grouped: dict[_DeliveryKey, list[tuple[Decimal, float, int, bool]]] = defaultdict(list)
+    excluded: Counter[str] = Counter()
+    links = Counter(
+        key for s in report.samples for key in {calls[k].panel_key or k for k in s.attempts}
+    )
+    for s in report.samples:
+        if not s.delivered or s.draft is not False:
+            excluded["draft_or_undelivered"] += 1
+            continue
+        if s.complexity is None or s.elapsed_seconds is None or not s.attempts:
+            excluded["missing_context"] += 1
+            continue
+        attempts = distinct([calls[k] for k in s.attempts])
+        if any(links[a.panel_key or a.id] > 1 for a in attempts):
+            excluded["shared"] += 1
+            continue
+        lines = [_line(a, set(), set()) for a in attempts]
+        amounts = [line.reported_usd for line in lines if line.reported_usd is not None]
+        if len(amounts) != len(lines) or any(
+            line.reason or line.outcome in ("running", "interrupted") for line in lines
+        ):
+            excluded["incomplete"] += 1
+            continue
+        bases = {line.basis for line in lines}
+        basis = bases.pop()
+        if bases or not basis or basis in {"unknown", "mixed"}:
+            excluded["unknown_or_mixed_basis"] += 1
+            continue
+        actors = tuple(
+            sorted(
+                {
+                    line.actor
+                    + (
+                        " → " + ", ".join(sorted(line.observed_models))
+                        if line.observed_models
+                        else ""
+                    )
+                    for line in lines
+                }
+            )
+        )
+        if any(
+            line.actor == "unknown" or ("/default" in line.actor and not line.observed_models)
+            for line in lines
+        ):
+            excluded["unknown_model"] += 1
+            continue
+        key: _DeliveryKey = (
+            s.delivered.astimezone(UTC).date(),
+            s.kind,
+            s.complexity,
+            s.recipe,
+            s.revision,
+            actors,
+            basis,
+        )
+        grouped[key].append(
+            (
+                sum(amounts, Decimal(0)),
+                s.elapsed_seconds,
+                sum(line.retry for line in lines),
+                any(r.revised for r in s.reviews),
+            )
+        )
+    rows = []
+    for (day, kind, complexity, recipe, revision, actors, basis), values in sorted(grouped.items()):
+        costs = sorted(v[0] for v in values)
+        elapsed = sorted(v[1] for v in values)
+        p90 = (9 * len(values) - 1) // 10  # nearest rank
+        rows.append(
+            DeliveryCohort(
+                day=day,
+                kind=kind,
+                complexity=complexity,
+                recipe=recipe,
+                revision=revision,
+                actors=actors,
+                basis=basis,
+                samples=len(values),
+                median_usd=median(costs),
+                p90_usd=costs[p90],
+                median_seconds=median(elapsed),
+                p90_seconds=elapsed[p90],
+                retries=sum(v[2] for v in values),
+                reworked=sum(v[3] for v in values),
+            )
+        )
+    return tuple(rows), dict(excluded)
+
+
 def project(report: Statistics, dimension: Literal["task", "pr"]) -> Receipts:
     owners: dict[str, set[_Key]] = defaultdict(set)
     samples: dict[_Key, list[Sample]] = defaultdict(list)
@@ -165,7 +281,10 @@ def project(report: Statistics, dimension: Literal["task", "pr"]) -> Receipts:
         _receipt(k, samples[k], items[k], selected, choices)
         for k in dict.fromkeys([*samples, *items])
     )
+    deliveries, excluded = _deliveries(report, calls)
     return Receipts(
+        deliveries=deliveries,
+        excluded=excluded,
         dimension=dimension,
         as_of=report.as_of,
         gaps=report.gaps,

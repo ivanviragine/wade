@@ -555,16 +555,23 @@ def report(view: Overview, alias: str, *, mark: str | None = None) -> Report:
     }
     attempts = {a.id: a for a in data.attempts}
     runs = [s for s in data.samples if s.id in visible]
+    tasks = receipts.project(data, "task")
+    scopes = {
+        name: f"scope {i}"
+        for i, name in enumerate(sorted({r.task.scope for r in tasks.groups if r.task}), 1)
+    }
     return Report(
         project=alias,
         at=data.as_of,
         totals=data.totals,
         receipts={
             "task": tuple(
-                r.model_copy(update={"task": r.task.model_copy(update={"scope": "local"})})
+                r.model_copy(
+                    update={"task": r.task.model_copy(update={"scope": scopes[r.task.scope]})}
+                )
                 if r.task
                 else r
-                for r in receipts.project(data, "task").groups
+                for r in tasks.groups
             ),
             "pr": receipts.project(data, "pr").groups,
         },

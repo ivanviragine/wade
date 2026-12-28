@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import Literal
 
@@ -9,6 +10,7 @@ from pydantic import AwareDatetime
 
 from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.recipe import Settings
+from wade.models.task import Complexity
 
 
 class Line(Settings):
@@ -27,6 +29,11 @@ class Line(Settings):
     panel_calls: int | None
     panel_priced: int | None
     tokens: dict[str, int]
+    session_tokens: dict[str, int]
+    session_usd: Decimal | None
+    conflicting_usd: Decimal | None
+    observed_models: tuple[str, ...]
+    provider: str | None
     reason: str | None
     retry: bool
     unselected: bool
@@ -59,9 +66,28 @@ class Receipt(Settings):
     lines: tuple[Line, ...]
 
 
+class DeliveryCohort(Settings):
+    day: date
+    kind: str
+    complexity: Complexity
+    recipe: str
+    revision: str
+    actors: tuple[str, ...]
+    basis: str
+    samples: int
+    median_usd: Decimal
+    p90_usd: Decimal
+    median_seconds: float
+    p90_seconds: float
+    retries: int
+    reworked: int
+
+
 class Receipts(Settings):
     dimension: Literal["task", "pr"]
     as_of: AwareDatetime
     gaps: tuple[str, ...]
     reported_usd: Decimal | None
     groups: tuple[Receipt, ...]
+    deliveries: tuple[DeliveryCohort, ...]
+    excluded: dict[str, int]
