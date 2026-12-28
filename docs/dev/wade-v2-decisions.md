@@ -1239,3 +1239,7 @@ of measurement availability. Comitia v2 binds the approved plan and one
 launch key to a local run so a lost response is recoverable after deleting
 the temporary file. A separate stable document origin supports rechecks
 on later revisions. Legacy reports retain their own path-based verifier.
+
+WADE requires Crossby 0.91.x for native usage details and interactive
+session capture. The lockfile and contract tests verify the published
+version. An individual tool can still omit a reading.

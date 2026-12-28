@@ -274,7 +274,7 @@ wheels = [
 
 [[package]]
 name = "crossby"
-version = "0.90.0"
+version = "0.91.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jsonschema" },
@@ -289,9 +289,9 @@ dependencies = [
     { name = "tomli-w" },
     { name = "typer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/55/d0/ab642f56c82bacb9e7e052d30003623cd53b974ea09df853f120430fa6b8/crossby-0.90.0.tar.gz", hash = "sha256:13c199fe16a7b93bd196141ac00922e7455308263d7519a68ac3f085fe0dd2e5", size = 3904107, upload-time = "2026-12-21T23:49:34.41Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e3/f6/c5f9264d1d4b5d3948648b214c12e7efb208833bc35aac7a17b6ce3a215d/crossby-0.91.0.tar.gz", hash = "sha256:0be9915d91f2dca20d51e2f96bdf699c71597c8179e1a1cbebcdb55d35a0491c", size = 3931945, upload-time = "2026-12-28T10:34:55.867Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b0/30/eab194d394951802fa589425e322e93dd9ec1b3e0f97e0140c203e62900a/crossby-0.90.0-py3-none-any.whl", hash = "sha256:935c732cae03ffe95861bd423dd824c09593403ee1e631507b3637200d6009c3", size = 886280, upload-time = "2026-12-21T23:49:32.704Z" },
+    { url = "https://files.pythonhosted.org/packages/bc/f7/c5a8701761e39e4acdd2369a2409340f24748ad4a41d7d606e3de8939838/crossby-0.91.0-py3-none-any.whl", hash = "sha256:ff2b3f621e8ae01eac7641b23ee7cbd5053aa7e69355d326a9b2b43c20c6a42b", size = 894716, upload-time = "2026-12-28T10:34:53.98Z" },
 ]
 
 [[package]]
@@ -1440,7 +1440,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "crossby", specifier = ">=0.90.0,<0.91.0" },
+    { name = "crossby", specifier = ">=0.91.0,<0.92.0" },
     { name = "httpx", specifier = ">=0.27,<1.0" },
     { name = "markdown-it-py", specifier = ">=4.2,<5" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.14" },
