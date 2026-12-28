@@ -25,6 +25,12 @@ describes discovery and ownership.
 `services/personal_skills.py` renders the skill and shortcuts with the
 selected installation. Keep command names and shell quoting correct for a
 Python path with spaces. Preserve user edits on updates and removal.
+Codex uses each command's `statusMessage` as its title in `/hooks`.
+Claude Code displays the same text while the hook runs. Cursor uses
+flat command entries with a timeout.
+Refreshing with `wade activity on` or registering again updates the
+recorded interpreter and upgrades unnamed WADE entries. Keep unrelated
+handlers in order, and leave hook trust to Codex and the developer.
 The `repo add` confirmation covers the proposed personal files. `--no-hooks`
 keeps the skill offer. A project needs its own settings for managed delivery.
 The cockpit's **Activity & skill** panel uses the same registration and
