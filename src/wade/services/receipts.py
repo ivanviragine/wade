@@ -94,6 +94,7 @@ def _line(a: Execution, selected: set[str], choices: set[str]) -> Line:
         target=a.target,
         base=a.base,
         panel=panel,
+        magoo=a.magoo,
         reported_usd=amount,
         source=source,
         basis=basis,

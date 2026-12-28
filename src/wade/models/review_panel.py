@@ -45,13 +45,11 @@ class Measurement(BaseModel):
     unit: str
 
 
-class Summary(BaseModel):
+class Measurements(BaseModel):
     version: Literal[1]
     owner: Literal["magoo", "comitia"]
-    segment: Literal["review", "panel"]
     run: int = Field(gt=0)
     revision: int = Field(ge=0)
-    frozen: bool
     scope: Literal["invocation"]
     source: Literal["owner"]
     returned: int = Field(ge=0)
@@ -65,16 +63,23 @@ class Summary(BaseModel):
         return self.returned + self.uncertain if self.uncertain is not None else None
 
     @model_validator(mode="after")
-    def consistent(self) -> Summary:
+    def consistent(self) -> Measurements:
         cost = self.metrics.get("reported_cost_usd")
-        if not cost or cost.unit != "USD" or not self.frozen:
-            raise ValueError("Expected frozen owner usage in USD")
+        if not cost or cost.unit != "USD":
+            raise ValueError("Expected owner usage in USD")
         for metric in self.metrics.values():
             if metric.reported > self.returned or bool(metric.reported) != (
                 metric.amount is not None
             ):
                 raise ValueError("Inconsistent measurement coverage")
         return self
+
+
+class Summary(Measurements):
+    """Only a sealed owner total can supply a session price."""
+
+    segment: Literal["review", "panel"]
+    frozen: Literal[True]
 
 
 class Sessions(BaseModel):
