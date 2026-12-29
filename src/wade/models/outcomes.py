@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-from crossby.models.usage_history import RunUsage
+from crossby.models.usage_history import RunUsage, UsageAttempt
 from pydantic import AwareDatetime, Field
 
 from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.magoo_usage import ReviewDetails
 from wade.models.recipe import Settings, Stage
-from wade.models.review_panel import Sessions
+from wade.models.review_panel import Sessions, Signals
 from wade.models.task import Complexity
 
 
@@ -33,6 +33,8 @@ class Execution(Settings):
     blockers: int = 0
     advisory: int = 0
     source: Literal["crossby", "local", "panel", "missing"]
+    link: tuple[str, str, str | None] | None = Field(None, exclude=True)
+    signals: Signals | None = Field(None, exclude=True)
     retry: bool = Field(False, exclude=True)
     provider_seconds: float | None = Field(None, exclude=True)
     fallback: RunUsage | None = Field(None, exclude=True)
@@ -68,6 +70,7 @@ class Downstream(Settings):
 
 
 class Sample(Settings):
+    title: str | None = Field(None, exclude=True)
     id: str
     kind: str
     task: TaskKey | None
@@ -120,6 +123,7 @@ class Comparison(Counts):
 
 
 class Statistics(Settings):
+    owner_calls: tuple[UsageAttempt, ...] = Field((), exclude=True)
     as_of: AwareDatetime
     gaps: tuple[str, ...]
     totals: Counts

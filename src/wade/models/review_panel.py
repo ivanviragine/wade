@@ -114,3 +114,59 @@ def panel_usage(value: object, owner: str, run: int) -> Sessions | None:
         )
     except (ValueError, OverflowError):
         return None
+
+
+class Subset(BaseModel):
+    returned: int = Field(strict=True, ge=0)
+    uncertain: int | None = Field(strict=True, ge=0)
+    reported: int = Field(strict=True, ge=0)
+    amount: Decimal | None = Field(ge=0, allow_inf_nan=False)
+    unit: Literal["USD"]
+
+
+class Signals(BaseModel):
+    """Count-only context. Extra owner text and identities are discarded."""
+
+    version: Literal[1]
+    owner: Literal["magoo", "comitia"]
+    run: int = Field(strict=True, gt=0)
+    revision: int = Field(strict=True, ge=0)
+    new_open: int = Field(strict=True, ge=0)
+    rechecked: int = Field(strict=True, ge=0)
+    still_open: int = Field(strict=True, ge=0)
+    resolved: int = Field(strict=True, ge=0)
+    material_changed: bool | None = Field(None, strict=True)
+    files: int | None = Field(None, strict=True, ge=0)
+    prior_files: int | None = Field(None, strict=True, ge=0)
+    decisions: int | None = Field(None, strict=True, ge=0)
+    missing_turns: int | None = Field(None, strict=True, ge=0)
+    disagreements: int | None = Field(None, strict=True, ge=0)
+    corroborated_open: int | None = Field(None, strict=True, ge=0)
+    unsuccessful: Subset
+    retries: Subset
+
+
+def panel_signals(value: object, sessions: Sessions | None) -> Signals | None:
+    summary = sessions.summary if sessions else None
+    if not summary:
+        return None
+    try:
+        info = Signals.model_validate(value)
+        if (info.owner, info.run, info.revision) != (summary.owner, summary.run, summary.revision):
+            return None
+        if info.resolved + info.still_open > info.rechecked:
+            return None
+        price = summary.metrics["reported_cost_usd"]
+        for part in (info.unsuccessful, info.retries):
+            if (
+                part.returned > summary.returned
+                or part.reported > min(price.reported, part.returned)
+                or bool(part.reported) != (part.amount is not None)
+                or (
+                    part.amount is not None and (price.amount is None or part.amount > price.amount)
+                )
+            ):
+                return None
+        return info
+    except ValueError:
+        return None

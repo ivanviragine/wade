@@ -10,8 +10,10 @@ import typer
 from wade.cli.activity import personal_errors
 from wade.cli.daily import Json, Offline
 from wade.cli.scopes import Repo
+from wade.models.insights import Insights
 from wade.models.magoo_usage import Activity, ReviewDetails
 from wade.models.outcomes import Counts
+from wade.services import insights as analysis
 from wade.services import outcomes, receipts
 from wade.ui.console import literal
 
@@ -79,12 +81,79 @@ def _magoo(info: ReviewDetails) -> None:
         _activity(f"Discussion at revision {later.revision} (excluded)", later)
 
 
+def _explain(data: Insights) -> None:
+    typer.echo(
+        f"Smart stats by {data.dimension} · {_money(data.reported_usd)} reported · "
+        f"{_money(data.estimated_usd)} estimated separately"
+    )
+    typer.echo(f"{data.unknown_direct} direct unknown · {data.incomplete_panels} incomplete panels")
+    if data.snapshot_at:
+        typer.echo(f"Crossby estimate snapshot · {data.snapshot_at.isoformat()}")
+    if data.owner_usage:
+        typer.echo("Separate Crossby activity · may include the same panels")
+        for owner in data.owner_usage:
+            typer.echo(
+                literal(
+                    f"  {owner.app}/{owner.tool} · {owner.priced}/{owner.calls} priced · "
+                    f"{_money(owner.reported_usd)} reported · "
+                    f"{_money(owner.estimated_usd)} estimated · "
+                    f"{owner.unsuccessful} unsuccessful ({_money(owner.failed_usd)})"
+                )
+            )
+    if not data.work:
+        typer.echo(
+            "No visible WADE runs. For other tools use crossby stats --all-projects --insights."
+        )
+    for work in data.work:
+        typer.echo(
+            literal(
+                f"{work.name} · {work.title or work.category} · {work.category} · "
+                f"{_money(work.reported_usd)} reported · {_money(work.estimated_usd)} estimated"
+            )
+        )
+        typer.echo(
+            f"  Review {_money(work.review_usd)} · Implementation {_money(work.implementation_usd)}"
+            f" · {work.retries} retries ({_money(work.retry_usd)})"
+            f" · {work.unsuccessful} unsuccessful ({_money(work.unsuccessful_usd)})"
+        )
+        for d in work.drivers:
+            typer.echo(
+                literal(
+                    f"    {d.stage} · {d.actor} · {d.priced}/{d.attempts} fully priced · "
+                    f"{_money(d.reported_usd)} reported ({d.basis or 'unknown basis'})"
+                    f" · {_money(d.estimated_usd)} estimated"
+                )
+            )
+        for panel in work.panels:
+            if info := panel.outcomes:
+                typer.echo(
+                    f"    {info.owner} #{info.run} · {info.new_open} new open · "
+                    f"{info.rechecked} rechecked · {info.resolved} resolved · "
+                    f"{info.still_open} still open"
+                )
+    for f in data.forecasts:
+        typer.echo(
+            literal(
+                f"{f.category} · {f.complexity} · {f.recipe} · {f.basis} · n={f.samples} · "
+                f"median {_money(f.median_usd)} · p90 {_money(f.p90_usd)} · {f.reworked} reworked"
+            )
+        )
+    if not data.forecasts:
+        typer.echo("A forecast needs three comparable, fully priced non-draft deliveries.")
+    for gap in data.gaps:
+        typer.echo(literal(gap))
+
+
 def stats_cmd(
     repo: Repo = None,
     offline: Offline = False,
     as_json: Json = False,
     by_task: bool = False,
     by_pr: bool = False,
+    insights: Annotated[
+        bool,
+        typer.Option("--insights", help="Explain task costs, retries and comparable deliveries."),
+    ] = False,
     refresh_magoo: Annotated[
         bool,
         typer.Option(
@@ -101,9 +170,18 @@ def stats_cmd(
             raise typer.BadParameter(
                 "Use --refresh-magoo with --by-task or --by-pr and without --offline."
             )
-        report = outcomes.collect(repo, offline=offline, refresh_magoo=refresh_magoo)
-        if by_task or by_pr:
-            projection = receipts.project(report, "task" if by_task else "pr")
+        report = outcomes.collect(
+            repo, offline=offline, refresh_magoo=refresh_magoo, owner_history=insights
+        )
+        if by_task or by_pr or insights:
+            projection = receipts.project(report, "pr" if by_pr else "task")
+            if insights:
+                evidence = analysis.project(report, projection)
+                if as_json:
+                    typer.echo(evidence.model_dump_json())
+                else:
+                    _explain(evidence)
+                return
             if as_json:
                 typer.echo(projection.model_dump_json())
                 return

@@ -341,3 +341,21 @@ def test_settings_of_a_replaced_checkout_stay_out(project: Path) -> None:
     assert "private-name" in ask_chat._recipes({"demo": known}, None)["demo"]
     moved = known.model_copy(update={"common_dir": project.parent / "elsewhere"})
     assert not ask_chat._recipes({"demo": moved}, None)
+
+
+def test_usage_question_and_scoped_stats_lookup(project, monkeypatch):
+    ask = Mock(
+        side_effect=[reply(), reply(lookup={"project": "@stats/demo", "task": "008"}), reply()]
+    )
+    monkeypatch.setattr(api, "ask", ask)
+    with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.attended = True
+        tab.post("/api/today").raise_for_status()
+        tab.post(
+            "/api/chat", json=TURN | {"page": {"name": "Usage", "project": "demo"}}
+        ).raise_for_status()
+        tab.post("/api/chat", json=TURN).raise_for_status()
+    first, _, lookup = [call.args[0].prompt for call in ask.call_args_list]
+    assert '"stats": {"demo":' in first and '"unknown_direct"' in first
+    assert "Local stats lookup" in lookup and '"work": []' in lookup
+    assert "Confidential." not in lookup and str(project) not in lookup

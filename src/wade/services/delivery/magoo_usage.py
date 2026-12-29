@@ -8,7 +8,7 @@ from typing import get_args
 
 from wade.models.magoo import History
 from wade.models.magoo_usage import Activity, Estimate, Impact, Phase, ReviewDetails, Segment
-from wade.models.review_panel import Sessions, Summary
+from wade.models.review_panel import Sessions, Summary, panel_signals
 
 _UNITS = {
     "reported_cost_usd": "USD",
@@ -90,6 +90,7 @@ def details(row: History, sessions: Sessions) -> ReviewDetails:
     review = sessions.summary
     assert review and review.owner == "magoo" and review.run == row.run
     result = ReviewDetails(run=review.run, revision=review.revision)
+    result.signals = panel_signals(row.insights_v1, sessions)
     if isinstance(row.phases, dict):
         for phase in get_args(Phase):
             if item := _activity(row.phases.get(phase), review, phase):

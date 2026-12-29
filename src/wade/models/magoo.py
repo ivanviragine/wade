@@ -121,6 +121,7 @@ class History(BaseModel):
     prior: int | None
     target: Target
     usage_summary_v1: object = None
+    insights_v1: object = None
     usage: object = None
     phases: object = None
     preview: object = None

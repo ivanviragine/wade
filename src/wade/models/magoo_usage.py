@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from wade.models.review_panel import Measurement, Measurements
+from wade.models.review_panel import Measurement, Measurements, Signals
 
 Count = Annotated[int, Field(strict=True, ge=0)]
 Phase = Literal[
@@ -78,4 +78,5 @@ class ReviewDetails(BaseModel):
     phases: dict[Phase, Activity] = {}
     preview: Estimate | None = None
     impact: Impact | None = None
+    signals: Signals | None = Field(None, exclude_if=lambda v: v is None)
     follow_up: Activity | None = None

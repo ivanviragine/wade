@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from wade.models.review_panel import Disagreement, Sessions
+from wade.models.review_panel import Disagreement, Sessions, Signals
 
 
 class Recipes(BaseModel):
@@ -120,6 +120,7 @@ class LinkedReport(BaseModel):
     failures: tuple[object, ...]
     disagreements: tuple[Disagreement, ...]
     usage_summary_v1: object = None
+    insights_v1: object = None
 
 
 class ComitiaReview(Preview):
@@ -131,4 +132,5 @@ class ComitiaReview(Preview):
     status: str | None = None
     disagreements: tuple[Disagreement, ...] = ()
     findings: tuple[Finding, ...] = ()
+    signals: Signals | None = Field(None, exclude_if=lambda v: v is None)
     sessions: Sessions | None = None

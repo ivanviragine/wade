@@ -11,10 +11,13 @@ from pydantic import AwareDatetime, Field
 from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.magoo_usage import ReviewDetails
 from wade.models.recipe import Settings
+from wade.models.review_panel import Signals
 from wade.models.task import Complexity
 
 
 class Line(Settings):
+    link: tuple[str, str, str | None] | None = Field(None, exclude=True)
+    signals: Signals | None = Field(None, exclude=True)
     stage: str
     actor: str
     outcome: str

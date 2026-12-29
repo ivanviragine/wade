@@ -17,6 +17,7 @@ from wade.models.cockpit_projects import ProjectPanel
 from wade.models.comment_advice import Suggestion
 from wade.models.continuity import PullRequestKey, Recovery
 from wade.models.daily import Action, ReportLine, Standup, TrackerReading, Work
+from wade.models.insights import Insights
 from wade.models.job import MOST_FINDINGS, Answer, Fact, FollowUp, JobState, Question
 from wade.models.outcomes import Counts, Review
 from wade.models.published import ReviewSignal
@@ -341,6 +342,7 @@ class Report(Settings):
     project: Alias
     at: AwareDatetime
     totals: Counts
+    insights: Insights | None = None
     receipts: dict[str, tuple[Receipt, ...]] = Field(default_factory=dict)
     usage: Usage
     run_usage: dict[str, Usage]

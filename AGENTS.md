@@ -84,6 +84,11 @@ matching `uv.lock` and `tests/unit/test_skills/test_crossby_contract.py`.
 WADE owns its task, method, review and delivery receipts. Usage cannot
 certify review. Keep packages usable from an installed wheel and sdist.
 
+`services/insights.py` explains visible receipts for stats, Usage and Ask.
+Keep estimates separate from evidence and exclude raw attempt links from
+public JSON. Revalidate registrations for chat lookups. The owner activity
+view overlaps panel totals and cannot supply a task association.
+
 ### Identity and evidence
 
 - **Task IDs are exact strings**: never `int()`, case-fold, or substring-match a provider task ID. Branch/path identity goes through `utils/task_identity.py` (`idv1_` codec), which also rejects anchored path IDs (absolute, `./`, `../`, `~/`) reserved for plan-file targets. Task-body references go through `models/task.py` (`format_task_ref`/`parse_task_refs`), and PR references through `TaskReference` built from the configured provider — only GitHub tasks get `#N`/closing keywords. See `docs/dev/architecture.md` ("Task identity and references").

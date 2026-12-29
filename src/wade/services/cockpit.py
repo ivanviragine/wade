@@ -52,6 +52,7 @@ from wade.services import (
     daily_delivery,
     daily_views,
     editors,
+    insights,
     outcomes,
     patches,
     personal,
@@ -546,7 +547,7 @@ def report(view: Overview, alias: str, *, mark: str | None = None) -> Report:
     current = repo_groups.mark([project])
     if current != view.marks.get(alias) or (mark is not None and current != mark):
         raise personal.PersonalError("Repository changed. Refresh and try again.")
-    data = outcomes.collect(str(project.root), offline=view.offline)
+    data = outcomes.collect(str(project.root), offline=view.offline, owner_history=True)
     visible = {
         row.delivery.run_id
         for card in view.cards
@@ -564,6 +565,7 @@ def report(view: Overview, alias: str, *, mark: str | None = None) -> Report:
         project=alias,
         at=data.as_of,
         totals=data.totals,
+        insights=insights.project(data, tasks),
         receipts={
             "task": tuple(
                 r.model_copy(

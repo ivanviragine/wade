@@ -24,7 +24,7 @@ from wade.models.comitia import (
     Recipes,
     Report,
 )
-from wade.models.review_panel import Refusal, panel_usage
+from wade.models.review_panel import Refusal, panel_signals, panel_usage
 from wade.models.run import Assessment, Attempt, Finding, PlanRun
 from wade.services import approval, jobs, requirements
 from wade.services.delivery import records, runtime, terminal
@@ -455,6 +455,7 @@ def _linked_report(
     receipt.run_id = report.run
     receipt.status = report.status
     receipt.sessions = panel_usage(report.usage_summary_v1, "comitia", report.run)
+    receipt.signals = panel_signals(report.insights_v1, receipt.sessions)
     receipt.disagreements = report.disagreements
     if (
         report.status != "done"

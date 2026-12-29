@@ -1613,12 +1613,67 @@ Only explicit `standup --plan` entries become commitments.
 
 ```bash
 wade stats
+wade stats --insights --offline
+wade stats --insights --by-pr --json
 wade stats --by-task --offline
 wade stats --by-pr --json
 wade stats --by-pr --refresh-magoo
 wade stats --repo payments --offline
 wade stats --json
 ```
+
+### Smart stats
+
+Open **Usage → Smart stats** in `wade ui`. Expand a task for the writers,
+models and review rounds behind its cost. **Ask WADE about costs** prepares
+an editable question. Try “Which bug fixes spent more on review than
+implementation?” or “What would a similar refactor cost?” You can also
+ask in `wade ask`. Reading the report starts no model. Chat uses the selected
+assistant when you send the question.
+
+WADE groups saved task titles by the first recognizable English work cue.
+Ask can interpret the title alongside the stages, complexity, retries,
+alternatives and outcomes. The cockpit uses local history for chat and
+sends a bounded selection of visible titles and cost summaries. It omits
+tracker scope paths, provider attempt IDs and raw journals. The CLI and
+cockpit show all visible receipts. A PR and its task can cover the same work.
+
+Forecasts require at least three fully priced, non-draft implementation
+deliveries with the same category, complexity, recipe revision, routes and
+price basis. Shared work, multiple runs and incomplete evidence stay outside
+these estimates. A lower historical median is a scenario. Check rework,
+input changes and PR outcomes before switching recipes. A resolution alone
+cannot prove a review caused the fix.
+
+The separate Crossby activity view also covers Magoo and Comitia calls
+without a WADE delivery. It can overlap panel costs and is withheld when
+local project exclusions apply. New owner reports add rechecks, changed
+review inputs, panel retry costs, decisions and disagreements when available.
+
+#### Subscription estimates
+
+With a Crossby build supporting `--estimate-members`, put your actual plan
+figures in a personal JSON file. For example, if you attribute 40 percent
+of a $20 fee to tracked Codex usage for this exact period, use
+
+```json
+[{"tool":"codex","start":"2026-12-01","end":"2027-01-01","fee_usd":20,"used_percent":40}]
+```
+
+Save the private export outside your repositories. Regenerate it after
+adding usage or changing plans. Omit `--plans` for historical estimates only.
+
+```sh
+mkdir -p ~/.wade
+(umask 077 && crossby stats --all-projects --insights --plans ~/plans.json --estimate-members --json > ~/.wade/usage-estimates.json)
+```
+
+Crossby allocates the specified share by tokens, elapsed time or calls
+across that period before filtering. Use the same time window for usage
+and price. Never use a rolling five-hour reading as monthly consumption.
+WADE matches the snapshot to verified direct calls or independent owner
+activity. It leaves reported costs intact and never applies estimates to
+panel totals, forecasts or approvals. Delete the snapshot to disable it.
 
 With Magoo 0.24.0, expand a **Magoo review** under **Usage → By task** or
 **By pull request**, or use either breakdown above. Each phase shows its
