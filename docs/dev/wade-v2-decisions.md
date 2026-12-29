@@ -1359,3 +1359,24 @@ Treat parent and subtask indicators as independent display facts so nested
 tasks can match both filters. Do not expose related IDs or use a partial
 list to decide that a task is safe to close. Include ClickUp subtasks in
 browsing without changing the lists used for planning or branch links.
+
+## Conversational first launch and personal preferences
+
+Opus 5.6 recommended keeping detection and approval in WADE. The model
+gets a small setup summary and explains one decision at a time. A separate
+instance of the existing editor keeps the draft usable during a slow or
+failed reply. Buttons handle known suggestions, GitHub reads, ClickUp
+discovery and review. Keeping the token in the private directory picker
+avoids giving the model or a saved job access to it.
+
+The checkout and global files accept a narrow set of personal preferences.
+A checkout can override the delivery tool without changing a teammate's
+settings. Only global defaults seed a new draft's reviewers or recipe
+mappings, since changing those on an existing target would silently change
+review behavior. Show the complete shared file, and ask separately before
+remembering a tool. Bind settings previews to both private files so another
+tab cannot silently change an inherited choice during approval.
+
+A browser walkthrough caught the main navigation's height rule hiding the
+tracker form in chat. Scope the step controls to the drawer and check the
+picker is in the initial viewport.

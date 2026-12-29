@@ -15,6 +15,7 @@ from pathlib import Path
 
 import httpx
 
+from wade.config.loader import ConfigError
 from wade.git.checkout import is_github_repository, snapshot
 from wade.git.repo import GitError
 from wade.models.activity import Exclusions, Registration
@@ -28,7 +29,7 @@ from wade.providers import daily as sources
 from wade.providers.clickup import ClickUpProvider, MissingClickUpTokenError
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
-from wade.services import associations, board_status, personal, status_hints
+from wade.services import associations, board_status, personal, status_hints, user_defaults
 from wade.services.approval import confirm_action
 from wade.services.continuity import task_key, task_scope
 from wade.utils import safe_state
@@ -55,9 +56,17 @@ _TIMEOUTS = (TimeoutError, subprocess.TimeoutExpired, httpx.TimeoutException)
 GitHubPages = dict[str, Feed | str]
 
 
-def refresh_seconds(source: ProviderID) -> int:
-    """Only the operator's environment controls network waits, never a checkout."""
+def refresh_seconds(source: ProviderID, root: Path | None = None) -> int:
+    """Environment, then private checkout and personal limits. Never a shared policy."""
     name = f"WADE_{source.value.upper()}_TIMEOUT_SECONDS"
+    if name not in os.environ and source in (ProviderID.GITHUB, ProviderID.CLICKUP):
+        with suppress(ConfigError, ValueError, GitError, OSError):
+            layers = user_defaults.read(root)
+            return (
+                getattr(layers.checkout.timeouts, source.value)
+                or getattr(layers.everywhere.timeouts, source.value)
+                or DEFAULT_SECONDS
+            )
     try:
         seconds = int(os.environ.get(name, DEFAULT_SECONDS))
     except ValueError:
@@ -65,8 +74,9 @@ def refresh_seconds(source: ProviderID) -> int:
     return seconds if 1 <= seconds <= 120 else DEFAULT_SECONDS
 
 
-def deadline_for(source: ProviderID) -> float:
-    return time.monotonic() + refresh_seconds(source)
+def deadline_for(source: ProviderID, root: Path | None = None) -> float:
+    seconds = refresh_seconds(source, root)
+    return time.monotonic() + seconds
 
 
 def _failure(error: Exception) -> str:
@@ -245,7 +255,9 @@ def link(
                 "Choose a tracker with wade repo add . --provider markdown or "
                 "--provider clickup --team-id WORKSPACE --list-id LIST."
             )
-        task = read_one(project, tracker, place, task_id, rules, deadline_for(tracker.name))
+        task = read_one(
+            project, tracker, place, task_id, rules, deadline_for(tracker.name, project.root)
+        )
         if not associations.permitted(task, rules):
             raise personal.PersonalError(
                 "Cannot verify eligibility under task and list exclusions."
@@ -300,7 +312,7 @@ def link(
                     project.root,
                     tracker.status_board,
                     (linked,),
-                    deadline_for(ProviderID.GITHUB),
+                    deadline_for(ProviderID.GITHUB, project.root),
                 )
             status_hints.observe(project.common_dir, linked, tracker, None, allow_edits=True)
     return after
@@ -391,7 +403,7 @@ def _linked_batches(
             # A ClickUp/Markdown tracker can have a historical link to a PR.
             # Only GitHub pays for that read. Its page is reused below.
             start = time.monotonic()
-            end = deadline_for(ProviderID.GITHUB) if limit is None else limit
+            end = deadline_for(ProviderID.GITHUB, facts.project.root) if limit is None else limit
             github_pages[repo] = sources.github(repo, end, since=facts.since)
             if limit is None:
                 deadline += time.monotonic() - start
@@ -457,7 +469,7 @@ def refresh(
         )
     if not skip:
         # Local inspection and other tracker reads have finished before this clock starts.
-        deadline = deadline_for(source) if limit is None else limit
+        deadline = deadline_for(source, project.root) if limit is None else limit
         try:
             # Clones can reuse this invocation's public GitHub observation.
             # Additional linked tasks and exclusions remain per registration.

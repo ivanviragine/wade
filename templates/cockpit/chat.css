@@ -90,3 +90,35 @@
   .composer {padding:9px}
   #chat-question {padding:5px 1px; min-height:40px}
 }
+
+/* Guided first run shares the chat sheet and resize handle with everyday conversations. */
+#chat.setting-up :is(#chat-new,#chat-tools,#chat-scroll,#chat-compose) {display:none}
+.setup-head,.setup-steps {display:flex; align-items:center; flex-wrap:wrap; gap:8px}
+.setup-head {padding:0 var(--side) 14px; border-bottom:1px solid var(--line); overflow-wrap:anywhere}
+.setup-head .muted {margin-left:auto; font-size:13px}
+.setup-scroll {overflow:auto; overscroll-behavior:contain; padding:16px var(--side); scroll-padding:12px}
+.setup-messages {display:grid; grid-template-columns:minmax(0,1fr); gap:14px; line-height:1.5}
+.setup-messages .secondary {margin-top:10px}
+.setup-steps {margin:16px 0; gap:4px}
+#chat .setup-steps button {padding:6px 9px; border-radius:8px; font-size:13px}
+.setup-steps [aria-current] {background:var(--leaf); color:var(--teal)}
+.setup-card.settings {display:block}
+.setup-card .form-panel {padding:16px; gap:12px}
+.setup-next {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-top:16px}
+.setup-next:empty {display:none}
+.setup-next .primary {margin-left:auto}
+.setup-card .form-stack {gap:10px}
+.setup-card .form-heading h2 {font-size:16px}
+.setup-card .form-grid {overflow-wrap:anywhere}
+.setup-card .settings-content {gap:12px}
+.setup-card .settings-body {min-width:0; container-type:inline-size}
+.setup-card .form-pair {grid-template-columns:repeat(auto-fit,minmax(min(100%,224px),1fr))}
+.setup-compose {padding:8px var(--side) 14px}
+.setup-compose textarea {display:block; width:100%; resize:none; min-height:44px; line-height:1.4; outline:0}
+.setup-compose [role=status] {font-size:13px; color:var(--muted)}
+.setup-compose .between {gap:12px}
+.setup-compose .primary {min-height:34px}
+@media(max-height:660px) {
+  .setup-compose {padding-block:6px}
+  .setup-compose textarea {height:38px; min-height:38px}
+}

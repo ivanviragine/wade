@@ -197,6 +197,16 @@ approved settings, then `services/delivery_preview.py` to select work.
 Keep `config/recipes.py` free of network and filesystem access.
 Route configuration reads, previews and confirmations through
 `services/preferences.py`. Only `project_setup` writes the approved file.
+Use `services/user_defaults.py` for private, typed preferences. Keep
+`~/.wade/config.yml` and ignored `.wade.local.yml` separate from project
+policy and bind both to settings previews. Local choices can select the
+delivery assistant and refresh limits. Only a new shared draft may take
+starter recipe mappings and reviewers from global preferences.
+Use `services/ask_chat.py` for native setup turns. Render the browser
+section of the shipped skill and pass bounded facts only. Keep tracker
+responses, commands, paths and credential fields out of the prompt. Check
+the opened checkout and missing file around each call. A suggestion can
+edit the tab's draft only on a click. Use a settings job for each save.
 Use `services/setup_session.py` for the attended first-run terminal.
 Render the setup section of the shipped skill without installing anything.
 The session ID identifies a draft only. Recheck the missing configuration

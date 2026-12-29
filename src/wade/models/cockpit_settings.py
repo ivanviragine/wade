@@ -11,6 +11,7 @@ from pydantic import Field, JsonValue, SecretStr, StrictBool, TypeAdapter
 from wade.models.activity import Alias
 from wade.models.ask import AskChoice
 from wade.models.config import ProviderID
+from wade.models.defaults import Defaults, Layers, Scope
 from wade.models.magoo import RecipeInfo
 from wade.models.preferences import Configuration, DirectoryQuery, ToolChoices
 from wade.models.project import StatusBoard
@@ -42,6 +43,8 @@ class Workspace(Settings):
 
 class Editor(Settings):
     config: Configuration
+    layers: Layers
+    repository: str | None = None
     choices: dict[AIToolID, ToolChoices]
     branches: tuple[str, ...]
     profiles: tuple[str, ...]  # Comitia recipes
@@ -69,6 +72,8 @@ class SetupSuggestion(Settings):
     project: ProjectKey | None = None
     mark: str | None = None
     name: str | None = None
+    preferred: AskChoice | None = None
+    terminal: bool = False
     revision: str | None = None
     choices: dict[AIToolID, ToolChoices] = Field(default_factory=dict)
 
@@ -77,6 +82,23 @@ class GuideSetup(Selection):
     action: Literal["guide"]
     revision: str = Field(pattern=r"^[a-f0-9]{64}$")
     choice: AskChoice
+
+
+class SaveDefaults(Selection):
+    action: Literal["save_defaults"]
+    scope: Scope
+    values: Defaults
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class CheckGitHub(Selection):
+    action: Literal["check_github"]
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class GitHubAccess(Settings):
+    state: Literal["ready", "missing", "auth", "origin", "access", "timeout", "failed"]
+    message: str
 
 
 class Inspect(Selection):
@@ -143,6 +165,8 @@ class Register(Selection):
 Request = Annotated[
     ListProjects
     | Inspect
+    | SaveDefaults
+    | CheckGitHub
     | SetupHint
     | GuideSetup
     | LookupClickUp
@@ -164,7 +188,7 @@ class SetupOperation(Settings):
     root: Path
     common_dir: Path
     alias: Alias | None
-    request: ApplySettings | Register | GuideSetup
+    request: ApplySettings | Register | GuideSetup | SaveDefaults
 
 
 class StatusRequest(Settings):

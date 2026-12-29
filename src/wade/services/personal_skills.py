@@ -69,11 +69,19 @@ def _render(host: Host, intent: str) -> bytes:
     return text.replace("{command}", command).encode()
 
 
+def browser_setup_skill() -> str:
+    """Share the browser guidance without sending terminal commands or installation paths."""
+    text = (get_templates_dir() / "personal" / "wade" / "SKILL.md").read_text(encoding="utf-8")
+    return text[text.index("### Browser setup conversation") : text.index("## Read the day")]
+
+
 def setup_skill() -> str:
     """Use the shipped skill even on a developer's first visit, before registration."""
     text = _render("codex", "").decode()
     opening = text[text.index("# WADE") : text.index("To choose work,")]
-    setup = text[text.index("## Configure a project") : text.index("## Read the day")]
+    setup = text[
+        text.index("## Configure a project") : text.index("### Browser setup conversation")
+    ]
     return opening + setup
 
 

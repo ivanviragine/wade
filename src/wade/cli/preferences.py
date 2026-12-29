@@ -12,9 +12,11 @@ import typer
 import yaml
 from pydantic import ValidationError
 
+from wade.git.checkout import primary_checkout
+from wade.models.defaults import Defaults
 from wade.models.preferences import DirectoryQuery, Edit
 from wade.models.project import StatusBoard
-from wade.services import preferences, project_setup
+from wade.services import preferences, project_setup, user_defaults
 from wade.ui.console import literal
 
 config_app = typer.Typer(
@@ -37,6 +39,37 @@ def _errors() -> Iterator[None]:
 def show_settings(text: str) -> None:
     for line in text.split("\n"):
         typer.echo(literal(line))
+
+
+@config_app.command("defaults")
+def defaults(
+    scope: str = typer.Option("global", "--scope", help="global or local"),
+    values: str | None = typer.Option(
+        None, "--set", help="Replace this scope with JSON, or - for stdin."
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Inspect or review personal defaults. Local overrides live in the primary checkout."""
+    if scope not in ("global", "local") or (as_json and values is not None):
+        raise typer.BadParameter("Use --scope global or local. Reserve --json for inspection.")
+    with _errors():
+        root = primary_checkout(Path.cwd()) if scope == "local" else None
+        layers = user_defaults.read(root)
+        if values is None:
+            view = layers.checkout if scope == "local" else layers.everywhere
+            data = view.model_dump(mode="json", exclude_defaults=True, exclude_none=True)
+            if as_json:
+                typer.echo(json.dumps(data))
+            else:
+                show_settings(yaml.safe_dump(data, sort_keys=False))
+            return
+        selected = Defaults.model_validate_json(sys.stdin.read() if values == "-" else values)
+        if not user_defaults.save(
+            root, "local" if root else "global", selected, layers.revision, show_settings
+        ):
+            typer.echo("Cancelled. Personal defaults unchanged.")
+            raise typer.Exit(1)
+        typer.echo("Saved personal defaults.")
 
 
 @config_app.command("show")

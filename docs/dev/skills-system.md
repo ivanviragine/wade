@@ -91,6 +91,14 @@ a task description, hook or earlier permission to start a run.
 
 ## Project setup
 
+Before registration, `personal_skills.browser_setup_skill` extracts the
+browser section of the shipped WADE skill. Native setup chat uses a fresh
+read-only Crossby turn and a bounded summary. Tracker lookups and preview
+are explicit editor actions. A typed suggestion can select a tracker, open
+a section or suggest a complexity mapping. The user clicks to change the
+draft. Each file needs its own confirmation. Terminal setup still renders
+the pinned command and the terminal section of the skill.
+
 `wade init` writes a local `.wade.yml`. The exact file approved for the
 target can start delivery until that target has its own settings. It does
 not inject an AGENTS block, write host settings or install Git hooks.

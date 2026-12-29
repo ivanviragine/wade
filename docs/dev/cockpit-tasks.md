@@ -64,3 +64,10 @@
 - [x] Release the Crossby terminal fix before adopting it in WADE 2.1.0.
   Deliver setup, snoozing and hierarchy afterwards. Verify published
   dependencies and use Codex review, checks and Release Please for delivery.
+- [x] Start a conversational setup in native Ask WADE using the bundled
+  skill, with only tool and model selection up front. Explain each feature
+  briefly, check GitHub on request and keep ClickUp tokens outside chat.
+- [x] Separate global preferences, shared project rules and private checkout
+  overrides. Show the source, file and diff and confirm each save separately.
+- [x] Discuss onboarding and approvals with Opus 5.6 at high effort. Check
+  the new flow in Chromium, including the manual and terminal alternatives.

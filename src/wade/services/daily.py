@@ -351,7 +351,7 @@ def discover_pr(path: Path, number: int, branch: str | None, *, exact: bool) -> 
     )
     if not candidates:
         return None
-    deadline = daily_sources.deadline_for(ProviderID.GITHUB)
+    deadline = daily_sources.deadline_for(ProviderID.GITHUB, project.root)
     unavailable = (
         f"PR #{number} is unavailable in this project. Check the number or resume by branch."
     )
@@ -1158,7 +1158,9 @@ def collect(
                                 target,
                                 deadline
                                 if deadline is not None
-                                else daily_sources.deadline_for(ProviderID.CLICKUP),
+                                else daily_sources.deadline_for(
+                                    ProviderID.CLICKUP, by_alias[alias].project.root
+                                ),
                             )
                         )
                     ):
