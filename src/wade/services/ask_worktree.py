@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import re
 import threading
+from collections import defaultdict
 from fnmatch import fnmatchcase
 from pathlib import Path
 
 from wade.config.loader import ConfigError
 from wade.git import inspection
-from wade.git.checkout import snapshot
+from wade.git.checkout import origin_repository, snapshot
 from wade.git.delivery import primary_tip
 from wade.git.repo import GitError
 from wade.git.scope import visible_patch
@@ -22,24 +24,51 @@ from wade.services.project_setup import SETUP_ERRORS, preferred_settings
 
 _CHANGED = "This worktree changed or is unavailable. Refresh Today and reopen Ask WADE."
 _CHUNK = 8192
+_SECRET = re.compile(CREDENTIAL.pattern.encode(), re.IGNORECASE)
 _PRIVATE = {".wade.local.yml", ".wade.yml", ".npmrc", ".netrc", ".pypirc", "id_rsa", "id_ed25519"}
 
 
-def _text(data: bytes) -> str:
-    return CREDENTIAL.sub("[redacted]", data.decode(errors="replace"))
+def _mask(data: bytes, *, continued: bool = False) -> bytes:
+    """Mask before slicing, preserving byte offsets for subsequent requests."""
+    if continued:
+        # The window can start inside a long credential. Discard the leading fragment.
+        data = re.sub(rb"^\S+", lambda m: b"*" * len(m[0]), data)
+    return _SECRET.sub(lambda m: b"*" * len(m[0]), data)
 
 
-def _settings(project: Registration) -> tuple[set[str], str | None]:
+def _excerpt(data: bytes, start: int, size: int, *, continued: bool = False) -> str:
+    masked = _mask(data, continued=continued)
+    # Each page owns the characters whose first byte falls inside it.
+    end = start + size
+    while start < len(masked) and 0x80 <= masked[start] < 0xC0:
+        start += 1
+    while end < len(masked) and 0x80 <= masked[end] < 0xC0:
+        end += 1
+    return masked[start:end].decode(errors="replace")
+
+
+def _file(root: Path, name: str, start: int, size: int) -> tuple[str, bool] | None:
+    # Include context on both sides so a token split across pages is still recognized.
+    offset = max(0, start - _CHUNK)
+    left = start - offset
+    data = inspection.read(root, name, left + size + 64, offset=offset)
+    if data is None:
+        return None
+    return _excerpt(data, left, size, continued=bool(offset)), len(data) > left + size
+
+
+def _settings(project: Registration, root: Path) -> tuple[set[str], str | None]:
     # Both Tasks and Today can have a Markdown tracker, with different exclusions.
     hidden = {"ISSUES.md"}
     config = preferred_settings(project.root, project.common_dir)
     for tracker in (personal.tracker(project), config.provider if config else None):
         if tracker and tracker.name == ProviderID.MARKDOWN:
-            path = (
-                project.root / Path(tracker.settings.get("path", "ISSUES.md")).expanduser()
-            ).resolve()
-            if path.is_relative_to(project.root):
-                hidden.add(path.relative_to(project.root).as_posix())
+            configured = Path(tracker.settings.get("path", "ISSUES.md")).expanduser()
+            for checkout in {project.root, root}:
+                path = checkout / configured
+                for candidate in (path, path.resolve()):
+                    if candidate.is_relative_to(checkout):
+                        hidden.add(candidate.relative_to(checkout).as_posix())
     return hidden, config.project.base_branch if config else None
 
 
@@ -53,20 +82,12 @@ class Worktree:
         self.rules = rules
         self.checkout = row.snapshot.checkout
         self.root = self.checkout.path
-        self.trackers, self.base = _settings(project)
+        self.trackers, self.base = _settings(project, self.root)
         self.hidden = self.trackers.copy()
         self.verify()
         live = snapshot(self.root)
         if live.checkout != self.checkout:
             raise ConfigError(_CHANGED)
-        # A rename may have only one visible end. Do not reveal its other name or contents.
-        for change in live.changes:
-            if change.original_path and not (
-                self.include(change.path) and self.include(change.original_path)
-            ):
-                self.hidden.update((change.path, change.original_path))
-        self.changes = [c for c in live.changes if self.include(c.path)]
-        self.partial = len(self.changes) < len(live.changes) or bool(live.omitted_paths)
         base = (
             row.delivery.base
             if row.delivery
@@ -77,6 +98,23 @@ class Worktree:
             base or self.base,
             lambda name: not any(fnmatchcase(name, pattern) for pattern in rules.branches),
         )
+        # A hidden path can be renamed in the branch and again in the index.
+        # A pathspec must never expose the other end as an ordinary addition.
+        moves = inspection.renames(self.root, "--cached")
+        if self.fork and self.checkout.head:
+            moves.extend(inspection.renames(self.root, self.fork[1], self.checkout.head))
+        moves.extend((c.original_path, c.path) for c in live.changes if c.original_path)
+        aliases: dict[str, set[str]] = defaultdict(set)
+        for old, new in moves:
+            aliases[old].add(new)
+            aliases[new].add(old)
+        pending = [name for name in aliases if not self.include(name)]
+        while pending:
+            name = pending.pop()
+            self.hidden.add(name)
+            pending.extend(aliases.pop(name, set()) - self.hidden)
+        self.changes = [c for c in live.changes if self.include(c.path)]
+        self.partial = len(self.changes) < len(live.changes) or bool(live.omitted_paths)
 
     def verify(self) -> None:
         try:
@@ -84,8 +122,9 @@ class Worktree:
             if (
                 personal.exclusions(self.project) == self.rules
                 and personal.visible_worktree(self.project, self.row.location)
-                and _settings(self.project) == (self.trackers, self.base)
+                and _settings(self.project, self.root) == (self.trackers, self.base)
                 and primary_tip(self.root) == self.checkout.head
+                and origin_repository(self.root) == self.checkout.repository
             ):
                 return
         except SETUP_ERRORS:
@@ -96,6 +135,7 @@ class Worktree:
         leaf = name.rsplit("/", 1)[-1].lower()
         return (
             name not in self.hidden
+            and all(name.casefold() != path.casefold() for path in self.trackers)
             and leaf not in _PRIVATE
             and not leaf.startswith(".env")
             and not leaf.endswith((".pem", ".key", ".p12", ".pfx"))
@@ -107,19 +147,25 @@ class Worktree:
         layers = {"staged": ("--cached",), "unstaged": ()}
         if self.fork and head:
             layers["committed"] = (self.fork[1], head)
+        left = min(offset, _CHUNK)
         result: dict[str, object] = {}
         for layer, options in layers.items():
             try:
                 names, patch, partial = visible_patch(
-                    self.root, options, lambda p: (not path or p == path) and self.include(p), set()
+                    self.root,
+                    options,
+                    self.include,
+                    set(),
+                    path=path,
+                    window=(offset - left, left + _CHUNK + 64),
                 )
             except GitError:
                 result[layer] = {"unavailable": True}
                 continue
             result[layer] = {
                 "paths": names,
-                "patch": _text(patch[offset : offset + _CHUNK]),
-                "partial": partial or len(patch) > offset + _CHUNK,
+                "patch": _excerpt(patch, left, _CHUNK, continued=offset > left),
+                "partial": partial or len(patch) > left + _CHUNK,
             }
         return result
 
@@ -128,14 +174,13 @@ class Worktree:
         excerpts = {}
         remaining = _CHUNK
         for name in new[:12]:
-            data = inspection.read(self.root, name, min(remaining, 2048) + 1)
-            if data is None:
+            part = _file(self.root, name, 0, min(remaining, 2048))
+            if part is None:
                 self.partial = True
                 continue
-            size = min(remaining, 2048)
-            self.partial |= len(data) > size
-            excerpts[name] = _text(data[:size])
-            remaining -= len(data[:size])
+            excerpts[name], partial = part
+            self.partial |= partial
+            remaining -= min(remaining, len(excerpts[name].encode()))
             if not remaining:
                 break
         return {
@@ -153,7 +198,6 @@ class Worktree:
     def inspect(
         self, requests: tuple[FileQuery, ...], cancel: threading.Event
     ) -> list[dict[str, object]]:
-        self.verify()
         try:
             names = [p for p in inspection.files(self.root) if self.include(p)]
         except GitError:
@@ -164,6 +208,8 @@ class Worktree:
                 raise ConfigError("Stopped.")
             result = self._query(names, query, cancel)
             results.append({"request": query.model_dump(), "result": result})
+        if len(requests) > 4:
+            results.append({"omitted": len(requests) - 4, "reason": "Four requests per batch."})
         return results
 
     def _query(self, names: list[str], query: FileQuery, cancel: threading.Event) -> object:
@@ -177,16 +223,14 @@ class Worktree:
         if not value:
             return "Unavailable"
         if query.kind == "diff":
-            return self.patches(value, start)
+            return self.patches(value, start) if self.include(value) else "Unavailable"
         if query.kind == "read":
-            data = (
-                inspection.read(self.root, value, _CHUNK + 1, offset=start)
-                if value in names
-                else None
-            )
-            if data is None:
+            part = _file(self.root, value, start, _CHUNK) if value in names else None
+            if part is None:
                 return "Unavailable"
-            return {"text": _text(data[:_CHUNK]), "partial": len(data) > _CHUNK}
+            return {"text": part[0], "partial": part[1]}
+        if "\n" in value or "\r" in value:
+            return "Use a single line of literal text."
         matches: list[dict[str, object]] = []
         partial = False
         budget = 32 * 1024 * 1024
@@ -194,7 +238,7 @@ class Worktree:
         for index in range(start, len(names)):
             if cancel.is_set():
                 raise ConfigError("Stopped.")
-            if len(matches) >= 24 or budget <= 0 or index - start >= 5000:
+            if budget <= 0 or index - start >= 5000:
                 return {"matches": matches, "partial": True, "next": index + 1}
             name = names[index]
             data = inspection.read(self.root, name, 512 * 1024)
@@ -203,14 +247,22 @@ class Worktree:
                 continue
             budget -= len(data)
             partial |= len(data) >= 512 * 1024
+            data = _mask(data)
             if needle not in data:
                 continue
             for number, line in enumerate(data.splitlines(), 1):
                 if needle in line:
-                    matches.append({"path": name, "line": number, "text": _text(line)[:240]})
+                    matches.append(
+                        {"path": name, "line": number, "text": line.decode(errors="replace")[:240]}
+                    )
                     if len(matches) >= 24:
-                        partial = True
-                        break
+                        return {
+                            "matches": matches,
+                            "partial": True,
+                            "next": index + 2,
+                            "continue_reading": name,
+                            "after_line": number,
+                        }
         return {"matches": matches, "partial": partial}
 
 

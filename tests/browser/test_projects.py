@@ -1369,6 +1369,16 @@ def test_tasks_ownership_is_personal_across_launches_and_does_not_change_today(
         with web.expect_response("**/api/tasks"):
             owner.select_option(label="All tasks")
         expect(titles).to_have_count(5)
+        # A different tab can change the personal preference between visits.
+        web.get_by_role("button", name="Today", exact=True).click()
+        saved = Path.home() / ".wade/personal/task-filters.json"
+        saved.write_text(json.dumps({"ownership": "assigned"}))
+        web.get_by_role("button", name="Tasks", exact=True).click()
+        expect(owner).to_have_value("assigned")
+        expect(titles).to_have_text(["Assigned only", "Both roles"])
+        with web.expect_response("**/api/tasks"):
+            owner.select_option(label="All tasks")
+        expect(titles).to_have_count(5)
     # A new server uses a new port and a new tab, with no prior browser storage.
     with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
         expect(web.locator("#fresh")).to_contain_text("Updated")

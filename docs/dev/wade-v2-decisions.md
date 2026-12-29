@@ -961,6 +961,10 @@ keep the temporary workspace and supply filtered Git evidence, then allow
 up to two batches of four read-only file queries. Keep evidence in memory.
 Prefer the delivery or PR base, then project settings and local default
 refs. Report a missing comparison when local Git cannot establish one.
+Filter both ends of detected renames, including consecutive moves across
+the branch and index. Read overlapping byte ranges to mask credentials
+before taking an excerpt. Keep checkout choices with their repository
+when narrowing a shared card, even when another repository read the task.
 
 **Show personal progress on the task.** A link and a checkpoint already
 describe local work before a managed run exists. Use the repository's rows
@@ -1346,7 +1350,10 @@ choice, show tasks assigned to the viewer or created by them, including
 work delegated to someone else. Apply the choice to loaded rows alongside
 the open, closed and snoozed views. Clearing search filters leaves it set.
 Compare against the current GitHub or ClickUp account for each tracker
-and send only flags. Missing assignments cannot prove a task is unassigned.
+and send only flags. Read the viewer once per list that needs a comparison.
+An account can change between reads, so do not cache it across requests.
+Changing the filter on loaded rows needs no new tracker calls.
+Missing assignments cannot prove a task is unassigned.
 Keep Markdown tasks visible by default because they lack account metadata.
 Today and branch linking keep their independent selection rules.
 

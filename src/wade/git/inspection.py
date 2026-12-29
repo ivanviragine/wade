@@ -43,6 +43,25 @@ def fork(
     return None
 
 
+def renames(root: Path, *revisions: str) -> list[tuple[str, str]]:
+    """Read both ends, including moves beyond the status display limit."""
+    raw = _read(
+        root,
+        "--no-replace-objects",
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--find-renames",
+        "--diff-filter=R",
+        "--name-status",
+        "-z",
+        *revisions,
+        "--",
+    )
+    fields = raw.removesuffix("\0").split("\0")
+    return list(zip(fields[1::3], fields[2::3], strict=True))
+
+
 def files(root: Path) -> list[str]:
     raw = _read(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
     return sorted(set(raw.split("\0")) - {""})

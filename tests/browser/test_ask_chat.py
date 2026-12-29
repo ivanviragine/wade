@@ -62,6 +62,7 @@ def test_linked_task_opens_the_same_worktree_for_read_only_chat(
             view = web.locator("#view")
             web.get_by_role("button", name="Tasks", exact=True).click()
             row = view.locator(".work", has_text="Create the roadmap")
+            expect(view).to_contain_text("Markdown tasks have no ownership information")
             expect(row).to_contain_text(status)
             row.click()
             expect(view.get_by_role("heading", name=status, exact=True)).to_be_visible()
@@ -130,6 +131,62 @@ def test_ask_uses_only_the_selected_branch_of_a_shared_task(
     assert "implementation for" not in ask.call_args_list[0].args[0].prompt
     assert "implementation for V6" in ask.call_args.args[0].prompt
     assert "implementation for V5" not in ask.call_args.args[0].prompt
+
+
+def test_ask_offers_both_repositories_for_one_shared_task(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git, cli = test_daily.git, test_daily.cli
+    git("branch", "-M", "main")
+    (project / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: clickup, settings: {team_id: workspace, list_id: list}}\n"
+    )
+    git("add", ".wade.yml")
+    git("commit", "-qm", "Set up the shared task tracker")
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "dummy")
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    daily_read = test_daily.clickup(monkeypatch)
+
+    def read(path: str, **kwargs: Any) -> dict[str, Any]:
+        if path == "/api/v2/team/workspace/task":
+            return daily_read("/api/v2/list/list/task", timeout=10)
+        if path == "/api/v2/task/86Ab":
+            return daily_read(path, timeout=10)
+        return daily_read(path, **kwargs)
+
+    monkeypatch.setattr(HTTPClient, "get", Mock(side_effect=read))
+    test_daily.github(monkeypatch, [])
+    test_daily.connect()
+    second = project.parent / "second"
+    git("clone", "-q", str(project), str(second))
+    git("-C", str(second), "remote", "set-url", "origin", "https://github.com/acme/two")
+    tracker = ("--provider", "clickup", "--team-id", "workspace", "--list-id", "list")
+    cli("repo", "add", str(second), "--as", "second", *tracker, "--token-env", "CLIENT_CLICKUP")
+    for root, branch in ((project, "first-side"), (second, "other-side")):
+        monkeypatch.chdir(root)
+        git("switch", "-qc", branch)
+        cli("link", "PAY-142")
+        (root / "new.txt").write_text(f"change from {branch}\n")
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
+    ask = Mock(return_value=reply(files=[], answer="Read the other side."))
+    monkeypatch.setattr(api, "ask", ask)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui):
+        ui.attended = True
+        with tab(ui) as web:
+            web.locator(".queue .work").filter(has_text="Retry checkout").click()
+            web.get_by_role("button", name="Ask WADE").click()
+            chat = web.locator("#chat")
+            picker = chat.get_by_label("Read-only worktree")
+            expect(picker).to_have_value("")
+            expect(picker).to_contain_text("client · first-side")
+            picker.select_option(label="second · other-side")
+            entry = chat.get_by_label("Message WADE")
+            entry.fill("What changed here?")
+            entry.press("Enter")
+            expect(chat).to_contain_text("Read the other side.")
+    prompt = ask.call_args.args[0].prompt
+    assert "change from other-side" in prompt and "change from first-side" not in prompt
 
 
 def test_create_clickup_task_from_unlinked_worktree_changes(

@@ -158,7 +158,8 @@ class ClickUpProvider(AbstractTaskProvider):
     _PAGE_SIZE = 100
 
     def viewer(self) -> str | None:
-        return account(self._client.get("/api/v2/user", timeout=10).get("user"), "id")
+        data = self._client.get("/api/v2/user", timeout=10)
+        return account(data.get("user"), "id") if isinstance(data, dict) else None
 
     def list_tasks(
         self,

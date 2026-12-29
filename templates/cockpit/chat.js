@@ -262,7 +262,8 @@ export function initChat(context) {
       task.version = info.version;
       available = info.chat_tools;
       fixed = info.repo;
-      const here = repositories().find(item => item.project === context().project)?.project;
+      const active = context();
+      const here = repositories().find(item => item.project === active.project)?.project;
       if (!at || !history.length && !task.value && !entry.value && !pending) {
         // A page about other work asks about its own repository.
         aim(fixed ? {kind: "repo", id: fixed} : here && (!covers([here]) || scope().kind === "all")

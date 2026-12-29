@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -77,13 +78,18 @@ def consult(
     schema: type[_Reply],
     cancel: threading.Event,
     stage: Literal["ask_chat", "heads_up", "comments"] = "ask_chat",
+    *,
+    deadline: float | None = None,
 ) -> _Reply:
     """One fresh read-only call. Only a final, validated response comes back."""
     if cancel.is_set():
         raise ConfigError("Stopped.")
     with TemporaryDirectory(prefix="wade-ask-") as folder:
         request = runtime.request(choice, Path(folder), prompt, schema=schema)
-        request = request.model_copy(update={"timeout_seconds": 180.0})
+        timeout = 180.0 if deadline is None else min(180.0, deadline - time.monotonic())
+        if timeout < 1:
+            raise ConfigError("Worktree inspection timed out. Ask about a smaller change.")
+        request = request.model_copy(update={"timeout_seconds": timeout})
         attempt = Attempt(stage=stage, participant=choice, material="")
         try:
             return runtime.collect(attempt, schema, lambda: api.ask(request, cancel=cancel))
@@ -329,9 +335,13 @@ def answer(
 
     looked_up = False
     rounds = 2 if tree else 0
+    # Share the existing two-call time allowance across file and tracker follow-ups.
+    deadline = time.monotonic() + 360 if tree else None
     while True:
         verify_scope()
-        response = consult(turn.choice, prompt, Inspection if rounds else Response, cancel)
+        response = consult(
+            turn.choice, prompt, Inspection if rounds else Response, cancel, deadline=deadline
+        )
         if cancel.is_set():
             raise ConfigError("Stopped.")
         files = response.files if isinstance(response, Inspection) else ()
@@ -352,13 +362,14 @@ def answer(
             verify_scope()
             prompt += "\nResult " + _lookup(response.lookup, projects, on_tasks=on_tasks)
         if tree and files:
+            verify_scope()
             rounds -= 1
             prompt += "\nWorktree results " + json.dumps(
                 tree.inspect(files, cancel), ensure_ascii=False
             )
             prompt += f"\nFile requests remaining: {rounds} batches."
     if tree:
-        tree.verify()
+        verify_scope()
     if cancel.is_set():
         raise ConfigError("Stopped.")
     if not response.answer.strip() or len(response.answer) > 16000 or response.lookup:

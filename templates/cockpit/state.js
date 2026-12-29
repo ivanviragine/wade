@@ -221,7 +221,7 @@ export function cut(card, at = view) {
     return {...card, controls, work: {...work, pulls: work.pulls.map(pull => ({...pull}))}};
   // Each repository says where its own part stands. The most urgent one speaks for the view.
   const single = lead && kept.local.length < 2 && kept.pulls.length < 2;
-  const rows = kept.local.map(row => work.local.indexOf(row));
+  const rows = work.local.flatMap((row, i) => inside(row.project) ? [i] : []);
   const every = name => [...new Set(found.flatMap(share =>
     name === "waiting_for" && share === card ? work.waiting_for : share[name]))];
   const subject = task && task !== work.task
@@ -232,6 +232,7 @@ export function cut(card, at = view) {
   const fallbackGroup = unavailable && !kept.local.length && !kept.pulls.length
     ? task.closed ? "done" : "quiet" : ["you", "todo"].includes(card.group) ? "started" : card.group;
   return {...card, partial: !complete, subject,
+    checkouts: rows.map(i => card.checkouts?.[i]),
     work: {...work, ...kept, ...status, task, task_reader: reader, waiting_for: every("waiting_for"),
       pulls: kept.pulls.map(pull => ({...pull}))},
     action: lead?.action || null, rank: lead ? lead.rank : 99, feedback: every("feedback"), steps: single ? lead.steps : [], headline: single ? lead.headline : "",
@@ -243,7 +244,7 @@ export const cards = (at = view) => state.data.cards.filter(({work}) => covers(p
 // All of it, for the few places that act on work and do not show it.
 export const wholeCard = key => state.data.cards.find(card => card.key === key)
   || state.data.cards.find(card => card.aliases.includes(key));
-export function cardFor(key) {
+export function cardFor(key, at = view) {
   const card = wholeCard(key);
-  return card && cut(card);
+  return card && cut(card, at);
 }

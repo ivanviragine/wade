@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import subprocess
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 from wade.git.checkout import _read, _read_bytes
-from wade.git.repo import GitError
+from wade.git.repo import GitError, git_environment
 from wade.models.continuity import Snapshot
 from wade.models.scope import WorkDiff
 
@@ -49,6 +52,39 @@ def local_stamp(state: Snapshot, paths: tuple[str, ...] | set[str]) -> str:
     return digest.hexdigest()
 
 
+def _patch_window(root: Path, args: tuple[str, ...], offset: int, limit: int, end: float) -> bytes:
+    """Read a page without buffering a potentially huge generated diff."""
+    env = git_environment()
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    try:
+        with subprocess.Popen(
+            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
+            cwd=root,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        ) as process:
+            assert process.stdout
+            timer = threading.Timer(max(0, end - time.monotonic()), process.kill)
+            timer.start()
+            try:
+                while offset:
+                    chunk = process.stdout.read(min(offset, 64 * 1024))
+                    if not chunk:
+                        break
+                    offset -= len(chunk)
+                data = process.stdout.read(limit)
+                if len(data) == limit:
+                    process.kill()
+                elif process.wait():
+                    raise GitError("Cannot read the checkout diff.")
+                return data
+            finally:
+                timer.cancel()
+    except OSError as exc:
+        raise GitError("Cannot read the checkout diff.") from exc
+
+
 def visible_patch(
     root: Path,
     options: tuple[str, ...],
@@ -56,10 +92,21 @@ def visible_patch(
     known: set[str],
     *,
     tracker_file: str | None = None,
+    path: str = "",
+    window: tuple[int, int] | None = None,
 ) -> tuple[list[str], bytes, bool]:
     """Filter names before reading any patch. A literal path can also match descendants."""
-    raw = _read(root, *_DIFF, *options, "--name-only", "-z", "--")
+    end = time.monotonic() + 10
+    raw = _read(root, *_DIFF, *options, "--name-only", "-z", "--", end=end if window else None)
     names = set(raw.rstrip("\0").split("\0")) if raw else set()
+    if path:
+        # Both halves of a file/directory replacement belong to the same
+        # pathspec. Keep the descendants in the exclusion check below.
+        names = (
+            {name for name in names if name == path or name.startswith(path + "/")}
+            if path in names
+            else set()
+        )
     visible = {name for name in names if name != tracker_file and include(name)}
     hidden = names - visible
     parents = {parent.as_posix() for name in hidden for parent in Path(name).parents}
@@ -67,7 +114,10 @@ def visible_patch(
     allowed = [p for p in allowed if p in known] + [p for p in allowed if p not in known][
         : 128 - len(known)
     ]
-    patch = _read_bytes(root, *_DIFF, *options, "--", *allowed) if allowed else b""
+    patch = b""
+    if allowed:
+        args = (*_DIFF, *options, "--", *allowed)
+        patch = _patch_window(root, args, *window, end) if window else _read_bytes(root, *args)
     if tracker_file:
         names.discard(tracker_file)
     partial = (
