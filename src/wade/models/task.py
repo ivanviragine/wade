@@ -114,6 +114,8 @@ class Task(BaseModel):
     # The workspace's own name for a ClickUp task. Saved records keep only the exact ID.
     custom_id: str | None = Field(None, exclude=True)
     # Live display metadata. Never change saved task snapshots or infer closure from it.
+    creator: str | None = Field(None, exclude=True, repr=False)
+    assignees: tuple[str | None, ...] | None = Field(None, exclude=True, repr=False)
     native_status: str | None = Field(None, exclude=True)
     due: date | None = Field(None, exclude=True)
     priority: str | None = Field(None, exclude=True)

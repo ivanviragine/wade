@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
@@ -13,8 +14,9 @@ from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID
 from playwright.sync_api import expect
 
+from tests.browser.test_briefing import show
 from tests.browser.test_workflow import work_through
-from tests.integration import test_delivery_status
+from tests.integration import test_daily, test_delivery_status
 from tests.integration.test_ask_chat import reply
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_delivery import Host
@@ -22,7 +24,267 @@ from tests.integration.test_jobs import Page as Api
 from tests.integration.test_jobs import reload, until
 from tests.integration.test_plan_publication import tracker
 from wade.models.job import Job
+from wade.services import approval
 from wade.services.cockpit_server import CockpitServer
+from wade.utils.http import HTTPClient
+
+project = test_daily.project
+
+
+def _roadmap(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (project / "tasks.md").write_text("## #007 Create the roadmap\n\n## #008 Fresh task\n")
+    (project / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: markdown, settings: {path: tasks.md}}\n"
+    )
+    test_daily.git("add", ".wade.yml", "tasks.md")
+    test_daily.git("commit", "-qm", "Configure task tracker")
+    test_daily.cli("repo", "add", "--as", "demo")
+    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
+
+
+@pytest.mark.parametrize("parked", [True, False])
+def test_linked_task_opens_the_same_worktree_for_read_only_chat(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch, parked: bool
+) -> None:
+    _roadmap(project, monkeypatch)
+    test_daily.git("switch", "-qc", "feature/V6")
+    test_daily.cli("link", "007")
+    (project / "roadmap.md").write_text("specific implementation detail\n")
+    if parked:
+        test_daily.cli("park")
+    status = "Parked" if parked else "In progress"
+    ask = Mock(
+        side_effect=[reply(files=[], answer="I read the roadmap."), reply(answer="Detached.")]
+    )
+    monkeypatch.setattr(api, "ask", ask)
+    with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui):
+        ui.attended = True
+        with tab(ui) as web:
+            view = web.locator("#view")
+            web.get_by_role("button", name="Tasks", exact=True).click()
+            row = view.locator(".work", has_text="Create the roadmap")
+            expect(view).to_contain_text("Markdown tasks have no ownership information")
+            expect(row).to_contain_text(status)
+            row.click()
+            expect(view.get_by_role("heading", name=status, exact=True)).to_be_visible()
+            expect(view).to_contain_text("feature/V6")
+            expect(view).not_to_contain_text("Ready to start")
+            view.get_by_role("button", name="Open in Today").click()
+            expect(view).to_contain_text("feature/V6")
+            expect(view).not_to_contain_text("Ready to start")
+            web.get_by_role("button", name="Ask WADE").click()
+            chat = web.locator("#chat")
+            expect(chat.locator("#chat-context")).to_contain_text("Read-only · demo · feature/V6")
+            entry = chat.get_by_label("Message WADE")
+            entry.fill("What's in this worktree?")
+            entry.press("Enter")
+            expect(chat).to_contain_text("I read the roadmap.")
+            chat.get_by_label("Remove page context").click()
+            entry.fill("What is next?")
+            entry.press("Enter")
+            expect(chat).to_contain_text("Detached.")
+            chat.get_by_role("button", name="Close chat").click()
+            web.get_by_role("button", name="Tasks", exact=True).click()
+            view.locator(".work", has_text="Fresh task").click()
+            expect(view).to_contain_text("Ready to start")
+    assert "specific implementation detail" in ask.call_args_list[0].args[0].prompt
+    assert "specific implementation detail" not in ask.call_args.args[0].prompt
+
+
+def test_ask_uses_only_the_selected_branch_of_a_shared_task(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _roadmap(project, monkeypatch)
+    for branch in ("V5", "V6"):
+        root = project.parent / branch
+        test_daily.git("worktree", "add", "-qb", branch, str(root))
+        monkeypatch.chdir(root)
+        test_daily.cli("link", "007")
+        (root / "roadmap.md").write_text(f"implementation for {branch}\n")
+        test_daily.cli("park")
+    monkeypatch.chdir(project)
+    ask = Mock(
+        side_effect=[reply(answer="No branch selected."), reply(files=[], answer="Read V6.")]
+    )
+    monkeypatch.setattr(api, "ask", ask)
+    with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui):
+        ui.attended = True
+        with tab(ui) as web:
+            web.locator(".work", has_text="Create the roadmap").click()
+            web.get_by_role("button", name="Ask WADE").click()
+            chat = web.locator("#chat")
+            picker = chat.get_by_label("Read-only worktree")
+            expect(picker).to_have_value("")
+            starter = chat.get_by_role("button", name="Draft task from changes")
+            expect(starter).to_be_hidden()
+            picker.select_option(label="demo · V6")
+            expect(starter).to_be_visible()
+            picker.select_option("")
+            expect(starter).to_be_hidden()
+            entry = chat.get_by_label("Message WADE")
+            entry.fill("Which branches are linked?")
+            entry.press("Enter")
+            expect(chat).to_contain_text("No branch selected.")
+            picker.select_option(label="demo · V6")
+            chat.get_by_role("button", name="Close chat").click()
+            web.get_by_role("button", name="Ask WADE").click()
+            expect(picker.locator("option:checked")).to_have_text("demo · V6")
+            entry.fill("Explain this branch")
+            entry.press("Enter")
+            expect(chat).to_contain_text("Read V6.")
+    assert "implementation for" not in ask.call_args_list[0].args[0].prompt
+    assert "implementation for V6" in ask.call_args.args[0].prompt
+    assert "implementation for V5" not in ask.call_args.args[0].prompt
+
+
+def test_ask_offers_both_repositories_for_one_shared_task(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git, cli = test_daily.git, test_daily.cli
+    git("branch", "-M", "main")
+    (project / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: clickup, settings: {team_id: workspace, list_id: list}}\n"
+    )
+    git("add", ".wade.yml")
+    git("commit", "-qm", "Set up the shared task tracker")
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "dummy")
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    daily_read = test_daily.clickup(monkeypatch)
+
+    def read(path: str, **kwargs: Any) -> dict[str, Any]:
+        if path == "/api/v2/team/workspace/task":
+            return daily_read("/api/v2/list/list/task", timeout=10)
+        if path == "/api/v2/task/86Ab":
+            return daily_read(path, timeout=10)
+        return daily_read(path, **kwargs)
+
+    monkeypatch.setattr(HTTPClient, "get", Mock(side_effect=read))
+    test_daily.github(monkeypatch, [])
+    test_daily.connect()
+    second = project.parent / "second"
+    git("clone", "-q", str(project), str(second))
+    git("-C", str(second), "remote", "set-url", "origin", "https://github.com/acme/two")
+    tracker = ("--provider", "clickup", "--team-id", "workspace", "--list-id", "list")
+    cli("repo", "add", str(second), "--as", "second", *tracker, "--token-env", "CLIENT_CLICKUP")
+    for root, branch in ((project, "first-side"), (second, "other-side")):
+        monkeypatch.chdir(root)
+        git("switch", "-qc", branch)
+        cli("link", "PAY-142")
+        (root / "new.txt").write_text(f"change from {branch}\n")
+        if root == second:
+            cli("park")
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
+    ask = Mock(return_value=reply(files=[], answer="Read the other side."))
+    monkeypatch.setattr(api, "ask", ask)
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui):
+        ui.attended = True
+        with tab(ui) as web:
+            web.locator(".queue .work").filter(has_text="Retry checkout").click()
+            web.get_by_role("button", name="Ask WADE").click()
+            chat = web.locator("#chat")
+            picker = chat.get_by_label("Read-only worktree")
+            expect(picker).to_have_value("")
+            expect(picker).to_contain_text("client · first-side")
+            picker.select_option(label="second · other-side")
+            expect(chat.locator("#chat-context")).to_contain_text("Read-only")
+            entry = chat.get_by_label("Message WADE")
+            entry.fill("What changed here?")
+            entry.press("Enter")
+            expect(chat).to_contain_text("Read the other side.")
+            chat.get_by_role("button", name="Close chat").click()
+            show(web, "client")
+            web.evaluate("location.hash = '/task/second/86Ab'")
+            view = web.locator("#view")
+            expect(view.get_by_role("heading", name="Parked", exact=True)).to_be_visible()
+            expect(view).to_contain_text("other-side")
+            expect(view).not_to_contain_text("first-side")
+            expect(view).not_to_contain_text("Ready to start")
+            view.get_by_role("button", name="Open in Today").click()
+            expect(view).to_contain_text("other-side")
+            expect(view).not_to_contain_text("first-side")
+    prompt = ask.call_args.args[0].prompt
+    assert "change from other-side" in prompt and "change from first-side" not in prompt
+
+
+def test_create_clickup_task_from_unlinked_worktree_changes(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git = test_daily.git
+    git("branch", "-M", "main")
+    (project / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: clickup, settings: {team_id: team, list_id: tray}}\n"
+    )
+    git("add", ".wade.yml")
+    git("commit", "-qm", "Set up the project tracker")
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "dummy")
+    monkeypatch.setattr(approval, "under_agent", lambda: False)
+    test_daily.cli("repo", "add", "--as", "client")
+    tree = project.parent / "faq"
+    git("worktree", "add", "-qb", "feature/faq-flow", str(tree))
+    (tree / "README.md").write_text("Search answers by topic.\n")
+    (tree / "faq.py").write_text("def by_topic(topic): return answers[topic]\n")
+    before = git("-C", str(tree), "status", "--porcelain")
+    title = "Search FAQ answers by topic"
+    body = "FAQ answers can now be looked up by topic."
+    task = {
+        "id": "86Ab",
+        "team_id": "team",
+        "list": {"id": "tray"},
+        "name": title,
+        "markdown_description": body,
+        "status": {"status": "Open"},
+    }
+    post = Mock(return_value=task)
+    reads = {
+        "/api/v2/user": {"user": {"id": 1}},
+        "/api/v2/list/tray/task": {"tasks": []},
+        "/api/v2/team/team/task": {"tasks": []},
+        "/api/v2/task/86Ab": task,
+    }
+    monkeypatch.setattr(HTTPClient, "get", Mock(side_effect=lambda path, **kw: reads[path]))
+    monkeypatch.setattr(HTTPClient, "post", post)
+    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
+    ask = Mock(
+        return_value=reply(
+            files=[],
+            answer="Review this task.\n\n" + "Details about the work.\n\n" * 20,
+            draft={"project": "client", "title": title, "body": body, "labels": []},
+        )
+    )
+    monkeypatch.setattr(api, "ask", ask)
+
+    def visit(ui: CockpitServer) -> None:
+        ui.attended = True
+        with tab(ui) as web:
+            web.locator(".work", has_text="Uncommitted changes without a task").click()
+            web.get_by_role("button", name="Ask WADE").click()
+            chat = web.locator("#chat")
+            expect(chat.locator("#chat-context")).to_contain_text("feature/faq-flow")
+            chat.get_by_role("button", name="Draft task from changes").click()
+            entry = chat.get_by_label("Message WADE")
+            assert "work already done in this worktree" in entry.input_value()
+            ask.assert_not_called()
+            entry.press("Enter")
+            card = chat.locator("#chat-draft")
+            expect(card).to_contain_text(body)
+            review = card.get_by_role("button", name="Review task")
+            expect(review).to_be_in_viewport()
+            review.click()
+            expect(card.locator("dl")).to_contain_text("ClickUp list tray")
+            expect(card.locator("dl")).to_contain_text(body)
+            post.assert_not_called()
+            card.get_by_role("button", name="Create", exact=True).click()
+            expect(chat.get_by_role("button", name="Open task")).to_be_visible()
+            expect(chat).to_contain_text("86Ab")
+
+    work_through(monkeypatch, visit)
+    prompt = ask.call_args.args[0].prompt
+    assert "+Search answers by topic." in prompt and "return answers[topic]" in prompt
+    post.assert_called_once_with(
+        "/api/v2/list/tray/task", json={"name": title, "markdown_content": body}
+    )
+    assert git("-C", str(tree), "status", "--porcelain") == before
 
 
 def test_chat_resizes_from_the_left_and_fits_a_phone(page: Api, tab: Any) -> None:

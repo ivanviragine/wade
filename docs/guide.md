@@ -1080,6 +1080,26 @@ one task or open queue for more detail. Each answer names the AI tool that
 wrote it, because it is that tool's opinion. What WADE shows about tasks, PRs
 and checks comes from code. Refresh Today for the latest evidence.
 
+When a task has a linked checkout, **Tasks** shows **In progress** or
+**Parked** for that repository. Choose **Open in Today** to see the branch,
+checkpoint and available actions. You can do this before starting a managed
+delivery. An existing link needs no further setup.
+
+To ask "What's in this worktree?", open the work in **Today**, then open
+**Ask WADE**. Check the **Read-only** chip before sending. If the work has
+several live checkouts, choose one. Sending a question with a worktree
+attached shares excerpts of local changes with the selected AI tool,
+including untracked files. WADE compares commits with a locally available
+base and separates staged and unstaged changes. The assistant can also ask
+WADE to list, search and read files in that checkout. Reads are bounded,
+so a large change may need a more specific follow-up.
+
+WADE applies the repository and personal exclusions. It skips ignored
+untracked files, private WADE state and Markdown trackers, and never follows
+file links. Exclude sensitive paths before attaching a worktree. Remove
+the chip to stop sharing files or start a new chat to clear earlier answers.
+Chat cannot modify files or run commands in the checkout.
+
 Inside a coding tool, use the ask shortcut above. It answers in the
 current conversation with the current model. Refresh an existing skill
 installation with `wade repo add .` and reload the tool.
@@ -1129,6 +1149,12 @@ This was called Oracle before. `wade oracle` and your saved default still
 work. Repeat `wade repo add .` to replace the shortcut in your coding tools.
 
 #### Create a task from chat
+
+To record work you already did, open the worktree in **Today**, open
+**Ask WADE** and check the **Read-only** chip. Choose **Draft task from
+changes** or ask “Create a ClickUp task for what we did here.” Select
+**Send**. WADE uses the attached changes even without a linked task.
+Check the summary and any limits on what WADE could inspect.
 
 Try “File a bug in payments. Changing the theme resets my language.”
 WADE drafts a title and description. Say “add steps to reproduce” or
@@ -1469,8 +1495,21 @@ older version and shows your text and estimates beside the current one. The page
 offer `--publish-up-to`, which approves tasks before they exist.
 
 **Tasks** starts with 50 open tasks per repository, most recently updated first.
-Choose open, snoozed, closed or all tasks. Search by title, exact ID, label
-or repository. Combine list, task type, status, priority and due date filters. Sort by update, due date,
+Use **Show** to choose open, snoozed, closed or all tasks. **Ownership**
+defaults to **Assigned to or created by me**. A task appears once if you
+created it, are one of its assignees, or both. You can also choose
+**All tasks**, **Assigned to me**, **Created by me** or **Unassigned**.
+WADE remembers this choice on this computer across visits, even if you
+choose **All tasks**. **Clear filters** leaves Show and Ownership alone.
+
+Ownership uses the signed-in account for each GitHub or ClickUp tracker.
+Only an empty assignee list counts as unassigned. If WADE cannot verify
+ownership, choose **All tasks** to see the full list. Markdown tasks have
+no account information and appear in the default view and **All tasks**.
+Ownership affects only Tasks. Today keeps its own relevance rules.
+
+Search by title, exact ID, label or repository. Combine list, task type,
+status, priority and due date filters. Sort by update, due date,
 priority, creation date or title. On a phone, expand **Filters and sort**.
 The count and filters apply to loaded tasks. **Load more** adds up to 50
 per repository, up to 250. **Clear filters** restores the default sort.
@@ -1534,6 +1573,8 @@ every page, with the ones waiting for you first. Today and Tasks mark the work
 they belong to. An action that ends while you are elsewhere stays there until
 you open or dismiss it. The coding tool opens in a **Live terminal** inside
 the panel. Click inside the terminal to type or use the arrow keys and Enter.
+When planning with Codex, WADE waits for Plan mode before sending the task.
+Crossby 0.96.1 handles the two-row status area introduced in Codex 0.180.0.
 If Codex offers an update during Plan startup, choose **Skip** to continue
 with the installed version. Crossby waits for your choice. If you choose
 to update and Codex exits, start a new session after the update finishes.

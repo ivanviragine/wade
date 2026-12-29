@@ -28,6 +28,7 @@ class Page(Settings):
     pr: int | None = Field(None, gt=0)
     project_tracker: bool = False
     work: tuple[Annotated[str, Field(pattern=r"^[a-f0-9]{16}$")], ...] = Field((), max_length=16)
+    checkout: str | None = Field(None, pattern=r"^[a-f0-9]{16}$")
 
 
 class Exchange(Settings):
@@ -152,6 +153,16 @@ class Response(Settings):
     draft: Suggestion | None
     lookup: Lookup | None
     references: tuple[int, ...]
+
+
+class FileQuery(Settings):
+    kind: Literal["list", "search", "read", "diff"]
+    value: str  # Path prefix, literal text, or exact relative path.
+    start: int  # First file (list/search) or byte (read/diff), starting at one.
+
+
+class Inspection(Response):
+    files: tuple[FileQuery, ...]
 
 
 class Reference(Settings):

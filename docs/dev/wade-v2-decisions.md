@@ -950,12 +950,40 @@ close without losing an answer. When its tab leaves, ask the assistant
 to stop. A second tab can stop a stranded reply by ID without receiving
 the conversation or interrupting a newer reply.
 
+**Inspect one attached checkout.** A task title, a branch name and a dirty
+flag cannot explain an implementation. A Work page with a single live
+checkout attaches it visibly. Multiple checkouts need a selection. Bind
+the selection to the repository, path, branch and HEAD from a fresh
+scoped reading. A removed chip or a missing live checkout grants no file
+reads. Recheck the registration, visibility and checkout between calls.
+Giving the tool a directory would bypass WADE's path exclusions. Instead,
+keep the temporary workspace and supply filtered Git evidence, then allow
+up to two batches of four read-only file queries. Keep evidence in memory.
+Prefer the delivery or PR base, then project settings and local default
+refs. Report a missing comparison when local Git cannot establish one.
+Filter both ends of detected renames, including consecutive moves across
+the branch and index. Read overlapping byte ranges to mask credentials
+before taking an excerpt. Keep checkout choices with their repository
+when narrowing a shared card, even when another repository read the task.
+
+**Show personal progress on the task.** A link and a checkpoint already
+describe local work before a managed run exists. Use the repository's rows
+on the exact Today card for the Tasks badge and detail page. Open that
+card to continue. Another repository listing the same task can still
+start its own work.
+
 **Separate the page from the destination.** A problem seen in WADE while
 working on a client repository may belong in either tracker. Let the
 developer choose and edit the draft, then use the normal Tasks question
 and verified readback. Offer a prefilled public GitHub form for WADE bugs
 even without a local WADE checkout. The developer checks privacy before
 opening the link and submits the report on GitHub.
+
+**Draft from the attached changes.** An unlinked worktree can supply the
+evidence for its own task. Use the same file reads for the shortcut and
+for ordinary questions. Keep the review button visible after a long reply.
+The existing Tasks job shows the destination and asks before writing, so
+the assistant needs no tracker credentials or checkout access.
 
 **Confirm a specific draft in a coding tool.** Like a status move, this
 trusts the assistant to ask and interpret the answer. Include this in
@@ -1315,6 +1343,20 @@ tracker or starting one request per filter change. Native statuses, due
 dates, priorities and list names are display fields. They stay out of
 delivery snapshots. GitHub card status never decides issue closure.
 
+**Remember Ownership on the Tasks page.** A fresh WADE server can have
+a different port. Keep the single selection in personal state so it
+survives a restart. An explicit All tasks is a saved choice. Without a
+choice, show tasks assigned to the viewer or created by them, including
+work delegated to someone else. Apply the choice to loaded rows alongside
+the open, closed and snoozed views. Clearing search filters leaves it set.
+Compare against the current GitHub or ClickUp account for each tracker
+and send only flags. Read the viewer once per list that needs a comparison.
+An account can change between reads, so do not cache it across requests.
+Changing the filter on loaded rows needs no new tracker calls.
+Missing assignments cannot prove a task is unassigned.
+Keep Markdown tasks visible by default because they lack account metadata.
+Today and branch linking keep their independent selection rules.
+
 The browser sends terminal input through the existing Crossby attachment.
 A focus indicator helps the developer see where keystrokes will go. Native
 prompt recognition belongs to Crossby. Never inject a response to an
@@ -1322,6 +1364,12 @@ update, folder trust or login prompt from WADE. Require Crossby 0.93.1
 or later in the 0.93 series so an operator can answer the Codex update
 menu before the first composer. Earlier versions stop automatic Plan
 startup when the operator presses a key on that menu.
+
+**Wait for the Codex composer to finish starting.** Require Crossby
+0.96.1 for the two-row footer in Codex 0.180.0. Its initial model row can
+show a temporary effort. Crossby waits for the initialized composer and
+confirms Plan mode before submitting the prompt once. WADE continues to
+use the same terminal adapter for CLI and browser sessions.
 
 ## Explain delivery costs with scoped evidence
 

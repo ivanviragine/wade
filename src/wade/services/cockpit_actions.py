@@ -61,6 +61,12 @@ def task_address(key: TaskKey) -> str:
     return _page(key.model_dump_json())
 
 
+def checkout_address(row: LocalWork) -> str | None:
+    if not row.snapshot:
+        return None
+    return _page(f"{row.project}\n{row.snapshot.checkout.model_dump_json()}")
+
+
 def addresses(work: Work) -> tuple[str, ...]:
     """Its page, then the pages it had before it gained a task or a PR. Never selects work."""
     found = [task_address(work.task.key)] if work.task else []

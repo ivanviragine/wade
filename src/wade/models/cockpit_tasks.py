@@ -12,6 +12,22 @@ from wade.models.recipe import Settings
 from wade.models.task import TaskState
 from wade.models.task_creation import TaskDraft
 
+OwnershipFilter = Literal["all", "assigned", "created", "mine", "unassigned"]
+
+
+class TaskFilters(Settings):
+    ownership: OwnershipFilter
+
+
+class SaveOwnership(TaskFilters):
+    action: Literal["ownership"]
+
+
+class TaskOwnership(Settings):
+    assigned_to_me: bool | None
+    created_by_me: bool | None
+    unassigned: bool | None
+
 
 class TaskRepository(Settings):
     project: Alias
@@ -54,7 +70,7 @@ class CreateTask(TaskRepository):
 
 
 TaskRequest = Annotated[
-    ListTasks | ReadTask | CreateTask | SnoozeTask, Field(discriminator="action")
+    ListTasks | ReadTask | CreateTask | SnoozeTask | SaveOwnership, Field(discriminator="action")
 ]
 TASKS = TypeAdapter[TaskRequest](TaskRequest)
 
@@ -74,6 +90,7 @@ class TaskRow(Settings):
     is_parent: bool = False
     is_subtask: bool = False
     snoozed_until: date | None = None
+    ownership: TaskOwnership | None = None
     work: str  # The address of its page in Today, when it has one.
 
 
@@ -83,6 +100,7 @@ class TaskList(Settings):
     list_name: str | None = None
     board_unavailable: bool = False
     snoozed_unavailable: bool = False
+    ownership_filter: OwnershipFilter | None = None
     tasks: tuple[TaskRow, ...]
     more: bool
 

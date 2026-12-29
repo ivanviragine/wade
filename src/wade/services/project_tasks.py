@@ -152,6 +152,17 @@ def _list(source: Project) -> str:
     return name
 
 
+def viewer(source: Project) -> str | None:
+    """One signed-in account for the Tasks list, even with several assignees per task."""
+    try:
+        with provider(source) as client:
+            if isinstance(client, (ClickUpProvider, GitHubProvider)):
+                return client.viewer()
+    except (*_REQUEST_ERRORS, ValueError, OSError):
+        pass  # The list and its explicit unassigned rows are still usable.
+    return None
+
+
 def tasks(source: Project, state: str, limit: int, *, hierarchy: bool = False) -> list[Task]:
     if state not in {"all", "open", "closed"}:
         raise ValueError("Use --state open, closed or all.")

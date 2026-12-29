@@ -7,10 +7,17 @@ import {away, describe, jobButton, jobById, running, runningTag} from "./jobs.js
 import {begin, hold, launcher, load} from "./launch.js";
 import {swap} from "./place.js";
 import {prose} from "./rich.js";
-import {placeOptions} from "./scope.js";
-import {cardFor, cards, go, inView, only, opener, repoMark, repositories, state, strayed, taskLinkMark, viewMark} from "./state.js";
+import {placeOptions, show} from "./scope.js";
+import {cardFor, cards, go, inView, localStatus, only, opener, repoMark, repositories, state, strayed, taskLinkMark, viewMark} from "./state.js";
 
 const defaults = {filter: "", project: "", status: "", priority: "", due: "", kind: "", sort: "updated"};
+const ownershipOptions = [
+  ["all", "All tasks"], ["assigned", "Assigned to me"], ["created", "Created by me"],
+  ["mine", "Assigned to or created by me"], ["unassigned", "Unassigned"],
+];
+// One personal choice across repositories and cockpit launches. Keep rapid changes in order.
+let ownership;
+let saving = Promise.resolve(true);
 let shown = {};
 const blank = () => ({project: "", title: "", body: "", labels: "", job: null});
 let kept = blank();
@@ -57,7 +64,23 @@ export function tasksPage() {
   expand.setAttribute("aria-controls", filters.id);
   let draw = () => {};
   let rows;
+  const notice = status();
+  const owner = select(ownershipOptions, ownership ?? "mine", value => {
+    ownership = value;
+    notice.textContent = "";
+    draw();
+    saving = saving.then(() => request("tasks", {action: "ownership", ownership: value}, {keepalive: true}))
+      .then(() => true, () => {
+        if (ownership === value) notice.textContent = "Could not save Ownership. This choice applies in this tab only.";
+        return false;
+      });
+  });
+  owner.setAttribute("aria-label", "Ownership");
+  owner.disabled = true;
   const show = pages => {
+    const saved = pages.find(page => page.ownership_filter)?.ownership_filter;
+    owner.value = ownership ?? saved ?? "mine";
+    owner.disabled = false;
     const tasks = pages.flatMap(({project, tasks}) => tasks.map(task => ({...task, project,
       status: task.status || sentence(task.state.replaceAll("_", " ").toUpperCase())})));
     const choices = (key, sort) => [...new Set(tasks.map(task => task[key]).filter(Boolean))]
@@ -94,7 +117,7 @@ export function tasksPage() {
       reset.disabled = Object.keys(defaults).every(key => shown[key] === defaults[key]);
       const active = Object.keys(controls).filter(key => shown[key] !== defaults[key]).length;
       expand.textContent = "Filters and sort" + (active ? " (" + active + ")" : "");
-      node.replaceChildren(...taskList(pages, tasks, read));
+      node.replaceChildren(...taskList(pages, tasks, read, owner.value));
     };
     update = () => {
       const now = JSON.stringify(pages.flatMap(page => page.tasks).map(task => running({key: task.work})).map(job => job && describe(job)));
@@ -116,13 +139,21 @@ export function tasksPage() {
       filters.replaceChildren();
       list.replaceChildren(muted("Reading tasks…"));
     }
+    // A fresh visit should pick up changes from another tab. Preserve any
+    // local selection made during this read, or one we could not save.
+    const pending = saving;
+    const saved = await pending;
+    if (mine !== turn || !list.isConnected) return;
     // One tracker that fails must not hide the tasks of the others.
     const pages = await Promise.all(chosen.map(project => request("tasks", {action: "list", purpose: "browse",
       project, mark: marks.get(project), state: shown.state, limit: shown.limit})
       .catch(error => ({project, tasks: [], problem: error.cause === "workflow" ? error.message : "Could not read this."}))));
     if (mine !== turn || !list.isConnected) return;
+    const choice = pages.find(page => page.ownership_filter)?.ownership_filter;
+    if (choice && saved && pending === saving) ownership = choice;
     // Replacing identical rows could swallow a click or a scroll that is under way.
-    const same = rows?.isConnected && last?.wanted === wanted && JSON.stringify(last.pages) === JSON.stringify(pages);
+    const same = rows?.isConnected && last?.wanted === wanted && owner.value === (ownership ?? "mine")
+      && JSON.stringify(last.pages) === JSON.stringify(pages);
     last = {wanted, marks, pages};
     if (!same) swap(list, () => list.replaceChildren(...show(pages)));
   }
@@ -141,10 +172,11 @@ export function tasksPage() {
   view.setAttribute("aria-label", "Show");
   return div("stack", el("section", "panel plan-form task-tools", div("task-filters",
     field("Show", view),
+    field("Ownership", owner),
     field("Filter this list", filter),
     // An ID alone names no repository.
     chosen.length === 1 && div("form-field", field("Open by ID", exact), action("secondary", open, "Open")),
-    action("primary", () => go("new-task"), icon("task"), "New task")), expand, filters), list);
+    action("primary", () => go("new-task"), icon("task"), "New task")), expand, filters, notice), list);
 }
 
 const rank = value => ({Urgent: 0, P0: 0, High: 1, P1: 1, Normal: 2, Medium: 2, P2: 2, Low: 3, P3: 3, P4: 4})[value] ?? (value ? 5 : 6);
@@ -167,7 +199,18 @@ function dueMatches(task) {
   return shown.due === "week" && days >= 0 && days < 7;
 }
 
-function taskList(pages, tasks, again) {
+function owned(who, filter) {
+  if (filter === "all") return true;
+  // Markdown has no account identities. Keep local task files visible in the default view.
+  if (!who) return filter === "mine";
+  if (filter === "unassigned") return who.unassigned;
+  if (filter === "assigned") return who.assigned_to_me;
+  if (filter === "created") return who.created_by_me;
+  if (who.assigned_to_me || who.created_by_me) return true;
+  return who.assigned_to_me == null || who.created_by_me == null ? null : false;
+}
+
+function taskList(pages, tasks, again, ownershipFilter) {
   const several = pages.length > 1;
   const failed = pages.filter(page => page.problem).map(({project, problem}) => div("callout",
     el("p", "gap", (several ? project + " · " : "") + problem), action("text-button", again, "Try again")));
@@ -177,9 +220,17 @@ function taskList(pages, tasks, again) {
   const from = several ? countOf(read.length, "repository").replace(/ys$/, "ies")
     : [read[0].list_name, read[0].tracker].filter(Boolean).join(" · ");
   if (!tasks.length) return [...failed, div("panel panel-body", el("h2", "", shown.state === "snoozed" ? "No snoozed tasks" : "No tasks here"), muted(from))];
+  if (ownershipFilter !== "all") {
+    if (tasks.some(task => !task.ownership)) failed.push(muted(ownershipFilter === "mine"
+      ? "Markdown tasks have no ownership information and are included here."
+      : "Markdown tasks have no ownership information. Choose All tasks to include them."));
+    const unknown = tasks.some(task => owned(task.ownership, ownershipFilter) == null);
+    if (unknown) failed.push(muted("Some ownership details are unavailable. Choose All tasks to see the full list."));
+  }
   const query = shown.filter.trim();
   const search = query.toLowerCase();
   const found = tasks.filter(task =>
+    owned(task.ownership, ownershipFilter) &&
     (!shown.project || task.project === shown.project) &&
     (!shown.status || task.status === shown.status) &&
     (!shown.kind || task[shown.kind]) &&
@@ -290,12 +341,17 @@ function snooze(project, task, again, detail = false) {
   return [trigger, options, note];
 }
 
+// A shared task can already have a checkout in just one of its repositories.
+const localRows = (card, project) => card?.work.local.filter(row => row.project === project) || [];
+
 function taskRow(project, task, several, again) {
   const job = running({key: task.work});
+  const card = cardFor(task.work);
+  const status = task.state !== "closed" && localStatus(localRows(card, project));
   const open = opener("work task-columns", "task/" + taskPath(project, task.id),
     span("summary", span("work-title", task.title),
       span("meta", runningTag(job), several && span("repo", project), span("repo", task.label),
-        ...taskTags(task), cardFor(task.work) && tag("In Today", "teal"), ...labelTags(task.labels))),
+        ...taskTags(task), card && !job && tag(status || "In Today", status === "Parked" ? "amber" : "teal"), ...labelTags(task.labels))),
     taskStatus(task), task.priority ? priorityTag(task.priority) : span("task-empty", "—"),
     taskDate(task, true), taskDate(task, false), icon("right"));
   return div("row task-line", open, ...snooze(project, task, again));
@@ -309,7 +365,7 @@ export function taskPage(alias, id, mark = taskLinkMark(alias)) {
   // The list or Today may know the title already. The tracker confirms it.
   const known = listed(alias)?.tasks.find(task => task.id === id);
   // Another repository can have its PR and a tracker without this task.
-  const card = cards().find(({work}) => work.task?.key.task_id === id && work.parts[alias]?.lists);
+  const card = cards({kind: "repo", id: alias}).find(({work}) => work.task?.key.task_id === id && work.parts[alias]?.lists);
   const observed = card?.work.parts[alias]?.task || card?.work.task;
   heading(known?.title || observed?.title || "Task");
   const body = div("", muted("Reading this task…"));
@@ -319,24 +375,37 @@ export function taskPage(alias, id, mark = taskLinkMark(alias)) {
 
 function drawTask({project, tracker, task, url, body, depends_on: needs, target}) {
   heading(task.title);
-  const card = cardFor(task.work);
-  const busy = card?.work.local.some(row => row.project === project && row.delivery);
+  const card = cardFor(task.work, {kind: "repo", id: project});
+  const local = localRows(card, project);
+  const busy = local.some(row => row.delivery);
+  const status = localStatus(local);
   const next = el("section", "panel panel-body");
-  const today = tone => action(tone, () => go("work/" + card.key), icon("today"), "Open in Today");
+  const today = tone => action(tone, () => {
+    // A direct link outside the current view can share its card with an in-view repository.
+    if (local.length && !inView().some(item => item.project === project)) show({kind: "repo", id: project});
+    go("work/" + card.key);
+  }, icon("today"), "Open in Today");
   const plan = () => action("secondary", () => go("plan-task/" + taskPath(project, task.id)), icon("plans"), "Plan first");
   // Offer nothing else while an action already works on this task.
   const inProgress = job => [
     div("between", el("h2", "", away(job) ? "WADE is working on it" : job.label), runningTag(job)),
     muted("WADE is already working on this task."), div("actions", jobButton(job, "primary", "Open", icon("arrow"))),
   ];
-  const idle = () => [
-    el("h2", "", busy ? "WADE is delivering this task" : target ? "Ready to start" : "This task is closed"),
-    ...busy ? [div("actions", today("primary"))]
-      : !target ? [muted("Reopen it in the tracker to work on it.")]
-        : [launcher(target, JSON.stringify([project, repoMark(project), task.id]), "Start task", "primary", plan()),
-          muted("WADE shows the plan, tools and checks first. Nothing starts before you approve it.")],
-    ...card && !busy ? [div("actions", today("text-button"))] : [],
-  ];
+  const idle = () => {
+    if (busy || (target && status)) return [
+      el("h2", "", busy && status !== "Parked" ? "WADE is delivering this task" : status),
+      ...local.filter(row => row.snapshot || row.checkpoint).map(({location}) =>
+        muted(location.branch || (location.head ? "Detached at " + location.head.slice(0, 8) : "Detached"))),
+      div("actions", today("primary")),
+    ];
+    return [
+      el("h2", "", target ? "Ready to start" : "This task is closed"),
+      ...target ? [launcher(target, JSON.stringify([project, repoMark(project), task.id]), "Start task", "primary", plan()),
+        muted("WADE shows the plan, tools and checks first. Nothing starts before you approve it.")]
+        : [muted("Reopen it in the tracker to work on it.")],
+      ...card ? [div("actions", today("text-button"))] : [],
+    ];
+  };
   let live;
   update = () => {
     const job = running({key: task.work});

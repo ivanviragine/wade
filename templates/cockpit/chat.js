@@ -54,6 +54,10 @@ export function initChat(context) {
   const setup = $("#chat-tools");
   const fresh = $("#chat-new");
   const add = $("#chat-task");
+  const fromChanges = action("chat-starter", () => hint(
+    "Create a task for the work already done in this worktree. Summarize the changes and any evidence of testing."
+  ), icon("branch"), span("", "Draft task from changes"), icon("arrow"));
+  fromChanges.hidden = true;
   const history = [];
   let page, choice, at, under, among, pending, settings, fixed, loading, available = [];
   let ready = false;
@@ -109,6 +113,7 @@ export function initChat(context) {
 
   function currentPage() {
     const active = context(at);
+    const previous = active.work?.[0] && page?.work?.[0] === active.work[0] ? page.checkout : null;
     // Never carry a title from a different repository into an existing scoped thread.
     const outside = active.project && !(covers([active.project], at)
       && repositories().some(item => item.project === active.project));
@@ -116,12 +121,30 @@ export function initChat(context) {
     if (page.subject) page.subject = [...page.subject].slice(0, 350).join("");
     const clear = action("close", () => {
       page = {name: "Workspace"};
+      fromChanges.hidden = true;
       $("#chat-context").replaceChildren();
       entry.focus();
     }, icon("close"));
     clear.setAttribute("aria-label", "Remove page context");
-    const label = [page.name, page.subject, page.task, page.pr && "PR #" + page.pr].filter(Boolean).join(" · ");
-    $("#chat-context").replaceChildren(div("chat-chip", icon("link"), span("", label), clear));
+    const rows = page.checkouts || [];
+    const pick = id => {
+      const row = rows.find(item => item.id === id);
+      page.checkout = row?.id;
+      page.project = row?.project || active.project;
+      fromChanges.hidden = !row;
+    };
+    fromChanges.hidden = true;
+    if (rows.length === 1) pick(rows[0].id);
+    const label = rows.length === 1 ? "Read-only · " + rows[0].label
+      : [page.name, page.subject, page.task, page.pr && "PR #" + page.pr].filter(Boolean).join(" · ");
+    const chip = div("chat-chip", icon("link"), span("", label), clear);
+    $("#chat-context").replaceChildren(chip);
+    if (rows.length > 1) {
+      if (previous && rows.some(row => row.id === previous)) pick(previous);
+      const picker = select([["", "Choose a worktree"], ...rows.map(row => [row.id, row.label])], page.checkout || "", pick);
+      picker.setAttribute("aria-label", "Read-only worktree");
+      $("#chat-context").append(div("chat-chip", icon("branch"), span("", "Read-only"), picker));
+    }
   }
 
   function choose(tool) {
@@ -137,6 +160,7 @@ export function initChat(context) {
     task.set(null);
     entry.value = "";
     choice = null;
+    page = null;
     loadTools();
   }
 
@@ -242,7 +266,8 @@ export function initChat(context) {
       task.version = info.version;
       available = info.chat_tools;
       fixed = info.repo;
-      const here = repositories().find(item => item.project === context().project)?.project;
+      const active = context();
+      const here = repositories().find(item => item.project === active.project)?.project;
       if (!at || !history.length && !task.value && !entry.value && !pending) {
         // A page about other work asks about its own repository.
         aim(fixed ? {kind: "repo", id: fixed} : here && (!covers([here]) || scope().kind === "all")
@@ -259,7 +284,7 @@ export function initChat(context) {
       ready = true;
       $(".chat-foot").textContent = state.data.offline ? "Run wade ui online to chat."
         : !choice ? "Install Claude Code or Codex to chat here. You can still draft a task."
-        : "Sends this conversation, scoped work and your AI account limits to your assistant. Only you can create a task here.";
+        : "Sends this conversation, scoped work, attached file excerpts and your AI account limits to your assistant. WADE creates tasks after you review and confirm.";
       if (!pending) note.textContent = "";
     } catch {
       if (ticket !== loading) return;
@@ -286,7 +311,8 @@ export function initChat(context) {
     if (!question || !choice || entry.disabled || changed()) return;
     pending = crypto.randomUUID().replaceAll("-", "");
     const marks = state.data?.marks || {};
-    const context = page.name === "Work" ? {name: page.name, project: page.project, work: page.work} : page;
+    const context = page.name === "Work"
+      ? {name: page.name, project: page.project, work: page.work, checkout: page.checkout} : page;
     const mark = at.kind === "all" ? state.data.registered : markOf(at);
     const input = {id: pending, action: "send", choice, ...scoped(at), mark, question, page: context, history: history.slice(-8),
       draft: task.value};
@@ -329,7 +355,8 @@ export function initChat(context) {
       }
       if (reply.draft) task.set(reply.draft, false, marks[reply.draft.project] || null);
       note.textContent = "";
-      result.scrollIntoView({block: "start"});
+      if (reply.draft) $("#chat-draft").scrollIntoView({block: "end"});
+      else result.scrollIntoView({block: "start"});
     } catch (error) {
       restore();
       note.textContent = error.cause === "workflow" ? error.message : "No answer received. Check WADE and try again.";
@@ -362,6 +389,7 @@ export function initChat(context) {
   logo.alt = "";
   welcome.append(logo, el("h3", "", "Got some dirty work?"),
     muted("Ask about your work, find an AI tool with room left or capture a task while it’s fresh."),
+    fromChanges,
     ...[["today", "What should I pick up next?"], ["pr", "What’s waiting for my review?"],
       ["usage", "Which AI tool should I use next?"], ["task", "Draft a bug report", "Draft a bug report. I noticed "]]
       .map(([name, text, prompt]) => action("chat-starter", () => hint(prompt || text),

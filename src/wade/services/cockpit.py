@@ -103,6 +103,7 @@ def overview(
             Card(
                 key=key,
                 aliases=tuple(others),
+                checkouts=tuple(cockpit_actions.checkout_address(row) for row in work.local),
                 work=work,
                 subject=daily_views.subject(work),
                 shares={a: _share(view, work, a, history) for a in work.holders if a in shares},

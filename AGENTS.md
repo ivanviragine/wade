@@ -181,6 +181,11 @@ preferences as jobs through `services/cockpit_ask.py`. Their records stay
 in the developer's home, because a conversation belongs to no repository.
 Native browser chat uses `services/ask_chat.py` and Crossby's structured
 read-only calls in temporary directories. Keep the transcript in the tab.
+For an attached worktree, resolve the selected live row from scoped Today
+data in `services/ask_worktree.py`. Verify the checkout and exclusions before
+each call. Send bounded evidence through WADE and keep the tool out of the
+checkout. Use the same repository's local rows for task progress in Tasks
+and Today, including checkpoints without a managed delivery.
 Use the same scoped evidence as Today, respect Tasks' project tracker and
 render model output as text. Only the developer answering the Tasks job's
 question can approve creation in the page. An in-tool creation uses the exact single-use project
@@ -449,6 +454,10 @@ browser as a launch target. `services/cockpit_launch.py` starts tasks and
 delivers existing work, and `services/cockpit_tasks.py` lists, reads and
 creates tasks. `services/task_snoozes.py` stores personal return dates by
 checkout, tracker and exact task ID. Apply them to Tasks browsing only.
+Keep the Tasks ownership choice in personal `task-filters.json`. Compare
+the project tracker's viewer with creator and assignee identities for
+browsing only. Send only the resulting flags to the page. Keep this
+choice separate from Today, task pickers and delivery.
 Check exclusions on every read. Hierarchy badges grant no delivery or
 closure rights. Return explicit view models from them, never a `Preview`, an
 adoption `Offer` or a run.

@@ -115,6 +115,15 @@ default branch. For example, a task PR merged into `feature/checkout`
 can finish its own issue. The parent feature and the final PR to the
 default branch stay separate.
 
+### Ask about a worktree
+
+Open the checkout in **Today** and choose **Ask WADE**. Check the read-only
+attachment before sending a question. Use **[Draft task from changes](https://github.com/ivanviragine/wade/blob/main/docs/guide.md#create-a-task-from-chat)**
+to capture work already done. Review the draft and destination before creating it.
+
+**Tasks** remembers your Ownership choice and shows linked work as **In progress**
+or **Parked**. Choose **Open in Today** to continue on the same branch.
+
 ### Reviews in Today
 
 Run `wade ui` in your terminal and open **Today**. Choose **Preview in Magoo**

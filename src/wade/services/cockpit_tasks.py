@@ -7,6 +7,7 @@ import re
 import shlex
 from contextlib import suppress
 from datetime import date
+from pathlib import Path
 
 from pydantic import ValidationError
 
@@ -19,10 +20,14 @@ from wade.models.cockpit_tasks import (
     TASKS,
     CreateTask,
     ListTasks,
+    OwnershipFilter,
     ReadTask,
+    SaveOwnership,
     SnoozeResult,
     SnoozeTask,
+    TaskFilters,
     TaskList,
+    TaskOwnership,
     TaskPage,
     TaskRow,
 )
@@ -53,6 +58,40 @@ from wade.services import (
 )
 from wade.services.cockpit_targets import Offered
 from wade.services.continuity import task_key
+from wade.utils import safe_state
+
+_FILTERS = "task-filters.json"
+
+
+def _ownership_filter() -> OwnershipFilter:
+    data = safe_state.read_state_file(Path.home(), personal.PERSONAL, _FILTERS)
+    if data:
+        with suppress(ValidationError):
+            return TaskFilters.model_validate_json(data).ownership
+    return "mine"
+
+
+def _save_filter(request: SaveOwnership) -> TaskFilters:
+    filters = TaskFilters(ownership=request.ownership)
+    if not safe_state.atomic_write_state_file(
+        Path.home(), personal.PERSONAL, _FILTERS, filters.model_dump_json().encode()
+    ):
+        raise ConfigError("Cannot save your Tasks ownership filter.")
+    return filters
+
+
+def _ownership(task: Task, viewer: str | None) -> TaskOwnership:
+    people = task.assignees
+    assigned = None
+    if people == ():
+        assigned = False
+    elif viewer and people and (viewer in people or None not in people):
+        assigned = viewer in people
+    return TaskOwnership(
+        assigned_to_me=assigned,
+        created_by_me=task.creator == viewer if task.creator and viewer else None,
+        unassigned=not people if people is not None else None,
+    )
 
 
 def _tracker(source: project_tasks.Project) -> str:
@@ -98,6 +137,7 @@ def _row(
     custom_id: str | None,
     board: dict[str, str],
     until: date | None = None,
+    ownership: TaskOwnership | None = None,
 ) -> TaskRow:
     tracker = source.config.provider
     status = board.get(key.task_id) or task.native_status
@@ -119,6 +159,7 @@ def _row(
         is_parent=task.is_parent or bool(task.subtask_ids) or task.has_open_children,
         is_subtask=task.is_subtask or bool(task.parent_id),
         snoozed_until=until,
+        ownership=ownership,
         work=cockpit_actions.task_address(key),
     )
 
@@ -204,6 +245,10 @@ def _list(project: Registration, request: ListTasks) -> TaskList:
             (task, task_key(source.checkout, provider, task.id)) for task in found[: request.limit]
         ]
         board, missing = _board(source, visible) if browse else ({}, False)
+        owners = browse and provider.name != ProviderID.MARKDOWN
+        viewer = None
+        if owners and any(t.creator or t.assignees for t, _ in visible):
+            viewer = project_tasks.viewer(source)
         repo_groups.covered(scope)
         return TaskList(
             project=project.alias,
@@ -211,8 +256,17 @@ def _list(project: Registration, request: ListTasks) -> TaskList:
             list_name=next((task.list_name for task, _ in visible if task.list_name), None),
             board_unavailable=missing,
             snoozed_unavailable=unavailable,
+            ownership_filter=_ownership_filter() if browse else None,
             tasks=tuple(
-                _row(source, task, key, task.custom_id, board, dates.get(key.task_id))
+                _row(
+                    source,
+                    task,
+                    key,
+                    task.custom_id,
+                    board,
+                    dates.get(key.task_id),
+                    _ownership(task, viewer) if owners else None,
+                )
                 for task, key in visible
             ),
             more=len(found) > request.limit,
@@ -280,13 +334,15 @@ def _create(project: Registration, draft: TaskDraft) -> Ready:
 
 def respond(
     repo: str | None, offered: Offered, body: bytes, *, offline: bool
-) -> TaskList | TaskPage | SnoozeResult | Ready:
+) -> TaskList | TaskPage | SnoozeResult | TaskFilters | Ready:
     try:
         request = TASKS.validate_json(body)
     except ValidationError:
         raise ConfigError("Check the task's fields and try again.") from None
     if offline:
         raise ConfigError("Run wade ui online to read or create tasks.")
+    if isinstance(request, SaveOwnership):
+        return _save_filter(request)
     project = cockpit_targets.place(repo, request.project, mark=request.mark)
     if isinstance(request, SnoozeTask):
         return _snooze(project, request)

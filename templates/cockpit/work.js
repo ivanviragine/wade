@@ -11,7 +11,7 @@ import {takeAway} from "./editor.js";
 import {away, describe, jobButton, jobsFor, openJob, waits} from "./jobs.js";
 import {adoption, launcher, taskPicker} from "./launch.js";
 import {prose} from "./rich.js";
-import {apart, covers, deliveredBy, go, places, repoMark, seenBy, state, taskRepository, viewName, wholeCard} from "./state.js";
+import {apart, covers, deliveredBy, go, localStatus, places, repoMark, seenBy, state, taskRepository, viewName, wholeCard} from "./state.js";
 import {embed} from "./terminal.js";
 import {workFacts} from "./today.js";
 import {showReport} from "./usage.js";
@@ -707,14 +707,19 @@ function start(card) {
     ...card.feedback.map(note => el("p","gap",note)),
     ...(work.waiting_for.length && !staged && !said.includes("Waiting for") ? [muted("Waiting for " + work.waiting_for.join(", "))] : []),
   ];
+  const progress = options.map(({project}) =>
+    localStatus(work.local.filter(row => row.project === project)) || "Ready to start");
+  const mixed = !staged && choice?.kind === "task" && new Set(progress).size > 1;
   const title = staged || !choice ? null
-    : el("h2", "", choice.kind === "task" && options.length ? "Ready to start" : said);
+    : el("h2", "", mixed ? "Work by repository" : choice.kind === "task" && options.length ? progress[0] : said);
   if (!options.length && !plans.length && !notes.length && !title) return "";
   const panel = el("section", "panel panel-body", title, ...notes, choose);
   if (options.length || plans.length) {
-    panel.append(...options.map((c, i) =>
+    panel.append(...options.flatMap((c, i) => [
+      ...mixed ? [muted(c.project + " · " + progress[i])] : [],
       launcher(c.id, JSON.stringify([card.key, c.project, repoMark(c.project)]), c.label, i ? "secondary" : "primary",
-        !i && plans.length > 0 && controls(plans))), !options.length && plans.length ? controls(plans) : "");
+        !i && plans.length > 0 && controls(plans)),
+    ]), !options.length && plans.length ? controls(plans) : "");
   }
   if (options.length) panel.append(muted("WADE shows the plan, tools and checks first. Nothing starts before you approve it."));
   return panel;
