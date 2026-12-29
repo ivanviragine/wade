@@ -12,8 +12,16 @@ Use a separate checkout with its own locked environment. This lets us test an un
 
 Check that the reviewed head includes the latest target tip and all checks
 pass before merging. After a base change, sync the task branch and rerun
-checks. CI and title checks run for PRs to any branch. Push builds and
-release preparation run on `main`.
+checks. CI and title checks run for PRs to any branch. A merge to `main`
+prepares the release. Use manual CI for an extra run.
+
+The 2.5.0 release repeated the same integration tests on code and release
+PRs, both pushes and the tag. Keep full coverage on code PRs. A release
+PR may reuse the base's tests for a verified version change, and publication
+may reuse the release PR's checks for its exact tree. Use the synthetic
+merge SHA recorded by the workflow because the PR head alone omits the
+base that was tested. Missing or inconsistent proof runs the full checks.
+Artifact builds, clean installs and public hash verification always run.
 
 **P5 — Retire the integration settings.** Removing this project's
 temporary `project.base_branch` lets new tasks follow `main`. Existing

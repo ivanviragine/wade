@@ -1,9 +1,9 @@
 name: CI
+run-name: "CI #${{ github.event.pull_request.number || 'manual' }} at ${{ github.sha }}"
 
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,10 +15,25 @@ concurrency:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      reuse: ${{ steps.prior.outputs.reuse }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Synthetic PR merge, target commit and its parent.
+          fetch-depth: 3
+      - name: Check for a version-only release on a tested base
+        id: prior
+        if: github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/ci_reuse.py release-pr
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
@@ -46,6 +61,7 @@ jobs:
         run: ./scripts/check.sh --types
 
   test:
+    needs: lint
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -69,13 +85,21 @@ jobs:
       - name: Run unit tests
         run: ./scripts/test.sh tests/unit/
       - name: Run integration tests
+        if: needs.lint.outputs.reuse != 'true'
         run: ./scripts/test.sh tests/integration/
+      - name: Exercise release behavior on the new version
+        if: needs.lint.outputs.reuse == 'true'
+        run: >-
+          ./scripts/test.sh tests/integration/test_release_contract.py
+          tests/integration/test_auto_version.py tests/integration/test_ci_reuse.py
       - name: Run concurrency lane (shared git/remote state)
         run: ./scripts/test-concurrency.sh
       - name: Run top-level CLI contract smoke
         run: ./scripts/test.sh tests/test_cli_basics.py
 
   browser:
+    needs: lint
+    if: needs.lint.outputs.reuse != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
