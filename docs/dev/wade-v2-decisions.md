@@ -1380,3 +1380,7 @@ tab cannot silently change an inherited choice during approval.
 A browser walkthrough caught the main navigation's height rule hiding the
 tracker form in chat. Scope the step controls to the drawer and check the
 picker is in the initial viewport.
+
+CodeQL flagged a host prefix check in the GitHub setup probe. Require the
+exact host and two validated path components even when the caller has
+already normalized the origin. Exercise malformed paths and lookalike hosts.

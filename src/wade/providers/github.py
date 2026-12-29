@@ -36,12 +36,19 @@ logger = structlog.get_logger()
 
 def inspect_access(repository: str | None, *, seconds: int = 10) -> GitHubAccess:
     """Probe read access only. Never forward gh diagnostics, credentials or API payloads."""
-    if not repository or not repository.startswith("github.com/"):
+    parts = (repository or "").split("/")
+    if (
+        len(parts) != 3
+        or parts[0] != "github.com"
+        or any(
+            part in {".", ".."} or not re.fullmatch(r"[A-Za-z0-9_.-]+", part) for part in parts[1:]
+        )
+    ):
         return GitHubAccess(
             state="origin",
             message="Set a github.com origin to check it here. For Enterprise, use gh auth status.",
         )
-    name = repository.removeprefix("github.com/")
+    name = "/".join(parts[1:]).lower()
     auth = "Sign in with gh auth login --hostname github.com in your terminal, then retry."
     failure = GitHubAccess(
         state="failed",

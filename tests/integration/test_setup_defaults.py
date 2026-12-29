@@ -219,7 +219,14 @@ def test_changing_inherited_defaults_cancels_approval(
 def test_read_only_github_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     call = Mock()
     monkeypatch.setattr(github, "run", call)
-    assert github.inspect_access("other.example/acme/demo").state == "origin"
+    for repository in (
+        "other.example/acme/demo",
+        "notgithub.com/acme/demo",
+        "github.com/acme/demo/other",
+        "github.com/../demo",
+        "github.com/acme/demo?fields=data",
+    ):
+        assert github.inspect_access(repository).state == "origin"
     assert not call.called
     call.return_value = subprocess.CompletedProcess([], 4, "", "401 secret")
     result = github.inspect_access("github.com/acme/demo")
