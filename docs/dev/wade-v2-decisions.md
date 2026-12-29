@@ -1365,6 +1365,12 @@ or later in the 0.93 series so an operator can answer the Codex update
 menu before the first composer. Earlier versions stop automatic Plan
 startup when the operator presses a key on that menu.
 
+**Wait for the Codex composer to finish starting.** Require Crossby
+0.96.1 for the two-row footer in Codex 0.180.0. Its initial model row can
+show a temporary effort. Crossby waits for the initialized composer and
+confirms Plan mode before submitting the prompt once. WADE continues to
+use the same terminal adapter for CLI and browser sessions.
+
 ## Explain delivery costs with scoped evidence
 
 Derive task and PR explanations from the same visible, deduplicated

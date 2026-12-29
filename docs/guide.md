@@ -1573,6 +1573,8 @@ every page, with the ones waiting for you first. Today and Tasks mark the work
 they belong to. An action that ends while you are elsewhere stays there until
 you open or dismiss it. The coding tool opens in a **Live terminal** inside
 the panel. Click inside the terminal to type or use the arrow keys and Enter.
+When planning with Codex, WADE waits for Plan mode before sending the task.
+Crossby 0.96.1 handles the two-row status area introduced in Codex 0.180.0.
 If Codex offers an update during Plan startup, choose **Skip** to continue
 with the installed version. Crossby waits for your choice. If you choose
 to update and Codex exits, start a new session after the update finishes.
