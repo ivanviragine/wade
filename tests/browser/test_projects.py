@@ -578,6 +578,8 @@ def test_the_most_urgent_part_of_shared_work_speaks_for_a_view(repos: None, tab:
     clicked: list[str] = []
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
         quiet(web)
+        # Wait for the private link to be ready for reload before replacing Today's response.
+        expect(web.locator("#fresh")).to_contain_text("Updated")
 
         def share(name: str, kind: str, reason: str, group: str = "you") -> dict[str, Any]:
             key = {"repository": f"github.com/acme/{name}", "number": 7}
