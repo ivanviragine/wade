@@ -124,6 +124,16 @@ def _check(
     return plan
 
 
+def preview_request(root: Path, health: PullHealth) -> str:
+    """A standalone preview has no delivery, round or permission to publish."""
+    pr = health.pr
+    plan = _check(root, "standard", str(pr.key.number), pr.head, health.base_head, health=health)
+    return (
+        f"Magoo {plan.recipe} · {len(plan.seats)} seats, up to {plan.max_sessions} sessions · "
+        f"{', '.join(dict.fromkeys(s.tool for s in plan.seats))} · no posting"
+    )
+
+
 def describe(method: native.Method) -> str:
     seats = dict.fromkeys(
         " / ".join(filter(None, (s.tool, s.model, s.effort, s.route_notice))) for s in method.seats

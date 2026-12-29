@@ -95,6 +95,33 @@ def test_lists_comitia_profiles_or_leaves_the_field_open(
     assert comitia.profiles(tmp_path) == names
 
 
+def test_comitia_profiles_check_the_chosen_panel(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    info = comitia.native.RecipeInfo(
+        name="ours",
+        primary_type="findings",
+        tools=("codex",),
+        missing=("codex",),
+        source="project",
+        mcp=False,
+        human=False,
+        flexible=False,
+    )
+    decision = info.model_copy(update={"name": "discussion", "primary_type": "decision"})
+    listed = comitia.native.Recipes(
+        recipes=["ours", "discussion"], builtins=[], details=(info, decision)
+    )
+    monkeypatch.setattr(comitia, "_details", lambda root: listed)
+    assert comitia.profiles(tmp_path) == ("ours",)
+    with pytest.raises(comitia.DeliveryError, match="needs codex"):
+        comitia.check_profile(tmp_path, "ours")
+    with pytest.raises(comitia.DeliveryError, match="must return findings"):
+        comitia.check_profile(tmp_path, "discussion")
+    info.flexible = True
+    comitia.check_profile(tmp_path, "ours")
+
+
 def test_two_pages_share_one_reading(monkeypatch: pytest.MonkeyPatch) -> None:
     """A second reading at the same time could fail and leave its empty list for the minute."""
     adapter = type(AbstractAITool.get(AIToolID.CODEX))

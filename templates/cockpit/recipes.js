@@ -137,7 +137,21 @@ export function createRecipes(kit) {
       const choices = runner === "comitia" ? kit.info().profiles
         : recipes.map(item => [item.name, item.name + " · " + origins[item.source]]);
       function inspect(value) {
-        if (runner !== "magoo") return;
+        if (runner === "comitia") {
+          const item = kit.info().comitia_recipes?.find(info => info.name === (value || profile));
+          let message = "Comitia will verify this profile in the planning checkout.";
+          if (item) {
+            if (item.primary_type !== "findings" || item.human || item.mcp) {
+              message = "Choose a findings profile without human or MCP seats.";
+            } else if (item.missing.length && !item.flexible) {
+              message = "Missing tools · " + item.missing.join(", ") + ". Install them or choose a different profile.";
+            } else {
+              message = item.flexible ? "Comitia selects available tools." : "Required tools · " + item.tools.join(", ");
+            }
+          }
+          inspection.replaceChildren(hint(message));
+          return;
+        }
         const item = recipes.find(info => info.name === (value || profile));
         inspection.replaceChildren();
         if (!item) {
@@ -157,7 +171,7 @@ export function createRecipes(kit) {
           span("", summary), el("details", "", el("summary", "", inspectLabel),
             el("ul", "", ...roles)), hint("Recipe settings at checkout HEAD. Delivery verifies the base and applied defaults. No posting."));
       }
-      if (runner === "magoo") inspection = div("magoo-recipe");
+      inspection = div("magoo-recipe");
       inspect(current);
       options.push(label("Profile", combo(choices, current, value => {
         set(property("profile"), value || undefined);

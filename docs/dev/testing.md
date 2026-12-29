@@ -76,7 +76,7 @@ For a host check, use a test repository and a disposable `HOME`. Point
 `CLAUDE_CONFIG_DIR` and `CODEX_HOME` inside it or unset both. Check that
 all skill destinations in the preview are temporary before confirming
 `wade repo add . --no-hooks`. Inspect `wade repo list` and reload the tools.
-Compare their inventories with the [shortcut names](../../README.md#use-wade-inside-your-coding-tool).
+Compare their inventories with the [shortcut names](../guide.md#use-wade-inside-your-coding-tool).
 
 Register a second fixture with work to report. Run each of the five shortcuts
 with `--offline --json`, including `ask --offline --json` for the briefing.

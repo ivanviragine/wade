@@ -47,6 +47,7 @@ from wade.services import (
     cockpit_plans,
     cockpit_projects,
     cockpit_reading,
+    cockpit_reviews,
     cockpit_settings,
     cockpit_targets,
     cockpit_tasks,
@@ -130,6 +131,7 @@ _WORK = (
     "/api/calendar",
     "/api/check",
     "/api/comments",
+    "/api/reviews",
     "/api/read",
 )
 _LIMITS = {
@@ -154,6 +156,7 @@ _LIMITS = {
     "/api/read": 3 * 1024 * 1024,  # A long plan to format, escaped.
     "/api/alerts": 4096,
     "/api/check": 4096,
+    "/api/reviews": 4096,
     "/api/comments": 64 * 1024,  # A long reply, escaped.
     "/api/calendar": 64 * 1024,
     "/api/chat": 2 * 1024 * 1024,  # Eight exchanges and one draft, including JSON escaping.
@@ -367,6 +370,10 @@ class CockpitServer(ThreadingHTTPServer):
             if offline:
                 raise ConfigError("Run wade ui online to watch your AI accounts.")
             return self.alerts.respond(body)
+        elif path == "/api/reviews":
+            if not self.attended:
+                raise ConfigError("Start wade ui in your terminal to check reviews.")
+            return cockpit_reviews.respond(repo, self.view, body, offline=offline)
         elif path == "/api/comments":
             if offline or not self.attended:
                 raise ConfigError("Run wade ui online in your own terminal for this.")

@@ -1389,3 +1389,17 @@ already normalized the origin. Exercise malformed paths and lookalike hosts.
 The full browser suite caught a name collision between the ClickUp token
 help and the chat controller. Keep the manual status button available
 after list discovery. In chat the next step opens the same status editor.
+
+## Standalone reviews and planning profiles
+
+An incoming PR has no delivery receipt. Today verifies the registration,
+observation and GitHub head before requesting a non-posting Magoo preview.
+Opening the tool is an explicit handoff. There is no round, approval or post.
+Pending review metadata is read on demand through the native CLIs. A run
+number is local to a store, and an excluded repository cannot safely show
+unattributed history. The tools own their history and worktree associations.
+
+Comitia recipe metadata lets us reject an incompatible plan reviewer before
+paying for generation. A profile can vary by checkout. Preserve explicit
+panels and require the native check on the exact materials, including with
+older Comitia versions that only list names.

@@ -12,6 +12,36 @@ from wade.models.recipe import Settings
 from wade.models.repo_groups import Key
 
 
+class LocalReviews(Settings):
+    project: Alias
+    mark: str = Field(pattern=r"^[a-f0-9]{8}$")
+    group: Key | None = None
+
+
+class RequestedReview(LocalReviews):
+    card: str
+    number: int = Field(strict=True, gt=0)
+    head: str = Field(min_length=1)
+
+
+REVIEW = TypeAdapter(RequestedReview | LocalReviews)
+
+
+class ReviewRow(Settings):
+    store: str = Field(pattern=r"^[a-f0-9]{10}$")
+    run: int = Field(gt=0)
+    status: str
+
+
+class ReviewHistory(Settings):
+    runs: tuple[ReviewRow, ...]
+
+
+class ReviewHint(Settings):
+    message: str
+    command: str = ""
+
+
 class Rich(Settings):
     """One piece of formatted text. The page builds its own elements from these names only."""
 

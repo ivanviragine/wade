@@ -297,6 +297,9 @@ def _advance(plan: PlanRun, supplied: PlanInput | None = None) -> None:
     if supplied:
         plan_input.take(plan, supplied)
     elif plan.phase != "submitted" and not plan_input.take(plan):
+        review = plan.recipe.plan_review
+        if review and review.runner == "comitia" and review.profile:
+            comitia.check_profile(plan.checkout, review.profile)
         plan_runtime.preflight(plan.recipe, plan.checkout, generate=True)
         if not plan_runtime.generate(plan):
             note = f"No plan submitted. In {plan.checkout} run wade submit --plan /path/to/PLAN.md."
