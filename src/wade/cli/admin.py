@@ -85,6 +85,7 @@ def check_config() -> None:
     path = find_config_file(Path.cwd())
     if not path:
         typer.echo("CONFIG_NOT_FOUND")
+        typer.echo("Run wade init in the primary checkout to set up delivery.", err=True)
         raise typer.Exit(1)
     try:
         project_setup.check_local(path.parent)

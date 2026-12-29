@@ -10,6 +10,7 @@ from pydantic import Field, JsonValue, SecretStr, StrictBool, TypeAdapter
 
 from wade.models.activity import Alias
 from wade.models.ask import AskChoice
+from wade.models.comitia import RecipeInfo as ComitiaRecipe
 from wade.models.config import ProviderID
 from wade.models.defaults import Defaults, Layers, Scope
 from wade.models.magoo import RecipeInfo
@@ -48,6 +49,7 @@ class Editor(Settings):
     choices: dict[AIToolID, ToolChoices]
     branches: tuple[str, ...]
     profiles: tuple[str, ...]  # Comitia recipes
+    comitia_recipes: tuple[ComitiaRecipe, ...] = ()
     magoo_recipes: tuple[RecipeInfo, ...] = ()
     confirmed: bool
     defaults: Recipes

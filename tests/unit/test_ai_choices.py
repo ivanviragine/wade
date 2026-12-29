@@ -95,6 +95,51 @@ def test_lists_comitia_profiles_or_leaves_the_field_open(
     assert comitia.profiles(tmp_path) == names
 
 
+def test_comitia_profiles_check_the_chosen_panel(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    info = comitia.native.RecipeInfo(
+        name="ours",
+        primary_type="findings",
+        tools=("codex",),
+        missing=("codex",),
+        source="project",
+        mcp=False,
+        human=False,
+        flexible=False,
+    )
+    decision = info.model_copy(update={"name": "discussion", "primary_type": "decision"})
+    listed = comitia.native.Recipes(
+        recipes=["ours", "discussion"], builtins=[], details=(info, decision)
+    )
+    monkeypatch.setattr(comitia, "_details", lambda root, **kwargs: listed)
+    assert comitia.profiles(tmp_path) == ("ours",)
+    with pytest.raises(comitia.DeliveryError, match="needs codex"):
+        comitia.check_profile(tmp_path, "ours")
+    with pytest.raises(comitia.DeliveryError, match="non-Delphi findings"):
+        comitia.check_profile(tmp_path, "discussion")
+    info.flexible = True
+    info.missing = ()
+    comitia.check_profile(tmp_path, "ours")
+
+
+def test_legacy_recipe_discovery_only_retries_an_unsupported_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = Mock(
+        side_effect=[
+            subprocess.CompletedProcess([], 2, b""),
+            subprocess.CompletedProcess([], 0, b'{"recipes":["custom"],"builtins":[]}'),
+            subprocess.TimeoutExpired("comitia", 5),
+        ]
+    )
+    monkeypatch.setattr(comitia, "executable", lambda: "comitia")
+    monkeypatch.setattr(subprocess, "run", run)
+    assert comitia.profiles(tmp_path) == ("custom",)
+    assert comitia.profiles(tmp_path) == ()
+    assert run.call_count == 3
+
+
 def test_two_pages_share_one_reading(monkeypatch: pytest.MonkeyPatch) -> None:
     """A second reading at the same time could fail and leave its empty list for the minute."""
     adapter = type(AbstractAITool.get(AIToolID.CODEX))

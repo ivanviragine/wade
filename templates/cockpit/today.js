@@ -11,7 +11,7 @@ import {
 import {away, describe, jobButton, openJob, running} from "./jobs.js";
 import {dots, turnOf, waitsOutside} from "./scope.js";
 import {
-  apart, cards, covers, everything, failing, go, holders, issues, nearby, opener, parked, places, repoMark, repos, repositories, state, viewName,
+  inView, scoped, seenBy, viewMark, apart, cards, covers, everything, failing, go, holders, issues, nearby, opener, parked, places, repoMark, repos, repositories, state, viewName,
 } from "./state.js";
 
 let shown = "";
@@ -96,10 +96,69 @@ function nextStep(card, tone, note) {
     return button;
   }
   if (choice?.kind === "checks" && pull) return page("See what failed");
-  if (choice?.kind === "review" && pull) return outside("Review", "/files");
+  if (choice?.kind === "review" && pull) {
+    const github = outside("Review", "/files");
+    const project = choice.project || seenBy(work, pull);
+    if (state.data.saved || state.data.offline || !state.data.review_previews?.includes(project)
+        || !covers([project]) || pull.state !== "ready") return github;
+    const preview = reviewButton("Preview in Magoo", project, note,
+      {card: card.key, head: pull.head, number: pull.key.number});
+    return div("actions", github, preview);
+  }
   if (choice?.kind === "feedback") return work.local.some(row => row.delivery) || !pull ? page("Read feedback") : outside("Read feedback", "");
   if (choice?.kind === "continue") return page("Continue");
   return null;
+}
+
+// Keep the result through job redraws, never across a new reading or a changed scope.
+const reviewNotes = new WeakMap();
+function reviewButton(text, project, note, selection = {}) {
+  const mark = repoMark(project);
+  const view = viewMark();
+  const data = state.data;
+  const fresh = () => note.isConnected && state.data === data && viewMark() === view;
+  if (!reviewNotes.has(data)) reviewNotes.set(data, new Map());
+  const notes = reviewNotes.get(data);
+  const key = JSON.stringify([view, project, selection]);
+  function show(result) {
+    note.textContent = result.message;
+    if (result.command) note.append(" Run in " + project + " ", el("code", "", result.command), " ",
+      copyButton(result.command, "Copy Magoo command"));
+  }
+  if (notes.has(key)) show(notes.get(key));
+  const button = action("secondary", async () => {
+    if (!fresh()) return;
+    button.disabled = true;
+    notes.delete(key);
+    note.textContent = "Checking…";
+    try {
+      const result = await request("reviews", {project, mark, group: scoped().group, ...selection});
+      if (!fresh()) return;
+      notes.set(key, result);
+      show(result);
+    } catch (err) {
+      if (fresh()) note.textContent = err.cause === "workflow" ? err.message : "Review unavailable. Refresh and try again.";
+    } finally {
+      button.disabled = false;
+    }
+  }, text);
+  return button;
+}
+
+function localReviews() {
+  const projects = inView().map(source => source.project).filter(name => state.data.local_reviews?.includes(name));
+  if (!projects.length) return null;
+  const rows = projects.map(project => {
+    const note = el("p", "muted");
+    note.setAttribute("role", "status");
+    return div("stack", reviewButton("Check " + project, project, note), note);
+  });
+  const fold = el("details", "panel", el("summary", "", "Local reviews"),
+    muted("Look for unposted Magoo drafts and Comitia turns waiting for your answer."), ...rows);
+  const key = "reviews/" + viewMark();
+  fold.open = unfolded.has(key);
+  fold.ontoggle = () => fold.open ? unfolded.add(key) : unfolded.delete(key);
+  return fold;
 }
 
 function workRow(card) {
@@ -122,7 +181,7 @@ function hero(card) {
   return div("hero", $("#landscape").content.cloneNode(true), opener("work next", "work/" + card.key,
     span("summary", span("eyebrow", icon("arrow"), "Up next"), span("work-title", nameOf(card)),
       span("reason", reasonFor(card)), card.steps.length > 0 && track(card.steps), workFacts(card))),
-  act && div("actions", act), note);
+  act && (act.classList.contains("actions") ? act : div("actions", act)), note);
 }
 
 // Loose edits can wait. A task, a PR or saved work says what the next step is about.
@@ -238,7 +297,7 @@ export function today() {
       : div("layout", setup, el("aside", "rail", capacity()));
   }
   const {summary, tips} = briefing();
-  const rail = el("aside", "rail", tips, digest(), capacity());
+  const rail = el("aside", "rail", tips, digest(), localReviews(), capacity());
   const gaps = issues().length;
   rail.append(action("panel health", () => go("sources"), icon("sources"),
     state.data.saved ? "Checking GitHub and your tasks…" : gaps ? gaps + (gaps === 1 ? " source needs attention" : " sources need attention") : "All sources current",

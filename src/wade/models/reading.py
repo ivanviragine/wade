@@ -5,11 +5,41 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 from crossby.models.ai import AIToolID
-from pydantic import Field, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter
 
 from wade.models.activity import Alias
 from wade.models.recipe import Settings
 from wade.models.repo_groups import Key
+
+
+class LocalReviews(Settings):
+    project: Alias
+    mark: str = Field(pattern=r"^[a-f0-9]{8}$")
+    group: Key | None = None
+
+
+class RequestedReview(LocalReviews):
+    card: str
+    number: int = Field(strict=True, gt=0)
+    head: str = Field(min_length=1)
+
+
+REVIEW = TypeAdapter(RequestedReview | LocalReviews)
+
+
+class ReviewRow(BaseModel):
+    store: str = Field(pattern=r"^[a-f0-9]{10}$")
+    run: int = Field(gt=0)
+    status: str
+
+
+class ReviewHistory(BaseModel):
+    runs: tuple[ReviewRow, ...]
+
+
+class ReviewHint(Settings):
+    message: str
+    command: str = ""
 
 
 class Rich(Settings):

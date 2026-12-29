@@ -568,7 +568,7 @@ fail, and observed inaccessible content cannot imply available WIP capacity.
 
 Read/default sync never mutates. Apply alone performs full baseline refresh,
 affected-item drift checks and sequential readback-verified numeric updates.
-See the [board configuration and commands](../../README.md#github-projects-v2)
+See the [board configuration and commands](../guide.md#github-projects-v2)
 for scoring, visibility and partial failures.
 
 ## Related contracts
