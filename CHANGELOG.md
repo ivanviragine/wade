@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.2.1](https://github.com/ivanviragine/wade/compare/v2.2.0...v2.2.1) (2026-12-29)
+
+
+### Dependencies
+
+* **deps:** bump Crossby to 0.94.0 ([#695](https://github.com/ivanviragine/wade/issues/695)) ([bc87d77](https://github.com/ivanviragine/wade/commit/bc87d77dabde49654055ad0328727125a9bf5573))
+
 ## [2.2.0](https://github.com/ivanviragine/wade/compare/v2.1.0...v2.2.0) (2026-12-29)
 
 
