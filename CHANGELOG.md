@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.5.0](https://github.com/ivanviragine/wade/compare/v2.4.0...v2.5.0) (2026-12-29)
+
+
+### Features
+
+* preview incoming reviews, surface local drafts and check planning profiles ([#702](https://github.com/ivanviragine/wade/issues/702)) ([dcb2f49](https://github.com/ivanviragine/wade/commit/dcb2f49ab2166a09af9b8fd8cf8b5339c45ad27a))
+* start Codex plans, draft tasks from worktrees and show linked progress and ownership ([#704](https://github.com/ivanviragine/wade/issues/704)) ([3182194](https://github.com/ivanviragine/wade/commit/3182194985e6035cc7a32f991e28050bf87202c7))
+
 ## [2.4.0](https://github.com/ivanviragine/wade/compare/v2.3.0...v2.4.0) (2026-12-29)
 
 
