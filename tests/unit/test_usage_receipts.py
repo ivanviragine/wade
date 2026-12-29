@@ -534,11 +534,118 @@ def test_local_snapshot_requires_verified_call_and_preserves_unknowns(tmp_path, 
     good = view(call)
     assert good.estimated_usd == Decimal("0.72") and good.reported_usd is None
     assert good.unknown_direct == 0 and item.id not in good.model_dump_json()
+    assert good.cost_sources == {"calculated_unknown": Decimal("0.72")}
+    for source in ("public", "manual"):
+        tagged = dict(entry, price_source=source, cost_source="calculated", fee_usd="1234.56")
+        path.write_text(json.dumps(dict(snapshot, estimates=[tagged])))
+        report = view(call)
+        expected = {"calculated_" + source: Decimal("0.72")}
+        assert report.cost_sources == report.breakdown.cost_sources == expected
+        assert report.work[0].cost_sources == report.work[0].drivers[0].cost_sources == expected
+        context = json.dumps(insights.brief(report, None))
+        assert "calculated_" + source in context and "1234.56" not in context
+        assert item.id not in context
     assert view(outcomes._execution(item, None, False, {})).estimated_usd is None
     paid = call.model_copy(
         update={"usage": api.RunUsage(source="test", scope="invocation", reported_cost_usd=0)}
     )
     assert view(paid).reported_usd == 0 and view(paid).estimated_usd is None
+    assert view(paid).cost_sources == {"provider": Decimal(0)}
     for rows in ([entry, entry], [dict(entry, model="other")], [dict(entry, estimated_usd=-2)]):
         path.write_text(json.dumps(dict(snapshot, estimates=rows)))
         assert view(call).estimated_usd is None and view(call).unknown_direct == 1
+
+
+def test_crossby_export_keeps_sources_and_owner_totals_separate(tmp_path, monkeypatch):
+    """Exercise the installed producer's CLI with synthetic local records."""
+    import json
+    import subprocess
+    import sys
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    start = datetime(2026, 12, 4, tzinfo=UTC)
+    data = {}
+    owners = []
+    for app, tool, cost in (
+        ("wade", "codex", None),
+        ("wade", "grok", None),
+        ("wade", "claude", 0.125),
+        ("magoo", "codex", None),
+        ("comitia", "grok", None),
+    ):
+        item = Attempt(
+            stage="writer",
+            participant=Participant(tool=tool),
+            material="private",
+            started=start,
+            outcome="succeeded",
+        )
+        record = api.UsageAttempt(
+            app=app,
+            project=tmp_path,
+            attempt_id=item.id,
+            workflow=app + ".writer",
+            tool=tool,
+            started_at=start,
+            finished_at=start,
+            outcome="succeeded",
+            usage=api.RunUsage(
+                scope="invocation",
+                source="native",
+                reported_cost_usd=cost,
+                input_tokens=100,
+                output_tokens=10,
+            ),
+        )
+        assert api.record_usage_attempt(record)
+        if app == "wade":
+            data[item.id] = outcomes._execution(item, record, False, {})
+        else:
+            owners.append(record)
+    period = dict(start="2026-12-01", end="2027-01-01", used_percent=50)
+    plans = tmp_path / "plans.json"
+    plans.write_text(
+        json.dumps(
+            [
+                dict(period, tool="codex", plan="Plus"),
+                dict(period, tool="grok", plan="Plus", fee_usd=12),
+            ]
+        )
+    )
+    snapshot = tmp_path / ".wade" / "usage-estimates.json"
+    snapshot.parent.mkdir(exist_ok=True)
+    executable = Path(sys.executable).with_name(
+        "crossby.exe" if sys.platform == "win32" else "crossby"
+    )
+    snapshot.write_bytes(
+        subprocess.check_output(
+            [
+                str(executable),
+                "stats",
+                "--all-projects",
+                "--insights",
+                "--plans",
+                str(plans),
+                "--include-tests",
+                "--estimate-members",
+                "--json",
+            ],
+            cwd=tmp_path,
+        )
+    )
+    stats = statistics.compare([], data, []).model_copy(update={"owner_calls": tuple(owners)})
+    view = insights.project(stats, receipts.project(stats, "task"))
+    assert view.cost_sources == {
+        "provider": Decimal("0.125"),
+        "calculated_public": 5,
+        "calculated_manual": 3,
+    }
+    assert view.estimated_usd == 8
+    assert {r.app: r.cost_sources for r in view.owner_usage} == {
+        "magoo": {"calculated_public": 5},
+        "comitia": {"calculated_manual": 3},
+    }
+    brief = json.dumps(insights.brief(view, None))
+    assert all(name not in brief for name in ("price_url", "fee_usd", "plan_source", *data))

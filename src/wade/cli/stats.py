@@ -81,11 +81,28 @@ def _magoo(info: ReviewDetails) -> None:
         _activity(f"Discussion at revision {later.revision} (excluded)", later)
 
 
+def _sources(amounts: dict[str, Decimal]) -> str:
+    labels = {
+        "provider": "Provider",
+        "calculated_public": "Calculated · public price",
+        "calculated_manual": "Calculated · manual fee",
+        "calculated_history": "Calculated · history",
+        "calculated_unknown": "Calculated · fee source unknown",
+    }
+    split = sum(key != "provider" for key in amounts) > 1
+    return " ".join(
+        f"[{labels[key]} {_money(value)}]" if split and key != "provider" else f"[{labels[key]}]"
+        for key, value in amounts.items()
+    )
+
+
 def _explain(data: Insights) -> None:
     typer.echo(
         f"Smart stats by {data.dimension} · {_money(data.reported_usd)} reported · "
         f"{_money(data.estimated_usd)} estimated separately"
     )
+    if data.cost_sources:
+        typer.echo(_sources(data.cost_sources))
     typer.echo(f"{data.unknown_direct} direct unknown · {data.incomplete_panels} incomplete panels")
     if data.work:
         typer.echo(
@@ -98,6 +115,7 @@ def _explain(data: Insights) -> None:
                 literal(
                     f"  {key} · {_money(row.reported_usd)} reported · "
                     f"{_money(row.estimated_usd)} estimated · {row.reworked} reworked"
+                    f" {_sources(row.cost_sources)}"
                 )
             )
     if data.snapshot_at:
@@ -111,6 +129,7 @@ def _explain(data: Insights) -> None:
                     f"{_money(owner.reported_usd)} reported · "
                     f"{_money(owner.estimated_usd)} estimated · "
                     f"{owner.unsuccessful} unsuccessful ({_money(owner.failed_usd)})"
+                    f" {_sources(owner.cost_sources)}"
                 )
             )
     if not data.work:
@@ -122,6 +141,7 @@ def _explain(data: Insights) -> None:
             literal(
                 f"{work.name} · {work.title or work.category} · {work.category} · "
                 f"{_money(work.reported_usd)} reported · {_money(work.estimated_usd)} estimated"
+                f" {_sources(work.cost_sources)}"
             )
         )
         typer.echo(
@@ -135,6 +155,7 @@ def _explain(data: Insights) -> None:
                     f"    {d.stage} · {d.actor} · {d.priced}/{d.attempts} fully priced · "
                     f"{_money(d.reported_usd)} reported ({d.basis or 'unknown basis'})"
                     f" · {_money(d.estimated_usd)} estimated"
+                    f" {_sources(d.cost_sources)}"
                 )
             )
         for panel in work.panels:

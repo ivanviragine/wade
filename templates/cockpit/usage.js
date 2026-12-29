@@ -337,6 +337,24 @@ export function usage(ask) {
   return div("stack", accountPanel(), el("h2", "group", "Delivery history", span("", inView().length)), list);
 }
 
+function costTags(row) {
+  const names = {
+    provider: "Provider",
+    calculated_public: "Calculated · public price",
+    calculated_manual: "Calculated · manual fee",
+    calculated_history: "Calculated · history",
+    calculated_unknown: "Calculated · fee source unknown",
+  };
+  const entries = Object.entries(row.cost_sources || {});
+  const split = entries.filter(([key]) => key !== "provider").length > 1;
+  return entries.map(([key, value]) =>
+    tag(names[key] + (split && key !== "provider" ? " " + amount(value) : ""), key === "provider" ? "teal" : ""));
+}
+
+function pricedLine(row, text) {
+  return el("p", "muted", text, " ", ...costTags(row));
+}
+
 function smartStats(stats, project, ask) {
   const block = div("usage-entry");
   const heading = div("between", el("strong", "", "Smart stats"));
@@ -350,7 +368,7 @@ function smartStats(stats, project, ask) {
     owners.open = !stats.work.length;
     owners.append(muted("Separate project history. Calls can overlap with WADE panels. Do not add these totals."));
     for (const v of stats.owner_usage) {
-      owners.append(muted([v.app + " · " + v.tool, v.priced + "/" + v.calls + " priced", amount(v.reported_usd) + " reported",
+      owners.append(pricedLine(v, [v.app + " · " + v.tool, v.priced + "/" + v.calls + " priced", amount(v.reported_usd) + " reported",
         v.estimated && amount(v.estimated_usd) + " estimated (" + v.estimated + " calls)",
         v.unsuccessful + " unsuccessful (" + amount(v.failed_usd) + " reported)",
         ...Object.entries(v.models).map(([model,n]) => n + " " + model)].filter(Boolean).join(" · ")));
@@ -362,7 +380,7 @@ function smartStats(stats, project, ask) {
     return block;
   }
   const methods = Object.entries(stats.methods).map(([key, n]) => n + " " + label(key));
-  block.append(muted([amount(stats.reported_usd) + " reported",
+  block.append(pricedLine(stats, [amount(stats.reported_usd) + " reported",
     stats.estimated_usd != null && amount(stats.estimated_usd) + " estimated separately",
     ...methods, stats.unknown_direct + " direct unknown", stats.incomplete_panels + " incomplete panels"].filter(Boolean).join(" · ")));
   if (stats.snapshot_at) block.append(muted("Crossby estimates from " + when(stats.snapshot_at) + ". Plan allocations are approximate."));
@@ -374,7 +392,7 @@ function smartStats(stats, project, ask) {
   const categories = el("details", "", el("summary", "", "Spend by kind of work"));
   categories.append(muted("Categories use the first matching cue in the saved task title. Shared work stays separate."));
   for (const [kind, row] of Object.entries(stats.by_category)) {
-    categories.append(muted([label(kind), row.assigned && countOf(row.assigned, "task"),
+    categories.append(pricedLine(row, [label(kind), row.assigned && countOf(row.assigned, "task"),
       amount(row.reported_usd) + " reported", row.estimated_usd != null && amount(row.estimated_usd) + " estimated",
       "Implementation " + amount(row.implementation_usd), "Review " + amount(row.review_usd),
       row.unknown_direct + " direct unknown", row.incomplete_panels + " incomplete panels",
@@ -385,7 +403,7 @@ function smartStats(stats, project, ask) {
   stats.work.forEach((w, i) => {
     const costs = [amount(w.reported_usd) + " reported", w.estimated_usd != null && amount(w.estimated_usd) + " estimated"];
     const item = el("details", "usage-entry",
-      el("summary", "", [w.name, w.title, ...costs].filter(Boolean).join(" · ")),
+      el("summary", "", [w.name, w.title, ...costs].filter(Boolean).join(" · "), " ", ...costTags(w)),
       muted([label(w.category), w.complexity && label(w.complexity), ...w.recipes, w.runs + " runs", w.reworked + " reworked",
         w.unknown_direct + " direct unknown", w.incomplete_panels + " incomplete panels"].filter(Boolean).join(" · ")),
       muted("Implementation " + amount(w.implementation_usd) + " · Review " + amount(w.review_usd) +
@@ -393,7 +411,7 @@ function smartStats(stats, project, ask) {
         " unsuccessful (" + amount(w.unsuccessful_usd) + ")"));
     if (w.unselected_usd != null) item.append(muted("Unselected alternatives " + amount(w.unselected_usd)));
     for (const d of w.drivers) {
-      item.append(muted([label(d.stage), d.actor, d.provider, ...d.models, amount(d.reported_usd) + " reported",
+      item.append(pricedLine(d, [label(d.stage), d.actor, d.provider, ...d.models, amount(d.reported_usd) + " reported",
         d.basis, d.priced + "/" + d.attempts + " fully priced",
         d.estimated_usd != null && amount(d.estimated_usd) + " estimated"].filter(Boolean).join(" · ")));
     }

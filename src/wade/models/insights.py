@@ -19,6 +19,8 @@ class Estimate(BaseModel):
     tool: str
     model: str | None
     estimated_usd: Decimal = Field(ge=0, le=1_000_000, allow_inf_nan=False)
+    cost_source: Literal["calculated"] = "calculated"
+    price_source: Literal["manual", "public", "history"] | None = None
     method: Literal["plan_calls", "plan_seconds", "plan_tokens", "quota_points", "peer_median"]
     samples: int = Field(strict=True, gt=0)
 
@@ -30,7 +32,13 @@ class Snapshot(BaseModel):
     estimation_skipped_records: int = Field(strict=True, ge=0)
 
 
-class Driver(Settings):
+class SourcedCosts(Settings):
+    """Subtotals by origin, already included in reported or estimated USD."""
+
+    cost_sources: dict[str, Decimal] = Field(default_factory=dict)
+
+
+class Driver(SourcedCosts):
     stage: str
     actor: str
     provider: str | None
@@ -53,7 +61,7 @@ class ReviewRound(Settings):
     dropped: int | None
 
 
-class WorkCost(Settings):
+class WorkCost(SourcedCosts):
     identifier: str | None = Field(exclude=True)
     name: str
     title: str | None
@@ -99,7 +107,7 @@ class Forecast(Settings):
     median_gap_usd: Decimal | None = None
 
 
-class OwnerUsage(Settings):
+class OwnerUsage(SourcedCosts):
     app: str
     tool: str
     calls: int
@@ -113,7 +121,7 @@ class OwnerUsage(Settings):
     failed_usd: Decimal | None
 
 
-class Breakdown(Settings):
+class Breakdown(SourcedCosts):
     groups: int
     assigned: int
     reported_usd: Decimal | None
@@ -132,7 +140,7 @@ class Breakdown(Settings):
     bases: dict[str, int]
 
 
-class Insights(Settings):
+class Insights(SourcedCosts):
     breakdown: Breakdown
     by_category: dict[str, Breakdown]
     owner_usage: tuple[OwnerUsage, ...]

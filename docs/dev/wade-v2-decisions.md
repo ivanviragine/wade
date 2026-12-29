@@ -1331,7 +1331,8 @@ across days. Ask interprets those cues with the developer's question and
 the recorded outcomes. The same scoped lookup runs offline for browser
 chat. Avoid model calls during history collection.
 
-Require Crossby 0.94.x for `--estimate-members`. Crossby allocates the
+Require Crossby 0.95.x for cost source labels and explicit tier detection.
+Keep earlier v1 snapshots readable. Crossby allocates the
 subscription cost and exports a versioned snapshot so the CLIs can ship
 independently. Require exact verified
 attempt links, preserve known zeroes and omit all estimates from delivery
