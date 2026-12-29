@@ -18,6 +18,7 @@ from wade.models.insights import (
     OwnerUsage,
     ReviewRound,
     Snapshot,
+    SourcedCosts,
     WorkCost,
 )
 from wade.models.outcomes import Sample, Statistics
@@ -87,6 +88,29 @@ def _sum(values: Iterable[Decimal | None]) -> Decimal | None:
     return sum(known, Decimal(0)) if known else None
 
 
+def _sources(reported: Decimal | None, estimates: list[Estimate]) -> dict[str, Decimal]:
+    values = {"provider": reported} if reported is not None else {}
+    for estimate in estimates:
+        # Original v1 snapshots only distinguish plan allocations and peer medians.
+        if estimate.method == "peer_median":
+            source = "history"
+        elif estimate.price_source in ("manual", "public"):
+            source = estimate.price_source
+        else:
+            source = "unknown"
+        key = "calculated_" + source
+        values[key] = values.get(key, Decimal(0)) + estimate.estimated_usd
+    return values
+
+
+def _rollup(rows: Iterable[SourcedCosts]) -> dict[str, Decimal]:
+    totals: dict[str, Decimal] = defaultdict(Decimal)
+    for row in rows:
+        for source, amount in row.cost_sources.items():
+            totals[source] += amount
+    return dict(totals)
+
+
 def _describe(
     r: Receipt, samples: list[Sample], name: str, prices: dict[str, Estimate]
 ) -> WorkCost:
@@ -120,6 +144,7 @@ def _describe(
     for (stage, actor, provider, models, basis), lines in subsets.items():
         inferred = [e for line in lines if (e := _link(line, prices))]
         methods.update(e.method for e in inferred)
+        reported = _sum(line.reported_usd for line in lines)
         drivers.append(
             Driver(
                 stage=stage,
@@ -129,7 +154,8 @@ def _describe(
                 basis=basis,
                 attempts=len(lines),
                 priced=sum(line.reported_usd is not None and not line.reason for line in lines),
-                reported_usd=_sum(line.reported_usd for line in lines),
+                reported_usd=reported,
+                cost_sources=_sources(reported, inferred),
                 estimated_usd=_sum(e.estimated_usd for e in inferred),
             )
         )
@@ -137,6 +163,7 @@ def _describe(
         key=lambda d: d.reported_usd if d.reported_usd is not None else Decimal(-1), reverse=True
     )
     return WorkCost(
+        cost_sources=_rollup(drivers),
         name=name,
         identifier=r.task.task_id if r.task else str(r.pr.number) if r.pr else None,
         title=titles[0] if titles and r.bucket == "assigned" else None,
@@ -287,6 +314,7 @@ def _owners(data: Statistics, prices: dict[str, Estimate]) -> tuple[OwnerUsage, 
                 calls=len(calls),
                 priced=len(amounts),
                 reported_usd=_sum(amounts),
+                cost_sources=_sources(_sum(amounts), inferred),
                 unsuccessful=sum(a.outcome != "succeeded" for a in calls),
                 failed_usd=_sum(failed),
                 estimated=len(inferred),
@@ -313,6 +341,7 @@ def _breakdown(rows: list[WorkCost]) -> Breakdown:
             if driver.reported_usd is not None:
                 bases[driver.basis or "unknown"] += 1
     return Breakdown(
+        cost_sources=_rollup(rows),
         groups=len(rows),
         assigned=sum(w.identifier is not None for w in rows),
         reported_usd=_sum(w.reported_usd for w in rows),
@@ -384,8 +413,10 @@ def project(data: Statistics, receipts: Receipts) -> Insights:
     categories: dict[str, list[WorkCost]] = defaultdict(list)
     for item in work:
         categories[item.category if item.identifier is not None else item.name].append(item)
+    breakdown = _breakdown(work)
     return Insights(
-        breakdown=_breakdown(work),
+        cost_sources=breakdown.cost_sources,
+        breakdown=breakdown,
         by_category={name: _breakdown(rows) for name, rows in categories.items()},
         owner_usage=_owners(data, prices),
         dimension=receipts.dimension,

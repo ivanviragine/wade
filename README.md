@@ -1727,12 +1727,30 @@ of a $20 fee to tracked Codex usage for this exact period, use
 [{"tool":"codex","start":"2026-12-01","end":"2027-01-01","fee_usd":20,"used_percent":40}]
 ```
 
+Smart stats labels provider amounts separately from calculations using a
+public price, a manual fee or history. Expand a task to see the source per
+stage. The JSON `cost_sources` amounts are already in the subtotals. Old plan
+estimates without a fee source are marked unknown. Ask WADE sees the source
+labels and amounts, while the account name and subscription fee stay private.
+
+With Crossby 0.95.0, you can replace
+`"fee_usd":20` with `"plan":"Plus"` to use a public US monthly price.
+For the current billing month, omit both fields and add `--detect-plans` to
+the export command to read the current tier. A manual fee takes precedence.
+You still choose the share attributable to your recorded work.
+
 Save the private export outside your repositories. Regenerate it after
 adding usage or changing plans. Omit `--plans` for historical estimates only.
 
 ```sh
 mkdir -p ~/.wade
-(umask 077 && crossby stats --all-projects --insights --plans ~/plans.json --estimate-members --json > ~/.wade/usage-estimates.json)
+(
+  umask 077
+  snapshot=$(mktemp ~/.wade/usage-estimates.XXXXXX) || exit 1
+  trap 'rm -f "$snapshot"' EXIT
+  crossby stats --all-projects --insights --plans ~/plans.json --estimate-members --json > "$snapshot" &&
+    mv "$snapshot" ~/.wade/usage-estimates.json
+)
 ```
 
 Crossby allocates the specified share by tokens, elapsed time or calls

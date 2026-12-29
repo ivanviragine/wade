@@ -23,6 +23,9 @@ def test_magoo_usage(host: Host, panel: Path, tab: Any, monkeypatch: pytest.Monk
     with CockpitServer("client", offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
         web.get_by_role("button", name="Usage", exact=True).click()
         expect(web.get_by_text("Smart stats", exact=True)).to_be_visible()
+        expect(
+            web.locator(".usage-entry .tag:visible").filter(has_text="Provider").first
+        ).to_be_visible()
         expect(web.get_by_text("Forecasts need three comparable", exact=False)).to_be_visible()
         web.get_by_text("By task", exact=True).click()
         web.locator("summary", has_text="42 · $0.1500 reported").click()
