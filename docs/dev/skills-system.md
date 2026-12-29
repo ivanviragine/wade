@@ -118,7 +118,7 @@ Use `wade skills list` to see the configured references and
 `planning`, `plan-cleanup`, `plan-review`, `implementation`, `code-cleanup`
 and `code-review`.
 
-See the [configuration example](../../README.md#choose-project-methods).
+See the [configuration example](../guide.md#choose-project-methods).
 The top-level `methods` entries bind `planner`, `plan_cleanup`, `plan_review`,
 `writer`, `implementation_cleanup` and `implementation_review`. Cleanup runs
 inside the corresponding author session, independently of its main method.

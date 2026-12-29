@@ -42,14 +42,23 @@ def executable() -> str:
     return str(Path(binary).absolute())
 
 
+class _LegacyCatalogError(DeliveryError):
+    """The installed Comitia does not recognize the optional catalog flag."""
+
+
 def _read(root: Path, binary: str, schema: type[_Result], *args: str) -> _Result:
     try:
         result = subprocess.run(
-            [binary, *args, "--json"], cwd=root, capture_output=True, timeout=120
+            [binary, *args, "--json"],
+            cwd=root,
+            capture_output=True,
+            timeout=5 if args[0] == "recipe" else 120,
         )
     except subprocess.TimeoutExpired:
         raise DeliveryError(f"Comitia {args[0]} timed out.") from None
     if result.returncode:
+        if args == ("recipe", "list", "--details") and result.returncode == 2:
+            raise _LegacyCatalogError("Use the older recipe list.")
         try:
             refusal = Refusal.model_validate_json(result.stdout)
             detail = refusal.error or " ".join(refusal.refusals)
@@ -63,13 +72,48 @@ def _read(root: Path, binary: str, schema: type[_Result], *args: str) -> _Result
         raise DeliveryError(f"Comitia returned an invalid {args[0]} result.") from None
 
 
-def profiles(root: Path) -> tuple[str, ...]:
-    """Name the recipes a developer can pick. Without them the field stays free text."""
+def _details(root: Path, *, names: bool = False) -> Recipes | None:
     try:
-        listed = _read(root, executable(), Recipes, "recipe", "list")
+        binary = executable()
+        try:
+            return _read(root, binary, Recipes, "recipe", "list", "--details")
+        except _LegacyCatalogError:
+            if names:
+                return _read(root, binary, Recipes, "recipe", "list")
     except (DeliveryError, OSError):
-        return ()
-    return tuple(dict.fromkeys([*listed.recipes, *listed.builtins]))
+        return None
+    return None
+
+
+def catalog(root: Path) -> tuple[tuple[str, ...], tuple[native.RecipeInfo, ...]]:
+    """Keep older Comitia installations and custom profiles usable."""
+    listed = _details(root, names=True)
+    if listed is None:
+        return (), ()
+    if listed.details is not None:
+        return tuple(r.name for r in listed.details if r.compatible), listed.details
+    return tuple(dict.fromkeys([*listed.recipes, *listed.builtins])), ()
+
+
+def profiles(root: Path) -> tuple[str, ...]:
+    return catalog(root)[0]
+
+
+def check_profile(root: Path, name: str) -> None:
+    """Fail early on known mismatches. Only the native check can approve a run."""
+    listed = _details(root)
+    for item in (listed.details if listed else None) or ():
+        if item.name != name:
+            continue
+        if not item.compatible:
+            raise DeliveryError(
+                f"Comitia {name} needs non-Delphi findings without human or MCP seats."
+            )
+        if item.missing:
+            missing = ", ".join(item.missing)
+            raise DeliveryError(
+                f"Comitia {name} needs {missing}. Install it or choose another plan review profile."
+            )
 
 
 def _matches(seat: Person, actual: Person) -> bool:
@@ -370,6 +414,11 @@ def describe(attempt: Attempt, checkout: Path, *, findings: bool = False) -> lis
     lines = [
         f"Comitia {panel.recipe} · {attempt.outcome} · comitia report {panel.run_id} in {checkout}"
     ]
+    if not checkout.exists():
+        lines = [
+            f"Comitia {panel.recipe} · {attempt.outcome} · run {panel.run_id} from {checkout}",
+            "Checkout removed. Find the original store with comitia runs --worktrees.",
+        ]
     if panel.advice:
         lines.append("Advice · " + panel.advice)
     if findings:

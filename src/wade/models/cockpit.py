@@ -200,6 +200,8 @@ class Overview(Settings):
     availability: Availability
     quota: Quota | None
     brief: Brief = Brief()
+    local_reviews: tuple[str, ...] = ()
+    review_previews: tuple[str, ...] = ()
     projects: ProjectPanel | None = None  # None on a page for one repository.
     rules: dict[str, Exclusions] = Field(default_factory=dict, exclude=True)
     trackers: dict[str, TrackerReading] = Field(default_factory=dict, exclude=True)

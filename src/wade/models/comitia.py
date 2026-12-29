@@ -9,9 +9,31 @@ from pydantic import BaseModel, Field
 from wade.models.review_panel import Disagreement, Sessions, Signals
 
 
+class RecipeInfo(BaseModel):
+    name: str
+    source: str
+    primary_type: str
+    tools: tuple[str, ...]
+    missing: tuple[str, ...]
+    human: bool
+    mcp: bool
+    flexible: bool
+    format: str = ""
+
+    @property
+    def compatible(self) -> bool:
+        return (
+            self.primary_type == "findings"
+            and self.format != "delphi"
+            and not self.human
+            and not self.mcp
+        )
+
+
 class Recipes(BaseModel):
     recipes: list[str]
     builtins: list[str]
+    details: tuple[RecipeInfo, ...] | None = None
 
 
 class Person(BaseModel):

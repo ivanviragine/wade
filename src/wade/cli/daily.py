@@ -210,7 +210,7 @@ def today_cmd(
         if as_json:
             typer.echo(data.model_dump_json(exclude={"work": daily_views.ended_earlier(data)}))
             return
-        if not data.attention or not data.attention[0].actionable:
+        if data.coverage and (not data.attention or not data.attention[0].actionable):
             typer.echo("No actionable work found.")
         for index, item in enumerate(data.attention):
             prefix = "Blocked" if not item.actionable else "Next" if index == 0 else "    "
@@ -295,7 +295,7 @@ def next_cmd(
             typer.echo("All known work is blocked. Run wade today for details.")
         elif choice.minutes:
             typer.echo(f"No estimated task fits {choice.minutes} min.")
-        elif not free:
+        elif not free and data.coverage:
             typer.echo("No actionable work found.")
         if free or minutes is not None:
             if choice.unverified_prerequisites:

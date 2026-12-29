@@ -229,6 +229,7 @@ a.primary {display:inline-flex; align-items:center; gap:6px; text-decoration:non
 .row {display:flex; align-items:center; flex-wrap:wrap; position:relative}
 .row > .work {flex:1; width:auto; min-width:0}
 .row > :is(.secondary,.external) {flex:none; margin-right:24px}
+.row > .actions {margin:10px 24px 10px 0}
 .row > .gap {flex-basis:100%; margin:0 24px 16px}
 .row > .gap:empty, .hero > .gap:empty {display:none}
 .list .row + .row {border-top:1px solid var(--row-line)}

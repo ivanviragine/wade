@@ -21,7 +21,15 @@ from wade.git.repo import GitError
 from wade.models.activity import Exclusions, Registration
 from wade.models.config import ProviderID, Tracker
 from wade.models.continuity import Checkout, TaskKey
-from wade.models.daily import Association, CachedFeed, Coverage, Feed, ProjectFacts, TaskFact
+from wade.models.daily import (
+    Association,
+    CachedFeed,
+    Coverage,
+    Feed,
+    ProjectFacts,
+    PullFact,
+    TaskFact,
+)
 from wade.models.preferences import DirectoryItem, DirectoryQuery
 from wade.models.task import TaskState
 from wade.providers import clickup_directory
@@ -373,6 +381,35 @@ def _filter(
         and not any(t.task_id in rules.tasks for t in p.tasks)
     )
     return feed.model_copy(update={"tasks": tuple(tasks), "pulls": pulls})
+
+
+def requested_review(pull: PullFact, rules: Exclusions) -> PullFact | None:
+    """Reconfirm the signed-in viewer's own request, including on a fork PR."""
+    try:
+        feed = sources.github(
+            pull.key.repository, time.monotonic() + DEFAULT_SECONDS, requested=pull.key.number
+        )
+    except PROVIDER_ERRORS:
+        return None
+    if rules.tasks and any("issue links" in gap for gap in feed.gaps):
+        return None
+    for current in _filter(feed, rules, None, set()).pulls:
+        if (
+            current.key == pull.key
+            and current.state == "ready"
+            and current.requested
+            and current.node_id == pull.node_id
+            and current.head == pull.head
+            and current.base == pull.base
+            and not any(fnmatchcase(current.base, rule) for rule in rules.branches)
+            and current.branch == pull.branch
+            and current.head_repository == pull.head_repository
+            and current.base_head
+            and (not pull.base_head or current.base_head == pull.base_head)
+            and current.tasks == pull.tasks
+        ):
+            return current
+    return None
 
 
 def _linked_batches(

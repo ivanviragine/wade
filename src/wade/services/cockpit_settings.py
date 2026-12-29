@@ -171,13 +171,15 @@ def respond(
     root = project.root
     if isinstance(request, Inspect):
         config = preferences.inspect(root)
+        profiles, panels = comitia.catalog(root)
         return Editor(
             config=config,
             repository=origin_repository(root),
             layers=user_defaults.describe(root, DeliveryConfig.model_validate(config.settings)),
             choices=ai_choices.catalog(),
             branches=git_branch.branch_names(root),
-            profiles=comitia.profiles(root),
+            profiles=profiles,
+            comitia_recipes=panels,
             magoo_recipes=magoo.recipes(root),
             confirmed=project_setup.confirmed_settings(root, project.common) is not None,
             defaults=recipe_defaults(),

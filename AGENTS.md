@@ -387,6 +387,12 @@ Crossby usage by attempt ID. Keep panel totals separate from unlinked
 history. `services/statistics.py` compares runs in the same starting
 conditions. Usage and observed PR state never certify a review or a merge.
 
+Keep standalone review reads in `services/cockpit_reviews.py`. Bind previews
+to a visible request, registration and verified head. Query pending work
+through the tools' metadata commands only. Neither operation can launch a
+review or grant delivery credit. Use `docs/guide.md` for detailed user
+workflows and keep installation, commands and navigation in the README.
+
 The local `wade ui` server lives in `services/cockpit_server.py`. Keep
 daily data and registered-project report selection in `services/cockpit.py`.
 Project usage from filtered outcomes. Only sum explicit invocation counters.

@@ -47,6 +47,7 @@ from wade.services import (
     cockpit_plans,
     cockpit_projects,
     cockpit_reading,
+    cockpit_reviews,
     cockpit_settings,
     cockpit_targets,
     cockpit_tasks,
@@ -130,6 +131,7 @@ _WORK = (
     "/api/calendar",
     "/api/check",
     "/api/comments",
+    "/api/reviews",
     "/api/read",
 )
 _LIMITS = {
@@ -154,6 +156,7 @@ _LIMITS = {
     "/api/read": 3 * 1024 * 1024,  # A long plan to format, escaped.
     "/api/alerts": 4096,
     "/api/check": 4096,
+    "/api/reviews": 4096,
     "/api/comments": 64 * 1024,  # A long reply, escaped.
     "/api/calendar": 64 * 1024,
     "/api/chat": 2 * 1024 * 1024,  # Eight exchanges and one draft, including JSON escaping.
@@ -177,6 +180,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.lock = threading.Lock()
         self.reading = threading.Lock()
         self.account_lock = threading.Lock()
+        self.review_lock = threading.Lock()
         self.trials = threading.BoundedSemaphore(3)
         self.limits = Limits()
         self.chat = ask_chat.Chat(self.limits)
@@ -276,7 +280,10 @@ class CockpitServer(ThreadingHTTPServer):
 
     def now(self, view: Overview, projects: ProjectPanel | None, **more: object) -> Overview:
         """What can change between two readings and costs nothing to know."""
-        return view.model_copy(update={"brief": self.brief(view), "projects": projects, **more})
+        review_choices = cockpit_reviews.offers(view) if self.attended else {}
+        return view.model_copy(
+            update={"brief": self.brief(view), "projects": projects, **review_choices, **more}
+        )
 
     def brief(self, view: Overview) -> Brief:
         """Drawn from the last reading and the actions as they are now, so it asks nobody."""
@@ -367,6 +374,15 @@ class CockpitServer(ThreadingHTTPServer):
             if offline:
                 raise ConfigError("Run wade ui online to watch your AI accounts.")
             return self.alerts.respond(body)
+        elif path == "/api/reviews":
+            if not self.attended:
+                raise ConfigError("Start wade ui in your terminal to check reviews.")
+            if not self.review_lock.acquire(blocking=False):
+                raise ConfigError("Another review check is running. Try again shortly.")
+            try:
+                return cockpit_reviews.respond(repo, self.view, body, offline=offline)
+            finally:
+                self.review_lock.release()
         elif path == "/api/comments":
             if offline or not self.attended:
                 raise ConfigError("Run wade ui online in your own terminal for this.")

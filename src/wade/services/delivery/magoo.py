@@ -9,10 +9,11 @@ import subprocess
 from pathlib import Path
 
 from wade.models import magoo as native
+from wade.models.daily import PullFact
 from wade.models.magoo_usage import ReviewDetails
 from wade.models.published import PullHealth
 from wade.models.review_panel import Refusal, Sessions, panel_usage
-from wade.models.run import Attempt, Finding, Run
+from wade.models.run import Attempt, Finding, Pull, Run
 from wade.services import jobs, requirements
 from wade.services.delivery import magoo_usage, records
 from wade.services.delivery.records import DeliveryError
@@ -72,11 +73,11 @@ def _check(
     head: str,
     base: str,
     *,
-    health: PullHealth | None = None,
+    expected: Pull | PullFact | None = None,
     prior: int | None = None,
     explanation: str = "",
 ) -> native.Preview:
-    kind = "pr" if health else "branch"
+    kind = "pr" if expected else "branch"
     args = _args(kind, ref, base, profile, prior, explanation)
     try:
         response = _invoke(root, "check", *args)
@@ -107,13 +108,13 @@ def _check(
         )
     ):
         raise DeliveryError("Cannot verify the read-only Magoo method, target or profile.")
-    if health:
-        key = health.pr.key
+    if expected:
+        key = expected.key
         if (
             not pr
             or pr.number != key.number
             or f"{pr.hostname}/{pr.base_nwo}".casefold() != key.repository.casefold()
-            or target.base != health.pr.base
+            or target.base != expected.base
             or pr.reviewed_head_sha != head
             or pr.reviewed_base_sha != base
             or pr.comparison_base_sha not in (None, base)
@@ -122,6 +123,30 @@ def _check(
     elif pr or target.label != ref or target.base != base:
         raise DeliveryError("Magoo selected a different branch or base.")
     return plan
+
+
+def preview_request(root: Path, pr: PullFact) -> str:
+    """A standalone preview has no delivery, round or permission to publish."""
+    if not pr.base_head:
+        raise DeliveryError("Refresh the PR before previewing a review.")
+    plan = _check(root, "standard", str(pr.key.number), pr.head, pr.base_head, expected=pr)
+    access = []
+    if any(s.search_commands for s in plan.seats):
+        access.append("search commands")
+    if any(s.skills for s in plan.seats):
+        access.append("skills")
+    if any(s.mcp for s in plan.seats):
+        access.append("MCP servers")
+    if plan.related_repositories:
+        access.append("related repositories")
+    recipients = dict.fromkeys(
+        " / ".join(filter(None, (s.tool, s.model, s.effort))) for s in plan.seats
+    )
+    return literal(
+        f"Magoo {plan.recipe} · {len(plan.seats)} seats, up to {plan.max_sessions} sessions · "
+        f"{', '.join(recipients)} · no posting"
+        + (" · access to " + ", ".join(access) if access else "")
+    )
 
 
 def describe(method: native.Method) -> str:
@@ -259,7 +284,7 @@ def preview(
         run.head,
         base,
         explanation=explanation,
-        health=health,
+        expected=health.pr if health else None,
         prior=earlier.run_id if earlier else None,
     )
     if not plan.target.files_changed:

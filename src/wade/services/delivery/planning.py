@@ -290,6 +290,9 @@ def _advance(plan: PlanRun, supplied: PlanInput | None = None) -> None:
     _verify(plan, sync=True)
     _unchanged(plan)
     comitia.recover(plan, continuation(plan))
+    review = plan.recipe.plan_review
+    if review and review.runner == "comitia" and review.profile and plan.phase != "submitted":
+        comitia.check_profile(plan.checkout, review.profile)
     if plan.options and not plan.approach:
         comitia.discuss(plan)
         _verify(plan)
