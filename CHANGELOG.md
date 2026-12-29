@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.3.0](https://github.com/ivanviragine/wade/compare/v2.2.1...v2.3.0) (2026-12-29)
+
+
+### Features
+
+* guide first launch in Ask WADE and layer personal defaults ([#697](https://github.com/ivanviragine/wade/issues/697)) ([b6f1da2](https://github.com/ivanviragine/wade/commit/b6f1da20df9c0671fdcc14c68cae0c0a4eefbc46))
+
 ## [2.2.1](https://github.com/ivanviragine/wade/compare/v2.2.0...v2.2.1) (2026-12-29)
 
 
