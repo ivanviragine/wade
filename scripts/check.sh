@@ -20,14 +20,15 @@ if [[ $# -gt 0 ]]; then
     done
 fi
 
+release_scripts=(scripts/release.py scripts/check_package.py scripts/ci_reuse.py)
 if $RUN_LINT; then
     echo "--- ruff check ---"
-    uv run python -m ruff check src/ tests/ scripts/release.py scripts/check_package.py
+    uv run python -m ruff check src/ tests/ "${release_scripts[@]}"
     echo "--- ruff format --check ---"
-    uv run python -m ruff format --check src/ tests/ scripts/release.py scripts/check_package.py
+    uv run python -m ruff format --check src/ tests/ "${release_scripts[@]}"
 fi
 
 if $RUN_TYPES; then
     echo "--- mypy --strict ---"
-    uv run python -m mypy src/ scripts/release.py scripts/check_package.py --strict
+    uv run python -m mypy src/ "${release_scripts[@]}" --strict
 fi

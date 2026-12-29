@@ -50,12 +50,15 @@ scripts for tests, lint, formatting and types. Keep live tracker credentials
 and the developer's real host settings out of deterministic tests.
 
 Merges to the default branch maintain one pending Release Please PR. Its reviewed merge is
-approval to ship: the App tags that commit, `publish.yml` tests and publishes
-the exact artifacts, verifies public PyPI hashes and a clean install, then
+approval to ship. The App tags that commit. `publish.yml` verifies PR checks
+against the tag's Git tree or runs the full gate, builds and publishes the
+exact artifacts, verifies public PyPI hashes and a clean install, then
 publishes the GitHub notes. Release Please synchronizes `pyproject.toml`,
 `__version__`, `uv.lock`, its manifest and the changelog. Never edit versions as
 an ordinary manual bump. Legacy local release/version hooks are retired.
-Follow [`docs/dev/releases.md`](docs/dev/releases.md). Standalone release
+Follow [`docs/dev/releases.md`](docs/dev/releases.md). Keep the synthetic
+merge SHA in the CI run name for `scripts/ci_reuse.py`. Only verified version
+edits on a tested base qualify for shorter release PR checks. Standalone release
 preflight helpers use the standard library before dependency synchronization;
 WADE runtime/service code keeps the architecture and model rules below.
 

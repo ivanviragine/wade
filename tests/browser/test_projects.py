@@ -1460,6 +1460,9 @@ def test_tasks_filter_loaded_lists_priorities_dates_and_statuses(repos: None, ta
 
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
         web.route("**/api/tasks", read)
+        # The initial online refresh can legitimately reread every repository.
+        # Count only the requests made after it settles.
+        expect(web.locator("#fresh")).to_contain_text("Updated")
         web.get_by_role("button", name="Tasks", exact=True).click()
         rows = web.locator(".task-list .work")
         expect(rows).to_have_count(3)

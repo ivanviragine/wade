@@ -31,6 +31,23 @@ the version on `main` or publish a package. Release Please collects unreleased
 Conventional Commits and updates `pyproject.toml`, the package `__version__`,
 `uv.lock`, its release manifest and `CHANGELOG.md` together.
 
+Code PRs run the full CI matrix. To run it again on any branch, choose
+**CI → Run workflow**. A merge to `main` starts release preparation without
+repeating the PR matrix.
+
+On a Release Please PR, `scripts/ci_reuse.py` checks that the only changes are
+the changelog, manifest and exact version replacements for WADE in the other
+three files. It verifies the base's merged PR and successful CI run. The run
+name records the synthetic merge commit that Actions checked out. Both parents
+must match the reviewed base and head, and its Git tree must match the squash
+commit on `main`. A branch prefix alone never establishes this.
+
+When those checks pass, the release PR still runs lint, types, all unit tests,
+release integration tests, concurrency, CLI smoke, Docker E2E and release
+metadata checks. It can omit the browser suite and unrelated integration
+tests. Changes to dependencies, other source edits, a changed base or missing
+evidence trigger the full matrix.
+
 Review that PR and its changelog, wait for CI and review findings to be clear,
 then merge it. This is the approval to ship. The remaining steps are automatic:
 
@@ -38,7 +55,9 @@ then merge it. This is the approval to ship. The remaining steps are automatic:
 2. The tag starts `Publish to PyPI`, using the repository's registered publisher
    workflow (`publish.yml` for WADE).
 3. The build job checks matching source versions, changelog, tag identity and
-   ancestry on `main`, then runs the quality gate. Automatically prepared drafts
+   ancestry on `main`. It verifies the same PR and tree evidence for the
+   actual tag. A manual dispatch or missing proof runs `./scripts/check-all.sh`
+   before packaging. Automatically prepared drafts
    target the full reviewed commit SHA; manually created drafts naming only a
    moving branch are rejected. The job builds a wheel and source
    archive once, checks their contents and clean-installs both.
