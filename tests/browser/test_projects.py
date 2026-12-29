@@ -497,8 +497,10 @@ def test_a_task_with_a_pull_request_in_two_repositories_shows_each_view_its_own(
             expect(view).to_contain_text(folders[name])
             expect(view).to_contain_text("Another repository also has a part of this work.")
             expect(view).to_contain_text(f"Read in {name}")
-            for text in (there, folders["client" if name == "second" else "second"]):
-                expect(view).not_to_contain_text(text)
+            # A displayed commit hash can contain the other PR's digits.
+            expect(view).to_contain_text("#" + here)
+            expect(view).not_to_contain_text("#" + there)
+            expect(view).not_to_contain_text(folders["client" if name == "second" else "second"])
             # Find keeps the other one apart, under its own repository.
             web.get_by_role("button", name="Find").click()
             web.locator("#find-text").fill(there)
@@ -513,7 +515,7 @@ def test_a_task_with_a_pull_request_in_two_repositories_shows_each_view_its_own(
         web.evaluate("location.hash = '/'")
         expect(row).to_contain_text("In progress outside third")
         expect(view.locator(".queue")).to_contain_text("1 more item for you outside")
-        for text in ("107", "230"):
+        for text in ("#107", "#230"):
             expect(view.locator(".queue")).not_to_contain_text(text)
         row.click()
         expect(view).to_contain_text("Another repository already works on this task.")
