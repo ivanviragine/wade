@@ -1390,6 +1390,13 @@ The full browser suite caught a name collision between the ClickUp token
 help and the chat controller. Keep the manual status button available
 after list discovery. In chat the next step opens the same status editor.
 
+## Crossby 0.96 compatibility
+
+Keep one supported minor series. Crossby 0.96 distinguishes missing executables
+from unreadable versions in preflight. Use its static model effort query for
+unattended compatibility checks. Interactive selectors still verify the
+effective launch arguments because a terminal can adjust an effort.
+
 ## Standalone reviews and planning profiles
 
 An incoming PR has no delivery receipt. Today verifies the registration,

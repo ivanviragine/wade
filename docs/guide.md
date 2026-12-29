@@ -1687,7 +1687,7 @@ stage. The JSON `cost_sources` amounts are already in the subtotals. Old plan
 estimates without a fee source are marked unknown. Ask WADE sees the source
 labels and amounts, while the account name and subscription fee stay private.
 
-With Crossby 0.95.0, you can replace
+With Crossby 0.95.0 or later, you can replace
 `"fee_usd":20` with `"plan":"Plus"` to use a public US monthly price.
 For the current billing month, omit both fields and add `--detect-plans` to
 the export command to read the current tier. A manual fee takes precedence.
