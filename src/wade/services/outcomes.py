@@ -31,7 +31,9 @@ from wade.services import (
 from wade.services.delivery import gates, magoo, records
 
 
-def _usage(root: Path, gaps: list[str]) -> dict[str, api.UsageAttempt]:
+def _usage(
+    root: Path, gaps: list[str], owners: list[api.UsageAttempt] | None = None
+) -> dict[str, api.UsageAttempt]:
     try:
         options: dict[str, Any] = {"include_details": True} if hasattr(api, "UsageDetails") else {}
         history = api.query_usage_attempts(project=root, **options)
@@ -40,6 +42,10 @@ def _usage(root: Path, gaps: list[str]) -> dict[str, api.UsageAttempt]:
         return {}
     if history.skipped_records:
         gaps.append(f"Crossby skipped {history.skipped_records} unreadable records.")
+    if owners is not None:
+        owners.extend(
+            a for a in history.attempts if a.project == root and a.app in {"magoo", "comitia"}
+        )
     return {a.attempt_id: a for a in history.attempts if a.project == root and a.app == "wade"}
 
 
@@ -120,6 +126,8 @@ def _execution(
         fallback=fallback,
         panel_key=panel_key,
         magoo=item.magoo.details if item.magoo else None,
+        link=(item.id, row.tool.value, row.model) if match and row and not panel else None,
+        signals=item.comitia.signals if item.comitia else None,
         provider_outcome=item.provider_outcome,
         provider_seconds=item.provider_seconds,
         retry=item.retry_of is not None,
@@ -375,6 +383,7 @@ def _sample(
     return Sample(
         id=work.id,
         kind=kind,
+        title=work.preview.task.title if isinstance(work, Run) else None,
         task=work.preview.key if isinstance(work, Run) else work.task,
         recipe=recipe.name,
         revision=revision,
@@ -419,7 +428,11 @@ def _refresh_magoo(
 
 
 def collect(
-    repo: str | None = None, *, offline: bool = False, refresh_magoo: bool = False
+    repo: str | None = None,
+    *,
+    offline: bool = False,
+    refresh_magoo: bool = False,
+    owner_history: bool = False,
 ) -> Statistics:
     path, _ = continuity.resume_target(repo)
     root = primary_checkout(path)
@@ -470,7 +483,13 @@ def collect(
     budgets, observations = _observations(
         [r for r in runs if r.pr and r.pr.repository == repository], offline, gaps
     )
-    history = _usage(root, gaps) if runs or standalone else {}
+    # Standalone owner history has no WADE task binding. Never include it
+    # when local exclusions could hide the work it describes.
+    owners: list[api.UsageAttempt] = []
+    include = owner_history and rules == Exclusions()
+    history = (
+        _usage(root, gaps, owners if include else None) if runs or standalone or include else {}
+    )
     corrections: dict[tuple[PullRequestKey, str], list[Run]] = defaultdict(list)
     for followup in runs:
         if followup.feedback and followup.pr:
@@ -546,4 +565,6 @@ def collect(
             budget = budgets.get(shared.node_id)
             later = corrections.get((key, shared.head), [])
         samples.append(_sample(work, calls, inline, health, budget, later))
-    return statistics.compare(samples, attempts, gaps)
+    return statistics.compare(samples, attempts, gaps).model_copy(
+        update={"owner_calls": tuple(owners)}
+    )

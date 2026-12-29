@@ -18,7 +18,7 @@ from wade.models.outcomes import Sample
 from wade.models.recipe import Participant
 from wade.models.review_panel import panel_usage
 from wade.models.run import Attempt
-from wade.services import outcomes, receipts, statistics
+from wade.services import insights, outcomes, receipts, statistics
 from wade.services.delivery import comitia, plan_runtime, runtime
 from wade.services.delivery.records import DeliveryError
 
@@ -90,6 +90,7 @@ def test_session_never_supplies_invocation_and_shared_attempt_counts_once(tmp_pa
     assert pending.session_usd == 2 and pending.tokens == {"input_tokens": 3}
     assert groups.groups[1].reported_usd is None
     assert groups.groups[2].bucket == "shared" and groups.groups[2].direct == 1
+    assert insights.project(report, groups).unknown_direct == 1
 
 
 def test_single_tool_does_not_prove_panel_coverage():
@@ -112,6 +113,30 @@ def test_single_tool_does_not_prove_panel_coverage():
     assert sessions.reported_cost_usd == 0.38 and not sessions.fully_priced
     assert panel_usage(summary, "magoo", 2) is None
     assert panel_usage(dict(summary, frozen=False), "magoo", 1) is None
+    from wade.models.review_panel import panel_signals
+
+    part = dict(returned=1, uncertain=0, reported=1, amount="0.38", unit="USD")
+    info = dict(
+        version=1,
+        owner="magoo",
+        run=1,
+        revision=4,
+        new_open=0,
+        rechecked=2,
+        resolved=1,
+        still_open=1,
+        unsuccessful=part,
+        retries=part,
+        body="SECRET",
+    )
+    signals = panel_signals(info, sessions)
+    assert signals and "SECRET" not in signals.model_dump_json()
+    for bad in (
+        dict(info, revision=5),
+        dict(info, resolved=2),
+        dict(info, retries=dict(part, amount=3)),
+    ):
+        assert panel_signals(bad, sessions) is None
 
 
 @pytest.mark.parametrize("kind", ["decision", "findings"])
@@ -287,6 +312,34 @@ def test_delivery_comparison_excludes_partial_mixed_and_shared_work():
     assert cohort.median_seconds == 45 and cohort.p90_seconds == 80
     assert data.excluded == {"shared": 2, "incomplete": 1, "unknown_or_mixed_basis": 1}
     assert data.reported_usd == sum(range(13))
+    tasks = [
+        s.model_copy(
+            update={
+                "task": TaskKey(provider="github", scope="private/path", task_id=s.id),
+                "title": "Fix: retries" if i != 9 else "Add support",
+                "recipe": "quick" if i < 5 else "thorough",
+            }
+        )
+        for i, s in enumerate(records)
+    ]
+    report = statistics.compare(tasks, calls, [])
+    view = insights.project(report, receipts.project(report, "task"))
+    assert view.reported_usd == sum(range(13))
+    assert view.breakdown.review_usd == view.reported_usd
+    assert view.by_category["shared"].reported_usd == 12
+    assert view.by_category["feature"].reported_usd == 9
+    brief = insights.brief(view, None)
+    assert brief["work_omitted"] > 0
+    assert brief["breakdown"]["review_usd"] == str(sum(range(13)))
+    assert len(view.forecasts) == 2
+    fast, thorough = view.forecasts
+    assert fast.samples == 5 and fast.category == "bugfix" and fast.median_usd == 2
+    assert thorough.samples == 4 and thorough.median_gap_usd == Decimal("4.5")
+    assert view.excluded["fewer_than_three_peers"] == 1
+    assert view.excluded["shared_or_multiple_runs"] == 2
+    assert "private/path" not in view.model_dump_json()
+    assert insights.brief(view, "02")["work"] == []
+    assert insights.brief(view, "2")["work"][0]["review_usd"] == "2"
 
 
 @pytest.mark.parametrize("state", [None, "awaiting_report", "running", "starting", "waiting"])
@@ -434,3 +487,58 @@ def test_review_material_uses_patch_bytes_and_prompt(tmp_path):
     assert key(tmp_path / "two", b"change") == original
     assert key(tmp_path / "two", b"changed") != original
     assert key(tmp_path / "two", b"change", "new") != original
+
+
+def test_local_snapshot_requires_verified_call_and_preserves_unknowns(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = tmp_path / ".wade" / "usage-estimates.json"
+    path.parent.mkdir(exist_ok=True)
+    writer = Participant(tool="claude")
+    item = Attempt(stage="writer", participant=writer, material="private", outcome="succeeded")
+    shared = api.UsageAttempt(
+        app="wade",
+        project=tmp_path,
+        attempt_id=item.id,
+        workflow="wade.writer",
+        tool="claude",
+        started_at=item.started,
+        finished_at=datetime.now(UTC),
+        outcome="succeeded",
+    )
+    call = outcomes._execution(item, shared, False, {})
+    entry = dict(
+        attempt_id=item.id,
+        app="wade",
+        workflow="wade.writer",
+        tool="claude",
+        model=None,
+        started_at=item.started.isoformat(),
+        estimated_usd="0.72",
+        method="plan_tokens",
+        samples=7,
+    )
+    snapshot = dict(
+        version=1,
+        generated_at=item.started.isoformat(),
+        estimates=[entry],
+        estimation_skipped_records=0,
+    )
+    path.write_text(json.dumps(snapshot))
+
+    def view(a):
+        data = statistics.compare([], {a.id: a}, [])
+        return insights.project(data, receipts.project(data, "task"))
+
+    good = view(call)
+    assert good.estimated_usd == Decimal("0.72") and good.reported_usd is None
+    assert good.unknown_direct == 0 and item.id not in good.model_dump_json()
+    assert view(outcomes._execution(item, None, False, {})).estimated_usd is None
+    paid = call.model_copy(
+        update={"usage": api.RunUsage(source="test", scope="invocation", reported_cost_usd=0)}
+    )
+    assert view(paid).reported_usd == 0 and view(paid).estimated_usd is None
+    for rows in ([entry, entry], [dict(entry, model="other")], [dict(entry, estimated_usd=-2)]):
+        path.write_text(json.dumps(dict(snapshot, estimates=rows)))
+        assert view(call).estimated_usd is None and view(call).unknown_direct == 1

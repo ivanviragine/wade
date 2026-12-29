@@ -50,7 +50,7 @@ const editor = createSettings({el, div, span, tag, muted, action, icon, copyButt
   button.classList.toggle("unsaved", on);
   button.title = on ? "Unsaved changes" : "";
 }});
-const pages = {today, tasks: tasksPage, plans: plansPage, usage, settings: () => editor.render(state.data.offline)};
+const pages = {today, tasks: tasksPage, plans: plansPage, usage: () => usage(ask), settings: () => editor.render(state.data.offline)};
 
 // Pages without a tab of their own, and the tab they belong to.
 const parents = {

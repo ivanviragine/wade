@@ -88,7 +88,7 @@ function magooDetails({run, revision, phases, preview, impact, follow_up: later}
   return list.childElementCount === 1 ? muted(title + " · No breakdown available") : list;
 }
 
-export async function showReport(project, target, id) {
+export async function showReport(project, target, id, ask) {
   try {
     const batch = state.reports;
     if (!batch.has(project)) batch.set(project, request("report", {project, mark: repoMark(project)}).catch(error => {
@@ -118,6 +118,7 @@ export async function showReport(project, target, id) {
           countOf(t.missing_cost, "missing cost") + " · " + countOf(t.partial_panels, "partial panel total")),
         muted(t.merged_unchanged + " merged unchanged · " + t.changed + " changed · " + countOf(t.missing_outcome, "unknown outcome")));
     }
+    if (!id && report.insights) target.append(smartStats(report.insights, project, ask));
     if (!id && report.receipts) {
       for (const [kind, receipts] of Object.entries(report.receipts)) {
         if (!receipts.length) continue;
@@ -323,15 +324,106 @@ function accountPanel() {
   return panel;
 }
 
-export function usage() {
+export function usage(ask) {
   const list = div("stack");
   for (const source of inView()) {
     const body = div("", muted("Reading delivery history…"));
     list.append(el("section","panel panel-body",subhead("branch",source.project),body));
-    if (source.state === "current") showReport(source.project,body);
+    if (source.state === "current") showReport(source.project,body,null,ask);
     else body.replaceChildren(muted("Repository unavailable."));
   }
   // The accounts above belong to no repository, so they stay.
   if (!list.childElementCount) list.append(nothingHere() || muted("No registered repositories."));
   return div("stack", accountPanel(), el("h2", "group", "Delivery history", span("", inView().length)), list);
+}
+
+function smartStats(stats, project, ask) {
+  const block = div("usage-entry");
+  const heading = div("between", el("strong", "", "Smart stats"));
+  if (ask && !state.data.offline) {
+    heading.append(action("text-button", () => ask("For " + project +
+      ", which tasks cost the most, why, and what could we do differently next time?"), "Ask WADE about costs"));
+  }
+  block.append(heading);
+  if (stats.owner_usage.length) {
+    const owners = el("details", "", el("summary", "", "Magoo and Comitia activity in Crossby"));
+    owners.open = !stats.work.length;
+    owners.append(muted("Separate project history. Calls can overlap with WADE panels. Do not add these totals."));
+    for (const v of stats.owner_usage) {
+      owners.append(muted([v.app + " · " + v.tool, v.priced + "/" + v.calls + " priced", amount(v.reported_usd) + " reported",
+        v.estimated && amount(v.estimated_usd) + " estimated (" + v.estimated + " calls)",
+        v.unsuccessful + " unsuccessful (" + amount(v.failed_usd) + " reported)",
+        ...Object.entries(v.models).map(([model,n]) => n + " " + model)].filter(Boolean).join(" · ")));
+    }
+    block.append(owners);
+  }
+  if (!stats.work.length) {
+    block.append(muted("No visible WADE runs yet. For other tools, run crossby stats --all-projects --insights."));
+    return block;
+  }
+  const methods = Object.entries(stats.methods).map(([key, n]) => n + " " + label(key));
+  block.append(muted([amount(stats.reported_usd) + " reported",
+    stats.estimated_usd != null && amount(stats.estimated_usd) + " estimated separately",
+    ...methods, stats.unknown_direct + " direct unknown", stats.incomplete_panels + " incomplete panels"].filter(Boolean).join(" · ")));
+  if (stats.snapshot_at) block.append(muted("Crossby estimates from " + when(stats.snapshot_at) + ". Plan allocations are approximate."));
+  for (const gap of stats.gaps) if (gap.includes("Crossby") && gap.includes("estimat")) block.append(muted(gap));
+  const total = stats.breakdown;
+  block.append(muted(["Implementation " + amount(total.implementation_usd), "Review " + amount(total.review_usd),
+    total.retries + " retries (" + amount(total.retry_usd) + ")", total.unsuccessful + " unsuccessful (" +
+    amount(total.unsuccessful_usd) + ")", ...Object.keys(total.bases)].join(" · ")));
+  const categories = el("details", "", el("summary", "", "Spend by kind of work"));
+  categories.append(muted("Categories use the first matching cue in the saved task title. Shared work stays separate."));
+  for (const [kind, row] of Object.entries(stats.by_category)) {
+    categories.append(muted([label(kind), row.assigned && countOf(row.assigned, "task"),
+      amount(row.reported_usd) + " reported", row.estimated_usd != null && amount(row.estimated_usd) + " estimated",
+      "Implementation " + amount(row.implementation_usd), "Review " + amount(row.review_usd),
+      row.unknown_direct + " direct unknown", row.incomplete_panels + " incomplete panels",
+      row.reworked + " runs reworked"].filter(Boolean).join(" · ")));
+  }
+  block.append(categories, muted("Highest reported subtotals first. Retry, failure and alternative costs can overlap."));
+  const more = el("details", "", el("summary", "", "Show all remaining tasks"));
+  stats.work.forEach((w, i) => {
+    const costs = [amount(w.reported_usd) + " reported", w.estimated_usd != null && amount(w.estimated_usd) + " estimated"];
+    const item = el("details", "usage-entry",
+      el("summary", "", [w.name, w.title, ...costs].filter(Boolean).join(" · ")),
+      muted([label(w.category), w.complexity && label(w.complexity), ...w.recipes, w.runs + " runs", w.reworked + " reworked",
+        w.unknown_direct + " direct unknown", w.incomplete_panels + " incomplete panels"].filter(Boolean).join(" · ")),
+      muted("Implementation " + amount(w.implementation_usd) + " · Review " + amount(w.review_usd) +
+        " · " + w.retries + " retries (" + amount(w.retry_usd) + ") · " + w.unsuccessful +
+        " unsuccessful (" + amount(w.unsuccessful_usd) + ")"));
+    if (w.unselected_usd != null) item.append(muted("Unselected alternatives " + amount(w.unselected_usd)));
+    for (const d of w.drivers) {
+      item.append(muted([label(d.stage), d.actor, d.provider, ...d.models, amount(d.reported_usd) + " reported",
+        d.basis, d.priced + "/" + d.attempts + " fully priced",
+        d.estimated_usd != null && amount(d.estimated_usd) + " estimated"].filter(Boolean).join(" · ")));
+    }
+    for (const panel of w.panels) {
+      const info = panel.outcomes;
+      if (!info) continue;
+      item.append(muted([label(info.owner) + " #" + info.run, amount(panel.reported_usd) + " reported",
+        panel.partial && "partial", info.new_open + " new open", info.rechecked + " rechecked",
+        info.resolved + " resolved", info.still_open + " still open", info.material_changed && "inputs changed",
+        info.decisions != null && info.decisions + " decisions",
+        info.disagreements != null && info.disagreements + " disagreements",
+        info.retries.returned + " provider retries (" + amount(info.retries.amount) + ")",
+        info.unsuccessful.returned + " unsuccessful calls (" + amount(info.unsuccessful.amount) + ")"].filter(Boolean).join(" · ")));
+    }
+    (i < 5 ? block : more).append(item);
+  });
+  if (stats.work.length > 5) block.append(more);
+  if (stats.forecasts.length) {
+    const history = el("details", "", el("summary", "", "Forecasts for similar tasks"));
+    history.append(muted("Based on title cues and recorded complexity. Compare the same price basis. Median differences do not guarantee savings."));
+    for (const f of stats.forecasts) {
+      history.append(div("usage-entry",
+        el("strong", "", [label(f.category), label(f.complexity), f.recipe, f.basis].join(" · ")),
+        muted([f.samples + " deliveries", "median " + amount(f.median_usd), "p90 " + amount(f.p90_usd),
+          Math.round(f.median_seconds / 60) + " min median", f.reworked + " reworked",
+          f.merged_unchanged + " merged unchanged", f.unknown_outcomes + " unknown outcomes",
+          f.median_gap_usd && amount(f.median_gap_usd) + " above a cheaper recipe median"].filter(Boolean).join(" · ")),
+        ...f.actors.map(a => muted(a))));
+    }
+    block.append(history);
+  } else block.append(muted("Forecasts need three comparable, fully priced non-draft deliveries."));
+  return block;
 }

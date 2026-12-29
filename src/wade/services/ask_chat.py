@@ -43,8 +43,11 @@ from wade.services import (
     cockpit_actions,
     daily,
     daily_views,
+    insights,
+    outcomes,
     personal,
     project_tasks,
+    receipts,
     repo_groups,
 )
 from wade.services.account_limits import Limits
@@ -88,8 +91,25 @@ def consult(
             runtime.record_usage(root, root, attempt)
 
 
+def _stats(project: Registration, task: str | None, *, by_pr: bool = False) -> dict[str, object]:
+    """Rebuild from the registered root. No browser-supplied rows or raw receipts."""
+    try:
+        cockpit_actions.verify_registration(project)
+        data = outcomes.collect(str(project.root), offline=True, owner_history=True)
+        cockpit_actions.verify_registration(project)
+        report = insights.project(data, receipts.project(data, "pr" if by_pr else "task"))
+    except (*SETUP_ERRORS, DeliveryError):
+        return {"unavailable": True}
+    return insights.brief(report, task)
+
+
 def _lookup(query: Lookup, projects: dict[str, Registration], *, on_tasks: bool) -> str:
     """Use the same tracker as the page, even when Tasks and Today have different sources."""
+    prefix, _, alias = query.project.partition("/")
+    if prefix in {"@stats", "@pr-stats"} and alias in projects:
+        return json.dumps(
+            _stats(projects[alias], query.task, by_pr=prefix == "@pr-stats"), ensure_ascii=False
+        )
     if query.project not in projects or (query.task is not None and not 0 < len(query.task) <= 200):
         return "Outside the available scope."
     try:
@@ -276,6 +296,10 @@ def answer(
     facts["today"] = summary.model_dump(mode="json", exclude_none=True)
     facts["recipes"] = _recipes(projects, page.project)
     facts["usage"] = _usage(limits)
+    if page.name == "Usage":
+        alias = page.project or (next(iter(projects)) if len(projects) == 1 else None)
+        if alias and alias in projects:
+            facts["stats"] = {alias: _stats(projects[alias], page.task)}
     prompt = load_prompt_template("ask-chat.md") + "\n" + json.dumps(facts, ensure_ascii=False)
 
     def verify_scope() -> None:
@@ -288,7 +312,10 @@ def answer(
         # Tasks can show every repository. Each of them then reads its own project tracker.
         shown = page.project or response.lookup.project
         on_tasks = page.project_tracker and response.lookup.project == shown
-        prompt += "\nProject tracker lookup " if on_tasks else "\nPersonal tracker lookup "
+        if response.lookup.project.startswith(("@stats/", "@pr-stats/")):
+            prompt += "\nLocal stats lookup "
+        else:
+            prompt += "\nProject tracker lookup " if on_tasks else "\nPersonal tracker lookup "
         prompt += response.lookup.model_dump_json()
         verify_scope()
         prompt += "\nResult " + _lookup(response.lookup, projects, on_tasks=on_tasks)

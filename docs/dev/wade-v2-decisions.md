@@ -1322,3 +1322,18 @@ update, folder trust or login prompt from WADE. Require Crossby 0.93.1
 or later in the 0.93 series so an operator can answer the Codex update
 menu before the first composer. Earlier versions stop automatic Plan
 startup when the operator presses a key on that menu.
+
+## Explain delivery costs with scoped evidence
+
+Derive task and PR explanations from the same visible, deduplicated
+receipts as the existing reports. Title cues allow deterministic comparisons
+across days. Ask interprets those cues with the developer's question and
+the recorded outcomes. The same scoped lookup runs offline for browser
+chat. Avoid model calls during history collection.
+
+Keep subscription allocation in Crossby. A versioned personal snapshot
+lets independently released CLIs interoperate. Require exact verified
+attempt links, preserve known zeroes and omit all estimates from delivery
+comparisons. Accept a panel's optional count and cost subsets only when the
+owner, run and revision match its frozen summary. Separate owner activity
+may overlap delivery panels and never supplies a task or a gate decision.
