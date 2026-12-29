@@ -91,6 +91,10 @@ def test_worktree_patch_window_keeps_file_replacements_and_filters_descendants(
         project, ("--cached",), lambda name: name != "example/private.txt", set(), path="example"
     )
     assert partial and names == ["example/new.txt"] and b"secret" not in filtered
+    (project / "binary").write_bytes(b"\0binary")
+    git("add", "binary")
+    _, _, partial = visible_patch(project, ("--cached",), bool, set(), window=(8100, 8192))
+    assert partial  # A later page must still report the earlier binary change.
 
 
 def test_worktree_excerpts_mask_credentials_across_byte_boundaries(project: Path) -> None:

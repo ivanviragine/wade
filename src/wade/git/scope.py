@@ -52,7 +52,13 @@ def local_stamp(state: Snapshot, paths: tuple[str, ...] | set[str]) -> str:
     return digest.hexdigest()
 
 
-def _patch_window(root: Path, args: tuple[str, ...], offset: int, limit: int, end: float) -> bytes:
+def _incomplete(patch: bytes) -> bool:
+    return b"Binary files " in patch or b"Subproject commit " in patch
+
+
+def _patch_window(
+    root: Path, args: tuple[str, ...], offset: int, limit: int, end: float
+) -> tuple[bytes, bool]:
     """Read a page without buffering a potentially huge generated diff."""
     env = git_environment()
     env["GIT_NO_LAZY_FETCH"] = "1"
@@ -68,10 +74,14 @@ def _patch_window(root: Path, args: tuple[str, ...], offset: int, limit: int, en
             timer = threading.Timer(max(0, end - time.monotonic()), process.kill)
             timer.start()
             try:
+                incomplete = False
+                tail = b""
                 while offset:
                     chunk = process.stdout.read(min(offset, 64 * 1024))
                     if not chunk:
                         break
+                    incomplete |= _incomplete(tail + chunk)
+                    tail = chunk[-20:]
                     offset -= len(chunk)
                 data = process.stdout.read(limit)
                 if len(data) == limit and process.poll() is None and time.monotonic() < end:
@@ -79,7 +89,7 @@ def _patch_window(root: Path, args: tuple[str, ...], offset: int, limit: int, en
                     process.kill()
                 elif process.wait():
                     raise GitError("Cannot read the checkout diff.")
-                return data
+                return data, incomplete or _incomplete(tail + data)
             finally:
                 timer.cancel()
     except OSError as exc:
@@ -119,14 +129,17 @@ def visible_patch(
         : 128 - len(known)
     ]
     patch = b""
+    incomplete = False
     if allowed:
         args = (*_DIFF, *options, "--", *allowed)
-        patch = _patch_window(root, args, *window, end) if window else _read_bytes(root, *args)
+        if window:
+            patch, incomplete = _patch_window(root, args, *window, end)
+        else:
+            patch = _read_bytes(root, *args)
+            incomplete = _incomplete(patch)
     if tracker_file:
         names.discard(tracker_file)
-    partial = (
-        len(allowed) != len(names) or b"Binary files " in patch or b"Subproject commit " in patch
-    )
+    partial = len(allowed) != len(names) or incomplete
     return allowed, patch, partial
 
 
