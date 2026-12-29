@@ -25,7 +25,7 @@ from wade.models.task import (
     parse_complexity_from_body,
     parse_complexity_from_labels,
 )
-from wade.providers.base import AbstractTaskProvider
+from wade.providers.base import AbstractTaskProvider, account, assignees
 from wade.providers.daily import blocked_by, estimate_minutes, remaining
 from wade.utils.http import APIError, HTTPClient
 
@@ -91,6 +91,8 @@ def _parse_clickup_task(raw: dict[str, Any]) -> Task:
     levels = {"1": "Urgent", "2": "High", "3": "Normal", "4": "Low"}
 
     return Task(
+        creator=account(raw.get("creator"), "id"),
+        assignees=assignees(raw.get("assignees"), "id"),
         is_parent=bool(raw.get("subtasks")),
         has_open_children=any(
             not _is_canonical_closed(child.get("status") or {})
@@ -154,6 +156,9 @@ class ClickUpProvider(AbstractTaskProvider):
 
     # ClickUp returns at most 100 tasks per page
     _PAGE_SIZE = 100
+
+    def viewer(self) -> str | None:
+        return account(self._client.get("/api/v2/user", timeout=10).get("user"), "id")
 
     def list_tasks(
         self,

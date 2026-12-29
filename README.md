@@ -1535,8 +1535,21 @@ older version and shows your text and estimates beside the current one. The page
 offer `--publish-up-to`, which approves tasks before they exist.
 
 **Tasks** starts with 50 open tasks per repository, most recently updated first.
-Choose open, snoozed, closed or all tasks. Search by title, exact ID, label
-or repository. Combine list, task type, status, priority and due date filters. Sort by update, due date,
+Use **Show** to choose open, snoozed, closed or all tasks. **Ownership**
+defaults to **Assigned to or created by me**. A task appears once if you
+created it, are one of its assignees, or both. You can also choose
+**All tasks**, **Assigned to me**, **Created by me** or **Unassigned**.
+WADE remembers this choice on this computer across visits, even if you
+choose **All tasks**. **Clear filters** leaves Show and Ownership alone.
+
+Ownership uses the signed-in account for each GitHub or ClickUp tracker.
+Only an empty assignee list counts as unassigned. If WADE cannot verify
+ownership, choose **All tasks** to see the full list. Markdown tasks have
+no account information and appear in the default view and **All tasks**.
+Ownership affects only Tasks. Today keeps its own relevance rules.
+
+Search by title, exact ID, label or repository. Combine list, task type,
+status, priority and due date filters. Sort by update, due date,
 priority, creation date or title. On a phone, expand **Filters and sort**.
 The count and filters apply to loaded tasks. **Load more** adds up to 50
 per repository, up to 250. **Clear filters** restores the default sort.

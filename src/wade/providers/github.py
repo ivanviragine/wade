@@ -28,7 +28,7 @@ from wade.models.task import (
     parse_complexity_from_labels,
     task_date,
 )
-from wade.providers.base import AbstractTaskProvider
+from wade.providers.base import AbstractTaskProvider, account, assignees
 from wade.utils.process import CommandError, run
 
 logger = structlog.get_logger()
@@ -138,6 +138,8 @@ def _parse_gh_task(raw: dict[str, Any]) -> Task:
     milestone = raw.get("milestone") or {}
 
     return Task(
+        creator=account(raw.get("author") or raw.get("user"), "login"),
+        assignees=assignees(raw.get("assignees"), "login"),
         is_parent=bool(children.get("total") or (raw.get("subIssuesSummary") or {}).get("total")),
         is_subtask=bool(raw.get("parent") or raw.get("parent_issue_url")),
         has_open_children=children.get("total", 0) > children.get("completed", 0),
@@ -217,6 +219,16 @@ class GitHubProvider(AbstractTaskProvider):
             timeout=20,
         )
 
+    def viewer(self) -> str | None:
+        if not self._repository:
+            return None
+        host = self._repository.split("/", 1)[0]
+        result = run(
+            ["gh", "api", "--hostname", host, "user", "--jq", ".login"], check=True, timeout=10
+        )
+        login = result.stdout.strip()
+        return login.lower() if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", login) else None
+
     def list_tasks(
         self,
         label: str | None = None,
@@ -249,6 +261,7 @@ class GitHubProvider(AbstractTaskProvider):
         )
 
         if hierarchy:
+            cmd[-1] += ",author,assignees"
             # Earlier gh versions and some enterprise hosts lack the optional fields.
             extended = [*cmd[:-1], cmd[-1] + ",parent,subIssuesSummary"]
             result = run(extended, check=False)

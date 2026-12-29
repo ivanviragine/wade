@@ -27,6 +27,7 @@ from wade.models.cockpit_settings import ApplySettings, SetupOperation
 from wade.models.job import Job, Question
 from wade.services import briefing, cockpit_ask, jobs, personal, repo_groups, visits
 from wade.services.cockpit_server import CockpitServer
+from wade.utils.http import HTTPClient
 
 project = test_daily.project
 TITLES = {
@@ -1290,6 +1291,97 @@ def test_the_link_can_start_with_a_project_and_one_repository_stays_a_boundary(
         expect(web.locator("#fresh")).to_contain_text("Updated")
         expect(web.locator("#scope")).to_be_hidden()
         expect(web.locator("#view .queue")).not_to_contain_text(TITLES["web"])
+
+
+def test_tasks_ownership_is_personal_across_launches_and_does_not_change_today(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: clickup, settings: {team_id: team, list_id: work}}\n"
+    )
+    git("add", ".wade.yml")
+    git("commit", "-qm", "Use ClickUp")
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "private")
+    tasks = [
+        {
+            "team_id": "team",
+            "list": {"id": "work"},
+            "id": str(index),
+            "name": title,
+            "status": {"status": "Open", "type": "open"},
+            "assignees": [{"id": person} for person in assigned],
+            "creator": {"id": creator},
+        }
+        for index, (title, assigned, creator) in enumerate(
+            [
+                ("Assigned only", [17, "42"], 17),
+                ("Created only", [17], 42),
+                ("Both roles", [42], "42"),
+                ("Open seat", [], 42),
+                ("Someone else", [17], 17),
+            ],
+            1,
+        )
+    ]
+
+    def get(path: str, **kwargs: object) -> dict[str, object]:
+        if path == "/api/v2/user":
+            return {"user": {"id": 42}}
+        assert path in ("/api/v2/list/work/task", "/api/v2/team/team/task")
+        return {"tasks": tasks}
+
+    monkeypatch.setattr(HTTPClient, "get", Mock(side_effect=get))
+    cli("repo", "add", "--as", "demo")
+    with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        web.get_by_role("button", name="Tasks", exact=True).click()
+        owner = web.get_by_role("combobox", name="Ownership")
+        titles = web.locator(".task-list .work-title")
+        expect(owner.locator("option")).to_have_text(
+            [
+                "All tasks",
+                "Assigned to me",
+                "Created by me",
+                "Assigned to or created by me",
+                "Unassigned",
+            ]
+        )
+        expect(owner).to_have_value("mine")
+        expect(titles).to_have_text(["Assigned only", "Created only", "Both roles", "Open seat"])
+        owner.select_option(label="Assigned to me")
+        expect(titles).to_have_text(["Assigned only", "Both roles"])
+        owner.select_option(label="Created by me")
+        expect(titles).to_have_text(["Created only", "Both roles", "Open seat"])
+        web.get_by_label("Filter this list").fill("Both")
+        expect(titles).to_have_text(["Both roles"])
+        web.get_by_role("button", name="Clear filters").click()
+        expect(owner).to_have_value("created")
+        with web.expect_response(
+            lambda r: (
+                r.url.endswith("/api/tasks")
+                and r.request.post_data_json.get("ownership") == "unassigned"
+            )
+        ):
+            owner.select_option(label="Unassigned")
+        expect(titles).to_have_text(["Open seat"])
+        web.reload()
+        expect(owner).to_have_value("unassigned")
+        expect(titles).to_have_text(["Open seat"])
+        with web.expect_response("**/api/tasks"):
+            owner.select_option(label="All tasks")
+        expect(titles).to_have_count(5)
+    # A new server uses a new port and a new tab, with no prior browser storage.
+    with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        expect(web.locator("#fresh")).to_contain_text("Updated")
+        expect(web.locator("#view")).to_contain_text("Assigned only")
+        expect(web.locator("#view")).not_to_contain_text("Created only")
+        web.get_by_role("button", name="Tasks", exact=True).click()
+        expect(web.get_by_label("Ownership")).to_have_value("all")
+        expect(web.locator(".task-list .work-title")).to_have_count(5)
+        web.set_viewport_size({"width": 375, "height": 800})
+        expect(web.get_by_label("Ownership")).to_be_visible()
+        assert web.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    saved = Path.home() / ".wade/personal/task-filters.json"
+    assert json.loads(saved.read_text()) == {"ownership": "all"}
 
 
 def test_tasks_filter_loaded_lists_priorities_dates_and_statuses(repos: None, tab: Any) -> None:

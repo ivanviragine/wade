@@ -403,6 +403,66 @@ def test_browse_tasks_uses_visible_github_cards_and_milestones(
         assert not board.writes
 
 
+def test_browse_ownership_uses_the_tracker_viewer_without_exposing_accounts(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    from subprocess import CompletedProcess
+
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    (project / ".wade.yml").write_text("version: 3\nprovider: {name: github}\n")
+    git("add", ".wade.yml")
+    git("commit", "-qm", "Configure GitHub")
+    github(monkeypatch, [])
+    cli("repo", "add", "--as", "client")
+    account = {"login": "Some-Developer"}
+    issues = [
+        {"number": 1, "author": account, "assignees": [{"login": "another"}, account]},
+        {"number": 2, "author": {"login": "another"}, "assignees": []},
+        {"number": 3, "author": account},
+        {"number": 4, "assignees": [{"login": "another"}]},
+    ]
+    for item in issues:
+        item["url"] = test_daily.ORIGIN + "/issues/" + str(item["number"])
+    signed_in = True
+
+    def read(args: list[str], **kwargs: object) -> CompletedProcess[str]:
+        if args[1] == "api":
+            assert args[2:] == ["--hostname", "github.com", "user", "--jq", ".login"]
+            if not signed_in:
+                raise TimeoutError("private failure")
+            return CompletedProcess(args, 0, "some-developer\n")
+        assert args[1:3] == ["issue", "list"]
+        if "subIssuesSummary" in args[-1]:
+            return CompletedProcess(args, 1, "")  # The older gh fallback needs owners too.
+        assert "author,assignees" in args[-1]
+        return CompletedProcess(args, 0, json.dumps(issues))
+
+    run = Mock(side_effect=read)
+    monkeypatch.setattr("wade.providers.github.run", run)
+    with CockpitServer("client", offline=False, quota=None) as ui, browser(ui) as tab:
+        mark = tab.post("/api/today").raise_for_status().json()["marks"]["client"]
+        body = {"action": "list", "project": "client", "mark": mark, "purpose": "browse"}
+        response = tab.post("/api/tasks", json=body).raise_for_status()
+        assert "developer" not in response.text.lower() and "another" not in response.text
+        assert run.call_count == 3
+        assert response.json()["ownership_filter"] == "mine"
+        one, two, three, four = [row["ownership"] for row in response.json()["tasks"]]
+        assert one == {"assigned_to_me": True, "created_by_me": True, "unassigned": False}
+        assert two == {"assigned_to_me": False, "created_by_me": False, "unassigned": True}
+        assert three["unassigned"] is None and three["created_by_me"] is True
+        assert four["assigned_to_me"] is False and four["unassigned"] is False
+        signed_in = False
+        response = tab.post("/api/tasks", json=body).raise_for_status()
+        assert "private failure" not in response.text
+        one, two, three, four = [row["ownership"] for row in response.json()["tasks"]]
+        assert one["assigned_to_me"] is None and one["created_by_me"] is None
+        assert two["unassigned"] is True and three["unassigned"] is None
+        invalid = {"action": "ownership", "ownership": "admin"}
+        assert tab.post("/api/tasks", json=invalid).status_code == 400
+        assert not (Path.home() / ".wade/personal/task-filters.json").exists()
+
+
 def test_discover_and_correct_existing_github_cards(board: test_board_status.Board) -> None:
     with CockpitServer("client", offline=False, quota=None) as ui, browser(ui) as tab:
         items = refresh(tab)

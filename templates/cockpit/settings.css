@@ -309,7 +309,8 @@
 .task-tools .task-expand {display:none}
 .task-filters,.task-facets {display:flex; flex-wrap:wrap; align-items:flex-end; gap:14px 18px}
 .task-filters > .form-field {flex:1 1 135px; margin:0}
-.task-filters > .form-field:nth-child(2) {flex:3 1 250px}
+.task-filters > .form-field:nth-child(2) {flex:1 1 265px}
+.task-filters > .form-field:nth-child(3) {flex:3 1 215px}
 .task-filters > div.form-field {flex-direction:row; align-items:flex-end}
 .task-filters > div.form-field .form-field {flex:1}
 .task-facets:not(:empty) {margin-top:14px; padding-top:14px; border-top:1px solid var(--row-line)}
@@ -364,7 +365,7 @@
   .task-expand::after {content:"▾"}
   .task-expand[aria-expanded=true]::after {content:"▴"}
   .task-filters,.task-facets {gap:10px}
-  .task-filters > .form-field:nth-child(2) {order:-1; flex-basis:100%}
+  .task-filters > .form-field:nth-child(2),.task-filters > .form-field:nth-child(3) {order:-1; flex-basis:100%}
   .task-filters .primary {order:-2}
   .task-filters > .form-field:first-child {order:-3}
 }

@@ -8,6 +8,23 @@ from wade.models.config import ProviderConfig
 from wade.models.task import CloseReason, Label, Task, TaskState
 
 
+def account(person: object, key: str) -> str | None:
+    """ClickUp gives account IDs as strings or numbers. GitHub logins ignore case."""
+    value = person.get(key) if isinstance(person, dict) else None
+    if key == "id" and type(value) is int:
+        return str(value)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return value.lower() if key == "login" else value
+
+
+def assignees(people: object, key: str) -> tuple[str | None, ...] | None:
+    # Only an explicit empty list establishes that the task is unassigned.
+    if not isinstance(people, list):
+        return None
+    return tuple(account(person, key) for person in people)
+
+
 class AbstractTaskProvider(ABC):
     """Task bodies, labels, comments and state on the configured tracker."""
 

@@ -1333,6 +1333,17 @@ tracker or starting one request per filter change. Native statuses, due
 dates, priorities and list names are display fields. They stay out of
 delivery snapshots. GitHub card status never decides issue closure.
 
+**Remember Ownership on the Tasks page.** A fresh WADE server can have
+a different port. Keep the single selection in personal state so it
+survives a restart. An explicit All tasks is a saved choice. Without a
+choice, show tasks assigned to the viewer or created by them, including
+work delegated to someone else. Apply the choice to loaded rows alongside
+the open, closed and snoozed views. Clearing search filters leaves it set.
+Compare against the current GitHub or ClickUp account for each tracker
+and send only flags. Missing assignments cannot prove a task is unassigned.
+Keep Markdown tasks visible by default because they lack account metadata.
+Today and branch linking keep their independent selection rules.
+
 The browser sends terminal input through the existing Crossby attachment.
 A focus indicator helps the developer see where keystrokes will go. Native
 prompt recognition belongs to Crossby. Never inject a response to an
