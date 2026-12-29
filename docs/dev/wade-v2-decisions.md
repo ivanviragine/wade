@@ -1331,8 +1331,9 @@ across days. Ask interprets those cues with the developer's question and
 the recorded outcomes. The same scoped lookup runs offline for browser
 chat. Avoid model calls during history collection.
 
-Keep subscription allocation in Crossby. A versioned personal snapshot
-lets independently released CLIs interoperate. Require exact verified
+Require Crossby 0.94.x for `--estimate-members`. Crossby allocates the
+subscription cost and exports a versioned snapshot so the CLIs can ship
+independently. Require exact verified
 attempt links, preserve known zeroes and omit all estimates from delivery
 comparisons. Accept a panel's optional count and cost subsets only when the
 owner, run and revision match its frozen summary. Separate owner activity
