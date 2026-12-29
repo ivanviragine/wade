@@ -112,6 +112,7 @@ export function initChat(context) {
 
   function currentPage() {
     const active = context(at);
+    const previous = active.work?.[0] && page?.work?.[0] === active.work[0] ? page.checkout : null;
     // Never carry a title from a different repository into an existing scoped thread.
     const outside = active.project && !(covers([active.project], at)
       && repositories().some(item => item.project === active.project));
@@ -138,9 +139,10 @@ export function initChat(context) {
     const chip = div("chat-chip", icon("link"), span("", label), clear);
     $("#chat-context").replaceChildren(chip);
     if (rows.length > 1) {
-      const picker = select([["", "Choose a worktree"], ...rows.map(row => [row.id, row.label])], "", pick);
+      if (previous && rows.some(row => row.id === previous)) pick(previous);
+      const picker = select([["", "Choose a worktree"], ...rows.map(row => [row.id, row.label])], page.checkout || "", pick);
       picker.setAttribute("aria-label", "Read-only worktree");
-      $("#chat-context").append(picker);
+      $("#chat-context").append(div("chat-chip", icon("branch"), span("", "Read-only"), picker));
     }
   }
 
@@ -157,6 +159,7 @@ export function initChat(context) {
     task.set(null);
     entry.value = "";
     choice = null;
+    page = null;
     loadTools();
   }
 

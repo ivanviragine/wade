@@ -74,7 +74,8 @@ def _patch_window(root: Path, args: tuple[str, ...], offset: int, limit: int, en
                         break
                     offset -= len(chunk)
                 data = process.stdout.read(limit)
-                if len(data) == limit:
+                if len(data) == limit and process.poll() is None and time.monotonic() < end:
+                    # The caller marks this page as partial. We need no more output.
                     process.kill()
                 elif process.wait():
                     raise GitError("Cannot read the checkout diff.")
@@ -94,9 +95,12 @@ def visible_patch(
     tracker_file: str | None = None,
     path: str = "",
     window: tuple[int, int] | None = None,
+    deadline: float | None = None,
 ) -> tuple[list[str], bytes, bool]:
     """Filter names before reading any patch. A literal path can also match descendants."""
     end = time.monotonic() + 10
+    if deadline is not None:
+        end = min(end, deadline)
     raw = _read(root, *_DIFF, *options, "--name-only", "-z", "--", end=end if window else None)
     names = set(raw.rstrip("\0").split("\0")) if raw else set()
     if path:

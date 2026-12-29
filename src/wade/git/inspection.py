@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+import time
 from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
@@ -52,18 +53,22 @@ def renames(root: Path, *revisions: str) -> list[tuple[str, str]]:
         "--no-ext-diff",
         "--no-textconv",
         "--find-renames",
+        # Do not silently lose inexact moves to the repository's renameLimit.
+        # Bound the work by elapsed time instead.
+        "-l0",
         "--diff-filter=R",
         "--name-status",
         "-z",
         *revisions,
         "--",
+        end=time.monotonic() + 10,
     )
     fields = raw.removesuffix("\0").split("\0")
     return list(zip(fields[1::3], fields[2::3], strict=True))
 
 
-def files(root: Path) -> list[str]:
-    raw = _read(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+def files(root: Path, *, end: float) -> list[str]:
+    raw = _read(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", end=end)
     return sorted(set(raw.split("\0")) - {""})
 
 
@@ -86,6 +91,8 @@ def read(root: Path, name: str, limit: int, *, offset: int = 0) -> bytes | None:
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 return None
             with os.fdopen(fd, "rb", closefd=False) as stream:
+                if offset and b"\0" in stream.read(8192):
+                    return None
                 stream.seek(offset)
                 data = stream.read(limit)
                 return None if b"\0" in data else data

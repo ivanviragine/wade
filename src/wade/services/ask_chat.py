@@ -362,10 +362,11 @@ def answer(
             verify_scope()
             prompt += "\nResult " + _lookup(response.lookup, projects, on_tasks=on_tasks)
         if tree and files:
+            assert deadline is not None
             verify_scope()
             rounds -= 1
             prompt += "\nWorktree results " + json.dumps(
-                tree.inspect(files, cancel), ensure_ascii=False
+                tree.inspect(files, cancel, deadline), ensure_ascii=False
             )
             prompt += f"\nFile requests remaining: {rounds} batches."
     if tree:

@@ -55,7 +55,8 @@
 #chat-question {display:block; resize:none; width:100%; padding:10px 1px; line-height:1.5; outline:0; min-height:66px; max-height:21dvh; field-sizing:content}
 #chat-question::placeholder {color:var(--muted)}
 #chat-context {display:flex; min-width:0; flex-wrap:wrap; gap:5px}
-#chat-context select {max-width:100%}
+#chat-context select {max-width:100%; min-width:0}
+#chat-context .chat-chip:has(select) span {flex:none}
 .chat-chip {display:flex; max-width:100%; align-items:center; gap:6px; border-radius:6px; background:var(--tag-bg);
   font-size:12px; color:var(--tag); padding:1px 2px 1px 8px}
 .chat-chip span {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}

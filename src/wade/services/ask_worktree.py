@@ -4,19 +4,20 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 from collections import defaultdict
 from fnmatch import fnmatchcase
 from pathlib import Path
 
 from wade.config.loader import ConfigError
 from wade.git import inspection
-from wade.git.checkout import origin_repository, snapshot
-from wade.git.delivery import primary_tip
+from wade.git.checkout import snapshot
 from wade.git.repo import GitError
 from wade.git.scope import visible_patch
 from wade.models.activity import Exclusions, Registration
 from wade.models.ask_chat import FileQuery, Page
 from wade.models.config import ProviderID
+from wade.models.continuity import Snapshot
 from wade.models.daily import LocalWork, Work
 from wade.models.defaults import CREDENTIAL
 from wade.services import cockpit_actions, personal
@@ -24,6 +25,7 @@ from wade.services.project_setup import SETUP_ERRORS, preferred_settings
 
 _CHANGED = "This worktree changed or is unavailable. Refresh Today and reopen Ask WADE."
 _CHUNK = 8192
+_TIMEOUT = "Worktree inspection timed out. Ask about a smaller change."
 _SECRET = re.compile(CREDENTIAL.pattern.encode(), re.IGNORECASE)
 _PRIVATE = {".wade.local.yml", ".wade.yml", ".npmrc", ".netrc", ".pypirc", "id_rsa", "id_ed25519"}
 
@@ -82,12 +84,9 @@ class Worktree:
         self.rules = rules
         self.checkout = row.snapshot.checkout
         self.root = self.checkout.path
+        self.live = live = self._current()
         self.trackers, self.base = _settings(project, self.root)
         self.hidden = self.trackers.copy()
-        self.verify()
-        live = snapshot(self.root)
-        if live.checkout != self.checkout:
-            raise ConfigError(_CHANGED)
         base = (
             row.delivery.base
             if row.delivery
@@ -103,6 +102,8 @@ class Worktree:
         moves = inspection.renames(self.root, "--cached")
         if self.fork and self.checkout.head:
             moves.extend(inspection.renames(self.root, self.fork[1], self.checkout.head))
+            # A delete committed on the branch can reappear as an index addition.
+            moves.extend(inspection.renames(self.root, "--cached", self.fork[1]))
         moves.extend((c.original_path, c.path) for c in live.changes if c.original_path)
         aliases: dict[str, set[str]] = defaultdict(set)
         for old, new in moves:
@@ -116,20 +117,26 @@ class Worktree:
         self.changes = [c for c in live.changes if self.include(c.path)]
         self.partial = len(self.changes) < len(live.changes) or bool(live.omitted_paths)
 
-    def verify(self) -> None:
+    def _current(self) -> Snapshot:
         try:
             cockpit_actions.verify_registration(self.project)
-            if (
-                personal.exclusions(self.project) == self.rules
-                and personal.visible_worktree(self.project, self.row.location)
-                and _settings(self.project, self.root) == (self.trackers, self.base)
-                and primary_tip(self.root) == self.checkout.head
-                and origin_repository(self.root) == self.checkout.repository
+            if personal.exclusions(self.project) == self.rules and personal.visible_worktree(
+                self.project, self.row.location
             ):
-                return
+                live = snapshot(self.root)
+                if live.checkout == self.checkout:
+                    return live
         except SETUP_ERRORS:
             pass
         raise ConfigError(_CHANGED)
+
+    def verify(self) -> None:
+        # A staged move from a hidden path can leave HEAD and the branch unchanged.
+        if self._current().changes != self.live.changes or _settings(self.project, self.root) != (
+            self.trackers,
+            self.base,
+        ):
+            raise ConfigError(_CHANGED)
 
     def include(self, name: str) -> bool:
         leaf = name.rsplit("/", 1)[-1].lower()
@@ -142,7 +149,9 @@ class Worktree:
             and personal.included(name, self.rules)
         )
 
-    def patches(self, path: str = "", offset: int = 0) -> dict[str, object]:
+    def patches(
+        self, path: str = "", offset: int = 0, *, deadline: float | None = None
+    ) -> dict[str, object]:
         head = self.checkout.head
         layers = {"staged": ("--cached",), "unstaged": ()}
         if self.fork and head:
@@ -150,6 +159,8 @@ class Worktree:
         left = min(offset, _CHUNK)
         result: dict[str, object] = {}
         for layer, options in layers.items():
+            if deadline is not None and time.monotonic() >= deadline:
+                raise ConfigError(_TIMEOUT)
             try:
                 names, patch, partial = visible_patch(
                     self.root,
@@ -158,6 +169,7 @@ class Worktree:
                     set(),
                     path=path,
                     window=(offset - left, left + _CHUNK + 64),
+                    deadline=deadline,
                 )
             except GitError:
                 result[layer] = {"unavailable": True}
@@ -196,23 +208,31 @@ class Worktree:
         }
 
     def inspect(
-        self, requests: tuple[FileQuery, ...], cancel: threading.Event
+        self, requests: tuple[FileQuery, ...], cancel: threading.Event, deadline: float
     ) -> list[dict[str, object]]:
         try:
-            names = [p for p in inspection.files(self.root) if self.include(p)]
+            names = [
+                p
+                for p in inspection.files(self.root, end=min(deadline, time.monotonic() + 10))
+                if self.include(p)
+            ]
         except GitError:
             raise ConfigError(_CHANGED) from None
         results = []
         for query in requests[:4]:
             if cancel.is_set():
                 raise ConfigError("Stopped.")
-            result = self._query(names, query, cancel)
+            if time.monotonic() >= deadline:
+                raise ConfigError(_TIMEOUT)
+            result = self._query(names, query, cancel, deadline)
             results.append({"request": query.model_dump(), "result": result})
         if len(requests) > 4:
             results.append({"omitted": len(requests) - 4, "reason": "Four requests per batch."})
         return results
 
-    def _query(self, names: list[str], query: FileQuery, cancel: threading.Event) -> object:
+    def _query(
+        self, names: list[str], query: FileQuery, cancel: threading.Event, deadline: float
+    ) -> object:
         value = query.value
         start = max(0, query.start - 1)
         if len(value) > 512 or start > 100_000_000:
@@ -223,7 +243,11 @@ class Worktree:
         if not value:
             return "Unavailable"
         if query.kind == "diff":
-            return self.patches(value, start) if self.include(value) else "Unavailable"
+            return (
+                self.patches(value, start, deadline=deadline)
+                if self.include(value)
+                else "Unavailable"
+            )
         if query.kind == "read":
             part = _file(self.root, value, start, _CHUNK) if value in names else None
             if part is None:
@@ -238,6 +262,8 @@ class Worktree:
         for index in range(start, len(names)):
             if cancel.is_set():
                 raise ConfigError("Stopped.")
+            if time.monotonic() >= deadline:
+                raise ConfigError(_TIMEOUT)
             if budget <= 0 or index - start >= 5000:
                 return {"matches": matches, "partial": True, "next": index + 1}
             name = names[index]
@@ -252,9 +278,10 @@ class Worktree:
                 continue
             for number, line in enumerate(data.splitlines(), 1):
                 if needle in line:
-                    matches.append(
-                        {"path": name, "line": number, "text": line.decode(errors="replace")[:240]}
-                    )
+                    text = line.decode(errors="replace")
+                    left = max(0, text.find(value) - 60)
+                    excerpt = ("…" if left else "") + text[left : left + 240]
+                    matches.append({"path": name, "line": number, "text": excerpt})
                     if len(matches) >= 24:
                         return {
                             "matches": matches,

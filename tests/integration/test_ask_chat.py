@@ -107,6 +107,8 @@ def test_worktree_excerpts_mask_credentials_across_byte_boundaries(project: Path
     first = ask_worktree._file(project, path.name, 0, 5)
     following = ask_worktree._file(project, path.name, 5, 5)
     assert first == ("abc🌎", True) and following == ("xyz", False)
+    path.write_bytes(b"\0" + b"." * 18000 + b"binary tail")
+    assert ask_worktree._file(project, path.name, 18001, 64) is None
 
 
 def test_attached_worktree_reads_the_selected_checkout_and_only_visible_files(
@@ -119,7 +121,8 @@ def test_attached_worktree_reads_the_selected_checkout_and_only_visible_files(
     (project / "private").mkdir()
     (project / "private/moved").write_text("sensitive_retry = 8\n")
     (project / ".gitignore").write_text("ignored\n")
-    git("add", ".gitignore", "common.py", "private/moved")
+    (project / "private/across").write_text("across_retry = 9\n")
+    git("add", ".gitignore", "common.py", "private")
     git("commit", "-qm", "Library")
     base = git("rev-parse", "HEAD")
     tree = project.parent / "feature"
@@ -130,8 +133,11 @@ def test_attached_worktree_reads_the_selected_checkout_and_only_visible_files(
     (tree / "retry.py").write_text("committed_retry = 1\n")
     git("mv", "private/moved", "moved.py")
     (tree / "private/data").write_text("hidden_retry = 99\n")
+    git("rm", "-q", "private/across")
     git("add", "retry.py", "private")
     git("commit", "-qm", "Start")
+    (tree / "across.py").write_text("across_retry = 9\n")
+    git("add", "across.py")
     git("mv", "moved.py", "again.py")
     (tree / "retry.py").write_text("staged_retry = 2\n")
     git("add", "retry.py")
@@ -202,6 +208,8 @@ def test_attached_worktree_reads_the_selected_checkout_and_only_visible_files(
             "hidden_retry",
             "privatecredential",
             "sensitive_retry",
+            "across_retry",
+            "across.py",
             "again.py",
             "moved.py",
             "ignored_retry",
@@ -215,10 +223,14 @@ def test_attached_worktree_reads_the_selected_checkout_and_only_visible_files(
     assert "staged_retry" not in test_daily.files()
 
 
-@pytest.mark.parametrize("change", ["branch", "head", "origin", "exclusions"])
+@pytest.mark.parametrize("change", ["branch", "head", "origin", "exclusions", "rename"])
 def test_chat_rejects_stale_or_mismatched_worktrees(
     project: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
+    if change == "rename":
+        (project / ".env").write_text("hidden in the original checkout\n")
+        test_daily.git("add", "-f", ".env")
+        test_daily.git("commit", "-qm", "Fixture for an excluded move")
     cli("link", "007")
     cli("park")
     with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui) as tab:
@@ -246,14 +258,17 @@ def test_chat_rejects_stale_or_mismatched_worktrees(
                 test_daily.git("commit", "--allow-empty", "-qm", "New tip")
             elif change == "origin":
                 test_daily.git("remote", "add", "origin", test_daily.ORIGIN)
+            elif change == "rename":
+                test_daily.git("mv", ".env", "moved.txt")
+                return reply(files=[{"kind": "read", "value": "moved.txt", "start": 1}])
             else:
                 (project / ".wade.yml").write_text("exclude:\n  paths: ['README.md']\n")
             return reply(files=[{"kind": "read", "value": "README.md", "start": 1}])
 
         ask = Mock(side_effect=switch)
         monkeypatch.setattr(api, "ask", ask)
-        # Changed exclusion rules can allow a new turn with newly filtered evidence.
-        for _ in range(1 if change == "exclusions" else 2):
+        # A fresh turn can use newly filtered evidence if the checkout identity still matches.
+        for _ in range(1 if change in {"exclusions", "rename"} else 2):
             result = tab.post("/api/chat", json=TURN | {"page": page})
             assert result.status_code == 400 and "worktree" in result.json()["message"]
         ask.assert_called_once()
