@@ -87,6 +87,19 @@ def _explain(data: Insights) -> None:
         f"{_money(data.estimated_usd)} estimated separately"
     )
     typer.echo(f"{data.unknown_direct} direct unknown · {data.incomplete_panels} incomplete panels")
+    if data.work:
+        typer.echo(
+            f"Reported implementation {_money(data.breakdown.implementation_usd)} · "
+            f"Review {_money(data.breakdown.review_usd)} · "
+            f"Unsuccessful {_money(data.breakdown.unsuccessful_usd)}"
+        )
+        for key, row in data.by_category.items():
+            typer.echo(
+                literal(
+                    f"  {key} · {_money(row.reported_usd)} reported · "
+                    f"{_money(row.estimated_usd)} estimated · {row.reworked} reworked"
+                )
+            )
     if data.snapshot_at:
         typer.echo(f"Crossby estimate snapshot · {data.snapshot_at.isoformat()}")
     if data.owner_usage:

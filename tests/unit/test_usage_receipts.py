@@ -325,6 +325,12 @@ def test_delivery_comparison_excludes_partial_mixed_and_shared_work():
     report = statistics.compare(tasks, calls, [])
     view = insights.project(report, receipts.project(report, "task"))
     assert view.reported_usd == sum(range(13))
+    assert view.breakdown.review_usd == view.reported_usd
+    assert view.by_category["shared"].reported_usd == 12
+    assert view.by_category["feature"].reported_usd == 9
+    brief = insights.brief(view, None)
+    assert brief["work_omitted"] > 0
+    assert brief["breakdown"]["review_usd"] == str(sum(range(13)))
     assert len(view.forecasts) == 2
     fast, thorough = view.forecasts
     assert fast.samples == 5 and fast.category == "bugfix" and fast.median_usd == 2

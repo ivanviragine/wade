@@ -1625,7 +1625,8 @@ wade stats --json
 ### Smart stats
 
 Open **Usage → Smart stats** in `wade ui`. Expand a task for the writers,
-models and review rounds behind its cost. **Ask WADE about costs** prepares
+models and review rounds behind its cost. Expand **Spend by kind of work** for
+full-history totals, including work outside the chat shortlist. **Ask WADE about costs** prepares
 an editable question. Try “Which bug fixes spent more on review than
 implementation?” or “What would a similar refactor cost?” You can also
 ask in `wade ask`. Reading the report starts no model. Chat uses the selected

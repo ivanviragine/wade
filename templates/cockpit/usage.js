@@ -367,7 +367,20 @@ function smartStats(stats, project, ask) {
     ...methods, stats.unknown_direct + " direct unknown", stats.incomplete_panels + " incomplete panels"].filter(Boolean).join(" · ")));
   if (stats.snapshot_at) block.append(muted("Crossby estimates from " + when(stats.snapshot_at) + ". Plan allocations are approximate."));
   for (const gap of stats.gaps) if (gap.includes("Crossby") && gap.includes("estimat")) block.append(muted(gap));
-  block.append(muted("Highest reported subtotals first. Retry, failure and alternative costs can overlap."));
+  const total = stats.breakdown;
+  block.append(muted(["Implementation " + amount(total.implementation_usd), "Review " + amount(total.review_usd),
+    total.retries + " retries (" + amount(total.retry_usd) + ")", total.unsuccessful + " unsuccessful (" +
+    amount(total.unsuccessful_usd) + ")", ...Object.keys(total.bases)].join(" · ")));
+  const categories = el("details", "", el("summary", "", "Spend by kind of work"));
+  categories.append(muted("Categories use the first matching cue in the saved task title. Shared work stays separate."));
+  for (const [kind, row] of Object.entries(stats.by_category)) {
+    categories.append(muted([label(kind), row.assigned && countOf(row.assigned, "task"),
+      amount(row.reported_usd) + " reported", row.estimated_usd != null && amount(row.estimated_usd) + " estimated",
+      "Implementation " + amount(row.implementation_usd), "Review " + amount(row.review_usd),
+      row.unknown_direct + " direct unknown", row.incomplete_panels + " incomplete panels",
+      row.reworked + " runs reworked"].filter(Boolean).join(" · ")));
+  }
+  block.append(categories, muted("Highest reported subtotals first. Retry, failure and alternative costs can overlap."));
   const more = el("details", "", el("summary", "", "Show all remaining tasks"));
   stats.work.forEach((w, i) => {
     const costs = [amount(w.reported_usd) + " reported", w.estimated_usd != null && amount(w.estimated_usd) + " estimated"];

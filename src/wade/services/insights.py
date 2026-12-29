@@ -10,6 +10,7 @@ from pathlib import Path
 from statistics import median
 
 from wade.models.insights import (
+    Breakdown,
     Driver,
     Estimate,
     Forecast,
@@ -304,6 +305,33 @@ def _owners(data: Statistics, prices: dict[str, Estimate]) -> tuple[OwnerUsage, 
     return tuple(rows)
 
 
+def _breakdown(rows: list[WorkCost]) -> Breakdown:
+    """Aggregate before limiting chat rows. Every receipt belongs to one bucket."""
+    bases: Counter[str] = Counter()
+    for row in rows:
+        for driver in row.drivers:
+            if driver.reported_usd is not None:
+                bases[driver.basis or "unknown"] += 1
+    return Breakdown(
+        groups=len(rows),
+        assigned=sum(w.identifier is not None for w in rows),
+        reported_usd=_sum(w.reported_usd for w in rows),
+        estimated_usd=_sum(w.estimated_usd for w in rows),
+        unknown_direct=sum(w.unknown_direct for w in rows),
+        incomplete_panels=sum(w.incomplete_panels for w in rows),
+        review_usd=_sum(w.review_usd for w in rows),
+        implementation_usd=_sum(w.implementation_usd for w in rows),
+        retries=sum(w.retries for w in rows),
+        retry_usd=_sum(w.retry_usd for w in rows),
+        unsuccessful=sum(w.unsuccessful for w in rows),
+        unsuccessful_usd=_sum(w.unsuccessful_usd for w in rows),
+        unselected_usd=_sum(w.unselected_usd for w in rows),
+        reworked=sum(w.reworked for w in rows),
+        deliveries=sum(w.delivered for w in rows),
+        bases=dict(bases),
+    )
+
+
 def project(data: Statistics, receipts: Receipts) -> Insights:
     gaps = list(receipts.gaps)
     snapshot = _read(gaps)
@@ -353,7 +381,12 @@ def project(data: Statistics, receipts: Receipts) -> Insights:
         key=lambda w: w.reported_usd if w.reported_usd is not None else Decimal(-1), reverse=True
     )
     forecasts = _forecasts(grouped, excluded)
+    categories: dict[str, list[WorkCost]] = defaultdict(list)
+    for item in work:
+        categories[item.category if item.identifier is not None else item.name].append(item)
     return Insights(
+        breakdown=_breakdown(work),
+        by_category={name: _breakdown(rows) for name, rows in categories.items()},
         owner_usage=_owners(data, prices),
         dimension=receipts.dimension,
         as_of=data.as_of,

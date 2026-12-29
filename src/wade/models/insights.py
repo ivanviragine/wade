@@ -113,7 +113,28 @@ class OwnerUsage(Settings):
     failed_usd: Decimal | None
 
 
+class Breakdown(Settings):
+    groups: int
+    assigned: int
+    reported_usd: Decimal | None
+    estimated_usd: Decimal | None
+    unknown_direct: int
+    incomplete_panels: int
+    review_usd: Decimal | None
+    implementation_usd: Decimal | None
+    retries: int
+    retry_usd: Decimal | None
+    unsuccessful: int
+    unsuccessful_usd: Decimal | None
+    unselected_usd: Decimal | None
+    reworked: int
+    deliveries: int
+    bases: dict[str, int]
+
+
 class Insights(Settings):
+    breakdown: Breakdown
+    by_category: dict[str, Breakdown]
     owner_usage: tuple[OwnerUsage, ...]
     dimension: Literal["task", "pr"]
     as_of: AwareDatetime
