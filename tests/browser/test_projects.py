@@ -524,7 +524,16 @@ def test_a_task_with_a_pull_request_in_two_repositories_shows_each_view_its_own(
         web.get_by_label("Message WADE").press("Enter")
         expect(web.locator("#chat")).to_contain_text("Nothing yet.")
         sent = ask.call_args.args[0].prompt
-        assert "PAY-142" in sent and "Server half" not in sent and "230" not in sent
+        facts = json.loads(sent.rsplit("\n", 1)[-1])
+        assert facts["projects"] == ["third"]
+        assert facts["page"]["task"] == "86Ab" and facts["page"]["pr"] is None
+        # Coverage timestamps can contain either PR number in the fractional seconds.
+        for observation in facts["today"]["coverage"]:
+            observation.pop("at", None)
+        scoped = json.dumps(facts)
+        assert "PAY-142" in scoped
+        for hidden in ("Client half", "Server half", "107", "230"):
+            assert hidden not in scoped
         web.keyboard.press("Escape")
         web.evaluate("location.hash = '/'")
         show(web, "All repositories")
