@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import time
@@ -46,6 +47,45 @@ def _read_bytes(path: Path, *args: str, optional: bool = False, end: float | Non
     reason = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
     detail = reason[0] if reason else "Check the working directory."
     raise GitError(f"Cannot read Git {args[0]} at {path}: {detail}")
+
+
+def tracked_file(root: Path, filename: str, *, branch: str | None = None) -> bool:
+    """Look at the index and commit too. A staged deletion is not a fresh checkout."""
+    if _read(root, "ls-files", "--cached", "--", filename):
+        return True
+    refs = ["HEAD"]
+    if branch:
+        refs.append(f"refs/remotes/origin/{branch}")
+    for ref in refs:
+        commit = _read(
+            root, "rev-parse", "--verify", "--quiet", ref + "^{commit}", optional=True
+        ).strip()
+        if commit and _read(root, "--no-replace-objects", "ls-tree", commit, "--", filename):
+            return True
+    return False
+
+
+def ignored_private_file(root: Path, filename: str) -> bool:
+    """A tracked file must never be mistaken for a personal preference."""
+    if tracked_file(root, filename):
+        raise GitError(f"{filename} is tracked. Use an untracked file for private settings.")
+    return bool(_read(root, "check-ignore", "--", filename, optional=True))
+
+
+def exclude_private_file(common: Path, filename: str) -> None:
+    """Add one root-only entry to this clone's exclude file, preserving every existing rule."""
+    folder = common / "info"
+    folder.mkdir(exist_ok=True)
+    if folder.is_symlink() or not folder.is_dir():
+        raise GitError("Check the Git info directory before saving local settings.")
+    exclude = folder / "exclude"
+    if exclude.is_symlink() or (exclude.exists() and not exclude.is_file()):
+        raise GitError("Expected a regular Git exclude file.")
+    fd = os.open(exclude, os.O_APPEND | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "ab") as stream:
+        if os.fstat(fd).st_nlink != 1:
+            raise GitError("Expected a private Git exclude file.")
+        stream.write(f"\n/{filename}\n".encode())
 
 
 def commit_oid(root: Path, ref: str) -> str:

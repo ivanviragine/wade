@@ -183,12 +183,26 @@ for tags, older entries, proposal decisions and duplicate checks.
 ### Configure a project in Settings
 
 If this checkout has no `.wade.yml`, start `wade ui` online from an
-interactive terminal. On **Today**, choose an AI tool and model and select
-**Start guided setup**. The tool runs with its usual permissions. WADE
-supplies its setup skill even before registration. Follow the conversation
-in the browser terminal, then choose **Finish session** when the draft is
-ready. Review the file and confirm before WADE saves it. Registration,
-hooks and committing the file are separate decisions.
+interactive terminal. On **Today**, choose Claude or Codex and a model,
+then **Start setup chat**. Ask WADE uses its bundled setup skill before
+registration. It sends your messages and a short setup summary to the
+chosen tool. The chat runs in a temporary directory. Keep credentials
+in the private fields.
+
+Ask what a feature does or choose **Explain this step**. A suggestion
+changes the draft only when you click it. For GitHub, **Check GitHub
+access** uses `gh` to read your account, repository access and whether
+Issues are available. If prompted, run `gh auth login --hostname github.com`
+in your terminal and retry. Tracker lookups are optional.
+
+Select **Review** to see the complete `.wade.yml`, then **Continue** to
+confirm the file in a separate prompt. You can decline and keep editing.
+Saving a personal default, registering for Today, enabling hooks and
+committing the file are separate decisions. If the assistant stops, you
+can still edit and review the draft.
+
+**Use terminal** opens the interactive tool with its usual checkout
+permissions. Choose **Finish session** to review any proposed settings.
 
 For manual setup, open **Settings** in `wade ui`. Choose the repository
 on the left. WADE shows the tool, checks and tracker it found and flags
@@ -229,6 +243,38 @@ tracker overrides the project for daily work. To use the project connection
 again, clear that override in **Activity & skill** or run
 `wade repo add . --use-project-tracker`. Use `--hooks` or `--no-hooks`
 on `repo add` to change the current choice. Omitting both keeps it.
+
+### Personal defaults and repository settings
+
+Open **Settings → Personal defaults**. Choose **All repositories** to
+reuse choices across projects, or **This checkout** to override them here.
+Review the file path and diff before saving.
+
+| File | What belongs here |
+| --- | --- |
+| `~/.wade/config.yml` | Personal tool, model, effort and provider timeouts. Starter recipe mappings and GitHub reviewers are copied into new drafts for review. |
+| `.wade.yml` | Shared tracker, status mappings, checks, required reviews, recipes and team tool choices. |
+| `.wade.local.yml` | Optional private tool, model, effort and timeouts in the primary checkout. WADE offers to add a local Git exclude rule on first save. |
+
+A recipe can name a tool for a role. For the default delivery tool WADE
+uses the checkout override, then the repository choice, then your global
+preference. A tool that a fresh draft inherits stays out of the shared file.
+Use **AI & models** to set a shared default for teammates. A dedicated
+`wade config ask` choice still takes precedence for everyday chat.
+Private files cannot change a tracker, run checks or remove a required
+review. Keep tokens out of all three files.
+
+Provider timeouts accept 1–120 seconds each. Environment variables take
+precedence over checkout and global values. The built-in limit is 10 seconds.
+To inspect or replace one layer from a terminal, use `wade config defaults`.
+`--set` replaces the selected layer after showing a diff. Use `{}` to clear
+it or `-` for JSON on stdin.
+
+```bash
+wade config defaults --json
+wade config defaults --set '{"assistant":{"tool":"codex"},"timeouts":{"github":20}}'
+wade config defaults --scope local --set '{"timeouts":{"clickup":25}}'
+```
 
 ### Configure a project from a terminal or coding tool
 

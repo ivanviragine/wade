@@ -60,6 +60,15 @@ for terminal approval. Also check for conflicting edits after the prompt.
 ClickUp discovery reads the selected hierarchy level on demand and
 returns only names, scoped identifiers and status types.
 
+`services/user_defaults.py` reads `~/.wade/config.yml` and the primary
+checkout's ignored `.wade.local.yml`. The local assistant overrides the
+default delivery tool. The global assistant fills an absent default. Resolve
+this for a draft or pinned target, preserving the original bytes and digest.
+Only `project_setup.propose` seeds fresh drafts with starter mappings and
+reviewers. Both private layers participate in preview freshness. The CLI
+and a settings job confirm a specific file and recheck the revision under
+a lock. Git ignore checks and local exclude updates live in `git/checkout.py`.
+
 The primary checkout's committed preference and the approved initial setup
 can select a branch. `git/delivery.py` verifies the advertised branch and
 reads the config blob at its pinned commit. Only an absent file can use
@@ -150,8 +159,8 @@ cached daily view. It removes the cache-only read's offline marker. It
 can report the last online failure for the same source, registration,
 exclusions, tracker and observation time. Daily reads start independent
 provider clocks after local inspection. `daily_sources.refresh_seconds`
-reads the operator's per-provider settings. It never reads a timeout from
-a target checkout. Chat offers the model one optional lookup through
+checks the environment, then private checkout and global limits. Shared
+settings cannot control provider deadlines. Chat offers the model one optional lookup through
 `project_tasks` and supplies the result in a second call. The Tasks page
 uses its project tracker. Other pages use the personal queue. Match
 reference indices to WADE's own work addresses. Every model call uses

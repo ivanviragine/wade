@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 import structlog
 
+from wade.models.cockpit_settings import GitHubAccess
 from wade.models.config import ProviderConfig
 from wade.models.task import (
     CloseReason,
@@ -29,6 +32,78 @@ from wade.providers.base import AbstractTaskProvider
 from wade.utils.process import CommandError, run
 
 logger = structlog.get_logger()
+
+
+def inspect_access(repository: str | None, *, seconds: int = 10) -> GitHubAccess:
+    """Probe read access only. Never forward gh diagnostics, credentials or API payloads."""
+    parts = (repository or "").split("/")
+    if (
+        len(parts) != 3
+        or parts[0] != "github.com"
+        or any(
+            part in {".", ".."} or not re.fullmatch(r"[A-Za-z0-9_.-]+", part) for part in parts[1:]
+        )
+    ):
+        return GitHubAccess(
+            state="origin",
+            message="Set a github.com origin to check it here. For Enterprise, use gh auth status.",
+        )
+    name = "/".join(parts[1:]).lower()
+    auth = "Sign in with gh auth login --hostname github.com in your terminal, then retry."
+    failure = GitHubAccess(
+        state="failed",
+        message="Check your connection and gh auth status, then retry.",
+    )
+    try:
+        deadline = time.monotonic() + seconds
+        command = ["gh", "api", "--hostname", "github.com"]
+        user = run([*command, "user", "--jq", ".login"], check=False, timeout=seconds)
+        login = user.stdout.strip()
+        if user.returncode and (
+            user.returncode == 4 or "401" in user.stderr or "gh auth login" in user.stderr
+        ):
+            return GitHubAccess(state="auth", message=auth)
+        if user.returncode or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", login):
+            return failure
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(command, seconds)
+        repo = run(
+            [*command, f"repos/{name}", "--jq", ".full_name, .has_issues"],
+            check=False,
+            timeout=remaining,
+        )
+        if repo.returncode and ("403" in repo.stderr or "404" in repo.stderr):
+            return GitHubAccess(
+                state="access",
+                message=f"Signed in as {login}. Check origin, repository access and SSO.",
+            )
+        lines = repo.stdout.splitlines()
+        if (
+            repo.returncode
+            or len(lines) != 2
+            or lines[0].lower() != name
+            or lines[1] not in ("true", "false")
+        ):
+            return failure
+        issues = (
+            "Issues are available."
+            if lines[1] == "true"
+            else "Issues are disabled. Enable them or choose another tracker."
+        )
+        return GitHubAccess(
+            state="ready", message=f"Signed in as {login}. You can read {name}. {issues}"
+        )
+    except CommandError:
+        return GitHubAccess(
+            state="missing", message="Install GitHub CLI (gh) from cli.github.com. " + auth
+        )
+    except subprocess.TimeoutExpired:
+        return GitHubAccess(
+            state="timeout", message="GitHub took too long to respond. Retry the check."
+        )
+    except (OSError, UnicodeError):
+        return failure
 
 
 def _extract_number_from_url(url: str) -> str:

@@ -129,7 +129,8 @@ def test_a_fix_for_a_pr_from_elsewhere_can_be_copied(
 def test_a_refresh_during_a_click_does_not_lose_it(tab: Any, asked: Mock) -> None:
     asked.return_value = answer(None)
     with server() as ui, browser(ui), tab(ui) as web:
-        web.get_by_role("button", name="Set up").click()
+        tips = web.get_by_role("region", name="Tips")
+        tips.get_by_role("button", name="Set up", exact=True).click()
         web.get_by_role("button", name="Check now").hover()
         web.mouse.down()
         with web.expect_response("**/api/today"):
@@ -147,7 +148,8 @@ def test_check_now_keeps_the_membership_confirmed_by_the_panel(tab: Any, asked: 
     cli("project", "create", "Client", "client")
     selected = repo_groups.find("Client").id
     with server() as ui, browser(ui), tab(ui, refusals=1) as web:
-        web.get_by_role("button", name="Set up").click()
+        tips = web.get_by_role("region", name="Tips")
+        tips.get_by_role("button", name="Set up", exact=True).click()
         web.get_by_role("combobox", name="Repositories for the check").select_option(selected)
         expect(web.get_by_text("Saved. The check is off.")).to_be_visible()
 
@@ -215,7 +217,8 @@ def test_today_keeps_shared_task_recommendations_with_the_selected_readers(
 
 def test_the_last_of_two_quick_changes_stays(tab: Any, asked: Mock) -> None:
     with server() as ui, browser(ui), tab(ui) as web:
-        web.get_by_role("button", name="Set up").click()
+        tips = web.get_by_role("region", name="Tips")
+        tips.get_by_role("button", name="Set up", exact=True).click()
         held: list[Route] = []
 
         def slow(route: Route) -> None:

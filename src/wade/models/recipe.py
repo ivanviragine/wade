@@ -263,6 +263,7 @@ class Setup(Settings):
     origin: str
     default_branch: str | None
     hints: tuple[str, ...]
+    defaults_revision: str | None = None
 
 
 class Preview(Settings):

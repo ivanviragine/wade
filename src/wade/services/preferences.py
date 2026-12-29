@@ -23,7 +23,7 @@ from ruamel.yaml.error import YAMLError
 from wade.config.loader import CONFIG_FILENAME, ConfigError
 from wade.config.recipes import parse_settings, validate_review_requirements
 from wade.config.status import validate_mapping
-from wade.git.checkout import checkout_locations, primary_checkout
+from wade.git.checkout import checkout_locations, primary_checkout, tracked_file
 from wade.git.delivery import local_default, origin_fingerprint
 from wade.git.repo import GitError
 from wade.models.config import ProviderID
@@ -39,7 +39,7 @@ from wade.models.preferences import (
 from wade.models.project import StatusBoard
 from wade.models.recipe import DeliveryConfig, Setup
 from wade.providers import clickup_directory
-from wade.services import board_status, personal, project_setup
+from wade.services import board_status, personal, project_setup, user_defaults
 from wade.utils import safe_state
 
 _FOLDER = ("setup",)
@@ -81,7 +81,14 @@ def _current(path: Path) -> tuple[Path, Path, bytes | None, str, str]:
     if content is not None:
         parse_settings(content)
     origin = origin_fingerprint(root)
-    source = json.dumps([str(root), origin, content.decode() if content is not None else None])
+    source = json.dumps(
+        [
+            str(root),
+            origin,
+            content.decode() if content is not None else None,
+            user_defaults.read(root).revision,
+        ]
+    )
     return root, common, content, origin, hashlib.sha256(source.encode()).hexdigest()
 
 
@@ -89,16 +96,19 @@ def missing_revision(path: Path) -> str | None:
     """Identify this checkout and origin only while the file is absent."""
     if os.path.lexists(path / CONFIG_FILENAME):
         return None
-    _, _, current, _, revision = _current(path)
-    return revision if current is None else None
+    root, _, current, _, revision = _current(path)
+    if current is not None or tracked_file(root, CONFIG_FILENAME, branch=local_default(root)):
+        return None
+    return revision
 
 
 def _initial(root: Path, tool: AIToolID | None) -> bytes:
     # Reuse init's detection, checks and recipe mapping even on a host without a writer.
-    setup = project_setup.propose(root, ai=tool or AIToolID.CODEX)
+    inherit = tool is None and user_defaults.read(root).effective is not None
+    setup = project_setup.propose(root, ai=None if inherit else tool or AIToolID.CODEX)
     if setup.existing:
         raise ConfigError(_STALE)
-    if tool:
+    if tool or inherit:
         return setup.content
     settings = yaml.safe_load(setup.content)
     del settings["ai"], settings["models"]
@@ -113,7 +123,10 @@ def _displayed(
         return content, revision
     if installed is None:
         installed = AbstractAITool.detect_installed()
-    source = _initial(root, project_setup.recommended_tool(installed))
+    source = _initial(
+        root,
+        None if user_defaults.read(root).effective else project_setup.recommended_tool(installed),
+    )
     return source, hashlib.sha256(revision.encode() + source).hexdigest()
 
 
@@ -217,7 +230,7 @@ def draft(path: Path, edit: Edit) -> DeliveryConfig:
     source, displayed = _displayed(root, current, revision)
     if edit.revision != displayed:
         raise ConfigError(_STALE)
-    return _intended(source, edit.patch)[1]
+    return user_defaults.resolve(_intended(source, edit.patch)[1], user_defaults.read(root))
 
 
 def propose(path: Path, edit: Edit, *, from_editor: bool = False) -> Comparison:
@@ -293,6 +306,7 @@ def apply(path: Path, key: str, show: Callable[[str], None]) -> bool:
         origin=origin,
         default_branch=local_default(root),
         hints=(),
+        defaults_revision=user_defaults.read(root).revision,
     )
     show(f"Local settings · {root / CONFIG_FILENAME}\n{proposal.content}")
     if current is not None and content != current:

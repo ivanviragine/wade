@@ -85,6 +85,7 @@ _ASSETS = {
             "calendar",
             "chat",
             "chat-task",
+            "setup-chat",
             "checks",
             "check",
             "diff",
@@ -523,7 +524,7 @@ class _Request(BaseHTTPRequestHandler):
         # A browser can pre-open idle connections. Serve these independently,
         # but run the synchronous local services once per explicit action.
         # Running work needn't wait for a tracker or report.
-        trial = self.path == "/api/settings" and cockpit_settings.reads_a_task(body)
+        trial = self.path == "/api/settings" and cockpit_settings.reads_tracker(body)
         own = trial or self.path in (
             "/api/today",
             "/api/standup",
@@ -584,7 +585,11 @@ class _Request(BaseHTTPRequestHandler):
                 elif self.path == "/api/settings":
                     with ui.trial() if trial else nullcontext():
                         result = cockpit_settings.respond(
-                            ui.repo, body, offline=ui.offline, launches=ui.launches
+                            ui.repo,
+                            body,
+                            offline=ui.offline,
+                            launches=ui.launches,
+                            attended=ui.attended,
                         )
                     if isinstance(result, SetupOperation):
                         payload = ui.setup(result).model_dump_json()

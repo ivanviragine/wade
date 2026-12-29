@@ -1,5 +1,6 @@
 // The queue of work and what surrounds it today.
 import {modelEffort, toolNames} from "./ai.js";
+import {setupChat} from "./setup-chat.js";
 import {begin} from "./launch.js";
 import {request} from "./api.js";
 import {briefing} from "./brief.js";
@@ -175,10 +176,12 @@ let skipped = false;
 let guide = {};
 function suggestSetup(container, replace) {
   if (skipped || state.data.offline) return;
-  request("settings", {action: "setup_hint"}).then(({project, mark, name, revision, choices}) => {
+  request("settings", {action: "setup_hint"}).then(({project, mark, name, revision, choices, preferred, terminal}) => {
     if (!container.isConnected || !project || skipped) return;
     if (project === "." ? !everything() : !covers([project]) || mark !== repoMark(project)) return;
-    if (guide.revision !== revision) guide = {revision, tool: Object.keys(choices)[0]};
+    const native = tool => ["claude","codex"].includes(tool);
+    if (guide.revision !== revision) guide = {revision, ...(Object.hasOwn(choices,preferred?.tool) ? preferred :
+      {tool:Object.keys(choices).find(native) || Object.keys(choices)[0]})};
     const manual = action("secondary", () => go("settings"), icon("settings"), "Set up a repository");
     const panel = el("section", "panel panel-body plan-form", subhead("wade", "Set up " + name + " with WADE"),
       muted("This repository has no .wade.yml yet. The WADE skill can suggest settings and walk you through the choices."));
@@ -191,9 +194,19 @@ function suggestSetup(container, replace) {
     if (guide.tool) {
       const output = status();
       const model = div("");
+      const start = action("primary",() => setupChat({project,mark,revision,name},choice()),icon("wade"),"Start setup chat");
+      const shell = action("secondary", () => begin("settings", {action:"guide", project, mark, revision,
+        choice:choice()}, form, output), icon("terminal"), "Use terminal");
+      const note = muted("");
+      const choice = () => ({tool:guide.tool,model:guide.model || null,effort:guide.effort || null});
       const pickModel = () => {
         const [picker] = modelEffort(choices[guide.tool], guide, change => Object.assign(guide, change), {model:"Setup model"});
         model.replaceChildren(field("Model", picker));
+        start.hidden = !native(guide.tool);
+        shell.hidden = !terminal;
+        note.textContent = native(guide.tool)
+          ? "Chat sends messages and a short setup summary to the selected tool. Review each file before saving."
+          : "Chat supports Claude and Codex. Terminal sessions use the tool’s usual permissions in this checkout.";
       };
       const tool = select(Object.entries(toolNames(choices)), guide.tool, tool => {
         guide = {revision, tool};
@@ -201,10 +214,7 @@ function suggestSetup(container, replace) {
       });
       pickModel();
       const form = el("fieldset", "plan-fields", div("task-filters", field("AI tool", tool), model),
-        muted("The tool runs in this checkout. Review the draft before saving."),
-        div("actions", action("primary", () => begin("settings", {action:"guide", project, mark, revision,
-          choice:{tool:guide.tool, model:guide.model || null}}, form, output), icon("terminal"), "Start guided setup"),
-        manual, later), output);
+        note, div("actions", start, shell, manual, later), output);
       panel.append(form);
     } else {
       panel.append(muted("Install an interactive AI tool to use guided setup, or configure it yourself in Settings."),

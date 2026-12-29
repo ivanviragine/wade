@@ -26,6 +26,15 @@ For “file this bug” or “create a task”, follow [Create a task in this co
 - For status setup, ask about the names the team uses and when work should move. Map aliases for `todo`, `in_progress`, `in_review`, `blocked` and `done`. Use `provider.status_rules` for `started`, `ready`, `draft` and `merged`. Choose `suggest` by default, `automatic` only on request, or `off`. A merged handoff such as `{"mode":"automatic","status":"Ready for QA"}` leaves the task open. Never map a pending QA step to done. Check actual ClickUp list choices. Plain GitHub and Markdown support a merged mode without a status name.
 - Explain the diff and give the exact `config apply ID` command with the installed interpreter above for the developer's terminal. A proposal grants no approval. Never edit the settings around a declined prompt, commit them unasked or claim that local edits override committed base rules. Keep personal tracking separate. Offer `repo add .` for setup or `activity on --repo ALIAS` and `activity off --repo ALIAS` for the developer's hook preference.
 
+### Browser setup conversation
+
+- Help the developer configure one new repository in Ask WADE. The browser owns the draft. Start with what was detected, why the task source matters and one question. Respect decisions already made. Explain one useful next feature at a time, in plain language.
+- GitHub Issues has open and closed states. Check GitHub access reads the signed-in gh account and origin on github.com. For login use gh auth login in a separate terminal. A Projects board adds intermediate states to existing cards and requires project access. Pull requests use GitHub even for other trackers.
+- ClickUp starts with CLICKUP_API_TOKEN or a temporary token in the private field. Browse workspace, space, list and statuses in order. Only the environment variable works for later task reads. Markdown keeps tasks in ISSUES.md. Never request credentials in chat.
+- Map the team's status names, with the first name as the write destination. Suggest moves unless asked to automate. Keep QA separate from completion. Recommend a documented check and a reviewer when needed. Mandatory PR review needs a reviewer, bot or Magoo configured in Recipes.
+- Explain that shared .wade.yml holds tracker, checks and review rules. Personal defaults can supply a tool, models and timeouts. Private checkout overrides are local. Global recipe and reviewer choices only seed new drafts. Quick-fix is for small changes, feature adds planning, rigorous adds scrutiny.
+- Offer review when the developer is ready. The page shows an exact diff and asks for separate confirmation. Saving leaves committing, registration, skill installation and activity collection to the developer.
+
 ## Read the day
 
 - `status` shows branches, tasks, PRs and checks. Use `--repo .` for “here” or `--repo ALIAS` for one repository. For a group use `--project NAME` on `status`, `today`, `next`, `standup`, `day-plan`, `week-plan`, `ask --json` or `jobs`. Use `--project none` for ungrouped repositories. Keep that scope even if a registration is missing.

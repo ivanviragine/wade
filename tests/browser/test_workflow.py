@@ -589,6 +589,106 @@ def test_snooze_and_restore_a_subtask(host: Host, page: Api, tab: Any) -> None:
     assert before == file.read_bytes()
 
 
+def test_chat_setup_and_separate_personal_approval(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wade.models.ask_chat import SetupReply
+    from wade.models.cockpit_settings import GitHubAccess
+
+    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CODEX]))
+    monkeypatch.setattr(
+        jobs,
+        "_command",
+        lambda job: [sys.executable, str(CHILD), str(job.common), job.id, "real", ""],
+    )
+    test_daily.git("remote", "add", "origin", "https://github.com/acme/client")
+    answer = Mock(
+        return_value=SetupReply(
+            answer="Which tracker does your team use?",
+            tracker=None,
+            complexity=None,
+            recipe=None,
+            step=None,
+        )
+    )
+    monkeypatch.setattr("wade.services.ask_chat.consult", answer)
+    access = Mock(return_value=GitHubAccess(state="ready", message="You can read acme/client."))
+    monkeypatch.setattr("wade.providers.github.inspect_access", access)
+    config = project / ".wade.yml"
+    defaults = Path.home() / ".wade" / "config.yml"
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui):
+        ui.attended = ui.hosts = ui.launches = True
+        with tab(ui) as web:
+            start = web.get_by_role("button", name="Start setup chat")
+            expect(start).to_be_visible()
+            assert not answer.called
+            start.click()
+            chat = web.locator("#chat")
+            expect(chat).to_contain_text("Which tracker")
+            assert "### Browser setup conversation" in answer.call_args.args[1]
+            assert str(project) not in answer.call_args.args[1]
+            assert not access.called
+            expect(chat.get_by_label("Provider")).to_be_in_viewport()
+            chat.get_by_role("button", name="Check GitHub access").click()
+            expect(chat).to_contain_text("You can read acme/client.")
+            answer.return_value = SetupReply(
+                answer="Try ClickUp.", tracker="clickup", step=None, complexity=None, recipe=None
+            )
+            text = chat.get_by_label("Message WADE about setup")
+            text.fill("pk_secret_not_for_chat")
+            text.press("Enter")
+            assert answer.call_count == 1
+            text.fill("Yes, use ClickUp")
+            text.press("Enter")
+            suggestion = chat.get_by_role("button", name="Use ClickUp in draft")
+            expect(suggestion).to_be_visible()
+            expect(chat.get_by_label("Provider")).to_have_value("github")
+            assert "acme/client" not in answer.call_args.args[1]
+            suggestion.click()
+            expect(chat.get_by_label("ClickUp API token")).to_be_visible()
+            chat.get_by_label("ClickUp API token").fill("pk_temporary_directory_only")
+            web.set_viewport_size({"width": 390, "height": 844})
+            assert chat.evaluate("node => node.scrollWidth <= node.clientWidth")
+            expect(text).to_be_in_viewport()
+            answer.return_value = SetupReply(
+                answer="Use the private field.",
+                step=None,
+                tracker=None,
+                complexity=None,
+                recipe=None,
+            )
+            chat.get_by_role("button", name="Explain this step").click()
+            expect(chat).to_contain_text("Use the private field.")
+            assert "pk_temporary" not in answer.call_args.args[1]
+            web.set_viewport_size({"width": 1360, "height": 900})
+            chat.get_by_label("Provider").select_option("markdown")
+            chat.get_by_role("button", name="Review", exact=True).click()
+            expect(chat.locator(".settings-diff")).to_contain_text("markdown")
+            chat.get_by_role("button", name="Continue").click()
+            panel = web.locator("#job")
+            expect(panel.locator("dl")).to_contain_text("markdown")
+            assert not config.exists() and not defaults.exists()
+            panel.get_by_role("button", name="Yes", exact=True).click()
+            expect(chat).to_contain_text("Repository saved")
+            assert config.exists() and not defaults.exists()
+            chat.get_by_role("button", name="Review global default").click()
+            expect(panel.locator("dl")).to_contain_text("config.yml")
+            panel.get_by_role("button", name="Save", exact=True).click()
+            expect(chat).to_contain_text("Saved personal defaults")
+            assert "codex" in defaults.read_text()
+            chat.get_by_role("button", name="Open Settings").click()
+            web.get_by_role("button", name="Personal defaults").click()
+            web.get_by_label("Apply to").select_option("local")
+            web.get_by_label("ClickUp seconds").fill("22")
+            web.get_by_role("button", name="Review personal changes").click()
+            expect(panel.locator("dl")).to_contain_text("info/exclude")
+            assert not (project / ".wade.local.yml").exists()
+            panel.get_by_role("button", name="Save", exact=True).click()
+            expect(web.locator(".settings-feedback")).to_contain_text("Saved personal defaults")
+            assert "22" in (project / ".wade.local.yml").read_text()
+            assert "22" not in config.read_text() and not personal.registry().projects
+
+
 def test_guided_setup_before_registration(
     project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -611,7 +711,7 @@ def test_guided_setup_before_registration(
         ui.attended = ui.hosts = ui.launches = True
         with tab(ui) as web:
             web.get_by_label("Setup model").select_option("claude-opus-5.6")
-            web.get_by_role("button", name="Start guided setup").click()
+            web.get_by_role("button", name="Use terminal").click()
             panel = web.locator("#job")
             expect(panel).to_contain_text("claude-opus-5.6")
             assert not (project.parent / "setup-prompt").exists()
@@ -629,7 +729,7 @@ def test_guided_setup_before_registration(
             assert config.is_file() and not personal.registry().projects
             web.reload()
             expect(web.get_by_text("Connect your first repository")).to_be_visible()
-            expect(web.get_by_text("Start guided setup")).to_have_count(0)
+            expect(web.get_by_text("Start setup chat")).to_have_count(0)
 
 
 def test_set_up_a_new_checkout_in_settings(

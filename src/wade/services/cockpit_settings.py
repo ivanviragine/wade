@@ -14,15 +14,17 @@ from wade.config.loader import ConfigError
 from wade.config.recipes import recipe_defaults
 from wade.config.status import DEFAULT_NAMES
 from wade.git import branch as git_branch
-from wade.git.checkout import checkout_locations, primary_checkout
+from wade.git.checkout import checkout_locations, origin_repository, primary_checkout
 from wade.git.repo import GitError
 from wade.models.activity import PersonalChange
 from wade.models.cockpit_settings import (
     REQUEST,
     ApplySettings,
+    CheckGitHub,
     CopyRecipe,
     DrawRecipe,
     Editor,
+    GitHubAccess,
     GuideSetup,
     Inspect,
     ListProjects,
@@ -31,19 +33,24 @@ from wade.models.cockpit_settings import (
     LookupClickUp,
     PreviewSettings,
     Register,
+    SaveDefaults,
     SetupHint,
     SetupOperation,
     SetupSuggestion,
     TryTask,
     Workspace,
 )
+from wade.models.config import ProviderID
 from wade.models.job import Fact, Job
 from wade.models.preferences import Comparison, Directory, Edit
+from wade.models.recipe import DeliveryConfig
 from wade.models.workflow import RecipeCopy, RecipeView, TaskTrial
+from wade.providers import github
 from wade.services import (
     ai_choices,
     approval,
     ask,
+    daily_sources,
     jobs,
     personal,
     preferences,
@@ -51,6 +58,7 @@ from wade.services import (
     recipe_builder,
     registration,
     repo_groups,
+    user_defaults,
 )
 from wade.services.delivery import comitia, magoo, terminal, workflow
 
@@ -107,19 +115,22 @@ def verify(root: Path, common: Path, *, end: float | None = None) -> None:
         raise ConfigError(_CHANGED)
 
 
-def reads_a_task(body: bytes) -> bool:
+def reads_tracker(body: bytes) -> bool:
     """A tracker can take minutes to answer. Nothing else on the page should wait for it."""
     try:
-        return isinstance(REQUEST.validate_json(body), TryTask)
+        return isinstance(
+            REQUEST.validate_json(body), (TryTask, CheckGitHub, LookupBoard, LookupClickUp)
+        )
     except ValidationError:
         return False
 
 
 def respond(
-    repo: str | None, body: bytes, *, offline: bool, launches: bool = False
+    repo: str | None, body: bytes, *, offline: bool, launches: bool = False, attended: bool = False
 ) -> (
     Workspace
     | Editor
+    | GitHubAccess
     | Comparison
     | Directory
     | RecipeView
@@ -135,13 +146,15 @@ def respond(
     scope = projects(repo)
     if isinstance(request, SetupHint):
         here = opened()
-        if here and not offline and launches:
+        if here and not offline and (launches or attended):
             for item in scope.projects:
                 if here == (item.root, item.common) and (
                     revision := preferences.missing_revision(item.root)
                 ):
                     interactive = ai_choices.interactive()
                     return SetupSuggestion(
+                        preferred=user_defaults.read(item.root).effective or ask.preference(),
+                        terminal=launches,
                         project=item.key,
                         mark=item.mark,
                         name=item.root.name,
@@ -157,8 +170,11 @@ def respond(
     verify(project.root, project.common)
     root = project.root
     if isinstance(request, Inspect):
+        config = preferences.inspect(root)
         return Editor(
-            config=preferences.inspect(root),
+            config=config,
+            repository=origin_repository(root),
+            layers=user_defaults.describe(root, DeliveryConfig.model_validate(config.settings)),
             choices=ai_choices.catalog(),
             branches=git_branch.branch_names(root),
             profiles=comitia.profiles(root),
@@ -168,6 +184,19 @@ def respond(
             outline=workflow.outline(),
             stages=DEFAULT_NAMES,
         )
+    if isinstance(request, CheckGitHub):
+        if offline or request.mark != project.mark:
+            raise ConfigError("Open this repository online to check GitHub access.")
+        preferences.validate_revision(root, request.revision)
+        access = github.inspect_access(
+            origin_repository(root), seconds=daily_sources.refresh_seconds(ProviderID.GITHUB, root)
+        )
+        preferences.validate_revision(root, request.revision)
+        return access
+    if isinstance(request, SaveDefaults):
+        if request.mark != project.mark or user_defaults.read(root).revision != request.revision:
+            raise ConfigError(_CHANGED)
+        user_defaults.validate(request.values, request.scope)
     if isinstance(request, (LookupClickUp, LookupBoard)):
         if offline:
             raise ConfigError("Run wade ui online to browse your tracker.")
@@ -221,7 +250,16 @@ def _registering(root: Path, request: Register) -> PersonalChange:
     )
 
 
-def _arguments(request: ApplySettings | Register | GuideSetup) -> list[str]:
+def _arguments(request: ApplySettings | Register | GuideSetup | SaveDefaults) -> list[str]:
+    if isinstance(request, SaveDefaults):
+        return [
+            "config",
+            "defaults",
+            "--scope",
+            request.scope,
+            "--set",
+            request.values.model_dump_json(exclude_defaults=True),
+        ]
     if isinstance(request, GuideSetup):
         return ["ui"]
     if isinstance(request, ApplySettings):
@@ -242,6 +280,8 @@ def continuation(op: SetupOperation) -> str:
 
 
 def launch(op: SetupOperation) -> Job:
+    if isinstance(op.request, SaveDefaults):
+        return jobs.launch(op, label="Save personal defaults", subject=op.root.name)
     label = "Save settings" if isinstance(op.request, ApplySettings) else "Set up activity"
     if isinstance(op.request, GuideSetup):
         label = "Set up with WADE"
@@ -295,6 +335,17 @@ def perform(op: SetupOperation) -> str:
     verify(op.root, op.common_dir)
     if op.alias and not personal.registration(op.common_dir):
         raise ConfigError(_CHANGED)  # Removed since the click. No page could find this action.
+    if isinstance(op.request, SaveDefaults):
+        edit = op.request
+        if not user_defaults.save(
+            op.root,
+            edit.scope,
+            edit.values,
+            edit.revision,
+            lambda diff: jobs.show((Fact(label="Personal changes", value=diff),)),
+        ):
+            raise jobs.DeclinedError("Cancelled. Personal defaults unchanged.")
+        return "Saved personal defaults. Repository settings are unchanged."
     if isinstance(op.request, ApplySettings | GuideSetup):
         if isinstance(op.request, GuideSetup):
             key = _guide(op, op.request)

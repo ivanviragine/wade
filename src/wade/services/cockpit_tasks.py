@@ -84,7 +84,7 @@ def _board(
     facts = tuple(task_fact(task, key) for task, key in tasks)
     try:
         rows = board_status.attach(
-            source.root, board, facts, daily_sources.deadline_for(ProviderID.GITHUB)
+            source.root, board, facts, daily_sources.deadline_for(ProviderID.GITHUB, source.root)
         )
     except (GitError, OSError, ValueError):
         return {}, True  # The issues still have their own open or closed state.

@@ -33,13 +33,15 @@ from wade.models.recipe import (
     DeliveryTarget,
     ModelChoice,
     Project,
+    Recipe,
     Recipes,
+    Review,
     Setup,
     SetupApproval,
     Tools,
 )
 from wade.models.task import Complexity
-from wade.services import jobs
+from wade.services import jobs, user_defaults
 from wade.services.approval import confirm_action
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
@@ -130,12 +132,19 @@ def propose(
         hints.append("Reviewing the existing local file. WADE will preserve it exactly.")
     else:
         installed = AbstractAITool.detect_installed() if ai is None else []
-        tool = ai or recommended_tool(installed)
+        defaults = user_defaults.read(root)
+        inherit = not ai and defaults.effective is not None
+        tool = ai or (
+            defaults.effective.tool if defaults.effective else recommended_tool(installed)
+        )
         if not tool:
             raise ConfigError("No supported tool detected. Choose one with wade init --ai TOOL.")
-        hints.append(
-            f"Tool from {'--ai' if ai else 'Crossby detection'} and model defaults from Crossby."
-        )
+        if inherit:
+            hints.append(
+                f"Using {tool} from {defaults.source} defaults. The shared file inherits it."
+            )
+        else:
+            hints.append(f"Tool from {'--ai' if ai else 'Crossby detection'} and Crossby models.")
         mapping = model_defaults(tool)
         tracker = provider or (
             ProviderID.MARKDOWN if (root / "ISSUES.md").is_file() else ProviderID.GITHUB
@@ -161,6 +170,18 @@ def propose(
             hints.append(f"Checks from {'--check' if checks else 'documented project scripts'}.")
         else:
             hints.append("No documented check scripts detected. Use --check COMMAND to supply one.")
+        starters = defaults.everywhere
+        recipes = Recipes(by_complexity={**DEFAULTS, **starters.recipes})
+        if starters.reviewers:
+            recipes = recipes.model_copy(
+                update={
+                    "defaults": Recipe(
+                        pr_review=Review(runner="github", reviewers=starters.reviewers)
+                    )
+                }
+            )
+        if starters.reviewers or starters.recipes:
+            hints.append("Starter recipes and reviewers from your global defaults will be shared.")
         config = DeliveryConfig(
             version=3,
             provider=selected,
@@ -168,10 +189,16 @@ def propose(
             ai=Tools(default_tool=tool),
             models={tool: mapping},
             checks=Checks(code=commands),
-            recipes=Recipes(by_complexity=DEFAULTS),
+            recipes=recipes,
         )
         content = yaml.safe_dump(
-            config.model_dump(mode="json", exclude_unset=True, exclude_none=True), sort_keys=False
+            config.model_dump(
+                mode="json",
+                exclude_unset=True,
+                exclude_none=True,
+                exclude={"ai", "models"} if inherit else set(),
+            ),
+            sort_keys=False,
         ).encode()
         parse_settings(content)
     return Setup(
@@ -181,6 +208,7 @@ def propose(
         origin=origin_fingerprint(root),
         default_branch=local_default(root),
         hints=tuple(hints),
+        defaults_revision=None if existing else defaults.revision,
     )
 
 
@@ -246,6 +274,10 @@ def save_setup(
     if replace is not None and (draft_only or not setup.existing):
         raise ConfigError("Existing settings require confirmation.")
     question = "Use these exact settings until the target branch has a .wade.yml?"
+    if not setup.existing:
+        question = (
+            "Write .wade.yml here and approve it until the target branch has its own settings?"
+        )
     if replace is not None:
         question = "Save .wade.yml for first use? Committed base settings take precedence."
     if not draft_only and not confirm_action(question, continuation):
@@ -254,6 +286,8 @@ def save_setup(
     if root != primary_checkout(root) or origin_fingerprint(root) != setup.origin:
         raise ConfigError("Repository changed. Run wade init again.")
     with file_lock(common / ".wade/preferences", create_parent=False), jobs.uninterrupted():
+        if setup.defaults_revision and user_defaults.read(root).revision != setup.defaults_revision:
+            raise ConfigError("Personal defaults changed. Review the settings again.")
         _store(setup, common, draft_only=draft_only, replace=replace)
     return True
 
@@ -424,7 +458,7 @@ def resolve_target(
             "or publish the project settings to that branch."
         )
     try:
-        config = parse_settings(content)
+        config = user_defaults.resolve(parse_settings(content), user_defaults.read(root))
     except ConfigError as exc:
         source = f"origin/{base}" if from_base else "initial setup"
         raise ConfigError(f"Invalid settings on {source}. {exc}") from None

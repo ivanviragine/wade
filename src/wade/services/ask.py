@@ -11,6 +11,7 @@ from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
+from wade.config.loader import ConfigError
 from wade.models.ask import AskChoice, AskSettings, Briefing, Candidate
 from wade.models.daily import Action, Daily, Work
 from wade.models.repo_groups import UNGROUPED, Scope
@@ -22,6 +23,7 @@ from wade.services import (
     personal,
     personal_skills,
     repo_groups,
+    user_defaults,
 )
 from wade.services.delivery import runtime
 from wade.utils import safe_state
@@ -96,7 +98,10 @@ def preference() -> AskChoice | None:
             raise personal.PersonalError(
                 f"Invalid default assistant. Check ~/.wade/personal/{name}."
             ) from None
-    return None
+    try:
+        return user_defaults.read().everywhere.assistant
+    except ConfigError as exc:
+        raise personal.PersonalError(str(exc)) from None
 
 
 def settings() -> AskSettings:
