@@ -90,9 +90,13 @@ def _parse_clickup_task(raw: dict[str, Any]) -> Task:
     home = raw["list"] if isinstance(raw.get("list"), dict) else {}
     levels = {"1": "Urgent", "2": "High", "3": "Normal", "4": "Low"}
 
+    people = assignees(raw.get("assignees"), "id")
+    if raw.get("group_assignees"):
+        # A group assignment rules out Unassigned. It doesn't establish membership.
+        people = (*(people or ()), None)
     return Task(
         creator=account(raw.get("creator"), "id"),
-        assignees=assignees(raw.get("assignees"), "id"),
+        assignees=people,
         is_parent=bool(raw.get("subtasks")),
         has_open_children=any(
             not _is_canonical_closed(child.get("status") or {})

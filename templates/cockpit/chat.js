@@ -57,6 +57,7 @@ export function initChat(context) {
   const fromChanges = action("chat-starter", () => hint(
     "Create a task for the work already done in this worktree. Summarize the changes and any evidence of testing."
   ), icon("branch"), span("", "Draft task from changes"), icon("arrow"));
+  fromChanges.hidden = true;
   const history = [];
   let page, choice, at, under, among, pending, settings, fixed, loading, available = [];
   let ready = false;

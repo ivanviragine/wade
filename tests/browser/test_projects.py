@@ -1319,10 +1319,13 @@ def test_tasks_ownership_is_personal_across_launches_and_does_not_change_today(
                 ("Both roles", [42], "42"),
                 ("Open seat", [], 42),
                 ("Someone else", [17], 17),
+                ("Team only", [], 17),
             ],
             1,
         )
     ]
+
+    tasks[-1]["group_assignees"] = [{"id": 42}]
 
     def get(path: str, **kwargs: object) -> dict[str, object]:
         if path == "/api/v2/user":
@@ -1368,7 +1371,7 @@ def test_tasks_ownership_is_personal_across_launches_and_does_not_change_today(
         expect(titles).to_have_text(["Open seat"])
         with web.expect_response("**/api/tasks"):
             owner.select_option(label="All tasks")
-        expect(titles).to_have_count(5)
+        expect(titles).to_have_count(6)
         # A different tab can change the personal preference between visits.
         web.get_by_role("button", name="Today", exact=True).click()
         saved = Path.home() / ".wade/personal/task-filters.json"
@@ -1378,7 +1381,7 @@ def test_tasks_ownership_is_personal_across_launches_and_does_not_change_today(
         expect(titles).to_have_text(["Assigned only", "Both roles"])
         with web.expect_response("**/api/tasks"):
             owner.select_option(label="All tasks")
-        expect(titles).to_have_count(5)
+        expect(titles).to_have_count(6)
     # A new server uses a new port and a new tab, with no prior browser storage.
     with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
         expect(web.locator("#fresh")).to_contain_text("Updated")
@@ -1386,7 +1389,7 @@ def test_tasks_ownership_is_personal_across_launches_and_does_not_change_today(
         expect(web.locator("#view")).not_to_contain_text("Created only")
         web.get_by_role("button", name="Tasks", exact=True).click()
         expect(web.get_by_label("Ownership")).to_have_value("all")
-        expect(web.locator(".task-list .work-title")).to_have_count(5)
+        expect(web.locator(".task-list .work-title")).to_have_count(6)
         web.set_viewport_size({"width": 375, "height": 800})
         expect(web.get_by_label("Ownership")).to_be_visible()
         assert web.evaluate("document.documentElement.scrollWidth <= innerWidth")

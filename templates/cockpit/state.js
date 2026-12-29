@@ -143,6 +143,7 @@ export const holds = (aliases, at = view) => at.kind === "all"
 const isParked = row => row.checkpoint || row.delivery?.phase === "parked";
 export const parked = work => work.local.some(isParked);
 export function localStatus(local) {
+  if (local.some(row => row.delivery && row.delivery.phase !== "parked")) return "In progress";
   if (local.some(isParked)) return "Parked";
   return local.some(row => row.snapshot || row.delivery) ? "In progress" : "";
 }

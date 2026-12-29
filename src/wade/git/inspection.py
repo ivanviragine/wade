@@ -27,6 +27,8 @@ def fork(
         if not is_valid_git_ref(name) or not visible(name):
             continue
         for prefix in ("refs/remotes/origin/", "refs/heads/"):
+            if prefix.startswith("refs/remotes/") and not visible("origin/" + name):
+                continue
             tip = _read(
                 root,
                 "--no-replace-objects",

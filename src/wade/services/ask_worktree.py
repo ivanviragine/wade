@@ -104,6 +104,8 @@ class Worktree:
             moves.extend(inspection.renames(self.root, self.fork[1], self.checkout.head))
             # A delete committed on the branch can reappear as an index addition.
             moves.extend(inspection.renames(self.root, "--cached", self.fork[1]))
+            # Include unstaged edits to tracked files when comparing to the same base.
+            moves.extend(inspection.renames(self.root, self.fork[1]))
         moves.extend((c.original_path, c.path) for c in live.changes if c.original_path)
         aliases: dict[str, set[str]] = defaultdict(set)
         for old, new in moves:

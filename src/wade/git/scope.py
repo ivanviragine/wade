@@ -81,7 +81,7 @@ def _patch_window(
                     if not chunk:
                         break
                     incomplete |= _incomplete(tail + chunk)
-                    tail = chunk[-20:]
+                    tail = (tail + chunk)[-20:]
                     offset -= len(chunk)
                 data = process.stdout.read(limit)
                 if len(data) == limit and process.poll() is None and time.monotonic() < end:
