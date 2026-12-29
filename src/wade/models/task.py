@@ -118,6 +118,8 @@ class Task(BaseModel):
     due: date | None = Field(None, exclude=True)
     priority: str | None = Field(None, exclude=True)
     list_name: str | None = Field(None, exclude=True)
+    is_parent: bool = Field(False, exclude=True)
+    is_subtask: bool = Field(False, exclude=True)
     parent_id: str | None = None
     subtask_ids: list[str] = []
     has_open_children: bool = False

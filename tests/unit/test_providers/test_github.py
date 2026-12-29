@@ -135,6 +135,18 @@ class TestParseGhTask:
 
 class TestListTasks:
     @patch("wade.providers.github.run")
+    def test_optional_hierarchy(self, mock_run: MagicMock, provider: GitHubProvider) -> None:
+        nested = {"number": 3, "parent": {"number": 2}, "subIssuesSummary": {"total": 1}}
+        mock_run.return_value = _make_completed(json.dumps([nested]))
+        [row] = provider.list_tasks(hierarchy=True)
+        assert row.is_subtask and row.is_parent and not row.keep_open
+        assert "parent,subIssuesSummary" in mock_run.call_args.args[0][-1]
+        mock_run.side_effect = [_make_completed(returncode=1), _make_completed('[{"number": 3}]')]
+        [row] = provider.list_tasks(hierarchy=True)
+        assert row.id == "3" and not row.is_parent and not row.is_subtask
+        assert "subIssuesSummary" not in mock_run.call_args.args[0][-1]
+
+    @patch("wade.providers.github.run")
     def test_list_open_issues(self, mock_run: MagicMock, provider: GitHubProvider) -> None:
         issues_json = json.dumps(
             [

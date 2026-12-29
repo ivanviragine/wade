@@ -134,6 +134,56 @@ def test_new_checkout_from_preview_to_personal_registration(
         assert not git("diff", "--cached", "--name-only")
 
 
+def test_guide_requires_an_attended_missing_config(
+    project: Path, finish: Answer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CODEX]))
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        hint = {"action": "setup_hint"}
+        ui.launches = False
+        assert "project" not in tab.post("/api/settings", json=hint).json()
+        ui.launches = ui.hosts = True
+        offered = tab.post("/api/settings", json=hint).json()
+        assert offered["project"] == "." and "codex" in offered["choices"]
+        start = {
+            "action": "guide",
+            "project": ".",
+            "revision": offered["revision"],
+            "choice": {"tool": "codex"},
+        }
+        ui.launches = False
+        assert tab.post("/api/settings", json=start).status_code == 400
+        ui.launches = True
+        pending = tab.post("/api/settings", json=start).raise_for_status().json()
+        assert not jobs.local(job_views.find(None, pending["job"]).request)
+        assert finish(pending, False)["state"] == "stopped"
+        config = project / ".wade.yml"
+        assert not config.exists()
+        config.write_text("version: 3\n")
+        assert "project" not in tab.post("/api/settings", json=hint).json()
+        assert tab.post("/api/settings", json=start).status_code == 400
+        assert config.read_text() == "version: 3\n"
+
+
+def test_only_a_proposal_from_this_setup_session_is_offered(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wade.models.preferences import Edit
+    from wade.services import preferences
+
+    _, common = checkout_locations(project)
+    session = "a" * 32
+    monkeypatch.setenv(preferences.SETUP_SESSION, session)
+    edit = Edit(patch={"ai": {"default_tool": "codex"}})
+    draft = preferences.propose(project, edit)
+    assert preferences.guided_preview(common, session) == draft.id
+    assert preferences.guided_preview(common, "b" * 32) is None
+    preferences.propose(project, edit, from_editor=True)
+    assert preferences.guided_preview(common, session) is None
+    assert not (project / ".wade.yml").exists()
+
+
 def test_fresh_preview_rechecks_the_setup_shown_in_settings(project: Path) -> None:
     with CockpitServer(None, offline=True, quota=None) as ui, browser(ui) as tab:
         refresh(tab)

@@ -32,7 +32,7 @@ from wade.models.cockpit import (
 from wade.models.cockpit_ask import AskOperation
 from wade.models.cockpit_launch import Ready, Selected
 from wade.models.cockpit_projects import ProjectPanel
-from wade.models.cockpit_settings import SetupOperation, StatusRequest
+from wade.models.cockpit_settings import GuideSetup, SetupOperation, StatusRequest
 from wade.models.page import PageChange
 from wade.models.reading import FailedChecks
 from wade.services import (
@@ -323,6 +323,10 @@ class CockpitServer(ThreadingHTTPServer):
 
     def setup(self, op: SetupOperation) -> Outcome:
         """Local settings need no network, so an offline page can still change them."""
+        if isinstance(op.request, GuideSetup) and not self.launches:
+            raise ConfigError(
+                "Start wade ui online in an interactive terminal to use guided setup."
+            )
         if not self.hosts:
             return Outcome(
                 message="Continue in a separate interactive terminal.",
@@ -579,7 +583,9 @@ class _Request(BaseHTTPRequestHandler):
                     payload = ui.brief(ui.view).model_dump_json()
                 elif self.path == "/api/settings":
                     with ui.trial() if trial else nullcontext():
-                        result = cockpit_settings.respond(ui.repo, body, offline=ui.offline)
+                        result = cockpit_settings.respond(
+                            ui.repo, body, offline=ui.offline, launches=ui.launches
+                        )
                     if isinstance(result, SetupOperation):
                         payload = ui.setup(result).model_dump_json()
                     else:

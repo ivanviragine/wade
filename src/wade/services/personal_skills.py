@@ -69,6 +69,14 @@ def _render(host: Host, intent: str) -> bytes:
     return text.replace("{command}", command).encode()
 
 
+def setup_skill() -> str:
+    """Use the shipped skill even on a developer's first visit, before registration."""
+    text = _render("codex", "").decode()
+    opening = text[text.index("# WADE") : text.index("To choose work,")]
+    setup = text[text.index("## Configure a project") : text.index("## Read the day")]
+    return opening + setup
+
+
 def _update(file: Path, previous: str | None, content: bytes | None) -> str | None:
     """Only update files with the bytes WADE installed. Leave all other assets alone."""
     folder = file.parent

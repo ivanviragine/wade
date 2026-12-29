@@ -152,20 +152,25 @@ def _list(source: Project) -> str:
     return name
 
 
-def tasks(source: Project, state: str, limit: int) -> list[Task]:
+def tasks(source: Project, state: str, limit: int, *, hierarchy: bool = False) -> list[Task]:
     if state not in {"all", "open", "closed"}:
         raise ValueError("Use --state open, closed or all.")
     selected = None if state == "all" else TaskState(state)
     with provider(source) as client:
         if isinstance(client, ClickUpProvider):
             _list(source)
-            return client.list_tasks(state=selected, limit=limit, exclusions=source.rules)
+            return client.list_tasks(
+                state=selected, limit=limit, exclusions=source.rules, include_subtasks=hierarchy
+            )
         hidden = source.rules.tasks
         if selected == TaskState.OPEN and isinstance(client, MarkdownIssueProvider):
             # Only a task file keeps work in progress apart. It is still open work.
             rows = client.list_tasks(state=None, limit=sys.maxsize)
             return [t for t in rows if t.state != TaskState.CLOSED and t.id not in hidden][:limit]
-        rows = client.list_tasks(state=selected, limit=limit + len(hidden))
+        if hierarchy and isinstance(client, GitHubProvider):
+            rows = client.list_tasks(state=selected, limit=limit + len(hidden), hierarchy=True)
+        else:
+            rows = client.list_tasks(state=selected, limit=limit + len(hidden))
         return [t for t in rows if t.id not in hidden][:limit]
 
 

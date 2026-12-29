@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -358,6 +359,41 @@ def test_ask_on_github_from_a_parked_task(
             for c in card["controls"]
         ]
         assert "ask" not in kinds  # Resume checks for the reply. Nothing is posted twice.
+
+
+def test_task_snoozes_are_local_exact_and_expire(host: Host, tab: Tab) -> None:
+    file = host.root / "ISSUES.md"
+    file.write_text(file.read_text() + "\n## #76 Other\n\n## #77 More\n\n## #78 Old task\n\n")
+    before = file.read_bytes()
+
+    def listed(state: str, limit: int = 1) -> dict[str, Any]:
+        return tab.ask(
+            "tasks", action="list", project="client", purpose="browse", state=state, limit=limit
+        )
+
+    def delay(number: str, work: str) -> dict[str, Any]:
+        return tab.ask(
+            "tasks", action="snooze", project="client", task=number, work=work, duration="tomorrow"
+        )
+
+    first = listed("open")["tasks"][0]
+    assert "message" in delay("78", first["work"])
+    assert delay(first["id"], first["work"])["until"] == str(date.today() + timedelta(days=1))
+    assert listed("open")["tasks"][0]["id"] != first["id"]
+    delay("78", tab.task("78")["task"]["work"])
+    assert listed("snoozed")["more"]
+    assert {row["id"] for row in listed("snoozed", 2)["tasks"]} == {first["id"], "78"}
+    assert tab.ask("tasks", action="list", project="client")["tasks"][0]["id"] == first["id"]
+    assert file.read_bytes() == before
+    snoozes = Path.home() / ".wade/personal/task-snoozes.json"
+    saved = snoozes.read_text()
+    assert first["title"] not in saved and str(host.root) not in saved
+    config = host.root / ".wade.yml"
+    config.write_text(config.read_text() + "\nexclude: {tasks: ['78']}\n")
+    assert [row["id"] for row in listed("snoozed", 5)["tasks"]] == [first["id"]]
+    snoozes.write_text(saved.replace(str(date.today() + timedelta(days=1)), str(date.today())))
+    assert not listed("snoozed")["tasks"]
+    assert listed("open")["tasks"][0]["id"] == first["id"]
 
 
 def test_open_tasks_include_those_in_progress_and_respect_the_tracker_filter(

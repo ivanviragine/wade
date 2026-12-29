@@ -45,6 +45,7 @@ class Edit(Settings):
 class Proposal(Settings):
     revision: str
     content: str
+    session: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
 
 
 class Comparison(Settings):

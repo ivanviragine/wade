@@ -49,3 +49,18 @@
 - [x] Add filters for the list or repository, status, priority and due date.
   Keep search and open, closed and all task views. Make it easy to sort
   results, clear filters and see when a tracker returned only part of a list.
+- [x] Snooze an open task until tomorrow or for a week. Show it under
+  **Snoozed** with its return date, allow early restoration and expire the
+  snooze on refresh. Keep this private to the developer and checkout.
+- [x] Distinguish parents and subtasks in the list and detail view. Include
+  ClickUp subtasks and let a nested task match both filters.
+- [x] Show the same sample tasks before and after the list redesign.
+
+## First launch and delivery
+
+- [x] When `wade ui` starts without `.wade.yml`, offer the WADE setup skill.
+  Ask for the tool and model, keep manual setup available and show the
+  exact draft for approval before saving.
+- [x] Release the Crossby terminal fix before adopting it in WADE 2.1.0.
+  Deliver setup, snoozing and hierarchy afterwards. Verify published
+  dependencies and use Codex review, checks and Release Please for delivery.

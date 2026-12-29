@@ -9,6 +9,7 @@ from crossby.models.ai import AIToolID
 from pydantic import Field, JsonValue, SecretStr, StrictBool, TypeAdapter
 
 from wade.models.activity import Alias
+from wade.models.ask import AskChoice
 from wade.models.config import ProviderID
 from wade.models.magoo import RecipeInfo
 from wade.models.preferences import Configuration, DirectoryQuery, ToolChoices
@@ -58,6 +59,24 @@ class ListProjects(Settings):
 class Selection(Settings):
     project: ProjectKey
     mark: str | None = Field(None, exclude=True)  # The job already binds the checkout identity.
+
+
+class SetupHint(Settings):
+    action: Literal["setup_hint"]
+
+
+class SetupSuggestion(Settings):
+    project: ProjectKey | None = None
+    mark: str | None = None
+    name: str | None = None
+    revision: str | None = None
+    choices: dict[AIToolID, ToolChoices] = Field(default_factory=dict)
+
+
+class GuideSetup(Selection):
+    action: Literal["guide"]
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    choice: AskChoice
 
 
 class Inspect(Selection):
@@ -124,6 +143,8 @@ class Register(Selection):
 Request = Annotated[
     ListProjects
     | Inspect
+    | SetupHint
+    | GuideSetup
     | LookupClickUp
     | LookupBoard
     | PreviewSettings
@@ -143,7 +164,7 @@ class SetupOperation(Settings):
     root: Path
     common_dir: Path
     alias: Alias | None
-    request: ApplySettings | Register
+    request: ApplySettings | Register | GuideSetup
 
 
 class StatusRequest(Settings):

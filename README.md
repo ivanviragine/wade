@@ -182,7 +182,15 @@ for tags, older entries, proposal decisions and duplicate checks.
 
 ### Configure a project in Settings
 
-Run `wade ui` in a checkout and open **Settings**. Choose the repository
+If this checkout has no `.wade.yml`, start `wade ui` online from an
+interactive terminal. On **Today**, choose an AI tool and model and select
+**Start guided setup**. The tool runs with its usual permissions. WADE
+supplies its setup skill even before registration. Follow the conversation
+in the browser terminal, then choose **Finish session** when the draft is
+ready. Review the file and confirm before WADE saves it. Registration,
+hooks and committing the file are separate decisions.
+
+For manual setup, open **Settings** in `wade ui`. Choose the repository
 on the left. WADE shows the tool, checks and tracker it found and flags
 anything missing. This works before registration. The editor uses the
 primary checkout even when you launch from a linked worktree.
@@ -1461,11 +1469,23 @@ older version and shows your text and estimates beside the current one. The page
 offer `--publish-up-to`, which approves tasks before they exist.
 
 **Tasks** starts with 50 open tasks per repository, most recently updated first.
-Choose open, closed or all tasks. Search by title, exact ID, label or repository.
-Combine list, status, priority and due date filters. Sort by update, due date,
+Choose open, snoozed, closed or all tasks. Search by title, exact ID, label
+or repository. Combine list, task type, status, priority and due date filters. Sort by update, due date,
 priority, creation date or title. On a phone, expand **Filters and sort**.
 The count and filters apply to loaded tasks. **Load more** adds up to 50
 per repository, up to 250. **Clear filters** restores the default sort.
+
+Use the clock beside an open task or **Snooze** on its page to hide it
+until tomorrow or for a week. **Show → Snoozed** lists return dates and
+lets you **Restore** a task early. Tasks reappear on the first refresh
+on or after the return date on this computer. **All tasks** includes them
+throughout. Snoozing is personal to this checkout's Tasks view. The tracker,
+Today, reminders and delivery stay unchanged.
+
+**Parent** and **Subtask** badges show the relationships reported by the
+tracker. A task can have both. Use **Task type** to find either. ClickUp
+lists include subtasks. WADE can also recognize parents from the children
+in the loaded list. Older GitHub clients may omit relationship information.
 
 Rows show tracker status, priority, due date and last update when available.
 GitHub issues use the configured board status for open cards, milestone due

@@ -63,6 +63,8 @@ def _parse_gh_task(raw: dict[str, Any]) -> Task:
     milestone = raw.get("milestone") or {}
 
     return Task(
+        is_parent=bool(children.get("total") or (raw.get("subIssuesSummary") or {}).get("total")),
+        is_subtask=bool(raw.get("parent") or raw.get("parent_issue_url")),
         has_open_children=children.get("total", 0) > children.get("completed", 0),
         has_open_blockers=bool((raw.get("issue_dependencies_summary") or {}).get("blocked_by")),
         id=str(raw.get("number", "")),
@@ -146,6 +148,8 @@ class GitHubProvider(AbstractTaskProvider):
         state: TaskState | None = TaskState.OPEN,
         limit: int = 50,
         exclude_labels: list[str] | None = None,
+        *,
+        hierarchy: bool = False,
     ) -> list[Task]:
         """List issues with optional label and state filters. Pass state=None to list all states."""
         cmd = self._issue("list", "--limit", str(limit))
@@ -169,7 +173,14 @@ class GitHubProvider(AbstractTaskProvider):
             ]
         )
 
-        result = run(cmd, check=True, retries=3)
+        if hierarchy:
+            # Earlier gh versions and some enterprise hosts lack the optional fields.
+            extended = [*cmd[:-1], cmd[-1] + ",parent,subIssuesSummary"]
+            result = run(extended, check=False)
+            if result.returncode:
+                result = run(cmd, check=True, retries=3)
+        else:
+            result = run(cmd, check=True, retries=3)
         raw_list = json.loads(result.stdout)
         tasks = [_parse_gh_task(item) for item in raw_list]
         if self._repository and any(

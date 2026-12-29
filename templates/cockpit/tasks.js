@@ -10,7 +10,7 @@ import {prose} from "./rich.js";
 import {placeOptions} from "./scope.js";
 import {cardFor, cards, go, inView, only, opener, repoMark, repositories, state, strayed, taskLinkMark, viewMark} from "./state.js";
 
-const defaults = {filter: "", project: "", status: "", priority: "", due: "", sort: "updated"};
+const defaults = {filter: "", project: "", status: "", priority: "", due: "", kind: "", sort: "updated"};
 let shown = {};
 const blank = () => ({project: "", title: "", body: "", labels: "", job: null});
 let kept = blank();
@@ -83,6 +83,7 @@ export function tasksPage() {
       facet("priority", "Priority", [["", "All priorities"], ...choices("priority", byPriority), ["-", "No priority"]]),
       facet("due", "Due date", [["", "Any date"], ["late", "Overdue"], ["today", "Today"],
         ["week", "Next 7 days"], ["none", "No due date"]]),
+      facet("kind", "Task type", [["", "All types"], ["is_parent", "Parents"], ["is_subtask", "Subtasks"]]),
       facet("sort", "Sort by", [["updated", "Recently updated"], ["due", "Earliest due"],
         ["priority", "Highest priority"], ["created", "Newest first"], ["title", "Alphabetical"]]),
       reset,
@@ -135,9 +136,11 @@ export function tasksPage() {
   exact.onkeydown = e => { if (e.key === "Enter") open(); };
   // The page has to hold the list before an answer may replace it.
   queueMicrotask(read);
+  const view = select([["open", "Open tasks"], ["snoozed", "Snoozed"], ["closed", "Closed tasks"], ["all", "All tasks"]],
+    shown.state, value => { shown.state = value; shown.limit = 50; read(); });
+  view.setAttribute("aria-label", "Show");
   return div("stack", el("section", "panel plan-form task-tools", div("task-filters",
-    field("Show", select([["open", "Open tasks"], ["closed", "Closed tasks"], ["all", "All tasks"]], shown.state,
-      value => { shown.state = value; shown.limit = 50; read(); })),
+    field("Show", view),
     field("Filter this list", filter),
     // An ID alone names no repository.
     chosen.length === 1 && div("form-field", field("Open by ID", exact), action("secondary", open, "Open")),
@@ -169,15 +172,17 @@ function taskList(pages, tasks, again) {
   const failed = pages.filter(page => page.problem).map(({project, problem}) => div("callout",
     el("p", "gap", (several ? project + " · " : "") + problem), action("text-button", again, "Try again")));
   const read = pages.filter(page => !page.problem);
+  if (read.some(page => page.snoozed_unavailable)) failed.push(muted("Some snoozed tasks could not be verified."));
   if (!read.length) return failed;
   const from = several ? countOf(read.length, "repository").replace(/ys$/, "ies")
     : [read[0].list_name, read[0].tracker].filter(Boolean).join(" · ");
-  if (!tasks.length) return [...failed, div("panel panel-body", el("h2", "", "No tasks here"), muted(from))];
+  if (!tasks.length) return [...failed, div("panel panel-body", el("h2", "", shown.state === "snoozed" ? "No snoozed tasks" : "No tasks here"), muted(from))];
   const query = shown.filter.trim();
   const search = query.toLowerCase();
   const found = tasks.filter(task =>
     (!shown.project || task.project === shown.project) &&
     (!shown.status || task.status === shown.status) &&
+    (!shown.kind || task[shown.kind]) &&
     (!shown.priority || (task.priority || "-") === shown.priority) && dueMatches(task) &&
     (!query || task.id === query || task.label === query ||
       [task.title, task.project, task.status, task.priority, ...shownLabels(task.labels)]
@@ -194,7 +199,7 @@ function taskList(pages, tasks, again) {
   const columns = div("task-columns task-head", ...["Task", "Status", "Priority", "Due", "Updated"].map(name => span("", name)));
   columns.setAttribute("aria-hidden","true");
   return [...failed, ...missing.length ? [muted("Showing issue states. Board status unavailable for " + missing.join(", ") + ".")] : [],
-    info, div("panel list task-list", ...found.length ? [columns, ...found.map(task => taskRow(task.project, task, several))]
+    info, div("panel list task-list", ...found.length ? [columns, ...found.map(task => taskRow(task.project, task, several, again))]
       : [div("panel-body", muted("None of these tasks match."), long.length > 0 && hintById())])];
 }
 
@@ -240,14 +245,60 @@ function taskDate(task, due) {
   return text;
 }
 
-function taskRow(project, task, several) {
+function taskTags(task) {
+  return [task.is_parent && tag("Parent", "blue"), task.is_subtask && tag("Subtask", "violet"),
+    task.snoozed_until && tag("Snoozed until " + dayLabel(task.snoozed_until), "amber")];
+}
+
+const dayLabel = value => new Date(value + "T12:00:00").toLocaleDateString([], {month:"short", day:"numeric"});
+
+function snooze(project, task, again, detail = false) {
+  if (task.state === "closed" && !task.snoozed_until) return [];
+  const mark = repoMark(project);
+  const undo = Boolean(task.snoozed_until);
+  const title = undo ? "Restore" : "Snooze";
+  const note = status();
+  const options = el("fieldset", "task-delay", muted("Only in your Tasks list"),
+    action("secondary", () => save("tomorrow"), "Until tomorrow"),
+    action("secondary", () => save("week"), "For a week"),
+    action("text-button", () => { toggle(false); trigger.focus(); }, "Cancel"));
+  options.hidden = true;
+  function toggle(open) {
+    trigger.setAttribute("aria-expanded", String(open));
+    options.hidden = !open;
+    if (open) options.querySelector("button").focus();
+  }
+  const trigger = action(detail ? "secondary" : "task-snooze", () => undo ? save("restore") : toggle(options.hidden),
+    icon(undo ? "return" : "time"), detail && title);
+  trigger.title = title + " " + task.label;
+  trigger.setAttribute("aria-label", trigger.title);
+  if (!undo) trigger.setAttribute("aria-expanded", "false");
+  async function save(duration) {
+    options.disabled = trigger.disabled = true;
+    note.textContent = "Saving…";
+    try {
+      const changed = await request("tasks", {action:"snooze", task:task.id, work:task.work, duration, project, mark});
+      forgetTasks();
+      if (!note.isConnected || mark !== repoMark(project)) return;
+      if (detail) again(changed.until);
+      else again();
+    } catch (error) {
+      note.textContent = error.cause === "workflow" ? error.message : "Could not confirm this change. Refresh Tasks.";
+      options.disabled = trigger.disabled = false;
+    }
+  }
+  return [trigger, options, note];
+}
+
+function taskRow(project, task, several, again) {
   const job = running({key: task.work});
-  return opener("work task-columns", "task/" + taskPath(project, task.id),
+  const open = opener("work task-columns", "task/" + taskPath(project, task.id),
     span("summary", span("work-title", task.title),
       span("meta", runningTag(job), several && span("repo", project), span("repo", task.label),
-        cardFor(task.work) && tag("In Today", "teal"), ...labelTags(task.labels))),
+        ...taskTags(task), cardFor(task.work) && tag("In Today", "teal"), ...labelTags(task.labels))),
     taskStatus(task), task.priority ? priorityTag(task.priority) : span("task-empty", "—"),
     taskDate(task, true), taskDate(task, false), icon("right"));
+  return div("row task-line", open, ...snooze(project, task, again));
 }
 
 export function taskPage(alias, id, mark = taskLinkMark(alias)) {
@@ -295,13 +346,21 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target}
     next.replaceChildren(...job ? inProgress(job) : idle());
   };
   update();
+  const delay = div("panel panel-body");
+  function drawDelay(until) {
+    task.snoozed_until = until;
+    delay.replaceChildren(...until ? [muted("Snoozed until " + dayLabel(until))] : [],
+      ...snooze(project, task, drawDelay, true));
+  }
+  drawDelay(task.snoozed_until);
   return div("", div("work-head", span("meta", span("repo", project), taskStatus(task),
+    ...taskTags(task).slice(0, 2),
     task.priority && priorityTag(task.priority), task.due && taskDate(task, true),
     task.created && span("", "Created " + when(task.created)), task.updated && span("", "Updated " + when(task.updated)),
     ...shownLabels(task.labels).map(labelTag)), url && div("refs", link(tracker + " · " + task.label, url))),
   div("layout task-layout", el("section", "panel panel-body", subhead("task", "Description"),
     body.trim() ? prose(body) : muted("No description.")),
-  el("aside", "rail", next, needs.length > 0 && el("section", "panel panel-body", subhead("link", "Depends on"),
+  el("aside", "rail", next, delay, needs.length > 0 && el("section", "panel panel-body", subhead("link", "Depends on"),
     ...needs.map(ref => muted(ref))))));
 }
 

@@ -17,7 +17,7 @@ from wade.models.cockpit import JobAnswer, JobCommand, JobList, JobView, Outcome
 from wade.models.cockpit_ask import AskOperation
 from wade.models.cockpit_calendar import CalendarOperation
 from wade.models.cockpit_projects import AddOperation
-from wade.models.cockpit_settings import SetupOperation
+from wade.models.cockpit_settings import GuideSetup, SetupOperation
 from wade.models.continuity import TaskKey
 from wade.models.job import Job, JobRequest, PlanOperation, Question, TaskOperation
 from wade.models.repo_groups import Scope
@@ -28,6 +28,7 @@ from wade.services import (
     delivery_preview,
     jobs,
     personal,
+    preferences,
     project_setup,
     repo_groups,
 )
@@ -250,14 +251,24 @@ def _view(job: Job, live: bool, about: tuple[str, ...] | None, *, full: bool) ->
     message = job.message
     # Once the writer opens, the plan no longer changes what this page shows.
     planned = terminal is not None and not (run and run.writer) and _planned(job)
-    if planned:
+    drafted = bool(
+        terminal
+        and isinstance(job.request, SetupOperation)
+        and isinstance(job.request.request, GuideSetup)
+        and preferences.guided_preview(job.common, job.id)
+    )
+    if drafted:
+        message = "Draft received. Finish the session to review it before saving."
+    elif planned:
         message = "Plan received. Finish the session so WADE can review it."
     elif run and not question:
         message = run.next_action or (run.reply.message if run.reply else "")
     elif not live and not job.ended:
         message = "This action stopped unexpectedly. Work preserved. Resume it from the task."
-    ready = planned or bool(
-        terminal and run and run.phase == "published" and records.alive(run.writer)
+    ready = (
+        drafted
+        or planned
+        or bool(terminal and run and run.phase == "published" and records.alive(run.writer))
     )
     wrote = None
     if terminal and not (question or sign_in or ready):
