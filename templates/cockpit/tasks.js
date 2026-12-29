@@ -7,7 +7,7 @@ import {away, describe, jobButton, jobById, running, runningTag} from "./jobs.js
 import {begin, hold, launcher, load} from "./launch.js";
 import {swap} from "./place.js";
 import {prose} from "./rich.js";
-import {placeOptions} from "./scope.js";
+import {placeOptions, show} from "./scope.js";
 import {cardFor, cards, go, inView, localStatus, only, opener, repoMark, repositories, state, strayed, taskLinkMark, viewMark} from "./state.js";
 
 const defaults = {filter: "", project: "", status: "", priority: "", due: "", kind: "", sort: "updated"};
@@ -380,7 +380,11 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target}
   const busy = local.some(row => row.delivery);
   const status = localStatus(local);
   const next = el("section", "panel panel-body");
-  const today = tone => action(tone, () => go("work/" + card.key), icon("today"), "Open in Today");
+  const today = tone => action(tone, () => {
+    // A direct link outside the current view can share its card with an in-view repository.
+    if (local.length && !inView().some(item => item.project === project)) show({kind: "repo", id: project});
+    go("work/" + card.key);
+  }, icon("today"), "Open in Today");
   const plan = () => action("secondary", () => go("plan-task/" + taskPath(project, task.id)), icon("plans"), "Plan first");
   // Offer nothing else while an action already works on this task.
   const inProgress = job => [

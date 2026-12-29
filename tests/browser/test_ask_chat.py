@@ -14,6 +14,7 @@ from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID
 from playwright.sync_api import expect
 
+from tests.browser.test_briefing import show
 from tests.browser.test_workflow import work_through
 from tests.integration import test_daily, test_delivery_status
 from tests.integration.test_ask_chat import reply
@@ -167,6 +168,8 @@ def test_ask_offers_both_repositories_for_one_shared_task(
         git("switch", "-qc", branch)
         cli("link", "PAY-142")
         (root / "new.txt").write_text(f"change from {branch}\n")
+        if root == second:
+            cli("park")
     monkeypatch.chdir(project)
     monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
     ask = Mock(return_value=reply(files=[], answer="Read the other side."))
@@ -185,6 +188,17 @@ def test_ask_offers_both_repositories_for_one_shared_task(
             entry.fill("What changed here?")
             entry.press("Enter")
             expect(chat).to_contain_text("Read the other side.")
+            chat.get_by_role("button", name="Close chat").click()
+            show(web, "client")
+            web.evaluate("location.hash = '/task/second/86Ab'")
+            view = web.locator("#view")
+            expect(view.get_by_role("heading", name="Parked", exact=True)).to_be_visible()
+            expect(view).to_contain_text("other-side")
+            expect(view).not_to_contain_text("first-side")
+            expect(view).not_to_contain_text("Ready to start")
+            view.get_by_role("button", name="Open in Today").click()
+            expect(view).to_contain_text("other-side")
+            expect(view).not_to_contain_text("first-side")
     prompt = ask.call_args.args[0].prompt
     assert "change from other-side" in prompt and "change from first-side" not in prompt
 
