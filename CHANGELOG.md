@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.2.0](https://github.com/ivanviragine/wade/compare/v2.1.0...v2.2.0) (2026-12-29)
+
+
+### Features
+
+* **cockpit:** guide setup with WADE, snooze tasks and show task hierarchy ([#694](https://github.com/ivanviragine/wade/issues/694)) ([2f210fc](https://github.com/ivanviragine/wade/commit/2f210fc859abbf3bbd0156e65de30fedf54d81b1))
+* **stats:** explain task spend and forecast similar work in Ask WADE and Usage ([#692](https://github.com/ivanviragine/wade/issues/692)) ([ec17024](https://github.com/ivanviragine/wade/commit/ec170249a6f7495511d8331cb223aef0ae87ef4f))
+
 ## [2.1.0](https://github.com/ivanviragine/wade/compare/v2.0.0...v2.1.0) (2026-12-28)
 
 
