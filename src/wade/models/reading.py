@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 from crossby.models.ai import AIToolID
-from pydantic import Field, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter
 
 from wade.models.activity import Alias
 from wade.models.recipe import Settings
@@ -27,13 +27,13 @@ class RequestedReview(LocalReviews):
 REVIEW = TypeAdapter(RequestedReview | LocalReviews)
 
 
-class ReviewRow(Settings):
+class ReviewRow(BaseModel):
     store: str = Field(pattern=r"^[a-f0-9]{10}$")
     run: int = Field(gt=0)
     status: str
 
 
-class ReviewHistory(Settings):
+class ReviewHistory(BaseModel):
     runs: tuple[ReviewRow, ...]
 
 

@@ -22,13 +22,22 @@ from wade.models.reading import (
     ReviewHistory,
 )
 from wade.models.repo_groups import Scope
-from wade.providers import published
-from wade.services import cockpit_targets, personal, repo_groups
+from wade.services import cockpit_targets, daily_sources, personal, repo_groups
 from wade.services.delivery import magoo
 from wade.services.delivery.records import DeliveryError
 from wade.utils import process
 
 _CHANGED = "Review or repository changed. Refresh Today and try again."
+
+
+def offers(view: Overview) -> dict[str, tuple[str, ...]]:
+    """Hide unavailable actions without exposing private exclusion patterns."""
+    return {
+        "local_reviews": tuple(k for k, rules in view.rules.items() if rules == Exclusions()),
+        "review_previews": tuple(
+            k for k, rules in view.rules.items() if not rules.paths and not rules.lists
+        ),
+    }
 
 
 def _place(repo: str | None, view: Overview, request: LocalReviews) -> Registration:
@@ -84,25 +93,11 @@ def _preview(root: Path, view: Overview, request: RequestedReview) -> ReviewHint
     if not origin:
         raise ConfigError(_CHANGED)
     pull = _selected(view, request, origin)
-    try:
-        health = published.inspect(pull.key)
-    except ValueError:
-        raise ConfigError("Could not verify the PR on GitHub. Check access and refresh.") from None
-    pr = health.pr
-    if (
-        pr.key != pull.key
-        or pr.state != "OPEN"
-        or pr.draft
-        or not health.requested
-        or pr.head != pull.head
-        or pr.base != pull.base
-        or pr.branch != pull.branch
-        or (pull.node_id and pr.node_id != pull.node_id)
-        or (pull.base_head and health.base_head != pull.base_head)
-    ):
+    pr = daily_sources.requested_review(pull, view.rules[request.project])
+    if not pr:
         raise ConfigError(_CHANGED)
     try:
-        message = magoo.preview_request(root, health)
+        message = magoo.preview_request(root, pr)
     except (DeliveryError, OSError):
         raise ConfigError(
             "Cannot verify the Magoo preview. Check the installation, profile and PR access."
@@ -123,8 +118,8 @@ def respond(repo: str | None, view: Overview | None, body: bytes, *, offline: bo
     project = _place(repo, view, request)
     rules = view.rules[project.alias]
     if isinstance(request, RequestedReview):
-        if offline or view.offline or view.saved or rules.paths:
-            raise ConfigError("Use a fresh online view without path exclusions to preview a PR.")
+        if offline or view.offline or view.saved or rules.paths or rules.lists:
+            raise ConfigError("Use a fresh online view without path or list exclusions.")
         hint = _preview(project.root, view, request)
     elif rules != Exclusions():
         return ReviewHint(

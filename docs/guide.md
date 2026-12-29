@@ -42,7 +42,6 @@
 - [Task IDs and references](#task-ids-and-references)
 - [ClickUp provider](#clickup-provider)
 - [Markdown provider](#markdown-provider)
-- [#42 Fix duplicate retries](#42-fix-duplicate-retries)
 - [Reviews & bot triggers](#reviews--bot-triggers)
 - [Worktree navigation](#worktree-navigation)
 - [GitHub Projects v2](#github-projects-v2)
@@ -1217,7 +1216,8 @@ to get intermediate moves.
 
 ### Open the local cockpit
 
-In **Today**, choose **Preview in Magoo** on an incoming review request
+Start `wade ui` in your terminal. In a fresh online view without path or
+list exclusions, choose **Preview in Magoo** on an incoming review request
 to check the current head and base and see the proposed non-posting panel.
 Copy the command into that repository to open the PR in Magoo. Inspect its
 settings there before starting. This preview spends no review round.

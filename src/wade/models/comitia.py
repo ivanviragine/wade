@@ -18,10 +18,16 @@ class RecipeInfo(BaseModel):
     human: bool
     mcp: bool
     flexible: bool
+    format: str = ""
 
     @property
     def compatible(self) -> bool:
-        return self.primary_type == "findings" and not self.human and not self.mcp
+        return (
+            self.primary_type == "findings"
+            and self.format != "delphi"
+            and not self.human
+            and not self.mcp
+        )
 
 
 class Recipes(BaseModel):

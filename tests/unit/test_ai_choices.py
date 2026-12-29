@@ -112,14 +112,32 @@ def test_comitia_profiles_check_the_chosen_panel(
     listed = comitia.native.Recipes(
         recipes=["ours", "discussion"], builtins=[], details=(info, decision)
     )
-    monkeypatch.setattr(comitia, "_details", lambda root: listed)
+    monkeypatch.setattr(comitia, "_details", lambda root, **kwargs: listed)
     assert comitia.profiles(tmp_path) == ("ours",)
     with pytest.raises(comitia.DeliveryError, match="needs codex"):
         comitia.check_profile(tmp_path, "ours")
-    with pytest.raises(comitia.DeliveryError, match="must return findings"):
+    with pytest.raises(comitia.DeliveryError, match="non-Delphi findings"):
         comitia.check_profile(tmp_path, "discussion")
     info.flexible = True
+    info.missing = ()
     comitia.check_profile(tmp_path, "ours")
+
+
+def test_legacy_recipe_discovery_only_retries_an_unsupported_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = Mock(
+        side_effect=[
+            subprocess.CompletedProcess([], 2, b""),
+            subprocess.CompletedProcess([], 0, b'{"recipes":["custom"],"builtins":[]}'),
+            subprocess.TimeoutExpired("comitia", 5),
+        ]
+    )
+    monkeypatch.setattr(comitia, "executable", lambda: "comitia")
+    monkeypatch.setattr(subprocess, "run", run)
+    assert comitia.profiles(tmp_path) == ("custom",)
+    assert comitia.profiles(tmp_path) == ()
+    assert run.call_count == 3
 
 
 def test_two_pages_share_one_reading(monkeypatch: pytest.MonkeyPatch) -> None:

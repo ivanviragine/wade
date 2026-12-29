@@ -24,7 +24,7 @@ from tests.integration.test_plan_publication import tracker
 from tests.integration.test_pr_coordination import GitHub
 from tests.integration.test_reading import Checks
 from wade.models.job import Job
-from wade.services import cockpit, jobs
+from wade.services import cockpit, cockpit_reviews, jobs
 from wade.services.cockpit_server import CockpitServer
 
 site = test_pr_coordination.site
@@ -33,6 +33,45 @@ project = test_daily.project
 
 def scrolled(web: Page) -> int:
     return round(web.evaluate("scrollY"))
+
+
+def test_review_preview_and_pending_metadata_are_explicit_reads(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    cli("repo", "add", "--as", "client")
+    monkeypatch.setattr("wade.services.approval.can_confirm", lambda: True)
+    peer = pull(
+        108,
+        headRefName="peer",
+        baseRefOid="a" * 40,
+        headRepository={"nameWithOwner": "peer/client"},
+        viewerDidAuthor=False,
+        reviewRequests={"nodes": [{"requestedReviewer": {"login": "dev"}}]},
+    )
+    github(monkeypatch, [peer])
+    previews = []
+
+    def preview(root: Path, pr: Any) -> str:
+        previews.append((root, pr.key.number))
+        return "Magoo standard · no posting"
+
+    monkeypatch.setattr(cockpit_reviews.magoo, "preview_request", preview)
+    monkeypatch.setattr(
+        cockpit_reviews, "_pending", lambda root, name, status, label: label + " #2"
+    )
+    with CockpitServer("client", offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        button = web.get_by_role("button", name="Preview in Magoo")
+        expect(button).to_be_visible()
+        assert previews == []
+        with web.expect_response("**/api/reviews") as result:
+            button.click()
+        assert result.value.ok, result.value.text()
+        expect(web.get_by_role("button", name="Copy Magoo command")).to_be_visible()
+        assert previews == [(project, 108)]
+        web.get_by_text("Local reviews", exact=True).click()
+        web.get_by_role("button", name="Check client", exact=True).click()
+        expect(web.locator(".rail")).to_contain_text("Comitia waiting for you #2")
 
 
 def test_a_ready_pr_leads_and_its_page_follows_github(
