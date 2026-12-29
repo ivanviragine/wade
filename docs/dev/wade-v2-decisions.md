@@ -1384,3 +1384,7 @@ picker is in the initial viewport.
 CodeQL flagged a host prefix check in the GitHub setup probe. Require the
 exact host and two validated path components even when the caller has
 already normalized the origin. Exercise malformed paths and lookalike hosts.
+
+The full browser suite caught a name collision between the ClickUp token
+help and the chat controller. Keep the manual status button available
+after list discovery. In chat the next step opens the same status editor.

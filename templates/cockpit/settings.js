@@ -520,7 +520,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       const browsing = lookup.workspaces?.length;
       const manual = offline || lookup.manual || (!browsing && (get(...target,"team_id") || get(...target,"list_id")));
       const variable = get("provider","api_token_env") || "CLICKUP_API_TOKEN";
-      const guide = advanced("Use your token for regular task access",
+      const tokenHelp = advanced("Use your token for regular task access",
         hint("Before starting WADE, set " + variable + " in your shell. For Bash or Zsh, run this, paste the token at the blank prompt and press Enter."),
         el("code","command","read -rs CLICKUP_API_TOKEN && export CLICKUP_API_TOKEN && wade ui"),
         hint("If your repository uses a custom variable, substitute its confirmed name. Reopen the private link and choose Use environment token."));
@@ -537,7 +537,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
         rows.push(panel("ClickUp connection", browseToken
           ? "Using a temporary token for setup. Export " + variable + " before starting WADE for regular task access."
           : "Using the token from your WADE environment.",
-          div("editor-buttons",forget, !manual && manualButton), browseToken && guide));
+          div("editor-buttons",forget, !manual && manualButton), browseToken && tokenHelp));
       } else if (!offline) {
         const token = field("","Paste your API token",() => {},"password");
         token.maxLength = 4096;
@@ -558,7 +558,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
             connect.disabled = true;
             browse({});
           },"Use environment token"), !manual && manualButton),
-          hint("Use environment token reads CLICKUP_API_TOKEN or the variable you previously confirmed."), guide));
+          hint("Use environment token reads CLICKUP_API_TOKEN or the variable you previously confirmed."), tokenHelp));
       }
       if (!manual && !browsing) return rows;
       function pick(key, caption, group, next, clear) {
