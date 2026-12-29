@@ -292,6 +292,9 @@ def test_chat_resizes_from_the_left_and_fits_a_phone(page: Api, tab: Any) -> Non
         web.get_by_role("button", name="Ask WADE").click()
         chat = web.locator("#chat")
         edge = chat.get_by_role("separator", name="Resize chat")
+        # Loading the assistants can move focus to the composer on each open.
+        ready = chat.get_by_role("button", name="New chat")
+        expect(ready).to_be_enabled()
         expect(chat).to_have_css("width", "680px")
         edge.hover()
         web.mouse.down()
@@ -302,6 +305,7 @@ def test_chat_resizes_from_the_left_and_fits_a_phone(page: Api, tab: Any) -> Non
         expect(chat).to_have_css("width", "748px")
         edge.press("Escape")
         web.get_by_role("button", name="Ask WADE").click()
+        expect(ready).to_be_enabled()
         expect(chat).to_have_css("width", "748px")
         edge.press("Home")
         expect(chat).to_have_css("width", "420px")
