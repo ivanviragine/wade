@@ -6,6 +6,7 @@ import hashlib
 import re
 import shlex
 from contextlib import suppress
+from datetime import date
 
 from pydantic import ValidationError
 
@@ -19,6 +20,8 @@ from wade.models.cockpit_tasks import (
     CreateTask,
     ListTasks,
     ReadTask,
+    SnoozeResult,
+    SnoozeTask,
     TaskList,
     TaskPage,
     TaskRow,
@@ -46,6 +49,7 @@ from wade.services import (
     personal,
     project_tasks,
     repo_groups,
+    task_snoozes,
 )
 from wade.services.cockpit_targets import Offered
 from wade.services.continuity import task_key
@@ -93,6 +97,7 @@ def _row(
     key: TaskKey,
     custom_id: str | None,
     board: dict[str, str],
+    until: date | None = None,
 ) -> TaskRow:
     tracker = source.config.provider
     status = board.get(key.task_id) or task.native_status
@@ -111,8 +116,61 @@ def _row(
         created=task.created_at,
         labels=tuple(label.name for label in task.labels),
         updated=task.updated_at,
+        is_parent=task.is_parent or bool(task.subtask_ids) or task.has_open_children,
+        is_subtask=task.is_subtask or bool(task.parent_id),
+        snoozed_until=until,
         work=cockpit_actions.task_address(key),
     )
+
+
+def _exact(source: project_tasks.Project, number: str) -> tuple[Task, TaskKey]:
+    task, key, _, list_id = delivery_preview.resolve_task(
+        source.checkout, source.config, number, extra=source.rules
+    )
+    provider = source.config.provider
+    if key.task_id != number or (
+        provider.name == ProviderID.CLICKUP and list_id != provider.settings.get("list_id")
+    ):
+        raise ConfigError("The task or list changed. Refresh Tasks.")
+    return task, key
+
+
+def _snoozed(
+    source: project_tasks.Project, dates: dict[str, date], limit: int
+) -> tuple[list[Task], bool]:
+    # One ordinary batch usually covers everything. An old snooze can be far past it.
+    if not dates:
+        return [], False
+    recent = project_tasks.tasks(source, "all", limit, hierarchy=True)
+    by_id = {task.id: task for task in recent}
+    found: list[Task] = []
+    unavailable = False
+    for number in sorted(dates, key=dates.__getitem__):
+        if number in source.rules.tasks:
+            continue
+        task = by_id.get(number)
+        if task is None:
+            try:
+                task, _ = _exact(source, number)
+            except (ConfigError, ValueError, OSError):
+                unavailable = True
+                continue
+        found.append(task)
+        if len(found) >= limit:
+            break
+    return found, unavailable
+
+
+def _snooze(project: Registration, request: SnoozeTask) -> SnoozeResult:
+    with project_tasks.access(project.root, extra=personal.exclusions(project)) as source:
+        task, key = _exact(source, request.task)
+        if request.work != cockpit_actions.task_address(key):
+            raise ConfigError("The tracker changed. Refresh Tasks.")
+        days = {"tomorrow": 1, "week": 7, "restore": 0}[request.duration]
+        if days and task.state == TaskState.CLOSED:
+            raise ConfigError("This task is closed. Refresh Tasks.")
+        cockpit_actions.verify_registration(project)
+        return SnoozeResult(until=task_snoozes.change(source, key.task_id, days))
 
 
 def _list(project: Registration, request: ListTasks) -> TaskList:
@@ -122,19 +180,41 @@ def _list(project: Registration, request: ListTasks) -> TaskList:
     with project_tasks.access(
         project.root, repo=repo, extra=personal.exclusions(project)
     ) as source:
-        found = project_tasks.tasks(source, request.state, request.limit + 1)
+        browse = request.purpose == "browse"
+        dates = task_snoozes.active(source) if browse else {}
+        unavailable = False
+        if request.state == "snoozed":
+            if not browse:
+                raise ConfigError("Open Snoozed in Tasks to view these tasks.")
+            found, unavailable = _snoozed(source, dates, request.limit + 1)
+        else:
+            skip = dates if request.state == "open" else {}
+            found = project_tasks.tasks(
+                source, request.state, request.limit + 1 + len(skip), hierarchy=browse
+            )
+            if browse:
+                # ClickUp lists can report only the child side of each relationship.
+                parents = {task.parent_id for task in found if task.parent_id}
+                for task in found:
+                    if task.id in parents:
+                        task.is_parent = True
+            found = [task for task in found if task.id not in skip]
         provider = source.config.provider
         visible = [
             (task, task_key(source.checkout, provider, task.id)) for task in found[: request.limit]
         ]
-        board, missing = _board(source, visible) if request.purpose == "browse" else ({}, False)
+        board, missing = _board(source, visible) if browse else ({}, False)
         repo_groups.covered(scope)
         return TaskList(
             project=project.alias,
             tracker=_tracker(source),
             list_name=next((task.list_name for task, _ in visible if task.list_name), None),
             board_unavailable=missing,
-            tasks=tuple(_row(source, task, key, task.custom_id, board) for task, key in visible),
+            snoozed_unavailable=unavailable,
+            tasks=tuple(
+                _row(source, task, key, task.custom_id, board, dates.get(key.task_id))
+                for task, key in visible
+            ),
             more=len(found) > request.limit,
         )
 
@@ -149,7 +229,9 @@ def _read(project: Registration, request: ReadTask, offered: Offered) -> TaskPag
         if not associations.allowed(key, custom_id, list_id, personal.exclusions(project)):
             raise ConfigError("This task is excluded.")
         board, _ = _board(source, [(task, key)])
-        row = _row(source, task, key, custom_id, board)
+        row = _row(
+            source, task, key, custom_id, board, task_snoozes.active(source).get(key.task_id)
+        )
         name = source.config.provider.name
         needs = parse_dependency_refs(task.body, name)["depends_on"]
         target = None
@@ -198,7 +280,7 @@ def _create(project: Registration, draft: TaskDraft) -> Ready:
 
 def respond(
     repo: str | None, offered: Offered, body: bytes, *, offline: bool
-) -> TaskList | TaskPage | Ready:
+) -> TaskList | TaskPage | SnoozeResult | Ready:
     try:
         request = TASKS.validate_json(body)
     except ValidationError:
@@ -206,6 +288,8 @@ def respond(
     if offline:
         raise ConfigError("Run wade ui online to read or create tasks.")
     project = cockpit_targets.place(repo, request.project, mark=request.mark)
+    if isinstance(request, SnoozeTask):
+        return _snooze(project, request)
     if isinstance(request, CreateTask):
         return _create(project, request.draft)
     if isinstance(request, ReadTask):

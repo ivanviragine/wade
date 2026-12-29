@@ -1337,3 +1337,24 @@ attempt links, preserve known zeroes and omit all estimates from delivery
 comparisons. Accept a panel's optional count and cost subsets only when the
 owner, run and revision match its frozen summary. Separate owner activity
 may overlap delivery panels and never supplies a task or a gate decision.
+
+## First setup from Today and personal task organization
+
+Offer guided setup for the primary checkout behind the server only when
+local settings are missing. A browser job rechecks the checkout and origin
+and asks before launching an interactive tool. Supply the bundled skill's
+setup instructions so a new user needs no previous registration. Associate
+a proposal with its session to avoid picking up another editor's preview.
+Keep the normal content and revision checks and require a second, separate
+answer for the file. Tool selection grants no permission to write settings.
+
+Keep task snoozes in private state with dates on the developer's computer.
+Scope them by Git directory, provider, tracker and list. Read the tracker
+again with current exclusions, including exact lookups for snoozes outside
+the first page. Only the open browsing list hides them. A delayed task can
+still need a PR review, a reminder or a status change.
+
+Treat parent and subtask indicators as independent display facts so nested
+tasks can match both filters. Do not expose related IDs or use a partial
+list to decide that a task is safe to close. Include ClickUp subtasks in
+browsing without changing the lists used for planning or branch links.

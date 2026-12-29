@@ -197,6 +197,10 @@ approved settings, then `services/delivery_preview.py` to select work.
 Keep `config/recipes.py` free of network and filesystem access.
 Route configuration reads, previews and confirmations through
 `services/preferences.py`. Only `project_setup` writes the approved file.
+Use `services/setup_session.py` for the attended first-run terminal.
+Render the setup section of the shipped skill without installing anything.
+The session ID identifies a draft only. Recheck the missing configuration
+and checkout before launch and review. Apply through the normal approval.
 Use `providers/clickup_directory.py` for explicit, read-only discovery and
 keep raw provider responses and tokens out of settings and agent output.
 A pasted ClickUp token is private input to directory discovery only. Never
@@ -427,7 +431,10 @@ Keep the choices beside a launch in `services/launch_options.py`, shared by
 behind each ID that a page shows. Never accept a task, path or PR from the
 browser as a launch target. `services/cockpit_launch.py` starts tasks and
 delivers existing work, and `services/cockpit_tasks.py` lists, reads and
-creates tasks. Return explicit view models from them, never a `Preview`, an
+creates tasks. `services/task_snoozes.py` stores personal return dates by
+checkout, tracker and exact task ID. Apply them to Tasks browsing only.
+Check exclusions on every read. Hierarchy badges grant no delivery or
+closure rights. Return explicit view models from them, never a `Preview`, an
 adoption `Offer` or a run.
 For interactive writers use Crossby's public terminal API through
 `services/delivery/terminal.py` on PTY hosts. A job always gives its tool a

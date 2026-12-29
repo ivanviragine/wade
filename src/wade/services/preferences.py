@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import os
 import re
 import shlex
 import sys
@@ -43,6 +44,8 @@ from wade.utils import safe_state
 
 _FOLDER = ("setup",)
 _PREVIEW = "preview.json"
+# Associates a draft with a conversation. It conveys no permission to apply it.
+SETUP_SESSION = "WADE_SETUP_SESSION"
 _STALE = "Settings, checkout or proposal changed. Preview your changes again."
 
 
@@ -80,6 +83,14 @@ def _current(path: Path) -> tuple[Path, Path, bytes | None, str, str]:
     origin = origin_fingerprint(root)
     source = json.dumps([str(root), origin, content.decode() if content is not None else None])
     return root, common, content, origin, hashlib.sha256(source.encode()).hexdigest()
+
+
+def missing_revision(path: Path) -> str | None:
+    """Identify this checkout and origin only while the file is absent."""
+    if os.path.lexists(path / CONFIG_FILENAME):
+        return None
+    _, _, current, _, revision = _current(path)
+    return revision if current is None else None
 
 
 def _initial(root: Path, tool: AIToolID | None) -> bytes:
@@ -187,7 +198,7 @@ def _render(source: bytes, patch: dict[str, JsonValue]) -> bytes:
 
 
 def _id(proposal: Proposal) -> str:
-    return hashlib.sha256(proposal.model_dump_json().encode()).hexdigest()[:20]
+    return hashlib.sha256(proposal.model_dump_json(exclude_none=True).encode()).hexdigest()[:20]
 
 
 def _command(key: str) -> str:
@@ -224,8 +235,9 @@ def propose(path: Path, edit: Edit, *, from_editor: bool = False) -> Comparison:
     result = _render(source, edit.patch)
     if current == result and not from_editor:
         raise ConfigError("No settings changed.")
-    proposal = Proposal(revision=revision, content=result.decode())
-    raw = proposal.model_dump_json().encode()
+    session = None if from_editor else os.environ.get(SETUP_SESSION)
+    proposal = Proposal(revision=revision, content=result.decode(), session=session)
+    raw = proposal.model_dump_json(exclude_none=True).encode()
     if len(raw) > safe_state.MAX_STATE_FILE_BYTES or not safe_state.atomic_write_state_file(
         common, _FOLDER, _PREVIEW, raw
     ):
@@ -234,6 +246,18 @@ def propose(path: Path, edit: Edit, *, from_editor: bool = False) -> Comparison:
     return Comparison(
         id=key, diff=_diff(current, proposal) or proposal.content, command=_command(key)
     )
+
+
+def guided_preview(common: Path, session: str) -> str | None:
+    """Never offer an unrelated CLI or editor draft when the assistant exits."""
+    raw = safe_state.read_state_file(common, _FOLDER, _PREVIEW)
+    if not raw:
+        return None
+    try:
+        proposal = Proposal.model_validate_json(raw)
+    except ValueError:
+        return None
+    return _id(proposal) if proposal.session == session else None
 
 
 def _diff(current: bytes | None, proposal: Proposal) -> str:

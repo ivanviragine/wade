@@ -20,7 +20,7 @@ class TaskRepository(Settings):
 
 class ListTasks(TaskRepository):
     action: Literal["list"]
-    state: Literal["open", "closed", "all"] = "open"
+    state: Literal["open", "closed", "all", "snoozed"] = "open"
     purpose: Literal["project", "link", "browse"] = "project"
     limit: int = Field(50, ge=1, le=250, strict=True)
 
@@ -32,12 +32,30 @@ class ReadTask(TaskRepository):
     task: str = Field(min_length=1, max_length=200)
 
 
+class SnoozeTask(TaskRepository):
+    action: Literal["snooze"]
+    task: str = Field(min_length=1, max_length=200)
+    work: str = Field(pattern=r"^[a-f0-9]{16}$")
+    duration: Literal["tomorrow", "week", "restore"]
+
+
+class Snoozes(Settings):
+    # Per checkout and tracker, only exact task IDs and their local return dates.
+    dates: dict[str, dict[str, date]] = Field(default_factory=dict)
+
+
+class SnoozeResult(Settings):
+    until: date | None
+
+
 class CreateTask(TaskRepository):
     action: Literal["create"]
     draft: TaskDraft
 
 
-TaskRequest = Annotated[ListTasks | ReadTask | CreateTask, Field(discriminator="action")]
+TaskRequest = Annotated[
+    ListTasks | ReadTask | CreateTask | SnoozeTask, Field(discriminator="action")
+]
 TASKS = TypeAdapter[TaskRequest](TaskRequest)
 
 
@@ -53,6 +71,9 @@ class TaskRow(Settings):
     due: date | None
     created: AwareDatetime | None
     updated: AwareDatetime | None
+    is_parent: bool = False
+    is_subtask: bool = False
+    snoozed_until: date | None = None
     work: str  # The address of its page in Today, when it has one.
 
 
@@ -61,6 +82,7 @@ class TaskList(Settings):
     tracker: str
     list_name: str | None = None
     board_unavailable: bool = False
+    snoozed_unavailable: bool = False
     tasks: tuple[TaskRow, ...]
     more: bool
 

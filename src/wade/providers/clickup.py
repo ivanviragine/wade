@@ -91,6 +91,7 @@ def _parse_clickup_task(raw: dict[str, Any]) -> Task:
     levels = {"1": "Urgent", "2": "High", "3": "Normal", "4": "Low"}
 
     return Task(
+        is_parent=bool(raw.get("subtasks")),
         has_open_children=any(
             not _is_canonical_closed(child.get("status") or {})
             for child in raw.get("subtasks") or []
@@ -162,6 +163,7 @@ class ClickUpProvider(AbstractTaskProvider):
         exclude_labels: list[str] | None = None,
         *,
         exclusions: Exclusions | None = None,
+        include_subtasks: bool = False,
     ) -> list[Task]:
         """List tasks using the filtered team tasks endpoint."""
         tasks: list[Task] = []
@@ -170,7 +172,7 @@ class ClickUpProvider(AbstractTaskProvider):
         while len(tasks) < limit:
             params: dict[str, Any] = {
                 "page": str(page),
-                "subtasks": "false",
+                "subtasks": "true" if include_subtasks else "false",
                 "include_markdown_description": "true",
                 "include_closed": "true" if state is None or state == TaskState.CLOSED else "false",
             }

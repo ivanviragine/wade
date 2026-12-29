@@ -556,6 +556,82 @@ def test_ask_ask_and_answer_it_in_the_page(
     assert "before lunch?" in asked and "ask --json" in asked and "opus" in asked
 
 
+def test_snooze_and_restore_a_subtask(host: Host, page: Api, tab: Any) -> None:
+    file = host.root / "ISSUES.md"
+    file.write_text(file.read_text() + "\n## #77 Smaller retry\n\n<!-- wade\nparent: 42\n-->\n")
+    before = file.read_bytes()
+    with tab(page.server) as web:
+        web.get_by_role("button", name="Tasks", exact=True).click()
+        kind = web.get_by_label("Task type", exact=True)
+        kind.select_option("is_parent")
+        rows = web.locator(".task-line")
+        expect(rows.filter(has_text="Duplicate retries")).to_contain_text("Parent")
+        kind.select_option("is_subtask")
+        expect(rows).to_have_count(1)
+        expect(rows).to_contain_text("Subtask")
+        rows.get_by_role("button", name="Snooze").click()
+        rows.get_by_role("button", name="For a week").click()
+        expect(web.locator("#view")).to_contain_text("None of these tasks match")
+        web.reload()
+        show = web.get_by_label("Show", exact=True)
+        show.select_option("snoozed")
+        expect(rows).to_have_count(1)
+        expect(rows).to_contain_text("Snoozed until")
+        expect(rows).to_contain_text("Smaller retry")
+        rows.get_by_role("button", name="Restore").click()
+        expect(web.get_by_text("No snoozed tasks")).to_be_visible()
+        show.select_option("open")
+        rows.filter(has_text="Smaller retry").locator(".work").click()
+        expect(web.locator(".work-head")).to_contain_text("Subtask")
+        web.get_by_role("button", name="Snooze").click()
+        web.get_by_role("button", name="Until tomorrow").click()
+        expect(web.locator(".rail")).to_contain_text("Snoozed until")
+    assert before == file.read_bytes()
+
+
+def test_guided_setup_before_registration(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli = shlex.join([sys.executable, "-I", "-m", "wade", "config"])
+    fake_writer(
+        project,
+        monkeypatch,
+        'printf "%s\\n" "$@" > ../setup-prompt\n'
+        + f"{cli} show --json > ../shown\n"
+        + f"echo '{{}}' | {cli} propose - --json > ../proposed\n"
+        + 'echo "Draft ready"\nexec sleep 120\n',
+    )
+    monkeypatch.setattr(
+        jobs,
+        "_command",
+        lambda job: [sys.executable, str(CHILD), str(job.common), job.id, "real", ""],
+    )
+    config = project / ".wade.yml"
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui):
+        ui.attended = ui.hosts = ui.launches = True
+        with tab(ui) as web:
+            web.get_by_label("Setup model").select_option("claude-opus-5.6")
+            web.get_by_role("button", name="Start guided setup").click()
+            panel = web.locator("#job")
+            expect(panel).to_contain_text("claude-opus-5.6")
+            assert not (project.parent / "setup-prompt").exists()
+            panel.get_by_role("button", name="Start", exact=True).click()
+            shell = web.frame_locator("#job-screen iframe")
+            expect(shell.locator("body")).to_contain_text("Draft ready")
+            prompt = (project.parent / "setup-prompt").read_text()
+            assert "config show --json" in prompt and "## Configure a project" in prompt
+            assert "opus" in prompt and str(sys.executable) in prompt
+            panel.get_by_role("button", name="Finish session").click()
+            expect(panel.locator("dl")).to_contain_text("version: 3")
+            assert not config.exists()
+            panel.get_by_role("button", name="Yes", exact=True).click()
+            expect(web.locator("#toast")).to_contain_text("Settings confirmed")
+            assert config.is_file() and not personal.registry().projects
+            web.reload()
+            expect(web.get_by_text("Connect your first repository")).to_be_visible()
+            expect(web.get_by_text("Start guided setup")).to_have_count(0)
+
+
 def test_set_up_a_new_checkout_in_settings(
     project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

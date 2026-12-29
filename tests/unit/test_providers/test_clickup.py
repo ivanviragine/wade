@@ -176,6 +176,16 @@ class TestClickUpProviderInit:
 
 
 class TestListTasks:
+    def test_browse_includes_subtasks(self, provider: ClickUpProvider) -> None:
+        raw = dict(_make_raw_task(), parent="007", subtasks=[{"status": {"type": "closed"}}])
+        provider._client = MagicMock()
+        provider._client.get.return_value = {"tasks": [raw]}
+        [row] = provider.list_tasks(include_subtasks=True)
+        assert row.parent_id == "007" and row.is_parent and not row.has_open_children
+        assert provider._client.get.call_args.kwargs["params"]["subtasks"] == "true"
+        provider.list_tasks()
+        assert provider._client.get.call_args.kwargs["params"]["subtasks"] == "false"
+
     def test_list_open_tasks(self, provider: ClickUpProvider) -> None:
         provider._client = MagicMock()
         provider._client.get.side_effect = [

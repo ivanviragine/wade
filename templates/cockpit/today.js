@@ -1,14 +1,16 @@
 // The queue of work and what surrounds it today.
+import {modelEffort, toolNames} from "./ai.js";
+import {begin} from "./launch.js";
 import {request} from "./api.js";
 import {briefing} from "./brief.js";
 import {dayName, readStandup, update} from "./evidence.js";
 import {
-  $, action, clock, copyButton, countOf, div, el, group, icon, link, muted, span, subhead, tag, track, when,
+  $, action, clock, copyButton, countOf, div, el, field, group, icon, link, muted, select, span, status, subhead, tag, track, when,
 } from "./dom.js";
 import {away, describe, jobButton, openJob, running} from "./jobs.js";
 import {dots, turnOf, waitsOutside} from "./scope.js";
 import {
-  apart, cards, covers, everything, failing, go, holders, issues, nearby, opener, parked, places, repos, repositories, state, viewName,
+  apart, cards, covers, everything, failing, go, holders, issues, nearby, opener, parked, places, repoMark, repos, repositories, state, viewName,
 } from "./state.js";
 
 let shown = "";
@@ -169,6 +171,50 @@ export function waitingElsewhere() {
     action("text-button", () => state.showAll(), "Show all", icon("arrow")));
 }
 
+let skipped = false;
+let guide = {};
+function suggestSetup(container, replace) {
+  if (skipped || state.data.offline) return;
+  request("settings", {action: "setup_hint"}).then(({project, mark, name, revision, choices}) => {
+    if (!container.isConnected || !project || skipped) return;
+    if (project === "." ? !everything() : !covers([project]) || mark !== repoMark(project)) return;
+    if (guide.revision !== revision) guide = {revision, tool: Object.keys(choices)[0]};
+    const manual = action("secondary", () => go("settings"), icon("settings"), "Set up a repository");
+    const panel = el("section", "panel panel-body plan-form", subhead("wade", "Set up " + name + " with WADE"),
+      muted("This repository has no .wade.yml yet. The WADE skill can suggest settings and walk you through the choices."));
+    const later = action("text-button", () => {
+      skipped = true;
+      if (replace) panel.replaceWith(container);
+      else panel.remove();
+    }, "Maybe later");
+    if (!Object.hasOwn(choices, guide.tool)) guide = {revision, tool: Object.keys(choices)[0]};
+    if (guide.tool) {
+      const output = status();
+      const model = div("");
+      const pickModel = () => {
+        const [picker] = modelEffort(choices[guide.tool], guide, change => Object.assign(guide, change), {model:"Setup model"});
+        model.replaceChildren(field("Model", picker));
+      };
+      const tool = select(Object.entries(toolNames(choices)), guide.tool, tool => {
+        guide = {revision, tool};
+        pickModel();
+      });
+      pickModel();
+      const form = el("fieldset", "plan-fields", div("task-filters", field("AI tool", tool), model),
+        muted("The tool runs in this checkout. Review the draft before saving."),
+        div("actions", action("primary", () => begin("settings", {action:"guide", project, mark, revision,
+          choice:{tool:guide.tool, model:guide.model || null}}, form, output), icon("terminal"), "Start guided setup"),
+        manual, later), output);
+      panel.append(form);
+    } else {
+      panel.append(muted("Install an interactive AI tool to use guided setup, or configure it yourself in Settings."),
+        div("actions", manual, later));
+    }
+    if (replace) container.replaceWith(panel);
+    else container.prepend(panel);
+  }).catch(() => {}); // Keep the ordinary setup link if the checkout cannot be verified.
+}
+
 export function today() {
   shown = live();
   if (!repositories().length) {
@@ -176,6 +222,7 @@ export function today() {
       muted("Open WADE in a checkout to choose a tracker, models and recipes. Register it to see your work here."),
       div("actions", action("primary", () => go("settings"), icon("settings"), "Set up a repository")),
       el("code", "", "wade repo add ."));
+    suggestSetup(setup, true);
     // A saved calendar can outlive the last repository. Its settings stay within reach.
     return state.data.availability.state === "disconnected" ? setup
       : div("layout", setup, el("aside", "rail", capacity()));
@@ -188,6 +235,7 @@ export function today() {
     icon("right")));
   const work = queue();
   work.prepend(summary);
+  suggestSetup(work, false);
   return div("layout", work, rail);
 }
 

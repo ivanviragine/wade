@@ -313,7 +313,7 @@
 .task-filters > div.form-field {flex-direction:row; align-items:flex-end}
 .task-filters > div.form-field .form-field {flex:1}
 .task-facets:not(:empty) {margin-top:14px; padding-top:14px; border-top:1px solid var(--row-line)}
-.task-facets > .form-field {flex:1 1 128px}
+.task-facets > .form-field {flex:1 1 116px}
 .task-facets .text-button {margin:0; min-height:40px}
 .task-facets .field-name,.task-filters .field-name {font-size:13px; color:var(--sub)}
 .task-results {font-size:14px; color:var(--sub); margin:0 2px 10px; flex-wrap:wrap}
@@ -323,6 +323,17 @@
   align-items:center; gap:12px; padding:15px 20px; overflow-wrap:anywhere}
 .task-head {color:var(--sub); background:var(--hover); font-size:12px; font-weight:650;
   padding-block:10px; border-radius:15px 15px 0 0; border-bottom:1px solid var(--row-line)}
+.task-list .task-head,.task-line > .work:only-child {padding-right:72px}
+.task-line > .work {min-width:0}
+.task-line > [role=status] {flex-basis:100%; margin:0 20px 12px}
+.task-line > [role=status]:empty {display:none}
+.task-line > .task-snooze {flex:none; width:36px; height:36px; margin-right:16px; color:var(--sub); border-radius:9px}
+.task-snooze:hover,.task-snooze[aria-expanded=true] {background:var(--hover); color:var(--ink)}
+.task-delay {border:0; padding:0; margin:0; min-width:0}
+.task-delay:not([hidden]) {display:flex; flex-wrap:wrap; align-items:center; gap:10px}
+.task-delay .muted {margin:0}
+.task-line .task-delay {flex-basis:100%; padding:0 18px 16px}
+.task-layout .task-delay {margin-top:12px}
 .task-list .work {border-radius:0}
 .task-list .work:last-child {border-radius:0 0 15px 15px}
 .task-list .meta {margin-top:6px}
@@ -341,6 +352,8 @@
   .task-head,.task-list .task-empty {display:none}
   .work.task-columns {display:flex; flex-wrap:wrap; gap:8px 14px; padding:16px}
   .task-list .summary {flex-basis:100%}
+  .task-line.row > .work {flex:1}
+  .task-line.row > .work:only-child {padding-right:16px}
   .task-list .date-caption {position:static; width:auto; height:auto; clip-path:none}
   .task-date.overdue > :last-child {display:inline; margin-left:5px}
 }

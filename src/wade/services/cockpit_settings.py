@@ -23,6 +23,7 @@ from wade.models.cockpit_settings import (
     CopyRecipe,
     DrawRecipe,
     Editor,
+    GuideSetup,
     Inspect,
     ListProjects,
     LocalProject,
@@ -30,7 +31,9 @@ from wade.models.cockpit_settings import (
     LookupClickUp,
     PreviewSettings,
     Register,
+    SetupHint,
     SetupOperation,
+    SetupSuggestion,
     TryTask,
     Workspace,
 )
@@ -40,6 +43,7 @@ from wade.models.workflow import RecipeCopy, RecipeView, TaskTrial
 from wade.services import (
     ai_choices,
     approval,
+    ask,
     jobs,
     personal,
     preferences,
@@ -48,7 +52,7 @@ from wade.services import (
     registration,
     repo_groups,
 )
-from wade.services.delivery import comitia, magoo, workflow
+from wade.services.delivery import comitia, magoo, terminal, workflow
 
 _CHANGED = "Project or registration changed. Refresh Settings and try again."
 
@@ -112,7 +116,7 @@ def reads_a_task(body: bytes) -> bool:
 
 
 def respond(
-    repo: str | None, body: bytes, *, offline: bool
+    repo: str | None, body: bytes, *, offline: bool, launches: bool = False
 ) -> (
     Workspace
     | Editor
@@ -122,12 +126,29 @@ def respond(
     | RecipeCopy
     | TaskTrial
     | SetupOperation
+    | SetupSuggestion
 ):
     try:
         request = REQUEST.validate_json(body)
     except ValidationError:
         raise ConfigError("Check the project name, tracker IDs and required fields.") from None
     scope = projects(repo)
+    if isinstance(request, SetupHint):
+        here = opened()
+        if here and not offline and launches:
+            for item in scope.projects:
+                if here == (item.root, item.common) and (
+                    revision := preferences.missing_revision(item.root)
+                ):
+                    interactive = ai_choices.interactive()
+                    return SetupSuggestion(
+                        project=item.key,
+                        mark=item.mark,
+                        name=item.root.name,
+                        revision=revision,
+                        choices={k: v for k, v in ai_choices.catalog().items() if k in interactive},
+                    )
+        return SetupSuggestion()
     if isinstance(request, ListProjects):
         return scope
     project = next((item for item in scope.projects if item.key == request.project), None)
@@ -169,6 +190,16 @@ def respond(
         if offline:
             raise ConfigError("Run wade ui online to preview a task.")
         return recipe_builder.try_task(root, request)
+    if isinstance(request, GuideSetup):
+        if offline or not launches:
+            raise ConfigError(
+                "Start wade ui online in an interactive terminal to use guided setup."
+            )
+        if (root, project.common) != opened() or request.mark != project.mark:
+            raise ConfigError(_CHANGED)
+        if preferences.missing_revision(root) != request.revision:
+            raise ConfigError(_CHANGED)
+        ask.adapter_for(request.choice)
     if isinstance(request, Register):
         if project.alias and request.alias != project.alias:
             raise ConfigError(_CHANGED)
@@ -190,7 +221,9 @@ def _registering(root: Path, request: Register) -> PersonalChange:
     )
 
 
-def _arguments(request: ApplySettings | Register) -> list[str]:
+def _arguments(request: ApplySettings | Register | GuideSetup) -> list[str]:
+    if isinstance(request, GuideSetup):
+        return ["ui"]
     if isinstance(request, ApplySettings):
         return ["config", "apply", request.key]
     hooks = "--hooks" if request.hooks else "--no-hooks"
@@ -210,7 +243,51 @@ def continuation(op: SetupOperation) -> str:
 
 def launch(op: SetupOperation) -> Job:
     label = "Save settings" if isinstance(op.request, ApplySettings) else "Set up activity"
+    if isinstance(op.request, GuideSetup):
+        label = "Set up with WADE"
     return jobs.launch(op, label=label, subject=op.root.name)
+
+
+def verify_guide(op: SetupOperation, request: GuideSetup) -> None:
+    verify(op.root, op.common_dir)
+    current = personal.registration(op.common_dir)
+    if (current.alias if current else None) != op.alias or preferences.missing_revision(
+        op.root
+    ) != request.revision:
+        raise ConfigError(_CHANGED)
+
+
+def _guide(op: SetupOperation, request: GuideSetup) -> str | None:
+    verify_guide(op, request)
+    ask.adapter_for(request.choice)
+    chosen = ask.describe(request.choice)
+    jobs.show(
+        (
+            Fact(label="Repository", value=str(op.root)),
+            Fact(label="Assistant", value=chosen),
+            Fact(
+                label="Access",
+                value="The tool keeps its permissions and can send repository data "
+                "to its provider.",
+            ),
+            Fact(
+                label="Setup",
+                value="Finish the WADE skill session to review the draft before saving.",
+            ),
+        )
+    )
+    if not approval.confirm_action(f"Start guided setup with {chosen}?", continuation(op)):
+        raise jobs.DeclinedError("Cancelled. No assistant started.")
+    verify_guide(op, request)
+    job = jobs.current()
+    assert job
+    code = terminal.converse(
+        [sys.executable, "-I", "-m", "wade.services.setup_session", job.id], op.root
+    )
+    if code not in (0, 130):
+        raise ConfigError(f"The setup assistant exited with code {code}.")
+    verify_guide(op, request)
+    return preferences.guided_preview(op.common_dir, job.id)
 
 
 def perform(op: SetupOperation) -> str:
@@ -218,14 +295,20 @@ def perform(op: SetupOperation) -> str:
     verify(op.root, op.common_dir)
     if op.alias and not personal.registration(op.common_dir):
         raise ConfigError(_CHANGED)  # Removed since the click. No page could find this action.
-    if isinstance(op.request, ApplySettings):
+    if isinstance(op.request, ApplySettings | GuideSetup):
+        if isinstance(op.request, GuideSetup):
+            key = _guide(op, op.request)
+            if key is None:
+                return "Session ended without a matching proposal. Check Settings to continue."
+        else:
+            key = op.request.key
         facts: list[Fact] = []
 
         def show(text: str) -> None:
             facts.append(Fact(label="Changes" if facts else "Settings", value=text))
             jobs.show(tuple(facts))
 
-        if not preferences.apply(op.root, op.request.key, show):
+        if not preferences.apply(op.root, key, show):
             raise jobs.DeclinedError("Cancelled. Local settings unchanged.")
         return "Settings confirmed. Commit .wade.yml to share it with the team."
     change = _registering(op.root, op.request)

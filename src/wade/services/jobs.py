@@ -25,7 +25,7 @@ from wade.models.activity import Registration
 from wade.models.cockpit_ask import AskOperation
 from wade.models.cockpit_calendar import CalendarOperation
 from wade.models.cockpit_projects import AddOperation
-from wade.models.cockpit_settings import SetupOperation
+from wade.models.cockpit_settings import GuideSetup, SetupOperation
 from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.job import (
     Answer,
@@ -182,9 +182,9 @@ def local(request: Request) -> bool:
     """Settings on this computer need no network and move no delivery forward."""
     if isinstance(request, CalendarOperation):
         return request.action == "disconnect"
-    return isinstance(request, SetupOperation | AddOperation) or (
-        isinstance(request, AskOperation) and request.save
-    )
+    if isinstance(request, SetupOperation):
+        return not isinstance(request.request, GuideSetup)
+    return isinstance(request, AddOperation) or (isinstance(request, AskOperation) and request.save)
 
 
 def reads(job: Job) -> frozenset[Path]:
@@ -207,6 +207,8 @@ def _claims(request: Request) -> set[str]:
         return {"calendar"}  # Two sign-ins would replace each other's result.
     if isinstance(request, AddOperation):
         return {"repositories"}  # The second one would find a registry it did not show.
+    if isinstance(request, SetupOperation) and isinstance(request.request, GuideSetup):
+        return {"guided setup"}
     if isinstance(request, SetupOperation | TaskOperation | AskOperation):
         return set()
     owned = request.run_id if isinstance(request, JobRequest) else request.plan_id

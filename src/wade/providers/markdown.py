@@ -558,9 +558,11 @@ class MarkdownIssueProvider(AbstractTaskProvider):
         _, sections = self._load_sections()
         tasks: list[Task] = []
         exclude_set = set(exclude_labels or [])
+        parents = {s.meta.get("parent") for s in sections}
 
         for section in sections:
             task = _section_to_task(section)
+            task.is_parent = section.id in parents
 
             if state is not None and task.state != state:
                 continue
