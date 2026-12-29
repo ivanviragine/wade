@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.4.0](https://github.com/ivanviragine/wade/compare/v2.3.0...v2.4.0) (2026-12-29)
+
+
+### Features
+
+* **stats:** show cost sources in Smart stats and Ask WADE with Crossby 0.95.0 ([#700](https://github.com/ivanviragine/wade/issues/700)) ([3fc1e57](https://github.com/ivanviragine/wade/commit/3fc1e57dd64525bfc7c959d19c4a12d7190bef20))
+
 ## [2.3.0](https://github.com/ivanviragine/wade/compare/v2.2.1...v2.3.0) (2026-12-29)
 
 
