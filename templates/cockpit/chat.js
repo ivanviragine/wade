@@ -54,6 +54,9 @@ export function initChat(context) {
   const setup = $("#chat-tools");
   const fresh = $("#chat-new");
   const add = $("#chat-task");
+  const fromChanges = action("chat-starter", () => hint(
+    "Create a task for the work already done in this worktree. Summarize the changes and any evidence of testing."
+  ), icon("branch"), span("", "Draft task from changes"), icon("arrow"));
   const history = [];
   let page, choice, at, under, among, pending, settings, fixed, loading, available = [];
   let ready = false;
@@ -116,6 +119,7 @@ export function initChat(context) {
     if (page.subject) page.subject = [...page.subject].slice(0, 350).join("");
     const clear = action("close", () => {
       page = {name: "Workspace"};
+      fromChanges.hidden = true;
       $("#chat-context").replaceChildren();
       entry.focus();
     }, icon("close"));
@@ -125,7 +129,9 @@ export function initChat(context) {
       const row = rows.find(item => item.id === id);
       page.checkout = row?.id;
       page.project = row?.project || active.project;
+      fromChanges.hidden = !row;
     };
+    fromChanges.hidden = true;
     if (rows.length === 1) pick(rows[0].id);
     const label = rows.length === 1 ? "Read-only · " + rows[0].label
       : [page.name, page.subject, page.task, page.pr && "PR #" + page.pr].filter(Boolean).join(" · ");
@@ -273,7 +279,7 @@ export function initChat(context) {
       ready = true;
       $(".chat-foot").textContent = state.data.offline ? "Run wade ui online to chat."
         : !choice ? "Install Claude Code or Codex to chat here. You can still draft a task."
-        : "Sends this conversation, scoped work, attached file excerpts and your AI account limits to your assistant. Only you can create a task here.";
+        : "Sends this conversation, scoped work, attached file excerpts and your AI account limits to your assistant. WADE creates tasks after you review and confirm.";
       if (!pending) note.textContent = "";
     } catch {
       if (ticket !== loading) return;
@@ -344,7 +350,8 @@ export function initChat(context) {
       }
       if (reply.draft) task.set(reply.draft, false, marks[reply.draft.project] || null);
       note.textContent = "";
-      result.scrollIntoView({block: "start"});
+      if (reply.draft) $("#chat-draft").scrollIntoView({block: "end"});
+      else result.scrollIntoView({block: "start"});
     } catch (error) {
       restore();
       note.textContent = error.cause === "workflow" ? error.message : "No answer received. Check WADE and try again.";
@@ -377,6 +384,7 @@ export function initChat(context) {
   logo.alt = "";
   welcome.append(logo, el("h3", "", "Got some dirty work?"),
     muted("Ask about your work, find an AI tool with room left or capture a task while it’s fresh."),
+    fromChanges,
     ...[["today", "What should I pick up next?"], ["pr", "What’s waiting for my review?"],
       ["usage", "Which AI tool should I use next?"], ["task", "Draft a bug report", "Draft a bug report. I noticed "]]
       .map(([name, text, prompt]) => action("chat-starter", () => hint(prompt || text),

@@ -1210,6 +1210,12 @@ work. Repeat `wade repo add .` to replace the shortcut in your coding tools.
 
 #### Create a task from chat
 
+To record work you already did, open the worktree in **Today**, open
+**Ask WADE** and check the **Read-only** chip. Choose **Draft task from
+changes** or ask “Create a ClickUp task for what we did here.” Select
+**Send**. WADE uses the attached changes even without a linked task.
+Check the summary and any limits on what WADE could inspect.
+
 Try “File a bug in payments. Changing the theme resets my language.”
 WADE drafts a title and description. Say “add steps to reproduce” or
 use **Edit**. You can also select **New task** to write it yourself

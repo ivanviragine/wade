@@ -975,6 +975,12 @@ and verified readback. Offer a prefilled public GitHub form for WADE bugs
 even without a local WADE checkout. The developer checks privacy before
 opening the link and submits the report on GitHub.
 
+**Draft from the attached changes.** An unlinked worktree can supply the
+evidence for its own task. Use the same file reads for the shortcut and
+for ordinary questions. Keep the review button visible after a long reply.
+The existing Tasks job shows the destination and asks before writing, so
+the assistant needs no tracker credentials or checkout access.
+
 **Confirm a specific draft in a coding tool.** Like a status move, this
 trusts the assistant to ask and interpret the answer. Include this in
 the existing registration confirmation. A project previously registered
