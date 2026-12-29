@@ -22,6 +22,7 @@ from wade.models.ask_chat import (
     REQUEST,
     Busy,
     Draft,
+    Inspection,
     Lookup,
     Page,
     RecipeTools,
@@ -43,6 +44,7 @@ from wade.models.task import Complexity
 from wade.services import (
     account_limits,
     ask,
+    ask_worktree,
     cockpit_actions,
     cockpit_settings,
     daily,
@@ -209,7 +211,7 @@ def _recipes(
     return found
 
 
-def _work_page(page: Page, view: Daily) -> Page:
+def _work_page(page: Page, view: Daily) -> tuple[Page, Work | None]:
     """Use only work read by this conversation, even when the browser shows a wider view."""
     matches: dict[str, list[Work]] = {key: [] for key in page.work}
     for work in view.work:
@@ -221,12 +223,12 @@ def _work_page(page: Page, view: Daily) -> Page:
             work = found[0]
             return Page(
                 name="Work",
-                project=work.project,
+                project=page.project if page.checkout else work.project,
                 subject=daily_views.subject(work)[:350],
                 task=work.task.key.task_id if work.task else None,
                 pr=work.pr_number,
-            )
-    return Page(name="Work")
+            ), work
+    return Page(name="Work"), None
 
 
 def _chat_coverage(source: Coverage, view: Daily, today: Overview | None) -> Coverage:
@@ -298,9 +300,14 @@ def answer(
             "coverage": tuple(_chat_coverage(source, view, today) for source in summary.coverage)
         }
     )
-    page = _work_page(turn.page, view) if turn.page.name == "Work" else turn.page
+    page, work = _work_page(turn.page, view) if turn.page.name == "Work" else (turn.page, None)
+    tree = (
+        ask_worktree.attach(turn.page, work, projects, view.rules) if turn.page.checkout else None
+    )
     facts = turn.model_dump(mode="json", include={"question", "history", "draft"})
-    facts["page"] = page.model_dump(mode="json", exclude={"work"})
+    facts["page"] = page.model_dump(mode="json", exclude={"work", "checkout"})
+    if tree:
+        facts["worktree"] = tree.summary()
     facts["projects"] = sorted(projects)
     facts["today"] = summary.model_dump(mode="json", exclude_none=True)
     facts["recipes"] = _recipes(projects, page.project)
@@ -309,27 +316,49 @@ def answer(
         alias = page.project or (next(iter(projects)) if len(projects) == 1 else None)
         if alias and alias in projects:
             facts["stats"] = {alias: _stats(projects[alias], page.task)}
-    prompt = load_prompt_template("ask-chat.md") + "\n" + json.dumps(facts, ensure_ascii=False)
+    prompt = load_prompt_template("ask-chat.md")
+    if tree:
+        prompt += "\n" + load_prompt_template("ask-worktree.md")
+    prompt += "\n" + json.dumps(facts, ensure_ascii=False)
 
     def verify_scope() -> None:
         if projects != {item.alias: item for item in repo_groups.covered(scope)}:
             raise ConfigError("Your repositories changed meanwhile. Refresh, then ask again.")
+        if tree:
+            tree.verify()
 
-    verify_scope()
-    response = consult(turn.choice, prompt, Response, cancel)
-    if response.lookup and not cancel.is_set():
-        # Tasks can show every repository. Each of them then reads its own project tracker.
-        shown = page.project or response.lookup.project
-        on_tasks = page.project_tracker and response.lookup.project == shown
-        if response.lookup.project.startswith(("@stats/", "@pr-stats/")):
-            prompt += "\nLocal stats lookup "
-        else:
-            prompt += "\nProject tracker lookup " if on_tasks else "\nPersonal tracker lookup "
-        prompt += response.lookup.model_dump_json()
+    looked_up = False
+    rounds = 2 if tree else 0
+    while True:
         verify_scope()
-        prompt += "\nResult " + _lookup(response.lookup, projects, on_tasks=on_tasks)
-        verify_scope()
-        response = consult(turn.choice, prompt, Response, cancel)
+        response = consult(turn.choice, prompt, Inspection if rounds else Response, cancel)
+        if cancel.is_set():
+            raise ConfigError("Stopped.")
+        files = response.files if isinstance(response, Inspection) else ()
+        if not files and not response.lookup:
+            break
+        if response.lookup:
+            if looked_up:
+                break
+            looked_up = True
+            # Tasks can show every repository. Each reads its own project tracker.
+            shown = page.project or response.lookup.project
+            on_tasks = page.project_tracker and response.lookup.project == shown
+            if response.lookup.project.startswith(("@stats/", "@pr-stats/")):
+                prompt += "\nLocal stats lookup "
+            else:
+                prompt += "\nProject tracker lookup " if on_tasks else "\nPersonal tracker lookup "
+            prompt += response.lookup.model_dump_json()
+            verify_scope()
+            prompt += "\nResult " + _lookup(response.lookup, projects, on_tasks=on_tasks)
+        if tree and files:
+            rounds -= 1
+            prompt += "\nWorktree results " + json.dumps(
+                tree.inspect(files, cancel), ensure_ascii=False
+            )
+            prompt += f"\nFile requests remaining: {rounds} batches."
+    if tree:
+        tree.verify()
     if cancel.is_set():
         raise ConfigError("Stopped.")
     if not response.answer.strip() or len(response.answer) > 16000 or response.lookup:

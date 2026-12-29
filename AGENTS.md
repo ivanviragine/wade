@@ -181,6 +181,11 @@ preferences as jobs through `services/cockpit_ask.py`. Their records stay
 in the developer's home, because a conversation belongs to no repository.
 Native browser chat uses `services/ask_chat.py` and Crossby's structured
 read-only calls in temporary directories. Keep the transcript in the tab.
+For an attached worktree, resolve the selected live row from scoped Today
+data in `services/ask_worktree.py`. Verify the checkout and exclusions before
+each call. Send bounded evidence through WADE and keep the tool out of the
+checkout. Use the same repository's local rows for task progress in Tasks
+and Today, including checkpoints without a managed delivery.
 Use the same scoped evidence as Today, respect Tasks' project tracker and
 render model output as text. Only the developer answering the Tasks job's
 question can approve creation in the page. An in-tool creation uses the exact single-use project

@@ -178,6 +178,7 @@ class Share(Standing):
 class Card(Standing):
     key: str  # The page address. It selects nothing on the server.
     aliases: tuple[str, ...] = ()  # Its address before it gained a task or a PR.
+    checkouts: tuple[str | None, ...] = ()  # One per local row, when live.
     work: Work
     subject: str
     # For each repository that has a part of it and not all.

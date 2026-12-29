@@ -245,8 +245,12 @@ const ask = initChat((at = scope()) => {
     if (!card) return {name: "Work"};
     if (!covers(places(card.work), at)) return {name: "Work", project: card.work.project};
     const shown = cut(card, at);
+    const checkouts = shown.work.local.map(row => ({
+      id: card.checkouts?.[card.work.local.indexOf(row)], project: row.project,
+      label: row.project + " · " + (row.location.branch || row.location.head?.slice(0, 8) || "Detached"),
+    })).filter(row => row.id);
     return {name: "Work", project: nearby(shown.work, at)[0], subject: shown.subject,
-      work: [card.key, ...card.aliases].slice(0, 16)};
+      work: [card.key, ...card.aliases].slice(0, 16), checkouts};
   }
   if (page === "task" || page === "plan-task") return taskLinkMark(key, mark) === repoMark(key)
     ? {name: "Task", project: key, task: more, subject: title.textContent, project_tracker: true} : {name: "Task"};

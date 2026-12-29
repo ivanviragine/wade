@@ -11,7 +11,7 @@ import {takeAway} from "./editor.js";
 import {away, describe, jobButton, jobsFor, openJob, waits} from "./jobs.js";
 import {adoption, launcher, taskPicker} from "./launch.js";
 import {prose} from "./rich.js";
-import {apart, covers, deliveredBy, go, places, repoMark, seenBy, state, taskRepository, viewName, wholeCard} from "./state.js";
+import {apart, covers, deliveredBy, go, localStatus, places, repoMark, seenBy, state, taskRepository, viewName, wholeCard} from "./state.js";
 import {embed} from "./terminal.js";
 import {workFacts} from "./today.js";
 import {showReport} from "./usage.js";
@@ -708,7 +708,8 @@ function start(card) {
     ...(work.waiting_for.length && !staged && !said.includes("Waiting for") ? [muted("Waiting for " + work.waiting_for.join(", "))] : []),
   ];
   const title = staged || !choice ? null
-    : el("h2", "", choice.kind === "task" && options.length ? "Ready to start" : said);
+    : el("h2", "", choice.kind === "task" && options.length
+      ? localStatus(work.local.filter(row => options.some(c => c.project === row.project))) || "Ready to start" : said);
   if (!options.length && !plans.length && !notes.length && !title) return "";
   const panel = el("section", "panel panel-body", title, ...notes, choose);
   if (options.length || plans.length) {

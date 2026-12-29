@@ -1140,6 +1140,26 @@ one task or open queue for more detail. Each answer names the AI tool that
 wrote it, because it is that tool's opinion. What WADE shows about tasks, PRs
 and checks comes from code. Refresh Today for the latest evidence.
 
+When a task has a linked checkout, **Tasks** shows **In progress** or
+**Parked** for that repository. Choose **Open in Today** to see the branch,
+checkpoint and available actions. You can do this before starting a managed
+delivery. An existing link needs no further setup.
+
+To ask "What's in this worktree?", open the work in **Today**, then open
+**Ask WADE**. Check the **Read-only** chip before sending. If the work has
+several live checkouts, choose one. Sending a question with a worktree
+attached shares excerpts of local changes with the selected AI tool,
+including untracked files. WADE compares commits with a locally available
+base and separates staged and unstaged changes. The assistant can also ask
+WADE to list, search and read files in that checkout. Reads are bounded,
+so a large change may need a more specific follow-up.
+
+WADE applies the repository and personal exclusions. It skips ignored
+untracked files, private WADE state and Markdown trackers, and never follows
+file links. Exclude sensitive paths before attaching a worktree. Remove
+the chip to stop sharing files or start a new chat to clear earlier answers.
+Chat cannot modify files or run commands in the checkout.
+
 Inside a coding tool, use the ask shortcut above. It answers in the
 current conversation with the current model. Refresh an existing skill
 installation with `wade repo add .` and reload the tool.

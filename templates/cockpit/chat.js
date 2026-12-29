@@ -120,8 +120,22 @@ export function initChat(context) {
       entry.focus();
     }, icon("close"));
     clear.setAttribute("aria-label", "Remove page context");
-    const label = [page.name, page.subject, page.task, page.pr && "PR #" + page.pr].filter(Boolean).join(" · ");
-    $("#chat-context").replaceChildren(div("chat-chip", icon("link"), span("", label), clear));
+    const rows = page.checkouts || [];
+    const pick = id => {
+      const row = rows.find(item => item.id === id);
+      page.checkout = row?.id;
+      page.project = row?.project || active.project;
+    };
+    if (rows.length === 1) pick(rows[0].id);
+    const label = rows.length === 1 ? "Read-only · " + rows[0].label
+      : [page.name, page.subject, page.task, page.pr && "PR #" + page.pr].filter(Boolean).join(" · ");
+    const chip = div("chat-chip", icon("link"), span("", label), clear);
+    $("#chat-context").replaceChildren(chip);
+    if (rows.length > 1) {
+      const picker = select([["", "Choose a worktree"], ...rows.map(row => [row.id, row.label])], "", pick);
+      picker.setAttribute("aria-label", "Read-only worktree");
+      $("#chat-context").append(picker);
+    }
   }
 
   function choose(tool) {
@@ -259,7 +273,7 @@ export function initChat(context) {
       ready = true;
       $(".chat-foot").textContent = state.data.offline ? "Run wade ui online to chat."
         : !choice ? "Install Claude Code or Codex to chat here. You can still draft a task."
-        : "Sends this conversation, scoped work and your AI account limits to your assistant. Only you can create a task here.";
+        : "Sends this conversation, scoped work, attached file excerpts and your AI account limits to your assistant. Only you can create a task here.";
       if (!pending) note.textContent = "";
     } catch {
       if (ticket !== loading) return;
@@ -286,7 +300,8 @@ export function initChat(context) {
     if (!question || !choice || entry.disabled || changed()) return;
     pending = crypto.randomUUID().replaceAll("-", "");
     const marks = state.data?.marks || {};
-    const context = page.name === "Work" ? {name: page.name, project: page.project, work: page.work} : page;
+    const context = page.name === "Work"
+      ? {name: page.name, project: page.project, work: page.work, checkout: page.checkout} : page;
     const mark = at.kind === "all" ? state.data.registered : markOf(at);
     const input = {id: pending, action: "send", choice, ...scoped(at), mark, question, page: context, history: history.slice(-8),
       draft: task.value};

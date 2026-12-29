@@ -49,6 +49,33 @@ def local_stamp(state: Snapshot, paths: tuple[str, ...] | set[str]) -> str:
     return digest.hexdigest()
 
 
+def visible_patch(
+    root: Path,
+    options: tuple[str, ...],
+    include: Callable[[str], bool],
+    known: set[str],
+    *,
+    tracker_file: str | None = None,
+) -> tuple[list[str], bytes, bool]:
+    """Filter names before reading any patch. A literal path can also match descendants."""
+    raw = _read(root, *_DIFF, *options, "--name-only", "-z", "--")
+    names = set(raw.rstrip("\0").split("\0")) if raw else set()
+    visible = {name for name in names if name != tracker_file and include(name)}
+    hidden = names - visible
+    parents = {parent.as_posix() for name in hidden for parent in Path(name).parents}
+    allowed = sorted(visible - parents)
+    allowed = [p for p in allowed if p in known] + [p for p in allowed if p not in known][
+        : 128 - len(known)
+    ]
+    patch = _read_bytes(root, *_DIFF, *options, "--", *allowed) if allowed else b""
+    if tracker_file:
+        names.discard(tracker_file)
+    partial = (
+        len(allowed) != len(names) or b"Binary files " in patch or b"Subproject commit " in patch
+    )
+    return allowed, patch, partial
+
+
 def compare(
     state: Snapshot,
     revision: str,
@@ -78,24 +105,12 @@ def compare(
         parts.extend(chunk[:left])
 
     for options in (("--cached", base), ()):
-        raw = _read(root, *_DIFF, *options, "--name-only", "-z", "--")
-        names = set(raw.rstrip("\0").split("\0")) if raw else set()
-        if tracker_file:
-            names.discard(tracker_file)
-        visible = {name for name in names if include(name)}
-        hidden = names - visible
-        # A literal pathspec can also select descendants after a file becomes a directory.
-        allowed = sorted(
-            name for name in visible if not any(p.startswith(name + "/") for p in hidden)
+        allowed, patch, omitted = visible_patch(
+            root, options, include, paths, tracker_file=tracker_file
         )
-        allowed = [p for p in allowed if p in paths] + [p for p in allowed if p not in paths][
-            : 128 - len(paths)
-        ]
-        partial |= len(allowed) != len(names)
+        partial |= omitted
         paths.update(allowed)
         if allowed:
-            patch = _read_bytes(root, *_DIFF, *options, "--", *allowed)
-            partial |= b"Binary files " in patch or b"Subproject commit " in patch
             add((b"Index changes\n" if options else b"Unstaged changes\n") + patch)
     for change in state.changes:
         if change.status != "??" or change.path == tracker_file:

@@ -140,7 +140,12 @@ export function nearby(work, at = view) {
 // One about every repository names none, because that can be more tomorrow.
 export const holds = (aliases, at = view) => at.kind === "all"
   || Boolean(aliases?.every(name => aliasesOf(at).includes(name)));
-export const parked = work => work.local.some(row => row.checkpoint || row.delivery?.phase === "parked");
+const isParked = row => row.checkpoint || row.delivery?.phase === "parked";
+export const parked = work => work.local.some(isParked);
+export function localStatus(local) {
+  if (local.some(isParked)) return "Parked";
+  return local.some(row => row.snapshot || row.delivery) ? "In progress" : "";
+}
 export const failing = p => ["FAILURE", "ERROR"].includes(p.checks);
 
 const ORDER = ["you", "working", "started", "todo", "others", "done", "quiet", "earlier"];

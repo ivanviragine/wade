@@ -950,6 +950,24 @@ close without losing an answer. When its tab leaves, ask the assistant
 to stop. A second tab can stop a stranded reply by ID without receiving
 the conversation or interrupting a newer reply.
 
+**Inspect one attached checkout.** A task title, a branch name and a dirty
+flag cannot explain an implementation. A Work page with a single live
+checkout attaches it visibly. Multiple checkouts need a selection. Bind
+the selection to the repository, path, branch and HEAD from a fresh
+scoped reading. A removed chip or a missing live checkout grants no file
+reads. Recheck the registration, visibility and checkout between calls.
+Giving the tool a directory would bypass WADE's path exclusions. Instead,
+keep the temporary workspace and supply filtered Git evidence, then allow
+up to two batches of four read-only file queries. Keep evidence in memory.
+Prefer the delivery or PR base, then project settings and local default
+refs. Report a missing comparison when local Git cannot establish one.
+
+**Show personal progress on the task.** A link and a checkpoint already
+describe local work before a managed run exists. Use the repository's rows
+on the exact Today card for the Tasks badge and detail page. Open that
+card to continue. Another repository listing the same task can still
+start its own work.
+
 **Separate the page from the destination.** A problem seen in WADE while
 working on a client repository may belong in either tracker. Let the
 developer choose and edit the draft, then use the normal Tasks question

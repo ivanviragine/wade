@@ -8,7 +8,7 @@ import {begin, hold, launcher, load} from "./launch.js";
 import {swap} from "./place.js";
 import {prose} from "./rich.js";
 import {placeOptions} from "./scope.js";
-import {cardFor, cards, go, inView, only, opener, repoMark, repositories, state, strayed, taskLinkMark, viewMark} from "./state.js";
+import {cardFor, cards, go, inView, localStatus, only, opener, repoMark, repositories, state, strayed, taskLinkMark, viewMark} from "./state.js";
 
 const defaults = {filter: "", project: "", status: "", priority: "", due: "", kind: "", sort: "updated"};
 let shown = {};
@@ -290,12 +290,17 @@ function snooze(project, task, again, detail = false) {
   return [trigger, options, note];
 }
 
+// A shared task can already have a checkout in just one of its repositories.
+const localRows = (card, project) => card?.work.local.filter(row => row.project === project) || [];
+
 function taskRow(project, task, several, again) {
   const job = running({key: task.work});
+  const card = cardFor(task.work);
+  const status = localStatus(localRows(card, project));
   const open = opener("work task-columns", "task/" + taskPath(project, task.id),
     span("summary", span("work-title", task.title),
       span("meta", runningTag(job), several && span("repo", project), span("repo", task.label),
-        ...taskTags(task), cardFor(task.work) && tag("In Today", "teal"), ...labelTags(task.labels))),
+        ...taskTags(task), card && !job && tag(status || "In Today", status === "Parked" ? "amber" : "teal"), ...labelTags(task.labels))),
     taskStatus(task), task.priority ? priorityTag(task.priority) : span("task-empty", "—"),
     taskDate(task, true), taskDate(task, false), icon("right"));
   return div("row task-line", open, ...snooze(project, task, again));
@@ -320,7 +325,9 @@ export function taskPage(alias, id, mark = taskLinkMark(alias)) {
 function drawTask({project, tracker, task, url, body, depends_on: needs, target}) {
   heading(task.title);
   const card = cardFor(task.work);
-  const busy = card?.work.local.some(row => row.project === project && row.delivery);
+  const local = localRows(card, project);
+  const busy = local.some(row => row.delivery);
+  const status = localStatus(local);
   const next = el("section", "panel panel-body");
   const today = tone => action(tone, () => go("work/" + card.key), icon("today"), "Open in Today");
   const plan = () => action("secondary", () => go("plan-task/" + taskPath(project, task.id)), icon("plans"), "Plan first");
@@ -329,14 +336,21 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target}
     div("between", el("h2", "", away(job) ? "WADE is working on it" : job.label), runningTag(job)),
     muted("WADE is already working on this task."), div("actions", jobButton(job, "primary", "Open", icon("arrow"))),
   ];
-  const idle = () => [
-    el("h2", "", busy ? "WADE is delivering this task" : target ? "Ready to start" : "This task is closed"),
-    ...busy ? [div("actions", today("primary"))]
-      : !target ? [muted("Reopen it in the tracker to work on it.")]
-        : [launcher(target, JSON.stringify([project, repoMark(project), task.id]), "Start task", "primary", plan()),
-          muted("WADE shows the plan, tools and checks first. Nothing starts before you approve it.")],
-    ...card && !busy ? [div("actions", today("text-button"))] : [],
-  ];
+  const idle = () => {
+    if (busy || (target && status)) return [
+      el("h2", "", busy && status !== "Parked" ? "WADE is delivering this task" : status),
+      ...local.filter(row => row.snapshot || row.checkpoint).map(({location}) =>
+        muted(location.branch || "Detached at " + location.head?.slice(0, 8))),
+      div("actions", today("primary")),
+    ];
+    return [
+      el("h2", "", target ? "Ready to start" : "This task is closed"),
+      ...target ? [launcher(target, JSON.stringify([project, repoMark(project), task.id]), "Start task", "primary", plan()),
+        muted("WADE shows the plan, tools and checks first. Nothing starts before you approve it.")]
+        : [muted("Reopen it in the tracker to work on it.")],
+      ...card ? [div("actions", today("text-button"))] : [],
+    ];
+  };
   let live;
   update = () => {
     const job = running({key: task.work});

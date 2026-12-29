@@ -64,6 +64,132 @@ def setup(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(api, "ask", Mock(side_effect=AssertionError("unexpected provider call")))
 
 
+def test_attached_worktree_reads_the_selected_checkout_and_only_visible_files(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git = test_daily.git
+    git("branch", "-M", "main")
+    (project / ".wade.yml").write_text("exclude:\n  paths: ['private/**']\n")
+    (project / "common.py").write_text("def retry_limit(): return 42\n")
+    (project / ".gitignore").write_text("ignored\n")
+    git("add", ".gitignore", "common.py")
+    git("commit", "-qm", "Library")
+    base = git("rev-parse", "HEAD")
+    tree = project.parent / "feature"
+    git("worktree", "add", "-qb", "feature/V6", str(tree))
+    (project / "common.py").write_text("wrong checkout\n")
+    monkeypatch.chdir(tree)
+    cli("link", "007")
+    (tree / "retry.py").write_text("committed_retry = 1\n")
+    (tree / "private").mkdir()
+    (tree / "private/data").write_text("hidden_retry = 99\n")
+    git("add", "retry.py", "private")
+    git("commit", "-qm", "Start")
+    (tree / "retry.py").write_text("staged_retry = 2\n")
+    git("add", "retry.py")
+    (tree / "retry.py").write_text("unstaged_retry = 3\n")
+    (tree / "check.py").write_text("new_retry = 4\n")
+    (tree / "ignored").write_text("ignored_retry = 5\n")
+    (tree / ".env").write_text("env_retry = 6\n")
+    (tree / "link").symlink_to(project / "common.py")
+    (tree / "tasks.md").write_text("private_retry = 7\n")
+    cli("park")
+    before = git("status", "--porcelain")
+    ask = Mock(
+        side_effect=[
+            reply(
+                files=[
+                    {"kind": "search", "value": "retry", "start": 1},
+                    {"kind": "list", "value": "", "start": 1},
+                    {"kind": "read", "value": "link", "start": 1},
+                    {"kind": "read", "value": "../repo/common.py", "start": 1},
+                ]
+            ),
+            reply(
+                files=[
+                    {"kind": "read", "value": "common.py", "start": 1},
+                    {"kind": "diff", "value": "retry.py", "start": 1},
+                ],
+                lookup={"project": "demo", "task": "007"},
+            ),
+            reply(),
+        ]
+    )
+    monkeypatch.setattr(api, "ask", ask)
+    with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.attended = True
+        cards = tab.post("/api/today").raise_for_status().json()["cards"]
+        [card] = [c for c in cards if c["work"]["task"] and c["work"]["local"]]
+        page = {
+            "name": "Work",
+            "project": "demo",
+            "work": [card["key"]],
+            "checkout": card["checkouts"][0],
+        }
+        tab.post("/api/chat", json=TURN | {"page": page}).raise_for_status()
+    first, second, last = [call.args[0] for call in ask.call_args_list]
+    facts = json.loads(first.prompt.splitlines()[-1])
+    assert facts["page"]["task"] == "007"
+    proof = facts["worktree"]
+    assert proof["branch"] == "feature/V6" and proof["merge_base"] == base
+    assert "+committed_retry" in proof["committed"]["patch"]
+    assert "+staged_retry" in proof["staged"]["patch"]
+    assert "+unstaged_retry" in proof["unstaged"]["patch"]
+    assert "new_retry" in proof["untracked"]["check.py"]
+    assert "retry_limit" not in first.prompt and "retry_limit" in second.prompt
+    assert second.prompt.count('"Unavailable"') == 2
+    assert "Only after timeout" in last.prompt and "def retry_limit()" in last.prompt
+    for request in (first, second, last):
+        assert not request.readable_dirs and not request.workspace.path.exists()
+        assert str(project.parent) not in request.prompt
+        for hidden in (
+            "hidden_retry",
+            "ignored_retry",
+            "private_retry",
+            "wrong checkout",
+            "env_retry",
+            "Confidential",
+        ):
+            assert hidden not in request.prompt
+    assert before == git("status", "--porcelain")
+    assert "staged_retry" not in test_daily.files()
+
+
+def test_chat_rejects_stale_or_mismatched_worktrees(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli("link", "007")
+    cli("park")
+    with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.attended = True
+        cards = tab.post("/api/today").raise_for_status().json()["cards"]
+        [card] = [c for c in cards if c["work"]["local"]]
+        page = {
+            "name": "Work",
+            "project": "demo",
+            "work": [card["key"]],
+            "checkout": card["checkouts"][0],
+        }
+        for wrong in (
+            {"work": []},
+            {"checkout": "a" * 16},
+            {"checkout": str(project)},
+            {"name": "Settings"},
+        ):
+            assert tab.post("/api/chat", json=TURN | {"page": page | wrong}).status_code == 400
+
+        def switch(*args: object, **kwargs: object) -> api.AskResult:
+            test_daily.git("switch", "-qc", "other")
+            return reply(files=[{"kind": "read", "value": "README.md", "start": 1}])
+
+        ask = Mock(side_effect=switch)
+        monkeypatch.setattr(api, "ask", ask)
+        for _ in range(2):
+            result = tab.post("/api/chat", json=TURN | {"page": page})
+            assert result.status_code == 400 and "worktree" in result.json()["message"]
+        ask.assert_called_once()
+
+
 def test_chat_distinguishes_saved_github_coverage_from_connectivity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
