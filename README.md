@@ -1673,7 +1673,7 @@ review inputs, panel retry costs, decisions and disagreements when available.
 
 #### Subscription estimates
 
-With a Crossby build supporting `--estimate-members`, put your actual plan
+Crossby 0.94.0 adds the `--estimate-members` export. Put your actual plan
 figures in a personal JSON file. For example, if you attribute 40 percent
 of a $20 fee to tracked Codex usage for this exact period, use
 
