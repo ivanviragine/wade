@@ -626,6 +626,24 @@ def test_results_stay_visible_beside_many_actions_and_leave_nothing_behind(
     assert not left
 
 
+def test_page_can_save_an_entire_requirements_diff(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    project = personal.by_alias("client")
+    question = Question(kind="confirm", text="Use this plan?", details="a" * 1_100_000)
+    job = Job(
+        project="client",
+        label="Review changes",
+        subject="Plan",
+        common=project.common_dir,
+        request=JobRequest(kind="start", registration=project),
+        question=question,
+    )
+    jobs.save(job)
+    assert jobs.load(job.common, job.id).question == question
+
+
 def test_an_agent_can_run_a_page_job(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
     test_delivery_status.register(monkeypatch)
     project = personal.by_alias("client")

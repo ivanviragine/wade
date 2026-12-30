@@ -138,7 +138,7 @@ def run(
 
 
 def run_project_command(
-    command: str | list[str], *, cwd: Path, timeout: float
+    command: str | list[str], *, cwd: Path, timeout: float | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Stop the command and its children together. Only project strings need a shell."""
     args = ["/bin/sh", "-c", command] if isinstance(command, str) else command

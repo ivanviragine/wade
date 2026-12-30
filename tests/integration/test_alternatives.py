@@ -211,8 +211,9 @@ def test_no_automatic_pick_after_refusal_or_failure(
     assert "Use B" in pick.call_args.args[1][1]
     assert not host.pull
     monkeypatch.setattr(approval, "can_confirm", lambda: False)
-    assert "Resume to choose without new calls" in invoke("resume", "42")
-    assert not host.pull and pick.call_count == 1
+    pending = invoke("resume", "42")
+    assert "Use B" in pending and "WADE_DECISION=" in pending
+    assert not host.pull and pick.call_count == 1 and host.review.call_count == 2
     monkeypatch.setattr(approval, "can_confirm", lambda: True)
     pick.return_value = 1
     assert "Ready for review" in invoke("resume", "42")

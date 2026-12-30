@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 from collections.abc import Iterator
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
@@ -31,7 +32,6 @@ from wade.utils.filelock import file_lock
 _RUNS = ("delivery", "runs")
 _PLANS = ("delivery", "plans")
 _REVIEWS = ("delivery", "published")
-_MAX_RUN = 8 * 1024 * 1024
 
 
 class DeliveryError(ValueError):
@@ -40,7 +40,9 @@ class DeliveryError(ValueError):
 
 def load(common: Path, run_id: str) -> Run:
     try:
-        raw = safe_state.read_state_file_strict(common, _RUNS, run_id + ".json", max_bytes=_MAX_RUN)
+        raw = safe_state.read_state_file_strict(
+            common, _RUNS, run_id + ".json", max_bytes=sys.maxsize
+        )
         run = Run.model_validate_json(raw)
     except (safe_state.StateFileError, ValidationError):
         raise DeliveryError(f"Cannot read delivery {run_id}. Check the saved record.") from None
@@ -82,7 +84,7 @@ def plan(common: Path, plan_id: str) -> PlanRun | None:
         raise DeliveryError("Use the plan ID printed by wade plan.")
     try:
         raw = safe_state.read_state_file_strict(
-            common, _PLANS, plan_id + ".json", max_bytes=_MAX_RUN
+            common, _PLANS, plan_id + ".json", max_bytes=sys.maxsize
         )
         data = json.loads(raw)
         if not isinstance(data, dict):
@@ -148,12 +150,13 @@ def save(run: Run | PlanRun) -> None:
     run.updated = datetime.now(UTC)
     if run.controller is None:
         run.job = None
+    data = _encode(run)
     if not safe_state.atomic_write_state_file(
         run.common,
         _PLANS if isinstance(run, PlanRun) else _RUNS,
         run.id + ".json",
-        _encode(run),
-        max_bytes=_MAX_RUN,
+        data,
+        max_bytes=len(data),
     ):
         raise DeliveryError(
             "Cannot save delivery progress. Check the Git directory and disk space."
@@ -278,7 +281,7 @@ def _claim_here(run: Run, *, resume: bool) -> Run:
 
 def _read_budget(home: Path, key: str) -> PublishedReview | None:
     try:
-        raw = safe_state.read_state_file_strict(home, _REVIEWS, key, max_bytes=_MAX_RUN)
+        raw = safe_state.read_state_file_strict(home, _REVIEWS, key, max_bytes=sys.maxsize)
         return PublishedReview.model_validate_json(raw)
     except safe_state.StateFileError as exc:
         if isinstance(exc.__cause__, FileNotFoundError):
@@ -427,8 +430,6 @@ def pr_budget(
             if not existing:
                 budget = budget.model_copy(update={"reports": (*budget.reports, report)})
         data = budget.model_dump_json().encode()
-        if len(data) > _MAX_RUN or not safe_state.atomic_write_state_file(
-            home, _REVIEWS, key, data
-        ):
+        if not safe_state.atomic_write_state_file(home, _REVIEWS, key, data, max_bytes=len(data)):
             raise DeliveryError("Could not record the PR review allowance.")
         return budget

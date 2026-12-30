@@ -128,6 +128,7 @@ def offer(plan: PlanRun, drafts: bool, *, preview: bool = False) -> PlanOffer:
             plan.publication.offer = plan.publication.offer.model_copy(
                 update={"content": gates.digest(plan.bundle.model_dump_json(), plan.scope_digest)}
             )
+            planning.save_refresh(plan, continuation(plan, drafts))
         return plan.publication.offer
     if not plan.bundle or not plan.tasks:
         raise DeliveryError("Submit a plan before publishing it.")
@@ -181,8 +182,16 @@ def offer(plan: PlanRun, drafts: bool, *, preview: bool = False) -> PlanOffer:
             raise DeliveryError(
                 f"{proposal.base} uses a different tracker. Check the publication destination."
             )
-        if "plan_review" in config.project.required_reviews and not plan.recipe.plan_review:
-            raise DeliveryError(f"{proposal.base} requires plan review. Choose a reviewed recipe.")
+        if "plan_review" in config.project.required_reviews:
+            if not plan.recipe.plan_review:
+                raise DeliveryError(
+                    f"{proposal.base} requires plan review. Choose a reviewed recipe."
+                )
+            if not preview and not planning.reviewed(plan):
+                raise DeliveryError(
+                    f"{proposal.base} requires review of the updated plan. "
+                    f"Continue with {continuation(plan, drafts)}."
+                )
         if len(proposal.title) > 256:
             raise DeliveryError(f"Shorten the task title in {name} before publishing.")
         estimate = task.complexity if task and existing and task.complexity else proposal.complexity

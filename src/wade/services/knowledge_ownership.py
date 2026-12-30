@@ -15,7 +15,6 @@ from wade.git import knowledge as git_knowledge
 from wade.git import repo as git_repo
 from wade.models.knowledge import KnowledgeActor
 from wade.models.run import Run
-from wade.services import approval
 from wade.services.delivery import records
 from wade.services.knowledge_settings import knowledge_settings
 from wade.utils.filelock import file_lock
@@ -74,10 +73,6 @@ def parked_delivery(root: Path, context: KnowledgeActor) -> Run:
         raise ValueError(
             "Park the owning delivery and close its writer before editing tracked knowledge. "
             "Workers can leave pending observations with wade knowledge feedback."
-        )
-    if not approval.can_confirm():
-        raise approval.NeedsTerminalError(
-            "Run this command in a separate terminal in the parked checkout."
         )
     candidate.inspect(run)
     return run

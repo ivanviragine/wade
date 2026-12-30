@@ -35,7 +35,8 @@ def test_worktree_and_all_repo_sessions_keep_their_context(
     cli("ask", "--all", "--tool", "codex", "Question")
     options = builder.call_args.kwargs
     assert launch.call_args.kwargs["cwd"] == Path.home() / ".wade" / "ask"
-    assert options["trusted_dirs"] == [str(project)]
+    assert options["trusted_dirs"] is None
+    assert str(project) in options["instructions"]
     assert options["initial_message"] == "Question" and "Question" not in options["instructions"]
 
 

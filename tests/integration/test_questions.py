@@ -125,6 +125,37 @@ def discussion(host: Host, monkeypatch: pytest.MonkeyPatch) -> Discussion:
     return issue
 
 
+def test_large_launch_approval_survives_resume(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    park(host, monkeypatch)
+    run = host.saved()
+    large = "changed requirement" * 500_000
+    run.approvals[0] = run.approvals[0].model_copy(update={"description": large})
+    records.save(run)
+    assert host.saved().approvals[0].description == run.approvals[0].description
+
+
+def test_parked_question_accepts_a_local_answer_without_a_terminal(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tag = park(host, monkeypatch)
+    monkeypatch.setattr(approval, "can_confirm", lambda: False)
+    assert f"--question-id {tag} --answer" in invoke("resume", "42")
+    stale = invoke("resume", "42", "--question-id", "earlier", "--answer", "Skip", code=1)
+    assert "question changed" in stale
+    fake_writer(host.root, monkeypatch, 'printf "%s" "$*" > ../prompt')
+    invoke(
+        "resume",
+        "--repo",
+        str(host.saved().checkout),
+        "--question-id",
+        tag,
+        "--answer",
+        "Retry exactly once",
+    )
+    assert "Retry exactly once" in (host.root.parent / "prompt").read_text()
+    assert host.saved().scope_question is None
+
+
 @pytest.mark.parametrize("lost", [False, True])
 def test_tagged_reply_reaches_writer_and_review_but_grants_no_permission(
     host: Host, discussion: Discussion, monkeypatch: pytest.MonkeyPatch, lost: bool
@@ -321,7 +352,8 @@ def test_local_status_offers_the_next_step_without_reading_or_sharing_replies(
         message = invoke("resume", "42", "--repo", "client", "--ask", "alex")
         continuation = ["wade", "resume", "42", "--repo", str(host.saved().checkout)]
         assert shlex.join([*continuation, "--ask", "alex"]) in message
-        assert shlex.join(continuation) in invoke("resume", "42", "--repo", "client")
+        answer = ["wade", "resume", "--repo", str(host.saved().checkout), "--question-id", tag]
+        assert shlex.join([*answer, "--answer"]) in invoke("resume", "42", "--repo", "client")
         assert not discussion.comments
     invoke("resume", "42", "--ask", "alex")
     discussion.comments.append(note("U", f"{tag} Confidential answer"))

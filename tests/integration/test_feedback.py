@@ -18,6 +18,7 @@ from wade.models.recipe import AcceptedPlan
 from wade.models.run import Finding, ReviewReport
 from wade.providers import delivery as github
 from wade.services import approval, task_status
+from wade.services.approval import confirm_action
 from wade.services.delivery import records, steps
 
 host = test_delivery.host
@@ -161,8 +162,9 @@ def test_selected_feedback_round_trip_and_report_preserve_budget(
         assert [i["id"] for i in preview["items"]] == ["T1", "T2", "T3", "report/local/1"]
         assert preview["remaining"] == 0 and "saved" not in preview
         context.setattr(approval, "can_confirm", lambda: False)
-        terminal = invoke("feedback", "--recipe", "feature")
-        assert "separate terminal" in terminal and "--recipe feature" in terminal
+        context.setattr(approval, "confirm_action", confirm_action)
+        terminal = invoke("feedback", "--recipe", "feature", code=1)
+        assert "WADE_DECISION=" in terminal and "--recipe feature" in terminal
         assert "Check local report" not in invoke("resume", "--pr", "107", "--json")
     host.prompt.assert_not_called()
     assert host.saved().id == saved.id
@@ -354,6 +356,20 @@ def test_dispute_only_does_not_change_pr(
     assert original["reviews"][-1]["disputed"] == 1
     assert not original["reviews"][-1]["revised"]
     assert not reviews.writes and not host.review.called
+
+
+def test_conversation_approval_follows_the_exact_feedback(
+    host: Host, reviews: Conversations, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(approval, "can_confirm", lambda: False)
+    monkeypatch.setattr(approval, "confirm_action", confirm_action)
+    fake_writer(host.root, monkeypatch, "touch ../wrong-launch")
+    pending = invoke(*ARGS, code=1).split("WADE_DECISION=")[1].split()[0]
+    reviews.items[0]["comments"]["nodes"][0]["body"] = "A different request"
+    monkeypatch.setenv("WADE_DECISION", pending)
+    updated = invoke(*ARGS, code=1)
+    assert "WADE_DECISION=" in updated and pending not in updated
+    assert not (host.root.parent / "wrong-launch").exists()
 
 
 def test_approval_rechecks_selection(host: Host, reviews: Conversations) -> None:

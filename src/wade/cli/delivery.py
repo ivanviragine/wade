@@ -17,7 +17,7 @@ from wade.services.delivery.adoption import Offer, existing_work
 from wade.services.delivery.handoff import submit
 from wade.services.delivery_preview import preview
 from wade.services.project_setup import SETUP_ERRORS
-from wade.ui.console import literal
+from wade.ui.console import literal, literal_lines
 
 
 def submit_cmd(
@@ -57,7 +57,7 @@ def submit_cmd(
                 responses=feedback.parse(fixed or [], dispute or []),
             )
     except SETUP_ERRORS as exc:
-        typer.echo(literal(str(exc)), err=True)
+        typer.echo(literal_lines(str(exc)), err=True)
         raise typer.Exit(1) from None
     if as_json:
         typer.echo(result.model_dump_json())
@@ -66,7 +66,7 @@ def submit_cmd(
 
 
 def display_reply(result: Reply) -> None:
-    message = "\n".join(literal(line) for line in result.message.split("\n"))
+    message = literal_lines(result.message)
     typer.echo(f"{result.kind} · {message}")
 
 
@@ -191,7 +191,7 @@ def run_task(
             )
         )
     except SETUP_ERRORS as exc:
-        typer.echo(literal(str(exc)), err=True)
+        typer.echo(literal_lines(str(exc)), err=True)
         raise typer.Exit(1) from None
 
 
@@ -284,5 +284,5 @@ def adopt_cmd(
                 adopted=offer,
             )
     except SETUP_ERRORS as exc:
-        typer.echo(literal(str(exc)), err=True)
+        typer.echo(literal_lines(str(exc)), err=True)
         raise typer.Exit(1) from None

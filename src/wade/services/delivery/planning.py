@@ -138,13 +138,24 @@ def existing(path: Path, identity: str) -> PlanRun:
     return result
 
 
+def save_refresh(plan: PlanRun, command: str | None) -> None:
+    """Publish reopens the plan for each CLI answer. Keep each accepted change."""
+    if not command or records.controller_alive(plan):
+        return  # The active planner or publisher saves its own progress.
+    with file_lock(plan.common / ".wade" / plan.id, create_parent=False):
+        saved = existing(plan.root, plan.id)
+        if saved.updated != plan.updated or records.controller_alive(saved):
+            raise DeliveryError("The plan changed or is in use. Check progress before retrying.")
+        records.save(plan)
+
+
 def check_documents(plan: PlanRun, target: DeliveryTarget, command: str | None = None) -> None:
     """Refresh only documents on this base and keep the proposal itself."""
     for i, item in enumerate(plan.tasks):
         if item.base != target.base:
             continue
         current = requirements.refresh(plan.root, target, item.requirements)
-        if current != item.requirements:
+        if requirements.version("", current) != requirements.version("", item.requirements):
             changes = requirements.changes(item.requirements, current)
             if not approval.confirm_action(
                 f"Updated {item.filename} links.\n{changes}\nKeep this plan?",
@@ -154,6 +165,7 @@ def check_documents(plan: PlanRun, target: DeliveryTarget, command: str | None =
             updated = item.model_copy(update={"requirements": current})
             plan.tasks = (*plan.tasks[:i], updated, *plan.tasks[i + 1 :])
             plan.permission = None
+            save_refresh(plan, command)
 
 
 def update_brief(plan: PlanRun, target: DeliveryTarget, command: str | None = None) -> bool:
@@ -185,6 +197,8 @@ def update_brief(plan: PlanRun, target: DeliveryTarget, command: str | None = No
         raise DeliveryError("Requirements left unchanged. The plan is preserved.")
     plan.brief, plan.requirements, plan.scope_digest = brief, docs, digest
     plan.permission = None
+    if not plan.publication:
+        save_refresh(plan, command)
     return True
 
 
@@ -257,6 +271,14 @@ def reviewed(plan: PlanRun) -> bool:
     )
 
 
+def _requires_review(plan: PlanRun) -> bool:
+    bases = {plan.target.base, *(item.base for item in plan.tasks)}
+    return any(
+        "plan_review" in resolve_target(plan.root, explicit=base).config.project.required_reviews
+        for base in bases
+    )
+
+
 def _review(plan: PlanRun) -> str | None:
     """Return blockers, an empty string on success or None while waiting for a round."""
     choice = plan.recipe.plan_review
@@ -273,7 +295,10 @@ def _review(plan: PlanRun) -> str | None:
         previous
         and previous.head == digest
         and previous.assessment
-        and (previous.outcome == "succeeded" or previous.continued)
+        and (
+            previous.outcome == "succeeded"
+            or (previous.incomplete and not previous.retry_requested)
+        )
         and previous.explanation == plan.explanation
         and previous.base == plan.target.revision
         and previous.scope == requirements.plan_scope(plan)
@@ -328,11 +353,26 @@ def _review(plan: PlanRun) -> str | None:
     problems = [f.description for f in result.findings if f.blocking]
     if attempt.incomplete:
         details = "\n".join(f.description for f in result.findings)
+        if _requires_review(plan):
+            attempt.retry_requested = True
+            records.save(plan)
+            raise DeliveryError(
+                f"{result.summary}. {details}\nThis project requires a complete plan review. "
+                "Resume to retry with the saved plan."
+            )
         if not attempt.continued and not approval.confirm_action(
-            f"{result.summary}. {details}\nContinue this plan without review credit? "
-            "Decline to retry on resume.",
+            approval.bound(
+                f"{result.summary}. {details}\nContinue this plan without review credit? "
+                "Decline to retry on resume.",
+                digest,
+                attempt.scope,
+                attempt.base,
+                attempt.id,
+            ),
             continuation(plan),
         ):
+            attempt.retry_requested = True
+            records.save(plan)
             raise DeliveryError(f"{result.summary}. Resume to retry.")
         attempt.continued = True
         plan.permission = None  # A preapproved publication was for a reviewed plan.
@@ -430,7 +470,16 @@ def run_local(
     if plan.inline:
         raise DeliveryError("This plan belongs to a delivery. Continue with " + continuation(plan))
     if plan.phase == "ready" and not supplied:
-        return plan
+        # A partial panel or changed requirements can leave a ready plan
+        # without the review its destination requires. Reuse the proposal.
+        if (
+            plan.publication
+            or not plan.recipe.plan_review
+            or reviewed(plan)
+            or not _requires_review(plan)
+        ):
+            return plan
+        plan.phase = "submitted"
     if not resume:
         if plan.options:
             comitia.executable()

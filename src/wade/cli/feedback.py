@@ -9,11 +9,11 @@ import typer
 
 from wade.cli.delivery import display_preview, display_reply
 from wade.models.run import FeedbackItem
-from wade.services import approval, continuity
+from wade.services import continuity
 from wade.services.delivery import coordination, feedback, flow
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui import prompts
-from wade.ui.console import literal
+from wade.ui.console import literal, literal_lines
 
 
 def _label(item: FeedbackItem) -> str:
@@ -98,7 +98,7 @@ def feedback_cmd(
         if recipe:
             target.extend(["--recipe", recipe])
         command = shlex.join(["wade", "feedback", *target, *(["--edit"] if edit else [])])
-        if not approval.can_confirm() or (edit and not prompts.is_tty()):
+        if edit and not prompts.is_tty():
             typer.echo("Continue in a separate terminal with " + literal(command))
             return
         if edit:
@@ -137,5 +137,5 @@ def feedback_cmd(
             )
         )
     except SETUP_ERRORS as exc:
-        typer.echo(literal(str(exc)), err=True)
+        typer.echo(literal_lines(str(exc)), err=True)
         raise typer.Exit(1) from None

@@ -208,6 +208,7 @@ def test_explicit_merge_policy_uses_references_even_on_default_branch(
     assert ("task update" in invoke("today")) == (mode != "off")
     assert not writes
     task_status.preapproved(host.saved(), "merged")
+    host.prompt.assert_not_called()
     assert writes == (["42"] if mode == "automatic" else [])
 
 
@@ -460,8 +461,8 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
     options = () if mode in ("standard", "off_page", "automatic", "same_status") else ("--edit",)
     output = invoke("implement", "PAY-142", *options)
     assert "published" in output and "PRIVATE TOKEN" not in output
-    question = host.prompt.call_args_list[0].args[0]
-    assert all(call.args[0].startswith("Move ") for call in host.prompt.call_args_list[1:])
+    host.prompt.assert_called_once()
+    question = host.prompt.call_args.args[0]
     saved = host.saved()
     assert saved.phase == "published" and saved.pr == PR
     assert saved.preview.key.task_id == "42" and saved.preview.custom_id == "PAY-142"

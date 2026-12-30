@@ -45,7 +45,6 @@ from wade.utils import safe_state
 _JOBS = ("delivery", "jobs")
 _REQUESTS = ("delivery", "job-requests")
 _TICKETS = ("delivery", "job-terminals")
-_LIMIT = 1024 * 1024
 _MATERIAL = 4_500_000  # Imported plans can be larger than any record.
 _STARTING = timedelta(seconds=20)
 _KEEP = timedelta(days=7)
@@ -83,17 +82,15 @@ def save(job: Job) -> None:
     # An older WADE can still read a record that uses none of the newer fields.
     # A settings change has a required alias that can be null.
     data = job.model_dump_json(exclude_none=not isinstance(job.request, SetupOperation)).encode()
-    if len(data) > _LIMIT:
-        raise JobError("This action has too much information to save. Try a smaller selection.")
     if not safe_state.atomic_write_state_file(
-        job.common, _JOBS, _name(job.id), data, max_bytes=_LIMIT
+        job.common, _JOBS, _name(job.id), data, max_bytes=len(data)
     ):
         raise JobError("Cannot save this action. Check the Git directory and disk space.")
 
 
 def load(common: Path, job_id: str) -> Job:
     try:
-        raw = safe_state.read_state_file_strict(common, _JOBS, _name(job_id), max_bytes=_LIMIT)
+        raw = safe_state.read_state_file_strict(common, _JOBS, _name(job_id), max_bytes=sys.maxsize)
         job = Job.model_validate_json(raw)
     except (safe_state.StateFileError, ValidationError):
         raise JobError("Cannot read this action. Refresh to see the current work.") from None

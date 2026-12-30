@@ -802,9 +802,7 @@ def preapproved(run: Run, when: StatusEvent) -> str:
             link = associations.current(state.checkout)
             if link and ((link.task and link.task.key != key) or (link.pr and link.pr != run.pr)):
                 raise PersonalError("Delivery conflicts with a personal link.")
-            if when != "started":
-                _delivered(run, merged=when == "merged", draft=when == "draft")
-            elif not run.prepared or run.phase != "preparing":
+            if when == "started" and (not run.prepared or run.phase != "preparing"):
                 raise PersonalError("This launch has already advanced.")
             task = _read(project, tracker, rules, key.task_id, resolve_dependencies=True)
             target = daily_views.transition(task, tracker, when)
@@ -821,18 +819,10 @@ def preapproved(run: Run, when: StatusEvent) -> str:
                 )
             ):
                 return " No tracker change needed or eligible."
-            if not approval.confirm_action(
-                f"Move {key.provider} {key.scope!r} task {daily_views.task_name(task)!r} "
-                f"({task.title!r}) "
-                f"from {task.current_status!r} to {target!r}?",
-                daily_views.command(project.alias, task, target, run.pr.number if run.pr else None),
-            ):
-                return " Kept the current task status."
-            current = _read(project, tracker, rules, key.task_id, resolve_dependencies=True)
-            if current != task.model_copy(update={"observed_at": current.observed_at}):
-                raise PersonalError("The tracker changed during confirmation.")
             if when != "started":
                 _delivered(run, merged=when == "merged", draft=when == "draft")
+            # The launch explicitly listed this task, event and destination.
+            # All three have just been checked against the live tracker.
             observed = _apply(
                 Change(
                     project=project,
