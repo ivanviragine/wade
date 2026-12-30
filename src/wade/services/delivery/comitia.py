@@ -316,19 +316,25 @@ def _run(
                 runtime.finish(plan, attempt)
 
 
-def _last_review(plan: PlanRun) -> ComitiaReview | None:
-    return next(
-        (
-            a.comitia
-            for a in reversed(plan.attempts)
-            if a.stage == "plan_review"
-            and a.comitia
-            and a.comitia.approved_via
-            and a.comitia.status in ("done", "partial")
-            and not a.comitia.carried
-        ),
-        None,
-    )
+def _last_review(attempts: list[Attempt]) -> ComitiaReview | None:
+    """Pair the usable native --prior with the latest cumulative open findings."""
+    carried: ComitiaReview | None = None
+    for attempt in reversed(attempts):
+        panel = attempt.comitia
+        if (
+            attempt.stage != "plan_review"
+            or not panel
+            or not panel.approved_via
+            or panel.status not in ("done", "partial")
+        ):
+            continue
+        if panel.carried:
+            carried = carried or panel
+            continue
+        if carried:
+            return panel.model_copy(update={"findings": carried.findings, "carried": True})
+        return panel
+    return None
 
 
 def _pending(receipt: ComitiaReview) -> bool:
@@ -363,14 +369,7 @@ def recover(plan: PlanRun, command: str) -> None:
     attempt.outcome = "running"
     if receipt.version != 2:
         receipt.status = "awaiting_report"
-    previous = next(
-        (
-            a.comitia
-            for a in reversed(plan.attempts[:-1])
-            if a.comitia and receipt.prior and a.comitia.run_id == receipt.prior
-        ),
-        None,
-    )
+    previous = _last_review(plan.attempts[:-1]) if receipt.prior else None
     try:
         result = _report(plan.checkout, executable(), receipt, previous)
     except DeliveryError as exc:
@@ -404,13 +403,21 @@ def review(plan: PlanRun, digest: str, number: int) -> Assessment:
     ]
     if plan.explanation:
         content.append("Planner response\n\n" + plan.explanation)
+    previous = _last_review(plan.attempts)
+    if previous and previous.carried:
+        content.append(
+            "Open findings from earlier reviews\n"
+            + "\n".join(
+                f"{f.id} · {f.title}\n{f.detail}" for f in previous.findings if f.status == "open"
+            )
+        )
     return _run(
         plan,
         choice.profile,
         "\n\n".join(content),
         head=digest,
         number=number,
-        previous=_last_review(plan),
+        previous=previous,
     )
 
 

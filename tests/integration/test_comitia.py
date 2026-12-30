@@ -327,6 +327,22 @@ def test_an_incomplete_followup_cannot_erase_a_previous_blocker(
     assert "--prior 83" not in (panel / "calls").read_text()
 
 
+def test_followup_retains_new_findings_without_using_a_carried_native_prior(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PANEL_RESULT", "blocking")
+    invoke("plan", "--issue", "42", "--from", file(host))
+    resume = ("plan", "--resume", saved(host).id, "--from")
+    monkeypatch.setenv("PANEL_RESULT", "second")
+    out = invoke(*resume, file(host, PLAN + "\nSecond attempt.\n"))
+    assert "Need a backup" in out and "Need a rollback" in out
+    monkeypatch.setenv("PANEL_RESULT", "fixed")
+    out = invoke(*resume, file(host, PLAN + "\nFix F1.\n"), code=1)
+    assert "account for each finding" in out and not saved(host).accepted
+    assert "Need a backup" in (panel / "84.input").read_text()
+    assert "--prior 83" not in (panel / "calls").read_text()
+
+
 def test_delivery_shows_the_recovered_attempt_once(
     host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

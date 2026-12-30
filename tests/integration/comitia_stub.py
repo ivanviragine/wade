@@ -78,6 +78,16 @@ if action in ("check", "run"):
                 status="resolved" if mode == "fixed" else "open",
             )
         )
+    if mode == "second":
+        findings.append(
+            dict(
+                id="F2",
+                title="Need a backup",
+                detail="Back up first.",
+                severity="blocker",
+                status="open",
+            )
+        )
     differences = [
         dict(topic="Timeout", positions=[{"participant": "one", "position": "Too short"}])
     ]
@@ -85,7 +95,7 @@ if action in ("check", "run"):
         **common,
         run=run,
         status="partial"
-        if mode in ("partial", "dropped", "partial empty", "v2 partial")
+        if mode in ("partial", "dropped", "partial empty", "v2 partial", "second")
         else "done",
         approved_via="the terminal",
         material=[str(material)],
