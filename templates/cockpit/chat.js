@@ -182,7 +182,10 @@ export function initChat(context) {
       try {
         sessionStorage.setItem("ask-" + started.id, JSON.stringify(started));
       } catch { /* Session storage is optional. */ }
-      if (entry.value !== sent || pending !== read) return;
+      if (entry.value !== sent || pending !== read) {
+        note.textContent = "Terminal started. Find it under Running.";
+        return;
+      }
       session = started;
       entry.value = "";
       dialog.close();

@@ -134,7 +134,7 @@ def test_piped_consent_does_not_change_the_board(
     e2e_repo: Path, mock_gh_cli: MockGhCli, project_board: Path
 ) -> None:
     result = _run(["board", "sync", "--apply", "--json"], e2e_repo, input_text="y\n")
-    assert result.returncode != 0 and "separate terminal" in result.stderr
+    assert result.returncode != 0 and "WADE_DECISION" in result.stderr
     assert not json.loads(mock_gh_cli["state_file"].read_text())["projects"]["writes"]
 
 

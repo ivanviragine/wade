@@ -327,6 +327,10 @@ def test_plan_accepts_the_same_conversational_decision(
     monkeypatch.setattr(approval, "confirm_action", confirm_action)
     monkeypatch.setattr(approval, "can_confirm", lambda: False)
     answer = invoke(*args, code=1).split("WADE_DECISION=")[1].split()[0]
+    file(host, PLAN + "Additional acceptance criteria.\n")
+    monkeypatch.setenv("WADE_DECISION", answer)
+    assert "WADE_DECISION" in invoke(*args, code=1)
+    file(host)
     monkeypatch.setenv("WADE_DECISION", answer)
     host.review.return_value = response(BLOCK)
     invoke(*args)

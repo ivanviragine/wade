@@ -690,7 +690,7 @@ def test_standalone_board_mutations_require_an_operator_even_with_apply() -> Non
     with patch("wade.services.project_service._github_hostname", return_value="github.com"):
         with (
             patch("wade.services.approval.can_confirm", return_value=False),
-            pytest.raises(ProjectError, match="separate terminal"),
+            pytest.raises(ValueError, match="WADE_DECISION"),
         ):
             execute(request, provider=provider, project_config=config)
         assert provider.writes == []

@@ -362,8 +362,8 @@ def update(source: Project, number: str, file: Path | None, comment: str | None)
         body = file.read_text(encoding="utf-8")
         if not body.strip():
             raise ValueError("The replacement body is empty.")
-        action += f"\nCurrent body: {literal(before.body)}"
-        action += f"\nReplace the whole body with {literal(body)}"
+        action += f"\nCurrent body: {before.body!r}"
+        action += f"\nReplace the whole body with {body!r}"
         if source.config.provider.name != ProviderID.MARKDOWN:
             action += (
                 "\nA simultaneous remote edit could be overwritten. Use --comment to add a note."

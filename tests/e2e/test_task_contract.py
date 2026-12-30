@@ -32,7 +32,7 @@ def test_read_list_and_approval_are_bound_to_the_same_repository(
     assert task["number"] == "21" and task["title"] == "Fix retry limit"
     assert task["body"] == "Body" and task["labels"] == ["urgent"] and task["state"] == "open"
     refused = _run(["task", "update", "21", "--comment", "Hi"], tracker, input_text="y\n")
-    assert refused.returncode != 0 and "separate terminal" in refused.stderr
+    assert refused.returncode != 0 and "WADE_DECISION" in refused.stderr
     assert not any(
         command[:2] == ["issue", "comment"] for command in _read_gh_log(mock_gh_cli["log_file"])
     )
@@ -42,7 +42,7 @@ def test_read_list_and_approval_are_bound_to_the_same_repository(
 def test_create_update_and_readback(tracker: Path, mock_gh_cli: MockGhCli) -> None:
     args = ["task", "create", "--title", "New task", "--body", "Description"]
     denied = _run(args, tracker)
-    assert denied.returncode and "separate terminal" in denied.stderr
+    assert denied.returncode and "WADE_DECISION" in denied.stderr
     result = _run(args, tracker, confirmed=True)
     assert result.returncode == 0, result.stderr
     new = json.loads(mock_gh_cli["state_file"].read_text())["issues"]["22"]

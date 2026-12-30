@@ -390,7 +390,9 @@ def run_local(
         _verify(plan)
         # A new run allocates its checkout only after approval. Bind a replay to
         # the project and brief instead of that invocation's random directory.
-        location = f"a new checkout of {plan.root} (brief {plan.scope_digest[:12]})"
+        supplied_text = plan.bundle.model_dump_json() if plan.bundle else None
+        work = gates.digest(plan.scope_digest, supplied_text)
+        location = f"a new checkout of {plan.root} (inputs {work[:16]})"
         question = (
             f"Plan on {plan.target.base} with {plan.recipe.name} in {location}, "
             "run the displayed plan review and keep the result locally?"
