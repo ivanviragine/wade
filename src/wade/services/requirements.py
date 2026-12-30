@@ -272,6 +272,19 @@ def material(brief: str, documents: Requirements) -> str:
     return "\n\n".join([brief, *(f"{summary(d)}\n{d.content}".strip() for d in documents)])
 
 
+def _snapshot(document: Requirement) -> str:
+    """Large documents keep their original bytes in the saved copy."""
+    if document.content or not document.path:
+        return document.content
+    try:
+        data = document.path.read_bytes()
+        if hashlib.sha256(data).hexdigest() == document.version:
+            return data.decode()
+    except (OSError, UnicodeError):
+        pass
+    return ""
+
+
 def changes(before: Requirements, after: Requirements) -> str:
     """Show the actual change, including gaps, without redisplaying a newly excluded file."""
     old = {d.source: d for d in before}
@@ -284,17 +297,19 @@ def changes(before: Requirements, after: Requirements) -> str:
         if not left or not right or left.gap or right.gap:
             lines.append(f"{name} · {right.gap or 'now available' if right else 'removed'}")
             continue
-        if not left.content or not right.content:
+        old_text, new_text = _snapshot(left), _snapshot(right)
+        before_lines, after_lines = old_text.splitlines(), new_text.splitlines()
+        if not old_text or not new_text or before_lines == after_lines:
             lines.append(f"{summary(left)} → {summary(right)}")
             continue
         lines.extend(
             difflib.unified_diff(
-                left.content.splitlines(),
-                right.content.splitlines(),
+                before_lines,
+                after_lines,
                 fromfile=summary(left),
                 tofile=summary(right),
                 n=1,
                 lineterm="",
             )
         )
-    return "\n".join(lines)[:2500]
+    return "\n".join(lines)

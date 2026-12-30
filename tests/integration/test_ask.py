@@ -170,6 +170,23 @@ def test_native_session_can_read_dirty_work_and_an_external_file(
     assert not (other / ".agents").exists()
 
 
+@pytest.mark.parametrize(
+    ("tool", "question"), [("codex", ""), ("codex", "Draft a task"), ("copilot", "Draft a task")]
+)
+def test_all_repositories_keep_instructions_and_native_permissions(
+    project: Path, monkeypatch: pytest.MonkeyPatch, tool: str, question: str
+) -> None:
+    cli("repo", "add", "--as", "ui")
+    fake_writer(project, monkeypatch, 'printf "%s\\n" "$@" > "$HOME/args"')
+    tools = project.parent / "tools"
+    (tools / "claude").rename(tools / tool)
+    cli("ask", "--tool", tool, "--all", *([question] if question else []))
+    args = (Path.home() / "args").read_text()
+    assert "ask --json" in args and str(project) in args
+    assert args.count("Draft a task") == int(bool(question))
+    assert "--sandbox" not in args.splitlines()
+
+
 def test_the_earlier_name_and_saved_default_still_work(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

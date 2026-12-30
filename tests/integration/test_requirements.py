@@ -13,7 +13,8 @@ from tests.integration import test_delivery, test_delivery_status, test_planning
 from tests.integration.delivery_project import PASS, fake_writer, git
 from tests.integration.test_delivery import SUBMIT, Host, change_base, invoke, response
 from wade.models.activity import Exclusions, Registration, Registry
-from wade.services import personal, requirements
+from wade.services import approval, personal, requirements
+from wade.services.approval import confirm_action
 from wade.services.delivery import records
 from wade.services.delivery_preview import preview
 
@@ -83,6 +84,16 @@ def test_preview_reads_the_named_blob_even_from_an_edited_checkout(host: Host) -
     assert not host.review.called and not host.prompt.called
 
 
+def test_newline_only_changes_show_both_versions(host: Host) -> None:
+    link(host)
+    change_base(host, "policy.md", DOCUMENT)
+    before = preview(host.root, "42").requirements
+    change_base(host, "policy.md", DOCUMENT.rstrip())
+    after = preview(host.root, "42").requirements
+    diff = requirements.changes(before, after)
+    assert requirements.summary(before[0]) in diff and requirements.summary(after[0]) in diff
+
+
 def test_unavailable_documents_do_not_disappear_or_trigger_a_download(host: Host) -> None:
     link(
         host,
@@ -114,6 +125,9 @@ def test_large_documents_are_accessible_and_exclusions_still_apply(host: Host) -
     (doc,) = preview(host.root, "42").requirements
     assert not doc.content and not doc.gap and doc.path
     assert doc.path.read_text() == "x" * (96 * 1024 + 1)
+    change_base(host, "policy.md", "x" * (96 * 1024 + 1) + "\nNew instruction")
+    latest = preview(host.root, "42").requirements
+    assert "+New instruction" in requirements.changes((doc,), latest)
     change_base(host, "policy.md", "excluded-note-sentinel")
     personal.save_registry(
         Registry(
@@ -197,6 +211,64 @@ def test_a_changed_link_offers_reuse_with_the_current_requirements(host: Host) -
     current = json.loads(invoke("implement", "42", "--use-brief", "--preview", "--json"))
     assert current["requirements"][0]["version"] == hashlib.sha256(REVISED.encode()).hexdigest()
     assert not current["requirements"][0]["content"] and not host.mutations
+
+
+@pytest.mark.parametrize("publish", [True, False])
+def test_conversation_can_finish_after_requirements_change(
+    host: Host, monkeypatch: pytest.MonkeyPatch, publish: bool
+) -> None:
+    change_base(host, "policy.md", DOCUMENT)
+    if publish:
+        content = (
+            test_planning.PLAN
+            + "\n## Base Branch\nintegration\n\n## Requirements\n[PRD](policy.md)\n"
+        )
+        invoke("plan", "--from", test_planning.file(host, content), "--base", "trunk")
+        command = ("plan", "--resume", test_planning.saved(host).id, "--publish")
+    else:
+        link(host)
+        invoke("plan", "--issue", "42", "--from", test_planning.file(host))
+        command = ("implement", "42")
+    change_base(host, "policy.md", REVISED)
+    fake_writer(host.root, monkeypatch, "touch ../launched")
+    monkeypatch.setattr(approval, "confirm_action", confirm_action)
+    monkeypatch.setattr(approval, "can_confirm", lambda: False)
+    changed = invoke(*command, code=1)
+    assert "confirmed network failure" in changed
+    decision = changed.split("WADE_DECISION=")[1].splitlines()[0]
+    assert shlex.split(decision)[1:] == ["wade", *command]
+    monkeypatch.setenv("WADE_DECISION", decision.split()[0])
+    if publish:
+        pending = invoke(*command, code=1)
+        assert "Keep this plan?" not in pending
+        monkeypatch.setenv("WADE_DECISION", pending.split("WADE_DECISION=")[1].split()[0])
+        assert "Published" in invoke(*command)
+    else:
+        assert "Start " in changed and "parked" in invoke(*command)
+        marker = host.root.parent / "launched"
+        assert marker.exists()
+        fake_writer(host.root, monkeypatch, "touch ../resumed")
+        invoke("resume", "42")
+        assert (host.root.parent / "resumed").exists()
+
+
+def test_required_review_can_follow_changed_publication_inputs(host: Host) -> None:
+    config = (host.root / ".wade.yml").read_text()
+    change_base(
+        host,
+        ".wade.yml",
+        config.replace("project:\n", "project:\n  required_reviews: [plan_review]\n"),
+    )
+    link(host)
+    change_base(host, "policy.md", DOCUMENT)
+    invoke("plan", "--issue", "42", "--from", test_planning.file(host))
+    plan = test_planning.saved(host)
+    change_base(host, "policy.md", REVISED)
+    command = ("plan", "--resume", plan.id, "--publish")
+    assert "requires review of the updated plan" in invoke(*command, code=1)
+    assert "Published" in invoke(*command)
+    assert test_planning.saved(host).accepted["PLAN.md"].reviewed
+    assert host.review.call_count == 2
 
 
 def test_accept_revised_plan_in_place_with_work_preserved(

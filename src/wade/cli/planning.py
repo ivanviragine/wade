@@ -22,7 +22,7 @@ from wade.services.delivery import (
 )
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui import prompts
-from wade.ui.console import literal
+from wade.ui.console import literal, literal_lines
 
 
 def read_input(files: list[Path], explanation: str = "") -> PlanInput:
@@ -188,5 +188,5 @@ def plan_v2(
     except SETUP_ERRORS as exc:
         if session:
             _progress(session.plan)
-        typer.echo(literal(str(exc)), err=True)
+        typer.echo(literal_lines(str(exc)), err=True)
         raise typer.Exit(1) from None

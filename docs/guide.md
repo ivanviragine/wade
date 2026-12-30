@@ -88,8 +88,9 @@ If the task, linked requirements or selected files change, WADE shows
 the differences. You can accept the changes or keep the work as it is.
 Changes to timestamps alone need no answer. A closed task or open dependency
 is a warning. A reviewer typo can be corrected or skipped for this run.
-WADE asks again at the point of pushing, merging, deleting a checkout or
-changing a task status. Declining a push keeps the verified commit local.
+WADE asks before pushing, merging, deleting a checkout or making a manual
+status change. One launch approval covers the automatic task moves it lists.
+Declining a push keeps the verified commit local.
 
 You can start with read access. WADE checks write permission on the actual
 GitHub destination at publication. If you need access, your verified work
@@ -450,7 +451,9 @@ An open blocker keeps the proposal editable. A revised plan uses the
 specific earlier Comitia run and spends another full round. A refusal
 spends no round. If Comitia returns a partial report, review its findings and choose
 whether to proceed or retry. Continuing applies to this plan and run only.
-The saved plan still shows the incomplete review. If reading a finished panel fails,
+The saved plan still shows the incomplete review. If a destination requires a
+complete review, resume to retry the panel with the saved plan before writing
+or publishing. If reading a finished panel fails,
 resume the plan to retrieve the report without starting a new review.
 Inspect the saved result and disagreements with `wade plan --resume PLAN_ID --preview`.
 A design discussion alone gives no review credit. Reusing an accepted
@@ -545,7 +548,12 @@ If the writer needs clarification, keep the question with the work.
 wade park --question 'Should the initial call count as a retry?'
 wade resume 42 --ask alex  # optional, preview a comment on the linked GitHub issue
 wade resume 42             # use a verified reply, answer locally or leave parked
+wade resume 42 --answer "Retry once"  # supply the local answer directly
 ```
+
+The suggested answer command includes the question tag so a delayed reply
+won't answer a replacement question. Add `--offline` to save your answer
+without starting the writer.
 
 Parking is local. Posting needs your confirmation, including the exact
 question, recipient and issue. Only the question goes into the comment.
@@ -1121,6 +1129,10 @@ Use `--tool` to skip saving and try a tool with its own defaults. Add
 `--model` or `--effort` to override them. Without `--tool`, overrides
 apply to the saved choice for one session. To replace that choice, run
 `wade config ask --tool TOOL` with the options you want to keep.
+Claude Code and Codex receive WADE's instructions even when the session
+opens idle. For other tools, include a question so WADE can send those
+instructions with your opening message.
+
 In the cockpit, select **Ask WADE** on any page or press **⌘K** / **Ctrl+K**.
 Drag the left edge to resize the drawer. With that edge focused, use the
 arrow keys, Home or End. Phones use the full width.
@@ -1580,9 +1592,8 @@ For a writer you started from the CLI, choose **Open terminal** to join the
 same session. **Detach**, reload or close the tab and return later. When the
 writer exits, **View checkpoint** opens the saved work.
 
-Running work from the page needs macOS or Linux and a server that you started
-in your own terminal. A server started by an agent or with redirected input
-shows commands to copy instead, and cannot answer a waiting question. With
+Running work from the page needs macOS or Linux. The page can answer
+questions even when an agent started the server without a terminal. With
 `--offline`, you can still save settings and register a repository. Deliveries
 show commands to copy, and one that is already running can be watched or
 stopped, not moved forward. Until a repository is registered, its actions are

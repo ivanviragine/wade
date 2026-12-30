@@ -275,7 +275,7 @@ wheels = [
 [[package]]
 name = "crossby"
 version = "0.96.1"
-source = { git = "https://github.com/ivanviragine/crossby?branch=crossby-limits-cleanup#854c2baef74262b1b5fcf608a629a7d80140a7b8" }
+source = { git = "https://github.com/ivanviragine/crossby?branch=crossby-limits-cleanup#e1241d629935915f7165bd8214141ac6ca223b08" }
 dependencies = [
     { name = "jsonschema" },
     { name = "pexpect", marker = "sys_platform != 'win32'" },

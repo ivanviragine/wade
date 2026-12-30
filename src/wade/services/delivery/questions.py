@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -143,8 +144,6 @@ def answer(run: Run) -> Reply | None:
     question = run.scope_question
     if not question:
         return None
-    if not approval.can_confirm():
-        return Reply(kind="parked", message=f"{question.text} Answer in a separate terminal.")
     text = None
     source = "local developer"
     prompts.note(question.text)
@@ -166,10 +165,33 @@ def answer(run: Run) -> Reply | None:
         except SETUP_ERRORS as exc:
             text = None
             prompts.note(f"Cannot verify a current reply. {exc}")
+    if not text and not approval.can_confirm():
+        command = shlex.join(
+            ["wade", "resume", "--repo", str(run.checkout), "--question-id", question.tag]
+        )
+        return Reply(kind="parked", message=f'{question.text} Answer with {command} --answer "..."')
     if not text:
         text = prompts.input_prompt("Answer here or leave blank to stay parked", allow_empty=True)
     if not text.strip():
         return Reply(kind="parked", message=f"Question saved. {preparation.resume_command(run)}")
+    _record_answer(run, source, text)
+    return None
+
+
+def answer_locally(run: Run, text: str, tag: str | None) -> None:
+    """Record the user's answer in the same parked checkout as the terminal prompt."""
+    question = run.scope_question
+    if not question or not text.strip():
+        raise DeliveryError("Supply an answer to a parked question.")
+    with _parked(run):
+        if run.scope_question != question or (tag is not None and tag != question.tag):
+            raise DeliveryError("The question changed. Read it before answering.")
+        _record_answer(run, "local developer", text)
+
+
+def _record_answer(run: Run, source: str, text: str) -> None:
+    question = run.scope_question
+    assert question
     context = load_prompt_template("scope-answer.md").format(
         question=question.text, source=source, answer=text.strip()
     )
@@ -177,4 +199,3 @@ def answer(run: Run) -> Reply | None:
     run.scope_question = None
     run.next_action = run.submission.explanation if run.submission and run.submission.park else None
     records.save(run)
-    return None

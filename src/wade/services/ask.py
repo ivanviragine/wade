@@ -385,8 +385,13 @@ def converse(
     if registered is not None:
         os.environ[personal.ASK_REGISTRY_ENV] = registered
     try:
-        # The command inherits the user's permission profile. Supplying a linked
-        # Git path to the command builder would select a Codex sandbox preset.
+        # Codex turns trusted_dirs into a forced workspace-write sandbox.
+        # Give it the locations and leave access to the user's own profile.
+        if choice.tool == AIToolID.CODEX and roots:
+            instructions += "\nRegistered folders:\n" + "\n".join(roots)
+            roots = []
+        if question and not adapter.session_instruction_args(instructions):
+            question = f"{instructions}\n\n{question}"
         command = adapter.build_launch_command(
             trusted_dirs=roots or None,
             initial_message=question or None,

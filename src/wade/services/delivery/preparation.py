@@ -265,18 +265,23 @@ def _after_launch(run: Run, continuation: str) -> bool:
 
 def authorize(run: Run, continuation: str) -> bool:
     """The preview covers this exact checkout, branch, recipe and disclosed actions."""
+    unavailable = run.preview.unavailable_reviewers
     _correct_reviewers(run)
-    request = run.preview
-    if request.plan_change:
-        if not approval.confirm_action(request.plan_change, continuation):
-            return False
-        run.preview = bind_plan(request)
+    change = run.preview.plan_change
+    if change:
+        run.preview = bind_plan(run.preview)
         run.methods = methods(run.root, run.preview)
-    current_task(run, request.target)
+    current_task(run, run.preview.target)
     request = run.preview
     runtime.preflight(request, run.root)
     destination = f"update PR #{run.pr.number}" if run.pr else "open a ready PR"
     extra = " ".join(task_status.describe(request, action) + "." for action in run.status_actions)
+    if (
+        unavailable
+        and not request.unavailable_reviewers
+        and not (prompts.is_tty() or prompts.remote())
+    ):
+        extra += " Skip unverified reviewers: " + ", ".join(unavailable) + "."
     if pair := request.recipe.alternatives:
         extra += (
             f" Compare two parallel proposals from {pair[0].tool} and {pair[1].tool} "
@@ -329,7 +334,8 @@ def authorize(run: Run, continuation: str) -> bool:
         request_review=run.request_review,
         evidence=hashlib.sha256(run.model_dump_json().encode()).hexdigest(),
         description=(
-            f"Start {request.recipe.name} on {run.branch} in {run.checkout}, run the listed "
+            (change + "\n" if change else "")
+            + f"Start {request.recipe.name} on {run.branch} in {run.checkout}, run the listed "
             f"checks and internal reviews, then ask before pushing to {destination} "
             f"into {request.target.base}?"
             + (
@@ -347,9 +353,14 @@ def authorize(run: Run, continuation: str) -> bool:
     )
     if extra:
         plain += " " + (extra.replace(copied, "", 1) if copied else extra).strip()
+    if change:
+        plain = f"{change}\n{plain}"
     jobs.on_branch(run.branch)
     shown = approval.bound(
         question.description,
+        request.plan.content if request.plan else None,
+        run.feedback.model_dump_json() if run.feedback else None,
+        run.instructions,
         request.target.revision,
         request.target.config_digest,
         request.scope_digest,
@@ -423,7 +434,7 @@ def prepare(run: Run) -> None:
         run.setup_in_progress = True
         records.save(run)
         try:
-            result = process.run_project_command(command, cwd=run.checkout, timeout=900)
+            result = process.run_project_command(command, cwd=run.checkout)
         except (process.CommandError, subprocess.TimeoutExpired) as exc:
             raise DeliveryError(f"Setup could not finish {command!r} in {run.checkout}.") from exc
         if result.returncode:

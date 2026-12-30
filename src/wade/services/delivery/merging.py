@@ -18,6 +18,7 @@ from wade.services import approval, continuity, task_status
 from wade.services.delivery import alternatives, coordination, preparation, publication
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import SETUP_ERRORS, resolve_target
+from wade.ui import prompts
 from wade.utils.filelock import file_lock
 from wade.utils.safe_state import state_file_present
 
@@ -172,21 +173,31 @@ def remove_checkout(run: Run, *, continuation: str, recheck: bool = False) -> st
     coordination.verify(run, _cleanup_health(run))
     ignored = _checkout_files(run)
     stamp = candidate.ignored_stamp(run.checkout, ignored)
-    warning = " Ignored files changed." if recheck else ""
+    # A repeated CLI invocation starts without the transient recheck notice.
+    # Keep the question stable for the same file stamp.
+    warning = ""
+    if recheck:
+        if approval.can_confirm():
+            warning = " Ignored files changed."
+        else:
+            prompts.note("Ignored files changed.")
     if ignored:
         # Keep a dependency tree readable at the prompt, but compare every file.
         if len(ignored) <= 20:
-            warning = f" Also removes ignored paths {', '.join(map(repr, ignored))}."
+            warning += f" Also removes ignored paths {', '.join(map(repr, ignored))}."
         else:
             paths = sorted(
                 {name.split("/", 1)[0] + "/" if "/" in name else name for name in ignored}
             )
-            warning = (
+            warning += (
                 f" Also removes {len(ignored)} ignored files in {', '.join(map(repr, paths))}."
             )
     if not approval.confirm_action(
-        f"Remove clean task checkout {run.checkout} and its local branch {run.branch} "
-        f"at {run.head}?{warning} Keep the remote branch and run history.",
+        approval.bound(
+            f"Remove clean task checkout {run.checkout} and its local branch {run.branch} "
+            f"at {run.head}?{warning} Keep the remote branch and run history.",
+            stamp,
+        ),
         continuation,
         f"Remove the local copy of this merged work?{warning} "
         "The branch on GitHub and the history stay.",

@@ -87,6 +87,10 @@ def resume_cmd(
     pr: int | None = typer.Option(None, "--pr", min=1, help="Linked pull request number."),
     repo: str | None = typer.Option(None, "--repo", help="Registered alias or checkout path."),
     branch: str | None = typer.Option(None, "--branch", help="Saved branch or detached commit."),
+    answer: str | None = typer.Option(None, "--answer", help="Answer the parked question locally."),
+    question_id: str | None = typer.Option(
+        None, "--question-id", help="Match a saved question tag."
+    ),
     ask: str | None = typer.Option(
         None, "--ask", metavar="LOGIN", help="Preview a parked question for one GitHub user."
     ),
@@ -110,6 +114,10 @@ def resume_cmd(
     from wade.cli.delivery import display_preview, display_reply
     from wade.services.delivery import ci, controller, coordination, flow, plan_drafts, records
 
+    if question_id is not None and answer is None:
+        raise typer.BadParameter("Use --question-id with --answer.", param_hint="--question-id")
+    if answer is not None and (as_json or ask is not None or work is not None or update or fix_ci):
+        raise typer.BadParameter("Use --answer with the parked task or PR.", param_hint="--answer")
     if offline and (ask is not None or work is not None or update or fix_ci):
         raise typer.BadParameter(
             "Use --offline without --ask, --work, --update or --fix-ci.", param_hint="--offline"
@@ -143,6 +151,13 @@ def resume_cmd(
             if path.is_dir()
             else (None, None)
         )
+        if answer is not None:
+            from wade.services.delivery import questions
+
+            if not run:
+                raise continuity.ContinuityError("No managed writer with a parked question here.")
+            questions.answer_locally(run, answer, question_id)
+            typer.echo("Answer saved locally.")
         if run:
             budget = records.saved_budget(run)
             if as_json:

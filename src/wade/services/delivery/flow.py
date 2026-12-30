@@ -366,10 +366,4 @@ def resume(run: Run, *, ask: str | None = None, current: Pull | None = None) -> 
         return Reply(kind="published", message=message)
     if run.phase == "decision" and run.reply and not approval.can_confirm():
         return gates.decision(run, run.reply.question) if run.reply.question else run.reply
-    if not approval.can_confirm() and not records.busy(run):
-        return Reply(
-            kind="parked",
-            message=f"{run.checkout} · {(run.next_action or run.phase).rstrip('.')}. "
-            f"Continue with {preparation.resume_command(run)}.",
-        )
     return controller.resume(run, close)

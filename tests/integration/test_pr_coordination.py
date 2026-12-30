@@ -945,6 +945,41 @@ def test_edited_ignored_file_during_confirmation_prevents_removal(
     assert local.read_text() == "new"
 
 
+@pytest.mark.parametrize("during", [False, True])
+def test_cleanup_rechecks_ignored_content_between_conversation_answers(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch, during: bool
+) -> None:
+    run = deliver(site, monkeypatch)
+    test_delivery_status.merge(site.host)
+    with (run.common / "info/exclude").open("a") as stream:
+        stream.write("\n.env.local\n")
+    local = run.checkout / ".env.local"
+    local.write_text("old")
+    monkeypatch.setattr(approval, "confirm_action", REAL_CONFIRM)
+    monkeypatch.setattr(approval, "can_confirm", REAL_CAN_CONFIRM)
+    command = (*MERGE, "--cleanup")
+    first = invoke(*command).split("WADE_DECISION=")[1].split()[0]
+    if during:
+
+        def approve(*args: str) -> bool:
+            result = REAL_CONFIRM(*args)
+            local.write_text("new")
+            return result
+
+        monkeypatch.setattr(approval, "confirm_action", approve)
+    else:
+        local.write_text("new")
+    monkeypatch.setenv("WADE_DECISION", first)
+    updated = invoke(*command)
+    assert "WADE_DECISION=" in updated and first not in updated
+    assert local.read_text() == "new"
+    if during:
+        assert "Ignored files changed" in updated
+    monkeypatch.setattr(approval, "confirm_action", REAL_CONFIRM)
+    monkeypatch.setenv("WADE_DECISION", updated.split("WADE_DECISION=")[1].split()[0])
+    assert "Removed the clean checkout" in invoke(*command)
+
+
 def test_new_ignored_file_in_existing_directory_prevents_removal(
     site: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:

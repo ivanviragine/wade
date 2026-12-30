@@ -95,10 +95,10 @@ def test_operator_acceptance_leaves_neutral_receipt_for_normal_delivery(
     project.prompt.assert_not_called()
     park(run)
     monkeypatch.setattr(approval, "can_confirm", lambda: False)
-    assert "separate terminal" in invoke(*args, code=1)
-    assert "separate terminal" in invoke(
-        "knowledge", "check", ENTRY, "current", "--note", "Guess", code=1
-    )
+    with monkeypatch.context() as patch:
+        patch.setattr(approval, "confirm_action", confirm_action)
+        answer = invoke(*args, code=1).split("WADE_DECISION=")[1].split()[0]
+    assert not receipt.exists()
     project.prompt.assert_not_called()
     monkeypatch.setattr(approval, "can_confirm", lambda: True)
     project.prompt.return_value = False
@@ -108,7 +108,11 @@ def test_operator_acceptance_leaves_neutral_receipt_for_normal_delivery(
     assert command == "wade " + " ".join(args)
     assert not receipt.exists()
     project.prompt.return_value = True
-    accepted = json.loads(invoke(*args))
+    with monkeypatch.context() as patch:
+        patch.setattr(approval, "confirm_action", confirm_action)
+        patch.setattr(approval, "can_confirm", lambda: False)
+        patch.setenv("WADE_DECISION", answer)
+        accepted = json.loads(invoke(*args))
     assert accepted["type"] == "proposal_accepted" and accepted["proposal_id"] == key
     assert "checked-current" not in invoke("knowledge", "get")
     assert json.loads(invoke(*args)) == accepted == json.loads(receipt.read_text())
@@ -116,6 +120,7 @@ def test_operator_acceptance_leaves_neutral_receipt_for_normal_delivery(
     assert git(run.checkout, "rev-parse", "HEAD") == run.start
     assert not git(run.checkout, "diff", "--cached", "--name-only")
     assert not project.mutations
+    monkeypatch.setattr(approval, "can_confirm", lambda: False)
     proof = json.loads(
         invoke(
             "knowledge",
