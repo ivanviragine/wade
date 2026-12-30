@@ -116,3 +116,6 @@ filterwarnings = [
 [tool.coverage.run]
 source = ["wade"]
 omit = ["tests/*"]
+
+[tool.uv.sources]
+crossby = { git = "https://github.com/ivanviragine/crossby", branch = "crossby-limits-cleanup" }

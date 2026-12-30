@@ -27,6 +27,20 @@ jobs:
           persist-credentials: false
           # Synthetic PR merge, target commit and its parent.
           fetch-depth: 3
+      - name: Use a released Crossby on main
+        if: github.base_ref == 'main'
+        run: |
+          python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+          project = tomllib.loads(Path("pyproject.toml").read_text())
+          lock = tomllib.loads(Path("uv.lock").read_text())
+          sources = project.get("tool", {}).get("uv", {}).get("sources", {})
+          git_lock = any(p["name"] == "crossby" and "git" in p.get("source", {})
+                         for p in lock["package"])
+          if "crossby" in sources or git_lock:
+              raise SystemExit("Remove the Crossby source override and relock from the registry.")
+          PY
       - name: Check for a version-only release on a tested base
         id: prior
         if: github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')

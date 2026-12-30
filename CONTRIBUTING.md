@@ -93,4 +93,3 @@ the [decision log](docs/dev/wade-v2-decisions.md).
 | Adding AI tools, providers, subcommands | `docs/dev/extending.md` |
 | Writing and running tests | `docs/dev/testing.md` |
 | Skills system and `wade init` | `docs/dev/skills-system.md` |
-| Documentation policies | `docs/dev/documentation-policies.md` |
