@@ -1,6 +1,6 @@
 // One fresh conversation in the normal resizable Ask WADE sheet. Keep its draft and transcript
 // separate from everyday chat. Only the editor reads credentials or requests a settings job.
-import {tools} from "./ai.js";
+import {toolIcon, tools} from "./ai.js";
 import {request} from "./api.js";
 import {$, action, copyButton, div, el, icon, muted, span, tag} from "./dom.js";
 import {follow} from "./jobs.js";
@@ -16,7 +16,8 @@ export async function setupChat(target, choice) {
   const by = tools[choice.tool] || choice.tool;
   const history = [];
   let draft, pending, closed = false, edited = false, saved = false;
-  const heading = div("setup-head",tag("Setup"),el("strong","",target.name),span("muted",[by,choice.model].filter(Boolean).join(" · ")));
+  const heading = div("setup-head",tag("Setup"),el("strong","",target.name),
+    span("muted",toolIcon(choice.tool),[by,choice.model].filter(Boolean).join(" · ")));
   const log = div("setup-messages");
   log.setAttribute("role","log");
   const nav = div("setup-steps");
@@ -169,7 +170,7 @@ export async function setupChat(target, choice) {
     log.querySelectorAll("button").forEach(button => button.remove());
     if (!first) log.append(div("chat-user prose",question));
     status.textContent = by + " is thinking…";
-    const reply = div("chat-reply",span("by","WADE ",span("","· " + by)));
+    const reply = div("chat-reply",span("by",toolIcon(choice.tool),"WADE ",span("","· " + by)));
     log.append(reply);
     reply.scrollIntoView({block:"nearest"});
     try {

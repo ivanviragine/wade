@@ -6,6 +6,30 @@ export const tools = {
   "antigravity":"Antigravity", "antigravity-cli":"Antigravity CLI", "opencode":"OpenCode",
   "vscode":"VS Code", "grok":"Grok Build",
 };
+
+const toolShapes = new Map(Object.entries({
+  claude: "M8 1.8v12.4M1.8 8h12.4M3.5 3.5l9 9m0-9-9 9",
+  codex: "M1.15-6.3a2.25 2.25 0 0 1 2.25 2.25V.05a2.25 2.25 0 0 1-4.5 0v-4.1a2.25 2.25 0 0 1 2.25-2.25Z",
+}));
+
+export function toolIcon(tool) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("class", "ai-tool-icon");
+  svg.setAttribute("aria-hidden", "true");
+  svg.dataset.tool = tool;
+
+  // Match the Claude Code and Codex marks in Crossby's usage dashboard.
+  const codex = tool === "codex";
+  const shape = toolShapes.get(tool) || "M1.5 2.5h13v11h-13zM4 5.5 6.5 8 4 10.5M8.5 10.5h3";
+  for (let i = 0; i < (codex ? 6 : 1); i++) {
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    path.setAttribute("d", shape);
+    if (codex) path.setAttribute("transform", `translate(8 8) rotate(${i * 60})`);
+    svg.append(path);
+  }
+  return svg;
+}
 const levels = {low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max"};
 
 // Names for a tool selector. `mark` says which of them are installed.

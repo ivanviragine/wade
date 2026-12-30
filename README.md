@@ -117,7 +117,8 @@ default branch stay separate.
 
 ### Ask about a worktree
 
-Open the checkout in **Today** and choose **Ask WADE**. Check the read-only
+Open the checkout in **Today** and choose **Ask WADE**. The chat header and AI
+replies show the tool’s icon. Check the read-only
 attachment before sending a question. Use **[Draft task from changes](https://github.com/ivanviragine/wade/blob/main/docs/guide.md#create-a-task-from-chat)**
 to capture work already done. Review the draft and destination before creating it.
 

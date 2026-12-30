@@ -7,8 +7,17 @@
 #chat-resize::after {content:""; width:4px; height:56px; border-radius:4px; background:var(--control)}
 #chat-resize:is(:hover,:focus-visible,:active)::after {background:var(--teal)}
 #chat .sheet-head {padding:15px var(--side); gap:18px; border:0}
-#chat-title {font-size:21px; letter-spacing:-.55px; gap:10px; margin-right:auto}
+.chat-heading {display:flex; align-items:center; gap:9px; margin-right:auto}
+#chat-title {font-size:21px; letter-spacing:-.55px; gap:10px}
 #chat-title .icon {width:26px; height:26px; color:var(--teal)}
+#chat-tool-icon {display:flex}
+.ai-tool-icon {width:1em; height:1em; flex:none; fill:none; stroke:currentColor; stroke-width:1.55;
+  stroke-linecap:round; stroke-linejoin:round}
+.ai-tool-icon[data-tool=claude] {color:#bd4f31; stroke-width:1.85}
+.ai-tool-icon[data-tool=codex] {color:#087a59; stroke-width:1.25}
+:root[data-theme=dark] .ai-tool-icon[data-tool=claude] {color:#f08c6a}
+:root[data-theme=dark] .ai-tool-icon[data-tool=codex] {color:#34d399}
+#chat-tool-icon .ai-tool-icon {width:20px; height:20px}
 #chat .text-button {margin:0; white-space:nowrap}
 #chat-tools {display:flex; align-items:center; gap:10px; padding:0 var(--side) 15px; border-bottom:1px solid var(--line);
   position:relative; background:var(--panel); z-index:1}
@@ -38,6 +47,7 @@
   border-radius:17px 17px 3px 17px; padding:11px 15px}
 .chat-reply {overflow-wrap:anywhere}
 .chat-reply .by {display:block; font-size:13px; font-weight:660; color:var(--teal); margin-bottom:5px}
+.chat-reply .by .ai-tool-icon {vertical-align:-.15em; margin-right:5px}
 .chat-reply .by span {font-weight:450; color:var(--muted)}
 .chat-reply > .text-button {padding-top:8px}
 #chat-draft {padding:18px; background:var(--hover); border:1px solid var(--sky-edge); border-radius:15px}
@@ -94,10 +104,11 @@
 }
 
 /* Guided first run shares the chat sheet and resize handle with everyday conversations. */
-#chat.setting-up :is(#chat-new,#chat-tools,#chat-scroll,#chat-compose) {display:none}
+#chat.setting-up :is(#chat-new,#chat-tool-icon,#chat-tools,#chat-scroll,#chat-compose) {display:none}
 .setup-head,.setup-steps {display:flex; align-items:center; flex-wrap:wrap; gap:8px}
 .setup-head {padding:0 var(--side) 14px; border-bottom:1px solid var(--line); overflow-wrap:anywhere}
 .setup-head .muted {margin-left:auto; font-size:13px}
+.setup-head .ai-tool-icon {vertical-align:-.15em; margin-right:5px}
 .setup-scroll {overflow:auto; overscroll-behavior:contain; padding:16px var(--side); scroll-padding:12px}
 .setup-messages {display:grid; grid-template-columns:minmax(0,1fr); gap:14px; line-height:1.5}
 .setup-messages .secondary {margin-top:10px}
