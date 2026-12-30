@@ -18,7 +18,7 @@ from wade.models.recipe import AcceptedPlan
 from wade.models.run import Finding, ReviewReport
 from wade.providers import delivery as github
 from wade.services import approval, task_status
-from wade.services.delivery import records
+from wade.services.delivery import records, steps
 
 host = test_delivery.host
 ARGS = ("feedback", "--pr", "107")
@@ -184,7 +184,7 @@ def test_selected_feedback_round_trip_and_report_preserve_budget(
         f"""
 printf '%s' "$*" > ../prompt
 echo corrected > fix.py
-if {SUBMIT} --fixed '1=incomplete' > ../invalid 2>&1; then exit 11; fi
+if {SUBMIT} --fixed '1=incomplete' --dispute '1=twice' > ../invalid 2>&1; then exit 11; fi
 {SUBMIT} --fixed '1=fixed' --dispute '2=guard already present' --fixed '3=tested' > ../answer
 {SUBMIT} > ../again
 """,
@@ -231,6 +231,32 @@ if {SUBMIT} --fixed '1=incomplete' > ../invalid 2>&1; then exit 11; fi
     assert "guard already present" in str(follow["previous"])
 
 
+def test_local_finding_left_pending_survives_another_commit(
+    host: Host, reviews: Conversations, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved = host.saved()
+    assert saved.head
+    report = ReviewReport(
+        id="local",
+        head=saved.head,
+        findings=(Finding(description="Check local report", paths=("fix.py",), blocking=True),),
+    )
+    records.pr_budget(PR, saved.preview.recipe.pr_review, spend_on=saved.head, report=report)
+    fake_writer(
+        host.root, monkeypatch, f"echo correction > fix.py\n{SUBMIT} --fixed '1=fixed' > ../done\n"
+    )
+    output = invoke(*ARGS)
+    assert "report/local/1 · pending" in output
+    [remaining] = json.loads(invoke(*ARGS, "--json"))["items"]
+    assert remaining["id"] == "report/local/1" and remaining["outdated"]
+    retry = ReviewReport(id="retry", head=saved.head, findings=())
+    records.pr_budget(PR, None, report=retry)
+    assert not json.loads(invoke(*ARGS, "--json"))["items"]
+    assert not any(
+        "report/local/1" in line for step in steps.build(host.saved()) for line in step.lines
+    )
+
+
 def test_park_correction_then_resume_by_pr(
     host: Host, reviews: Conversations, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -262,7 +288,14 @@ def test_park_correction_then_resume_by_pr(
     )
     output = invoke("resume", "--pr", "107")
     assert "resolved" in output and reviews.writes == ["T1"]
-    assert host.saved().id == saved.id and host.saved().phase == "published"
+    completed = host.saved()
+    assert completed.id == saved.id and completed.phase == "published"
+    assert completed.feedback
+    assert completed.feedback.unanswered == {
+        item.id: item.revision for item in completed.feedback.items[1:]
+    }
+    for item in completed.feedback.items[1:]:
+        assert (item.url or item.id) in output and item.id not in completed.feedback.outcomes
     assert "Full review" in host.review.call_args.args[0].prompt
     assert (
         plan.content in host.review.call_args.args[0].prompt and host.saved().preview.plan == plan

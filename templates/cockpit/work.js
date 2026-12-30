@@ -352,7 +352,7 @@ function corrections(card, row, control) {
     const advice = new Map(found.suggestions.map(item => [markOf(item), item]));
     suggest.hidden = !found.items.length;
     sends.textContent = found.items.length && found.assistant
-      ? "WADE can suggest what to do. That sends the open comments and the code around them to " + found.assistant + "." : "";
+      ? "WADE can suggest what to do. That sends the open comments and the code around them to " + found.assistant + ". It can also read the full files, project and Git history." : "";
     const output = muted("");
     output.setAttribute("role", "status");
     const button = action("primary", () => runControl(control, () => {

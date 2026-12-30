@@ -29,7 +29,7 @@ def test_every_stage_keeps_its_place_whatever_the_recipe_skips() -> None:
     assert quick["pr_review"].state == "optional"
     # Nothing a recipe says can remove these.
     fixed = {key for key, stage in quick.items() if stage.fixed}
-    assert fixed == {"prepare", "write", "checks", "docs", "publish", "merge"}
+    assert fixed == {"prepare", "write", "checks", "publish", "merge"}
     assert not fixed & skipped
 
 
@@ -79,10 +79,11 @@ recipes:
     assert stages["docs"].routes == ()
     alone = draw("recipes: {defaults: {docs_writer: codex}}")
     assert "Only documentation missing → codex adds it" in paths(alone["docs"])
-    assert "Code needs a repair too → The writer does both" in paths(alone["docs"])
+    assert "The writer does both" not in paths(alone["docs"])
     plain = draw()
     assert plain["docs"].detail == "Part of the implementation review"
-    assert paths(plain["docs"]) == "Documentation missing → The writer adds it, then checks again"
+    assert not plain["docs"].routes
+    assert draw("recipes: {defaults: {docs_check: false}}")["docs"].state == "skipped"
     assert plain["checks"].lines == ("No checks configured",)
 
 
@@ -97,13 +98,12 @@ def test_every_way_back_leads_to_an_earlier_stage_that_runs() -> None:
         "plan_review": ["plan"],
         "checks": ["write"],
         "implementation_review": ["write"],
-        "docs": ["write"],
         "publish": ["checks", "merge"],
         "pr_review": ["write"],
     }
     assert back(draw()) == usual
     helped = draw("recipes: {defaults: {docs_writer: codex}}")
-    assert back(helped) == {**usual, "docs": ["checks", "write"]}
+    assert back(helped) == {**usual, "docs": ["checks"]}
     for name in ("quick-fix", "feature", "rigorous"):
         stages = draw(name=name)
         order = list(stages)
@@ -126,7 +126,7 @@ def test_magoo_reviews_the_code_after_the_docs_check() -> None:
     ]
     # A repair waits for both, so the way back starts after the review.
     ways = back(draw(magoo + "\n"))
-    assert "docs" not in ways and ways["implementation_review"] == ["write", "write"]
+    assert "docs" not in ways and ways["implementation_review"] == ["write"]
     helper = "recipes: {defaults: {docs_writer: codex, implementation_review: {runner: magoo}}}"
     assert back(draw(helper))["implementation_review"] == ["write", "checks"]
     # WADE's own review covers both in one call, and the check stands alone without a review.
@@ -159,7 +159,7 @@ def test_an_optional_pr_review_can_be_skipped_on_the_way_to_the_merge() -> None:
 def test_a_moved_base_repeats_only_what_the_recipe_runs() -> None:
     assert "check and review again" in paths(draw()["publish"])
     bots = "recipes: {defaults: {implementation_review: false, pr_review: {bots: [codex]}}}"
-    assert "repeat the checks and docs check" in paths(draw(bots)["publish"])
+    assert "repeat checks and task coverage" in paths(draw(bots)["publish"])
 
 
 def test_a_node_names_who_does_the_work_and_its_limit() -> None:

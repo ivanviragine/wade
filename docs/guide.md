@@ -655,7 +655,7 @@ A changed question needs its own answer. Piping a plain yes has no effect.
 With [Magoo](https://github.com/ivanviragine/magoo-pr) installed, use
 `implementation_review: {runner: magoo, profile: standard, max_rounds: 2}`
 in a recipe to review the checked branch before pushing. WADE separately
-checks documentation and task coverage with a read-only session using
+checks task coverage and any requested documentation advice using
 the writer's tool. You receive one list of corrections.
 
 To review the **published PR**, choose
@@ -713,14 +713,15 @@ Examples in code blocks do not affect the recipe. Check the choice with
 `wade implement 42 --preview` or override it with `--recipe`.
 
 Use `--use-brief` when the requirements are already clear. Implementation
-review stays at the chosen depth. Use `--recipe pr-only` to explicitly
-request the first code review on the published PR. This needs an identified
-reviewer and a project that permits skipping internal implementation review.
+review stays at the chosen depth. Choose `pr-only` by complexity or with
+`--recipe pr-only` to skip internal implementation review. Set `pr_review: false`
+to skip optional requests too. Stages listed in `project.required_reviews`
+still apply.
 For GitHub requests, `reviewers` accepts logins and teams such as `acme/core-team`.
 Use `bots` for configured names such as `codex`. WADE checks support for
 structured, read-only assessments before launch. If your writer cannot return
 the required JSON, choose a separate implementation reviewer as shown below.
-With `pr-only`, the writer's tool must support a separate docs assessment.
+With `pr-only`, the writer’s tool provides the public summary and task coverage.
 
 Here is a complete file for a project that uses a shared branch, asks Codex
 to review implementations and names a GitHub bot for PR review.
@@ -787,10 +788,9 @@ To review implementations with Magoo in one kind of work:
    plan skips planning and plan review for that task. The recipe itself
    stays the same.
 4. Choose a task and select **Preview this task** to see what WADE would do
-   with your unsaved settings. This needs a confirmed project and an online page.
-   It reads the task and starts nothing. The graph shows the checks the
-   task would run against its approved base. Change or clear the task to
-   see your draft's checks again.
+   with your unsaved settings. The online page reads the task and starts
+   nothing. The graph shows the checks for that task using the current
+   project rules. Change or clear the task to see the draft again.
 5. To use the recipe automatically, choose it under **Select by complexity**.
 6. Select **Review changes** to check the exact `.wade.yml` diff, then approve
    it. Other settings and comments stay as they are.
@@ -881,13 +881,21 @@ To request a replacement, restore the starting files there and resume.
 Choose a recipe without `test_writer` when
 adopting existing work. PR feedback corrections skip the test-first step.
 
-**Documentation repairs.** A missing documentation verdict with no
-outstanding code fixes can go to `docs_writer`. Its changes stay in the
-README, `docs/` or locations named in `project.docs`. WADE charges one
-repair and verifies the updated commit in the same run. A failed proposal
-returns the original findings to the implementation writer. Both jobs
-inherit the recipe's complexity-based tool settings. Set a writer to
-`false` in a recipe to override a specialist configured in the defaults.
+**Documentation advice.** The default is to include documentation in the
+assessment. Set `docs_check: false` in the recipe or its defaults to skip
+it. Task coverage, the public summary and project commands still run. A
+configured `docs_writer` can propose missing documentation without spending a
+repair. A missing explanation or an unsuccessful documentation proposal is
+advisory. Test and documentation proposals may include explicitly marked
+supporting files alongside the primary changes. A regression can fail with
+any positive exit code if the expected assertion is present in test output.
+
+**Helpers.** Set `helper_timeout_seconds` in recipe defaults or an individual
+recipe. It defaults to 900 seconds. Code reviewers, comment advice and scope
+checks can inspect project files and available Git history. Excerpts link
+to full temporary inputs, including long conversations and local changes.
+Unanswered comments remain pending. Submit `--fixed` or `--dispute` for
+the numbered items you can answer, with evidence for each.
 
 ### Compare two implementations
 
@@ -1771,7 +1779,7 @@ Each row covers whole runs, so the same work can appear in multiple rows.
 of target appears under **changed**, even on an open PR.
 **Reviews** counts runs with a completed assessment or a decisive PR response
 from that reviewer. A completed review can still report incomplete coverage
-or require documentation. `--json` includes those outcomes for each attempt.
+or suggest documentation. `--json` includes those outcomes for each attempt.
 Pending requests, abandoned attempts and work without
 a PR remain visible. **Approvals** counts recorded decisions beyond launch.
 **Reworked** counts runs with a new revision after assessment or a later

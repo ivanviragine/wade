@@ -7,7 +7,7 @@ from pathlib import PurePosixPath
 
 from wade.git import candidate, delivery_work, specialist_edits
 from wade.git.repo import GitError
-from wade.models.run import Changes, Regression, Reply, Run, TestFirst
+from wade.models.run import Changes, Regression, Reply, Run, TestFirst, Verdict
 from wade.services import approval, personal, requirements
 from wade.services.delivery import assessment, handoff, preparation, records, runtime, verification
 from wade.services.delivery.records import DeliveryError
@@ -46,15 +46,21 @@ def proposed_paths(run: Run, changes: Changes) -> tuple[str, ...]:
 def _apply(run: Run, changes: Changes, *, tests: bool) -> tuple[tuple[str, ...], str]:
     target = run.trusted or run.preview.target
     paths = proposed_paths(run, changes)
+    primary = tuple(e.path for e in changes.edits if not e.supporting)
     if tests:
-        if not all(_test_file(name, target.config.project.tests) for name in paths):
+        if not primary or not all(
+            _test_file(name, target.config.project.tests) for name in primary
+        ):
             raise DeliveryError("The test writer proposed a non-test path. Check project.tests.")
-    elif assessment.documents(run, paths) != paths:
+    elif not primary or assessment.documents(run, primary) != primary:
         raise DeliveryError("The docs writer proposed a non-documentation path.")
     assert run.head
     head = run.head
     tree = specialist_edits.apply(
-        run, changes.edits, lambda tree: verification.protect_checks(run, head, tree, paths)
+        run,
+        changes.edits,
+        lambda tree: verification.protect_checks(run, head, tree, paths),
+        refresh=True,
     )
     run.fingerprint = candidate.fingerprint(run)
     return paths, tree
@@ -108,7 +114,6 @@ def _start_test(run: Run) -> TestFirst:
         raise DeliveryError(
             "The test writer must identify an approved check and a specific failure."
         )
-    verification.ensure_current(run)
     paths, tree = _apply(run, draft, tests=True)
     return TestFirst(
         command=commands[draft.check - 1],
@@ -151,7 +156,7 @@ def _prove(run: Run, test: TestFirst) -> None:
         test.expected_failure in line and line.lstrip("> |").strip() not in source
         for line in (result.stdout + "\n" + result.stderr).splitlines()
     )
-    if result.returncode != 1 or not reported:
+    if result.returncode < 0 or not reported:
         detail = verification.diagnostics(result.stdout, result.stderr)
         raise DeliveryError(
             f"Check the test setup. Expected {test.expected_failure!r}. Got {detail}"
@@ -194,30 +199,26 @@ def before_writer(run: Run) -> Reply | None:
     return None
 
 
-def documentation(run: Run, repair: Reply) -> Reply | None:
-    """Return the original repair to the writer unless a docs-only edit is ready to verify."""
+def documentation(run: Run, result: Verdict) -> bool:
+    """An optional documentation writer can help once without spending a repair."""
     person = run.preview.recipe.docs_writer
-    last = run.attempts[-1].assessment if run.attempts else None
-    if not person or not last or last.docs != "missing":
-        return repair
-    for finding in last.findings:
-        if finding.blocking and (
-            not finding.paths or assessment.documents(run, finding.paths) != finding.paths
-        ):
-            return repair
+    if not person or not run.preview.recipe.docs_check or result.review.docs != "missing":
+        return False
+    if any(item.stage == "docs_writer" for item in run.attempts):
+        return False
     locations = (run.trusted or run.preview.target).config.project.docs
     prompt = load_prompt_template("docs-writer.md").format(
         task=task_material(run),
-        findings=repair.message,
+        findings=result.review.docs_reason,
         locations=", ".join(("README", "docs/", *locations)),
     )
     try:
         changes = runtime.ask(run, "docs_writer", person, prompt, Changes)
-        verification.ensure_current(run)
-        _apply(run, changes, tests=False)
+        paths, _ = _apply(run, changes, tests=False)
     except (DeliveryError, GitError, ValueError) as exc:
-        return repair.model_copy(
-            update={"message": f"{repair.message}\nDocumentation handoff failed. {exc}"}
-        )
+        run.attempts[-1].warning = f"Documentation advice: {result.review.docs_reason} {exc}"
+        records.save(run)
+        return False
+    run.attempts[-1].warning = "Documentation edits: " + ", ".join(paths)
     records.save(run)
-    return None
+    return True

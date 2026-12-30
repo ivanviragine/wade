@@ -14,4 +14,4 @@ Write why as one or two short sentences with the reason for your choice, under 3
 
 Return exactly one entry for every number, and no others.
 
-Use only the supplied information. Do not run commands, read files, access the web or change anything.
+The conversation and code fields are excerpts. Read the full_conversation and full_files paths for the complete thread and files at the PR revision. Inspect the project and Git history as needed. Leave files unchanged.

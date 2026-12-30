@@ -476,8 +476,53 @@ def test_another_merge_after_review_needs_fresh_checks_and_an_extra_round(
     assert git(run.checkout, "rev-list", "--count", "--merges", "HEAD") == "1"
 
 
-def test_pr_only_checks_docs_and_never_reports_implementation_review(
+def test_pr_only_without_optional_reviews_or_docs_retains_public_summary(
     host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    change_base(
+        host,
+        ".wade.yml",
+        CONFIG
+        + """
+recipes:
+  by_complexity: {easy: pr-only}
+  defaults: {docs_writer: codex, helper_timeout_seconds: 1200}
+  definitions:
+    pr-only: {docs_check: false, pr_review: false, helper_timeout_seconds: 2400}
+""",
+    )
+    chosen = []
+
+    def check(req: api.AskRequest) -> Mock:
+        chosen.append(req)
+        return Mock(unmet=(), provenance=api.CliProvenance(tool=req.backend.tool))
+
+    monkeypatch.setattr(api, "preflight", check)
+    fake_writer(host.root, monkeypatch, f"echo fix > fix.py\n{SUBMIT} > ../done\n")
+    result = response(PASS)
+    public = PASS.model_dump(mode="json", exclude={"docs", "docs_reason", "docs_paths"})
+    host.review.return_value = result.model_copy(update={"output": api.JsonOutput(value=public)})
+    out = invoke("implement", "42")
+    run = host.saved()
+    assert "Ready for review" in out and "2400 seconds" in out
+    assert run.preview.recipe.name == "pr-only" and not run.preview.recipe.pr_review
+    assert [a.stage for a in run.attempts] == ["writer", "summary"]
+    assert host.review.call_count == 1
+    req = host.review.call_args.args[0]
+    assert chosen[-1] == req and all(r.timeout_seconds == 2400 for r in chosen)
+    assert req.inspection_root == run.checkout and req.inspection_range.endswith(".." + run.head)
+    assert not any(path.is_relative_to(run.checkout) for path in req.readable_dirs)
+    assert "docs_reason" not in req.response_schema["properties"]
+    assert (
+        PASS.summary in host.pull["body"]
+        and "Implementation review deferred" not in host.pull["body"]
+    )
+    assert host.mutations == ["createPullRequest"]
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_pr_only_checks_docs_and_never_reports_implementation_review(
+    host: Host, monkeypatch: pytest.MonkeyPatch, missing: bool
 ) -> None:
     change_base(
         host,
@@ -490,13 +535,23 @@ recipes:
 """,
     )
     fake_writer(host.root, monkeypatch, f"echo Example > README.md\n{SUBMIT} > ../first\n")
-    host.review.return_value = response(
-        PASS.model_copy(update={"docs": "updated", "docs_paths": ("README.md",)})
-    )
+    docs = PASS.model_copy(update={"docs": "updated", "docs_paths": ("README.md",)})
+    if missing:
+        gap = Finding(description="Document retries.", paths=("README.md",), blocking=True)
+        docs = docs.model_copy(
+            update={"docs": "missing", "docs_reason": gap.description, "findings": (gap,)}
+        )
+    host.review.return_value = response(docs)
     out = invoke("implement", "42", "--recipe", "pr-only")
     assert "separately" in out and "GitHub review status" in out, out
     run = host.saved()
     assert [a.stage for a in run.attempts] == ["writer", "docs"]
+    advice = run.attempts[-1]
+    assert advice.docs_valid is (not missing) and not run.repairs
+    if missing:
+        assert "Document retries." in (advice.warning or "")
+        assert advice.assessment and not advice.assessment.findings[0].blocking
+    assert PASS.summary in host.pull["body"]
     assert records.pr_budget(PR, None).bots == ("codex",)
     assert "Implementation review deferred" in str(host.pull["body"])
     assert host.mutations == ["createPullRequest"]
@@ -753,7 +808,7 @@ def test_cannot_start_new_work_after_remote_changed_during_approval(
         return True
 
     host.prompt.side_effect = intervene
-    assert "changed during approval" in invoke("resume", "--pr", "107", "--work", "More", code=1)
+    assert "Local work changed" in invoke("resume", "--pr", "107", "--work", "More", code=1)
     assert host.saved().id == saved.id and (saved.checkout / "fix.py").read_text() == "human work"
     assert host.mutations == ["createPullRequest"]
 

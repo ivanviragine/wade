@@ -136,8 +136,9 @@ def test_tagged_reply_reaches_writer_and_review_but_grants_no_permission(
     out = invoke("resume", "42", "--ask", "@alex")
     assert ("unconfirmed" if lost else "#issuecomment-2") in out
     assert ("unconfirmed" if lost else "Already") in invoke("resume", "42", "--ask", "Alex")
-    with pytest.raises(ValueError, match="run changed"):
-        questions.post(stale, "alex")
+    # Claiming the stale snapshot reloads the earlier post, even after a lost reply.
+    repeat = questions.post(stale, "alex")
+    assert ("unconfirmed" if lost else "Already") in repeat.message
     (original,) = discussion.comments
     preview, command = host.prompt.call_args.args
     assert ISSUE in preview and original["body"] in preview and "@alex" in preview

@@ -12,7 +12,7 @@ from wade.git.checkout import checkout_locations, origin_repository, snapshot
 from wade.models.continuity import PullRequestKey
 from wade.models.published import PullHealth
 from wade.models.recipe import Settings
-from wade.models.run import Feedback, FeedbackItem, FeedbackResponse, Pull, Reply, Run
+from wade.models.run import Feedback, FeedbackItem, FeedbackResponse, Pull, Reply, ReviewReport, Run
 from wade.providers import delivery as github
 from wade.services.delivery import records
 from wade.services.delivery.records import DeliveryError
@@ -48,9 +48,21 @@ def targets(path: Path, number: int | None) -> tuple[Pull, ...]:
     return github.open_for_branch(repository, place.branch)
 
 
-def _reports(pr: Pull) -> tuple[FeedbackItem, ...]:
+def _superseded(reports: tuple[ReviewReport, ...]) -> set[str]:
+    """A retry supersedes findings only on the same reviewed diff."""
+    latest = {(report.head, report.base): report.id for report in reports}
+    return {
+        f"report/{report.id}/{i}"
+        for report in reports
+        if report.id != latest[report.head, report.base]
+        for i in range(1, len(report.findings) + 1)
+    }
+
+
+def _reports(pr: Pull, runs: tuple[Run, ...] = ()) -> tuple[FeedbackItem, ...]:
     items = []
-    for report in reversed(records.pr_budget(pr, None).reports):
+    reports = records.pr_budget(pr, None).reports
+    for report in reversed(reports):
         if report.head != pr.head or (report.base and pr.base_head and report.base != pr.base_head):
             continue
         for i, finding in enumerate(report.findings, 1):
@@ -65,6 +77,18 @@ def _reports(pr: Pull) -> tuple[FeedbackItem, ...]:
                 )
             )
         break  # A retry supersedes the incomplete report for the same revision.
+    seen = {item.id for item in items} | _superseded(reports)
+    for run in runs:
+        if not run.feedback:
+            continue
+        for item in run.feedback.items:
+            if item.source != "report" or item.id in seen:
+                continue
+            if run.feedback.unanswered.get(item.id) == item.revision:
+                items.append(item.model_copy(update={"outdated": True}))
+                seen.add(item.id)
+            elif item.id in run.feedback.outcomes:
+                seen.add(item.id)
     return tuple(items)
 
 
@@ -74,7 +98,18 @@ def _earlier(runs: list[Run]) -> tuple[set[str], tuple[str, ...]]:
     revisit = set()
     seen = set()
     for run in runs:
-        if run.feedback is None or not run.submission or run.submission.park:
+        if not run.feedback:
+            continue
+        for item in run.feedback.items:
+            if (
+                item.source == "github"
+                and item.id not in seen
+                and run.feedback.unanswered.get(item.id) == item.revision
+            ):
+                revisit.add(item.id)
+                previous.append(f"{item.url or item.id} · pending")
+                seen.add(item.id)
+        if not run.submission or run.submission.park:
             continue
         for response in run.submission.responses:
             item = run.feedback.items[response.item - 1]
@@ -91,9 +126,10 @@ def _earlier(runs: list[Run]) -> tuple[set[str], tuple[str, ...]]:
 
 def outstanding(common: Path, health: PullHealth) -> bool:
     """Whether a look at the full conversations is worthwhile."""
-    if health.unresolved or health.truncated or _reports(health.pr):
+    runs = tuple(records.pr_runs(common, health.pr))
+    if health.unresolved or health.truncated or _reports(health.pr, runs):
         return True
-    revisit, _ = _earlier(list(records.pr_runs(common, health.pr)))
+    revisit, _ = _earlier(list(runs))
     return bool(revisit)
 
 
@@ -110,7 +146,7 @@ def inspect(path: Path, pr: Pull) -> Inbox:
         base=pr.base,
         url=pr.url,
         draft=pr.draft,
-        items=(*threads, *_reports(pr)),
+        items=(*threads, *_reports(pr, tuple(runs))),
         remaining=budget.limit - len(budget.heads),
         limit=budget.limit,
         previous=previous,
@@ -179,8 +215,9 @@ def authorization(selection: Feedback) -> str:
     )
 
 
-def verify_selection(selection: Feedback, pr: Pull) -> None:
-    current = {i.id: i for i in (*github.threads(pr), *_reports(pr))}
+def verify_selection(selection: Feedback, pr: Pull, common: Path | None = None) -> None:
+    runs = tuple(records.pr_runs(common, pr)) if common else ()
+    current = {i.id: i for i in (*github.threads(pr), *_reports(pr, runs))}
 
     def same(chosen: FeedbackItem) -> bool:
         # An earlier build saved neither of these, and the revision covers a new reply.
@@ -213,14 +250,23 @@ def parse(fixed: list[str], disputed: list[str]) -> tuple[FeedbackResponse, ...]
 
 def validate(run: Run, responses: tuple[FeedbackResponse, ...]) -> None:
     count = len(run.feedback.items) if run.feedback else 0
-    if [r.item for r in responses] != list(range(1, count + 1)) or any(
-        not r.evidence.strip() for r in responses
+    if len({r.item for r in responses}) != len(responses) or any(
+        not 1 <= r.item <= count or not r.evidence.strip() for r in responses
     ):
         if not count:
             raise DeliveryError("Only a feedback run accepts --fixed or --dispute.")
         raise DeliveryError(
-            f"Respond once to all {count} findings with --fixed or --dispute and evidence."
+            f"Respond once per item (1 to {count}) with --fixed or --dispute and evidence."
         )
+
+
+def pending(selection: Feedback, *, reports: tuple[ReviewReport, ...] = ()) -> str:
+    superseded = _superseded(reports)
+    return "\n".join(
+        f"[{number}] {item.url or item.id} · pending"
+        for number, item in enumerate(selection.items, 1)
+        if item.id not in superseded and selection.unanswered.get(item.id) == item.revision
+    )
 
 
 def _resolve(run: Run, pr: Pull, item: FeedbackItem) -> None:
@@ -255,6 +301,8 @@ def finish(run: Run, reply: Reply) -> Reply:
     if not selection or not submission or not pr:
         return reply
     notes = [reply.message]
+    if waiting := pending(selection):
+        notes.append(waiting)
     for answer in submission.responses:
         item = selection.items[answer.item - 1]
         if answer.outcome == "disputed":

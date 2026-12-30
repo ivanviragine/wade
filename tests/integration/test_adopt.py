@@ -433,13 +433,17 @@ def test_existing_pr_keeps_human_notes_original_checkout_and_remote_identity(
     assert git(root, "show", "origin/manual:fix.py") == "revised"
 
 
-def test_conflicting_pr_does_not_leave_a_new_task(source: Host) -> None:
+def test_existing_closing_reference_does_not_choose_whether_to_create_a_task(source: Host) -> None:
     existing_pr(source, draft=False)
     source.pull["body"] = "Closes #88"
     before = original(source.root)
-    out = invoke("adopt", "--title", "New issue", code=1)
-    assert "closing" in out and not source.prompt.called
+    args = ("adopt", "--title", "New issue", "--recipe", "quick-fix")
+    source.prompt.side_effect = [False, True, False]
+    assert "No task created" in invoke(*args)
     assert original(source.root) == before and not source.mutations
+    assert "Launch declined" in invoke(*args)
+    assert (source.root / "ISSUES.md").read_text().count("New issue") == 1
+    assert source.pull["body"] == "Closes #88" and not source.mutations
 
 
 def test_task_confirmation_preserves_recipe_and_preview_choices(

@@ -37,6 +37,7 @@ Stage = Literal[
     "plan_review",
     "implementation_review",
     "docs",
+    "summary",
     "pr_review",
     "scope_check",
     "ask_chat",
@@ -137,16 +138,32 @@ class Finding(Settings):
     blocking: bool
 
 
-class Assessment(Settings):
-    """Required fields also define the JSON contract sent to the reviewer."""
+class Coverage(Settings):
+    """Public summary and task coverage when the recipe skips documentation advice."""
 
     summary: str
     findings: tuple[Finding, ...]
+    risks: tuple[str, ...]
+    covers_task: bool
+
+    def assessment(self, *, advisory: bool = False) -> Assessment:
+        if isinstance(self, Assessment):
+            if advisory and any(item.blocking for item in self.findings):
+                return self.model_copy(
+                    update={
+                        "findings": tuple(
+                            item.model_copy(update={"blocking": False}) for item in self.findings
+                        )
+                    }
+                )
+            return self
+        return Assessment(**self.model_dump(), docs="not_applicable", docs_reason="", docs_paths=())
+
+
+class Assessment(Coverage):
     docs: Literal["updated", "not_needed", "missing", "not_applicable"]
     docs_reason: str
     docs_paths: tuple[str, ...]
-    risks: tuple[str, ...]
-    covers_task: bool
 
 
 class Edit(Settings):
@@ -155,6 +172,7 @@ class Edit(Settings):
     path: str = Field(pattern=r"^[^\x00-\x1f]+$")
     before: str
     after: str = Field(min_length=1)
+    supporting: bool = False
 
 
 class Changes(Settings):
@@ -372,6 +390,7 @@ class Feedback(BaseModel):
     resolve: tuple[str, ...]
     draft: bool
     notes: dict[str, str] = Field({}, exclude_if=unset)  # What the developer says about an item.
+    unanswered: dict[str, str] = Field({}, exclude_if=unset)  # Thread ID to selected revision.
     outcomes: dict[
         str,
         Literal["pending", "resolved", "changed", "unconfirmed", "open", "disputed", "addressed"],

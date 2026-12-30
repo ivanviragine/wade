@@ -85,28 +85,30 @@ def postable(run: Run) -> bool:
 
 
 def post(run: Run, recipient: str) -> Reply:
-    key = run.preview.key
-    if not _on_github(run):
-        raise DeliveryError("Only the linked GitHub issue can receive a question. Answer locally.")
     login = recipient.removeprefix("@")
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", login):
         raise DeliveryError("Name one GitHub user with --ask LOGIN.")
-    question = run.scope_question
-    if not question:
-        raise DeliveryError("Park the writer with wade park --question first.")
-    resume = preparation.resume_command(run)
-    if question.post:
-        state = "Already requested" if question.post.comment_id else "Post unconfirmed"
-        return Reply(
-            kind="parked",
-            message=f"{state} for @{question.post.login}. Check with {resume}.",
-        )
-    continuation = f"{resume} --ask {login}"
-    body = _body(question, login)
-    preview = f"Post this comment to https://{key.scope}/issues/{key.task_id}?\n\n{body}"
-    if not approval.can_confirm():
-        return Reply(kind="parked", message=approval.pending(preview, continuation))
     with _parked(run):
+        key = run.preview.key
+        if not _on_github(run):
+            raise DeliveryError(
+                "Only the linked GitHub issue can receive a question. Answer locally."
+            )
+        question = run.scope_question
+        if not question:
+            raise DeliveryError("Park the writer with wade park --question first.")
+        resume = preparation.resume_command(run)
+        if question.post:
+            state = "Already requested" if question.post.comment_id else "Post unconfirmed"
+            return Reply(
+                kind="parked",
+                message=f"{state} for @{question.post.login}. Check with {resume}.",
+            )
+        continuation = f"{resume} --ask {login}"
+        body = _body(question, login)
+        preview = f"Post this comment to https://{key.scope}/issues/{key.task_id}?\n\n{body}"
+        if not approval.can_confirm():
+            return Reply(kind="parked", message=approval.pending(preview, continuation))
         _current(run, question)
         target = github.address(key, login)
         if not approval.confirm_action(preview, continuation):

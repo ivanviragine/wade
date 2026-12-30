@@ -461,7 +461,10 @@ def test_implementation_requires_the_original_planning_draft(host: Host, change:
 
         host.prompt.side_effect = change_draft
     output = invoke("implement", "42", code=1)
-    assert "draft" in output or "GitHub returned" in output
+    if change == "during_approval":
+        assert "The PR changed head, destination or state" in output
+    else:
+        assert "draft" in output or "GitHub returned" in output
     assert not records.history(host.root / ".git")
     assert host.prompt.call_count == int(change == "during_approval")
     assert host.mutations == ["createPullRequest"]

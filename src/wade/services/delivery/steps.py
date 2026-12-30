@@ -9,6 +9,7 @@ from wade.models.steps import Step, StepState
 from wade.services.delivery import (
     alternatives,
     coordination,
+    feedback,
     records,
     summary,
     verification,
@@ -48,12 +49,20 @@ def _checks(run: Run, *, written: bool, now: StepState) -> Step:
 
 def _review(run: Run, *, ready: bool, now: StepState) -> Step:
     choice = run.preview.recipe.implementation_review
-    label = "Review" if choice else "Docs check"
+    label = (
+        "Review" if choice else "Docs check" if run.preview.recipe.docs_check else "Task coverage"
+    )
     who = ""
     if choice:
         who = summary.person(choice.reviewer) if choice.reviewer else choice.profile or ""
     # A configured review includes the docs. Its own docs call says nothing about the code.
-    stage = "implementation_review" if choice else "docs"
+    stage = (
+        "implementation_review"
+        if choice
+        else "docs"
+        if run.preview.recipe.docs_check
+        else "summary"
+    )
     last: Attempt | None = next((a for a in reversed(run.attempts) if a.stage == stage), None)
     base = (run.trusted or run.preview.target).revision
     if last and (last.head, last.base) == (run.head, base):
@@ -76,7 +85,7 @@ def _review(run: Run, *, ready: bool, now: StepState) -> Step:
                 detail = "Documentation missing"
             if last.incomplete:
                 detail += " · " + last.incomplete
-            state: StepState = "failed" if blocking or missing else "done" if ready else "next"
+            state: StepState = "failed" if blocking else "done" if ready else "next"
             return Step(label=label, state=state, detail=detail)
     return Step(label=label, state=now if ready else "next", detail=who)
 
@@ -134,10 +143,15 @@ def _local(run: Run, *, draft: bool | None = None) -> list[Step]:
     elif written and review.state == "done":
         state = now
     kind = "draft" if draft else "ready" if draft is False and phase == "published" else ""
+    pending = ""
+    if run.feedback and run.feedback.unanswered:
+        budget = records.saved_budget(run)
+        pending = feedback.pending(run.feedback, reports=budget.reports if budget else ())
     steps.append(
         Step(
             label="Pull request",
             state=state,
+            lines=tuple(pending.splitlines()),
             detail=" · ".join(p for p in (number, kind) if p),
         )
     )

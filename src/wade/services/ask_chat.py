@@ -38,16 +38,34 @@ def consult(
     stage: Literal["ask_chat", "heads_up", "comments"] = "ask_chat",
     *,
     deadline: float | None = None,
+    project: Path | None = None,
+    readable_dirs: tuple[Path, ...] = (),
+    inspection_range: str | None = None,
+    timeout_seconds: float = 180,
 ) -> _Reply:
     """One fresh read-only call. Only a final, validated response comes back."""
     if cancel.is_set():
         raise ConfigError("Stopped.")
     with TemporaryDirectory(prefix="wade-ask-") as folder:
-        request = runtime.request(choice, Path(folder), prompt, schema=schema)
-        timeout = 180.0 if deadline is None else min(180.0, deadline - time.monotonic())
-        if timeout < 1:
-            raise ConfigError("Worktree inspection timed out. Ask about a smaller change.")
-        request = request.model_copy(update={"timeout_seconds": timeout})
+        timeout = (
+            timeout_seconds
+            if deadline is None
+            else min(timeout_seconds, deadline - time.monotonic())
+        )
+        if timeout <= 0:
+            raise ConfigError("The requested deadline has passed.")
+        request = runtime.request(
+            choice,
+            project or Path(folder),
+            prompt,
+            schema=schema,
+            readable_dirs=readable_dirs,
+            inspection_range=inspection_range,
+            inspect=project is not None,
+            timeout_seconds=timeout,
+        )
+        if project:
+            runtime.check_review(request)
         attempt = Attempt(stage=stage, participant=choice, material="")
         try:
             return runtime.collect(attempt, schema, lambda: api.ask(request, cancel=cancel))
@@ -60,7 +78,7 @@ def consult(
             ) from None
         finally:
             attempt.finished = datetime.now(UTC)
-            root = Path.home() / ".wade" / "ask"
+            root = project or Path.home() / ".wade" / "ask"
             runtime.record_usage(root, root, attempt)
 
 

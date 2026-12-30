@@ -393,7 +393,7 @@ def authorize(run: Run, continuation: str) -> bool:
                 "Local work changed. Save those edits before updating this checkout."
             )
         if run.feedback and run.publication.confirmed:
-            feedback.verify_selection(run.feedback, run.publication.confirmed)
+            feedback.verify_selection(run.feedback, run.publication.confirmed, run.common)
     if run.adoption:
         from wade.services.delivery.adoption import refresh_source
 

@@ -329,7 +329,7 @@ def test_exclusions_hide_the_whole_plan_and_its_action(host: Host, plans: Plans)
     assert [job["subject"] for job in listed] == ["Excluded work"] * 2
 
 
-def test_every_base_in_a_plan_can_exclude_it(
+def test_the_current_project_sets_exclusions_for_all_child_bases(
     host: Host, plans: Plans, page: test_jobs.Page, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(job_views, "_FRESH", 0.001)
@@ -346,6 +346,9 @@ def test_every_base_in_a_plan_can_exclude_it(
     git(host.root, "push", "origin", "HEAD:refs/heads/release")
     git(host.root, "reset", "-q", "--hard", "HEAD~1")
     git(host.root, "fetch", "-q", "origin")
+    # A remote release branch does not override the checkout's project preferences.
+    assert plans.ask("list")["plans"]
+    config.write_text(config.read_text() + f"\nexclude: {{tasks: ['{child}']}}\n")
     assert not plans.ask("list")["plans"]
     assert page.job(done["id"])["subject"] == "Excluded work"
     page.server.offline = True
