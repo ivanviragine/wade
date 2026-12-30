@@ -239,7 +239,7 @@ def _authorized(plan: PlanRun, request: PlanOffer, *, require_confirmation: bool
         else "No branch or PR is opened."
     )
     if (require_confirmation or not bounded) and not approval.confirm_action(
-        detail, continuation(plan, request.drafts), plain
+        approval.bound(detail, request.model_dump_json()), continuation(plan, request.drafts), plain
     ):
         return False
     plan.approvals.append(

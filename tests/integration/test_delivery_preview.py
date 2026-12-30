@@ -177,6 +177,21 @@ def test_task_example_cannot_shorten_the_recipe(project: Path) -> None:
     assert review and review.max_rounds == 3
 
 
+def test_conversational_setup_confirmation_tracks_the_displayed_settings(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = CliRunner()
+    settings = project / ".wade.yml"
+    settings.write_text("version: 3\nprovider: {name: markdown}\n")
+    first = runner.invoke(app, ["init"])
+    answer = first.output.split("WADE_DECISION=")[1].split()[0]
+    settings.write_text(settings.read_text() + "checks: {code: ['echo changed']}\n")
+    monkeypatch.setenv("WADE_DECISION", answer)
+    changed = runner.invoke(app, ["init"])
+    assert changed.exit_code == 1 and "WADE_DECISION=" in changed.output
+    assert answer not in changed.output
+
+
 def test_confirmation_belongs_to_the_operation(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

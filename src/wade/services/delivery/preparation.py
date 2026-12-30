@@ -229,7 +229,14 @@ def authorize(run: Run, continuation: str) -> bool:
     if extra:
         plain += " " + (extra.replace(copied, "", 1) if copied else extra).strip()
     jobs.on_branch(run.branch)
-    if not approval.confirm_action(question.description, continuation, plain):
+    shown = approval.bound(
+        question.description,
+        request.target.revision,
+        request.target.config_digest,
+        request.scope_digest,
+        request.recipe.model_dump_json(),
+    )
+    if not approval.confirm_action(shown, continuation, plain):
         return False
     target = resolve_target(run.root, explicit=request.target.base)
     if target.model_copy(update={"reason": request.target.reason}) != request.target:

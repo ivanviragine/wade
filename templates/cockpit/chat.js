@@ -210,7 +210,9 @@ export function initChat(context) {
       if (!at || !entry.value.trim()) {
         draftPage = null;
         const here = info.repo || active.project;
-        at = here ? {kind: "repo", id: here} : scope();
+        const selected = scope();
+        at = here && (info.repo || selected.kind === "all" || !covers([here], selected))
+          ? {kind: "repo", id: here} : selected;
         checkout = null;
       }
       if (!choice || !info.chat_tools.includes(choice.tool)) {

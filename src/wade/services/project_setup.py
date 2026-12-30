@@ -42,7 +42,7 @@ from wade.models.recipe import (
 )
 from wade.models.task import Complexity
 from wade.services import jobs, user_defaults
-from wade.services.approval import confirm_action
+from wade.services.approval import bound, confirm_action
 from wade.utils import safe_state
 from wade.utils.filelock import file_lock
 
@@ -280,7 +280,9 @@ def save_setup(
         )
     if replace is not None:
         question = "Save .wade.yml for first use? Committed base settings take precedence."
-    if not draft_only and not confirm_action(question, continuation):
+    if not draft_only and not confirm_action(
+        bound(question, setup.origin, setup.content, replace), continuation
+    ):
         return False
     root, common = checkout_locations(setup.root)
     if root != primary_checkout(root) or origin_fingerprint(root) != setup.origin:

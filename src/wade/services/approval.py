@@ -28,6 +28,16 @@ def can_confirm() -> bool:
 _DECISIONS = ("personal", "decisions")
 
 
+def bound(question: str, *material: object) -> str:
+    """Bind details shown in a separate preview to the repeated CLI command."""
+    if prompts.remote() or (
+        sys.stdin.isatty() and sys.stdout.isatty() and not os.getenv("WADE_DECISION")
+    ):
+        return question
+    digest = hashlib.sha256(repr(material).encode()).hexdigest()[:20]
+    return f"{question} (preview {digest})"
+
+
 def _operation(question: str, continuation: str) -> str:
     operation = f"{Path.cwd()}\0{question}\0{continuation}"
     return hashlib.sha256(operation.encode()).hexdigest()

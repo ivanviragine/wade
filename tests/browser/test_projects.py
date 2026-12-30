@@ -870,6 +870,24 @@ def test_a_terminal_question_written_in_an_empty_project_keeps_its_scope(
         expect(start).to_be_enabled()
 
 
+def test_ask_keeps_the_selected_project_on_member_work(
+    repos: None, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
+    cli("project", "create", "Payments", "web", "api")
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        show(web, "Payments")
+        view = web.locator("#view")
+        view.locator(".work", has_text=TITLES["web"]).first.click()
+        web.get_by_role("button", name="Ask WADE").click()
+        chat = web.locator("#chat")
+        expect(chat.get_by_label("Chat scope")).to_have_value(
+            "project:" + repo_groups.find("Payments").id
+        )
+        expect(chat.locator("#chat-context")).to_contain_text("Payments")
+        expect(chat.locator("#chat-context")).to_contain_text("web")
+
+
 def test_an_unsent_question_never_moves_to_other_repositories(
     repos: None, project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
