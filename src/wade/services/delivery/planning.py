@@ -245,8 +245,9 @@ def _review(plan: PlanRun) -> str | None:
     ):
         result = previous.assessment
     else:
+        previous = next((a for a in reversed(attempts) if a.outcome == "succeeded"), None)
         focused = bool(choice.runner == "wade" and previous and _can_focus(previous, plan, members))
-        spent = sum(not a.focused for a in attempts)
+        spent = sum(a.spends_round for a in attempts)
         allowed = choice.max_rounds + sum(a.action == "extend:plan" for a in plan.approvals)
         if not focused and spent >= allowed:
             question = f"Used {spent} plan review rounds. Allow one more for this plan?"
@@ -284,7 +285,7 @@ def _review(plan: PlanRun) -> str | None:
                     focused=focused,
                 )
         finally:
-            if len(plan.attempts) > before and plan.attempts[-1].outcome != "cancelled":
+            if len(plan.attempts) > before and plan.attempts[-1].outcome == "succeeded":
                 plan.reviewed_members = members
                 records.save(plan)
     problems = [f.description for f in result.findings if f.blocking]

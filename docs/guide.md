@@ -627,8 +627,10 @@ open the saved run with `magoo report 7 --open` using its actual run number.
 
 The default Magoo profile is `standard`. At launch, check the tools and
 maximum sessions per round. Selecting Magoo in both stages pays for two
-separate reviews. Each follow-up uses the earlier run number with
-`--prior` and spends a full round. Use the same checkout for follow-ups
+separate reviews. Only completed full reviews spend rounds, including
+those with blockers. Failures, interruptions and incomplete reviews keep
+their usage records. A retry uses the same round. Each follow-up uses the
+earlier complete run number with `--prior`. Use the same checkout for follow-ups
 so Magoo can verify the earlier result.
 
 Findings stay local. For a branch review, run the displayed `magoo report`

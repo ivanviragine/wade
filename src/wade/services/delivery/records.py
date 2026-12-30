@@ -288,6 +288,15 @@ def saved_budget(run: Run) -> PublishedReview | None:
     return pr_budget(pull, None) if pull and pull.key == run.pr else None
 
 
+def _release(budget: PublishedReview, attempt: Attempt) -> PublishedReview:
+    # Only Magoo reserves a head per invocation. Never remove a GitHub request.
+    if budget.heads and budget.heads[-1] == attempt.head and len(budget.heads) == attempt.round:
+        return budget.model_copy(
+            update={"heads": budget.heads[:-1], "limit": budget.limit - int(attempt.extra_round)}
+        )
+    return budget
+
+
 def pr_budget(
     pr: PullRequestKey | Pull,
     choice: ReviewChoice | None,
@@ -325,6 +334,16 @@ def pr_budget(
             )
         if budget.pr != pr or (node_id and budget.node_id != node_id):
             raise DeliveryError("The review record belongs to another PR.")
+        previous = budget.attempts[-1] if budget.attempts else None
+        if (
+            previous
+            and previous.outcome == "running"
+            and previous.magoo
+            and not alive(previous.magoo.owner)
+        ):
+            previous.outcome = "failed"
+            previous.finished = datetime.now(UTC)
+            budget = _release(budget, previous)
         if reading:
             return budget  # A lookup cannot establish the initial allowance.
         if (spend_on is not None or request or attempt) and (
@@ -364,18 +383,16 @@ def pr_budget(
                     and alive(prior.magoo.owner)
                 ):
                     raise DeliveryError("Another review started. Refresh the PR.")
+                attempt.link_retry(budget.attempts)
+                attempt.extra_round = extend and len(budget.heads) == budget.limit
                 spend_on = attempt.head
                 budget = budget.model_copy(update={"attempts": (*budget.attempts, attempt)})
             else:
                 if not prior or prior.id != attempt.id or prior.outcome != "running":
                     raise DeliveryError("This PR review is no longer pending.")
                 budget = budget.model_copy(update={"attempts": (*budget.attempts[:-1], attempt)})
-                if attempt.outcome == "cancelled":
-                    # A rejected preview releases this reservation, including
-                    # any extra round approved just for this invocation.
-                    budget = budget.model_copy(
-                        update={"heads": budget.heads[:-1], "limit": budget.limit - int(extend)}
-                    )
+                if not attempt.spends_round:
+                    budget = _release(budget, prior)
         if spend_on is not None:
             if not attempt and spend_on in budget.heads:
                 raise DeliveryError("A review is already recorded for this head.")
@@ -387,12 +404,21 @@ def pr_budget(
                 )
             budget = budget.model_copy(update={"heads": (*budget.heads, spend_on)})
         if report:
-            if report.head not in budget.heads:
+            partial = (
+                attempt
+                and attempt.incomplete
+                and attempt.magoo
+                and report.incomplete
+                and report.id == attempt.id
+                and report.head == attempt.magoo.plan.target.checkout_revision
+                and report.base == attempt.magoo.plan.target.base_revision
+            )
+            if report.head not in budget.heads and not partial:
                 raise DeliveryError("No PR review was recorded for that commit.")
-            previous = next((r for r in budget.reports if r.id == report.id), None)
-            if previous and previous != report:
+            existing = next((r for r in budget.reports if r.id == report.id), None)
+            if existing and existing != report:
                 raise DeliveryError("A PR review report changed after it was recorded.")
-            if not previous:
+            if not existing:
                 budget = budget.model_copy(update={"reports": (*budget.reports, report)})
         data = budget.model_dump_json().encode()
         if len(data) > _MAX_RUN or not safe_state.atomic_write_state_file(

@@ -150,15 +150,14 @@ def _internal(stage: Stage, calls: list[Execution], enabled: bool, target: str |
             actors[call.actor] = "incomplete coverage"
         else:
             actors[call.actor] = "findings" if call.blockers or call.advisory else "clean"
-    charged = [a for a in calls if a.outcome != "cancelled"]
     last = (completed or calls)[-1] if calls else None
     result = actors[last.actor] if last else "not started" if enabled else "skipped"
     return Review(
         stage=stage,
         target=last.target if last else target,
         result=result,
-        rounds=sum(not a.focused for a in charged),
-        focused=sum(a.focused for a in charged),
+        rounds=sum(not a.focused for a in completed),
+        focused=sum(a.focused for a in completed),
         reviewers=actors,
         blockers=sum(a.blockers for a in calls),
         advisory=sum(a.advisory for a in calls),

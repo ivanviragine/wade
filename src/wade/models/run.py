@@ -228,6 +228,25 @@ class Attempt(BaseModel):
     )
     retry_of: str | None = Field(None, exclude_if=lambda v: v is None)
 
+    extra_round: bool = Field(False, exclude_if=unset)
+
+    def link_retry(self, history: list[Attempt] | tuple[Attempt, ...]) -> None:
+        prior = next((a for a in reversed(history) if a.stage == self.stage), None)
+        if (
+            prior
+            and prior.outcome in {"failed", "timed_out", "invalid_output"}
+            and prior.head == self.head
+            and prior.base == self.base
+            and prior.material == self.material
+            and prior.scope == self.scope
+            and prior.explanation == self.explanation
+        ):
+            self.retry_of = prior.id
+
+    @property
+    def spends_round(self) -> bool:
+        return self.outcome == "succeeded" and not self.focused and not self.incomplete
+
 
 class ProposedTask(Settings):
     filename: str

@@ -274,6 +274,7 @@ def _run(
             scope=requirements.plan_scope(plan),
             explanation=plan.explanation,
         )
+        attempt.link_retry(plan.attempts)
         plan.attempts.append(attempt)
         records.save(plan)
         try:

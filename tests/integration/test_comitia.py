@@ -248,7 +248,7 @@ def test_keep_open_findings_from_an_incomplete_review(
         assert "account for each finding" in invoke(*args, code=1)
     assert "--prior 82" in (panel / "calls").read_text()
     job = saved(host)
-    assert job.attempts[-1].round == 2
+    assert job.attempts[-1].round == 1
     assert bool(job.accepted) == (path == "continue")
 
 
@@ -297,7 +297,7 @@ def test_permanent_report_loss_allows_a_confirmed_replacement(
     host.prompt.return_value = True
     assert "Plan reviewed." in invoke(*resume)
     a, b = saved(host).attempts
-    assert a.outcome == "failed" and b.round == 2 and b.outcome == "succeeded"
+    assert a.outcome == "failed" and b.round == 1 and b.outcome == "succeeded"
 
 
 def test_unreported_usage_is_not_a_review_failure(
@@ -321,7 +321,7 @@ def test_an_incomplete_followup_cannot_erase_a_previous_blocker(
     monkeypatch.delenv("PANEL_RESULT")
     result = invoke(*resume, "--from", file(host, PLAN + "\nUpdate.\n"), code=1)
     assert "account for each finding" in result and not saved(host).accepted
-    assert saved(host).attempts[-1].round == 3
+    assert saved(host).attempts[-1].round == 2
     assert "--prior 83" not in (panel / "calls").read_text()
 
 

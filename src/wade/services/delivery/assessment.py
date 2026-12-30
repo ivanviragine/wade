@@ -169,7 +169,8 @@ def _branch(
     attempts: list[Attempt],
 ) -> Reply | Assessment:
     prior = magoo.previous(attempts)
-    attempt = magoo.preview(run, len(attempts) + 1, prior)
+    attempt = magoo.preview(run, sum(a.spends_round for a in attempts) + 1, prior)
+    attempt.link_retry(attempts)
     receipt = attempt.magoo
     assert receipt
     plan = receipt.plan
@@ -214,8 +215,6 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
     docs = documents(run, paths)
     choice = run.preview.recipe.implementation_review
     stage: Stage = "implementation_review" if choice else "docs"
-    # Explicit cancellation preserves the pending round, even during a focused
-    # verification. Failed calls and timeouts still consume their allowance.
     attempts = [
         item for item in run.attempts if item.stage == stage and item.outcome != "cancelled"
     ]
@@ -223,8 +222,9 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
     explanation = run.submission.review_evidence if run.submission else ""
     result = _current(run, last)
     if result is None:
-        focused = bool(choice and choice.runner == "wade" and last and _focused(run, last, docs))
-        spent = sum(not item.focused for item in attempts)
+        valid = next((a for a in reversed(attempts) if a.outcome == "succeeded"), None)
+        focused = bool(choice and choice.runner == "wade" and valid and _focused(run, valid, docs))
+        spent = sum(item.spends_round for item in attempts)
         if (
             choice
             and not focused
@@ -240,7 +240,7 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
                 return checked
             result = checked
         else:
-            prior = last.assessment if focused and last else None
+            prior = valid.assessment if focused and valid else None
             result = _crossby(run, stage, paths, docs, spent if focused else spent + 1, prior)
         verification.ensure_current(run)
     last = next(

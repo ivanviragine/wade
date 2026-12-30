@@ -315,7 +315,6 @@ def collect(
         warn_denials(attempt, result)
         return value
     except jobs.Stopped:
-        # Only an explicit stop is a cancelled round. A crash still counts.
         attempt.outcome = "cancelled"
         raise
     except api.AskError as exc:

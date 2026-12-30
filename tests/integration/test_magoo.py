@@ -218,7 +218,7 @@ def test_pr_only_does_not_grant_review_on_bad_or_refused_result(
     assert not records.pr_budget(PR, None).reports
     assert json.loads(invoke(*MERGE, "--json"))["blockers"]
     status = json.loads(invoke(*REVIEW, "--json"))
-    assert status["rounds"] == int(bad not in ("wrong repo", "decline"))
+    assert status["rounds"] == 0
     assert status["missing"] == ["Magoo"] and status["magoo_available"]
     with chdir(test_pr_coordination.other_checkout(dev.root)):
         other = json.loads(invoke(*REVIEW, "--json"))
@@ -419,6 +419,27 @@ def test_optional_review_selected_at_launch_has_a_status_command(
     assert len(reviews(panel)) == 1 and not site.requests
 
 
+def test_interrupted_reservation_refunds_only_its_extension(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = site.host
+    settings(dev, pr=1)
+    invoke("implement", "42")
+    health, run = coordination.lookup(dev.root, PR.number)
+    assert run
+    attempt = magoo.preview(run, 2, None, health=health)
+    choice = run.preview.recipe.pr_review
+    current = records.pr_budget(PR, choice, attempt=attempt, extend=True)
+    assert current.limit == len(current.heads) == 2
+    with pytest.raises(records.DeliveryError, match="Another review"):
+        records.pr_budget(PR, choice, attempt=attempt)
+    monkeypatch.setattr(records, "alive", lambda _: False)
+    restored = records.pr_budget(PR, None)
+    assert restored.limit == len(restored.heads) == 1
+    assert restored.attempts[-1].outcome == "failed"
+    assert restored.attempts[0].spends_round
+
+
 def test_second_request_cannot_use_a_stale_preview(site: GitHub, panel: Path) -> None:
     dev = site.host
     settings(dev, pr=3, optional=True)
@@ -572,13 +593,13 @@ def test_native_refusal_does_not_leave_a_larger_limit_for_future_pushes(
 ) -> None:
     settings(site.host, pr=1)
     monkeypatch.setenv("MAGOO_MODE", "partial")
-    assert "Review not confirmed" in invoke("implement", "42")
-    assert len(records.pr_budget(PR, None).heads) == 1
+    assert "incomplete" in invoke("implement", "42")
+    assert not records.pr_budget(PR, None).heads
     monkeypatch.setenv("MAGOO_MODE", "decline")
     assert "Plan changed" in invoke(*REVIEW, "--request", code=1)
-    assert "Add one round" in site.host.prompt.call_args.args[0]
+    assert "Add one round" not in site.host.prompt.call_args.args[0]
     budget = records.pr_budget(PR, None)
-    assert budget.limit == len(budget.heads) == 1
+    assert budget.limit == 1 and not budget.heads
     assert budget.attempts[-1].outcome == "cancelled"
 
 

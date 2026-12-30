@@ -860,11 +860,11 @@ echo first > fix.py
 """,
     )
     assert "No result" in invoke("implement", "42")
-    assert "Allow one more" in invoke("resume", "42")
     assert host.review.call_count == 2 and not host.mutations
     assert "Share only a draft" in invoke("resume", "42")
     run = host.saved()
-    assert run.attempts[-1].round == 2 and run.repairs == 1 and not host.mutations
+    assert run.attempts[-1].round == 1 and run.repairs == 1 and not host.mutations
+    assert run.attempts[-1].retry_of == run.attempts[-2].id
 
 
 def test_partial_followup_waits_for_closing_link_correction_before_push(
@@ -1106,7 +1106,7 @@ def test_knowledge_publication_in_a_fresh_integration_clone(
     assert [item["publication"] for item in report["entries"]] == ["integrated", "branch-local"]
 
 
-def test_unchanged_review_retry_in_next_round_keeps_its_cost(
+def test_unchanged_review_retry_in_same_round_keeps_its_cost(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     paid = response(PASS).model_copy(
@@ -1115,11 +1115,10 @@ def test_unchanged_review_retry_in_next_round_keeps_its_cost(
     host.review.side_effect = [api.AskError("No result"), paid]
     fake_writer(host.root, monkeypatch, f"echo first > fix.py\n{SUBMIT} > ../first\n")
     assert "No result" in invoke("implement", "42")
-    assert "Allow one more" in invoke("resume", "42")
     assert "Ready for review" in invoke("resume", "42")
     run = host.saved()
     first, second = [a for a in run.attempts if a.stage == "implementation_review"]
-    assert first.round == 1 and second.round == 2
+    assert first.round == second.round == 1
     assert first.material == second.material and second.retry_of == first.id
     receipt = json.loads(invoke("stats", "--by-task", "--offline", "--json"))
     assert receipt["groups"][0]["retry_usd"] == "0.18"
