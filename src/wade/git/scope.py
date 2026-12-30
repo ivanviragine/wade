@@ -66,14 +66,20 @@ def visible_patch(
     visible = {name for name in names if name != tracker_file and include(name)}
     hidden = names - visible
     parents = {parent.as_posix() for name in hidden for parent in Path(name).parents}
-    allowed = sorted(visible - parents)
-    if not hidden:
+    selected = visible - parents
+    allowed = sorted(selected)
+    if allowed and not hidden:
         patch = _read_bytes(root, *_DIFF, *options, "--")
     else:
-        # Keep pathspecs short without dropping any selected files.
+        # A file replaced by a directory selects every descendant, even in later batches.
+        specs = [
+            name
+            for name in allowed
+            if not any(p.as_posix() in selected for p in Path(name).parents)
+        ]
         patch = b"".join(
-            _read_bytes(root, *_DIFF, *options, "--", *allowed[n : n + 128])
-            for n in range(0, len(allowed), 128)
+            _read_bytes(root, *_DIFF, *options, "--", *specs[n : n + 128])
+            for n in range(0, len(specs), 128)
         )
     if tracker_file:
         names.discard(tracker_file)

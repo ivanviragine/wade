@@ -15,6 +15,7 @@ from tests.integration import test_delivery, test_delivery_status, test_planning
 from tests.integration.delivery_project import TASKS, fake_writer, git
 from tests.integration.test_delivery import Host, change_base, invoke
 from wade.git.checkout import snapshot
+from wade.git.scope import visible_patch
 from wade.providers import delivery as github
 from wade.providers import github as issues
 from wade.services import approval, associations, registration
@@ -358,6 +359,24 @@ def test_respects_exclusions_and_approved_plan_in_a_large_real_diff(
     (host.root / "zzz").write_text("truncated" * 10000 + "new tail")
     assert "changed" in invoke("scope-check", "--create", identity, code=1)
     assert (host.root / "ISSUES.md").read_text() == TASKS
+
+
+def test_filtered_diff_lists_each_child_of_a_replaced_file_once(host: Host) -> None:
+    folder = host.root / "demo"
+    folder.write_text("old file")
+    git(host.root, "add", "demo")
+    git(host.root, "commit", "-m", "starting point")
+    folder.unlink()
+    folder.mkdir()
+    for i in range(130):
+        (folder / f"task{i:03}").write_text(str(i))
+    (host.root / "hidden").write_text("omitted")
+    git(host.root, "add", "demo", "hidden")
+    paths, patch, partial = visible_patch(
+        host.root, ("--cached", "HEAD"), lambda name: name != "hidden"
+    )
+    assert partial and b"omitted" not in patch
+    assert len(paths) == patch.count(b"diff --git ") == 131
 
 
 def test_daily_withholds_earlier_suggestions_after_an_exclusion(

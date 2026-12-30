@@ -223,9 +223,9 @@ def test_a_task_page_guides_the_published_pr_to_its_merge(
             panel = web.locator("#job")
             expect(panel).to_contain_text("What this action will do")
             expect(panel.locator("dl")).to_contain_text("Passed")
-            # The question is one plain sentence. The exact commits are one click away.
+            # Show the affected task with the merge choice. Keep exact commits one click away.
             asked = panel.locator(".question > .ask")
-            expect(asked).to_have_text("Merge PR #107 into integration?")
+            expect(asked).to_have_text("Merge PR #107 into integration? Refs markdown:42.")
             exact = panel.get_by_text("https://github.com/example/test/pull/107 at")
             expect(exact).to_be_hidden()
             panel.get_by_text("Exact details").click()
