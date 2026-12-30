@@ -8,6 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from wade.cli.main import app
+from wade.models.task_creation import Assignment
 from wade.services import project_tasks, task_status
 
 
@@ -31,6 +32,7 @@ def test_task_arguments_survive_dispatch(
     for args in (
         ["read", *scope, task],
         ["update", task, "--comment", "Hello"],
+        ["update", "--assignee", "me", "--remove-assignee", "123", "--", task],
         ["deps", *scope, task, "42"],
         ["close", task],
         ["close", "--apply", "--", task],
@@ -41,10 +43,14 @@ def test_task_arguments_survive_dispatch(
     assert lookup.call_args_list == [
         call(ANY, repo=repo, extra=None),
         call(ANY, repo=None, extra=None),
+        call(ANY, repo=None, extra=None),
         call(ANY, repo=repo, extra=None),
     ]
     read.assert_called_once_with(project, task)
-    update.assert_called_once_with(project, task, None, "Hello")
+    assert update.call_args_list == [
+        call(project, task, None, "Hello", assignment=Assignment()),
+        call(project, task, None, None, assignment=Assignment(add=("me",), remove=("123",))),
+    ]
     deps.assert_called_once_with(project, [task, "42"])
     assert move.call_args_list == [
         call(".", task, None, apply=False, expected_pr=None),

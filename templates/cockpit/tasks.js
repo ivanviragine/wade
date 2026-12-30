@@ -1,10 +1,10 @@
 // The tasks of each repository, read from its own tracker.
 import {request} from "./api.js";
 import {
-  action, area, countOf, div, el, field, heading, icon, link, muted, select, sentence, span, status, subhead, tag, textField, when,
+  action, area, check, countOf, div, el, field, heading, icon, link, muted, select, sentence, span, status, subhead, tag, textField, when,
 } from "./dom.js";
 import {away, describe, jobButton, jobById, running, runningTag} from "./jobs.js";
-import {begin, hold, launcher, load} from "./launch.js";
+import {assigneeField, assignmentDraft, begin, hold, launcher, load, userIds} from "./launch.js";
 import {swap} from "./place.js";
 import {prose} from "./rich.js";
 import {placeOptions, show} from "./scope.js";
@@ -19,7 +19,7 @@ const ownershipOptions = [
 let ownership;
 let saving = Promise.resolve(true);
 let shown = {};
-const blank = () => ({project: "", title: "", body: "", labels: "", job: null});
+const blank = () => ({project: "", title: "", body: "", labels: "", assignment: {}, job: null});
 let kept = blank();
 let update = () => {};
 // The last lists, so that going back shows it while WADE reads the tracker again.
@@ -30,7 +30,7 @@ export const taskProject = () => state.page === "new-task" ? kept.project
   : state.data ? only() : "";
 export const leaveTasks = () => { update = () => {}; };
 
-const typed = () => Boolean(kept.title || kept.body || kept.labels);
+const typed = () => Boolean(kept.title || kept.body || kept.labels || kept.assignment.users || kept.assignment.clear);
 // A running action holds the text that it was sent. Afterwards only a created task does.
 addEventListener("beforeunload", e => {
   const job = jobById(kept.job);
@@ -373,7 +373,24 @@ export function taskPage(alias, id, mark = taskLinkMark(alias)) {
   return body;
 }
 
-function drawTask({project, tracker, task, url, body, depends_on: needs, target}) {
+function assignmentPanel(project, target) {
+  const mark = repoMark(project);
+  const output = status();
+  const add = textField("", () => {}, "me, 123");
+  const remove = textField("", () => {}, "456");
+  let clear = false;
+  const form = el("fieldset", "plan-fields",
+    field("Add assignees", add), field("Remove assignees", remove),
+    muted("Enter me or ClickUp user IDs separated by commas."),
+    check(false, on => { clear = add.disabled = remove.disabled = on; }, "Remove all assignees"),
+    action("secondary", () => {
+      const assignment = clear ? {clear} : {add: userIds(add.value), remove: userIds(remove.value)};
+      begin("tasks", {action: "assign", project, mark, target, assignment}, form, output);
+    }, "Review changes"), output);
+  return el("details", "panel panel-body", el("summary", "", "Change assignees"), form);
+}
+
+function drawTask({project, tracker, task, url, body, depends_on: needs, target, assignment}) {
   heading(task.title);
   const card = cardFor(task.work, {kind: "repo", id: project});
   const local = localRows(card, project);
@@ -429,7 +446,7 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target}
     ...shownLabels(task.labels).map(labelTag)), url && div("refs", link(tracker + " · " + task.label, url))),
   div("layout task-layout", el("section", "panel panel-body", subhead("task", "Description"),
     body.trim() ? prose(body) : muted("No description.")),
-  el("aside", "rail", next, delay, needs.length > 0 && el("section", "panel panel-body", subhead("link", "Depends on"),
+  el("aside", "rail", next, assignment && target && assignmentPanel(project, target), delay, needs.length > 0 && el("section", "panel panel-body", subhead("link", "Depends on"),
     ...needs.map(ref => muted(ref))))));
 }
 
@@ -479,7 +496,7 @@ export function newTaskPage() {
   // A draft stays with its repository while the list shows another one.
   if (!typed()) kept.project = only();
   // Its repository is gone. What someone wrote for it must not move to another one by itself.
-  else if (strayed(kept)) kept.project = "";
+  else if (strayed(kept)) Object.assign(kept, {project: "", assignment: {}});
   kept.mark = repoMark(kept.project);
   const output = status();
   const last = div("");
@@ -489,18 +506,22 @@ export function newTaskPage() {
   const text = area(kept.body, 10, value => { kept.body = value; });
   text.maxLength = 64_000;
   let labels = labelField();
+  let users = assigneeField(kept.project, kept.mark, kept.assignment);
   const place = (names().length > 1 || !kept.project) && select(placeOptions(kept.project), kept.project, name => {
-    Object.assign(kept, {project: name, mark: repoMark(name)});
+    Object.assign(kept, {project: name, mark: repoMark(name), assignment: {}});
+    const nextUsers = assigneeField(name, kept.mark, kept.assignment);
+    users.replaceWith(nextUsers);
+    users = nextUsers;
     const other = labelField();
     labels.replaceWith(other);
     labels = other;
   });
   if (place) place.required = true;
   const form = el("fieldset", "plan-fields", field("Title", title), field("Description", text),
-    labels,
+    labels, users,
     div("actions", action("primary", () => {
       if (place && !place.reportValidity() || !title.reportValidity()) return;
-      begin("tasks", {action: "create", project: kept.project, mark: kept.mark, draft: {title: kept.title, body: kept.body,
+      begin("tasks", {action: "create", project: kept.project, mark: kept.mark, draft: {title: kept.title, body: kept.body, ...assignmentDraft(kept.assignment),
         labels: kept.labels.split(",").map(name => name.trim()).filter(Boolean)}}, form, output, kept);
     }, icon("arrow"), "Create task")), muted("WADE shows the tracker and asks before it creates anything."));
   const page = el("section", "panel panel-body plan-form",

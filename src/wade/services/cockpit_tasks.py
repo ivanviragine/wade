@@ -18,6 +18,7 @@ from wade.models.activity import Registration
 from wade.models.cockpit_launch import Ready, Selected
 from wade.models.cockpit_tasks import (
     TASKS,
+    AssignTask,
     CreateTask,
     ListTasks,
     OwnershipFilter,
@@ -25,8 +26,10 @@ from wade.models.cockpit_tasks import (
     SaveOwnership,
     SnoozeResult,
     SnoozeTask,
+    TaskCapabilities,
     TaskFilters,
     TaskList,
+    TaskOptions,
     TaskOwnership,
     TaskPage,
     TaskRow,
@@ -41,7 +44,7 @@ from wade.models.task import (
     parse_dependency_refs,
     task_id_from_target,
 )
-from wade.models.task_creation import TaskDraft
+from wade.models.task_creation import Assignment, TaskDraft
 from wade.providers.daily import task_fact
 from wade.services import (
     associations,
@@ -307,6 +310,7 @@ def _read(project: Registration, request: ReadTask, offered: Offered) -> TaskPag
             url=task.url,
             body=task.body,
             depends_on=tuple(format_task_ref(ref, name) for ref in needs),
+            assignment=name == ProviderID.CLICKUP,
             target=target,
         )
 
@@ -317,6 +321,7 @@ def _create(project: Registration, draft: TaskDraft) -> Ready:
         raise ConfigError("Give the task a title on one line.")
     text = draft.model_dump_json()
     args = ["wade", "task", "create", "--title", draft.title]
+    args.extend(project_tasks.create_args(draft.assignees))
     for label in draft.labels:
         args += ["--label", label]
     if draft.body:
@@ -332,9 +337,40 @@ def _create(project: Registration, draft: TaskDraft) -> Ready:
     )
 
 
+def _assign(project: Registration, request: AssignTask, offered: Offered) -> Ready:
+    selected = offered.get(request.target)
+    if (
+        not selected
+        or selected.project != project
+        or selected.key.provider != ProviderID.CLICKUP
+        or selected.plan
+    ):
+        raise ConfigError("Open this ClickUp task again before assigning it.")
+    cockpit_targets.check(selected)
+    args = project_tasks.assignment_args(request.assignment)
+    if not args:
+        raise ConfigError("Choose a ClickUp user to add or remove.")
+    text = request.assignment.model_dump_json()
+    command = ["wade", "task", "update", *args, "--", selected.key.task_id]
+    return Ready(
+        request=TaskOperation(
+            registration=project,
+            order=hashlib.sha256(text.encode()).hexdigest(),
+            task=selected.key,
+            custom_id=selected.custom_id,
+            list_id=selected.list_id,
+        ),
+        material=text,
+        label="Update assignees",
+        subject=selected.subject,
+        work=selected.work,
+        command=shlex.join(["cd", "--", str(project.root)]) + " && " + shlex.join(command),
+    )
+
+
 def respond(
     repo: str | None, offered: Offered, body: bytes, *, offline: bool
-) -> TaskList | TaskPage | SnoozeResult | TaskFilters | Ready:
+) -> TaskList | TaskPage | SnoozeResult | TaskFilters | TaskCapabilities | Ready:
     try:
         request = TASKS.validate_json(body)
     except ValidationError:
@@ -346,6 +382,11 @@ def respond(
     project = cockpit_targets.place(repo, request.project, mark=request.mark)
     if isinstance(request, SnoozeTask):
         return _snooze(project, request)
+    if isinstance(request, TaskOptions):
+        with project_tasks.access(project.root, extra=personal.exclusions(project)) as source:
+            return TaskCapabilities(assignment=source.config.provider.name == ProviderID.CLICKUP)
+    if isinstance(request, AssignTask):
+        return _assign(project, request, offered)
     if isinstance(request, CreateTask):
         return _create(project, request.draft)
     if isinstance(request, ReadTask):
@@ -356,9 +397,21 @@ def respond(
 def perform(op: TaskOperation) -> str:
     """Runs in the job. A task that may exist already is never created again on its own."""
     cockpit_actions.verify_registration(op.registration)
-    draft = TaskDraft.model_validate_json(jobs.material(op.order))
+    material = jobs.material(op.order)
     rules = personal.exclusions(op.registration)
     with project_tasks.access(op.registration.root, extra=rules) as source:
+        if op.task:
+            assignment = Assignment.model_validate_json(material)
+            project_tasks.update(
+                source,
+                op.task.task_id,
+                None,
+                None,
+                assignment=assignment,
+                expected=(op.task, op.custom_id, op.list_id),
+            )
+            return f"Updated assignees for {op.task.task_id}"
+        draft = TaskDraft.model_validate_json(material)
         lines = {
             "Task": draft.title,
             "Tracker": _tracker(source),
@@ -366,6 +419,8 @@ def perform(op: TaskOperation) -> str:
             "Description": draft.body,
         }
         jobs.show(tuple(Fact(label=k, value=v) for k, v in lines.items() if v))
-        task = project_tasks.create(source, draft.title, draft.body, list(draft.labels))
+        task = project_tasks.create(
+            source, draft.title, draft.body, list(draft.labels), assignees=draft.assignees
+        )
         name = format_task_ref(task.id, source.config.provider.name)
     return f"Created {name} · {task.title}"

@@ -250,7 +250,10 @@ def test_create_clickup_task_from_unlinked_worktree_changes(
         "name": title,
         "markdown_description": body,
         "status": {"status": "Open"},
+        "assignees": [{"id": 1}, {"id": 42}],
     }
+    put = Mock(side_effect=lambda *a, **kw: task.update(assignees=[{"id": 42}, {"id": 99}]))
+    monkeypatch.setattr(HTTPClient, "put", put)
     post = Mock(return_value=task)
     reads = {
         "/api/v2/user": {"user": {"id": 1}},
@@ -284,22 +287,36 @@ def test_create_clickup_task_from_unlinked_worktree_changes(
             entry.press("Enter")
             card = chat.locator("#chat-draft")
             expect(card).to_contain_text(body)
+            card.get_by_label("Assignees").fill("me, 42")
             review = card.get_by_role("button", name="Review task")
             expect(review).to_be_in_viewport()
             review.click()
             expect(card.locator("dl")).to_contain_text("ClickUp list tray")
             expect(card.locator("dl")).to_contain_text(body)
+            expect(card).to_contain_text("Assignees · 1, 42")
             post.assert_not_called()
             card.get_by_role("button", name="Create", exact=True).click()
             expect(chat.get_by_role("button", name="Open task")).to_be_visible()
             expect(chat).to_contain_text("86Ab")
+            chat.get_by_role("button", name="Open task").click()
+            web.get_by_text("Change assignees", exact=True).click()
+            web.get_by_label("Add assignees").fill("99")
+            web.get_by_label("Remove assignees").fill("me")
+            web.get_by_role("button", name="Review changes").click()
+            panel = web.locator("#job")
+            expect(panel).to_contain_text("1, 42 → 42, 99")
+            put.assert_not_called()
+            panel.get_by_role("button", name="Update", exact=True).click()
+            expect(web.locator("#toast")).to_contain_text("Updated assignees for 86Ab")
 
     work_through(monkeypatch, visit)
     prompt = ask.call_args.args[0].prompt
     assert "+Search answers by topic." in prompt and "return answers[topic]" in prompt
     post.assert_called_once_with(
-        "/api/v2/list/tray/task", json={"name": title, "markdown_content": body}
+        "/api/v2/list/tray/task",
+        json={"name": title, "markdown_content": body, "assignees": [1, 42]},
     )
+    put.assert_called_once_with("/api/v2/task/86Ab", json={"assignees": {"add": [99], "rem": [1]}})
     assert git("-C", str(tree), "status", "--porcelain") == before
 
 
@@ -547,3 +564,55 @@ def test_another_tab_can_stop_a_reply_and_reloading_releases_the_next_turn(
         second.fill("Can I ask again?")
         second.press("Enter")
         expect(other.locator("#chat-log")).to_contain_text("Ready again.")
+
+
+def test_new_clickup_task_can_be_left_unassigned(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git = test_daily.git
+    git("branch", "-M", "main")
+    (project / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: clickup, settings: {team_id: team, list_id: tray}}\n"
+    )
+    git("add", ".wade.yml")
+    git("commit", "-qm", "Configure ClickUp")
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "dummy")
+    monkeypatch.setattr(approval, "under_agent", lambda: False)
+    test_daily.cli("repo", "add", "--as", "client")
+    task = {
+        "id": "001",
+        "team_id": "team",
+        "list": {"id": "tray"},
+        "name": "Triage",
+        "status": {"status": "Open"},
+        "assignees": [],
+    }
+    reads = {
+        "/api/v2/user": {"user": {"id": 1}},
+        "/api/v2/list/tray/task": {"tasks": []},
+        "/api/v2/team/team/task": {"tasks": []},
+        "/api/v2/task/001": task,
+    }
+    post = Mock(return_value=task)
+    monkeypatch.setattr(HTTPClient, "get", Mock(side_effect=lambda path, **kw: reads[path]))
+    monkeypatch.setattr(HTTPClient, "post", post)
+
+    def visit(ui: CockpitServer) -> None:
+        ui.attended = True
+        with tab(ui) as web:
+            web.get_by_role("button", name="Tasks", exact=True).click()
+            web.get_by_role("button", name="New task").click()
+            web.get_by_label("Title").fill("Triage")
+            web.get_by_label("Leave unassigned").check()
+            expect(web.get_by_label("Assignees")).to_be_disabled()
+            web.get_by_role("button", name="Create task").click()
+            panel = web.locator("#job")
+            expect(panel).to_contain_text("Assignees · Unassigned")
+            post.assert_not_called()
+            panel.get_by_role("button", name="Create", exact=True).click()
+            expect(web.locator("#title")).to_have_text("Triage")
+
+    work_through(monkeypatch, visit)
+    post.assert_called_once_with(
+        "/api/v2/list/tray/task", json={"name": "Triage", "markdown_content": ""}
+    )

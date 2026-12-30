@@ -10,7 +10,7 @@ from pydantic import AwareDatetime, Field, TypeAdapter
 from wade.models.activity import Alias
 from wade.models.recipe import Settings
 from wade.models.task import TaskState
-from wade.models.task_creation import TaskDraft
+from wade.models.task_creation import Assignment, TaskDraft
 
 OwnershipFilter = Literal["all", "assigned", "created", "mine", "unassigned"]
 
@@ -64,13 +64,28 @@ class SnoozeResult(Settings):
     until: date | None
 
 
+class TaskOptions(TaskRepository):
+    action: Literal["options"]
+
+
+class TaskCapabilities(Settings):
+    assignment: bool
+
+
+class AssignTask(TaskRepository):
+    action: Literal["assign"]
+    target: str = Field(pattern=r"^[a-f0-9]{32}$")
+    assignment: Assignment
+
+
 class CreateTask(TaskRepository):
     action: Literal["create"]
     draft: TaskDraft
 
 
 TaskRequest = Annotated[
-    ListTasks | ReadTask | CreateTask | SnoozeTask | SaveOwnership, Field(discriminator="action")
+    ListTasks | ReadTask | CreateTask | AssignTask | TaskOptions | SnoozeTask | SaveOwnership,
+    Field(discriminator="action"),
 ]
 TASKS = TypeAdapter[TaskRequest](TaskRequest)
 
@@ -112,4 +127,5 @@ class TaskPage(Settings):
     url: str | None
     body: str
     depends_on: tuple[str, ...]
+    assignment: bool = False
     target: str | None  # Selects this exact task for a plan or a launch while it is open.

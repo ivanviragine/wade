@@ -158,4 +158,9 @@ def test_ask_draft_targets_the_project_list_and_returns_the_native_id(
     applied = _ok(_wade([*args, "--apply", draft["id"]], e2e_repo.parent, clickup))
     assert json.loads(applied.stdout)["id"] == OPAQUE
     assert list(clickup.state()["tasks"]) == [OPAQUE]
+    assert draft["assignee_ids"] == [81]
+    assert clickup.state()["tasks"][OPAQUE]["assignees"] == [{"id": 81}]
+    update = ["task", "update", OPAQUE, "--assignee", "42,43", "--remove-assignee", "me"]
+    _ok(_wade(update, e2e_repo, clickup, WADE_MOCK_CLICKUP_CONFIRM="yes"))
+    assert clickup.state()["tasks"][OPAQUE]["assignees"] == [{"id": 42}, {"id": 43}]
     assert not _read_gh_log(mock_gh_cli["log_file"])

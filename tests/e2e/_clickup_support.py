@@ -69,6 +69,7 @@ def make_task(
     return {
         "id": task_id,
         "team_id": "team-1",
+        "assignees": [],
         "name": name,
         "markdown_description": body,
         "status": {"status": status, "type": status_type},
@@ -112,7 +113,9 @@ def _respond(request: httpx.Request) -> httpx.Response:
     tasks: dict[str, Any] = state["tasks"]
     data: dict[str, Any] = {}
     code = 200
-    if parts[:3] == ["api", "v2", "task"] and len(parts) >= 4:
+    if parts == ["api", "v2", "user"] and request.method == "GET":
+        data = {"user": {"id": 81}}
+    elif parts[:3] == ["api", "v2", "task"] and len(parts) >= 4:
         task_id = parts[3]
         if task_id not in tasks:
             return httpx.Response(404, json={"err": "Task not found", "ECODE": "ITEM_015"})
@@ -126,6 +129,11 @@ def _respond(request: httpx.Request) -> httpx.Response:
                             "custom",
                         )
                         task["status"] = {"status": value, "type": kind}
+                    elif key == "assignees":
+                        users = {item["id"] for item in task["assignees"]}
+                        users.update(value["add"])
+                        users.difference_update(value["rem"])
+                        task["assignees"] = [{"id": user} for user in sorted(users)]
                     elif key == "markdown_content":
                         task["markdown_description"] = value
                     elif key != "markdown_description":
@@ -167,6 +175,7 @@ def _respond(request: httpx.Request) -> httpx.Response:
             payload.get("markdown_content", ""),
             tags=tuple(payload.get("tags", [])),
         )
+        data["assignees"] = [{"id": user} for user in payload.get("assignees", [])]
         tasks[task_id] = data
     else:
         code = 404

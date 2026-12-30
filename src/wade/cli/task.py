@@ -9,9 +9,11 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import typer
+from pydantic import ValidationError
 
 from wade.cli.scopes import Repo
 from wade.models.task import Task, parse_dependency_refs
+from wade.models.task_creation import Assignment
 from wade.services import project_tasks
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui.console import literal
@@ -30,6 +32,18 @@ def _tracker(repo: str | None = None) -> Iterator[project_tasks.Project]:
     except SETUP_ERRORS as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None
+
+
+def _assignment(add: list[str] | None, remove: list[str] | None, clear: bool) -> Assignment:
+    def split(values: list[str] | None) -> tuple[str, ...]:
+        return tuple(item.strip() for value in values or [] for item in value.split(","))
+
+    if clear and (add or remove):
+        raise typer.BadParameter("Use --unassigned separately from individual assignees.")
+    try:
+        return Assignment(add=split(add), remove=split(remove), clear=clear)
+    except ValidationError:
+        raise typer.BadParameter("Use me or a positive numeric ClickUp user ID.") from None
 
 
 def _task_file(raw: str) -> Path:
@@ -80,6 +94,15 @@ def _display(
 
 @task_app.command()
 def create(
+    assignee: list[str] | None = typer.Option(  # noqa: B008
+        None,
+        "--assignee",
+        "-a",
+        help="ClickUp user ID or me (default). Repeat or separate with commas.",
+    ),
+    unassigned: bool = typer.Option(
+        False, "--unassigned", help="Create without ClickUp assignees."
+    ),
     title: str | None = typer.Option(None, "--title", "-t", help="New task title."),
     body: str | None = typer.Option(None, "--body", "-b", help="Task description."),
     body_file: str | None = typer.Option(
@@ -111,6 +134,8 @@ def create(
         raise typer.BadParameter("Use --repo with --preview or --apply ID.")
     if apply is not None and preview:
         raise typer.BadParameter("Choose --preview or --apply ID.")
+    selection = _assignment(assignee, None, unassigned)
+    people = () if selection.clear else selection.add or None
     if not title:
         raise typer.BadParameter("Supply --title for the new task.")
     if body_file is not None and body is not None:
@@ -118,7 +143,9 @@ def create(
     try:
         content = _task_file(body_file).read_text(encoding="utf-8") if body_file else body or ""
         if preview:
-            key, proposed = project_tasks.preview_task(repo or ".", title, content, label or [])
+            key, proposed = project_tasks.preview_task(
+                repo or ".", title, content, label or [], assignees=people
+            )
             if json_output:
                 typer.echo(json.dumps({"id": key, **proposed.model_dump(mode="json")}))
             else:
@@ -127,6 +154,8 @@ def create(
                     target.append(f"list {proposed.list_id}")
                 typer.echo(literal(" · ".join(target)))
                 typer.echo(literal(proposed.draft.title))
+                if proposed.assignee_ids is not None:
+                    typer.echo("Assignees · " + project_tasks.user_list(proposed.assignee_ids))
                 if proposed.draft.labels:
                     typer.echo("Labels · " + literal(", ".join(proposed.draft.labels)))
                 if proposed.draft.body:
@@ -134,11 +163,13 @@ def create(
                 typer.echo(f"To create, repeat the command replacing --preview with --apply {key}")
             return
         if apply is not None:
-            created = project_tasks.apply_task(repo or ".", apply, title, content, label or [])
+            created = project_tasks.apply_task(
+                repo or ".", apply, title, content, label or [], assignees=people
+            )
         else:
             with _tracker() as source:
                 created = project_tasks.create(
-                    source, title, content, label or [], body_file=body_file
+                    source, title, content, label or [], body_file=body_file, assignees=people
                 )
     except SETUP_ERRORS as exc:
         typer.echo(literal(str(exc)), err=True)
@@ -208,6 +239,20 @@ def sync_status(
 
 @task_app.command()
 def update(
+    assignee: list[str] | None = typer.Option(  # noqa: B008
+        None,
+        "--assignee",
+        "-a",
+        help="Add a ClickUp user ID or me. Repeat or separate with commas.",
+    ),
+    remove_assignee: list[str] | None = typer.Option(  # noqa: B008
+        None,
+        "--remove-assignee",
+        help="Remove a ClickUp user ID or me. Repeat or separate with commas.",
+    ),
+    unassigned: bool = typer.Option(
+        False, "--unassigned", help="Clear all ClickUp user assignments."
+    ),
     number: str = typer.Argument(..., help="Task ID to update (e.g. 42 or abc1234)."),
     plan_file: str | None = typer.Option(
         None, "--plan-file", help="Path to markdown file with new body."
@@ -231,6 +276,8 @@ def update(
         from wade.cli.activity import personal_errors
         from wade.services import task_status
 
+        if assignee or remove_assignee or unassigned:
+            raise typer.BadParameter("Apply --status separately from assignee changes.")
         if plan_file is not None or comment is not None:
             raise typer.BadParameter("Apply --status separately from body edits and comments.")
         with personal_errors():
@@ -248,9 +295,10 @@ def update(
     if repo is not None:
         raise typer.BadParameter("Use --repo with --status.")
 
+    assignment = _assignment(assignee, remove_assignee, unassigned)
     plan_path = _task_file(plan_file) if plan_file else None
     with _tracker() as source:
-        project_tasks.update(source, number, plan_path, comment)
+        project_tasks.update(source, number, plan_path, comment, assignment=assignment)
         typer.echo(literal(f"Updated {number}"))
 
 

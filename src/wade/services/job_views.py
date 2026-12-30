@@ -153,7 +153,7 @@ def _withheld(job: Job, rules: Exclusions | None) -> bool:
         tasks = {key: (alias, plan.list_id) for key, alias in plan.tasks} if plan else {}
         if job.created_task:
             tasks[job.created_task] = (job.created_custom_id, job.created_list)
-        if not isinstance(target, TaskOperation) and target.task:
+        if target.task:
             tasks[target.task] = (target.custom_id, target.list_id)
         return any(
             not associations.allowed(key, *known, rules)

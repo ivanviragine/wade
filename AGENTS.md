@@ -164,7 +164,10 @@ before refreshing the baseline and checking each write and readback.
 Standalone task commands use `services/project_tasks.py` and the primary
 checkout's committed or init-approved tracker. Explicit `--repo` on list,
 read and deps uses the registration's personal tracker and exclusions.
-Keep that choice separate from delivery and edits. Keep declared dependency
+Keep that choice separate from delivery and edits. Resolve ClickUp assignees
+against the project tracker in `project_tasks`. Bind the user IDs to creation
+previews and verify membership after writes. Assignment updates always require
+attended approval. Keep declared dependency
 checks read-only. Use `task_status` separately for verified status changes.
 The optional GitHub tracker `status_board` goes through `board_status`.
 Keep its existing single-select card separate from issue closure and

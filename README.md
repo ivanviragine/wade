@@ -92,6 +92,7 @@ is optional.
 | Compare priorities across repositories | `wade ask "Who can I unblock before lunch?"` |
 | [See one group of repositories](https://github.com/ivanviragine/wade/blob/main/docs/guide.md#group-repositories-into-projects) | `wade today --project Payments` |
 | Capture a task as you work | **Ask WADE** on any page or “file a bug for this” in your coding tool |
+| [Assign a ClickUp task](https://github.com/ivanviragine/wade/blob/main/docs/guide.md#assign-clickup-tasks) | `wade task create --title "Fix retries" --assignee me` or `wade task update PAY-142 --assignee 123 --remove-assignee me` |
 | Start with a small issue | `wade implement 42 --preview` then `wade 42` |
 | Investigate first | `wade plan --issue 42` |
 | Choose tools or adjust reviews | `wade implement 42 --edit` |

@@ -1466,3 +1466,14 @@ Comitia recipe metadata lets us reject an incompatible plan reviewer before
 paying for generation. A profile can vary by checkout. Preserve explicit
 panels and require the native check on the exact materials, including with
 older Comitia versions that only list names.
+
+## ClickUp user assignment
+
+Match DALE's default of assigning a directly created task to the signed-in
+user. An explicit empty selection omits assignment. Use the existing ClickUp
+client so `me` resolves with the same credential that writes the task.
+Bind the resolved IDs to the preview so an account switch invalidates it.
+On update, apply only additions and removals to preserve other assignees.
+A group or incomplete list prevents an exact comparison, so leave those
+edits to ClickUp. Keep plan publication separate because its approved
+bundle has no assignment choice.

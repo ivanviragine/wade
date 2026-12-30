@@ -291,6 +291,8 @@ class ClickUpProvider(AbstractTaskProvider):
         title: str,
         body: str,
         labels: list[str] | None = None,
+        *,
+        assignee_ids: tuple[int, ...] = (),
     ) -> Task:
         """Create a task in the configured ClickUp list."""
         payload: dict[str, Any] = {
@@ -299,6 +301,8 @@ class ClickUpProvider(AbstractTaskProvider):
         }
         if labels:
             payload["tags"] = labels
+        if assignee_ids:
+            payload["assignees"] = list(assignee_ids)
 
         data = self._client.post(
             f"/api/v2/list/{_segment(self._list_id)}/task",
@@ -419,17 +423,29 @@ class ClickUpProvider(AbstractTaskProvider):
         body: str | None = None,
         title: str | None = None,
     ) -> Task:
-        """Update a task's title and/or body."""
+        self.edit_task(task_id, body=body, title=title)
+        return self.read_task(task_id)
+
+    def edit_task(
+        self,
+        task_id: str,
+        *,
+        body: str | None = None,
+        title: str | None = None,
+        add: tuple[int, ...] = (),
+        remove: tuple[int, ...] = (),
+    ) -> None:
+        """One write. The caller verifies the result against the original workspace."""
         payload: dict[str, Any] = {}
         if body is not None:
             payload["markdown_content"] = body
         if title is not None:
             payload["name"] = title
 
+        if add or remove:
+            payload["assignees"] = {"add": list(add), "rem": list(remove)}
         if payload:
             self._client.put(_task_path(task_id), json=payload)
-
-        return self.read_task(task_id)
 
     def close_task(self, task_id: str, reason: CloseReason | None = None) -> Task:
         """Resolve the task's home List Closed status, write it, and verify closure.
