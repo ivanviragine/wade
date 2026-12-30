@@ -425,7 +425,9 @@ def preview(
         original = saved.brief if saved and saved.task == key else "Previously accepted brief"
         change = "\n".join(
             (
-                "The task changed. Reuse its plan without previous review credit?",
+                "The task changed. Reuse its plan and repeat the required plan review?"
+                if "plan_review" in config.project.required_reviews
+                else "The task changed. Reuse its plan without previous review credit?",
                 refresh.compare(original, f"{task.title}\n\n{task.body}"),
                 requirements.changes(accepted.requirements, documents),
             )

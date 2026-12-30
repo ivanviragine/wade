@@ -9,6 +9,7 @@ from pathlib import Path
 
 from crossby.config.skills import SKILLS_DIR
 
+from wade.config.recipes import resolve_recipe
 from wade.git import adoption, candidate
 from wade.git.checkout import checkout_locations, origin_repository, primary_checkout, snapshot
 from wade.git.delivery import committed_file, origin_fingerprint
@@ -179,7 +180,19 @@ def bind_plan(request: Preview) -> Preview:
                 "reviewed": False,
             }
         )
-        return request.model_copy(update={"plan": plan, "plan_change": ""})
+        recipe = request.recipe
+        if (
+            "plan_review" in request.target.config.project.required_reviews
+            and not recipe.plan_review
+        ):
+            review = resolve_recipe(
+                request.target.config,
+                request.task,
+                explicit=recipe.name if recipe.name != "pr-only" else "feature",
+                plan_requested=True,
+            ).plan_review
+            recipe = recipe.model_copy(update={"plan_review": review})
+        return request.model_copy(update={"plan": plan, "recipe": recipe, "plan_change": ""})
     return request
 
 
@@ -241,10 +254,10 @@ def _after_launch(run: Run, continuation: str) -> bool:
             )
         new = latest
     new = bind_plan(new)
+    run.preview = new
     check_required_reviews(run, new.target)
     if not run.prepared and run.start == old.target.revision:
         run.start = new.target.revision
-    run.preview = new
     if update.needs_answer:
         run.methods = methods(run.root, new)
     return True
@@ -258,6 +271,7 @@ def authorize(run: Run, continuation: str) -> bool:
         if not approval.confirm_action(request.plan_change, continuation):
             return False
         run.preview = bind_plan(request)
+        run.methods = methods(run.root, run.preview)
     current_task(run, request.target)
     request = run.preview
     runtime.preflight(request, run.root)

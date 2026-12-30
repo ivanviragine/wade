@@ -58,6 +58,9 @@ def refresh(run: Run) -> Reply | None:
         return pending
     old = (run.trusted or original).config
     new = target.config
+    from wade.services.delivery import planning
+
+    planning.review_reuse(run, target)
     preparation.check_required_reviews(run, target)
     changed = (old.checks, old.knowledge, old.project.docs, old.project.tests) != (
         new.checks,

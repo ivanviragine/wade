@@ -211,7 +211,7 @@ def test_no_automatic_pick_after_refusal_or_failure(
     assert "Use B" in pick.call_args.args[1][1]
     assert not host.pull
     monkeypatch.setattr(approval, "can_confirm", lambda: False)
-    assert "Continue in a terminal" in invoke("resume", "42")
+    assert "Resume to choose without new calls" in invoke("resume", "42")
     assert not host.pull and pick.call_count == 1
     monkeypatch.setattr(approval, "can_confirm", lambda: True)
     pick.return_value = 1

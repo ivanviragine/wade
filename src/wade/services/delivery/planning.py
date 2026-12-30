@@ -12,6 +12,7 @@ from wade.git import candidate, delivery_work
 from wade.git.checkout import checkout_locations, primary_checkout, snapshot
 from wade.git.delivery import origin_fingerprint
 from wade.git.worktree import create_detached_worktree
+from wade.models.plan_bundle import PlanBundle, PlanMember
 from wade.models.recipe import AcceptedPlan, DeliveryTarget, Preview
 from wade.models.run import Attempt, Authorization, PlanInput, PlanRun, Reply, Run
 from wade.services import (
@@ -495,6 +496,39 @@ def run_local(
         plan.controller = None
         records.save(plan)
     return plan
+
+
+def review_reuse(run: Run, target: DeliveryTarget) -> None:
+    """Repeat an explicitly required review of the same plan with the updated brief."""
+    request = run.preview
+    accepted = request.plan
+    if (
+        not accepted
+        or accepted.reviewed
+        or "plan_review" not in target.config.project.required_reviews
+    ):
+        return
+    preparation.check_required_reviews(run, target)
+    plan = records.plan(run.common, run.id) or _existing(run.root, run.common, request, run)
+    plan.brief = f"{request.task.title}\n\n{request.task.body}"
+    plan.target, plan.recipe = target, request.recipe
+    plan.requirements, plan.scope_digest = request.requirements, request.scope_digest
+    plan.methods = preparation.methods(run.root, request)
+    plan.bundle = PlanBundle(plans=(PlanMember(filename="PLAN.md", markdown=accepted.content),))
+    plan.tasks = ()
+    plan.accepted.clear()
+    plan.phase = "submitted"
+    plan.feedback = _review(plan) or ""
+    if plan.feedback or not reviewed(plan):
+        plan.phase = "blocked"
+        records.save(plan)
+        raise DeliveryError(plan.feedback or "Plan review pending. Resume with the same plan.")
+    accepted = accepted.model_copy(update={"reviewed": True})
+    run.preview = request.model_copy(update={"plan": accepted})
+    plan.phase = "ready"
+    plan.accepted = {"PLAN.md": accepted}
+    records.save(plan)
+    records.save(run)
 
 
 def for_delivery(run: Run) -> Reply | None:

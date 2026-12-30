@@ -297,11 +297,14 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
         preparation.prepare(run)
         if not resume:
             run.start_status = task_status.preapproved(run, "started")
-        if planning_needed:
+        if planning_needed or (not resume and run.preview.plan and not run.preview.plan.reviewed):
             from wade.services.delivery import planning
 
-            if waiting := planning.for_delivery(run):
-                return waiting
+            if planning_needed:
+                if waiting := planning.for_delivery(run):
+                    return waiting
+            else:
+                planning.review_reuse(run, run.preview.target)
         if run.adoption and not run.adoption.applied:
             adoption.copy(run)
         if run.retry_closing:

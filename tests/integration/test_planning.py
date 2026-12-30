@@ -321,6 +321,26 @@ def test_accepted_scope_must_still_match_and_required_review_cannot_be_skipped(
     assert not host.mutations
 
 
+def test_required_review_tracks_the_current_brief_before_launch(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery.change_base(
+        host,
+        ".wade.yml",
+        test_delivery.CONFIG.replace("project:\n", "project:\n  required_reviews: [plan_review]\n"),
+    )
+    assert "reviewed" in invoke("plan", "--issue", "42", "--from", file(host))
+    assert "reuse accepted" in invoke(*FEATURE, "--preview")
+    tasks = host.root / "ISSUES.md"
+    tasks.write_text(tasks.read_text().replace("one retry", "two retries"))
+    fake_writer(host.root, monkeypatch, "echo fix > fix.py")
+    assert "parked" in invoke(*FEATURE)
+    run = host.saved()
+    assert run.preview.plan and run.preview.plan.reviewed
+    assert "two retries" in host.review.call_args.args[0].prompt
+    assert host.review.call_count == 2 and not host.mutations
+
+
 def test_plan_accepts_the_same_conversational_decision(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:

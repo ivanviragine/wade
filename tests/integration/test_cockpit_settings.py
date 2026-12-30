@@ -139,8 +139,11 @@ def test_guide_requires_an_attended_missing_config(
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
         refresh(tab)
         hint = {"action": "setup_hint"}
-        ui.launches = False
+        ui.launches = ui.attended = False
         assert "project" not in tab.post("/api/settings", json=hint).json()
+        ui.attended = True
+        local = tab.post("/api/settings", json=hint).json()
+        assert local["project"] == "." and not local["terminal"]
         ui.launches = ui.hosts = True
         offered = tab.post("/api/settings", json=hint).json()
         assert offered["project"] == "." and "codex" in offered["choices"]
@@ -250,6 +253,7 @@ def test_existing_file_and_bounded_repository_selection(
         assert initial["config"]["existing"] and not initial["confirmed"]
         preview = settings(tab, "preview", "allowed", revision=revision, patch={})
         assert "# Team defaults" in preview["diff"]
+        ui.hosts = False
         response = settings(tab, "apply", "allowed", key=preview["id"])
         command = shlex.split(response["command"])
         assert command[:4] == ["cd", "--", str(project), "&&"]
@@ -349,6 +353,7 @@ def test_existing_personal_connection_can_return_to_project_settings(
             revision=revision,
             use_project_tracker=True,
         )
+        ui.hosts = False
         response = settings(tab, "register", "client", **params)
         assert "--hooks" in response["command"] and "--use-project-tracker" in response["command"]
         assert "--no-chat-tasks" in response["command"]
