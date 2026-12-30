@@ -15,7 +15,6 @@ from tests.integration.delivery_project import PASS, PR, fake_writer, git
 from tests.integration.test_delivery import SUBMIT, Host, invoke, response
 from wade.models.plan_bundle import BUNDLE_MARKER
 from wade.models.run import Finding, PlanRun
-from wade.services import approval
 from wade.services.delivery import plan_input, plan_runtime, preparation, records, writer
 from wade.services.delivery_preview import preview
 from wade.utils.http import HTTPClient
@@ -330,11 +329,7 @@ def test_standalone_decline_and_changed_task_never_authorize_old_material(
     host.review.return_value = response(BLOCK)
     invoke(*args)
     job = saved(host)
-    monkeypatch.setattr(approval, "can_confirm", lambda: False)
     again = ("plan", "--resume", job.id, "--from", file(host, PLAN + "Updated.\n"))
-    assert "separate terminal" in invoke(*again, code=1)
-    assert job.bundle == saved(host).bundle
-    monkeypatch.setattr(approval, "can_confirm", lambda: True)
     source = host.root / "ISSUES.md"
     source.write_text(source.read_text().replace("one retry", "two retries"))
     assert "issue changed" in invoke(*again, code=1)

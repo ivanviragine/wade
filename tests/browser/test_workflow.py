@@ -164,7 +164,6 @@ def test_two_tasks_run_while_one_waits_and_the_other_is_stopped(
 def work_through(monkeypatch: pytest.MonkeyPatch, visit: Callable[[CockpitServer], None]) -> None:
     """One visit on another thread. Its actions need this one, where the fixtures apply."""
     monkeypatch.setattr(approval, "confirm_action", _CONFIRM)
-    monkeypatch.setattr(job_worker, "under_agent", lambda: False)
     monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
     monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
     commons = [personal.by_alias("client").common_dir, Path.home()]

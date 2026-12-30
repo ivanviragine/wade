@@ -17,7 +17,6 @@ from tests.integration.test_calendar import CLIENT
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_cockpit_calendar import FILE, google, save
 from tests.integration.test_daily import cli
-from wade.services import approval
 from wade.services.cockpit_server import CockpitServer
 
 project = test_daily.project
@@ -35,7 +34,6 @@ def test_connect_from_today_and_disconnect(
 ) -> None:
     cli("repo", "add", "--as", "client")
     monkeypatch.setattr(httpx, "post", google)
-    monkeypatch.setattr(approval, "under_agent", lambda: False)
     good = tmp_path / "client.json"
     good.write_text(FILE)
     web = tmp_path / "web.json"

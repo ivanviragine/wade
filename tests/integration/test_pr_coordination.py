@@ -890,10 +890,9 @@ def test_no_approval_from_piped_stdin(site: GitHub, monkeypatch: pytest.MonkeyPa
     deliver(site, monkeypatch, required=False, quick=True)
     monkeypatch.setattr(approval, "confirm_action", REAL_CONFIRM)
     monkeypatch.setattr(approval, "can_confirm", REAL_CAN_CONFIRM)
-    monkeypatch.setattr(approval, "under_agent", lambda: False)
     for args in ((*REVIEW, "--request"), MERGE):
         result = CliRunner().invoke(app, list(args), input="y\ny\n")
-        assert result.exit_code == 1 and "separate terminal" in result.output
+        assert result.exit_code == 1 and "WADE_DECISION" in result.output
     assert not site.requests
 
 

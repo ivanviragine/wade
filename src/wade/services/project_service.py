@@ -659,10 +659,6 @@ def execute(
         )
         board = literal(snapshot.project.url)
         prompt = f"Apply {len(edits)} numeric changes on {board}?\n{details}"
-        if not approval.can_confirm():
-            raise ProjectError(
-                prompt + "\nRun the same wade board sync --apply command in a separate terminal."
-            )
         if not approval.confirm_action(prompt, "wade board sync --apply"):
             raise ProjectError("Cancelled. No board values changed.")
     fresh_schema = provider.schema(target, multi_select=multi)

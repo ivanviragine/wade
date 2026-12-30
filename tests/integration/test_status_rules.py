@@ -219,7 +219,7 @@ def test_direct_correction_needs_an_open_list_status_and_no_delivery(
     assert "Peer review" in task_status.choices(".") and "Released" not in task_status.choices(".")
     assert "verified merge" in cli(*args, "Released", ok=False)
     assert "Cannot verify" in cli(*args, "Not a status", ok=False)
-    assert "separate terminal" in cli("task", "move", "PAY-142", "Building", ok=False)
+    assert "WADE_DECISION" in cli("task", "move", "PAY-142", "Building", ok=False)
     write.assert_not_called()
     assert "Verified PAY-142" in cli(*args, "Peer review")
     assert "Already Peer review" in cli(*args, "peer review")

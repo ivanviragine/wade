@@ -131,7 +131,7 @@ def test_create_displays_payload_and_rechecks_before_one_append(
     with monkeypatch.context() as blocked:
         blocked.setattr(approval, "can_confirm", lambda: False)
         blocked.setattr(approval, "confirm_action", confirm_action)
-        assert "separate terminal" in invoke(*command, code=1)
+        assert "WADE_DECISION" in invoke(*command, code=1)
     path = host.root / "ISSUES.md"
     assert path.read_text() == TASKS
     created = invoke(*command).split()[3]

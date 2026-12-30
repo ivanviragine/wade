@@ -91,8 +91,6 @@ class Tab:
 
 @pytest.fixture
 def tab(page: test_jobs.Page, monkeypatch: pytest.MonkeyPatch) -> Iterator[Tab]:
-    monkeypatch.setattr(approval, "under_agent", lambda: False)
-    monkeypatch.setattr(job_worker, "under_agent", lambda: False)
     monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
     monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
     page.tab.post("/api/today").raise_for_status()
@@ -334,8 +332,6 @@ def test_ask_on_github_from_a_parked_task(
     test_jobs.test_delivery_status.register(monkeypatch)
     test_jobs.test_delivery_status.github_view(host, monkeypatch)
     monkeypatch.setattr(approval, "confirm_action", test_jobs._CONFIRM)
-    monkeypatch.setattr(approval, "under_agent", lambda: False)
-    monkeypatch.setattr(job_worker, "under_agent", lambda: False)
     monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
     monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
     with CockpitServer("client", offline=False, quota=None) as ui, browser(ui) as client:

@@ -263,7 +263,7 @@ def test_markdown_links_are_local_exact_and_require_confirmation_to_replace(
     cli("park")
     assert result("resume", "001")["checkpoint"]["links"]["task"]["task_id"] == "001"
     cli("resume", "1", ok=False)
-    assert "separate terminal" in cli("link", "1", ok=False)
+    assert "WADE_DECISION" in cli("link", "1", ok=False)
     assert "Fix retry" in cli("status")
     monkeypatch.setattr(daily_sources, "confirm_action", lambda *_: True)
     cli("link", "1")
@@ -1065,7 +1065,7 @@ def test_shared_task_keeps_project_scope_and_requires_fresh_status_per_checkout(
     [ready] = [w for w in result("status")["work"] if w["task"]]
     assert ready["suggestion"] == "In Review"
     assert "--repo other" in ready["command"]
-    assert "separate terminal" in cli(
+    assert "WADE_DECISION" in cli(
         "task", "update", "PAY-142", "--repo", "other", "--status", "In Review", ok=False
     )
     request.side_effect = TimeoutError("Offline")
@@ -1328,7 +1328,7 @@ def test_status_move_rechecks_link_task_and_pr_after_the_answer(
     args = ("task", "update", "PAY-142", "--repo", "client", "--status", "In Review")
     pending = runner.invoke(app, args, input="y\n")
     assert pending.exit_code == 1
-    assert "separate terminal" in pending.output and "wade task update PAY-142" in pending.output
+    assert "WADE_DECISION" in pending.output and "wade task update PAY-142" in pending.output
     assert "In Review" in pending.output and "pull/107" in pending.output
     cli(*args, "--comment", "no", ok=False)
     cli(*args, "--yes", ok=False)

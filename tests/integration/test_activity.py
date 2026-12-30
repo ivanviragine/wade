@@ -948,7 +948,7 @@ def test_no_piped_approval_and_no_hook_effect_for_an_unregistered_repo(
     monkeypatch.setattr(registration, "confirm_action", confirm_action)
     command = runner.invoke(app, ["repo", "add", "--as", "test"], input="y\n")
     assert command.exit_code == 1
-    assert "separate terminal" in command.output
+    assert "WADE_DECISION" in command.output
     assert not (home / ".wade/personal").exists()
     fire("claude", "PostToolUse", tool_name="Write", tool_input={"file_path": "secret.txt"})
     assert not (home / ".wade/personal").exists()

@@ -158,7 +158,7 @@ def test_read_in_linked_checkout_uses_the_primary_tracker(
     assert "provider.name: github" in invoke("board", "items", code=1)
     (other / ".wade.yml").write_text("version: 2\nprovider: {name: markdown}\n")
     assert "Allow one retry." in invoke("task", "read", "42")
-    assert "separate terminal" in invoke("task", "create", "--title", "fix: wrong project", code=1)
+    assert "WADE_DECISION" in invoke("task", "create", "--title", "fix: wrong project", code=1)
     assert not (other / "ISSUES.md").read_text()
     assert not git(tracker, "status", "--porcelain")
     config = tracker / ".wade.yml"
@@ -190,7 +190,7 @@ def test_confirm_new_task_and_replace_or_comment_on_the_intended_body(
         "--label",
         "docs",
     )
-    assert "separate terminal" in invoke(*args, code=1)
+    assert "WADE_DECISION" in invoke(*args, code=1)
     assert (tracker / "ISSUES.md").read_text() == TASKS
     confirm = Mock(return_value=False)
     monkeypatch.setattr(approval, "can_confirm", lambda: True)
@@ -289,7 +289,7 @@ def test_markdown_rechecks_the_approved_body_under_the_write_lock(
 
 def test_terminal_instructions_do_not_echo_raw_control_characters(tracker: Path) -> None:
     output = invoke("task", "update", "42", "--comment", "Notes\x1b]0;test\x07", code=1)
-    assert "separate terminal" in output and "\x07" not in output and "\x1b" not in output
+    assert "WADE_DECISION" in output and "\x07" not in output and "\x1b" not in output
 
 
 def test_project_items_checks_the_configured_provider(tracker: Path) -> None:

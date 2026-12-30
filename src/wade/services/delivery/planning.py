@@ -419,8 +419,6 @@ def run_local(
                 action="plan", evidence=gates.digest(plan.model_dump_json()), description=question
             )
         )
-    elif not approval.can_confirm():
-        raise DeliveryError(f"Continue planning in a separate terminal with {command}.")
     if supplied:
         # An explicit replacement has its own publication decision.
         plan.permission = None

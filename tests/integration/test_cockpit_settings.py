@@ -39,8 +39,6 @@ Answer = Callable[[dict[str, Any], bool], dict[str, Any]]
 @pytest.fixture
 def finish(monkeypatch: pytest.MonkeyPatch) -> Answer:
     """Run the job the page started, with one answer to whatever it shows."""
-    monkeypatch.setattr(approval, "under_agent", lambda: False)
-    monkeypatch.setattr(job_worker, "under_agent", lambda: False)
     monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
     monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
 

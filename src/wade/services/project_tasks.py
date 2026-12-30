@@ -191,11 +191,6 @@ def _confirm(source: Project, action: str, args: list[str], *, shown: str = "") 
         action = shown
     question = f"{action} on {source.config.provider.name} {literal(source.scope)}?"
     command = shlex.join(["wade", "task", *args])
-    if not approval.can_confirm():
-        retry = f" with {command}" if command.replace("\n", "").isprintable() else ""
-        raise approval.NeedsTerminalError(
-            f"{question}\nReview and confirm in a separate terminal{retry}."
-        )
     if not approval.confirm_action(question, command):
         raise jobs.DeclinedError("Cancelled. No tracker changes.")
 

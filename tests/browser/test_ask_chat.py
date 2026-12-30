@@ -24,7 +24,6 @@ from tests.integration.test_jobs import Page as Api
 from tests.integration.test_jobs import reload, until
 from tests.integration.test_plan_publication import tracker
 from wade.models.job import Job
-from wade.services import approval
 from wade.services.cockpit_server import CockpitServer
 from wade.utils.http import HTTPClient
 
@@ -234,7 +233,6 @@ def test_create_clickup_task_from_unlinked_worktree_changes(
     git("add", ".wade.yml")
     git("commit", "-qm", "Set up the project tracker")
     monkeypatch.setenv("CLICKUP_API_TOKEN", "dummy")
-    monkeypatch.setattr(approval, "under_agent", lambda: False)
     test_daily.cli("repo", "add", "--as", "client")
     tree = project.parent / "faq"
     git("worktree", "add", "-qb", "feature/faq-flow", str(tree))

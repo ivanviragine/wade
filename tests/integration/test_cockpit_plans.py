@@ -109,8 +109,6 @@ class Plans:
 
 @pytest.fixture
 def plans(page: test_jobs.Page, monkeypatch: pytest.MonkeyPatch) -> Iterator[Plans]:
-    monkeypatch.setattr(approval, "under_agent", lambda: False)
-    monkeypatch.setattr(job_worker, "under_agent", lambda: False)
     monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
     monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
     page.tab.post("/api/today").raise_for_status()

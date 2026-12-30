@@ -598,6 +598,11 @@ WADE passes model names such as `opus` through to the selected CLI. A reviewer
 can return a useful answer even when an operation was denied. WADE keeps
 valid answers and records the denial as a warning on the attempt.
 
+When a command needs your approval, answer on the page or in the terminal.
+Without an interactive prompt, WADE shows the question and a command with
+`WADE_DECISION`. Review the action first, then use the displayed answer once.
+A changed question needs its own answer. Piping a plain yes has no effect.
+
 ### Review code with Magoo
 
 With [Magoo](https://github.com/ivanviragine/magoo-pr) installed, use

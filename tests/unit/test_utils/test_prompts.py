@@ -197,7 +197,6 @@ class TestRemoteAnswers:
     def test_the_page_leads_with_a_plain_question_and_keeps_the_exact_one(
         self, asked: list[Question], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(approval, "under_agent", lambda: False)
         self.reply(asked)
         exact = "Merge PR 107 at abc123 into main?"
         assert approval.confirm_action(exact, "wade merge", "Merge PR #107?")

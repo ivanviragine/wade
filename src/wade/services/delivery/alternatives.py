@@ -24,6 +24,7 @@ from wade.models.run import (
 from wade.services import approval, requirements
 from wade.services.delivery import (
     handoff,
+    preparation,
     records,
     runtime,
     specialists,
@@ -178,8 +179,6 @@ def _show(run: Run, comparison: Comparison) -> list[Alternative]:
 
 
 def _choose(run: Run, comparison: Comparison) -> None:
-    if not approval.can_confirm():
-        raise DeliveryError("Choose an approach in a separate terminal.")
     current = comparison.scope == requirements.agreement(
         run.preview
     ) and comparison.fingerprint == candidate.fingerprint(run)
@@ -192,13 +191,14 @@ def _choose(run: Run, comparison: Comparison) -> None:
         )
         choices.clear()
     names = [f"Use {c.label} · {c.branch}" for c in choices]
-    selected = prompts.select(
+    selected = approval.choose(
         "Which approach should WADE check and review?",
         [
             "Keep the work and decide later",
             *names,
             f"Continue with {run.preview.recipe.writer.tool} on {run.branch}",
         ],
+        preparation.resume_command(run),
     )
     if selected == 0:
         raise DeliveryError("Alternatives saved. Resume to choose without new calls.")
