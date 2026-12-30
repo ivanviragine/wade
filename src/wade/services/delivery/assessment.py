@@ -197,6 +197,21 @@ def _branch(
     records.save(run)
     try:
         findings = magoo.execute(attempt, prior)
+        if attempt.incomplete:
+            for old in reversed(attempts):
+                if old.outcome == "succeeded":
+                    break
+                if (
+                    old.incomplete
+                    and old.assessment
+                    and (old.head, old.base, old.scope)
+                    == (attempt.head, attempt.base, attempt.scope)
+                ):
+                    previous = tuple(
+                        f for f in old.assessment.findings if f not in summary.findings
+                    )
+                    findings = magoo.carry_forward(previous, findings)
+                    break
         attempt.assessment = summary.model_copy(
             update={
                 "findings": (*summary.findings, *findings),
@@ -310,7 +325,12 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
                 "Share only a draft for human review and keep the task open?",
             ):
                 return decision
-            return Verdict(review=public, draft=True, partial=True)
+            return Verdict(
+                review=public,
+                draft=True,
+                partial=True,
+                incomplete_review=bool(last and last.incomplete),
+            )
         return gates.repair(run, problems)
     if (
         not result.covers_task

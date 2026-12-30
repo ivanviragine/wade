@@ -373,7 +373,7 @@ def test_held_blockers_count_once(
     assert json.loads(invoke(*MERGE, "--json"))["blockers"]
 
 
-@pytest.mark.parametrize("mode", ["partial", "fail", "broken seal", "contradiction"])
+@pytest.mark.parametrize("mode", ["partial", "fail", "broken seal", "contradiction", "conflict"])
 def test_contradictory_receipt_retains_evidence_without_credit(
     site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
@@ -382,6 +382,12 @@ def test_contradictory_receipt_retains_evidence_without_credit(
     assert "incomplete" in invoke("implement", "42")
     budget = records.pr_budget(PR, None)
     assert budget.attempts[-1].incomplete and budget.reports[-1].incomplete
+    if mode == "conflict":
+        assert "same ID" in budget.attempts[-1].incomplete
+        assert budget.reports[-1].findings[0].blocking
+        monkeypatch.setenv("MAGOO_MODE", "incomplete")
+        invoke(*REVIEW, "--request")
+        assert records.pr_budget(PR, None).reports[-1].findings == budget.reports[-1].findings
     assert json.loads(invoke(*REVIEW, "--json"))["missing"] == ["Magoo"]
 
 
@@ -586,6 +592,8 @@ def test_checkpoint_visible_and_continued_once(
     assert saved.publication.delivered and not saved.publication.covers_task
     assert len(reviews(panel)) == 1
     assert saved.attempts[-1].continued and not magoo.previous(saved.attempts)
+    receipt = saved.attempts[-1].magoo
+    assert receipt and receipt.sessions and receipt.sessions.count == 1
     assert saved.publication.reviewed_base is None
     assert "Implementation review — incomplete" in str(host.pull["body"])
 

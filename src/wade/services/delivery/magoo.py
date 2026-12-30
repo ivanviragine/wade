@@ -311,6 +311,19 @@ def _finding(item: native.Finding) -> Finding:
     )
 
 
+def carry_forward(
+    previous: tuple[Finding, ...], current: tuple[Finding, ...]
+) -> tuple[Finding, ...]:
+    """Keep findings through incomplete retries of the same revision."""
+    # Native Magoo IDs prefix the display description, including unclassified items.
+    index = {item.description.partition(" · ")[0]: item for item in current}
+    for item in previous:
+        key = item.description.partition(" · ")[0]
+        if key not in index or (item.blocking and not index[key].blocking):
+            index[key] = item
+    return tuple(index.values())
+
+
 def _verdict(items: list[native.Finding]) -> tuple[str, int]:
     priorities = {f.priority for f in items if f.status == "open"}
     code = 2 if "P0" in priorities else 1 if "P1" in priorities else 0
@@ -394,7 +407,10 @@ def _record(
         old = known.get(item.id)
         if old and old != item:
             conflict = True
-            if old.status == "open" and _blocker(old) and old.priority <= item.priority:
+            if old.status == "open" and (
+                item.status != "open"
+                or (_blocker(old) and (not _blocker(item) or old.priority <= item.priority))
+            ):
                 continue
         known[item.id] = item
     held = {h.finding.id for h in result.held_back} - {f.id for f in result.findings}
@@ -412,8 +428,8 @@ def _record(
         )
         if not reason and earlier and not known.keys() >= set(earlier.blockers):
             reason = "Magoo's findings do not account for prior blockers."
-        if row := _history(Path(plan.root), receipt):
-            _capture(receipt, row)
+    if row := _history(Path(plan.root), receipt):
+        _capture(receipt, row)
     target = plan.target
     if (
         target.checkout_revision != attempt.head
@@ -426,7 +442,7 @@ def _record(
             f"on {target.base_revision[:10]}. {reason or ''}"
         ).strip()
     if conflict:
-        reason = "Magoo reported conflicting findings with the same ID."
+        reason = f"Magoo reported conflicting findings with the same ID. {reason or ''}".strip()
     if reason:
         attempt.incomplete = f"Magoo run {result.run} incomplete. {reason}"
         if earlier:
@@ -502,7 +518,6 @@ def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Findi
                 checked = native.Preview.model_validate_json(refreshed.stdout, strict=True)
             except ValueError:
                 raise DeliveryError("Cannot verify the refreshed Magoo preview.") from None
-            _refresh_plan(receipt, checked)
             if (
                 checked.target.checkout_revision != attempt.head
                 or checked.target.base_revision != attempt.base
@@ -513,7 +528,8 @@ def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Findi
                     f"Magoo preview changed to {checked.target.checkout_revision[:10]} "
                     f"on {checked.target.base_revision[:10]}. No review started."
                 )
-                return ()
+                return tuple(_finding(f) for f in earlier.open_blockers) if earlier else ()
+            _refresh_plan(receipt, checked)
             response = _launch(checked, args)
     except jobs.Stopped:
         attempt.outcome = "cancelled"  # An explicit stop spends no round.

@@ -162,6 +162,9 @@ if mode == "decline":
     )
 number = 51 + len(list(home.glob("[0-9]*")))
 if mode in ("incomplete", "checkpoint", "refreshed partial"):
+    if mode == "checkpoint":
+        usage = dict(count=1, reported_cost_usd=None, tokens_by_tool={})
+        (home / str(number)).write_text(json.dumps(dict(**common, run=number, usage=usage)))
     checkpoint = (
         dict(
             **common,
@@ -230,7 +233,7 @@ code = (
     else 0
 )
 held = [dict(finding=item) for item in findings] if mode == "held" and block else []
-if mode in ("held legacy", "held modern", "mixed", "contradiction"):
+if mode in ("held legacy", "held modern", "mixed", "contradiction", "conflict"):
     held = [
         dict(
             finding=dict(
@@ -245,6 +248,8 @@ if mode in ("held legacy", "held modern", "mixed", "contradiction"):
             )
         )
     ]
+    if mode == "conflict":
+        findings = [dict(held[0]["finding"], status="resolved")]
     if mode == "mixed":
         findings = [dict(held[0]["finding"], id="F1", priority="P1")]
     if mode != "held legacy":

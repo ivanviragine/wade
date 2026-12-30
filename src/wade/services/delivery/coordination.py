@@ -102,7 +102,7 @@ def magoo_report(
             and receipt.plan.target.kind == "pr"
         ):
             report = next((r for r in budget.reports if r.head == head and r.id == item.id), None)
-            if report and (base is None or report.base == base):
+            if report and (base is None or report.base in (None, base)):
                 return report
     return None
 
@@ -322,9 +322,9 @@ def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
             and latest
             and latest.incomplete
             and latest.head == target.checkout_revision
-            and latest.base == target.base_revision
+            and latest.base in (None, target.base_revision)
         ):
-            findings += tuple(f for f in latest.findings if f not in findings)
+            findings = magoo.carry_forward(latest.findings, findings)
         report = ReviewReport(
             id=attempt.id,
             head=attempt.magoo.plan.target.checkout_revision,

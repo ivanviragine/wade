@@ -138,7 +138,7 @@ def _assessment(
         label += " · incomplete coverage"
         if failures:
             label += " · " + ", ".join(
-                str(f.get("cause", "unavailable")) if isinstance(f, dict) else str(f)
+                str((f.get("cause") if isinstance(f, dict) else f) or "unavailable")
                 for f in failures
             )
     return Assessment(
@@ -350,9 +350,8 @@ def recover(plan: PlanRun, command: str) -> None:
     receipt = attempt.comitia
     if not receipt or (
         attempt.outcome != "running"
-        and receipt.status != "awaiting_report"
+        and receipt.status not in {"awaiting_report", "starting", "running"}
         and not (attempt.outcome == "failed" and _pending(receipt))
-        and not (receipt.status == "partial" and receipt.version == 2 and not attempt.continued)
     ):
         return
     if receipt.version == 2:
