@@ -178,7 +178,7 @@ def clear_request(run: Run) -> None:
 
 
 def answer(run: Run) -> Reply:
-    """Prompt in the operator's terminal. Never take an answer from the skill."""
+    """Accept the answer to the decision attached to this exact revision."""
     if run.phase != "decision" or not run.reply or not run.reply.question:
         return progress(run)
     question = run.reply.question

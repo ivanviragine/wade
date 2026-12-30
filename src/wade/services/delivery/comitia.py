@@ -227,8 +227,6 @@ def _run(
     number: int = 0,
     previous: ComitiaReview | None = None,
 ) -> Assessment:
-    if not approval.can_confirm():
-        raise DeliveryError("Continue with Comitia in a separate terminal.")
     root = plan.checkout.resolve()
     binary = executable()
     goal = load_prompt_template("comitia-plan.md" if head else "comitia-discuss.md").strip()
@@ -460,14 +458,16 @@ def discuss(plan: PlanRun) -> None:
         _run(plan, "decision-debate", requirements.plan_material(plan) + "\n\nOptions\n" + options)
         if plan.attempts[-1].incomplete:
             raise DeliveryError("Comitia discussion incomplete. Resume to try again.")
-    if not approval.can_confirm():
-        raise DeliveryError("Select the approach in a separate terminal.")
     discussed = next(
         a for a in reversed(plan.attempts) if a.stage == "discussion" and a.outcome == "succeeded"
     )
     for line in describe(discussed, plan.checkout, findings=True):
         prompts.note(line)
-    index = prompts.select("Which approach should guide the plan?", ["Pause here", *plan.options])
+    from wade.services.delivery.planning import continuation
+
+    index = approval.choose(
+        "Which approach should guide the plan?", ["Pause here", *plan.options], continuation(plan)
+    )
     if not index:
         raise DeliveryError("No approach selected. The discussion is saved.")
     plan.approach = plan.options[index - 1]

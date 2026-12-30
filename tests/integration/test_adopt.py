@@ -118,7 +118,7 @@ def test_approval_does_not_grant_authority_over_new_edits(
     assert {
         "decline": "Launch declined",
         "drift": "source changed",
-        "noninteractive": "separate terminal",
+        "noninteractive": "WADE_DECISION",
     }[decision] in result
     assert not records.history(root / ".git") and not source.mutations
     assert not (root.parent / "repo-wade-42").exists()
@@ -450,7 +450,7 @@ def test_task_confirmation_preserves_recipe_and_preview_choices(
     monkeypatch.setattr(approval, "can_confirm", lambda: False)
     monkeypatch.setattr(approval, "confirm_action", terminal_confirm)
     out = invoke("adopt", "--recipe", "feature", "--use-brief", "--edit", code=1)
-    assert "separate terminal" in out and "--title" in out
+    assert "WADE_DECISION" in out and "--title" in out
     assert "--recipe feature" in out and "--use-brief" in out and "--edit" in out
 
 

@@ -119,7 +119,7 @@ def test_fresh_setup_and_both_cli_views(project: Path, monkeypatch: pytest.Monke
     runner = CliRunner()
     args = ["init", "--base", "feature/checkout", "--ai", "claude"]
     piped = runner.invoke(app, args, input="y\n")
-    assert piped.exit_code == 1 and "separate terminal" in piped.output
+    assert piped.exit_code == 1 and "WADE_DECISION" in piped.output
     assert "--base feature/checkout" in piped.output
     assert "--ai claude" in piped.output
     assert not (root / ".wade.yml").exists()
@@ -177,17 +177,46 @@ def test_task_example_cannot_shorten_the_recipe(project: Path) -> None:
     assert review and review.max_rounds == 3
 
 
-def test_interactive_setup_requires_a_developer(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_conversational_setup_confirmation_tracks_the_displayed_settings(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = CliRunner()
+    settings = project / ".wade.yml"
+    settings.write_text("version: 3\nprovider: {name: markdown}\n")
+    first = runner.invoke(app, ["init"])
+    answer = first.output.split("WADE_DECISION=")[1].split()[0]
+    settings.write_text(settings.read_text() + "checks: {code: ['echo changed']}\n")
+    monkeypatch.setenv("WADE_DECISION", answer)
+    changed = runner.invoke(app, ["init"])
+    assert changed.exit_code == 1 and "WADE_DECISION=" in changed.output
+    assert answer not in changed.output
+
+
+def test_confirmation_belongs_to_the_operation(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDECODE", "1")
+    for stream in (sys.stdin, sys.stdout):
+        monkeypatch.setattr(stream, "isatty", lambda: False)
+    with pytest.raises(approval.NeedsTerminalError, match="wade init") as pending:
+        approval.confirm_action("Use?", "wade init")
+    answer = str(pending.value).split("WADE_DECISION=")[1].split()[0]
+    monkeypatch.setenv("WADE_DECISION", answer)
+    with pytest.raises(approval.NeedsTerminalError, match="Changed"):
+        approval.confirm_action("Changed?", "wade init")
+    monkeypatch.setenv("WADE_DECISION", answer)
+    assert approval.confirm_action("Use?", "wade init")
+    monkeypatch.setenv("WADE_DECISION", answer)
+    with pytest.raises(approval.NeedsTerminalError) as retry:
+        approval.confirm_action("Use?", "wade init")
+    old = str(retry.value).split("WADE_DECISION=")[1].split()[0]
     for stream in (sys.stdin, sys.stdout):
         monkeypatch.setattr(stream, "isatty", lambda: True)
     prompt = Mock(return_value=True)
     monkeypatch.setattr(approval.prompts, "confirm", prompt)
-    monkeypatch.setattr(approval, "under_agent", lambda: True)
-    with pytest.raises(approval.NeedsTerminalError, match="wade init"):
-        approval.confirm_action("Use?", "wade init")
-    prompt.assert_not_called()
-    monkeypatch.setattr(approval, "under_agent", lambda: False)
     assert approval.confirm_action("Use?", "wade init")
+    monkeypatch.setenv("WADE_DECISION", old)
+    assert approval._answer("Use?", "wade init", ["no", "yes"]) is None
     prompt.assert_called_once_with("Use?", default=False)
 
 

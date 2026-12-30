@@ -147,6 +147,7 @@ function render() {
   // Putting a page back that is already there would drop a click that is just under way.
   if (drawn !== view.firstChild) view.replaceChildren(drawn);
   syncAccounts();
+  ask.page();
   // A pull request changed while its own page was open. Only a new reading can rank it again.
   if (page === "today" && state.moved) {
     state.moved = false;
@@ -246,14 +247,16 @@ const ask = initChat((at = scope()) => {
     if (!covers(places(card.work), at)) return {name: "Work", project: card.work.project};
     const shown = cut(card, at);
     const checkouts = shown.work.local.map((row, i) => ({
-      id: shown.checkouts?.[i], project: row.project,
+      id: shown.checkouts?.[i], project: row.project, path: row.location.path,
+      stage: row.delivery?.phase, pending: row.delivery?.question_action,
+      pr: row.delivery?.pr?.number || row.pr?.number,
       label: row.project + " · " + (row.location.branch || row.location.head?.slice(0, 8) || "Detached"),
     })).filter(row => row.id);
     const owners = new Set(checkouts.map(row => row.project));
     // Never preselect the task reader when a different repository has the checkout.
     const project = owners.size > 1 ? null : checkouts[0]?.project || nearby(shown.work, at)[0];
     return {name: "Work", project, subject: shown.subject,
-      work: [card.key, ...card.aliases].slice(0, 16), checkouts};
+      task: shown.work.task?.key.task_id, pr: shown.work.pulls?.length === 1 ? shown.work.pulls[0].key.number : null, checkouts};
   }
   if (page === "task" || page === "plan-task") return taskLinkMark(key, mark) === repoMark(key)
     ? {name: "Task", project: key, task: more, subject: title.textContent, project_tracker: true} : {name: "Task"};

@@ -103,9 +103,7 @@ def post(run: Run, recipient: str) -> Reply:
     body = _body(question, login)
     preview = f"Post this comment to https://{key.scope}/issues/{key.task_id}?\n\n{body}"
     if not approval.can_confirm():
-        return Reply(
-            kind="parked", message=f"{preview}\nConfirm in a terminal with {continuation}."
-        )
+        return Reply(kind="parked", message=approval.pending(preview, continuation))
     with _parked(run):
         _current(run, question)
         target = github.address(key, login)

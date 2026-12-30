@@ -70,6 +70,7 @@ def test_ask_from_the_page_after_seeing_what_opens(
         assert "Unknown" in send(repo="other")["message"]
         assert "Install" in send(choice={"tool": "claude"})["message"]
 
+        ui.hosts = ui.launches = False
         # Without a terminal of its own, the page hands over the same launch.
         question = "What's blocking the release?"
         binding = {"repo": "demo", "mark": repo_groups.mark([personal.by_alias("demo")])}
@@ -80,21 +81,25 @@ def test_ask_from_the_page_after_seeing_what_opens(
         assert not jobs.history([Path.home()])
 
         ui.hosts = ui.launches = True
-        declined = finish(send(question=question), False)
-        assert declined["state"] == "stopped" and not talk.called
-        pending = send(**binding, question=question)
-        done = finish(pending, True)
-        assert "codex" in done["question"] and done["state"] == "done"
-        assert question in done["facts"] and "Reads\ndemo" in done["facts"]
-        assert "own permissions" in done["facts"]
-        assert "Task creation" in done["facts"] and "ask for your approval" in done["facts"]
+        details = send(**binding, action="context")["pointers"]
+        assert details["Folder"] == str(personal.by_alias("demo").root)
+        pending = send(**binding, question=question, context={"Page": "Task", "Task": "42"})
+        tab.post(
+            "/api/ask", json={"action": "page", "job": pending["job"], "context": {"Page": "Plan"}}
+        ).raise_for_status()
+        monkeypatch.setenv(ask.PAGE_ENV, pending["job"])
+        assert json.loads(cli("ask", "--page")) == {"Page": "Plan"}
+        job_worker.main(str(Path.home()), pending["job"])
+        done = jobs.load(Path.home(), pending["job"])
+        assert done.state == "done" and not done.question
         [((words, place), _)] = talk.call_args_list
         assert words[-2:] == ["wade.services.ask_session", pending["job"]]
-        assert place == Path.home() and question not in words
+        assert place == personal.by_alias("demo").root and question not in words
         talk.return_value = 9
-        failed = finish(send(), True)
-        assert failed["state"] == "failed" and "code 9" in failed["message"]
-        assert ask.OPENING in failed["facts"] and "All registered" in failed["facts"]
+        failed = send()["job"]
+        job_worker.main(str(Path.home()), failed)
+        ended = jobs.load(Path.home(), failed)
+        assert ended.state == "failed" and "code 9" in ended.message
 
 
 def test_a_wide_question_keeps_the_approved_registry(
@@ -107,17 +112,14 @@ def test_a_wide_question_keeps_the_approved_registry(
     added = project.parent / "added"
     git("clone", "-q", str(project), str(added))
 
-    def confirmed(*_: str) -> bool:
-        cli("repo", "add", str(added), "--as", "added")
-        return True
-
-    monkeypatch.setattr(approval, "confirm_action", confirmed)
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.hosts = ui.launches = False
         request = ASK | {"mark": mark, "question": "What should I do next?"}
         shown = tab.post("/api/ask", json=request).raise_for_status().json()
         assert shlex.split(shown["command"])[-4:-2] == ["--registered", mark]
         response = cockpit_ask.respond(None, json.dumps(request).encode(), offline=False)
         assert isinstance(response, Ready) and isinstance(response.request, AskOperation)
+        cli("repo", "add", str(added), "--as", "added")
         with pytest.raises(personal.PersonalError, match="repositories changed"):
             cockpit_ask.perform(response.request)
         assert tab.post("/api/ask", json=request).status_code == 400
@@ -153,20 +155,25 @@ def test_an_approved_terminal_chat_keeps_its_registry_for_follow_up_reads(
         )
     )
 
-    def launch(**options: Any) -> int:
+    def launch(**options: Any) -> list[str]:
         assert os.environ[personal.ASK_REGISTRY_ENV] == mark
-        assert f"{personal.ASK_REGISTRY_ENV}={mark} wade" in options["prompt"]
+        assert f"{personal.ASK_REGISTRY_ENV}={mark} wade" in options["instructions"]
         cli("today", "--offline")
         personal.save_registry(
             original.model_copy(update={"projects": (*original.projects, newcomer)})
         )
         assert "repositories changed" in cli("today", "--offline", ok=False)
         assert "repositories changed" in cli("jobs", ok=False)
-        return 0
+        return ["codex"]
 
-    monkeypatch.setattr(ask, "adapter_for", lambda _: Mock(launch=launch))
+    monkeypatch.setattr(
+        ask,
+        "adapter_for",
+        lambda _: Mock(build_launch_command=launch, build_launch_environment=lambda: {}),
+    )
+    monkeypatch.setattr(ask, "run_with_transcript", lambda *args, **kwargs: 0)
     monkeypatch.setattr(approval, "can_confirm", lambda: True)
-    args = ["--registered", mark] if explicit else []
+    args = ["--registered", mark] if explicit else ["--all"]
     cli("ask", "--tool", "codex", *args, "What next?")
     assert personal.ASK_REGISTRY_ENV not in os.environ
     assert personal.by_alias("added") == newcomer
@@ -246,6 +253,7 @@ def test_an_approval_names_one_exact_repository(
 def test_save_the_assistant_also_offline(finish: Answer) -> None:
     save = {"action": "save", "choice": CHOICE}
     with CockpitServer(None, offline=True, quota=None) as ui, browser(ui) as tab:
+        ui.hosts = False
         assert "config ask" in tab.post("/api/ask", json=save).json()["command"]
         ui.hosts = True
         assert "online" in tab.post("/api/ask", json=ASK).json()["message"]

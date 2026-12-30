@@ -350,6 +350,6 @@ def resume(run: Run, *, ask: str | None = None, current: Pull | None = None) -> 
         return Reply(
             kind="parked",
             message=f"{run.checkout} · {(run.next_action or run.phase).rstrip('.')}. "
-            f"Continue in a terminal with {preparation.resume_command(run)}.",
+            f"Continue with {preparation.resume_command(run)}.",
         )
     return controller.resume(run, close)

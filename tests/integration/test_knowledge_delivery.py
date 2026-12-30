@@ -67,7 +67,7 @@ def test_worker_cannot_discard_a_pending_proposal(
     with monkeypatch.context() as patch:
         patch.setattr(approval, "confirm_action", confirm_action)
         patch.setattr(approval, "can_confirm", lambda: False)
-        assert "separate terminal" in invoke(*args, code=1)
+        assert "WADE_DECISION" in invoke(*args, code=1)
     assert not knowledge_proposals.dispositions(project.root)
 
     project.prompt.reset_mock()

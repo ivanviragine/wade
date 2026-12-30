@@ -598,6 +598,11 @@ WADE passes model names such as `opus` through to the selected CLI. A reviewer
 can return a useful answer even when an operation was denied. WADE keeps
 valid answers and records the denial as a warning on the attempt.
 
+When a command needs your approval, answer on the page or in the terminal.
+Without an interactive prompt, WADE shows the question and a command with
+`WADE_DECISION`. Review the action first, then use the displayed answer once.
+A changed question needs its own answer. Piping a plain yes has no effect.
+
 ### Review code with Magoo
 
 With [Magoo](https://github.com/ivanviragine/magoo-pr) installed, use
@@ -1063,73 +1068,20 @@ apply to the saved choice for one session. To replace that choice, run
 `wade config ask --tool TOOL` with the options you want to keep.
 In the cockpit, select **Ask WADE** on any page or press **⌘K** / **Ctrl+K**.
 Drag the left edge to resize the drawer. With that edge focused, use the
-arrow keys, Home or End. Phones use the full width. Chat reads Today's saved
-observations and reports the last matching refresh failure when available.
-Use **Refresh** for current pull requests and checks.
-Ask a follow-up, open a referenced item in Today or stop a reply. Close the
-drawer with **Esc** and reopen it on another page to continue. The chat and
-unsent drafts live in the tab until you start a new chat or reload.
-Closing or reloading the tab requests a stop. If an answer is still
-running, another tab on the same dashboard can stop it and retry.
+arrow keys, Home or End. Phones use the full width.
 
-Start `wade ui` online from your own terminal. Chat supports Claude Code and
-Codex. Choose a tool and check which repositories the chat covers at the
-top of the drawer. Use the gear to override the model or effort for this
-conversation. **Settings → Assistant
-settings → Save as default** remembers your choice. For an interactive session
-with the tool's own commands, select **Terminal**. Confirm that launch in the
-page. You can reattach to it or use **Close session**.
+Choose Claude Code or Codex, check the folder, and remove any page details
+you don't want to share. **Start terminal** opens a regular session. It uses
+your tool's normal permissions, hooks, MCP and project instructions. Without
+a question the terminal waits for your first message. Select a worktree when
+a task has several. The session keeps its original folder as you navigate.
+Use **Continue session** to return to it or start another one elsewhere.
+Inside a page session, `wade ask --page` reports the current page.
 
-**Send** shares the question, up to eight recent exchanges, the current draft,
-your account limits in percent, the tools in each recipe and a compact view of
-work in scope with the selected assistant. The page chip shows the additional
-context, such as a settings section or task. Remove the chip to omit it. WADE
-leaves out unsaved form values and terminal output. The assistant can look up
-one task or open queue for more detail. Each answer names the AI tool that
-wrote it, because it is that tool's opinion. What WADE shows about tasks, PRs
-and checks comes from code. Refresh Today for the latest evidence.
-
-When a task has a linked checkout, **Tasks** shows **In progress** or
-**Parked** for that repository. Choose **Open in Today** to see the branch,
-checkpoint and available actions. You can do this before starting a managed
-delivery. An existing link needs no further setup.
-
-To ask "What's in this worktree?", open the work in **Today**, then open
-**Ask WADE**. Check the **Read-only** chip before sending. If the work has
-several live checkouts, choose one. Sending a question with a worktree
-attached shares excerpts of local changes with the selected AI tool,
-including untracked files. WADE compares commits with a locally available
-base and separates staged and unstaged changes. The assistant can also ask
-WADE to list, search and read files in that checkout. Reads are bounded,
-so a large change may need a more specific follow-up.
-
-WADE applies the repository and personal exclusions. It skips ignored
-untracked files, private WADE state and Markdown trackers, and never follows
-file links. Exclude sensitive paths before attaching a worktree. Remove
-the chip to stop sharing files or start a new chat to clear earlier answers.
-Chat cannot modify files or run commands in the checkout.
-
-Inside a coding tool, use the ask shortcut above. It answers in the
-current conversation with the current model. Refresh an existing skill
-installation with `wade repo add .` and reload the tool.
-
-The assistant starts from WADE's ranking and can check individual tasks. It
-can weigh a constraint you give it and recommend a different next step. It can
-also offer a command to resume work or preview delivery. The usual approvals
-still apply.
-
-Inspect the first twelve candidates, the number omitted and source
-coverage with `wade ask --json`. Add `--offline` to restrict this read
-to local and cached evidence. Neither command launches AI. Use
-`wade today --json` for more observations. An empty personal queue can
-still leave open work on the team tracker. Ask WADE to check the backlog
-or run `wade task list --repo payments --json`. Tracker coverage can be partial.
-
-The standalone working folder is `~/.wade/ask/`. WADE stores your
-tool preference locally and keeps questions and task data out of the
-shared skill. The selected AI tool can send your question and the facts
-it reads to its provider. `--repo` or `--project` scopes the requested WADE reads.
-The tool retains its own permissions and conversation history.
+In a terminal, `wade ask` opens the current checkout. Pass `--worktree PATH`
+to select another, or `--repo ALIAS` for a registered repository. Use
+`--all` to open `~/.wade/ask` with all registered roots available.
+`wade ask --json` prints the daily briefing without starting a session.
 
 #### Use the AI tool with room left
 
@@ -1159,41 +1111,14 @@ work. Repeat `wade repo add .` to replace the shortcut in your coding tools.
 
 #### Create a task from chat
 
-To record work you already did, open the worktree in **Today**, open
-**Ask WADE** and check the **Read-only** chip. Choose **Draft task from
-changes** or ask “Create a ClickUp task for what we did here.” Select
-**Send**. WADE uses the attached changes even without a linked task.
-Check the summary and any limits on what WADE could inspect.
+Ask the assistant for a draft. Check the destination, title, body and labels.
+Say yes to create it, suggest edits for a revised draft or decline. One
+approval creates one task. The draft stays usable until it changes or is
+consumed. After an uncertain response, check the tracker before retrying.
 
-Try “File a bug in payments. Changing the theme resets my language.”
-WADE drafts a title and description. Say “add steps to reproduce” or
-use **Edit**. You can also select **New task** to write it yourself
-without an AI call. Check the destination independently of the page
-you're viewing. **Review task** shows the tracker and the exact content.
-Choose **Create** to file it, then **Open task** to inspect the result.
-Declining keeps the draft. Creation leaves your current work and branch alone.
-
-Reporting a bug in WADE while working in a client repository? Select
-**WADE · public GitHub bug report**. Remove sensitive details before
-**Open GitHub draft** sends the title, description and WADE version in a
-[GitHub issue form link](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/creating-an-issue#creating-an-issue-from-a-url-query).
-You submit the public report on GitHub. A registered WADE checkout can
-also use its normal project tracker.
-
-In Claude Code, Codex or Cursor, use the WADE or ask skill to draft
-and approve the task in the conversation. **For an older registration**,
-review `wade repo add . --chat-tasks` in its checkout once and reload your
-coding tool. New registrations include this choice by default. WADE trusts
-the assistant to obtain your explicit yes. It cannot authenticate a chat reply.
-
-To require approval in the browser or terminal, turn off task creation by
-coding assistants in **Settings → Activity & skill** or run
-`wade repo add . --no-chat-tasks`. This leaves your activity hooks alone.
-
-WADE keeps only a digest and expiry in `~/.wade/personal/task-drafts/`.
-The latest preview per repository is valid for an hour. The CLI verifies
-the exact content and destination and consumes the ID before the write.
-Check the tracker before retrying an interrupted creation.
+The assistant runs `wade task create --repo ALIAS --preview --json` with
+the draft fields, then repeats the same arguments with `--apply ID` after
+your approval. The ID applies only to that draft and destination.
 
 ### See your day and link existing work
 
@@ -1319,8 +1244,7 @@ looking at, the page says so instead of showing everything.
 level below the folders that already hold a repository of yours, and only when
 you select it. It lists the name and folder of each new repository and reads
 none of their settings. Add one from anywhere else by its path. Tick the ones
-you want and optionally choose a project. Activity hooks and creating tasks
-you approve in chat are both on by default. You can turn either off for the
+you want and optionally choose a project. Activity hooks are on by default. You can turn them off for the
 selection before reviewing the setup. Approve the batch once. If the page
 offers a terminal command, it carries the same selection and settings.
 

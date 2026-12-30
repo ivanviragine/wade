@@ -17,7 +17,7 @@ from wade.models.activity import Exclusions, HostInstall, PersonalChange, Regist
 from wade.models.config import ProviderID, Tracker
 from wade.models.repo_groups import Group
 from wade.services import jobs, personal_hooks, personal_skills, repo_groups
-from wade.services.approval import confirm_action
+from wade.services.approval import bound, confirm_action
 from wade.services.personal import (
     PersonalError,
     by_alias,
@@ -248,13 +248,6 @@ def describe(
             continue
         mode = "hooks on" if change.after.enabled and project.hooks else "hooks off"
         lines.append(f"  {project.alias} · {project.root} · {mode}")
-        if project.chat_tasks:
-            lines.append(
-                "  Allow assistants to create tasks on the project tracker. "
-                "WADE trusts the assistant to ask for your approval in chat."
-            )
-        else:
-            lines.append("  Approve new tasks only in the browser or terminal.")
         if project.exclude.paths:
             lines.append("  Excluding " + ", ".join(project.exclude.paths))
         try:
@@ -331,7 +324,14 @@ def apply(
     verify: Callable[[], None] | None = None,
 ) -> tuple[str, ...]:
     """`group` is an approved project that the new repositories join at the same moment."""
-    if confirm and not confirm_action("Apply this personal setup?", shlex.join(["wade", *command])):
+    if confirm and not confirm_action(
+        bound(
+            "Apply this personal setup?",
+            change.before.model_dump_json(),
+            change.after.model_dump_json(),
+        ),
+        shlex.join(["wade", *command]),
+    ):
         raise PersonalError("No changes made.")
     notices = list(change.notices)
     before, after = ({p.common_dir for p in r.projects} for r in (change.before, change.after))

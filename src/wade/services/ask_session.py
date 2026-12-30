@@ -22,7 +22,15 @@ def main(job_id: str) -> int:
         if asked.project and not asked.repository
         else asked.scope
     )
-    return ask.converse(asked.choice, scope, asked.question, registered=asked.registered)
+    os.environ[ask.PAGE_ENV] = job_id
+    return ask.converse(
+        asked.choice,
+        scope,
+        asked.question,
+        registered=asked.registered,
+        checkout=asked.checkout,
+        pointers=asked.context,
+    )
 
 
 if __name__ == "__main__":

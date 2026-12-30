@@ -7,6 +7,7 @@ import json
 from collections.abc import Iterable
 
 from wade.models.run import Authorization, Reply, Run
+from wade.services import approval
 from wade.services.delivery.preparation import resume_command
 
 
@@ -24,7 +25,11 @@ def decision(run: Run, question: Authorization) -> Reply:
     """Keep the original decision and render its command for the current terminal."""
     return Reply(
         kind="decision",
-        message=f"{question.description} Decide with {resume_command(run)}.",
+        message=(
+            f"{question.description} Decide with {resume_command(run)}."
+            if approval.can_confirm()
+            else approval.pending(question.description, resume_command(run))
+        ),
         question=question,
     )
 

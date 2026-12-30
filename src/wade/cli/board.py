@@ -11,6 +11,7 @@ from rich.table import Table
 from rich.text import Text
 
 from wade.models.project import ProjectError, ProjectRequest, ProjectSort, ProjectTarget
+from wade.services.approval import NeedsTerminalError
 from wade.services.project_service import execute
 
 board_app = typer.Typer(
@@ -79,7 +80,7 @@ def _run(
             }
         )
         result = execute(request)
-    except (ProjectError, ValidationError) as exc:
+    except (ProjectError, ValidationError, NeedsTerminalError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None
     if json_output:

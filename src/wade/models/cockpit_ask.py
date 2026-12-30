@@ -19,16 +19,28 @@ class ReadAsk(Settings):
 
 
 class AskRequest(Settings):
-    action: Literal["ask", "save"]
+    action: Literal["ask", "save", "context"]
     choice: AskChoice
     repo: Alias | None = None
     mark: str | None = None  # Which repository that name stood for on the page.
     group: Key | None = None
-    question: str = Field("", max_length=8000)
+    question: str = ""
+    checkout: Path | None = None
+    context: dict[str, str] | None = None
 
 
-REQUEST: TypeAdapter[ReadAsk | AskRequest] = TypeAdapter(
-    Annotated[ReadAsk | AskRequest, Field(discriminator="action")]
+class PageContext(Settings):
+    pointers: dict[str, str]
+
+
+class Navigate(Settings):
+    action: Literal["page"]
+    job: str = Field(pattern=r"^[a-f0-9]{32}$")
+    context: dict[str, str]
+
+
+REQUEST: TypeAdapter[ReadAsk | AskRequest | Navigate] = TypeAdapter(
+    Annotated[ReadAsk | AskRequest | Navigate, Field(discriminator="action")]
 )
 
 
@@ -60,6 +72,8 @@ class AskOperation(Settings):
     registered: str | None = None  # The whole registry shown for an unrestricted question.
     choice: AskChoice
     question: str = ""
+    checkout: Path | None = None
+    context: dict[str, str] | None = None
     save: bool = False  # Remember the assistant instead of opening it.
 
     @property

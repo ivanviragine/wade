@@ -276,7 +276,12 @@ def create(offer: Offer, *, recipe: str | None, use_brief: bool, edit: bool) -> 
     if edit:
         args.append("--edit")
     if not approval.confirm_action(
-        f"Create this task in {item.destination}? Delivery needs a separate decision.",
+        approval.bound(
+            f"Create this task in {item.destination}? Delivery needs a separate decision.",
+            item.title,
+            item.body,
+            repo_id,
+        ),
         shlex.join(args),
     ):
         return None

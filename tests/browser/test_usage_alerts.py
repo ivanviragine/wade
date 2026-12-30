@@ -7,13 +7,11 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
-from crossby import api
 from crossby.ai_tools import AbstractAITool, account_usage
 from crossby.models.ai import AIToolID
 from crossby.models.usage import AccountUsage, QuotaWindow, UsageStatus
 from playwright.sync_api import expect
 
-from tests.integration.test_ask_chat import reply
 from tests.integration.test_jobs import Page as Api
 from wade.utils import desktop
 
@@ -46,12 +44,10 @@ def test_a_level_brings_a_warning_that_leads_to_advice(
         (AIToolID.GROK, account("Plus", 0)),
     ]
     notify = Mock(return_value=True)
-    ask = Mock(return_value=reply(answer="Use Grok until Codex resets."))
     monkeypatch.setattr(account_usage, "read_account_usage", lambda _: found)
     monkeypatch.setattr(desktop, "notify", notify)
     monkeypatch.setattr(desktop, "supported", lambda: True)
     monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
-    monkeypatch.setattr(api, "ask", ask)
     page.server.attended = True
     with tab(page.server) as web:
         web.get_by_role("button", name="Usage", exact=True).click()
@@ -72,11 +68,9 @@ def test_a_level_brings_a_warning_that_leads_to_advice(
         entry = chat.get_by_label("Message WADE")
         question = "Codex is at 96%. Which AI tool should I use for my next tasks?"
         expect(entry).to_have_value(question)
-        expect(chat.get_by_role("button", name="Send")).to_be_enabled()
-        entry.press("Enter")
-        expect(chat).to_contain_text("Use Grok until Codex resets.")
-        expect(chat.locator(".by")).to_have_text("WADE · via Claude Code")
-        assert '"used_percent": 96' in ask.call_args.args[0].prompt
+        expect(chat.get_by_role("button", name="Start terminal")).to_be_enabled()
+        expect(chat.locator("#chat-tool-icon")).to_have_attribute("aria-label", "Claude Code")
+        entry.fill("")
         chat.get_by_role("button", name="Close chat").click()
         alerts.get_by_role("button", name="Dismiss").click()
         expect(alerts).to_be_hidden()

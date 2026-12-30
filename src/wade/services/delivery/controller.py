@@ -223,7 +223,9 @@ def _include_edits(run: Run) -> bool:
             "then recheck everything?"
         )
     question = Authorization(action="include", evidence=fingerprint, description=description)
-    if not approval.confirm_action(question.description, preparation.resume_command(run)):
+    if not approval.confirm_action(
+        approval.bound(question.description, fingerprint), preparation.resume_command(run)
+    ):
         return False
     if candidate.fingerprint(run) != fingerprint:
         raise DeliveryError("Work changed during confirmation. The edits are preserved.")

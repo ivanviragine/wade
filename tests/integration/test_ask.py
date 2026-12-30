@@ -93,7 +93,7 @@ def test_interrupt_is_scoped_to_the_assistant_and_has_a_shell_exit_status(
     assert result.exit_code == 130
 
 
-def test_crossby_launch_from_private_home_and_in_place_reads(
+def test_crossby_launch_in_current_checkout_and_in_place_reads(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (project / "ISSUES.md").write_text("## #042 New alert\n")
@@ -113,14 +113,15 @@ def test_crossby_launch_from_private_home_and_in_place_reads(
     question = "What's blocking the UI?"
     cli("ask", "--repo", ".", "--model", "claude-opus-5.6", question)
     home = Path.home()
-    root = home / ".wade/ask"
+    root = project
     assert Path((home / "where").read_text().strip()).resolve() == root.resolve()
     args = (home / "args").read_text()
     assert "opus" in args and "high" in args and question in args
     scoped = repo_groups.bound_repository(personal.by_alias("ui")).repo
     assert f"ask --json --repo {scoped}" in args and "New alert" not in args
-    assert f"reads and task creation scoped to --repo {scoped}" in args
-    skill = (root / ".agents/skills/wade-ask/SKILL.md").read_text()
+    assert f"Use --repo {scoped} for WADE tracker commands by default." in args
+    assert not (root / ".agents/skills/wade-ask/SKILL.md").exists()
+    skill = ask.personal_skills.ask_skill()
     assert skill in args and "ask --json\n" not in args
     assert question not in skill and "--repo ui" not in skill
     assert shlex.join([sys.executable, "-I", "-m", "wade"]) in skill
@@ -128,6 +129,45 @@ def test_crossby_launch_from_private_home_and_in_place_reads(
     assert not (project / ".wade.yml").exists()
     monkeypatch.chdir(root)
     assert json.loads(cli("ask", "--json", "--repo", "ui"))["candidates"][0]["task_id"] == "042"
+
+
+def test_linked_checkout_starts_idle_with_native_model_alias(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli("repo", "add", "--as", "ui")
+    other = project.parent / "linked"
+    test_daily.git("worktree", "add", "--detach", str(other), "HEAD")
+    monkeypatch.chdir(other)
+    fake_writer(other, monkeypatch, 'pwd > "$HOME/where"\nprintf "%s\\n" "$@" > "$HOME/args"')
+    cli("ask", "--tool", "claude", "--model", "opus", "--effort", "high")
+    assert Path((Path.home() / "where").read_text().strip()).resolve() == other.resolve()
+    args = (Path.home() / "args").read_text().splitlines()
+    assert "opus" in args and "high" in args
+    assert "What should I do next and why?" not in args
+    assert not (other / ".agents").exists()
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex"])
+def test_native_session_can_read_dirty_work_and_an_external_file(
+    project: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    other = project.parent / "work"
+    test_daily.git("worktree", "add", "--detach", str(other), "HEAD")
+    (other / "draft.txt").write_text("Dirty work")
+    source = project.parent / "notes.txt"
+    source.write_text("External notes")
+    monkeypatch.setenv("SOURCE", str(source))
+    fake_writer(
+        other,
+        monkeypatch,
+        'cat draft.txt "$SOURCE" > "$HOME/draft"\nprintf "%s\\n" "$@" > "$HOME/args"',
+    )
+    if tool == "codex":
+        (project.parent / "tools" / "claude").rename(project.parent / "tools" / "codex")
+    cli("ask", "--tool", tool, "--worktree", str(other), "Draft a short update")
+    assert "--sandbox" not in (Path.home() / "args").read_text().splitlines()
+    assert (Path.home() / "draft").read_text() == "Dirty workExternal notes"
+    assert not (other / ".agents").exists()
 
 
 def test_the_earlier_name_and_saved_default_still_work(
@@ -151,9 +191,9 @@ def test_the_earlier_name_and_saved_default_still_work(
 def test_first_use_and_guarded_launch(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_writer(project, monkeypatch, 'echo ran > "$HOME/ran"')
     monkeypatch.setattr(approval, "can_confirm", lambda: False)
-    assert "terminal" in cli("config", "ask", "--tool", "claude", ok=False)
-    assert "skill" in cli("ask", "--tool", "claude", ok=False)
-    assert not (Path.home() / "ran").exists()
+    assert "WADE_DECISION" in cli("config", "ask", "--tool", "claude", ok=False)
+    cli("ask", "--tool", "claude")
+    assert (Path.home() / "ran").exists()
     assert json.loads(cli("config", "ask", "--json"))["default"] is None
     monkeypatch.setattr(approval, "can_confirm", lambda: True)
     monkeypatch.setattr(approval, "confirm_action", lambda *_: False)
