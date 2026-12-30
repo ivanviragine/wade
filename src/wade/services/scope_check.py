@@ -113,6 +113,8 @@ def _ask(evidence: Evidence) -> Comparison:
             if not comparison.summary.strip():
                 raise ValueError("Missing comparison summary.")
             attempt.outcome = "succeeded"
+            runtime.warn_denials(attempt, result)
+            check.warning = attempt.warning
             return comparison
         except api.AskError as exc:
             raise ValueError(f"Could not compare the work with {person.tool}.") from exc
@@ -140,6 +142,7 @@ def describe(check: ScopeCheck) -> str:
                 else []
             ),
             f"Follow-ups · {check.destination}",
+            *([check.warning] if check.warning else []),
         ]
     )
 

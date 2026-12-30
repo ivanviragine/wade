@@ -151,9 +151,7 @@ def test_branch_repair_costs_a_full_round(
     assert steps[0].assessment and steps[0].assessment.findings[0].paths == ("fix.py",)
 
 
-@pytest.mark.parametrize(
-    "bad", ["partial", "base", "profile", "plan", "fail", "wrong head", "wrong prior"]
-)
+@pytest.mark.parametrize("bad", ["base", "profile", "plan", "wrong head", "wrong prior"])
 def test_invalid_branch_result_cannot_publish(
     host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, bad: str
 ) -> None:
@@ -166,15 +164,32 @@ def test_invalid_branch_result_cannot_publish(
         assert not reviews(panel) and not host.review.called
 
 
-def test_method_change_needs_one_new_approval(
-    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("mode", ["change", "refresh", "legacy refresh"])
+def test_refreshed_review_keeps_one_numbered_run(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
     settings(host, branch=1)
-    monkeypatch.setenv("MAGOO_MODE", "change")
-    assert "method changed" in invoke("implement", "42")
-    assert not reviews(panel) and not host.review.called
-    assert "Ready for review" in invoke("resume", "42")
-    assert len(reviews(panel)) == 1 and host.prompt.call_count == 2
+    monkeypatch.setenv("MAGOO_MODE", mode)
+    assert "Ready for review" in invoke("implement", "42")
+    assert len(reviews(panel)) == (2 if mode == "legacy refresh" else 1)
+    receipt = host.saved().attempts[-1].magoo
+    assert receipt and receipt.run_id == 51
+    if mode != "change":
+        assert receipt.previous_plan_id and receipt.previous_plan_id != receipt.plan.plan_id
+    assert host.prompt.call_count == 1
+
+
+@pytest.mark.parametrize("mode", ["new revision", "refreshed partial"])
+def test_changed_material_or_incomplete_refresh_never_earns_credit(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    settings(host, branch=1)
+    monkeypatch.setenv("MAGOO_MODE", mode)
+    assert "incomplete" in invoke("implement", "42")
+    attempt = host.saved().attempts[-1]
+    assert attempt.magoo and attempt.magoo.previous_plan_id
+    assert attempt.incomplete and attempt.outcome == "failed"
+    assert len(reviews(panel)) == 1
 
 
 def test_preflight_refusal_precedes_work(
@@ -187,7 +202,7 @@ def test_preflight_refusal_precedes_work(
     assert not records.history(host.root / ".git")
 
 
-@pytest.mark.parametrize("bad", ["wrong repo", "relabeled", "partial", "decline", "started-error"])
+@pytest.mark.parametrize("bad", ["wrong repo", "relabeled", "decline", "started-error"])
 def test_pr_only_does_not_grant_review_on_bad_or_refused_result(
     site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch, bad: str
 ) -> None:
@@ -203,7 +218,7 @@ def test_pr_only_does_not_grant_review_on_bad_or_refused_result(
     assert not records.pr_budget(PR, None).reports
     assert json.loads(invoke(*MERGE, "--json"))["blockers"]
     status = json.loads(invoke(*REVIEW, "--json"))
-    assert status["rounds"] == int(bad not in ("wrong repo", "decline"))
+    assert status["rounds"] == 0
     assert status["missing"] == ["Magoo"] and status["magoo_available"]
     with chdir(test_pr_coordination.other_checkout(dev.root)):
         other = json.loads(invoke(*REVIEW, "--json"))
@@ -341,6 +356,47 @@ def test_advice_is_visible_and_blockers_still_count(
     assert "local findings" not in invoke("today", "--offline")
 
 
+@pytest.mark.parametrize(
+    ("mode", "code", "count"), [("held legacy", 0, 1), ("held modern", 2, 1), ("mixed", 2, 2)]
+)
+def test_held_blockers_count_once(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch, mode: str, code: int, count: int
+) -> None:
+    settings(site.host, pr=1)
+    monkeypatch.setenv("MAGOO_MODE", mode)
+    invoke("implement", "42")
+    budget = records.pr_budget(PR, None)
+    receipt = budget.attempts[-1].magoo
+    assert receipt and receipt.exit_code == code
+    assert len(receipt.blockers) == len(budget.reports[-1].findings) == count
+    assert "1 held back" in invoke(*REVIEW)
+    assert json.loads(invoke(*MERGE, "--json"))["blockers"]
+
+
+@pytest.mark.parametrize("mode", ["partial", "fail", "broken seal", "contradiction", "conflict"])
+def test_contradictory_receipt_retains_evidence_without_credit(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    settings(site.host, pr=1)
+    monkeypatch.setenv("MAGOO_MODE", mode)
+    assert "incomplete" in invoke("implement", "42")
+    budget = records.pr_budget(PR, None)
+    assert budget.attempts[-1].incomplete and budget.reports[-1].incomplete
+    if mode == "conflict":
+        assert "same ID" in budget.attempts[-1].incomplete
+        assert budget.reports[-1].findings[0].blocking
+        monkeypatch.setenv("MAGOO_MODE", "incomplete")
+        invoke(*REVIEW, "--request")
+        reports = records.pr_budget(PR, None).reports
+        assert len(reports) == 2 and reports[-1].findings == budget.reports[-1].findings
+        monkeypatch.setenv("MAGOO_MODE", "checkpoint")
+        invoke(*REVIEW, "--request")
+        latest = records.pr_budget(PR, None).reports[-1]
+        assert len(latest.findings) == 3  # F2 in each run describes a different problem.
+        assert any(f.blocking for f in latest.findings)
+    assert json.loads(invoke(*REVIEW, "--json"))["missing"] == ["Magoo"]
+
+
 def test_optional_review_never_holds_up_delivery(
     site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -373,6 +429,27 @@ def test_optional_review_selected_at_launch_has_a_status_command(
     assert "Close the writer" in (dev.root.parent / "first").read_text()
     assert status_command(dev) in invoke("resume", "--pr", "107")
     assert len(reviews(panel)) == 1 and not site.requests
+
+
+def test_interrupted_reservation_refunds_only_its_extension(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = site.host
+    settings(dev, pr=1)
+    invoke("implement", "42")
+    health, run = coordination.lookup(dev.root, PR.number)
+    assert run
+    attempt = magoo.preview(run, 2, None, health=health)
+    choice = run.preview.recipe.pr_review
+    current = records.pr_budget(PR, choice, attempt=attempt, extend=True)
+    assert current.limit == len(current.heads) == 2
+    with pytest.raises(records.DeliveryError, match="Another review"):
+        records.pr_budget(PR, choice, attempt=attempt)
+    monkeypatch.setattr(records, "alive", lambda _: False)
+    restored = records.pr_budget(PR, None)
+    assert restored.limit == len(restored.heads) == 1
+    assert restored.attempts[-1].outcome == "failed"
+    assert restored.attempts[0].spends_round
 
 
 def test_second_request_cannot_use_a_stale_preview(site: GitHub, panel: Path) -> None:
@@ -484,19 +561,15 @@ def test_prior_cannot_drop_a_blocker(
     assert host.saved().attempts[-1].outcome == "failed"
 
 
-def test_approval_changed_before_launch_never_authorizes_a_different_method(
+def test_changed_method_uses_launch_approval(
     site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     dev = site.host
     settings(dev, pr=1)
     monkeypatch.setenv("MAGOO_MODE", "change")
-    dev.prompt.side_effect = [True, False]
-    out = invoke("implement", "42")
-    assert "Review declined" in out and "Ready for review" in out
-    assert not reviews(panel)
-    assert "changed" in dev.prompt.call_args.args[0]
-    assert not records.pr_budget(PR, None).heads
-    assert "Magoo" in json.loads(invoke(*REVIEW, "--json"))["missing"]
+    assert "Ready for review" in invoke("implement", "42")
+    assert len(reviews(panel)) == dev.prompt.call_count == 1
+    assert records.pr_budget(PR, None).heads
 
 
 def test_failed_native_review_identifies_the_failed_stage(
@@ -512,41 +585,50 @@ def test_failed_native_review_identifies_the_failed_stage(
     assert saved.attempts[-1].magoo and saved.attempts[-1].magoo.run_id == 51
 
 
+def test_checkpoint_visible_and_continued_once(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings(host, branch=1)
+    monkeypatch.setenv("MAGOO_MODE", "checkpoint")
+    out = invoke("implement", "42")
+    assert "Missing instructions" in out and "Unclassified" in out
+    assert "incomplete" in out
+    invoke("resume", "42")
+    saved = host.saved()
+    assert saved.publication.delivered and not saved.publication.covers_task
+    assert len(reviews(panel)) == 1
+    assert saved.attempts[-1].continued and not magoo.previous(saved.attempts)
+    receipt = saved.attempts[-1].magoo
+    assert receipt and receipt.sessions and receipt.sessions.count == 1
+    assert saved.publication.reviewed_base is None
+    assert "Implementation review — incomplete" in str(host.pull["body"])
+
+
 def test_native_refusal_does_not_leave_a_larger_limit_for_future_pushes(
     site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings(site.host, pr=1)
     monkeypatch.setenv("MAGOO_MODE", "partial")
-    assert "Review not confirmed" in invoke("implement", "42")
-    assert len(records.pr_budget(PR, None).heads) == 1
+    assert "incomplete" in invoke("implement", "42")
+    assert not records.pr_budget(PR, None).heads
     monkeypatch.setenv("MAGOO_MODE", "decline")
     assert "Plan changed" in invoke(*REVIEW, "--request", code=1)
-    assert "Add one round" in site.host.prompt.call_args.args[0]
+    assert "Add one round" not in site.host.prompt.call_args.args[0]
     budget = records.pr_budget(PR, None)
-    assert budget.limit == len(budget.heads) == 1
+    assert budget.limit == 1 and not budget.heads
     assert budget.attempts[-1].outcome == "cancelled"
 
 
-def test_approved_branch_method_survives_repair_but_does_not_authorize_new_pr_reviewers(
+def test_method_refresh_survives_repair(
     site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     dev = site.host
     settings(dev, branch=2, pr=1)
-    # Use the same profile on the branch and PR to test their independent approvals.
-    change_base(
-        dev,
-        ".wade.yml",
-        (dev.root / ".wade.yml").read_text().replace("profile: deep", "profile: standard"),
-    )
     monkeypatch.setenv("MAGOO_MODE", "changed-and-blocked")
-    assert "method changed" in invoke("implement", "42")
-    fake_writer(dev.root, monkeypatch, f"echo corrected > fix.py\n{SUBMIT} > ../second\n")
-    dev.prompt.side_effect = [True, False]
-    out = invoke("resume", "42")
-    assert "Ready for review" in out and "Review declined" in out, out
-    assert len(reviews(panel)) == 2 and all(args[0] == "branch" for args in reviews(panel))
-    assert "full review of" in dev.prompt.call_args.args[0]
-    assert not records.pr_budget(PR, None).heads
+    fake_writer(dev.root, monkeypatch, REPAIR)
+    out = invoke("implement", "42")
+    assert "Ready for review" in out, out
+    assert [args[0] for args in reviews(panel)] == ["branch", "branch", "pr"]
 
 
 def test_branch_advice_and_disagreement_stay_local(

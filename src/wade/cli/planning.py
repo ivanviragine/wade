@@ -50,6 +50,8 @@ def show(plan: PlanRun) -> None:
             )
         )
     for attempt in plan.attempts:
+        if attempt.warning:
+            typer.echo(literal(attempt.warning))
         for line in comitia.describe(attempt, plan.checkout):
             typer.echo(literal(line))
 
@@ -147,7 +149,11 @@ def plan_v2(
         def reviewed(plan: PlanRun) -> None:
             typer.echo(f"Plan {plan.id} · {plan.phase}")
             if plan.phase == "ready":
-                done = "Plan reviewed." if plan.recipe.plan_review else None
+                done = (
+                    "Plan reviewed."
+                    if planning.reviewed(plan)
+                    else ("Plan ready with incomplete review." if plan.recipe.plan_review else None)
+                )
                 typer.echo(done or "Plan review skipped by recipe.")
 
         def present(plan: PlanRun, offer: PlanOffer) -> None:

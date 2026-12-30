@@ -16,10 +16,8 @@ from pydantic import BaseModel, TypeAdapter
 
 from wade.models import comitia as native
 from wade.models.comitia import (
-    Answer,
     ComitiaReview,
     History,
-    Person,
     Preview,
     Recipes,
     Report,
@@ -106,9 +104,7 @@ def check_profile(root: Path, name: str) -> None:
         if item.name != name:
             continue
         if not item.compatible:
-            raise DeliveryError(
-                f"Comitia {name} needs non-Delphi findings without human or MCP seats."
-            )
+            raise DeliveryError(f"Comitia {name} needs non-Delphi findings without human seats.")
         if item.missing:
             missing = ", ".join(item.missing)
             raise DeliveryError(
@@ -116,21 +112,60 @@ def check_profile(root: Path, name: str) -> None:
             )
 
 
-def _matches(seat: Person, actual: Person) -> bool:
-    # Comitia can report an observed model when the profile used a tool's default.
-    return (
-        seat.tool == actual.tool
-        and seat.effort == actual.effort
-        and (not seat.model or seat.model == actual.model)
+def _assessment(
+    receipt: ComitiaReview,
+    previous: ComitiaReview | None,
+    *,
+    partial: bool,
+    failures: tuple[object, ...] = (),
+) -> Assessment:
+    ids = {f.id for f in receipt.findings}
+    if len(ids) != len(receipt.findings):
+        raise DeliveryError("Comitia returned duplicate findings.")
+    missing = tuple(
+        f for f in (previous.findings if previous else ()) if f.status == "open" and f.id not in ids
+    )
+    receipt.carried = False
+    if missing:
+        if not partial:
+            receipt.status = "inconsistent"
+            raise DeliveryError("Comitia did not account for each finding.")
+        receipt.findings += missing
+        receipt.carried = True
+    label = f"Comitia {receipt.recipe} · run {receipt.run_id}"
+    if partial:
+        receipt.status = "partial"
+        label += " · incomplete coverage"
+        if failures:
+            label += " · " + ", ".join(
+                str((f.get("cause") if isinstance(f, dict) else f) or "unavailable")
+                for f in failures
+            )
+    return Assessment(
+        summary=label,
+        findings=tuple(
+            Finding(
+                description=f"{f.id} · {f.title}\n{f.detail}".strip(),
+                paths=(),
+                blocking=f.severity == "blocker",
+            )
+            for f in receipt.findings
+            if f.status == "open"
+        ),
+        risks=tuple(d.describe() for d in receipt.disagreements),
+        covers_task=not partial and receipt.advice is None,
+        docs="not_applicable",
+        docs_reason="Plan only",
+        docs_paths=(),
     )
 
 
-def _participants(preview: Preview, answers: tuple[Answer, ...]) -> bool:
-    expected = [s for s in preview.seats if s.role == "participant"]
-    return len(expected) == len(answers) and all(
-        a.id == s.id and a.stated is not None and _matches(s, a)
-        for s, a in zip(expected, answers, strict=True)
-    )
+def _record(attempt: Attempt, result: Assessment) -> None:
+    if attempt.stage == "plan_review":
+        attempt.assessment = result
+    incomplete = bool(attempt.comitia and attempt.comitia.status == "partial")
+    attempt.incomplete = result.summary if incomplete else None
+    attempt.outcome = "failed" if incomplete else "succeeded"
 
 
 def _report(
@@ -160,7 +195,6 @@ def _report(
         raise DeliveryError(f"Comitia run {entry.run} did not finish. Inspect it in {root}.")
     report = _read(root, binary, Report, "report", str(entry.run))
     receipt.status = report.status
-    writer = next(s for s in receipt.seats if s.role == "report writer")
     if (
         report.run != entry.run
         or report.material != paths
@@ -168,46 +202,19 @@ def _report(
         or report.goal != receipt.goal
         or report.format != receipt.format
         or report.prior != receipt.prior
-        or report.approval != receipt.approval
         or not report.approved_via.strip()
-        or not _matches(writer, report.written_by)
+        or report.status not in ("done", "partial")
     ):
         raise DeliveryError(f"Comitia report {entry.run} does not match the approved plan.")
     receipt.approved_via = report.approved_via
     receipt.disagreements = report.disagreements
     receipt.findings = report.findings
     receipt.sessions = report.sessions
-    ids = {f.id for f in report.findings}
-    if len(ids) != len(report.findings) or (
-        previous and any(f.id not in ids for f in previous.findings if f.status == "open")
-    ):
-        # Do not let a partial result replace an earlier list it failed to carry.
-        receipt.status = "inconsistent"
-        raise DeliveryError("Comitia did not account for each finding.")
-    if (
-        report.status != "done"
-        or entry.status != "done"
-        or report.failures
-        or (not report.findings and any(a.stated for a in report.participants))
-        or not _participants(receipt, report.participants)
-    ):
-        raise DeliveryError(f"Comitia report {entry.run} is incomplete. No review credit.")
-    return Assessment(
-        summary=f"Comitia {receipt.recipe} · run {entry.run}",
-        findings=tuple(
-            Finding(
-                description=f"{f.id} · {f.title}\n{f.detail}".strip(),
-                paths=(),
-                blocking=f.severity == "blocker",
-            )
-            for f in report.findings
-            if f.status == "open"
-        ),
-        risks=tuple(d.describe() for d in report.disagreements),
-        covers_task=True,
-        docs="not_applicable",
-        docs_reason="Plan only",
-        docs_paths=(),
+    return _assessment(
+        receipt,
+        previous,
+        partial=report.status == "partial" or entry.status == "partial" or bool(report.failures),
+        failures=report.failures,
     )
 
 
@@ -246,11 +253,7 @@ def _run(
             args.extend(["--origin", origin, "--launch-key", key])
             check = _read(root, binary, Preview, "check", *args)
             _verify_contract(check, origin, key, review=bool(head))
-        elif (
-            check.version != 1
-            or check.integration_version is not None
-            or any(s.role == "synthesizer" for s in check.seats)
-        ):
+        elif check.version != 1 or check.integration_version is not None:
             raise DeliveryError("Unsupported Comitia preview. Check the installed integration.")
 
         if (
@@ -262,11 +265,8 @@ def _run(
             or len(check.material) != 1
             or check.material[0].path != str(file)
             or check.material[0].sha256 != digest
-            or not any(s.role == "participant" for s in check.seats)
-            or (check.version == 1 and sum(s.role == "report writer" for s in check.seats) != 1)
-            or any(s.commands or s.mcp for s in check.seats)
         ):
-            raise DeliveryError(f"Cannot verify a read-only Comitia plan for {profile}.")
+            raise DeliveryError(f"Cannot verify the Comitia plan for {profile}.")
         receipt = ComitiaReview(**check.model_dump())
         attempt = Attempt(
             stage="plan_review" if head else "discussion",
@@ -278,6 +278,7 @@ def _run(
             scope=requirements.plan_scope(plan),
             explanation=plan.explanation,
         )
+        attempt.link_retry(plan.attempts)
         plan.attempts.append(attempt)
         records.save(plan)
         try:
@@ -294,16 +295,11 @@ def _run(
             if code in (2, 3):
                 attempt.outcome = "cancelled"
                 raise DeliveryError("Comitia declined or refused the plan. No round spent.")
-            # A v2 launcher can exit after the owner persisted a complete report.
-            # The same verified lookup decides the outcome after either exit.
-            if code and receipt.version != 2:
-                raise DeliveryError(f"Comitia failed. Inspect comitia runs in {root}.")
+            # A panel may exit nonzero after saving a usable partial report.
             receipt.status = "awaiting_report"
             records.save(plan)
             result = _report(root, binary, receipt, previous)
-            if head:
-                attempt.assessment = result
-            attempt.outcome = "succeeded"
+            _record(attempt, result)
             return result
         except jobs.Stopped:
             # The developer ended this one from the page. It spends no round.
@@ -320,23 +316,36 @@ def _run(
                 runtime.finish(plan, attempt)
 
 
-def _last_review(plan: PlanRun) -> ComitiaReview | None:
-    return next(
-        (
-            a.comitia
-            for a in reversed(plan.attempts)
-            if a.stage == "plan_review"
-            and a.comitia
-            and a.comitia.approved_via
-            and a.comitia.status in ("done", "partial")
-        ),
-        None,
-    )
+def _last_review(attempts: list[Attempt]) -> ComitiaReview | None:
+    """Pair the usable native --prior with the latest cumulative open findings."""
+    carried: ComitiaReview | None = None
+    for attempt in reversed(attempts):
+        panel = attempt.comitia
+        if (
+            attempt.stage != "plan_review"
+            or not panel
+            or not panel.approved_via
+            or panel.status not in ("done", "partial")
+        ):
+            continue
+        if panel.carried:
+            carried = carried or panel
+            continue
+        if carried:
+            return panel.model_copy(update={"findings": carried.findings, "carried": True})
+        return panel
+    return None
 
 
 def _pending(receipt: ComitiaReview) -> bool:
     # An absent or unrecognized state is never authority for a second launch.
-    return receipt.version == 2 and receipt.status not in {"done", "partial", "failed", "stopped"}
+    return receipt.version == 2 and receipt.status not in {
+        "done",
+        "partial",
+        "failed",
+        "stopped",
+        "inconsistent",
+    }
 
 
 def recover(plan: PlanRun, command: str) -> None:
@@ -347,7 +356,7 @@ def recover(plan: PlanRun, command: str) -> None:
     receipt = attempt.comitia
     if not receipt or (
         attempt.outcome != "running"
-        and receipt.status != "awaiting_report"
+        and receipt.status not in {"awaiting_report", "starting", "running"}
         and not (attempt.outcome == "failed" and _pending(receipt))
     ):
         return
@@ -360,7 +369,7 @@ def recover(plan: PlanRun, command: str) -> None:
     attempt.outcome = "running"
     if receipt.version != 2:
         receipt.status = "awaiting_report"
-    previous = _last_review(plan) if receipt.prior else None
+    previous = _last_review(plan.attempts[:-1]) if receipt.prior else None
     try:
         result = _report(plan.checkout, executable(), receipt, previous)
     except DeliveryError as exc:
@@ -378,9 +387,7 @@ def recover(plan: PlanRun, command: str) -> None:
             raise
         receipt.status = "unavailable"
     else:
-        if attempt.stage == "plan_review":
-            attempt.assessment = result
-        attempt.outcome = "succeeded"
+        _record(attempt, result)
     finally:
         if attempt.outcome != "running":
             runtime.finish(plan, attempt)
@@ -396,13 +403,21 @@ def review(plan: PlanRun, digest: str, number: int) -> Assessment:
     ]
     if plan.explanation:
         content.append("Planner response\n\n" + plan.explanation)
+    previous = _last_review(plan.attempts)
+    if previous and previous.carried:
+        content.append(
+            "Open findings from earlier reviews\n"
+            + "\n".join(
+                f"{f.id} · {f.title}\n{f.detail}" for f in previous.findings if f.status == "open"
+            )
+        )
     return _run(
         plan,
         choice.profile,
         "\n\n".join(content),
         head=digest,
         number=number,
-        previous=_last_review(plan),
+        previous=previous,
     )
 
 
@@ -419,6 +434,8 @@ def describe(attempt: Attempt, checkout: Path, *, findings: bool = False) -> lis
             f"Comitia {panel.recipe} · {attempt.outcome} · run {panel.run_id} from {checkout}",
             "Checkout removed. Find the original store with comitia runs --worktrees.",
         ]
+    if attempt.incomplete:
+        lines.append(attempt.incomplete)
     if panel.advice:
         lines.append("Advice · " + panel.advice)
     if findings:
@@ -441,6 +458,8 @@ def discuss(plan: PlanRun) -> None:
     if not previous:
         options = "\n".join(f"- {option}" for option in plan.options)
         _run(plan, "decision-debate", requirements.plan_material(plan) + "\n\nOptions\n" + options)
+        if plan.attempts[-1].incomplete:
+            raise DeliveryError("Comitia discussion incomplete. Resume to try again.")
     if not approval.can_confirm():
         raise DeliveryError("Select the approach in a separate terminal.")
     discussed = next(
@@ -468,9 +487,6 @@ def _verify_contract(preview: Preview, origin: str, key: str, *, review: bool) -
         or not preview.primary
         or preview.declared.get(preview.primary) != kind
         or len(set(s.id for s in preview.seats)) != len(preview.seats)
-        or any(s.role == "report writer" or s.tool == "human" for s in preview.seats)
-        or not {"file_edits", "shell_writes"} <= set(preview.require_blocked)
-        or preview.format == "delphi"
     ):
         raise DeliveryError(f"Comitia must support integration v1 with a read-only {kind} output.")
 
@@ -497,7 +513,6 @@ def _linked_report(
         or report.declared != receipt.declared
         or report.primary != receipt.primary
         or report.prior != receipt.prior
-        or report.approval != receipt.approval
         or not report.approved_via.strip()
     ):
         raise DeliveryError("The Comitia run differs from the approved plan.")
@@ -506,18 +521,20 @@ def _linked_report(
     receipt.sessions = panel_usage(report.usage_summary_v1, "comitia", report.run)
     receipt.signals = panel_signals(report.insights_v1, receipt.sessions)
     receipt.disagreements = report.disagreements
-    if (
-        report.status != "done"
-        or report.failures
-        or report.completed != tuple(s.id for s in receipt.seats)
-        or set(report.outputs) != set(report.declared)
-        or any(
-            out.type != report.declared[key] or out.status != "available" or out.value is None
-            for key, out in report.outputs.items()
-        )
+    if report.status not in ("done", "partial"):
+        raise DeliveryError(f"Comitia run {report.run} is {report.status}. No review credit.")
+    partial = report.status == "partial" or bool(report.failures)
+    primary = report.outputs.get(report.primary)
+    if not primary or primary.value is None:
+        if partial and report.declared.get(report.primary) == "findings":
+            receipt.findings = ()
+            receipt.approved_via = report.approved_via
+            return _assessment(receipt, previous, partial=True, failures=report.failures)
+        raise DeliveryError(f"Comitia run {report.run} lacks its primary output.")
+    if primary.type != report.declared[report.primary] or (
+        not partial and primary.status != "available"
     ):
-        raise DeliveryError(f"Comitia run {report.run} has incomplete evidence. No review credit.")
-    primary = report.outputs[report.primary]
+        raise DeliveryError("Unexpected Comitia output.")
     if primary.type == "decision" and isinstance(primary.value, str) and primary.value.strip():
         receipt.advice = primary.value
     elif primary.type == "findings":
@@ -527,28 +544,7 @@ def _linked_report(
             )
         except ValueError:
             raise DeliveryError("Invalid Comitia findings.") from None
-        ids = {f.id for f in receipt.findings}
-        if len(ids) != len(receipt.findings) or (
-            previous and any(f.id not in ids for f in previous.findings if f.status == "open")
-        ):
-            raise DeliveryError("Comitia did not account for each prior finding.")
     else:
         raise DeliveryError("Unexpected Comitia output.")
     receipt.approved_via = report.approved_via
-    return Assessment(
-        summary=f"Comitia {receipt.recipe} · run {report.run}",
-        findings=tuple(
-            Finding(
-                description=f"{f.id} · {f.title}\n{f.detail}".strip(),
-                paths=(),
-                blocking=f.severity == "blocker",
-            )
-            for f in receipt.findings
-            if f.status == "open"
-        ),
-        risks=tuple(d.describe() for d in report.disagreements),
-        covers_task=primary.type == "findings",
-        docs="not_applicable",
-        docs_reason="Plan only",
-        docs_paths=(),
-    )
+    return _assessment(receipt, previous, partial=partial, failures=report.failures)

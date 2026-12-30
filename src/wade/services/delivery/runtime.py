@@ -21,6 +21,7 @@ from wade.models.run import Assessment, Attempt, Changes, PlanRun, Proposal, Reg
 from wade.services import jobs, requirements
 from wade.services.delivery import records
 from wade.services.delivery.records import DeliveryError
+from wade.ui.console import console, literal
 from wade.utils import safe_state
 from wade.utils.templates import load_prompt_template
 
@@ -86,10 +87,8 @@ def check_review(req: api.AskRequest) -> None:
 def check_choice(author: Participant, adapter: AbstractAITool) -> None:
     level = effort(author)
     caps = adapter.capabilities()
-    if author.model and (
-        not caps.supports_model_flag or not adapter.is_model_compatible(author.model)
-    ):
-        raise DeliveryError(f"Choose a compatible model for {author.tool}.")
+    if author.model and not caps.supports_model_flag:
+        raise DeliveryError(f"{author.tool} cannot receive an explicit model.")
     if level and (not caps.supports_effort or level not in caps.supported_efforts):
         raise DeliveryError(f"{author.tool} cannot use {level} effort. Adjust the model settings.")
 
@@ -143,7 +142,7 @@ _Response = TypeVar("_Response", bound=BaseModel)
 
 
 def structured(result: api.AskResult, person: Participant, schema: type[_Response]) -> _Response:
-    if not result.succeeded or result.denials or result.provenance.tool != person.tool:
+    if not result.succeeded or result.provenance.tool != person.tool:
         raise DeliveryError(f"{person.tool} could not complete the review ({result.status}).")
     if not isinstance(result.output, api.JsonOutput):
         raise DeliveryError("Reviewer returned no structured assessment.")
@@ -153,6 +152,13 @@ def structured(result: api.AskResult, person: Participant, schema: type[_Respons
         )
     except (TypeError, ValueError):
         raise DeliveryError("Review output did not satisfy the requested schema.") from None
+
+
+def warn_denials(attempt: Attempt, result: api.AskResult) -> None:
+    if result.denials:
+        actions = ", ".join(dict.fromkeys(result.denials))
+        attempt.warning = literal(f"{result.provenance.tool} returned an answer. Denied: {actions}")
+        console.warn(console.escape_markup(attempt.warning))
 
 
 def finish(run: Run | PlanRun, attempt: Attempt, *, checkout: Path | None = None) -> None:
@@ -297,7 +303,7 @@ def collect(
         elif result.status == api.AskStatus.CANCELLED:
             attempt.outcome = "cancelled"
         elif result.status == api.AskStatus.INVALID_OUTPUT or (
-            result.succeeded and not result.denials and result.provenance.tool == person.tool
+            result.succeeded and result.provenance.tool == person.tool
         ):
             attempt.outcome = "invalid_output"
         value = structured(result, person, schema)
@@ -306,9 +312,9 @@ def collect(
                 raise DeliveryError("Reviewer returned an empty assessment or finding.")
             attempt.assessment = value
         attempt.outcome = "succeeded"
+        warn_denials(attempt, result)
         return value
     except jobs.Stopped:
-        # Only an explicit stop is a cancelled round. A crash still counts.
         attempt.outcome = "cancelled"
         raise
     except api.AskError as exc:

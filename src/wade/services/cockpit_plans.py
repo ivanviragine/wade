@@ -53,6 +53,7 @@ from wade.services.delivery import (
     comitia,
     plan_input,
     plan_session,
+    planning,
     records,
     summary,
     workflow,
@@ -191,7 +192,19 @@ def page(repo: str | None, offered: Offered, request: ReadPlan, *, offline: bool
     for attempt in plan.attempts:
         who = attempt.participant.tool if attempt.participant else ""
         stage = attempt.stage.replace("_", " ").capitalize()
-        history.append(" · ".join(filter(None, (stage, who, attempt.outcome.replace("_", " ")))))
+        history.append(
+            " · ".join(
+                filter(
+                    None,
+                    (
+                        stage,
+                        who,
+                        attempt.incomplete or attempt.outcome.replace("_", " "),
+                        attempt.warning,
+                    ),
+                )
+            )
+        )
     return PlanPage(
         project=project.alias,
         id=plan.id,
@@ -438,11 +451,17 @@ def perform(op: PlanOperation) -> str:
     # The task can move after the page read it, and the page honors this checkout's own filters.
     delivery_preview.check_visibility(plan, extra=personal.exclusions(project))
     drawn = workflow.draw(session.display.target.config, session.display.recipe)
-    planning = tuple(stage for stage in drawn if stage.key in ("plan", "plan_review"))
-    jobs.show(summary.plan_facts(session.display), planning)
+    plan_stages = tuple(stage for stage in drawn if stage.key in ("plan", "plan_review"))
+    jobs.show(summary.plan_facts(session.display), plan_stages)
 
     def present(plan: PlanRun, offer: PlanOffer) -> None:
-        reviewed = "reviewed" if plan.recipe.plan_review else "ready, without a plan review"
+        reviewed = (
+            "reviewed"
+            if planning.reviewed(plan)
+            else (
+                "incomplete review" if plan.recipe.plan_review else "ready, without a plan review"
+            )
+        )
         jobs.show((Fact(label="Plan", value=reviewed), *summary.offer_facts(plan, offer)))
 
     plan = plan_session.execute(
@@ -456,4 +475,6 @@ def perform(op: PlanOperation) -> str:
         return plan.feedback or "The plan is saved. Continue it when you are ready."
     if plan.publication:
         return "Tasks created. Start them from the plan."
-    return "Plan reviewed." if plan.recipe.plan_review else "Plan ready. Its recipe skips review."
+    if plan.recipe.plan_review:
+        return "Plan reviewed." if planning.reviewed(plan) else "Plan ready with incomplete review."
+    return "Plan ready. Its recipe skips review."

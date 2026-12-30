@@ -22,12 +22,7 @@ class RecipeInfo(BaseModel):
 
     @property
     def compatible(self) -> bool:
-        return (
-            self.primary_type == "findings"
-            and self.format != "delphi"
-            and not self.human
-            and not self.mcp
-        )
+        return self.primary_type == "findings" and self.format != "delphi" and not self.human
 
 
 class Recipes(BaseModel):
@@ -88,11 +83,6 @@ class History(BaseModel):
     runs: tuple[Entry, ...]
 
 
-class Answer(Person):
-    id: str
-    stated: int | None = Field(ge=0)
-
-
 class Finding(BaseModel):
     id: str
     title: str
@@ -105,8 +95,6 @@ class Report(Entry):
     format: str
     approval: str
     approved_via: str
-    participants: tuple[Answer, ...]
-    written_by: Person
     sessions: Sessions | None = None
     failures: tuple[object, ...]
     findings: tuple[Finding, ...]
@@ -137,7 +125,6 @@ class LinkedReport(BaseModel):
     goal: str
     prior: int | None
     status: str
-    completed: tuple[str, ...]
     outputs: dict[str, NamedOutput]
     failures: tuple[object, ...]
     disagreements: tuple[Disagreement, ...]
@@ -149,6 +136,7 @@ class ComitiaReview(Preview):
     """A local reference to one concrete method. Comitia keeps its own transcripts."""
 
     advice: str | None = None
+    carried: bool = Field(False, exclude_if=lambda v: not v)
     run_id: int | None = None
     approved_via: str | None = None
     status: str | None = None

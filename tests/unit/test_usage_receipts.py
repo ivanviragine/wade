@@ -198,8 +198,9 @@ def test_native_named_outputs_and_coverage(tmp_path: Path, monkeypatch, kind):
     assert assessment.covers_task == (kind == "findings")
     assert checked.advice == ("Choice A" if kind == "decision" else None)
     assert checked.sessions is None
+    read.return_value = answer.model_copy(update={"completed": ()})
+    assert comitia._report(tmp_path, "comitia", checked, None).covers_task == (kind == "findings")
     for change in (
-        {"completed": ()},
         {"outputs": {}},
         {"launch_key": "other"},
         {"approved_via": ""},

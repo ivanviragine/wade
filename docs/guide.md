@@ -401,8 +401,9 @@ the earlier review. Comitia keeps its own copy of the material.
 
 An open blocker keeps the proposal editable. A revised plan uses the
 specific earlier Comitia run and spends another full round. A refusal
-spends no round. A partial report spends a round and leaves review pending.
-Keep its findings for the next round. If reading a finished panel fails,
+spends no round. If Comitia returns a partial report, review its findings and choose
+whether to proceed or retry. Continuing applies to this plan and run only.
+The saved plan still shows the incomplete review. If reading a finished panel fails,
 resume the plan to retrieve the report without starting a new review.
 Inspect the saved result and disagreements with `wade plan --resume PLAN_ID --preview`.
 A design discussion alone gives no review credit. Reusing an accepted
@@ -593,6 +594,10 @@ shared branch, default branch, remote branch and run history. A dirty or
 parked checkout stays in place. Read the ignored paths in the cleanup
 prompt before approving removal. Git also removes these files.
 
+WADE passes model names such as `opus` through to the selected CLI. A reviewer
+can return a useful answer even when an operation was denied. WADE keeps
+valid answers and records the denial as a warning on the attempt.
+
 ### Review code with Magoo
 
 With [Magoo](https://github.com/ivanviragine/magoo-pr) installed, use
@@ -622,8 +627,10 @@ open the saved run with `magoo report 7 --open` using its actual run number.
 
 The default Magoo profile is `standard`. At launch, check the tools and
 maximum sessions per round. Selecting Magoo in both stages pays for two
-separate reviews. Each follow-up uses the earlier run number with
-`--prior` and spends a full round. Use the same checkout for follow-ups
+separate reviews. Only completed full reviews spend rounds, including
+those with blockers. Failures, interruptions and incomplete reviews keep
+their usage records. A retry uses the same round. Each follow-up uses the
+earlier complete run number with `--prior`. Use the same checkout for follow-ups
 so Magoo can verify the earlier result.
 
 Findings stay local. For a branch review, run the displayed `magoo report`
@@ -632,7 +639,9 @@ for human review without copying the conversation into the PR body.
 Use `wade review pr --pr 107` to check the published PR review,
 then `wade feedback --pr 107 --edit` or the PR's page to work through them alongside any
 GitHub threads. WADE treats open P0, P1 and explicit Blocker findings as
-blocking. A required Magoo review needs a complete result for the current
+blocking. If a review stops early, WADE keeps confirmed findings and labels any
+unclassified items. Continue the branch delivery with partial coverage or retry.
+A required Magoo review needs a complete result for the current
 head and base with those findings resolved. When the shared base advances,
 use `wade review pr --pr 107 --request` for a new round. GitHub approval
 rules still apply. To share comments, inspect and approve them separately in Magoo.

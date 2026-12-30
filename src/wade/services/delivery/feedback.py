@@ -50,7 +50,7 @@ def targets(path: Path, number: int | None) -> tuple[Pull, ...]:
 
 def _reports(pr: Pull) -> tuple[FeedbackItem, ...]:
     items = []
-    for report in records.pr_budget(pr, None).reports:
+    for report in reversed(records.pr_budget(pr, None).reports):
         if report.head != pr.head or (report.base and pr.base_head and report.base != pr.base_head):
             continue
         for i, finding in enumerate(report.findings, 1):
@@ -59,10 +59,12 @@ def _reports(pr: Pull) -> tuple[FeedbackItem, ...]:
                     id=f"report/{report.id}/{i}",
                     source="report",
                     revision=hashlib.sha256(finding.model_dump_json().encode()).hexdigest(),
-                    text=finding.description,
+                    text=("Incomplete review · " if report.incomplete else "")
+                    + finding.description,
                     paths=finding.paths,
                 )
             )
+        break  # A retry supersedes the incomplete report for the same revision.
     return tuple(items)
 
 

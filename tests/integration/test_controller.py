@@ -21,7 +21,16 @@ from wade.models.recipe import ReviewChoice
 from wade.models.run import Assessment, Attempt, Authorization, Reply, Run
 from wade.models.task import Task, TaskState
 from wade.services import approval, delivery_preview
-from wade.services.delivery import controller, flow, handoff, preparation, records, runtime
+from wade.services.delivery import (
+    controller,
+    flow,
+    handoff,
+    plan_runtime,
+    preparation,
+    records,
+    runtime,
+    writer,
+)
 from wade.services.delivery.records import DeliveryError
 from wade.services.delivery_preview import preview, scope_digest
 
@@ -351,7 +360,7 @@ def test_crossby_structured_review_has_one_attempt_per_call(
     def review() -> Assessment:
         return runtime.review(run, "implementation_review", person, "fixture", number=1)
 
-    if problem:
+    if problem not in (None, "denied"):
         with pytest.raises(DeliveryError):
             review()
     else:
@@ -363,14 +372,16 @@ def test_crossby_structured_review_has_one_attempt_per_call(
         api.RestrictionChannel.SHELL_WRITES,
     }
     (attempt,) = records.load(run.common, run.id).attempts
-    assert (attempt.outcome == "succeeded") == (problem is None)
+    assert (attempt.outcome == "succeeded") == (problem in (None, "denied"))
     assert attempt.round == 1 and not attempt.focused and attempt.finished
     assert attempt.usage and attempt.usage.total_tokens == 20
     assert usage.call_args.args[0].attempt_id == attempt.id
     assert usage.call_args.args[0].outcome == attempt.outcome
     if problem == "timeout":
         assert attempt.outcome == "timed_out"
-    if problem in ("denied", "wrong-tool"):
+    if problem == "denied":
+        assert attempt.warning and "read" in attempt.warning
+    if problem == "wrong-tool":
         assert attempt.outcome == "failed"
 
 
@@ -532,7 +543,6 @@ def test_changed_while_answering_does_not_post_an_answer(
     ("tool", "model", "level", "detail"),
     [
         (AIToolID.VSCODE, None, None, "interactive CLI"),
-        (AIToolID.CLAUDE, "gpt-model", None, "compatible model"),
         (AIToolID.ANTIGRAVITY_CLI, None, "max", "effort"),
     ],
 )
@@ -552,6 +562,29 @@ def test_no_lossy_interactive_launch(
     with pytest.raises(DeliveryError, match=detail):
         runtime.preflight(run.preview.model_copy(update={"recipe": choice}), run.root)
     assert not run.checkout.exists()
+
+
+def test_native_model_alias_reaches_planner_and_writer(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person = run.preview.recipe.writer.model_copy(update={"model": "opus", "effort": "high"})
+    run.preview = run.preview.model_copy(
+        update={
+            "recipe": run.preview.recipe.model_copy(update={"writer": person, "planner": person})
+        }
+    )
+    runtime.check_choice(person, runtime.AbstractAITool.get(person.tool))
+    plan = plan_runtime._request(person, run.root, "Plan")
+    assert plan.model == "opus" and plan.effort == "high"
+    ready(run)
+    run.controller, run.writer = os.getppid(), os.getpid()
+    records.save(run)
+    monkeypatch.chdir(run.checkout)
+    launch = Mock(return_value=0)
+    monkeypatch.setattr(runtime, "interactive", launch)
+    assert writer.launch(run.id) == 0
+    assert launch.call_args.kwargs["model"] == "opus"
+    assert launch.call_args.kwargs["effort"] == "high"
 
 
 def test_parked_reply_cannot_end_a_replacement_writer(

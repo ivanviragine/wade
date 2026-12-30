@@ -69,4 +69,5 @@ class ScopeCheck(BaseModel):
     list_id: str | None
     reviewer: Participant | None
     summary: str | None = None
+    warning: str | None = None
     follow_ups: tuple[Suggestion, ...] = ()

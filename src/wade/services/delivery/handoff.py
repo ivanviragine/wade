@@ -236,6 +236,12 @@ def take_answer(run: Run) -> bool:
             run.approvals.append(response.question)
             run.phase = "closing"
             run.reply = None
+        elif response.question.action == "incomplete":
+            # Declining incomplete coverage asks for a retry of this review.
+            run.phase = "closing"
+            run.reply = None
+            last = next(a for a in reversed(run.attempts) if a.incomplete)
+            last.retry_requested = True
         else:
             run.phase = "parked"
             run.next_action = "Decision declined. Work preserved."

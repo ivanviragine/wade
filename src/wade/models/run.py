@@ -217,6 +217,10 @@ class Attempt(BaseModel):
         "running", "succeeded", "failed", "cancelled", "timed_out", "invalid_output"
     ] = "running"
     assessment: Assessment | None = None
+    incomplete: str | None = Field(None, exclude_if=unset)
+    warning: str | None = Field(None, exclude_if=unset)
+    continued: bool = Field(False, exclude_if=unset)
+    retry_requested: bool = Field(False, exclude_if=unset)
     docs_valid: bool | None = None
     usage: RunUsage | None = None
     provider_outcome: str | None = Field(None, exclude_if=lambda v: v is None)
@@ -224,6 +228,25 @@ class Attempt(BaseModel):
         None, ge=0, allow_inf_nan=False, exclude_if=lambda v: v is None
     )
     retry_of: str | None = Field(None, exclude_if=lambda v: v is None)
+
+    extra_round: bool = Field(False, exclude_if=unset)
+
+    def link_retry(self, history: list[Attempt] | tuple[Attempt, ...]) -> None:
+        prior = next((a for a in reversed(history) if a.stage == self.stage), None)
+        if (
+            prior
+            and prior.outcome in {"failed", "timed_out", "invalid_output"}
+            and prior.head == self.head
+            and prior.base == self.base
+            and prior.material == self.material
+            and prior.scope == self.scope
+            and prior.explanation == self.explanation
+        ):
+            self.retry_of = prior.id
+
+    @property
+    def spends_round(self) -> bool:
+        return self.outcome == "succeeded" and not self.focused and not self.incomplete
 
 
 class ProposedTask(Settings):
@@ -324,6 +347,7 @@ class ReviewReport(Settings):
     head: str
     base: str | None = None
     findings: tuple[Finding, ...]
+    incomplete: bool = Field(False, exclude_if=unset)
 
 
 class FeedbackItem(Settings):
@@ -384,6 +408,7 @@ class Verdict(Settings):
     review: Assessment
     draft: bool = False
     partial: bool = False
+    incomplete_review: bool = Field(False, exclude_if=unset)
 
 
 class CheckResult(Settings):

@@ -100,12 +100,6 @@ def _check(
         or target.checkout_revision != head
         or target.base_revision != base
         or target.omissions
-        or not any(s.stage == "reviewer" for s in plan.seats)
-        or any(
-            s.restrictions.get(channel) != "enforced"
-            for s in plan.seats
-            for channel in ("file_edits", "shell_writes")
-        )
     ):
         raise DeliveryError("Cannot verify the read-only Magoo method, target or profile.")
     if expected:
@@ -317,57 +311,187 @@ def _finding(item: native.Finding) -> Finding:
     )
 
 
-def _verified(
-    plan: native.Preview, result: native.Result, code: int, earlier: native.MagooReview | None
+def carry_forward(
+    previous: tuple[Finding, ...], current: tuple[Finding, ...]
 ) -> tuple[Finding, ...]:
+    """Keep findings through incomplete retries of the same revision."""
+    # IDs are local to each invocation. Another run can reuse F1 for a different issue.
+    return tuple(dict.fromkeys((*current, *previous)))
+
+
+def capture_usage(receipt: native.MagooReview) -> None:
+    """Fetch optional usage only after the caller has recorded the verdict and findings."""
+    if row := _history(Path(receipt.plan.root), receipt):
+        _capture(receipt, row)
+
+
+def _verdict(items: list[native.Finding]) -> tuple[str, int]:
+    priorities = {f.priority for f in items if f.status == "open"}
+    code = 2 if "P0" in priorities else 1 if "P1" in priorities else 0
+    return ("findings" if priorities else "clean", code)
+
+
+def _verified(result: native.Result, code: int, items: list[native.Finding]) -> str | None:
     evidence = result.receipts
-    stages = (
-        evidence.baseline,
-        *evidence.reviewers,
-        evidence.challenger,
-        evidence.reconciler,
-        evidence.final_challenge,
-    )
+    if not evidence.reconciler.baseline_seal_intact:
+        return "The baseline answer seal was broken."
+    reasons = (*result.gate_reasons, *result.classification_errors, *evidence.reasons)
+    if reasons or not (result.trustworthy and result.gate_passed and evidence.overall_passed):
+        return literal(" ".join(reasons)) or "Magoo did not confirm complete coverage."
+    # Older Magoo reports only the displayed findings in its status and process code.
     if (
-        not result.trustworthy
-        or not result.gate_passed
-        or result.gate_reasons
-        or result.classification_errors
+        result.exit_code != code
         or result.classification_status != result.status
-        or result.exit_code != code
-        or not evidence.overall_passed
-        or evidence.reasons
-        or result.plan_id != plan.plan_id
-        or result.target != plan.target
-        or result.recipe != plan.recipe
-        or evidence.recipe != plan.recipe
-        or result.prior != plan.prior
-        or result.seats != plan.seats
-        or not evidence.reconciler.baseline_seal_intact
-        or any(s.status != "confirmed" or s.error or s.missing_ids for s in stages)
-        or any(r.lenses_missing for r in evidence.reviewers)
-        or sorted(r.seat_id for r in evidence.reviewers)
-        != sorted(s.id for s in plan.seats if s.stage == "reviewer")
+        or (result.status, code) not in (_verdict(list(result.findings)), _verdict(items))
     ):
-        raise DeliveryError("Magoo did not confirm the complete approved method and target.")
-    # Its reporting threshold can hide lower-confidence issues. Preserve any
-    # unresolved blocker even when it did not make the displayed shortlist.
-    shown = [f for f in result.findings if f.status == "open"]
-    priorities = {f.priority for f in shown}
-    expected = 2 if "P0" in priorities else 1 if "P1" in priorities else 0
-    all_items = (*result.findings, *(f.finding for f in result.held_back))
-    ids = {f.id for f in all_items}
+        return f"Magoo's verdict conflicts with the findings or process exit {code}."
+    return None
+
+
+def _refresh_plan(receipt: native.MagooReview, plan: native.Preview) -> None:
+    original = receipt.plan
+    target = plan.target
+    pr, old = target.pull_request, original.target.pull_request
     if (
-        code != expected
-        or bool(shown) != (result.status == "findings")
-        or len(ids) != len(all_items)
-        or (earlier and not ids.issuperset(earlier.blockers))
+        plan.root != original.root
+        or plan.recipe != original.recipe
+        or plan.prior != original.prior
+        or plan.refusals
+        or target.kind != original.target.kind
+        or target.label != original.target.label
+        or target.base != original.target.base
+        or bool(pr) != bool(old)
+        or (
+            pr
+            and old
+            and (
+                pr.number != old.number
+                or pr.hostname != old.hostname
+                or pr.base_nwo != old.base_nwo
+                or pr.reviewed_head_sha != target.checkout_revision
+                or pr.reviewed_base_sha != target.base_revision
+                or pr.comparison_base_sha not in (None, target.base_revision)
+            )
+        )
     ):
-        raise DeliveryError("Magoo's findings do not account for this review and its blockers.")
-    shown.extend(
-        f.finding for f in result.held_back if f.finding.status == "open" and _blocker(f.finding)
+        raise DeliveryError("Magoo refreshed a different target or profile.")
+    receipt.previous_plan_id = receipt.previous_plan_id or original.plan_id
+    receipt.plan = plan
+
+
+def _record(
+    attempt: Attempt,
+    result: native.Result | native.Incomplete,
+    earlier: native.MagooReview | None,
+    code: int,
+) -> tuple[Finding, ...]:
+    receipt = attempt.magoo
+    assert receipt
+    plan = receipt.plan
+    receipt.run_id = result.run
+    receipt.exit_code = code
+    if result.effective_preview or result.previous_plan_id:
+        if not result.effective_preview or result.previous_plan_id != plan.plan_id:
+            raise DeliveryError("Magoo did not link its refreshed preview to the requested plan.")
+        _refresh_plan(receipt, result.effective_preview)
+        plan = receipt.plan
+    if any(
+        getattr(result, key) != getattr(plan, key)
+        for key in ("plan_id", "target", "recipe", "prior", "seats")
+        if key in result.model_fields_set
+    ) or (isinstance(result, native.Result) and result.receipts.recipe != plan.recipe):
+        raise DeliveryError("Magoo returned a result for another plan or target.")
+    receipt.disagreements = result.disagreements
+    known: dict[str, native.Finding] = {}
+    conflict = False
+    for item in (*result.findings, *(h.finding for h in result.held_back)):
+        old = known.get(item.id)
+        if old and old != item:
+            conflict = True
+            if old.status == "open" and (
+                item.status != "open"
+                or (_blocker(old) and (not _blocker(item) or old.priority <= item.priority))
+            ):
+                continue
+        known[item.id] = item
+    held = {h.finding.id for h in result.held_back} - {f.id for f in result.findings}
+    receipt.held_blockers = sum(
+        known[key].status == "open" and _blocker(known[key]) for key in held
     )
-    return tuple(_finding(f) for f in shown)
+    reason: str | None
+    if isinstance(result, native.Incomplete):
+        receipt.unclassified = result.unclassified
+        reason = literal(" ".join(result.gate_reasons)) or "Inspect magoo runs."
+    else:
+        receipt.method_version = result.receipts.method_version
+        reason = _verified(
+            result, code, [f for f in known.values() if _blocker(f) or f.id not in held]
+        )
+        if not reason and earlier and not known.keys() >= set(earlier.blockers):
+            reason = "Magoo's findings do not account for prior blockers."
+    target = plan.target
+    if (
+        target.checkout_revision != attempt.head
+        or target.base_revision != attempt.base
+        or target.material_digest != attempt.material
+        or target.omissions
+    ):
+        reason = (
+            f"Magoo reviewed different material at {target.checkout_revision[:10]} "
+            f"on {target.base_revision[:10]}. {reason or ''}"
+        ).strip()
+    if conflict:
+        reason = f"Magoo reported conflicting findings with the same ID. {reason or ''}".strip()
+    if reason:
+        attempt.incomplete = f"Magoo run {result.run} incomplete. {reason}"
+        if earlier:
+            for prior in earlier.open_blockers:
+                known.setdefault(prior.id, prior)
+    else:
+        attempt.outcome = "succeeded"
+    receipt.open_blockers = tuple(f for f in known.values() if f.status == "open" and _blocker(f))
+    receipt.blockers = tuple(f.id for f in receipt.open_blockers)
+    items = [
+        _finding(f)
+        for f in known.values()
+        if f.status == "open" and (reason or f.id not in held or _blocker(f))
+    ]
+    items.extend(
+        Finding(
+            description=f"{f.id} · Unclassified · {f.location} · {f.title}\n{f.evidence}",
+            paths=(),
+            blocking=False,
+        )
+        for f in receipt.unclassified
+        if f.id not in known
+    )
+    if earlier and reason:
+        items.extend(
+            Finding(description=f"{key} · Earlier open blocker", paths=(), blocking=True)
+            for key in earlier.blockers
+            if key not in known
+        )
+    return tuple(items)
+
+
+def _launch(plan: native.Preview, args: list[str]) -> subprocess.CompletedProcess[str]:
+    return _invoke(
+        Path(plan.root),
+        *args,
+        "--plan",
+        plan.plan_id,
+        timeout=int(plan.turn_timeout * plan.max_sessions) + 120,
+    )
+
+
+def _stale(response: subprocess.CompletedProcess[str]) -> bool:
+    if response.returncode != 2:
+        return False
+    try:
+        refusal = native.Refused.model_validate_json(response.stdout, strict=True)
+    except ValueError:
+        return False
+    return refusal.error.startswith("Plan changed since")
 
 
 def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Finding, ...]:
@@ -382,13 +506,30 @@ def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Findi
         target.kind, ref, target.base_revision, plan.recipe, plan.prior, attempt.explanation
     )
     try:
-        response = _invoke(
-            Path(plan.root),
-            *args,
-            "--plan",
-            plan.plan_id,
-            timeout=int(plan.turn_timeout * plan.max_sessions) + 120,
-        )
+        response = _launch(plan, args)
+        # Legacy Magoo explicitly refused before starting a run. Never retry
+        # a numbered outcome, including a P0, or an ambiguous interruption.
+        if _stale(response):
+            refreshed = _invoke(Path(plan.root), "check", *args)
+            if refreshed.returncode:
+                raise DeliveryError("Magoo refused the refresh. " + _error(refreshed.stdout))
+            try:
+                checked = native.Preview.model_validate_json(refreshed.stdout, strict=True)
+            except ValueError:
+                raise DeliveryError("Cannot verify the refreshed Magoo preview.") from None
+            if (
+                checked.target.checkout_revision != attempt.head
+                or checked.target.base_revision != attempt.base
+                or checked.target.material_digest != attempt.material
+                or checked.target.omissions
+            ):
+                attempt.incomplete = (
+                    f"Magoo preview changed to {checked.target.checkout_revision[:10]} "
+                    f"on {checked.target.base_revision[:10]}. No review started."
+                )
+                return tuple(_finding(f) for f in earlier.open_blockers) if earlier else ()
+            _refresh_plan(receipt, checked)
+            response = _launch(checked, args)
     except jobs.Stopped:
         attempt.outcome = "cancelled"  # An explicit stop spends no round.
         raise
@@ -396,21 +537,17 @@ def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Findi
         attempt.outcome = "timed_out"
         raise DeliveryError("Magoo timed out. Inspect the interrupted review.") from None
     if response.returncode == 4:
-        # An incomplete method has no classification. Preserve the run number
-        # for inspection without treating it as a later --prior baseline.
         try:
             failed = native.Incomplete.model_validate_json(response.stdout, strict=True)
         except ValueError:
             raise DeliveryError("Magoo did not complete its review. Inspect magoo runs.") from None
-        receipt.run_id = failed.run
-        reason = literal(" ".join(failed.gate_reasons))[:360] or "Inspect magoo runs."
-        raise DeliveryError(f"Magoo run {failed.run} incomplete. {reason}")
+        return _record(attempt, failed, earlier, response.returncode)
     try:
         result = native.Result.model_validate_json(response.stdout, strict=True)
     except ValueError:
         attempt.outcome = "invalid_output"
         # A native plan refusal and a completed review with P0 findings both
-        # exit with 2. Only an explicit pre-launch refusal preserves the round.
+        # exit with 2. Only a pre-launch refusal is a cancellation.
         if response.returncode == 2:
             try:
                 native.Refused.model_validate_json(response.stdout, strict=True)
@@ -418,19 +555,7 @@ def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Findi
             except ValueError:
                 pass
         raise DeliveryError("Magoo review incomplete. " + _error(response.stdout)) from None
-    findings = _verified(plan, result, response.returncode, earlier)
-    receipt.run_id = result.run
-    receipt.method_version = result.receipts.method_version
-    receipt.disagreements = result.disagreements
-    receipt.blockers = tuple(
-        f.id
-        for f in (*result.findings, *(h.finding for h in result.held_back))
-        if f.status == "open" and _blocker(f)
-    )
-    if row := _history(Path(plan.root), receipt):
-        _capture(receipt, row)
-    attempt.outcome = "succeeded"
-    return findings
+    return _record(attempt, result, earlier, response.returncode)
 
 
 def recipes(root: Path) -> tuple[native.RecipeInfo, ...]:

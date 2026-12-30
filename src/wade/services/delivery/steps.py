@@ -57,9 +57,13 @@ def _review(run: Run, *, ready: bool, now: StepState) -> Step:
     last: Attempt | None = next((a for a in reversed(run.attempts) if a.stage == stage), None)
     base = (run.trusted or run.preview.target).revision
     if last and (last.head, last.base) == (run.head, base):
+        if last.retry_requested:
+            return Step(label=label, state=now, detail="Retry requested")
+        if last.incomplete and not last.continued:
+            return Step(label=label, state="waiting", detail=last.incomplete)
         if last.outcome == "running":
             return Step(label=label, state=now, detail=f"Round {last.round} · {who}".rstrip(" ·"))
-        if last.outcome in ("failed", "timed_out", "invalid_output"):
+        if not last.incomplete and last.outcome in ("failed", "timed_out", "invalid_output"):
             detail = "The reviewer did not finish"
             return Step(label=label, state="failed", detail=detail)
         if last.assessment:
@@ -70,6 +74,8 @@ def _review(run: Run, *, ready: bool, now: StepState) -> Step:
                 detail = _count(blocking, "blocking finding")
             elif missing:
                 detail = "Documentation missing"
+            if last.incomplete:
+                detail += " · " + last.incomplete
             state: StepState = "failed" if blocking or missing else "done" if ready else "next"
             return Step(label=label, state=state, detail=detail)
     return Step(label=label, state=now if ready else "next", detail=who)
