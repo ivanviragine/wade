@@ -352,7 +352,8 @@ def test_local_status_offers_the_next_step_without_reading_or_sharing_replies(
         message = invoke("resume", "42", "--repo", "client", "--ask", "alex")
         continuation = ["wade", "resume", "42", "--repo", str(host.saved().checkout)]
         assert shlex.join([*continuation, "--ask", "alex"]) in message
-        assert shlex.join(continuation) in invoke("resume", "42", "--repo", "client")
+        answer = ["wade", "resume", "--repo", str(host.saved().checkout), "--question-id", tag]
+        assert shlex.join([*answer, "--answer"]) in invoke("resume", "42", "--repo", "client")
         assert not discussion.comments
     invoke("resume", "42", "--ask", "alex")
     discussion.comments.append(note("U", f"{tag} Confidential answer"))

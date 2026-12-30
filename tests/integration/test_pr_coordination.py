@@ -363,8 +363,9 @@ def test_preapproved_request_merge_and_task_close_only_after_verified_delivery(
     assert "integration" in preview and "MERGE" in preview
     assert host.pull["state"] == "OPEN" and len(site.requests) == 1
     assert "Merged" in invoke(*MERGE)
-    _, merge, status = host.prompt.call_args_list
-    assert "Merge " in merge.args[0] and "from 'open' to 'closed'" in status.args[0]
+    launch, merge = host.prompt.call_args_list
+    assert "to 'closed' after full merge" in launch.args[0]
+    assert "Merge " in merge.args[0]
     assert len(site.requests) == 2
     assert "state: closed" in (host.root / "ISSUES.md").read_text()
     assert "Already merged" in invoke(*MERGE)
