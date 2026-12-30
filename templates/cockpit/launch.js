@@ -22,7 +22,7 @@ export const assignmentDraft = choice => choice.clear ? {assignees: []}
 export function assigneeField(project, mark, choice) {
   const box = div("stack");
   box.hidden = true;
-  if (project && mark && project !== "@wade" && !state.data?.offline) {
+  if (project && mark && project !== "@wade" && state.data && !state.data.offline && mark === repoMark(project)) {
     request("tasks", {action: "options", project, mark}).then(options => {
       if (!options.assignment) return;
       const users = textField(choice.users || "", value => { choice.users = value; }, "me");

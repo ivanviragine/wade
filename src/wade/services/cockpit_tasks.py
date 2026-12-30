@@ -55,6 +55,7 @@ from wade.services import (
     delivery_preview,
     jobs,
     personal,
+    project_setup,
     project_tasks,
     repo_groups,
     task_snoozes,
@@ -383,8 +384,11 @@ def respond(
     if isinstance(request, SnoozeTask):
         return _snooze(project, request)
     if isinstance(request, TaskOptions):
-        with project_tasks.access(project.root, extra=personal.exclusions(project)) as source:
-            return TaskCapabilities(assignment=source.config.provider.name == ProviderID.CLICKUP)
+        # Personal registration alone is enough to draft, even without a project tracker.
+        config = project_setup.preferred_settings(project.root, project.common_dir)
+        return TaskCapabilities(
+            assignment=config is not None and config.provider.name == ProviderID.CLICKUP
+        )
     if isinstance(request, AssignTask):
         return _assign(project, request, offered)
     if isinstance(request, CreateTask):
