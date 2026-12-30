@@ -315,13 +315,14 @@ def carry_forward(
     previous: tuple[Finding, ...], current: tuple[Finding, ...]
 ) -> tuple[Finding, ...]:
     """Keep findings through incomplete retries of the same revision."""
-    # Native Magoo IDs prefix the display description, including unclassified items.
-    index = {item.description.partition(" · ")[0]: item for item in current}
-    for item in previous:
-        key = item.description.partition(" · ")[0]
-        if key not in index or (item.blocking and not index[key].blocking):
-            index[key] = item
-    return tuple(index.values())
+    # IDs are local to each invocation. Another run can reuse F1 for a different issue.
+    return tuple(dict.fromkeys((*current, *previous)))
+
+
+def capture_usage(receipt: native.MagooReview) -> None:
+    """Fetch optional usage only after the caller has recorded the verdict and findings."""
+    if row := _history(Path(receipt.plan.root), receipt):
+        _capture(receipt, row)
 
 
 def _verdict(items: list[native.Finding]) -> tuple[str, int]:
@@ -428,8 +429,6 @@ def _record(
         )
         if not reason and earlier and not known.keys() >= set(earlier.blockers):
             reason = "Magoo's findings do not account for prior blockers."
-    if row := _history(Path(plan.root), receipt):
-        _capture(receipt, row)
     target = plan.target
     if (
         target.checkout_revision != attempt.head

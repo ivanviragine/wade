@@ -311,7 +311,8 @@ def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
     verify(run, before)
     if before.pr.state != "OPEN" or before.pr.draft or before.base_head != health.base_head:
         raise DeliveryError("The PR changed during review preview. Refresh first.")
-    records.pr_budget(pr, choice, attempt=attempt, extend=extend)
+    reserved = records.pr_budget(pr, choice, attempt=attempt, extend=extend)
+    latest = magoo_report(reserved, pr.head, choice.profile, base=health.base_head)
     report = None
     try:
         findings = magoo.execute(attempt, prior)
@@ -332,6 +333,7 @@ def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
             findings=findings,
             incomplete=bool(attempt.incomplete),
         )
+        magoo.capture_usage(attempt.magoo)
     finally:
         attempt.finished = datetime.now(UTC)
         records.pr_budget(pr, choice, attempt=attempt, report=report, extend=extend)

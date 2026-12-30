@@ -387,7 +387,13 @@ def test_contradictory_receipt_retains_evidence_without_credit(
         assert budget.reports[-1].findings[0].blocking
         monkeypatch.setenv("MAGOO_MODE", "incomplete")
         invoke(*REVIEW, "--request")
-        assert records.pr_budget(PR, None).reports[-1].findings == budget.reports[-1].findings
+        reports = records.pr_budget(PR, None).reports
+        assert len(reports) == 2 and reports[-1].findings == budget.reports[-1].findings
+        monkeypatch.setenv("MAGOO_MODE", "checkpoint")
+        invoke(*REVIEW, "--request")
+        latest = records.pr_budget(PR, None).reports[-1]
+        assert len(latest.findings) == 3  # F2 in each run describes a different problem.
+        assert any(f.blocking for f in latest.findings)
     assert json.loads(invoke(*REVIEW, "--json"))["missing"] == ["Magoo"]
 
 

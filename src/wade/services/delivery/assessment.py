@@ -204,8 +204,9 @@ def _branch(
                 if (
                     old.incomplete
                     and old.assessment
-                    and (old.head, old.base, old.scope)
-                    == (attempt.head, attempt.base, attempt.scope)
+                    and old.magoo
+                    and old.magoo.plan.target == receipt.plan.target
+                    and old.scope == attempt.scope
                 ):
                     previous = tuple(
                         f for f in old.assessment.findings if f not in summary.findings
@@ -220,6 +221,7 @@ def _branch(
                 "risks": (*summary.risks, *(d.describe() for d in receipt.disagreements)),
             }
         )
+        magoo.capture_usage(receipt)
         return attempt.assessment
     finally:
         runtime.finish(run, attempt)
