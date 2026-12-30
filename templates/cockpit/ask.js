@@ -134,6 +134,6 @@ function draw({settings, repo}) {
     })), gap,
     options, div("actions", ask),
     muted(state.data.offline ? "Run wade ui online to start a conversation."
-      : "The assistant can read your tasks and PRs through WADE. It cannot approve anything for you."));
+      : "Use your assistant’s normal tools and permissions. Leave the question blank to open an idle session."));
   return [form, output];
 }

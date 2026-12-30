@@ -301,9 +301,8 @@ def _proposal(
         draft=TaskDraft(title=title, body=body, labels=tuple(labels)),
     )
     records = (
-        selected.model_dump_json(exclude={"chat_tasks"}),
+        selected.model_dump_json(include={"alias", "root", "common_dir"}),
         source.config.provider.model_dump_json(),
-        source.rules.model_dump_json(),
         preview.model_dump_json(),
     )
     return hashlib.sha256("\n".join(records).encode()).hexdigest(), preview
@@ -319,17 +318,22 @@ def preview_task(repo: str, title: str, body: str, labels: list[str]) -> tuple[s
     selected = personal.selection(repo)
     with access(selected.root, extra=personal.exclusions(selected)) as source:
         digest, proposal = _proposal(selected, source, title, body, labels)
-        key = PreviewKey(id=uuid4().hex, digest=digest)
-    home = Path.home()
-    with safe_state.hold_state_file(home, _DRAFTS, "lock"):
-        if not safe_state.atomic_write_state_file(
-            home, _DRAFTS, _filename(selected), key.model_dump_json().encode()
-        ):
-            raise ValueError("Cannot save the task preview ID. Check ~/.wade/personal.")
-    return key.id, proposal
+    with safe_state.hold_state_file(Path.home(), _DRAFTS, "lock"):
+        return _save_draft(selected, digest), proposal
 
 
-def apply_task(repo: str, identifier: str, title: str, body: str, labels: list[str]) -> Task:
+def _save_draft(selected: Registration, digest: str) -> str:
+    key = PreviewKey(id=uuid4().hex, digest=digest)
+    if not safe_state.atomic_write_state_file(
+        Path.home(), _DRAFTS, _filename(selected), key.model_dump_json().encode()
+    ):
+        raise ValueError("Cannot save the task preview ID. Check ~/.wade/personal.")
+    return key.id
+
+
+def apply_task(
+    repo: str, identifier: str, title: str, body: str, labels: list[str]
+) -> Task | tuple[str, TaskPreview]:
     """The host collects a yes. WADE binds it to one exact, single-use create operation."""
     selected = personal.selection(repo)
     home, name = Path.home(), _filename(selected)
@@ -341,7 +345,7 @@ def apply_task(repo: str, identifier: str, title: str, body: str, labels: list[s
                 raise ValueError("Task preview changed or already used. Check the tracker first.")
             digest, proposal = _proposal(selected, source, title, body, labels)
             if digest != stored.digest:
-                raise ValueError("The task or tracker changed. Preview edits again.")
+                return _save_draft(selected, digest), proposal
             # Consume before contacting the tracker. A lost response must not create two tasks.
             if not safe_state.delete_state_file(home, _DRAFTS, name):
                 raise ValueError("Cannot consume this preview. No task created.")

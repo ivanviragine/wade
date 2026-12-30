@@ -89,7 +89,7 @@ def add(
         list[str] | None, typer.Option("--exclude-list", help="ClickUp list ID. Repeatable.")
     ] = None,
 ) -> None:
-    """Review personal setup, including in-chat task creation. Hooks are enabled by default."""
+    """Review personal setup. Hooks are enabled by default."""
     with personal_errors():
         change = registration.add(
             path,

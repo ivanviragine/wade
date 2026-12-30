@@ -6,9 +6,11 @@ import hashlib
 import os
 import sys
 from pathlib import Path
+from secrets import token_hex
 
 from wade.ui import prompts
 from wade.ui.console import literal
+from wade.utils import safe_state
 
 
 class NeedsTerminalError(ValueError):
@@ -23,9 +25,25 @@ def can_confirm() -> bool:
     )
 
 
-def _key(question: str, continuation: str) -> str:
+_DECISIONS = ("personal", "decisions")
+
+
+def _operation(question: str, continuation: str) -> str:
     operation = f"{Path.cwd()}\0{question}\0{continuation}"
-    return hashlib.sha256(operation.encode()).hexdigest()[:20]
+    return hashlib.sha256(operation.encode()).hexdigest()
+
+
+def _key(question: str, continuation: str) -> str:
+    # The same outstanding question keeps one answer across CLI invocations.
+    home = Path.home()
+    name = _operation(question, continuation)
+    with safe_state.hold_state_file(home, _DECISIONS, "lock"):
+        if key := safe_state.read_state_file(home, _DECISIONS, name):
+            return key.decode()
+        value = token_hex(12)
+        if not safe_state.atomic_write_state_file(home, _DECISIONS, name, value.encode()):
+            raise NeedsTerminalError("Cannot save the pending decision in ~/.wade.")
+        return value
 
 
 def pending(question: str, continuation: str) -> str:
@@ -48,10 +66,16 @@ def _answer(question: str, continuation: str, choices: list[str]) -> int | None:
     given = os.environ.pop("WADE_DECISION", "")
     if not given:
         return None
-    key = _key(question, continuation)
-    for index, value in enumerate(choices):
-        if given == f"{key}.{value}":
-            return index
+    home = Path.home()
+    name = _operation(question, continuation)
+    with safe_state.hold_state_file(home, _DECISIONS, "lock"):
+        key = safe_state.read_state_file(home, _DECISIONS, name)
+        if key:
+            for index, value in enumerate(choices):
+                if given == f"{key.decode()}.{value}" and safe_state.delete_state_file(
+                    home, _DECISIONS, name
+                ):
+                    return index
     return None
 
 

@@ -177,7 +177,9 @@ def test_task_example_cannot_shorten_the_recipe(project: Path) -> None:
     assert review and review.max_rounds == 3
 
 
-def test_confirmation_belongs_to_the_operation(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_confirmation_belongs_to_the_operation(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("CLAUDECODE", "1")
     for stream in (sys.stdin, sys.stdout):
         monkeypatch.setattr(stream, "isatty", lambda: False)
@@ -189,6 +191,7 @@ def test_confirmation_belongs_to_the_operation(monkeypatch: pytest.MonkeyPatch) 
         approval.confirm_action("Changed?", "wade init")
     monkeypatch.setenv("WADE_DECISION", answer)
     assert approval.confirm_action("Use?", "wade init")
+    monkeypatch.setenv("WADE_DECISION", answer)
     with pytest.raises(approval.NeedsTerminalError):
         approval.confirm_action("Use?", "wade init")
     for stream in (sys.stdin, sys.stdout):

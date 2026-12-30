@@ -428,7 +428,6 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
           div("field-info",span("field-name","Registration"),tag(project.alias ? "Registered" : "Local only",project.alias ? "teal" : ""))),
         check("Record activity from AI tools for this repository",hooks,v => {hooks = v;}),
         hint("Hooks record local evidence even when you work outside a WADE run."),
-        hint("WADE trusts your coding assistant to ask first. In this browser, you always confirm task creation yourself."),
         project.personal_tracker && check("Clear my " + trackers[project.personal_tracker] +
           " override and use the repository tracker",false,v => {clear = v;}),
         !workspace.activity && hint("Activity is paused on this computer. Run wade activity on to resume it."),

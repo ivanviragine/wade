@@ -2,9 +2,9 @@
 import {effortsOf, modelEffort, toolIcon, toolNames, tools} from "./ai.js";
 import {request} from "./api.js";
 import {$, action, copyButton, div, el, field, icon, muted, select, span} from "./dom.js";
-import {jobById, openJob} from "./jobs.js";
+import {currentJob, jobById, openJob} from "./jobs.js";
 import {viewSelect} from "./scope.js";
-import {covers, markOf, scope, scoped, state} from "./state.js";
+import {covers, markOf, scope, scoped, state, viewMark} from "./state.js";
 
 function resizeChat(dialog) {
   const edge = $("#chat-resize");
@@ -50,7 +50,18 @@ export function initChat(context) {
   const welcome = $("#chat-welcome");
   const chips = $("#chat-context");
   const removed = new Set();
-  let info, choice, at, checkout, options, pointers, session, read, submitting = false;
+  let info, choice, at, checkout, options, pointers, session, read, draftMark, submitting = false;
+  let navigating = Promise.resolve();
+
+  function attached() {
+    const current = currentJob();
+    try {
+      const id = current?.id || sessionStorage.getItem("ask-session");
+      const saved = id && sessionStorage.getItem("ask-" + id);
+      if (saved && current?.live !== false) session = JSON.parse(saved);
+    } catch { /* Session storage is optional. */ }
+    return jobById(session?.id);
+  }
 
   function choose(tool) {
     const saved = info.settings.default?.tool === tool && info.settings.default;
@@ -73,7 +84,7 @@ export function initChat(context) {
     });
     assistant.setAttribute("aria-label", "Chat assistant");
     const about = info.repo ? select([[info.repo, info.repo]], info.repo, () => {})
-      : viewSelect(at, next => { at = next; checkout = null; preview(); });
+      : viewSelect(at, next => { at = next; draftMark = null; checkout = null; preview(); });
     about.setAttribute("aria-label", "Chat scope");
     if (!caps.supports_model) choice.model = null;
     if (!effortsOf(caps, choice.model).includes(choice.effort)) choice.effort = null;
@@ -88,7 +99,7 @@ export function initChat(context) {
 
   function pointersOf(page, row) {
     const values = {Page: page.name, Repository: row?.project || page.project,
-      Worktree: row?.path, Task: page.task, PR: page.pr, Stage: row?.stage, Pending: row?.pending};
+      Tracker: page.project_tracker ? "Project" : undefined, Worktree: row?.path, Task: page.task, PR: page.pr, Stage: row?.stage, Pending: row?.pending};
     return Object.fromEntries(Object.entries(values).filter(([, v]) => v != null && v !== "")
       .map(([k, v]) => [k, String(v)]));
   }
@@ -111,6 +122,14 @@ export function initChat(context) {
     note.replaceChildren();
     welcome.replaceChildren();
     chips.replaceChildren();
+    if (entry.value.trim() && draftMark && draftMark !== viewMark(at)) {
+      welcome.append(muted("The selected repositories changed."), action("secondary", () => {
+        draftMark = null;
+        preview();
+      }, "Use the current selection"));
+      return;
+    }
+    draftMark = viewMark(at);
     const page = context(at);
     const rows = (page.checkouts || []).filter(row => covers([row.project], at));
     if (rows.length === 1) checkout = rows[0].id;
@@ -124,7 +143,7 @@ export function initChat(context) {
     const selected = row ? {kind: "repo", id: row.project} : at;
     options = {...scoped(selected), mark: selected.kind === "all" ? state.data.registered : markOf(selected),
       checkout: row?.path || null};
-    const resume = jobById(session?.id);
+    const resume = attached();
     if (resume?.live) {
       const old = session.repo && options.repo && session.repo !== options.repo;
       welcome.append(div("actions", action("secondary", () => { dialog.close(); openJob(resume.id); },
@@ -146,6 +165,10 @@ export function initChat(context) {
   async function start() {
     if (send.disabled || submitting) return;
     submitting = send.disabled = true;
+    const pending = read;
+    const sent = entry.value;
+    const target = options;
+    const omitted = [...removed];
     note.textContent = "Starting…";
     try {
       const result = await request("ask", {action: "ask", choice, ...options,
@@ -155,12 +178,20 @@ export function initChat(context) {
           copyButton(result.command, "Copy command"));
         return;
       }
-      session = {id: result.job, repo: options.repo, omitted: new Set(removed)};
-      entry.value = "";
+      session = {id: result.job, repo: target.repo, omitted};
+      try {
+        sessionStorage.setItem("ask-" + session.id, JSON.stringify(session));
+        sessionStorage.setItem("ask-session", session.id);
+      } catch { /* Session storage is optional. */ }
+      if (entry.value === sent) entry.value = "";
       dialog.close();
       openJob(result.job);
     } catch (error) { note.textContent = error.message; }
-    finally { submitting = send.disabled = false; }
+    finally {
+      submitting = false;
+      if (pending === read) send.disabled = false;
+      else if (dialog.open) preview();
+    }
   }
 
   async function open() {
@@ -191,16 +222,17 @@ export function initChat(context) {
   }
 
   const openWith = text => {
-    if (!entry.value.trim()) entry.value = text;
+    if (!entry.value.trim()) { at = null; draftMark = null; entry.value = text; }
     open();
   };
   openWith.page = () => {
-    if (!session || !jobById(session.id)?.live) return;
+    if (!attached()?.live) return;
     const page = context();
     const row = page.checkouts?.length === 1 ? page.checkouts[0] : null;
     const pointers = pointersOf(page, row);
     for (const key of session.omitted) delete pointers[key];
-    request("ask", {action: "page", job: session.id, context: pointers}).catch(() => {});
+    const job = session.id;
+    navigating = navigating.then(() => request("ask", {action: "page", job, context: pointers})).catch(() => {});
   };
   $("#chat-close").onclick = () => dialog.close();
   $("#chat-close").replaceChildren(icon("close"));

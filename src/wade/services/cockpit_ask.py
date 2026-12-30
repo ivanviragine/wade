@@ -114,6 +114,7 @@ def respond(
             question=question,
             registered=registered,
             checkout=request.checkout,
+            pointers=request.context,
         ),
     )
 
@@ -161,7 +162,9 @@ def perform(op: AskOperation) -> str:
     root = ask.folder(scope, op.checkout)
     if not scope:
         root.mkdir(parents=True, exist_ok=True)
-    ask.update_page(job.id, op.context if op.context is not None else ask.context(root, scope))
+    ask.update_page(
+        job.id, op.context if op.context is not None else ask.context(root, scope), initial=True
+    )
     code = terminal.converse(
         [sys.executable, "-I", "-m", "wade.services.ask_session", job.id], root
     )

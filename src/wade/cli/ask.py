@@ -81,6 +81,7 @@ def ask_cmd(
     registered: str | None = typer.Option(None, "--registered", hidden=True),
     worktree: Annotated[Path | None, typer.Option("--worktree", help="Open this checkout.")] = None,
     wide: bool = typer.Option(False, "--all", help="Open all registered repositories."),
+    context: str | None = typer.Option(None, "--context", hidden=True),
     page: bool = typer.Option(False, "--page", help="Read this session's current page."),
 ) -> None:
     """Discuss priorities across registered repositories. Tool overrides last one session."""
@@ -111,8 +112,11 @@ def ask_cmd(
             typer.echo("Choose No to use this tool just once. Ctrl+C cancels the launch.")
             ask.configure(ask.select(tool, None, None))
         choice = ask.select(tool, model, effort, view.default if view else None)
+        pointers = json.loads(context) if context is not None else None
         target = ask.folder(scope, root)
         typer.echo(literal(f"WADE · via {ask.describe(choice)} · {target}"))
         raise typer.Exit(
-            ask.converse(choice, scope, question, registered=registered, checkout=root)
+            ask.converse(
+                choice, scope, question, registered=registered, checkout=root, pointers=pointers
+            )
         )

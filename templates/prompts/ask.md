@@ -1,4 +1,4 @@
-Answer in the current project using its normal tools and instructions.
+Use your normal tools and instructions. Read files in the checkout or elsewhere as needed.
 Use this command for the initial shortlist when the developer asks about priorities.
 
 {briefing}

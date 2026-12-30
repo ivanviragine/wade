@@ -119,7 +119,7 @@ def test_crossby_launch_in_current_checkout_and_in_place_reads(
     assert "opus" in args and "high" in args and question in args
     scoped = repo_groups.bound_repository(personal.by_alias("ui")).repo
     assert f"ask --json --repo {scoped}" in args and "New alert" not in args
-    assert f"reads and task creation scoped to --repo {scoped}" in args
+    assert f"Use --repo {scoped} for WADE tracker commands by default." in args
     assert not (root / ".agents/skills/wade-ask/SKILL.md").exists()
     skill = ask.personal_skills.ask_skill()
     assert skill in args and "ask --json\n" not in args

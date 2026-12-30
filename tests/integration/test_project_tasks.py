@@ -568,7 +568,12 @@ def test_chat_draft_uses_the_project_tracker_and_only_its_last_preview(
     )
     assert "binding" not in final and final["list_id"] is None
     assert "changed" in invoke(*args, "--apply", first["id"], code=1)
-    assert "Preview edits" in invoke(*args, "--apply", final["id"], "--label", "Changed", code=1)
+    changed = json.loads(invoke(*args, "--apply", final["id"], "--label", "Changed", code=1))
+    assert changed["changed"] and changed["id"] != final["id"]
+    assert changed["draft"]["labels"] == ["bug", "Changed"]
+    assert "already used" in invoke(*args, "--apply", final["id"], code=1)
+    args += ("--label", "Changed")
+    final = changed
     assert "Choose" in invoke(*args, "--apply", final["id"], "--preview", code=2)
     assert "changed" in invoke(*args, "--apply", "not-a-preview", code=1)
     assert file.read_text() == TASKS
@@ -586,7 +591,8 @@ def test_preview_shows_the_file_and_catches_later_edits(registered_tracker: Path
     assert "api · markdown" in message and path.read_text() in message
     identifier = message.split("--apply ")[-1].strip()
     path.write_text("Different text")
-    assert "Preview edits" in invoke(*args, "--apply", identifier, code=1)
+    revised = invoke(*args, "--apply", identifier, code=1)
+    assert "Different text" in revised and "changed" in revised and "--apply" in revised
     assert (registered_tracker / "ISSUES.md").read_text() == TASKS
 
 
@@ -599,7 +605,9 @@ def test_chat_draft_rechecks_registration_and_delivery_destination(
     config = registered_tracker / ".wade.yml"
     config.write_text("version: 3\nprovider: {name: markdown, settings: {path: OTHER.md}}\n")
     git(registered_tracker, "commit", "-am", "Switch tracker")
-    assert "changed" in invoke(*args, "--apply", pending["id"], code=1)
+    changed = json.loads(invoke(*args, "--apply", pending["id"], code=1))
+    assert changed["changed"] and changed["destination"].endswith("OTHER.md")
+    assert changed["id"] != pending["id"]
     assert not (registered_tracker / "OTHER.md").exists()
     assert (registered_tracker / "ISSUES.md").read_text() == TASKS
 

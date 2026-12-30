@@ -69,6 +69,8 @@ def test_linked_task_opens_the_same_worktree_for_ask(
             chat.get_by_role("button", name="Start terminal").click()
             expect(chat.locator("#chat-status")).to_contain_text("--worktree")
             expect(chat.locator("#chat-status")).to_contain_text("Explain this work")
+            expect(chat.locator("#chat-status")).to_contain_text("--context")
+            expect(chat.locator("#chat-status")).not_to_contain_text("feature/V6")
 
 
 def test_ask_uses_only_the_selected_branch_of_a_shared_task(

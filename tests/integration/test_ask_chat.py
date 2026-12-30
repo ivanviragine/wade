@@ -20,17 +20,23 @@ def test_worktree_and_all_repo_sessions_keep_their_context(
     git("worktree", "add", "--detach", str(linked), "HEAD")
     (linked / "notes").write_text("anything")
     launch = Mock(return_value=0)
-    monkeypatch.setattr(ask, "adapter_for", lambda _: Mock(launch=launch))
+    builder = Mock(return_value=["assistant"])
+    monkeypatch.setattr(
+        ask,
+        "adapter_for",
+        lambda _: Mock(build_launch_command=builder, build_launch_environment=lambda: {}),
+    )
+    monkeypatch.setattr(ask, "run_with_transcript", launch)
     cli("ask", "--repo", "demo", "--worktree", str(linked), "--tool", "codex")
-    options = launch.call_args.kwargs
-    assert options["working_dir"] == linked.resolve()
+    options = builder.call_args.kwargs
+    assert launch.call_args.kwargs["cwd"] == linked.resolve()
     assert "uncommitted" in options["instructions"]
-    assert options["prompt"] is None
+    assert options["initial_message"] is None
     cli("ask", "--all", "--tool", "codex", "Question")
-    options = launch.call_args.kwargs
-    assert options["working_dir"] == Path.home() / ".wade" / "ask"
+    options = builder.call_args.kwargs
+    assert launch.call_args.kwargs["cwd"] == Path.home() / ".wade" / "ask"
     assert options["trusted_dirs"] == [str(project)]
-    assert options["prompt"] == "Question" and "Question" not in options["instructions"]
+    assert options["initial_message"] == "Question" and "Question" not in options["instructions"]
 
 
 def test_project_session_opens_member_and_keeps_the_group(
@@ -39,11 +45,22 @@ def test_project_session_opens_member_and_keeps_the_group(
     cli("repo", "add", "--as", "demo")
     cli("project", "create", "Example", "demo")
     launch = Mock(return_value=0)
-    monkeypatch.setattr(ask, "adapter_for", lambda _: Mock(launch=launch))
+    builder = Mock(return_value=["assistant"])
+    monkeypatch.setattr(
+        ask,
+        "adapter_for",
+        lambda _: Mock(build_launch_command=builder, build_launch_environment=lambda: {}),
+    )
+    monkeypatch.setattr(ask, "run_with_transcript", launch)
     cli("ask", "--project", "Example", "--tool", "claude")
-    assert launch.call_args.kwargs["working_dir"] == project
-    assert launch.call_args.kwargs["trusted_dirs"] == [str(project)]
-    assert "--project" in launch.call_args.kwargs["instructions"]
+    assert launch.call_args.kwargs["cwd"] == project
+    assert builder.call_args.kwargs["trusted_dirs"] == [str(project)]
+    assert "--project" in builder.call_args.kwargs["instructions"]
+    linked = project.parent / "linked"
+    git("worktree", "add", "--detach", str(linked), "HEAD")
+    cli("ask", "--project", "Example", "--worktree", str(linked), "--tool", "claude")
+    assert launch.call_args.kwargs["cwd"] == linked.resolve()
+    assert "--project" in builder.call_args.kwargs["instructions"]
 
 
 def test_no_page_context_leak_between_sessions(
@@ -51,6 +68,7 @@ def test_no_page_context_leak_between_sessions(
 ) -> None:
     monkeypatch.setenv(ask.PAGE_ENV, "a" * 32)
     ask.update_page("a" * 32, {"Page": "Task", "Task": "42"})
+    ask.update_page("a" * 32, {"Page": "Previous"}, initial=True)
     ask.update_page("b" * 32, {"Page": "PR", "PR": "107"})
     assert "42" in ask.current_page() and "107" not in ask.current_page()
     monkeypatch.delenv(ask.PAGE_ENV)

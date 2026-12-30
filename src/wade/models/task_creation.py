@@ -13,10 +13,8 @@ from wade.models.recipe import Settings
 
 class TaskDraft(Settings):
     title: str = Field(min_length=1, max_length=256)
-    body: str = Field("", max_length=64_000)
-    labels: tuple[Annotated[str, Field(min_length=1, max_length=100)], ...] = Field(
-        (), max_length=20
-    )
+    body: str = ""
+    labels: tuple[Annotated[str, Field(min_length=1)], ...] = ()
 
 
 class TaskPreview(Settings):

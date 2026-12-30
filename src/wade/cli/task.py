@@ -117,11 +117,32 @@ def create(
         raise typer.BadParameter("Choose --body or --body-file.")
     try:
         content = _task_file(body_file).read_text(encoding="utf-8") if body_file else body or ""
-        if preview:
-            key, proposed = project_tasks.preview_task(repo or ".", title, content, label or [])
+        if preview or apply is not None:
+            result = (
+                project_tasks.preview_task(repo or ".", title, content, label or [])
+                if apply is None
+                else project_tasks.apply_task(repo or ".", apply, title, content, label or [])
+            )
+        else:
+            with _tracker() as source:
+                result = project_tasks.create(
+                    source, title, content, label or [], body_file=body_file
+                )
+        if isinstance(result, tuple):
+            key, proposed = result
             if json_output:
-                typer.echo(json.dumps({"id": key, **proposed.model_dump(mode="json")}))
+                typer.echo(
+                    json.dumps(
+                        {
+                            "id": key,
+                            "changed": apply is not None,
+                            **proposed.model_dump(mode="json"),
+                        }
+                    )
+                )
             else:
+                if apply is not None:
+                    typer.echo("The task or tracker changed. Review the new draft.")
                 target = [proposed.project, proposed.provider, proposed.destination]
                 if proposed.list_id:
                     target.append(f"list {proposed.list_id}")
@@ -132,14 +153,10 @@ def create(
                 if proposed.draft.body:
                     typer.echo("\n".join(literal(line) for line in proposed.draft.body.split("\n")))
                 typer.echo(f"To create, repeat the command replacing --preview with --apply {key}")
+            if apply is not None:
+                raise typer.Exit(1)
             return
-        if apply is not None:
-            created = project_tasks.apply_task(repo or ".", apply, title, content, label or [])
-        else:
-            with _tracker() as source:
-                created = project_tasks.create(
-                    source, title, content, label or [], body_file=body_file
-                )
+        created = result
     except SETUP_ERRORS as exc:
         typer.echo(literal(str(exc)), err=True)
         raise typer.Exit(1) from None
