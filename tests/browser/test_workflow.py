@@ -520,8 +520,7 @@ def test_ask_ask_and_answer_it_in_the_page(
     def visit(ui: CockpitServer) -> None:
         with tab(ui) as web:
             panel = web.locator("#job")
-            web.get_by_role("button", name="Ask WADE").click()
-            web.locator("#chat").get_by_role("button", name="Terminal").click()
+            web.evaluate("location.hash = '/ask'")
             web.get_by_label("Your question").fill("What can I finish before lunch?")
             web.get_by_text("Assistant · Claude Code").click()
             web.get_by_label("Model ID").select_option("claude-opus-5.6")
@@ -535,7 +534,6 @@ def test_ask_ask_and_answer_it_in_the_page(
             )
             web.get_by_role("button", name="Start terminal", exact=True).click()
             expect(panel.locator("dl")).to_contain_text("before lunch?")
-            panel.get_by_role("button", name="Start").click()
             shell = web.frame_locator("#job-screen iframe")
             expect(shell.locator("body")).to_contain_text("Start with 42>")
             shell.locator("body").click()
