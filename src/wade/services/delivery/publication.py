@@ -97,7 +97,10 @@ def summary(run: Run, result: Verdict, paths: tuple[str, ...], body: str) -> str
         lines.append("- No project check commands configured.")
     lines.append("- Documentation — " + plain(result.review.docs_reason))
     if run.preview.recipe.implementation_review:
-        lines.append("- Implementation review — " + ("disputed" if result.draft else "passed"))
+        state = (
+            "disputed" if result.draft else "incomplete" if result.incomplete_review else "passed"
+        )
+        lines.append("- Implementation review — " + state)
     else:
         lines.append("- Implementation review deferred to the published PR.")
     risks = (
@@ -378,7 +381,11 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
     # requires a live, non-draft PR at this exact verified commit.
     operation.covers_task = not result.partial and not result.draft
     operation.reviewed_base = (
-        target.revision if run.preview.recipe.implementation_review and not result.draft else None
+        target.revision
+        if run.preview.recipe.implementation_review
+        and not result.draft
+        and not result.incomplete_review
+        else None
     )
     operation.delivered = datetime.now(UTC)
     records.save(run)

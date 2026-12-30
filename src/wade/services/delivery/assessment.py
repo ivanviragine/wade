@@ -125,7 +125,7 @@ def _current(run: Run, attempt: Attempt | None) -> Assessment | None:
         and attempt.base == target.revision
         and attempt.scope == requirements.agreement(run.preview)
         and attempt.explanation == explanation
-        and (attempt.outcome == "succeeded" or attempt.incomplete is not None)
+        and (attempt.outcome == "succeeded" or (attempt.incomplete and not attempt.retry_requested))
     ):
         return attempt.assessment
     return None
@@ -325,4 +325,8 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
         )
     ):
         return decision
-    return Verdict(review=public, partial=not result.covers_task)
+    return Verdict(
+        review=public,
+        partial=not result.covers_task,
+        incomplete_review=bool(last and last.incomplete),
+    )

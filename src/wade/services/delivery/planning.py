@@ -244,6 +244,7 @@ def _review(plan: PlanRun) -> str | None:
         and previous.scope == requirements.plan_scope(plan)
     ):
         result = previous.assessment
+        attempt = previous
     else:
         previous = next((a for a in reversed(attempts) if a.outcome == "succeeded"), None)
         focused = bool(choice.runner == "wade" and previous and _can_focus(previous, plan, members))
@@ -288,8 +289,8 @@ def _review(plan: PlanRun) -> str | None:
             if len(plan.attempts) > before and plan.attempts[-1].outcome == "succeeded":
                 plan.reviewed_members = members
                 records.save(plan)
+        attempt = plan.attempts[-1]
     problems = [f.description for f in result.findings if f.blocking]
-    attempt = plan.attempts[-1]
     if attempt.incomplete:
         details = "\n".join(f.description for f in result.findings)
         if not attempt.continued and not approval.confirm_action(

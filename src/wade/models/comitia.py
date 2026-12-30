@@ -83,11 +83,6 @@ class History(BaseModel):
     runs: tuple[Entry, ...]
 
 
-class Answer(Person):
-    id: str
-    stated: int | None = Field(ge=0)
-
-
 class Finding(BaseModel):
     id: str
     title: str
@@ -100,8 +95,6 @@ class Report(Entry):
     format: str
     approval: str
     approved_via: str
-    participants: tuple[Answer, ...]
-    written_by: Person
     sessions: Sessions | None = None
     failures: tuple[object, ...]
     findings: tuple[Finding, ...]
@@ -132,7 +125,6 @@ class LinkedReport(BaseModel):
     goal: str
     prior: int | None
     status: str
-    completed: tuple[str, ...]
     outputs: dict[str, NamedOutput]
     failures: tuple[object, ...]
     disagreements: tuple[Disagreement, ...]

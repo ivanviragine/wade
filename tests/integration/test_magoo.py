@@ -586,6 +586,8 @@ def test_checkpoint_visible_and_continued_once(
     assert saved.publication.delivered and not saved.publication.covers_task
     assert len(reviews(panel)) == 1
     assert saved.attempts[-1].continued and not magoo.previous(saved.attempts)
+    assert saved.publication.reviewed_base is None
+    assert "Implementation review — incomplete" in str(host.pull["body"])
 
 
 def test_native_refusal_does_not_leave_a_larger_limit_for_future_pushes(

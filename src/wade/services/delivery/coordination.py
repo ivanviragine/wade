@@ -101,7 +101,9 @@ def magoo_report(
             and ((item.outcome == "succeeded" and receipt.method_version) or item.incomplete)
             and receipt.plan.target.kind == "pr"
         ):
-            return next((r for r in budget.reports if r.head == head and r.id == item.id), None)
+            report = next((r for r in budget.reports if r.head == head and r.id == item.id), None)
+            if report and (base is None or report.base == base):
+                return report
     return None
 
 
@@ -166,9 +168,10 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
                 label = f"run {receipt.run_id} · {len(receipt.blockers)} {noun}"
             if receipt.held_blockers:
                 label += f" · {receipt.held_blockers} held back"
-            if attempt.base != health.base_head:
+            if receipt.plan.target.base_revision != health.base_head:
                 label += " · earlier base"
-            notes.append(f"Local Magoo {receipt.plan.recipe} · {attempt.head[:10]} · {label}")
+            sha = receipt.plan.target.checkout_revision
+            notes.append(f"Local Magoo {receipt.plan.recipe} · {sha[:10]} · {label}")
         if not report or report.incomplete:
             expected = not choice.optional if choice else budget.magoo_expected
             if expected or pr.head in budget.heads:
@@ -312,6 +315,16 @@ def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
     report = None
     try:
         findings = magoo.execute(attempt, prior)
+        # A failed retry cannot supersede findings on the same PR revision.
+        target = attempt.magoo.plan.target
+        if (
+            attempt.incomplete
+            and latest
+            and latest.incomplete
+            and latest.head == target.checkout_revision
+            and latest.base == target.base_revision
+        ):
+            findings += tuple(f for f in latest.findings if f not in findings)
         report = ReviewReport(
             id=attempt.id,
             head=attempt.magoo.plan.target.checkout_revision,

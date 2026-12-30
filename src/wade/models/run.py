@@ -220,6 +220,7 @@ class Attempt(BaseModel):
     incomplete: str | None = Field(None, exclude_if=unset)
     warning: str | None = Field(None, exclude_if=unset)
     continued: bool = Field(False, exclude_if=unset)
+    retry_requested: bool = Field(False, exclude_if=unset)
     docs_valid: bool | None = None
     usage: RunUsage | None = None
     provider_outcome: str | None = Field(None, exclude_if=lambda v: v is None)
@@ -407,6 +408,7 @@ class Verdict(Settings):
     review: Assessment
     draft: bool = False
     partial: bool = False
+    incomplete_review: bool = Field(False, exclude_if=unset)
 
 
 class CheckResult(Settings):

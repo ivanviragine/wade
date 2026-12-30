@@ -57,6 +57,10 @@ def _review(run: Run, *, ready: bool, now: StepState) -> Step:
     last: Attempt | None = next((a for a in reversed(run.attempts) if a.stage == stage), None)
     base = (run.trusted or run.preview.target).revision
     if last and (last.head, last.base) == (run.head, base):
+        if last.incomplete:
+            return Step(
+                label=label, state="done" if last.continued else "waiting", detail=last.incomplete
+            )
         if last.outcome == "running":
             return Step(label=label, state=now, detail=f"Round {last.round} · {who}".rstrip(" ·"))
         if last.outcome in ("failed", "timed_out", "invalid_output"):

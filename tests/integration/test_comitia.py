@@ -130,7 +130,7 @@ def test_inline_disagreement_and_prior_are_separate_full_plan_rounds(
     host.review.assert_called_once()
 
 
-@pytest.mark.parametrize("version", ["partial empty", "v2 partial"])
+@pytest.mark.parametrize("version", ["partial empty", "v2 partial", "failure"])
 def test_continue_partial_without_reusable_credit(
     host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, version: str
 ) -> None:
@@ -138,6 +138,8 @@ def test_continue_partial_without_reusable_credit(
     out = invoke("plan", "--issue", "42", "--from", file(host))
     assert "incomplete review" in out and "Plan reviewed." not in out
     plan = saved(host)
+    if version == "failure":
+        assert "unavailable" in str(plan.attempts[-1].incomplete)
     assert plan.attempts[-1].continued and plan.attempts[-1].outcome == "failed"
     assert not next(iter(plan.accepted.values())).reviewed
     assert len(list(panel.glob("*.report"))) == 1

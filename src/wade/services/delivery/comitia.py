@@ -113,7 +113,11 @@ def check_profile(root: Path, name: str) -> None:
 
 
 def _assessment(
-    receipt: ComitiaReview, previous: ComitiaReview | None, *, partial: bool
+    receipt: ComitiaReview,
+    previous: ComitiaReview | None,
+    *,
+    partial: bool,
+    failures: tuple[object, ...] = (),
 ) -> Assessment:
     ids = {f.id for f in receipt.findings}
     if len(ids) != len(receipt.findings):
@@ -132,6 +136,11 @@ def _assessment(
     if partial:
         receipt.status = "partial"
         label += " · incomplete coverage"
+        if failures:
+            label += " · " + ", ".join(
+                str(f.get("cause", "unavailable")) if isinstance(f, dict) else str(f)
+                for f in failures
+            )
     return Assessment(
         summary=label,
         findings=tuple(
@@ -205,6 +214,7 @@ def _report(
         receipt,
         previous,
         partial=report.status == "partial" or entry.status == "partial" or bool(report.failures),
+        failures=report.failures,
     )
 
 
@@ -243,11 +253,7 @@ def _run(
             args.extend(["--origin", origin, "--launch-key", key])
             check = _read(root, binary, Preview, "check", *args)
             _verify_contract(check, origin, key, review=bool(head))
-        elif (
-            check.version != 1
-            or check.integration_version is not None
-            or any(s.role == "synthesizer" for s in check.seats)
-        ):
+        elif check.version != 1 or check.integration_version is not None:
             raise DeliveryError("Unsupported Comitia preview. Check the installed integration.")
 
         if (
@@ -259,10 +265,8 @@ def _run(
             or len(check.material) != 1
             or check.material[0].path != str(file)
             or check.material[0].sha256 != digest
-            or not any(s.role == "participant" for s in check.seats)
-            or (check.version == 1 and sum(s.role == "report writer" for s in check.seats) != 1)
         ):
-            raise DeliveryError(f"Cannot verify a read-only Comitia plan for {profile}.")
+            raise DeliveryError(f"Cannot verify the Comitia plan for {profile}.")
         receipt = ComitiaReview(**check.model_dump())
         attempt = Attempt(
             stage="plan_review" if head else "discussion",
@@ -291,10 +295,7 @@ def _run(
             if code in (2, 3):
                 attempt.outcome = "cancelled"
                 raise DeliveryError("Comitia declined or refused the plan. No round spent.")
-            # A v2 launcher can exit after the owner persisted a complete report.
-            # The same verified lookup decides the outcome after either exit.
-            if code and receipt.version != 2:
-                raise DeliveryError(f"Comitia failed. Inspect comitia runs in {root}.")
+            # A panel may exit nonzero after saving a usable partial report.
             receipt.status = "awaiting_report"
             records.save(plan)
             result = _report(root, binary, receipt, previous)
@@ -332,7 +333,13 @@ def _last_review(plan: PlanRun) -> ComitiaReview | None:
 
 def _pending(receipt: ComitiaReview) -> bool:
     # An absent or unrecognized state is never authority for a second launch.
-    return receipt.version == 2 and receipt.status not in {"done", "partial", "failed", "stopped"}
+    return receipt.version == 2 and receipt.status not in {
+        "done",
+        "partial",
+        "failed",
+        "stopped",
+        "inconsistent",
+    }
 
 
 def recover(plan: PlanRun, command: str) -> None:
@@ -345,7 +352,7 @@ def recover(plan: PlanRun, command: str) -> None:
         attempt.outcome != "running"
         and receipt.status != "awaiting_report"
         and not (attempt.outcome == "failed" and _pending(receipt))
-        and not (attempt.incomplete and receipt.version == 2 and not attempt.continued)
+        and not (receipt.status == "partial" and receipt.version == 2 and not attempt.continued)
     ):
         return
     if receipt.version == 2:
@@ -421,6 +428,8 @@ def describe(attempt: Attempt, checkout: Path, *, findings: bool = False) -> lis
             f"Comitia {panel.recipe} · {attempt.outcome} · run {panel.run_id} from {checkout}",
             "Checkout removed. Find the original store with comitia runs --worktrees.",
         ]
+    if attempt.incomplete:
+        lines.append(attempt.incomplete)
     if panel.advice:
         lines.append("Advice · " + panel.advice)
     if findings:
@@ -514,7 +523,7 @@ def _linked_report(
         if partial and report.declared.get(report.primary) == "findings":
             receipt.findings = ()
             receipt.approved_via = report.approved_via
-            return _assessment(receipt, previous, partial=True)
+            return _assessment(receipt, previous, partial=True, failures=report.failures)
         raise DeliveryError(f"Comitia run {report.run} lacks its primary output.")
     if primary.type != report.declared[report.primary] or (
         not partial and primary.status != "available"
@@ -532,4 +541,4 @@ def _linked_report(
     else:
         raise DeliveryError("Unexpected Comitia output.")
     receipt.approved_via = report.approved_via
-    return _assessment(receipt, previous, partial=partial)
+    return _assessment(receipt, previous, partial=partial, failures=report.failures)

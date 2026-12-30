@@ -241,7 +241,7 @@ def take_answer(run: Run) -> bool:
             run.phase = "closing"
             run.reply = None
             last = next(a for a in reversed(run.attempts) if a.incomplete)
-            last.outcome = "cancelled"
+            last.retry_requested = True
         else:
             run.phase = "parked"
             run.next_action = "Decision declined. Work preserved."

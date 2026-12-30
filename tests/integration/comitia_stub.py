@@ -109,6 +109,8 @@ if action in ("check", "run"):
             outputs={"review": dict(type="findings", status="partial", value=findings)},
         )
     (home / f"{run}.report").write_text(json.dumps(report))
+    if mode == "partial empty":
+        sys.exit(1)
 elif action == "integration":
     report = json.loads((home / "82.report").read_text())
     assert option("--launch-key") == report["launch_key"]
