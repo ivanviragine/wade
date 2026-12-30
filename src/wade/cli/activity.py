@@ -64,7 +64,7 @@ def add(
     chat_tasks: bool | None = typer.Option(
         None,
         "--chat-tasks/--no-chat-tasks",
-        help="Let AI tools create tasks you approve in chat. Enabled for new projects.",
+        hidden=True,  # Retain existing command lines. This flag no longer gates creation.
     ),
     use_project_tracker: bool = typer.Option(
         False, "--use-project-tracker", help="Clear the personal tracker override."

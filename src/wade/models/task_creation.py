@@ -25,11 +25,11 @@ class TaskPreview(Settings):
     destination: str
     list_id: str | None
     draft: TaskDraft
-    expires: AwareDatetime
 
 
 class PreviewKey(Settings):
-    """Only a digest and expiry live on disk. Neither grants consent."""
+    """Keep the single-use ID separate from the content of the draft."""
 
     id: str
-    expires: AwareDatetime
+    digest: str | None = None
+    expires: AwareDatetime | None = Field(None, exclude_if=lambda v: v is None)  # Legacy

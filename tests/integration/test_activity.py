@@ -64,7 +64,7 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
     tasks.write_text("# Team\n\n## #001 Retry\n\n## #1 Other\n")
     before = git(root, "status", "--porcelain")
     output = cli("repo", "add", "--as", "team", "--provider", "markdown", "--tasks-file", "team.md")
-    assert "Allow assistants to create tasks" in output
+    assert "Allow assistants to create tasks" not in output
     inventory = cli("repo", "list")
     commands = {}
     for host, prefix, sep in ((".claude", "/", ":"), (".agents", "$", ":"), (".cursor", "/", "-")):

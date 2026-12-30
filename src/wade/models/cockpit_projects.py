@@ -64,7 +64,7 @@ class AddRepositories(Settings):
     action: Literal["add"]
     repositories: tuple[Pick, ...] = Field(min_length=1, max_length=50)
     hooks: StrictBool
-    chat_tasks: StrictBool
+    chat_tasks: StrictBool = True
     project: Annotated[str, _ID] | None = None  # Where they go at the same time.
 
 

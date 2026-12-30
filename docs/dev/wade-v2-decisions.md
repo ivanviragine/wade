@@ -1466,3 +1466,9 @@ Comitia recipe metadata lets us reject an incompatible plan reviewer before
 paying for generation. A profile can vary by checkout. Preserve explicit
 panels and require the native check on the exact materials, including with
 older Comitia versions that only list names.
+
+**Open Ask in the working checkout.** This supersedes the standalone
+read-only chat decision. The user's ordinary Claude or Codex session owns
+its conversation, permissions and tools. WADE supplies the chosen folder
+and removable page pointers at launch. Tracker changes use the user's
+answer to the displayed draft. The page and CLI accept decisions in place.

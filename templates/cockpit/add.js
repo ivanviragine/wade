@@ -25,7 +25,7 @@ function named(mine, row) {
 export function startAdding() {
   const {kind, id} = scope();
   const mine = kept = {found: [], picked: new Set(), looked: [], more: false, problem: "", looking: true, wanted: "", path: "", finding: false, wrong: "",
-    project: kind === "project" && groups().some(group => group.id === id) ? id : "", hooks: true, chat: true, job: null};
+    project: kind === "project" && groups().some(group => group.id === id) ? id : "", hooks: true, job: null};
   request("projects", {action: "find"}).then(answer => {
     // A folder that someone named meanwhile stays, with its choice.
     const known = new Set(mine.found.map(row => row.root));
@@ -51,7 +51,7 @@ export function addPanel(close) {
     if (mine.pending) return;
     mine.pending = true;
     try {
-      await begin("projects", {action: "add", hooks: mine.hooks, chat_tasks: mine.chat, project: mine.project || null,
+      await begin("projects", {action: "add", hooks: mine.hooks, project: mine.project || null,
         repositories: mine.found.filter(row => mine.picked.has(row.root)).map(({root, alias, mark}) => ({root, alias, mark}))},
         form, said, mine);
     } finally {
@@ -60,7 +60,7 @@ export function addPanel(close) {
     }
   }, "");
   const gone = () => Boolean(mine.project) && !groups().some(({id}) => id === mine.project);
-  const selection = () => JSON.stringify([mine.project, mine.hooks, mine.chat,
+  const selection = () => JSON.stringify([mine.project, mine.hooks,
     mine.found.filter(row => mine.picked.has(row.root))]);
   let picked = selection();
   const ready = () => {
@@ -131,8 +131,7 @@ export function addPanel(close) {
       mine.project = value;
       ready();
     })),
-    div("options", check(mine.hooks, on => { mine.hooks = on; ready(); }, "Record activity from AI tools for these repositories"),
-      check(mine.chat, on => { mine.chat = on; ready(); }, "Allow coding assistants to create tasks I approve in chat")),
+    div("options", check(mine.hooks, on => { mine.hooks = on; ready(); }, "Record activity from AI tools for these repositories")),
     div("actions", go, action("secondary", () => {
       kept = null;
       close();

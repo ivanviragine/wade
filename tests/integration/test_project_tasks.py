@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
@@ -558,7 +559,7 @@ def test_chat_draft_uses_the_project_tracker_and_only_its_last_preview(
     args += ("--title", "  Model resets  ", "--body", text, "--label", "bug")
     final = json.loads(invoke(*args, "--preview"))
     [receipt] = (Path.home() / ".wade/personal/task-drafts").glob("*.json")
-    assert json.loads(receipt.read_text()) == {"id": final["id"], "expires": final["expires"]}
+    assert json.loads(receipt.read_text())["id"] == final["id"] and "expires" not in final
     assert final["draft"] == {"title": "Model resets", "body": text, "labels": ["bug"]}
     assert (final["project"], final["provider"], final["destination"]) == (
         "api",
@@ -603,7 +604,7 @@ def test_chat_draft_rechecks_registration_and_delivery_destination(
     assert (registered_tracker / "ISSUES.md").read_text() == TASKS
 
 
-def test_old_registration_does_not_silently_enable_in_tool_creation(
+def test_old_registration_can_create_a_confirmed_task(
     registered_tracker: Path,
 ) -> None:
     args = ("task", "create", "--repo", "api", "--json", "--title", "Fix retries")
@@ -612,20 +613,22 @@ def test_old_registration_does_not_silently_enable_in_tool_creation(
     [enabled] = state.projects
     earlier = type(enabled).model_validate(enabled.model_dump(exclude={"chat_tasks"}))
     personal.save_registry(state.model_copy(update={"projects": (earlier,)}))
-    assert "repo add" in invoke(*args, "--preview", code=1)
-    assert "repo add" in invoke(*args, "--apply", pending["id"], code=1)
-    assert (registered_tracker / "ISSUES.md").read_text() == TASKS
+    assert "Fix retries" in invoke(*args, "--apply", pending["id"])
+    assert "already used" in invoke(*args, "--apply", pending["id"], code=1)
+    assert (registered_tracker / "ISSUES.md").read_text().count("Fix retries") == 1
 
 
-def test_chat_creation_needs_a_fresh_preview(
-    registered_tracker: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_task_approval_survives_two_hours_and_cannot_apply_twice(registered_tracker: Path) -> None:
     args = ("task", "create", "--repo", "api", "--json", "--title", "Fix retries")
     pending = json.loads(invoke(*args, "--preview"))
-    later = datetime.now(UTC) + timedelta(hours=1)
-    monkeypatch.setattr(project_tasks, "datetime", Mock(now=Mock(return_value=later)))
-    assert "expired" in invoke(*args, "--apply", pending["id"], code=1)
-    assert (registered_tracker / "ISSUES.md").read_text() == TASKS
+    [receipt] = (Path.home() / ".wade/personal/task-drafts").glob("*.json")
+    earlier = (datetime.now(UTC) - timedelta(hours=2)).timestamp()
+    os.utime(receipt, (earlier, earlier))
+    assert "Fix retries" in invoke(*args, "--apply", pending["id"])
+    other = json.loads(invoke(*args, "--preview"))
+    assert other["id"] != pending["id"]
+    assert "changed" in invoke(*args, "--apply", pending["id"], code=1)
+    assert (registered_tracker / "ISSUES.md").read_text().count("Fix retries") == 1
 
 
 def test_chat_creation_cannot_replay_after_lost_clickup_response(

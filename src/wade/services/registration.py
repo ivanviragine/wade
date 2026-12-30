@@ -248,13 +248,6 @@ def describe(
             continue
         mode = "hooks on" if change.after.enabled and project.hooks else "hooks off"
         lines.append(f"  {project.alias} · {project.root} · {mode}")
-        if project.chat_tasks:
-            lines.append(
-                "  Allow assistants to create tasks on the project tracker. "
-                "WADE trusts the assistant to ask for your approval in chat."
-            )
-        else:
-            lines.append("  Approve new tasks only in the browser or terminal.")
         if project.exclude.paths:
             lines.append("  Excluding " + ", ".join(project.exclude.paths))
         try:
