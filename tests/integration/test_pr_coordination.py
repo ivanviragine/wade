@@ -842,6 +842,17 @@ def test_required_reviewer_can_be_corrected_for_one_run(
     assert who in (host.root / ".wade.yml").read_text()
 
 
+def test_skipped_unavailable_name_preserves_the_required_review(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(prompts, "input_prompt", lambda *args, **kwargs: "")
+    run = deliver(site, monkeypatch, reviewers="reviewers: [absent]")
+    assert not site.requests and run.head
+    assert json.loads(invoke(*REVIEW, "--json"))["missing"] == ["a human reviewer"]
+    site.review("pat", run.head)
+    assert not json.loads(invoke(*REVIEW, "--json"))["missing"]
+
+
 def test_approval_rechecks_merge_and_request_and_rejects_unconfirmed_result(
     site: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:

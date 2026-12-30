@@ -182,6 +182,22 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
             if available and choice:
                 notes.append(f"Review local findings with wade feedback --pr {pr.key.number}.")
     elif not roster.bots and not roster.reviewers:
+        # Skipping an unavailable name keeps the delivery moving. A required
+        # review still needs approval on this commit before a merge.
+        if (
+            run
+            and choice
+            and choice.required
+            and "pr_review" in (run.trusted or run.preview.target).config.project.required_reviews
+            and not any(
+                not item.bot
+                and item.name != health.author
+                and latest(health.reviews, pr.head, item.name, False) == "approved"
+                for item in health.reviews
+                if item.head == pr.head
+            )
+        ):
+            missing.append("a human reviewer")
         if available and choice:
             notes.append("Open for human review.")
     else:
