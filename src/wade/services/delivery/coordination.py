@@ -284,11 +284,7 @@ def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
     attempt = magoo.preview(run, spent + 1, prior, health=health)
     assert attempt.magoo
     plan = attempt.magoo.plan
-    preapproved = (
-        launch
-        and run.magoo.get(plan.recipe) == plan.method()
-        and any(a.action == "launch" for a in run.approvals)
-    )
+    preapproved = launch and any(a.action == "launch" for a in run.approvals)
     if not preapproved:
         action = "Add one round and run" if extend else "Run"
         follow = f" with --prior {plan.prior}" if plan.prior else ""
@@ -315,8 +311,8 @@ def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
         findings = magoo.execute(attempt, prior)
         report = ReviewReport(
             id=attempt.id,
-            head=pr.head,
-            base=attempt.base,
+            head=attempt.magoo.plan.target.checkout_revision,
+            base=attempt.magoo.plan.target.base_revision,
             findings=findings,
             incomplete=bool(attempt.incomplete),
         )

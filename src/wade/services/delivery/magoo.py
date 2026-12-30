@@ -334,6 +334,37 @@ def _verified(result: native.Result, code: int, items: list[native.Finding]) -> 
     return None
 
 
+def _refresh_plan(receipt: native.MagooReview, plan: native.Preview) -> None:
+    original = receipt.plan
+    target = plan.target
+    pr, old = target.pull_request, original.target.pull_request
+    if (
+        plan.root != original.root
+        or plan.recipe != original.recipe
+        or plan.prior != original.prior
+        or plan.refusals
+        or target.kind != original.target.kind
+        or target.label != original.target.label
+        or target.base != original.target.base
+        or bool(pr) != bool(old)
+        or (
+            pr
+            and old
+            and (
+                pr.number != old.number
+                or pr.hostname != old.hostname
+                or pr.base_nwo != old.base_nwo
+                or pr.reviewed_head_sha != target.checkout_revision
+                or pr.reviewed_base_sha != target.base_revision
+                or pr.comparison_base_sha not in (None, target.base_revision)
+            )
+        )
+    ):
+        raise DeliveryError("Magoo refreshed a different target or profile.")
+    receipt.previous_plan_id = receipt.previous_plan_id or original.plan_id
+    receipt.plan = plan
+
+
 def _record(
     attempt: Attempt,
     result: native.Result | native.Incomplete,
@@ -345,6 +376,11 @@ def _record(
     plan = receipt.plan
     receipt.run_id = result.run
     receipt.exit_code = code
+    if result.effective_preview or result.previous_plan_id:
+        if not result.effective_preview or result.previous_plan_id != plan.plan_id:
+            raise DeliveryError("Magoo did not link its refreshed preview to the requested plan.")
+        _refresh_plan(receipt, result.effective_preview)
+        plan = receipt.plan
     if any(
         getattr(result, key) != getattr(plan, key)
         for key in ("plan_id", "target", "recipe", "prior", "seats")
@@ -369,6 +405,17 @@ def _record(
             reason = "Magoo's findings do not account for prior blockers."
         if row := _history(Path(plan.root), receipt):
             _capture(receipt, row)
+    target = plan.target
+    if (
+        target.checkout_revision != attempt.head
+        or target.base_revision != attempt.base
+        or target.material_digest != attempt.material
+        or target.omissions
+    ):
+        reason = (
+            f"Magoo reviewed different material at {target.checkout_revision[:10]} "
+            f"on {target.base_revision[:10]}. {reason or ''}"
+        ).strip()
     if reason:
         attempt.incomplete = f"Magoo run {result.run} incomplete. {reason}"
         if earlier:
@@ -401,6 +448,26 @@ def _record(
     return tuple(items)
 
 
+def _launch(plan: native.Preview, args: list[str]) -> subprocess.CompletedProcess[str]:
+    return _invoke(
+        Path(plan.root),
+        *args,
+        "--plan",
+        plan.plan_id,
+        timeout=int(plan.turn_timeout * plan.max_sessions) + 120,
+    )
+
+
+def _stale(response: subprocess.CompletedProcess[str]) -> bool:
+    if response.returncode != 2:
+        return False
+    try:
+        refusal = native.Refused.model_validate_json(response.stdout, strict=True)
+    except ValueError:
+        return False
+    return refusal.error.startswith("Plan changed since")
+
+
 def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Finding, ...]:
     """The caller reserves the attempt before starting the exact checked plan."""
     receipt = attempt.magoo
@@ -413,13 +480,19 @@ def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Findi
         target.kind, ref, target.base_revision, plan.recipe, plan.prior, attempt.explanation
     )
     try:
-        response = _invoke(
-            Path(plan.root),
-            *args,
-            "--plan",
-            plan.plan_id,
-            timeout=int(plan.turn_timeout * plan.max_sessions) + 120,
-        )
+        response = _launch(plan, args)
+        # Legacy Magoo explicitly refused before starting a run. Never retry
+        # a numbered outcome, including a P0, or an ambiguous interruption.
+        if _stale(response):
+            refreshed = _invoke(Path(plan.root), "check", *args)
+            if refreshed.returncode:
+                raise DeliveryError("Magoo refused the refresh. " + _error(refreshed.stdout))
+            try:
+                checked = native.Preview.model_validate_json(refreshed.stdout, strict=True)
+            except ValueError:
+                raise DeliveryError("Cannot verify the refreshed Magoo preview.") from None
+            _refresh_plan(receipt, checked)
+            response = _launch(checked, args)
     except jobs.Stopped:
         attempt.outcome = "cancelled"  # An explicit stop spends no round.
         raise
@@ -437,7 +510,7 @@ def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Findi
     except ValueError:
         attempt.outcome = "invalid_output"
         # A native plan refusal and a completed review with P0 findings both
-        # exit with 2. Only an explicit pre-launch refusal preserves the round.
+        # exit with 2. Only a pre-launch refusal is a cancellation.
         if response.returncode == 2:
             try:
                 native.Refused.model_validate_json(response.stdout, strict=True)

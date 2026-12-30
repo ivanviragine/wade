@@ -164,15 +164,32 @@ def test_invalid_branch_result_cannot_publish(
         assert not reviews(panel) and not host.review.called
 
 
-def test_method_change_needs_one_new_approval(
-    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("mode", ["change", "refresh", "legacy refresh"])
+def test_refreshed_review_keeps_one_numbered_run(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
     settings(host, branch=1)
-    monkeypatch.setenv("MAGOO_MODE", "change")
-    assert "method changed" in invoke("implement", "42")
-    assert not reviews(panel) and not host.review.called
-    assert "Ready for review" in invoke("resume", "42")
-    assert len(reviews(panel)) == 1 and host.prompt.call_count == 2
+    monkeypatch.setenv("MAGOO_MODE", mode)
+    assert "Ready for review" in invoke("implement", "42")
+    assert len(reviews(panel)) == (2 if mode == "legacy refresh" else 1)
+    receipt = host.saved().attempts[-1].magoo
+    assert receipt and receipt.run_id == 51
+    if mode != "change":
+        assert receipt.previous_plan_id and receipt.previous_plan_id != receipt.plan.plan_id
+    assert host.prompt.call_count == 1
+
+
+@pytest.mark.parametrize("mode", ["new revision", "refreshed partial"])
+def test_changed_material_or_incomplete_refresh_never_earns_credit(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    settings(host, branch=1)
+    monkeypatch.setenv("MAGOO_MODE", mode)
+    assert "incomplete" in invoke("implement", "42")
+    attempt = host.saved().attempts[-1]
+    assert attempt.magoo and attempt.magoo.previous_plan_id
+    assert attempt.incomplete and attempt.outcome == "failed"
+    assert len(reviews(panel)) == 1
 
 
 def test_preflight_refusal_precedes_work(
@@ -511,19 +528,15 @@ def test_prior_cannot_drop_a_blocker(
     assert host.saved().attempts[-1].outcome == "failed"
 
 
-def test_approval_changed_before_launch_never_authorizes_a_different_method(
+def test_changed_method_uses_launch_approval(
     site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     dev = site.host
     settings(dev, pr=1)
     monkeypatch.setenv("MAGOO_MODE", "change")
-    dev.prompt.side_effect = [True, False]
-    out = invoke("implement", "42")
-    assert "Review declined" in out and "Ready for review" in out
-    assert not reviews(panel)
-    assert "changed" in dev.prompt.call_args.args[0]
-    assert not records.pr_budget(PR, None).heads
-    assert "Magoo" in json.loads(invoke(*REVIEW, "--json"))["missing"]
+    assert "Ready for review" in invoke("implement", "42")
+    assert len(reviews(panel)) == dev.prompt.call_count == 1
+    assert records.pr_budget(PR, None).heads
 
 
 def test_failed_native_review_identifies_the_failed_stage(
@@ -569,26 +582,16 @@ def test_native_refusal_does_not_leave_a_larger_limit_for_future_pushes(
     assert budget.attempts[-1].outcome == "cancelled"
 
 
-def test_approved_branch_method_survives_repair_but_does_not_authorize_new_pr_reviewers(
+def test_method_refresh_survives_repair(
     site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     dev = site.host
     settings(dev, branch=2, pr=1)
-    # Use the same profile on the branch and PR to test their independent approvals.
-    change_base(
-        dev,
-        ".wade.yml",
-        (dev.root / ".wade.yml").read_text().replace("profile: deep", "profile: standard"),
-    )
     monkeypatch.setenv("MAGOO_MODE", "changed-and-blocked")
-    assert "method changed" in invoke("implement", "42")
-    fake_writer(dev.root, monkeypatch, f"echo corrected > fix.py\n{SUBMIT} > ../second\n")
-    dev.prompt.side_effect = [True, False]
-    out = invoke("resume", "42")
-    assert "Ready for review" in out and "Review declined" in out, out
-    assert len(reviews(panel)) == 2 and all(args[0] == "branch" for args in reviews(panel))
-    assert "full review of" in dev.prompt.call_args.args[0]
-    assert not records.pr_budget(PR, None).heads
+    fake_writer(dev.root, monkeypatch, REPAIR)
+    out = invoke("implement", "42")
+    assert "Ready for review" in out, out
+    assert [args[0] for args in reviews(panel)] == ["branch", "branch", "pr"]
 
 
 def test_branch_advice_and_disagreement_stay_local(

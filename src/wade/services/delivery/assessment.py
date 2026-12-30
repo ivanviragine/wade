@@ -174,16 +174,12 @@ def _branch(
     assert receipt
     plan = receipt.plan
     interrupted = attempts and attempts[-1].outcome == "running"
-    if interrupted or run.magoo.get(plan.recipe) != plan.method():
-        if interrupted:
-            evidence = gates.digest(attempt.round, plan.plan_id)
-            question = (
-                "Previous review interrupted. Run a full branch review "
-                f"at {plan.target.checkout_revision[:10]}?"
-            )
-        else:
-            evidence = gates.digest(run.id, "branch", plan.method().model_dump(mode="json"))
-            question = "The method changed. Use this method for the remaining branch rounds?"
+    if interrupted:
+        evidence = gates.digest(attempt.round, plan.plan_id)
+        question = (
+            "Previous review interrupted. Run a full branch review "
+            f"at {plan.target.checkout_revision[:10]}?"
+        )
         if pending := gates.decide(
             run,
             "magoo",

@@ -124,6 +124,8 @@ class Unclassified(BaseModel):
 
 
 class Incomplete(BaseModel):
+    previous_plan_id: str | None = None
+    effective_preview: Preview | None = None
     plan_id: str | None = None
     recipe: str | None = None
     target: Target | None = None
@@ -149,6 +151,8 @@ class Refused(BaseModel):
 
 
 class Result(History):
+    previous_plan_id: str | None = None
+    effective_preview: Preview | None = None
     plan_id: str
     seats: tuple[Seat, ...]
     exit_code: int
@@ -168,6 +172,7 @@ class MagooReview(BaseModel):
     """Keep enough evidence to identify a prior run without copying its prompts."""
 
     plan: Preview
+    previous_plan_id: str | None = Field(None, exclude_if=lambda v: v is None)
     owner: int
     run_id: int | None = None
     method_version: str | None = None

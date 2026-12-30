@@ -96,6 +96,22 @@ seats = [
 ]
 identifier = hashlib.sha256(json.dumps([target, profile, prior, seats]).encode()).hexdigest()[:12]
 common = dict(recipe=profile, plan_id=identifier, seats=seats, target=target, prior=prior)
+preview = dict(
+    **common,
+    root=str(Path.cwd()),
+    post="never",
+    repo_workspace="owned",
+    max_sessions=10,
+    turn_timeout=120,
+    refusals=[],
+    inputs_digest="3" * 64,
+    mcp_digests={},
+    related_repositories=[],
+)
+if first:
+    preview.update(provider_overrides={}, require_baseline_isolation=True)
+if mode == "legacy refresh" and (home / "refreshed").exists():
+    preview["plan_id"] = common["plan_id"] = "b" * 12
 if checking:
     if mode == "base" and not first:
         target["base_revision"] = "a" * 40
@@ -103,24 +119,28 @@ if checking:
         target["checkout_revision"] = "a" * 40
     if mode == "refused":
         emit(dict(refusals=["Seat cannot run"]), 2)
+    emit(preview)
+
+assert flag("--plan") == common["plan_id"] and not first
+if mode == "legacy refresh" and not (home / "refreshed").exists():
+    (home / "refreshed").touch()
     emit(
         dict(
-            **common,
-            root=str(Path.cwd()),
-            post="never",
-            repo_workspace="owned",
-            max_sessions=10,
-            turn_timeout=120,
-            refusals=[],
-            inputs_digest="3" * 64,
-            mcp_digests={},
-            provider_overrides={},
-            require_baseline_isolation=False,
-            related_repositories=[],
-        )
+            exit_code=2,
+            outcome="error",
+            trustworthy=False,
+            gate_passed=None,
+            error="Plan changed since check.",
+        ),
+        2,
     )
-
-assert flag("--plan") == identifier and not first
+if mode in ("refresh", "new revision", "refreshed partial"):
+    preview["plan_id"] = "d" * 12
+    if mode == "new revision":
+        target["checkout_revision"] = "c" * 40
+    common.update(
+        plan_id=preview["plan_id"], previous_plan_id=identifier, effective_preview=preview
+    )
 if mode == "started-error":
     emit(
         dict(
@@ -141,7 +161,7 @@ if mode == "decline":
         2,
     )
 number = 51 + len(list(home.glob("[0-9]*")))
-if mode in ("incomplete", "checkpoint"):
+if mode in ("incomplete", "checkpoint", "refreshed partial"):
     checkpoint = (
         dict(
             **common,
@@ -161,7 +181,7 @@ if mode in ("incomplete", "checkpoint"):
                 dict(id="C1", title="Missing default", location="fix.py:2", evidence="No default")
             ],
         )
-        if mode == "checkpoint"
+        if mode in ("checkpoint", "refreshed partial")
         else {}
     )
     emit(
