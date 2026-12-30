@@ -833,15 +833,22 @@ def test_required_reviewer_can_be_corrected_for_one_run(
     site: GitHub, who: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host = site.host
-    settings = CONFIG + "\nrecipes:\n  defaults:\n    pr_review: {reviewers: [" + who + "]}\n"
+    settings = CONFIG.replace("project:\n", "project:\n  required_reviews: [pr_review]\n")
+    settings += f"\nrecipes:\n  defaults:\n    pr_review: {{reviewers: [{who}]}}\n"
     change_base(host, ".wade.yml", settings)
-    assert who in invoke("implement", "42", "--recipe", "pr-only", "--preview")
+    replacement = Mock(side_effect=["pat"])
+    monkeypatch.setattr(prompts, "input_prompt", replacement)
+    assert f"Cannot verify {who}" in invoke("implement", "42", "--recipe", "pr-only", "--preview")
     assert not records.history(host.root / ".git") and not site.requests
     host.prompt.assert_not_called()
-    monkeypatch.setattr("wade.ui.prompts.input_prompt", lambda *args, **kwargs: "pat")
+    replacement.assert_not_called()
+
+    fake_writer(host.root, monkeypatch, f"echo fix > fix.py\n{SUBMIT} > ../first\n")
     invoke("implement", "42", "--recipe", "pr-only")
     assert host.saved().preview.recipe.pr_review.reviewers == ("pat",)
-    assert who in (host.root / ".wade.yml").read_text()
+    [request] = site.requests
+    assert request["userLogins"] == ["pat"] and not request["teamSlugs"]
+    assert (host.root / ".wade.yml").read_text() == settings
 
 
 def test_skipped_unavailable_name_preserves_the_required_review(
