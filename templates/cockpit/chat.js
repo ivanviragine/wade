@@ -59,6 +59,7 @@ export function initChat(context) {
       const id = current?.id || sessionStorage.getItem("ask-session");
       const saved = id && sessionStorage.getItem("ask-" + id);
       if (saved && current?.live !== false) session = JSON.parse(saved);
+      if (current && session?.id !== current.id) return null;
     } catch { /* Session storage is optional. */ }
     return jobById(session?.id);
   }
@@ -99,7 +100,7 @@ export function initChat(context) {
 
   function pointersOf(page, row) {
     const values = {Page: page.name, Repository: row?.project || page.project,
-      Tracker: page.project_tracker ? "Project" : undefined, Worktree: row?.path, Task: page.task, PR: page.pr, Stage: row?.stage, Pending: row?.pending};
+      Tracker: page.project_tracker ? "Project" : undefined, Worktree: row?.path, Task: page.task, PR: row?.pr ?? page.pr, Stage: row?.stage, Pending: row?.pending};
     return Object.fromEntries(Object.entries(values).filter(([, v]) => v != null && v !== "")
       .map(([k, v]) => [k, String(v)]));
   }
@@ -183,7 +184,8 @@ export function initChat(context) {
         sessionStorage.setItem("ask-" + session.id, JSON.stringify(session));
         sessionStorage.setItem("ask-session", session.id);
       } catch { /* Session storage is optional. */ }
-      if (entry.value === sent) entry.value = "";
+      if (entry.value !== sent || pending !== read) return;
+      entry.value = "";
       dialog.close();
       openJob(result.job);
     } catch (error) { note.textContent = error.message; }

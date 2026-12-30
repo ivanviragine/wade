@@ -152,7 +152,7 @@ def create(
                     typer.echo("Labels · " + literal(", ".join(proposed.draft.labels)))
                 if proposed.draft.body:
                     typer.echo("\n".join(literal(line) for line in proposed.draft.body.split("\n")))
-                typer.echo(f"To create, repeat the command replacing --preview with --apply {key}")
+                typer.echo(f"To create, repeat the draft fields with --apply {key}")
             if apply is not None:
                 raise typer.Exit(1)
             return

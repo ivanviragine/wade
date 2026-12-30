@@ -251,6 +251,19 @@ def test_waiting_update_checks_the_current_exclusions(
     assert (tracker / "ISSUES.md").read_text() == TASKS
 
 
+def test_conversation_rechecks_the_task_body(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = ("task", "update", "42", "--plan-file", "README.md")
+    pending = invoke(*args, code=1)
+    answer = pending.split("WADE_DECISION=")[1].split()[0]
+    changed = TASKS.replace("one retry", "two retries")
+    (tracker / "ISSUES.md").write_text(changed)
+    monkeypatch.setenv("WADE_DECISION", answer)
+    assert "two retries" in invoke(*args, code=1)
+    assert (tracker / "ISSUES.md").read_text() == changed
+
+
 def test_recheck_task_before_overwriting(tracker: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def changed(*args: object, **kwargs: object) -> bool:
         (tracker / "ISSUES.md").write_text(TASKS.replace("one retry", "two retries"))

@@ -15,6 +15,8 @@ from tests.integration.delivery_project import PASS, PR, fake_writer, git
 from tests.integration.test_delivery import SUBMIT, Host, invoke, response
 from wade.models.plan_bundle import BUNDLE_MARKER
 from wade.models.run import Finding, PlanRun
+from wade.services import approval
+from wade.services.approval import confirm_action
 from wade.services.delivery import plan_input, plan_runtime, preparation, records, writer
 from wade.services.delivery_preview import preview
 from wade.utils.http import HTTPClient
@@ -316,6 +318,19 @@ def test_accepted_scope_must_still_match_and_required_review_cannot_be_skipped(
     source.write_text(source.read_text().replace("one retry", "two retries"))
     assert "task changed" in invoke(*FEATURE, "--preview", code=1)
     assert not host.mutations
+
+
+def test_plan_accepts_the_same_conversational_decision(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = ("plan", "--issue", "42", "--from", file(host))
+    monkeypatch.setattr(approval, "confirm_action", confirm_action)
+    monkeypatch.setattr(approval, "can_confirm", lambda: False)
+    answer = invoke(*args, code=1).split("WADE_DECISION=")[1].split()[0]
+    monkeypatch.setenv("WADE_DECISION", answer)
+    host.review.return_value = response(BLOCK)
+    invoke(*args)
+    host.review.assert_called_once()
 
 
 def test_standalone_decline_and_changed_task_never_authorize_old_material(

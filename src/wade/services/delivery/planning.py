@@ -388,8 +388,11 @@ def run_local(
             comitia.executable()
         plan_runtime.preflight(plan.recipe, plan.root, generate=not plan.bundle)
         _verify(plan)
+        # A new run allocates its checkout only after approval. Bind a replay to
+        # the project and brief instead of that invocation's random directory.
+        location = f"a new checkout of {plan.root} (brief {plan.scope_digest[:12]})"
         question = (
-            f"Plan on {plan.target.base} with {plan.recipe.name} in {plan.checkout}, "
+            f"Plan on {plan.target.base} with {plan.recipe.name} in {location}, "
             "run the displayed plan review and keep the result locally?"
         )
         plain = (
@@ -399,7 +402,7 @@ def run_local(
         if limit := plan.permission:
             drafts = " and matching draft PRs" if limit.drafts else " without draft PRs"
             question = (
-                f"Plan and review on {limit.base} in {plan.checkout} with {plan.recipe.name}, "
+                f"Plan and review on {limit.base} in {location} with {plan.recipe.name}, "
                 f"then publish up to {limit.limit} reviewed tasks to {limit.destination} "
                 f"on this base{drafts}? Reuse a single existing task or link children to it. "
                 "No comments, PR review requests or merges."
