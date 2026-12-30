@@ -895,7 +895,11 @@ def test_changed_target_unapproved_issue_link_and_current_changes_request_block_
     host.pull["baseRefName"] = "integration"
     before = str(host.pull["body"])
     host.pull["body"] = before + "\nFixes #49"
-    assert "unapproved task" in invoke(*MERGE, code=1)
+    host.prompt.return_value = False
+    assert "declined" in invoke(*MERGE)
+    assert "example/test#49" in host.prompt.call_args.args[0]
+    host.prompt.reset_mock()
+    host.prompt.return_value = True
     host.pull["body"] = before
     site.review("pat", site.head, "CHANGES_REQUESTED")
     assert "requested changes" in invoke(*MERGE, code=1)

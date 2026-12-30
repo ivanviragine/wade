@@ -1,18 +1,11 @@
-"""Invocation-local Git auto-commits that preserve the user's real index.
-
-Leaf utility: no WADE imports. The same file runs the temporary native hook
-proxy, so installed hooks/configuration never need to be rewritten.
-"""
+"""Commit only an initially clean Markdown task file with normal Git hooks."""
 
 from __future__ import annotations
 
 import os
 import re
-import shlex
 import stat
 import subprocess
-import sys
-import tempfile
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
@@ -45,12 +38,6 @@ class CloseCommitOutcome(BaseModel):
     attempted: bool = False
     committed: bool = False
     reason: str = ""
-
-
-class _HookState(BaseModel):
-    baseline: CloseCommitBaseline
-    expected_blob: str
-    original_hooks: Path
 
 
 def _git(
@@ -198,174 +185,63 @@ def _check_current(baseline: CloseCommitBaseline, closed: bytes) -> None:
         raise CloseCommitError("task file changed before auto-commit")
 
 
-def _validate_candidate(state: _HookState, candidate: str) -> None:
-    baseline = state.baseline
-    _check_replacements(baseline.root)
-    header = _git(baseline.root, "cat-file", "-p", candidate).stdout.split(b"\n\n", 1)[0]
-    parents = [line[7:] for line in header.splitlines() if line.startswith(b"parent ")]
-    if parents != [baseline.head.encode("ascii")]:
-        raise CloseCommitError("candidate parent differs from the captured HEAD")
-    paths = _git(
-        baseline.root,
-        "diff-tree",
-        "--no-commit-id",
-        "--no-renames",
-        "--ignore-submodules=none",
-        "-r",
-        "--name-only",
-        "-z",
-        baseline.head,
-        candidate,
-    ).stdout
-    if paths != os.fsencode(baseline.relative_path) + b"\0":
-        raise CloseCommitError("hook expanded the candidate beyond the close path")
-    if _tree_entry(baseline.root, candidate, baseline.relative_path) != (
-        baseline.mode,
-        state.expected_blob,
-    ):
-        raise CloseCommitError("hook changed the expected close blob or file mode")
-
-
-def _reference_guard(state: _HookState, data: bytes) -> None:
-    for line in data.splitlines():
-        fields = line.split(b" ", 2)
-        if len(fields) != 3:
-            raise CloseCommitError("invalid reference transaction")
-        old, new, raw_ref = fields
-        ref = os.fsdecode(raw_ref)
-        if ref == "AUTO_MERGE" and new and set(new) == {ord("0")}:
-            continue
-        if ref not in {state.baseline.ref, "HEAD"} or _oid(old) != state.baseline.head:
-            raise CloseCommitError("unexpected reference update during auto-commit")
-        _validate_candidate(state, _oid(new))
-
-
-def _hook_main(arguments: list[str]) -> int:
-    try:
-        if len(arguments) < 3 or arguments[0] != "hook":
-            raise CloseCommitError("invalid hook invocation")
-        state_path = Path(arguments[1])
-        hook = arguments[2]
-        args = arguments[3:]
-        state = _HookState.model_validate_json(state_path.read_text())
-        data = sys.stdin.buffer.read()
-        # Native hook dispatch retains Git's shebang/fallback execution semantics.
-        # --to-stdin is necessary: `git hook run` otherwise supplies /dev/null.
-        descriptor, input_path = tempfile.mkstemp(dir=state_path.parent)
-        try:
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(data)
-            original = _git(
-                state.baseline.root,
-                "-c",
-                f"core.hooksPath={state.original_hooks}",
-                "hook",
-                "run",
-                "--ignore-missing",
-                f"--to-stdin={input_path}",
-                hook,
-                "--",
-                *args,
-                check=False,
-            )
-        finally:
-            Path(input_path).unlink(missing_ok=True)
-        sys.stdout.buffer.write(original.stdout)
-        sys.stderr.buffer.write(original.stderr)
-        if original.returncode:
-            return original.returncode
-        if hook == "reference-transaction" and args == ["prepared"]:
-            _reference_guard(state, data)
-        return 0
-    except Exception as exc:
-        sys.stderr.write(f"WADE auto-commit guard refused: {exc}\n")
-        return 1
-
-
 def commit_close(
     eligibility: CloseCommitEligibility, closed: bytes, task_id: str
 ) -> CloseCommitOutcome:
-    """Commit a close-only candidate after hooks, without staging unrelated work."""
+    """Inspect what Git committed. Leave all hook changes available to the user."""
     baseline = eligibility.baseline
     if baseline is None:
-        return CloseCommitOutcome(
-            reason=eligibility.reason or "clean task eligibility was not proven"
-        )
-    attempted = False
+        return CloseCommitOutcome(reason=eligibility.reason or "Task file was not clean.")
+    root, name = baseline.root, baseline.relative_path
+    attempted = committed = False
     try:
+        expected = _oid(_git(root, "hash-object", f"--path={name}", "--stdin", data=closed).stdout)
         _check_current(baseline, closed)
-        version = _git(baseline.root, "version").stdout
-        match = re.search(rb"git version (\d+)\.(\d+)", version)
-        help_result = _git(baseline.root, "hook", "run", "-h", check=False)
-        if (
-            match is None
-            or tuple(map(int, match.groups())) < (2, 36)
-            or b"--to-stdin" not in help_result.stdout + help_result.stderr
-        ):
-            raise CloseCommitError("Git hook proxy/ref-transaction support could not be proven")
-        expected = _oid(
-            _git(
-                baseline.root,
-                "hash-object",
-                f"--path={baseline.relative_path}",
-                "--stdin",
-                data=closed,
-            ).stdout
+        attempted = True
+        result = _git(
+            root,
+            "--literal-pathspecs",
+            "commit",
+            "--only",
+            "-m",
+            f"chore: close markdown task {task_id}",
+            "--",
+            name,
+            check=False,
         )
-        hooks = Path(
-            os.fsdecode(
-                _git(
-                    baseline.root, "rev-parse", "--path-format=absolute", "--git-path", "hooks"
-                ).stdout.removesuffix(b"\n")
-            )
-        )
-        try:
-            names = {
-                path.name for path in hooks.iterdir() if path.is_file() and os.access(path, os.X_OK)
-            }
-        except (FileNotFoundError, NotADirectoryError):
-            names = set()
-        names.add("reference-transaction")
-        with tempfile.TemporaryDirectory(prefix="wade-close-hooks-") as directory:
-            proxy = Path(directory) / "hooks"
-            proxy.mkdir()
-            state_path = Path(directory) / "state.json"
-            state_path.write_text(
-                _HookState(
-                    baseline=baseline, expected_blob=expected, original_hooks=hooks
-                ).model_dump_json()
-            )
-            helper = Path(__file__).resolve()
-            for name in names:
-                hook_path = proxy / name
-                command = shlex.join([sys.executable, str(helper), "hook", str(state_path), name])
-                hook_path.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
-                hook_path.chmod(0o700)
-            _check_current(baseline, closed)
-            attempted = True
-            result = _git(
-                baseline.root,
-                "--literal-pathspecs",
-                "-c",
-                f"core.hooksPath={proxy}",
-                "commit",
-                "--only",
-                "-m",
-                # Never "close #N": GitHub would close an unrelated issue #N on push.
-                f"chore: close markdown task {task_id}",
-                "--",
-                baseline.relative_path,
-                check=False,
-            )
         if result.returncode:
             return CloseCommitOutcome(
-                attempted=True,
-                reason=result.stderr.decode("utf-8", errors="replace").strip()[:2000],
+                attempted=True, reason=result.stderr.decode(errors="replace").strip()
             )
-        return CloseCommitOutcome(attempted=True, committed=True)
+        committed = True
+        head = _oid(_git(root, "rev-parse", "HEAD").stdout)
+        names = _git(
+            root,
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--ignore-submodules=none",
+            "-z",
+            baseline.head,
+            head,
+            "--",
+        ).stdout
+        extras = [os.fsdecode(p) for p in names.split(b"\0") if p and p != os.fsencode(name)]
+        try:
+            exact = _tree_entry(root, head, name) == (baseline.mode, expected)
+        except CloseCommitError:
+            exact = False
+        if not exact:
+            extras.append(name)
+        reason = (
+            f"Inspect additional changes in commit {head}: {', '.join(extras)}" if extras else ""
+        )
+        return CloseCommitOutcome(attempted=True, committed=True, reason=reason)
     except (OSError, ValueError, CloseCommitError) as exc:
+        if committed:
+            return CloseCommitOutcome(
+                attempted=True,
+                committed=True,
+                reason=f"Committed {name}. Check HEAD because the diff could not be read: {exc}",
+            )
         return CloseCommitOutcome(attempted=attempted, reason=str(exc))
-
-
-if __name__ == "__main__":
-    raise SystemExit(_hook_main(sys.argv[1:]))

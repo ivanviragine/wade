@@ -91,6 +91,21 @@ is a warning. A reviewer typo can be corrected or skipped for this run.
 WADE asks again at the point of pushing, merging, deleting a checkout or
 changing a task status. Declining a push keeps the verified commit local.
 
+You can start with read access. WADE checks write permission on the actual
+GitHub destination at publication. If you need access, your verified work
+stays local. Run `wade resume 42` after permission is granted.
+
+The push question shows the outgoing paths, including project hooks and
+`.wade` files, and the old and new object IDs of changed submodules. Only
+the submodule pointer travels with the parent repository. Commit and push
+any nested changes in the submodule separately. GitHub closing keywords
+such as `Fixes #12` appear in this same decision. They can close issues
+when merged to the default branch. Check the issue IDs against any tasks
+that should stay open.
+
+Changing a display preference in `.wade.yml` needs no separate answer.
+WADE points out changes to check commands and the scripts they use.
+
 The preview reads the task and verifies the remote branch. It shows which
 recipe WADE selected, what will run and when it will ask for another decision.
 It starts no writer and runs no checks or reviews. During delivery each
@@ -332,6 +347,11 @@ wade task create --title "Describe retry limits" --body-file notes.md --label do
 wade task update 42 --comment "Reproduced on a slow connection."
 wade task deps --check 42 43
 ```
+
+With Markdown auto-commit enabled, WADE runs Git’s normal hooks and commits
+only the task path if it was clean before closure. A file with staged or
+unstaged edits stays uncommitted. If a hook adds other edits, inspect the
+commit and paths in WADE’s warning.
 
 These commands use the primary checkout’s tracker settings. They work from linked checkouts too. GitHub commands
 use the repository on `origin`. ClickUp accepts a verified custom ID such as
@@ -1897,7 +1917,7 @@ can prevent a move.
   skill can use `--apply` for a specific status you requested.
 - **For plain GitHub Issues or Markdown**, only the merged rule applies.
   Setting it explicitly makes WADE use `Refs` on a GitHub PR even on
-  the default branch, so a closing keyword cannot override the rule.
+  the default branch. Review other closing links in the push and merge questions.
   Omitting the rule preserves the usual default-branch closure.
 
 Hooks, `today` and `status` never change a tracker. There is no background

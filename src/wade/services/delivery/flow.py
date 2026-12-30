@@ -151,7 +151,7 @@ def _preflight(run: Run) -> None:
 
         plan_runtime.preflight(recipe, run.root, generate=True)
     repository = delivery_work.destination(run)
-    run.publication.repository_id = github.access(repository)
+    run.publication.repository_id = github.identity(repository)
 
 
 def start(

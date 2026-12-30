@@ -48,6 +48,35 @@ def _working_tree(source: Checkout, omit: tuple[str, ...], objects: Path | None 
         _git(root, "read-tree", source.head, index=index, objects=objects)
         skip = [f":(exclude,top,literal){p}" for p in omit]
         _git(root, "add", "--all", "--", ".", *skip, index=index, objects=objects)
+        # An uninitialized submodule has no working files. Preserve the
+        # selected gitlink from the source index when constructing its copy.
+        for entry in _read(root, "ls-files", "--stage", "-z").split("\0"):
+            if not entry.startswith("160000 "):
+                continue
+            metadata, name = entry.split("\t", 1)
+            directory = root / name
+            if name in omit or directory.is_symlink():
+                continue
+            if directory.exists():
+                if not directory.is_dir() or any(directory.iterdir()):
+                    continue
+            elif _read(root, "ls-tree", source.head, "--", ":(literal)" + name).startswith(
+                "160000 "
+            ):
+                # Preserve a deletion of an existing submodule.
+                continue
+            oid = metadata.split()[1]
+            _git(
+                root,
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                "160000",
+                oid,
+                name,
+                index=index,
+                objects=objects,
+            )
         return _git(root, "write-tree", index=index, objects=objects)
 
 
@@ -127,8 +156,6 @@ def capture(
             raise GitError("Nothing to adopt relative to the selected base.")
         if not set(paths).issubset((*committed, *working)):
             raise GitError("Additional files appeared. Refresh the source preview.")
-        if any("160000" in item.split()[:2] or item.startswith(":160000 ") for item in raw[::2]):
-            raise GitError("Adopt submodule changes separately.")
         stat = compare("--stat", "--stat-width=120", "--stat-name-width=90")
         patch = compare("--full-index") if diff else None
     commits = _read(root, "--no-replace-objects", "log", "--format=%h %s", f"{base}..{head}", "--")

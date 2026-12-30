@@ -107,5 +107,5 @@ after a write, even if the client reports an error.
 | `services/status_hints.py` | `_remember` | — | — |
 | `services/task_status.py` | `_read`, `_delivered`, `_personal_merge`, `_proposal`, `move`, `_apply`, `_commit`, `sync`, `start`, `update`, `preapproved` | — | `_apply` |
 | `services/user_defaults.py` | `save` | — | — |
-| `utils/git_close_commit.py` | `inspect_close_commit`, `_check_current`, `_validate_candidate` | — | — |
+| `utils/git_close_commit.py` | `inspect_close_commit`, `_check_current`, `commit_close` | — | — |
 | `utils/markdown.py` | — | `replace_owned_section`, `replace_owned_sections` | — |

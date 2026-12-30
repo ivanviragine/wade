@@ -745,7 +745,11 @@ class MarkdownIssueProvider(AbstractTaskProvider):
         """Attempt the guarded close-only commit without staging user changes."""
         try:
             outcome = commit_close(eligibility, closed, task_id)
-            if outcome.committed:
+            if outcome.committed and outcome.reason:
+                logger.warning(
+                    "markdown.auto_commit_changed", task_id=task_id, reason=outcome.reason
+                )
+            elif outcome.committed:
                 logger.info("markdown.auto_committed", task_id=task_id)
             else:
                 logger.warning(

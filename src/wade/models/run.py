@@ -443,6 +443,7 @@ class Publication(BaseModel):
 
     repository_id: str | None = None
     expected: str | None = None
+    closing: tuple[str, ...] = ()
     pushing: str | None = None
     pushed: str | None = None
     creating: str | None = None

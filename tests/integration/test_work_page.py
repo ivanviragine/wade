@@ -20,7 +20,6 @@ from tests.integration.test_pr_coordination import GitHub, deliver
 from wade.models.activity import Exclusions
 from wade.models.cockpit import Guide, GuideRequest
 from wade.models.job import Choice, Fact, FollowUp
-from wade.models.run import Run
 from wade.providers import daily, published
 from wade.providers import delivery as github
 from wade.services import cockpit, cockpit_actions, jobs, personal
@@ -230,8 +229,8 @@ def test_an_update_never_marks_a_draft_ready(
         site.host.pull["isDraft"] = True
         return response(test_delivery.PASS)
 
-    def pushed(run: Run, head: str) -> None:
-        push(run, head)
+    def pushed(*args: Any, **kwargs: Any) -> None:
+        push(*args, **kwargs)
         site.host.pull["isDraft"] = True
 
     if moment == "review":
@@ -454,8 +453,8 @@ def test_an_answer_about_a_draft_ends_with_that_draft(
     assert "is now a draft. Mark it ready" in act("work", FollowUp(text="Cover the empty case"))
     push = publication._push
 
-    def pushed(run: Run, head: str) -> None:
-        push(run, head)
+    def pushed(*args: Any, **kwargs: Any) -> None:
+        push(*args, **kwargs)
         site.host.pull["isDraft"] = True  # Paused again after someone marked it ready.
 
     def ready(*_: object) -> bool:

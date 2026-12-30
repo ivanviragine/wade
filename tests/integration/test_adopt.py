@@ -503,15 +503,55 @@ def test_adopt_on_a_planning_draft_keeps_the_developers_local_branch(source: Hos
     assert original(root) == before
 
 
-def test_unsafe_or_changed_source_never_starts_work(source: Host) -> None:
+def test_closing_commits_are_in_the_push_question(source: Host) -> None:
     root = source.root
     (root / "fix.py").unlink()
     assert "Nothing to adopt" in invoke("adopt", "42", code=1)
     (root / "fix.py").write_text("first\n")
     git(root, "add", "fix.py")
     git(root, "commit", "-m", "Closes #43")
-    assert "closing keywords" in invoke("adopt", "42", code=1)
-    assert not source.mutations and not source.prompt.called
+    assert "Ready for review" in invoke("adopt", "42")
+    assert "example/test#43" in source.push.call_args.args[-1]
+    assert source.push.call_count == 1
+
+
+def test_hook_and_closure_share_one_push_choice(
+    source: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = source.root
+    hook = root / ".githooks/pre-commit"
+    hook.parent.mkdir()
+    hook.write_text("#!/bin/sh\nexit 0\n")
+    git(root, "add", "fix.py", ".githooks/pre-commit")
+    git(root, "commit", "-m", "Fixes #12")
+    before = original(root)
+    monkeypatch.setattr(test_delivery.gates, "push", test_delivery.confirm_push)
+    source.prompt.side_effect = lambda question, *args: not question.startswith("Push to ")
+    assert "Push declined" in invoke("adopt", "42")
+    saved = source.saved()
+    question = source.prompt.call_args.args[0]
+    assert ".githooks/pre-commit" in question and "example/test#12" in question
+    assert not source.mutations and not candidate.branch_tip(root, saved.destination_branch)
+    source.prompt.side_effect = None
+    source.prompt.return_value = True
+    assert "Ready for review" in invoke("resume", "42")
+    assert source.saved().publication.pushed == saved.head and original(root) == before
+
+
+def test_adoption_preserves_a_staged_gitlink(source: Host) -> None:
+    root = source.root
+    first = git(root, "rev-parse", "HEAD")
+    git(root, "update-index", "--add", "--cacheinfo", "160000", first, "lib")
+    git(root, "commit", "-m", "Introduce library pointer")
+    (root / "lib").mkdir()
+    next_id = git(root, "rev-parse", "HEAD")
+    git(root, "update-index", "--cacheinfo", "160000", next_id, "lib")
+    before = original(root)
+    assert "Ready for review" in invoke("adopt", "42")
+    run = source.saved()
+    assert git(root, "rev-parse", f"{run.head}:lib") == next_id
+    assert next_id in source.push.call_args.args[-1]
+    assert original(root) == before
 
 
 def test_plan_pause_keeps_the_approved_work_even_when_source_moves(

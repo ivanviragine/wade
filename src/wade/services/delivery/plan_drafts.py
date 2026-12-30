@@ -53,7 +53,6 @@ def _validate(pr: Pull, branch: str, head: str, base: str, digest: str) -> None:
         or pr.base != base
         or not pr.draft
         or pr.state != "OPEN"
-        or pr.closing
         or publication.draft_digest(pr.body) != digest
     ):
         raise DeliveryError(
@@ -147,8 +146,6 @@ def attach(run: Run, pull: Pull | None) -> None:
             "Cannot verify the planning draft. Check the original repository and PR."
         )
     _validate(pull, draft.branch, draft.head, draft.base, draft.body_digest)
-    if run.preview.plan:
-        publication.check_draft_text(run.preview.plan.content)
     run.start = draft.head
     run.pr = draft.pr
     run.publication.expected = draft.head

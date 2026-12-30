@@ -172,7 +172,7 @@ Use `resume --pr 107 --work 'Add another case'` for a new request on a delivered
 
 **Delivery to the agreed branch.** Only the complete, verified PR for this task can support closure. Compare the current requirements and merge destination and verify the merge commit on the selected branch, including a squash merge. A shared branch may finish its own tasks while the final feature is still open. A read may suggest closing a task after a browser merge. Only an explicit action or the authorized merge path can write. P4 calls the merge path after verifying the host result. Keep an earlier delivery available when its PR reappears on the current page after worktree cleanup. Looking up every historical task would exhaust the daily refresh budget.
 
-On the default branch, a closing keyword can bypass a later check in WADE. Keep the reference non-closing for a blocked task or a parent with unfinished children even when the branch would normally permit automatic closure.
+Keep WADE’s generated reference non-closing for open prerequisites and unfinished children. Show other closing keywords and linked issue IDs at publication and merge so the developer can decide in place.
 
 Use [ClickUp's explicit subtask option](https://developer.clickup.com/reference/gettask) when checking delivery. A missing child list in the default response cannot establish completion. Use GitHub's [active blocker count](https://docs.github.com/en/graphql/reference/issues#issuedependenciessummary) on single issues, keeping completed prerequisites out of the block. If a dependency cannot be read, keep the task visible and withhold the move. Honor a blocked label on a single GitHub issue or Markdown task just as on a list page.
 
