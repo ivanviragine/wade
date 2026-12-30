@@ -619,7 +619,9 @@ def test_inline_failure_after_fast_forward_does_not_offer_the_base_as_local_edit
     planner(host, monkeypatch, f'{SUBMIT} --plan "{file(host)}"')
     host.review.side_effect = [response(CLEAN), response(PASS)]
     assert "Ready for review" in invoke("resume", "42")
-    host.prompt.assert_called_once()
+    start, refresh = host.prompt.call_args_list
+    assert "Start feature" in start.args[0]
+    assert "Planning inputs changed" in refresh.args[0] and "new.txt" in refresh.args[0]
 
 
 def test_unresolved_new_plan_does_not_silently_select_an_old_proposal(host: Host) -> None:

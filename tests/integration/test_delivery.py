@@ -808,7 +808,7 @@ def test_cannot_start_new_work_after_remote_changed_during_approval(
         return True
 
     host.prompt.side_effect = intervene
-    assert "changed during approval" in invoke("resume", "--pr", "107", "--work", "More", code=1)
+    assert "Local work changed" in invoke("resume", "--pr", "107", "--work", "More", code=1)
     assert host.saved().id == saved.id and (saved.checkout / "fix.py").read_text() == "human work"
     assert host.mutations == ["createPullRequest"]
 
