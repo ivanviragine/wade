@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
+from io import BytesIO
 from pathlib import Path
 
 from wade.git.checkout import _read, _read_bytes
@@ -27,11 +28,13 @@ _DIFF = (
 def _untracked(path: Path) -> bytes | None:
     if path.is_symlink() or not path.is_file():
         return None
+    data = BytesIO()
     with path.open("rb") as stream:
-        data = stream.read()
-        if b"\0" in data:
-            return None
-        return data
+        while chunk := stream.read(64 * 1024):
+            if b"\0" in chunk:
+                return None
+            data.write(chunk)
+    return data.getvalue()
 
 
 def local_stamp(state: Snapshot, paths: tuple[str, ...] | set[str]) -> str:

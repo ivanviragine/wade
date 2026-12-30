@@ -243,7 +243,8 @@ def test_a_hidden_task_file_is_never_read(
     hidden = RULES + "exclude: {paths: [ISSUES.md]}\n"
     publish_config(project, hidden if where == "base" else RULES)
     approve(project, monkeypatch)
-    (project / ".wade.yml").write_text(hidden if where == "checkout" else RULES)
+    if where == "checkout":
+        (project / ".wade.yml").write_text(hidden)
     read = Mock(side_effect=AssertionError("Hidden file"))
     monkeypatch.setattr("wade.providers.markdown.MarkdownIssueProvider.read_task", read)
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
@@ -321,40 +322,39 @@ def test_no_command_when_publishing_the_draft_changes_what_wade_may_read(
         assert "--base trunk" in settings(tab, "try_task", patch={}, **ask)["command"]
 
 
-def test_an_id_from_another_task_list_is_refused(
+def test_a_task_id_uses_the_tracker_selected_in_this_checkout(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     publish_config(project, RULES)
     approve(project, monkeypatch)
     other = (project / "ISSUES.md").read_text().replace("Duplicate retries", "Another task")
     (project / "RELEASE.md").write_text(other)
-    # The page lists tasks with the settings committed here. The base has not received them.
+    # The page and delivery use this project even before the base receives its changes.
     moved = RULES.replace("name: markdown", "name: markdown, settings: {path: RELEASE.md}")
     assert moved != RULES
     (project / ".wade.yml").write_text(moved)
     git(project, "commit", "-am", "Move the task list")
-    read = Mock(side_effect=AssertionError("Another task"))
-    monkeypatch.setattr("wade.providers.markdown.MarkdownIssueProvider.read_task", read)
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
         refresh(tab)
         ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
-        said = refused(tab, "try_task", task="42", recipe="feature", **ask)
-        assert "another tracker" in said
-    read.assert_not_called()
+        trial = settings(tab, "try_task", task="42", recipe="feature", **ask)
+        assert trial["task"] == "42 · Another task"
 
 
-def test_a_filter_committed_only_here_still_counts(
+def test_a_local_edit_can_restore_a_filtered_task(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     publish_config(project, RULES)
     (project / ".wade.yml").write_text(RULES + "exclude: {tasks: ['42']}\n")
     git(project, "commit", "-am", "Hide a task")
-    # The task list keeps following the committed settings, whatever the file says now.
-    (project / ".wade.yml").write_text(RULES)
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
         refresh(tab)
         ask = {"revision": settings(tab, "inspect")["config"]["revision"], "patch": {}}
         assert "excluded" in refused(tab, "try_task", task="42", recipe="feature", **ask)
+        (project / ".wade.yml").write_text(RULES)
+        ask["revision"] = settings(tab, "inspect")["config"]["revision"]
+        trial = settings(tab, "try_task", task="42", recipe="feature", **ask)
+        assert trial["task"] == "42 · Duplicate retries"
 
 
 @pytest.mark.parametrize("refuses", [False, True])
@@ -404,12 +404,9 @@ def test_a_task_in_another_clickup_list_is_not_shown(
         trial = settings(tab, "try_task", task="01A", recipe="feature", **ask)
         assert "Sensitive" in trial["task"]
 
-        # Committing the edited settings leaves the file alone and moves the page to another list.
-        (project / ".wade.yml").write_text(rules.replace("ours", "moved"))
-        ask["revision"] = settings(tab, "inspect")["config"]["revision"]
-
+        # Changing the selected list during a read invalidates its returned task immediately.
         def moving(*args: Any, **kwargs: Any) -> Any:
-            git(project, "commit", "-am", "Use another list")
+            (project / ".wade.yml").write_text(rules.replace("ours", "moved"))
             return task
 
         monkeypatch.setattr(HTTPClient, "get", moving)
@@ -429,8 +426,7 @@ def test_a_task_is_drawn_with_the_settings_its_preview_used(
         drawn = settings(tab, "recipe", recipe="feature", complexity="easy", **ask)
         trial = settings(tab, "try_task", task="42", recipe="feature", **ask)
         assert "Knowledge history" in json.dumps(by_key(drawn)["checks"])
-        # origin/trunk has not enabled it yet, so this task would run without it.
-        assert "Knowledge history" not in json.dumps(by_key(trial)["checks"])
+        assert "Knowledge history" in json.dumps(by_key(trial)["checks"])
         assert list(by_key(trial)) == list(by_key(drawn))
 
 

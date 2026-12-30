@@ -520,8 +520,9 @@ recipes:
     assert host.mutations == ["createPullRequest"]
 
 
+@pytest.mark.parametrize("missing", [False, True])
 def test_pr_only_checks_docs_and_never_reports_implementation_review(
-    host: Host, monkeypatch: pytest.MonkeyPatch
+    host: Host, monkeypatch: pytest.MonkeyPatch, missing: bool
 ) -> None:
     change_base(
         host,
@@ -534,13 +535,23 @@ recipes:
 """,
     )
     fake_writer(host.root, monkeypatch, f"echo Example > README.md\n{SUBMIT} > ../first\n")
-    host.review.return_value = response(
-        PASS.model_copy(update={"docs": "updated", "docs_paths": ("README.md",)})
-    )
+    docs = PASS.model_copy(update={"docs": "updated", "docs_paths": ("README.md",)})
+    if missing:
+        gap = Finding(description="Document retries.", paths=("README.md",), blocking=True)
+        docs = docs.model_copy(
+            update={"docs": "missing", "docs_reason": gap.description, "findings": (gap,)}
+        )
+    host.review.return_value = response(docs)
     out = invoke("implement", "42", "--recipe", "pr-only")
     assert "separately" in out and "GitHub review status" in out, out
     run = host.saved()
     assert [a.stage for a in run.attempts] == ["writer", "docs"]
+    advice = run.attempts[-1]
+    assert advice.docs_valid is (not missing) and not run.repairs
+    if missing:
+        assert "Document retries." in (advice.warning or "")
+        assert advice.assessment and not advice.assessment.findings[0].blocking
+    assert PASS.summary in host.pull["body"]
     assert records.pr_budget(PR, None).bots == ("codex",)
     assert "Implementation review deferred" in str(host.pull["body"])
     assert host.mutations == ["createPullRequest"]

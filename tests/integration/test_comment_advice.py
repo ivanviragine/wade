@@ -134,6 +134,7 @@ def test_a_click_sorts_the_open_comments(
         assert page.suggest().json()["suggestions"] == found["suggestions"]
         assert asked.call_count == 1
         # A new reply ends one suggestion. Only that comment goes out again.
+        site.host.pull["baseRefOid"] = "f" * 40
         talk.items[1]["comments"]["nodes"].append(comment(9))
         assert [s["id"] for s in page.read()["suggestions"]] == ["T1", "T3"]
         asked.return_value = said(opinion(1, "decide"))
@@ -141,6 +142,7 @@ def test_a_click_sorts_the_open_comments(
         assert again == {"T1": "fix", "T2": "decide", "T3": "decide"}
         [row] = sent_to(asked)
         assert "Check case 9" in row["conversation"]
+        assert asked.call_args.args[0].inspection_range == "f" * 40 + ".." + site.head
         # Nothing went to GitHub, and nothing was saved.
         assert not talk.writes and not talk.replies
         # The line of a deletion counts in the old file, so the new one has no such place.

@@ -213,6 +213,7 @@ class Desk:
 
         if not sent:
             remember()
+        base = pr.base_head or (run.trusted or run.preview.target).revision
         for start in range(0, len(sent), _MOST):
             batch = sent[start : start + _MOST]
             with TemporaryDirectory(prefix="wade-comments-") as folder:
@@ -240,7 +241,7 @@ class Desk:
                     stage="comments",
                     project=project.root,
                     readable_dirs=(Path(folder),),
-                    inspection_range=f"{run.preview.target.revision}..{found.head}",
+                    inspection_range=f"{base}..{found.head}",
                     timeout_seconds=run.preview.recipe.helper_timeout_seconds,
                 )
             kept.extend(_checked(answer, batch, choice.tool))
