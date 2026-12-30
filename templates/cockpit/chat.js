@@ -1,5 +1,5 @@
 // The transcript lives in this tab. Closing the drawer or moving to another page keeps the draft.
-import {effortsOf, modelEffort, toolNames, tools} from "./ai.js";
+import {effortsOf, modelEffort, toolIcon, toolNames, tools} from "./ai.js";
 import {request} from "./api.js";
 import {taskCard} from "./chat-task.js";
 import {$, action, div, el, field, icon, muted, select, span} from "./dom.js";
@@ -52,6 +52,7 @@ export function initChat(context) {
   const send = $("#chat-send");
   const note = $("#chat-status");
   const setup = $("#chat-tools");
+  const indicator = $("#chat-tool-icon");
   const fresh = $("#chat-new");
   const add = $("#chat-task");
   const fromChanges = action("chat-starter", () => hint(
@@ -94,7 +95,8 @@ export function initChat(context) {
   function message(text, {user = false, tool = null} = {}) {
     const via = tool && span("", " · via " + (tools[tool] || tool));
     const node = div(user ? "chat-user" : "chat-reply",
-      user ? span("sr", "You") : span("by", "WADE", via), user ? el("p", "prose", text) : prose(text));
+      user ? span("sr", "You") : span("by", tool && toolIcon(tool), "WADE", via),
+      user ? el("p", "prose", text) : prose(text));
     log.append(node);
     return node;
   }
@@ -222,7 +224,12 @@ export function initChat(context) {
 
   function toolbar() {
     const options = [];
+    indicator.hidden = !choice;
     if (choice) {
+      const name = tools[choice.tool] || choice.tool;
+      indicator.title = name;
+      indicator.setAttribute("aria-label", name);
+      indicator.replaceChildren(toolIcon(choice.tool));
       const names = toolNames(settings.tools);
       const assistant = select(available.map(id => [id, names[id]]), choice.tool, value => change(() => choose(value)));
       assistant.setAttribute("aria-label", "Chat assistant");
@@ -257,6 +264,7 @@ export function initChat(context) {
   async function loadTools() {
     const ticket = loading = Symbol();
     ready = false;
+    indicator.hidden = true;
     setup.replaceChildren(muted("Reading your assistants…"));
     controls();
     try {

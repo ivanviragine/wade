@@ -47,14 +47,19 @@ def test_linked_task_opens_the_same_worktree_for_read_only_chat(
     project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch, parked: bool
 ) -> None:
     _roadmap(project, monkeypatch)
+    monkeypatch.setattr(
+        AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE, AIToolID.CODEX])
+    )
     test_daily.git("switch", "-qc", "feature/V6")
     test_daily.cli("link", "007")
     (project / "roadmap.md").write_text("specific implementation detail\n")
     if parked:
         test_daily.cli("park")
     status = "Parked" if parked else "In progress"
+    provenance = api.CliProvenance(tool=AIToolID.CODEX)
+    answers = [reply(files=[], answer="I read the roadmap."), reply(answer="Detached.")]
     ask = Mock(
-        side_effect=[reply(files=[], answer="I read the roadmap."), reply(answer="Detached.")]
+        side_effect=[answer.model_copy(update={"provenance": provenance}) for answer in answers]
     )
     monkeypatch.setattr(api, "ask", ask)
     with CockpitServer("demo", offline=False, quota=None) as ui, browser(ui):
@@ -75,10 +80,21 @@ def test_linked_task_opens_the_same_worktree_for_read_only_chat(
             web.get_by_role("button", name="Ask WADE").click()
             chat = web.locator("#chat")
             expect(chat.locator("#chat-context")).to_contain_text("Read-only · demo · feature/V6")
+            assistant = chat.get_by_label("Chat assistant")
+            assistant.select_option("claude")
+            expect(chat.get_by_role("img", name="Claude Code").locator("svg")).to_have_attribute(
+                "data-tool", "claude"
+            )
+            assistant.select_option("codex")
+            expect(chat.get_by_role("img", name="Codex").locator("svg")).to_have_attribute(
+                "data-tool", "codex"
+            )
             entry = chat.get_by_label("Message WADE")
             entry.fill("What's in this worktree?")
             entry.press("Enter")
             expect(chat).to_contain_text("I read the roadmap.")
+            attribution = chat.locator(".chat-reply .ai-tool-icon")
+            expect(attribution).to_have_attribute("data-tool", "codex")
             chat.get_by_label("Remove page context").click()
             entry.fill("What is next?")
             entry.press("Enter")
