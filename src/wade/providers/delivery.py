@@ -76,6 +76,13 @@ def issue_repository(repository: str) -> str:
     return str(repo["id"])
 
 
+def identity(repository: str) -> str:
+    result = _repo(repository, "id")
+    if not result.get("id"):
+        raise ValueError(f"Could not identify {repository}.")
+    return str(result["id"])
+
+
 def access(repository: str) -> str:
     repo = _repo(repository, "id viewerPermission")
     if repo.get("viewerPermission") not in ("ADMIN", "MAINTAIN", "WRITE") or not repo.get("id"):

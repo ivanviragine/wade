@@ -11,6 +11,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from wade.config.recipes import parse_settings
 from wade.git import candidate, delivery_work, specialist_edits
 from wade.git.delivery import committed_file
 from wade.git.knowledge import publication_ref
@@ -198,20 +199,21 @@ def rules_changed(run: Run, paths: tuple[str, ...]) -> Reply | None:
     if not run.head:
         raise DeliveryError("A commit is required for verification.")
     required = commands(run)
-    if ".wade.yml" in paths:
-        result = gates.decide(
-            run,
-            "policy",
-            gates.digest(
-                target.config_digest, delivery_work.blobs(run.checkout, run.head, (".wade.yml",))
-            ),
-            "Propose the .wade.yml change while using the selected rules for this delivery?",
+    changed = (
+        _tools(run.checkout, target.revision, run.head, paths, "\n".join(required))
+        if required
+        else ()
+    )
+    difference = ""
+    if required and ".wade.yml" in paths:
+        before, after = (
+            committed_file(run.checkout, rev, ".wade.yml") for rev in (target.revision, run.head)
         )
-        if result:
-            return result
-    if not required:
-        return None
-    changed = _tools(run.checkout, target.revision, run.head, paths, "\n".join(required))
+        old = parse_settings(before).checks if before else None
+        new = parse_settings(after).checks if after else None
+        if old != new:
+            changed = (".wade.yml", *changed)
+            difference = f" Proposed check commands: {old} → {new}."
     if not changed:
         return None
     inputs = tuple(
@@ -245,7 +247,8 @@ def rules_changed(run: Run, paths: tuple[str, ...]) -> Reply | None:
         "verifier",
         evidence,
         f"The settings or scripts for {', '.join(required)} changed in {', '.join(changed)}. "
-        f"Inspect {run.head[:10]} in {run.checkout}. Run the checks with these changes?",
+        f"Inspect {run.head[:10]} in {run.checkout}.{difference} "
+        f"Run the selected checks ({', '.join(required) or 'none'}) on this change?",
     )
 
 

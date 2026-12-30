@@ -166,9 +166,6 @@ def inspect(
         else resolve_target(path, explicit=base, external=bool(pull and pull.external))
     )
     if not task:
-        if pull:
-            # A new task cannot be the target of an existing closing link.
-            publication.verify_closure(None, "", pull.body, pull.closing)
         selected = resolve_recipe(
             target.config, None, explicit=recipe, use_brief=use_brief, estimate=Complexity.MEDIUM
         )
@@ -199,22 +196,16 @@ def inspect(
     change = adoption.capture(
         place, target.revision, pull, tuple(omit), lambda p: personal.included(p, rules), diff=diff
     )
-    if change.commits:
-        publication.check_commit_text(
-            delivery_work.messages(
-                place.path, target.revision, change.material.source.head or "HEAD"
-            )
-        )
-        if place.branch and place.head and not pull and not change.working:
-            # After a squash merge the base has this change, but not these commits.
-            # Another branch can still be missing it.
-            for number, base, commit in github.merged(repo, place.branch, place.head):
-                if base == target.base or (
-                    commit and delivery_work.includes(place.path, target.revision, commit)
-                ):
-                    raise DeliveryError(
-                        f"PR #{number} already merged this work. Nothing new to deliver."
-                    )
+    if change.commits and place.branch and place.head and not pull and not change.working:
+        # After a squash merge the base has this change, but not these commits.
+        # Another branch can still be missing it.
+        for number, base, commit in github.merged(repo, place.branch, place.head):
+            if base == target.base or (
+                commit and delivery_work.includes(place.path, target.revision, commit)
+            ):
+                raise DeliveryError(
+                    f"PR #{number} already merged this work. Nothing new to deliver."
+                )
     return Offer(
         origin=origin_fingerprint(place.path),
         changes=change,
@@ -422,7 +413,6 @@ def attach(run: Run, offer: Offer) -> None:
     run.adoption = offer.changes.material
     if offer.pull and not run.preview.scaffold:
         pr = offer.pull
-        publication.verify_closure(run, publication.reference(run.preview), pr.body, pr.closing)
         run.pr = pr.key
         run.pr_branch = pr.branch
         run.publication.expected = pr.head

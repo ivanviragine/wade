@@ -88,9 +88,11 @@ def preview(run: Run, health: PullHealth) -> MergePreview:
             raise DeliveryError("The target branch changed. Refresh before merging.")
         preparation.check_required_reviews(run, target)
         preparation.check_scope(run, target)
-        publication.verify_closure(run, ref, pr.body, pr.closing)
+        issues = publication._closing(run, pr.head, pr.body, pr, base=target.revision)
         if ref not in pr.body.splitlines():
-            raise DeliveryError("The PR's task reference changed. Check closure intent.")
+            ref = "No managed task reference"
+        if issues:
+            ref += " · " + publication.effects(issues, ref, pr.key.repository)
     return MergePreview(
         review=review,
         base_head=health.base_head,
@@ -260,7 +262,7 @@ def merge(
             extra += f" GitHub allows merging with {health.unresolved} open discussions."
         if health.truncated:
             extra += " Partial GitHub history. Inspect earlier review activity before approving."
-        closes = offer.reference if not offer.reference.startswith("Refs ") else ""
+        closes = offer.reference
         if not approval.confirm_action(
             f"Merge {pr.url} at {pr.head} into {pr.base} at {offer.base_head} "
             f"using {offer.method} ({offer.reference})?{extra}",
@@ -274,7 +276,8 @@ def merge(
         refreshed = preview(run, current)
         if (
             refreshed.blockers
-            or pr != current.pr
+            or pr.model_copy(update={"body": current.pr.body, "closing": current.pr.closing})
+            != current.pr
             or refreshed.base_head != offer.base_head
             or refreshed.method != offer.method
             or refreshed.reference != offer.reference

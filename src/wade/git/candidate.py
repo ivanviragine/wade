@@ -95,6 +95,17 @@ def contents(root: Path, state: Snapshot) -> bytes:
         digest.update(str(mode).encode())
         if stat.S_ISLNK(mode):
             digest.update(os.fsencode(os.readlink(path)))
+        elif stat.S_ISDIR(mode):
+            # The parent repository tracks a gitlink, not nested file contents.
+            if (path / ".git").exists():
+                digest.update(_read_bytes(path, "rev-parse", "HEAD"))
+            else:
+                entry = _read_bytes(
+                    root, "--literal-pathspecs", "ls-files", "--stage", "-z", "--", change.path
+                )
+                if not entry.startswith(b"160000 "):
+                    raise GitError(f"Cannot verify changes in {change.path}. Inspect the checkout.")
+                digest.update(entry)
         elif stat.S_ISREG(mode):
             with path.open("rb") as stream:
                 digest.update(hashlib.file_digest(stream, "sha256").digest())

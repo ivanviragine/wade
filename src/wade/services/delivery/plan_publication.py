@@ -50,19 +50,21 @@ _TRACKER_ERRORS = (
 )
 
 
-def _repository(plan: PlanRun, drafts: bool) -> tuple[str | None, str | None]:
+def _repository(
+    plan: PlanRun, drafts: bool, *, publishing: bool = False
+) -> tuple[str | None, str | None]:
     if plan.target.config.provider.name != ProviderID.GITHUB and not drafts:
         return None, None
     repo = origin_repository(plan.root)
     if not repo or origin_fingerprint(plan.root) != plan.origin:
         raise DeliveryError("Check the original GitHub repository before publication.")
-    if drafts:
+    if drafts and publishing:
         delivery_work.verify_destination(plan.root, repo)
     if plan.target.config.provider.name == ProviderID.GITHUB:
         identity = github.issue_repository(repo)
         if not drafts:
             return repo, identity
-    return repo, github.access(repo)
+    return repo, github.access(repo) if publishing else github.identity(repo)
 
 
 def permission(plan: PlanRun, limit: int, drafts: bool) -> PlanPermission:
@@ -251,6 +253,20 @@ def _authorized(plan: PlanRun, request: PlanOffer, *, require_confirmation: bool
         if request.drafts
         else "No branch or PR is opened."
     )
+    if request.drafts and request.repository:
+        text = "\n".join(planned_tasks.member_text(plan, item) for item in request.tasks)
+        issues = publication.closures(request.repository, text)
+        if issues:
+            original = request.parent or request.tasks[0].existing
+            reference = (
+                f"Refs #{original.task_id}"
+                if original and original.provider == ProviderID.GITHUB
+                else ""
+            )
+            note = publication.effects(issues, reference, request.repository)
+            detail += " " + note
+            plain += " " + note
+            require_confirmation = True
     if (require_confirmation or not bounded) and not approval.confirm_action(
         approval.bound(detail, request.model_dump_json()), continuation(plan, request.drafts), plain
     ):
@@ -274,7 +290,8 @@ def _current(plan: PlanRun, request: PlanOffer) -> None:
         raise DeliveryError("The saved proposal changed. Review the plan before continuing.")
     if (
         origin_fingerprint(plan.root) != plan.origin
-        or _repository(plan, request.drafts) != (request.repository, request.repository_id)
+        or _repository(plan, request.drafts, publishing=True)
+        != (request.repository, request.repository_id)
         or _destination(plan, request.repository, request.drafts) != request.destination
     ):
         raise DeliveryError("The approved publication destination changed.")

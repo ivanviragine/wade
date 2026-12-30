@@ -71,6 +71,7 @@ class Host:
         self.pull: dict[str, object] = {}
         self.expected_branch = "wade/42"
         self.mutations: list[str] = []
+        self.permission = "WRITE"
         self.drop = ""
         self.prompt = Mock(return_value=True)
         self.push = Mock(return_value=None)
@@ -137,8 +138,8 @@ class Host:
             assert "pullRequest(number:107)" in query
             repo["pullRequest"] = self.pull
         else:
-            assert "viewerPermission" in query
-            repo.update(id="repo", viewerPermission="WRITE")
+            assert "nameWithOwner id" in query
+            repo.update(id="repo", viewerPermission=self.permission)
         return Mock(stdout=json.dumps({"data": {"repository": repo}}))
 
 
@@ -188,6 +189,20 @@ def host(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
     monkeypatch.setattr(gates, "push", host.push)
     monkeypatch.setattr(api, "ask", host.review)
     return host
+
+
+def test_read_access_keeps_the_work_ready_to_publish(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.permission = "READ"
+    fake_writer(host.root, monkeypatch, f"echo change > fix.py\n{SUBMIT} > ../answer\n")
+    output = invoke("implement", "42")
+    saved = host.saved()
+    assert "Write access" in output and saved.head and not host.mutations
+    assert (saved.checkout / "fix.py").is_file()
+    host.permission = "WRITE"
+    assert "published" in invoke("resume", "42")
+    assert host.saved().head == saved.head
 
 
 def test_easy_delivery_repair_and_new_work_on_the_same_pr(
@@ -504,6 +519,17 @@ def commit(run: Run, file: str, value: str) -> tuple[str, ...]:
     return delivery_work.paths(run.checkout, run.start, run.head)
 
 
+def test_only_effective_check_changes_need_a_decision(host: Host) -> None:
+    run = submitted(host)
+    paths = commit(run, ".wade.yml", CONFIG + "knowledge: {enabled: true}\n")
+    assert verification.rules_changed(run, paths) is None
+    paths = commit(run, ".wade.yml", CONFIG.replace("echo check", "echo changed"))
+    decision = verification.rules_changed(run, paths)
+    assert decision and decision.question and "echo changed" in decision.message
+    run.approvals.append(decision.question)
+    assert verification.rules_changed(run, paths) is None
+
+
 def test_check_inputs_and_verifier_approvals_survive_only_related_changes(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -601,12 +627,17 @@ def test_reference_and_summary_cannot_close_unrelated_tasks(host: Host) -> None:
     result = Verdict(review=review)
     old = "Intro\n\n## Plan\n\nKeep these steps.\n"
     body = publication.summary(run, result, ("README.md",), old)
-    publication._closure(run, result, body, ("example/test#42",))
+    assert publication.closures(PR.repository, body, ("example/test#42",)) == ("example/test#42",)
     assert old in body and "@codex" not in body and "Fixes #11" not in body
     assert publication.summary(run, result, ("README.md",), body) == body
-    for text, refs in (("Resolve #11", ()), ("", ("other/project#42",))):
-        with pytest.raises(ValueError, match="unapproved"):
-            publication._closure(run, result, text, refs)
+    issues = publication.closures(
+        PR.repository,
+        "Resolve #11, Fixes https://github.com/Example/Test/issues/11, fixed Other/Project#42",
+        ("example/test#8",),
+    )
+    assert issues == ("example/test#11", "example/test#8", "other/project#42")
+    assert "keep-open" in publication.effects(issues, "Refs #11", PR.repository)
+    assert "keep-open" not in publication.effects(issues, "Refs #42", PR.repository)
 
 
 def test_remote_intervention_and_changed_check_never_certify_publication(
@@ -622,7 +653,7 @@ def test_remote_intervention_and_changed_check_never_certify_publication(
     git(host.root, "push", "origin", "HEAD:refs/heads/" + run.branch)
     unexpected = candidate.branch_tip(run.root, run.branch)
     with pytest.raises(ValueError, match="Unexpected remote branch"):
-        publication._push(run, run.head)
+        publication._push(run, run.head, ("fix.py",), None, Verdict(review=PASS), "")
     assert candidate.branch_tip(run.root, run.branch) == unexpected
     git(host.root, "remote", "set-url", "--push", "origin", "https://github.com/wrong/repo")
     with pytest.raises(GitError, match="different destination"):
@@ -794,16 +825,16 @@ def test_relevant_documentation_and_diagnostics(host: Host) -> None:
     assert not result.passed and "failure details" in result.detail and "warning" in result.detail
 
 
-def test_worktree_hooks_are_protected_before_staging(host: Host) -> None:
+def test_checkout_can_publish_hook_and_workflow_files(host: Host) -> None:
     run = submitted(host)
     root = run.checkout
     git(root, "config", "core.hooksPath", "dev/git-hooks")
     for path in (".GitHooks/test", "dev/git-hooks/pre-commit", ".WADE/file"):
         (root / path).parent.mkdir(exist_ok=True, parents=True)
-        with pytest.raises(GitError, match="Protected"):
-            commit(run, path, "proposed")
-        assert git(root, "ls-files", "--", path) == ""
-        (root / path).unlink()
+        assert path in commit(run, path, "proposed")
+        assert git(root, "ls-files", "--", path).strip() == path
+    with pytest.raises(GitError, match="administrative"):
+        delivery_work.protect(root, (".git/config",))
 
 
 def test_partial_coverage_can_publish_only_after_confirming_and_keeps_task_open(
@@ -891,7 +922,7 @@ echo first > fix.py
     assert run.attempts[-1].retry_of == run.attempts[-2].id
 
 
-def test_partial_followup_waits_for_closing_link_correction_before_push(
+def test_partial_followup_updates_the_managed_closing_link_during_push(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task = preview(host.root, "42").task
@@ -907,11 +938,8 @@ def test_partial_followup_waits_for_closing_link_correction_before_push(
     host.review.return_value = response(PASS.model_copy(update={"covers_task": False}))
     fake_writer(host.root, monkeypatch, f"echo more >> fix.py\n{SUBMIT} > ../next\n")
     assert "Partial coverage" in invoke("resume", "--pr", "107", "--work", "One more change")
-    assert "change the keyword" in invoke("resume", "42", code=1)
-    assert candidate.branch_tip(previous.root, previous.branch) == previous.head
-    assert host.mutations == ["createPullRequest"]
-    host.pull["body"] = str(host.pull["body"]).replace("Closes #42", "Refs #42")
-    assert "Ready for review" in invoke("resume", "--pr", "107")
+    assert "Ready for review" in invoke("resume", "42")
+    assert candidate.branch_tip(previous.root, previous.branch) != previous.head
     assert "Refs #42" in str(host.pull["body"]) and "Human notes" in str(host.pull["body"])
     assert host.review.call_count == 2 and not host.saved().publication.covers_task
     assert host.mutations == ["createPullRequest", "updatePullRequest"]
