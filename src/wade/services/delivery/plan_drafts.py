@@ -7,8 +7,8 @@ from pathlib import Path
 
 from wade.git import candidate, delivery_work
 from wade.git.branch import scaffold_object
-from wade.git.checkout import checkout_locations, origin_repository
-from wade.git.delivery import origin_fingerprint
+from wade.git.checkout import checkout_locations
+from wade.git.delivery import origin_identity
 from wade.models.continuity import TaskKey
 from wade.models.recipe import Scaffold
 from wade.models.run import PlanItem, PlanRun, Pull, Run
@@ -25,7 +25,7 @@ def lookup(
 ) -> tuple[Scaffold, TaskKey, Path] | None:
     """A planning draft has no checkout to resume until implementation starts."""
     root, common = checkout_locations(path)
-    origin, repo = origin_fingerprint(root), origin_repository(root)
+    origin, repo = origin_identity(root)
     for plan in records.plans(common):
         progress = plan.publication
         if (

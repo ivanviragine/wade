@@ -6,7 +6,7 @@ import hashlib
 import re
 from pathlib import Path
 
-from wade.git.checkout import _read, _read_bytes
+from wade.git.checkout import _read, _read_bytes, origin_urls, repository_from_urls
 from wade.git.repo import GitError
 from wade.utils.gitref import is_valid_git_ref
 
@@ -23,8 +23,13 @@ def changed_paths(root: Path, before: str, after: str) -> str:
 
 
 def origin_fingerprint(root: Path) -> str:
-    urls = _read(root, "config", "--get-all", "remote.origin.url", optional=True)
-    return hashlib.sha256(urls.encode()).hexdigest()
+    return hashlib.sha256(origin_urls(root).encode()).hexdigest()
+
+
+def origin_identity(root: Path) -> tuple[str, str | None]:
+    """Bind the exact fingerprint and normalized identity to one fresh config read."""
+    urls = origin_urls(root)
+    return hashlib.sha256(urls.encode()).hexdigest(), repository_from_urls(urls)
 
 
 def local_default(root: Path) -> str | None:

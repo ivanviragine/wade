@@ -361,7 +361,9 @@ def test_crossby_accounts_require_an_explicit_online_request(
     )
     monkeypatch.setattr(account_usage, "read_account_usage", probe)
     with CockpitServer("only", offline=False, quota=None) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
         thread.start()
         try:
             with httpx.Client(base_url=server.origin, trust_env=False) as client:
@@ -407,7 +409,9 @@ def test_use_a_private_origin_and_explicit_refresh(
     marker = project / "code.py"
     marker.write_text("PRIVATE FILE")
     with CockpitServer("only", offline=True, quota=None) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
         thread.start()
         try:
             assert server.server_address[0] == "127.0.0.1"

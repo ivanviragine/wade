@@ -90,24 +90,18 @@ def md_repo(tmp_path: Path) -> tuple[Path, Path]:
     return main, wt
 
 
-class TestProjectProvider:
-    """Project + config loader hand off cleanly to MarkdownIssueProvider."""
-
-    def test_load_config_returns_markdown_provider(self, md_repo) -> None:
-        main, _ = md_repo
-        provider = markdown_provider(main)
-        assert isinstance(provider, MarkdownIssueProvider)
-        assert provider._path == (main / "ISSUES.md").resolve()
-
-
 class TestMergeFlowEndsClosed:
     """Simulate what _merge_pr does post-merge: call provider.close_task."""
 
     def test_close_from_main_updates_main_file(self, md_repo) -> None:
         main, _ = md_repo
         provider = markdown_provider(main)
+        (main / "ISSUES.md").chmod(0o644)
+        head = _git_bytes(main, "rev-parse", "HEAD")
 
         provider.close_task("42")
+        assert _git_bytes(main, "rev-parse", "HEAD") == head
+        assert (main / "ISSUES.md").stat().st_mode & 0o777 == 0o644
 
         # The actual file on disk now reflects closed state.
         text = (main / "ISSUES.md").read_text(encoding="utf-8")
@@ -192,17 +186,6 @@ class TestMergeFlowEndsClosed:
             assert text.count(f"## #{task_id} ") == 1
 
 
-class TestFilePermissionsArePreserved:
-    def test_close_does_not_strip_permissions(self, md_repo) -> None:
-        main, _ = md_repo
-        os.chmod(main / "ISSUES.md", 0o644)
-        provider = markdown_provider(main)
-
-        provider.close_task("42")
-
-        assert os.stat(main / "ISSUES.md").st_mode & 0o777 == 0o644
-
-
 # Auto-commit/index isolation uses production providers and disposable real Git.
 def _git_bytes(root: Path, *args: str, data: bytes | None = None) -> bytes:
     return subprocess.run(
@@ -210,13 +193,16 @@ def _git_bytes(root: Path, *args: str, data: bytes | None = None) -> bytes:
     ).stdout
 
 
-def _auto_provider(main: Path, working: Path | None = None) -> MarkdownIssueProvider:
+def _auto_provider(
+    main: Path, working: Path | None = None, *, setting: str | bool = "true"
+) -> MarkdownIssueProvider:
     _git_bytes(main, "config", "user.name", "Test User")
     _git_bytes(main, "config", "user.email", "test@example.com")
     _git_bytes(main, "config", "commit.gpgsign", "false")
     _git_bytes(main, "config", "core.hooksPath", str(main / ".git/hooks"))
     config = parse_config_file(main / ".wade.yml")
-    config.provider.settings["auto_commit"] = "true"
+    # Programmatic callers can supply native YAML booleans as well as strings.
+    config.provider.settings["auto_commit"] = setting  # type: ignore[assignment]
     return MarkdownIssueProvider(config.provider, project_root=working or main)
 
 
@@ -229,6 +215,16 @@ def _stage_unrelated(main: Path) -> tuple[bytes, bytes]:
     _git_bytes(main, "add", "unrelated.txt")
     path.write_bytes(b"unstaged user content\n")
     return _git_bytes(main, "show", ":unrelated.txt"), path.read_bytes()
+
+
+@pytest.mark.parametrize("value", ["yes", True, False])
+def test_close_respects_auto_commit_setting(md_repo, value: str | bool) -> None:
+    main, _ = md_repo
+    provider = _auto_provider(main, setting=value)
+    provider.close_task("42")
+    assert "state: closed" in (main / "ISSUES.md").read_text()
+    committed = _git_bytes(main, "show", "HEAD:ISSUES.md")
+    assert (b"state: closed" in committed) is (value is not False)
 
 
 def test_auto_close_commits_only_task_delta_from_linked_worktree(md_repo) -> None:

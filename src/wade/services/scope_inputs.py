@@ -170,12 +170,11 @@ def inspect(
             changes.excerpt,
         )
     )
-    agreement = gates.digest(
-        key, alias, origin_fingerprint(root), tracker, digest, linked, plan, target.base, rules
-    )
+    origin = origin_fingerprint(root)
+    agreement = gates.digest(key, alias, origin, tracker, digest, linked, plan, target.base, rules)
     check = ScopeCheck(
         checkout=place,
-        origin=origin_fingerprint(root),
+        origin=origin,
         task=key,
         title=task.title,
         base=target.base,

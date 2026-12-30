@@ -7,8 +7,8 @@ import os
 import stat
 from pathlib import Path
 
-from wade.git.checkout import _read, _read_bytes, checkout_locations, origin_repository, snapshot
-from wade.git.delivery import origin_fingerprint, remote_target
+from wade.git.checkout import _read, _read_bytes, checkout_locations, snapshot
+from wade.git.delivery import origin_identity, remote_target
 from wade.git.repo import GitError
 from wade.git.worktree import create_worktree
 from wade.models.continuity import Snapshot
@@ -32,10 +32,9 @@ def branch_tip(root: Path, branch: str) -> str | None:
 
 
 def verify_source(run: Run) -> None:
-    if (
-        checkout_locations(run.root) != (run.root, run.common)
-        or origin_fingerprint(run.root) != run.origin
-        or origin_repository(run.root) != run.repository
+    if checkout_locations(run.root) != (run.root, run.common) or origin_identity(run.root) != (
+        run.origin,
+        run.repository,
     ):
         raise GitError("The checkout or origin changed. Check the delivery destination.")
 
@@ -74,11 +73,16 @@ def inspect(run: Run) -> Snapshot:
 
 def fingerprint(run: Run) -> str:
     """Include the index and dirty file content, even when status paths stay the same."""
-    state = inspect(run)
+    return snapshot_fingerprint(inspect(run))
+
+
+def snapshot_fingerprint(state: Snapshot) -> str:
+    """Fingerprint the inspected state before any intervening operation."""
+    root = state.checkout.path
     digest = hashlib.sha256(state.model_dump_json().encode())
     if state.changes:
-        digest.update(_read_bytes(run.checkout, "ls-files", "-s", "-z"))
-    digest.update(contents(run.checkout, state))
+        digest.update(_read_bytes(root, "ls-files", "-s", "-z"))
+    digest.update(contents(root, state))
     return digest.hexdigest()
 
 
@@ -133,7 +137,7 @@ def ensure_available(run: Run) -> None:
         raise GitError(f"Branch {run.branch} already exists. Resume or adopt its work.")
 
 
-def prepare(run: Run) -> None:
+def prepare(run: Run) -> Snapshot:
     ensure_available(run)
     create_worktree(run.root, run.branch, run.checkout, run.start)
     if not safe_state.exclusive_write_state_file(
@@ -145,6 +149,7 @@ def prepare(run: Run) -> None:
         raise GitError(
             "New worktree differs from the approved start. Work preserved for inspection."
         )
+    return state
 
 
 def ignored_stamp(checkout: Path, paths: tuple[str, ...]) -> str:

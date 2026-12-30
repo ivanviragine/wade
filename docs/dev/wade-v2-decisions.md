@@ -4,6 +4,20 @@ Use the [specification](wade-v2-spec.md) for product behavior and the [delivery 
 
 ## Integration and release
 
+Run independent integration cases in parallel with a limit of eight workers.
+Each worker prepares a starting commit and, for delivery scenarios, a
+project with a bare remote. Each test gets private copies of the refs,
+objects and working files. The simulated host reads both branch tips from
+its own bare repository on each query. This keeps real pushes and
+concurrent changes visible. Keep focused runs serial for debugging and leave
+browser and live tests on their dedicated paths.
+
+Use one fresh Git read for each origin identity and its exact fingerprint.
+Use one inspected checkout for the clean HEAD and fingerprint within a
+verification step. Repeat inspection at each approval, write and publication
+boundary. Keep the linked worktree ownership check and separate effective
+fetch and push URL checks.
+
 The v2 task branches started from `wade-v2`. We grouped delivery IDs when
 one user workflow exercised them together. This let us test smaller PRs
 against the shared branch while keeping the published CLI available.

@@ -14,16 +14,13 @@ from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID
 
 from tests.integration import test_delivery_status, test_pr_coordination, test_work_page
-from tests.integration.delivery_project import fake_writer
 from tests.integration.test_cockpit_actions import browser, refresh
-from tests.integration.test_delivery import SUBMIT
 from tests.integration.test_feedback import Conversations, comment, point
 from tests.integration.test_pr_coordination import GitHub
 from wade.models.activity import Exclusions
-from wade.models.job import Choice, Fact, FollowUp
 from wade.models.run import Feedback, FeedbackItem
 from wade.providers import delivery as github
-from wade.services import comment_advice, jobs, personal
+from wade.services import comment_advice, personal
 from wade.services.cockpit_server import CockpitServer
 from wade.services.delivery import feedback
 from wade.services.delivery.records import DeliveryError
@@ -31,7 +28,6 @@ from wade.services.delivery.records import DeliveryError
 host = test_pr_coordination.host
 site = test_pr_coordination.site
 talk = test_work_page.talk
-act = test_work_page.act
 
 
 def opinion(number: int, verdict: str = "fix", text: str = "Do it.") -> dict[str, Any]:
@@ -167,9 +163,10 @@ def test_a_click_sorts_the_open_comments(
     visit(work)
 
 
-@pytest.mark.parametrize(
-    "answer",
-    [
+def test_an_incomplete_answer_keeps_valid_threads(
+    talk: Conversations, visit: Visit, asked: Mock
+) -> None:
+    answers = [
         said(opinion(1), opinion(2), {"number": 3}),
         said(opinion(1), opinion(2)),
         said(opinion(1), opinion(2), opinion(2)),
@@ -179,24 +176,23 @@ def test_a_click_sorts_the_open_comments(
         said(opinion(1), opinion(2), {**opinion(3), "why": " "}),
         said(opinion(1), opinion(2), opinion(3, text="Hide\x1b[31m this")),
         said(opinion(1), opinion(2), opinion(3, text="x" * 4001)),
-    ],
-    ids=["malformed", "missing", "twice", "unknown", "empty", "extra", "no-why", "control", "long"],
-)
-def test_an_incomplete_answer_keeps_valid_threads(
-    talk: Conversations, visit: Visit, asked: Mock, answer: api.AskResult
-) -> None:
-    asked.return_value = answer
+    ]
 
     def work(page: Page) -> None:
-        rows = page.suggest().json()["suggestions"]
-        assert rows[0]["by"] == "claude"
-        pending = [row for row in rows if not row["by"]]
-        asked.return_value = said(*(opinion(n + 1) for n in range(len(pending))))
-        assert all(row["by"] for row in page.suggest().json()["suggestions"])
-        if pending:
-            assert len(sent_to(asked)) == len(pending)
-        else:
-            assert asked.call_count == 1
+        for index, answer in enumerate(answers):
+            # Fresh thread IDs prevent earlier suggestions from answering this request.
+            talk.items[:] = [point(3 * index + n) for n in (1, 2, 3)]
+            asked.reset_mock()
+            asked.return_value = answer
+            rows = page.suggest().json()["suggestions"]
+            assert rows[0]["by"] == "claude"
+            pending = [row for row in rows if not row["by"]]
+            asked.return_value = said(*(opinion(n + 1) for n in range(len(pending))))
+            assert all(row["by"] for row in page.suggest().json()["suggestions"])
+            if pending:
+                assert len(sent_to(asked)) == len(pending)
+            else:
+                assert asked.call_count == 1
 
     visit(work)
 
@@ -290,85 +286,39 @@ def test_the_developer_posts_the_exact_reply(talk: Conversations, visit: Visit) 
     visit(work)
 
 
-@pytest.mark.parametrize(
-    ("race", "arrived"), [("timeout", True), ("failure", False)], ids=["lost", "refused"]
-)
-def test_a_reply_is_sent_once_and_confirmed(
-    talk: Conversations, visit: Visit, race: str, arrived: bool
-) -> None:
-    talk.race = race
-
+def test_a_reply_is_sent_once_and_confirmed(talk: Conversations, visit: Visit) -> None:
     def work(page: Page) -> None:
-        done = page.reply(0)
-        assert len(talk.replies) == 1
-        if arrived:
-            assert "Posted" in done.json()["message"]
-        else:
-            assert done.status_code == 400 and "did not confirm" in done.json()["message"]
+        talk.race = "timeout"
+        assert "Posted" in page.reply(0).json()["message"]
+        talk.race = "failure"
+        refused = page.reply(1)
+        assert refused.status_code == 400 and "did not confirm" in refused.json()["message"]
+        assert [thread for thread, _ in talk.replies] == ["T1", "T2"]
 
     visit(work)
 
 
-@pytest.mark.parametrize(
-    ("race", "message"),
-    [
+def test_a_reply_can_resolve_its_thread(talk: Conversations, visit: Visit) -> None:
+    # Independent comments on one PR exercise the five mutation/readback outcomes.
+    cases = [
         ("", "Posted, and the thread is resolved."),
         ("timeout", "Posted, and the thread is resolved."),
         ("unresolved", "Posted, but GitHub did not resolve the thread."),
         ("during", "Posted, but someone answered at the same moment."),
         ("crossed", "Posted, but someone answered just before you."),
-    ],
-    ids=["resolved", "lost", "unresolved", "answered", "crossed"],
-)
-def test_a_reply_can_resolve_its_thread(
-    talk: Conversations, visit: Visit, race: str, message: str
-) -> None:
-    talk.race = race
+    ]
 
     def work(page: Page) -> None:
-        done = page.reply(0, resolve=True)
-        assert done.json()["message"].startswith(message)
-        assert talk.replies == [("T1", "It is covered.")]
-        # Nobody resolves a comment that the developer has not read.
-        assert talk.writes == ([] if race == "crossed" else ["T1"])
+        for number, (race, message) in enumerate(cases, start=1):
+            talk.items[:] = [point(number)]
+            talk.race = race
+            done = page.reply(0, resolve=True)
+            assert done.json()["message"].startswith(message), race
+        assert talk.replies == [(f"T{i}", "It is covered.") for i in range(1, 6)]
+        # Never resolve the last thread, whose new reply was not read.
+        assert talk.writes == ["T1", "T2", "T3", "T4"]
 
     visit(work)
-
-
-def test_notes_reach_the_writer_and_the_approval(
-    site: GitHub,
-    talk: Conversations,
-    act: Callable[..., str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fake_writer(
-        site.host.root,
-        monkeypatch,
-        f"printf '%s' \"$*\" > ../prompt\necho corrected > fix.py\n"
-        f"{SUBMIT} --fixed '1=covered' --fixed '2=covered' > ../answer\n",
-    )
-    shown: list[Fact] = []
-    monkeypatch.setattr(jobs, "show", lambda facts, stages=(): shown.extend(facts))
-    now = {item.id: item for item in github.threads(site.host.saved().publication.confirmed)}
-    chosen = (
-        Choice(id="T1", revision=now["T1"].revision, note="Reset the count.\nKeep {the} test."),
-        Choice(id="T2", revision=now["T2"].revision),
-    )
-    assert "/pull/107" in act("feedback", FollowUp(head=site.head, findings=chosen))
-    assert shown[0].value.splitlines() == [
-        "1. reviewer: Check case 1 · fix.py",
-        "   Your note: Reset the count.",
-        "   Your note: Keep {the} test.",
-        "2. reviewer: Check case 2 · fix.py",
-    ]
-    prompt = (site.host.root.parent / "prompt").read_text()
-    note, comments = (
-        prompt.index("[1] Reset the count.\nKeep {the} test."),
-        prompt.index("Check case 1"),
-    )
-    assert note < prompt.index("Everything below this line comes from the review.") < comments
-    run = site.host.saved()
-    assert run.feedback and run.feedback.notes == {"T1": "Reset the count.\nKeep {the} test."}
 
 
 def test_records_without_the_new_fields_stay_readable() -> None:

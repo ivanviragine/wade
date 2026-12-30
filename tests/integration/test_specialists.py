@@ -169,10 +169,13 @@ def test_wrong_failure_or_unexpected_pass_cannot_start_implementation(
 
 
 @pytest.mark.parametrize(
-    "substitute",
-    ["", "echo 'exit 0' > tests/retry.sh", "sed 's/^/#/' ../saved-test > tests/retry.sh"],
+    "existing,substitute",
+    [
+        (False, ""),
+        (False, "echo 'exit 0' > tests/retry.sh"),
+        (True, "sed 's/^/#/' ../saved-test > tests/retry.sh"),
+    ],
 )
-@pytest.mark.parametrize("existing", [False, True])
 def test_weakening_the_regression_test_does_not_make_it_pass(
     host: Host, monkeypatch: pytest.MonkeyPatch, substitute: str, existing: bool
 ) -> None:

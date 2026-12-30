@@ -363,8 +363,9 @@ def test_chosen_feedback_reaches_the_writer_and_resolves_only_allowed_threads(
     assert not found.remaining and not found.reviewers  # The one round is spent.
     assert "saved" not in found.model_dump_json()
     one, two, _ = found.items
+    note = "Reset the count.\nKeep {the} test."
     chosen = (
-        Choice(id=one.id, revision=one.revision, resolve=True),
+        Choice(id=one.id, revision=one.revision, note=note, resolve=True),
         Choice(id=two.id, revision=two.revision),
     )
     follow = FollowUp(head=found.head, findings=chosen)
@@ -393,14 +394,19 @@ echo corrected > fix.py
     # The question sits beside the numbered findings and nothing that was left out.
     assert shown[0].label == "Findings" and shown[0].value.splitlines() == [
         "1. reviewer: Check case 1 · fix.py · resolve the thread after a verified fix",
+        "   Your note: Reset the count.",
+        "   Your note: Keep {the} test.",
         "2. reviewer: Check case 2 · fix.py",
     ]
     prompt = (site.host.root.parent / "prompt").read_text()
-    assert "Check case 1" in prompt and "Check case 3" not in prompt
+    boundary = prompt.index("Everything below this line comes from the review.")
+    assert prompt.index("[1] " + note) < boundary < prompt.index("Check case 1")
+    assert "Check case 3" not in prompt and "/pull/107" in message
     run = site.host.saved()
     assert run.id != first.id and run.phase == "published" and run.head == site.head
     assert talk.writes == ["T1"] and "resolved" in message
     assert run.feedback and run.feedback.outcomes == {"T1": "resolved", "T2": "open"}
+    assert run.feedback.notes == {"T1": note}
 
 
 def test_more_work_continues_the_pr_in_the_developers_words(

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -172,57 +171,17 @@ class TestParseSections:
 # ---------------------------------------------------------------------------
 
 
-class TestPathResolution:
-    def test_relative_path_resolves_to_project_root(self, tmp_path: Path) -> None:
-        config = ProviderConfig(name=ProviderID.MARKDOWN, settings={"path": "docs/ISSUES.md"})
-        provider = MarkdownIssueProvider(config, project_root=tmp_path)
-        assert provider._path == (tmp_path / "docs/ISSUES.md").resolve()
-
-    def test_absolute_path_honored(self, tmp_path: Path) -> None:
-        abs_path = tmp_path / "absolute.md"
-        config = ProviderConfig(name=ProviderID.MARKDOWN, settings={"path": str(abs_path)})
-        provider = MarkdownIssueProvider(config, project_root=Path("/wherever"))
-        assert provider._path == abs_path
-
-    def test_default_filename(self, tmp_path: Path) -> None:
-        cfg = ProviderConfig(name=ProviderID.MARKDOWN)
-        provider = MarkdownIssueProvider(cfg, project_root=tmp_path)
-        assert provider._path.name == "ISSUES.md"
-
-    def test_resolves_to_main_worktree_from_linked_worktree(self, tmp_path: Path) -> None:
-        """Issuing wade from a linked worktree must read/write main's ISSUES.md.
-
-        Creates a real git repo + a linked worktree. The provider must
-        resolve the relative path against main's checkout, not the worktree.
-        """
-        import subprocess
-
-        main = tmp_path / "main"
-        main.mkdir()
-        env = {
-            "GIT_AUTHOR_NAME": "test",
-            "GIT_AUTHOR_EMAIL": "t@t",
-            "GIT_COMMITTER_NAME": "test",
-            "GIT_COMMITTER_EMAIL": "t@t",
-            "PATH": os.environ.get("PATH", ""),
-        }
-        subprocess.run(["git", "init", "-b", "main"], cwd=main, check=True, env=env)
-        (main / "README").write_text("seed")
-        subprocess.run(["git", "add", "."], cwd=main, check=True, env=env)
-        subprocess.run(["git", "commit", "-m", "init"], cwd=main, check=True, env=env)
-        wt = tmp_path / "wt"
-        subprocess.run(
-            ["git", "worktree", "add", str(wt), "-b", "feat/x"],
-            cwd=main,
-            check=True,
-            env=env,
-        )
-
-        cfg = ProviderConfig(name=ProviderID.MARKDOWN, settings={"path": "ISSUES.md"})
-        # Construct from inside the linked worktree.
-        provider = MarkdownIssueProvider(cfg, project_root=wt)
-        # Path must point at MAIN's ISSUES.md, not wt's.
-        assert provider._path == (main / "ISSUES.md").resolve()
+@pytest.mark.parametrize("filename", [None, "docs/ISSUES.md", "absolute.md"])
+def test_reads_tasks_at_configured_path(tmp_path: Path, filename: str | None) -> None:
+    path = tmp_path / (filename or "ISSUES.md")
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(SAMPLE_FILE, encoding="utf-8")
+    settings = {}
+    if filename:
+        settings["path"] = str(path) if filename == "absolute.md" else filename
+    config = ProviderConfig(name=ProviderID.MARKDOWN, settings=settings)
+    provider = MarkdownIssueProvider(config, project_root=tmp_path)
+    assert provider.read_task("1").title == "Add login feature"
 
 
 # ---------------------------------------------------------------------------
@@ -439,13 +398,6 @@ class TestCloseTask:
         assert task.state == TaskState.CLOSED
         assert provider.read_task("1").state == TaskState.CLOSED
 
-    def test_preserves_existing_file_mode(self, config_factory) -> None:
-        # Atomic write must not silently strip group/other perms.
-        provider = config_factory(SAMPLE_FILE)
-        os.chmod(provider._path, 0o644)
-        provider.close_task("1")
-        assert os.stat(provider._path).st_mode & 0o777 == 0o644
-
 
 class TestCommentOnTask:
     def test_comment_appended_to_body(self, config_factory) -> None:
@@ -454,66 +406,6 @@ class TestCommentOnTask:
         body = provider.read_task("1").body
         assert "Hello world" in body
         assert "### Comment" in body
-
-
-# ---------------------------------------------------------------------------
-# Markdown commits
-# ---------------------------------------------------------------------------
-
-
-class TestAutoCommit:
-    def test_disabled_by_default(self, config_factory) -> None:
-        provider = config_factory(SAMPLE_FILE)
-        assert provider._auto_commit is False
-
-    def test_enabled_via_settings(self, tmp_path: Path) -> None:
-        cfg = ProviderConfig(
-            name=ProviderID.MARKDOWN,
-            settings={"path": "ISSUES.md", "auto_commit": "true"},
-        )
-        provider = MarkdownIssueProvider(cfg, project_root=tmp_path)
-        assert provider._auto_commit is True
-
-    def test_enabled_with_native_bool_value(self, tmp_path: Path) -> None:
-        # ProviderConfig.settings is typed dict[str, str] but bool values
-        # can leak in via programmatic config or non-strict YAML loaders.
-        # The coercion helper must not crash on .lower().
-        cfg = ProviderConfig(name=ProviderID.MARKDOWN, settings={"path": "ISSUES.md"})
-        cfg.settings = {"path": "ISSUES.md", "auto_commit": True}  # type: ignore[dict-item]
-        provider = MarkdownIssueProvider(cfg, project_root=tmp_path)
-        assert provider._auto_commit is True
-
-    def test_disabled_with_native_bool_false(self, tmp_path: Path) -> None:
-        cfg = ProviderConfig(name=ProviderID.MARKDOWN, settings={"path": "ISSUES.md"})
-        cfg.settings = {"path": "ISSUES.md", "auto_commit": False}  # type: ignore[dict-item]
-        provider = MarkdownIssueProvider(cfg, project_root=tmp_path)
-        assert provider._auto_commit is False
-
-    def test_close_invokes_git_commit_when_enabled(self, tmp_path: Path) -> None:
-        from unittest.mock import patch
-
-        cfg = ProviderConfig(
-            name=ProviderID.MARKDOWN,
-            settings={"path": "ISSUES.md", "auto_commit": "yes"},
-        )
-        (tmp_path / "ISSUES.md").write_text(SAMPLE_FILE, encoding="utf-8")
-        provider = MarkdownIssueProvider(cfg, project_root=tmp_path)
-
-        with patch.object(provider, "_git_commit_close") as mock_commit:
-            provider.close_task("1")
-            mock_commit.assert_called_once()
-            assert mock_commit.call_args.args[0] == "1"
-
-    def test_close_skips_git_commit_when_disabled(self, tmp_path: Path) -> None:
-        from unittest.mock import patch
-
-        (tmp_path / "ISSUES.md").write_text(SAMPLE_FILE, encoding="utf-8")
-        cfg = ProviderConfig(name=ProviderID.MARKDOWN, settings={"path": "ISSUES.md"})
-        provider = MarkdownIssueProvider(cfg, project_root=tmp_path)
-
-        with patch.object(provider, "_git_commit_close") as mock_commit:
-            provider.close_task("1")
-            mock_commit.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

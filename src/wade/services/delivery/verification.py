@@ -253,7 +253,11 @@ def rules_changed(run: Run, paths: tuple[str, ...]) -> Reply | None:
 
 
 def ensure_current(run: Run) -> None:
-    if delivery_work.clean(run) != run.head or candidate.fingerprint(run) != run.fingerprint:
+    state = candidate.inspect(run)
+    if (
+        delivery_work.clean_head(state) != run.head
+        or candidate.snapshot_fingerprint(state) != run.fingerprint
+    ):
         raise DeliveryError(
             "The checkout changed during verification. Inspect the changes before resuming."
         )

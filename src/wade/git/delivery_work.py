@@ -10,6 +10,7 @@ from wade.git import candidate
 from wade.git.checkout import _read, _read_bytes, parse_origin_repository
 from wade.git.repo import GitError, git_environment
 from wade.git.sync import get_conflicted_files
+from wade.models.continuity import Snapshot
 from wade.models.run import Run
 
 
@@ -178,11 +179,16 @@ def gitlinks(root: Path, base: str, head: str) -> tuple[str, ...]:
     return tuple(links)
 
 
-def clean(run: Run) -> str:
-    state = candidate.inspect(run)
+def clean_head(state: Snapshot) -> str:
     if not state.checkout.head or state.changes:
-        raise GitError(f"Worktree changed in {run.checkout}. Review the edits before continuing.")
+        raise GitError(
+            f"Worktree changed in {state.checkout.path}. Review the edits before continuing."
+        )
     return state.checkout.head
+
+
+def clean(run: Run) -> str:
+    return clean_head(candidate.inspect(run))
 
 
 def commit(
@@ -238,10 +244,7 @@ def commit(
             f"{exc} Inspect the staged work in {root}. The previous index is saved at {ref}/index."
         ) from exc
     result = clean(run)
-    if (
-        _git(root, "rev-parse", result + "^{tree}") != tree
-        or _git(root, "rev-parse", result + "^") != head
-    ):
+    if _git(root, "rev-parse", result + "^{tree}", result + "^").splitlines() != [tree, head]:
         raise GitError(
             "A hook changed the candidate. Inspect the resulting commit before continuing."
         )

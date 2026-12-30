@@ -430,43 +430,49 @@ def test_publication_rechecks_the_approved_targets_before_first_creation(
     assert not saved(host).publication and not host.mutations
 
 
-@pytest.mark.parametrize(
-    "change", ["head", "changed_base", "body", "draft", "closed", "new_pr", "during_approval"]
-)
-def test_implementation_requires_the_original_planning_draft(host: Host, change: str) -> None:
+def test_implementation_requires_the_original_planning_draft(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert "Published" in invoke("plan", "--issue", "42", "--from", file(host), "--drafts")
     host.prompt.reset_mock()
-    if change == "head":
-        repo = host.root
-        git(repo, "fetch", "origin", "wade/42")
-        new = git(
-            repo, "commit-tree", "FETCH_HEAD^{tree}", "-p", "FETCH_HEAD", "-m", "Someone else"
-        )
-        git(repo, "push", "origin", new + ":refs/heads/wade/42")
-    elif change == "changed_base":
-        host.pull["baseRefName"] = "trunk"
-    elif change == "body":
-        host.pull["body"] = "Changed plan"
-    elif change == "draft":
+    # Each failed preview leaves the same draft available for the next read.
+    for field, value in (
+        ("baseRefName", "trunk"),
+        ("body", "Changed plan"),
+        ("isDraft", False),
+        ("id", "new"),
+        ("state", "CLOSED"),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setitem(host.pull, field, value)
+            output = invoke("implement", "42", code=1)
+            assert "draft" in output or "GitHub returned" in output, field
+            host.prompt.assert_not_called()
+            assert not records.history(host.root / ".git"), field
+
+    def change_draft(*args: object) -> bool:
         host.pull["isDraft"] = False
-    elif change == "new_pr":
-        host.pull["id"] = "new"
-    elif change == "closed":
-        host.pull["state"] = "CLOSED"
-    else:
+        return True
 
-        def change_draft(*args: object) -> bool:
-            host.pull["isDraft"] = False
-            return True
-
-        host.prompt.side_effect = change_draft
+    host.prompt.side_effect = change_draft
     output = invoke("implement", "42", code=1)
-    if change == "during_approval":
-        assert "The PR changed head, destination or state" in output
-    else:
-        assert "draft" in output or "GitHub returned" in output
+    assert "The PR changed head, destination or state" in output
+    host.prompt.assert_called_once()
     assert not records.history(host.root / ".git")
-    assert host.prompt.call_count == int(change == "during_approval")
+    assert host.mutations == ["createPullRequest"]
+
+
+def test_implementation_rejects_a_new_commit_on_the_planning_draft(host: Host) -> None:
+    assert "Published" in invoke("plan", "--issue", "42", "--from", file(host), "--drafts")
+    host.prompt.reset_mock()
+    repo = host.root
+    git(repo, "fetch", "origin", "wade/42")
+    new = git(repo, "commit-tree", "FETCH_HEAD^{tree}", "-p", "FETCH_HEAD", "-m", "Someone else")
+    git(repo, "push", "origin", new + ":refs/heads/wade/42")
+    output = invoke("implement", "42", code=1)
+    assert "draft" in output or "GitHub returned" in output
+    assert not records.history(host.root / ".git")
+    host.prompt.assert_not_called()
     assert host.mutations == ["createPullRequest"]
 
 

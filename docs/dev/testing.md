@@ -21,6 +21,10 @@ checks and CI exercise the same entry points.
 | `./scripts/check-all.sh` | Release metadata, the default suite and static checks |
 | `./scripts/check-package.sh` | Build both formats, compare bundled assets and check clean installs |
 
+The default suite and `./scripts/test.sh tests/integration/` use up to eight
+pytest workers. Use `./scripts/test.sh tests/` for a serial run. The unit,
+browser, live and focused commands stay serial.
+
 Use `./scripts/test.sh PATH -k expression --tb=short` to narrow a failure.
 The CI matrix runs Python 3.11, 3.12 and 3.13. A focused local run does
 not replace the other lanes.

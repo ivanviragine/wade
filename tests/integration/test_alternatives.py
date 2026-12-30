@@ -132,14 +132,11 @@ def test_parallel_proposals_share_one_start_and_only_b_is_published(
     assert pick.call_count == 1 and host.prompt.call_count == 1
 
 
-@pytest.mark.parametrize("test_first", [False, True])
 def test_only_the_selected_changes_run_commit_hooks_in_the_prepared_checkout(
-    site: test_pr_coordination.GitHub, monkeypatch: pytest.MonkeyPatch, test_first: bool
+    site: test_pr_coordination.GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host = site.host
-    settings = SETTINGS
-    if test_first:
-        settings = settings.replace("      planning:", "      test_writer: codex\n      planning:")
+    settings = SETTINGS.replace("      planning:", "      test_writer: codex\n      planning:")
     setup(host, monkeypatch, settings)
 
     def ask(req: api.AskRequest, *, cancel: threading.Event | None = None) -> api.AskResult:

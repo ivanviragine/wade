@@ -1497,28 +1497,43 @@ def test_a_removed_checkout_leaves_only_the_work_it_did(
     assert [c["location"]["head"] for c in kept["commits"]] == [commits["kept"]]
 
 
-@pytest.mark.parametrize(
-    ("change", "ready"),
-    [
-        ({}, True),
-        ({"reviewDecision": None}, False),
-        ({"reviewDecision": "REVIEW_REQUIRED"}, False),
-        ({"mergeStateStatus": "BLOCKED"}, False),
-        ({"mergeStateStatus": "UNKNOWN"}, False),
-        ({"isDraft": True}, False),
-        ({"viewerDidAuthor": False}, False),
-        ({"reviewThreads": {"nodes": [{"isResolved": False, "isOutdated": False}]}}, False),
-    ],
-)
-def test_an_approved_pr_is_suggested_for_merging(
-    project: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], ready: bool
+def test_only_an_approved_mergeable_pr_is_suggested(
+    project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     git("remote", "add", "origin", ORIGIN)
     cli("repo", "add", "--as", "client")
-    approved = {"reviewDecision": "APPROVED", "mergeStateStatus": "CLEAN"}
-    github(monkeypatch, [pull(**{**approved, **change})])
-    reasons = [a["reason"] for a in result("status")["attention"]]
-    assert ("PR #107 is ready to merge" in reasons) == ready
+    approved = pull(reviewDecision="APPROVED", mergeStateStatus="CLEAN")
+    blocked = [
+        {"reviewDecision": None},
+        {"reviewDecision": "REVIEW_REQUIRED"},
+        {"mergeStateStatus": "BLOCKED"},
+        {"mergeStateStatus": "UNKNOWN"},
+        {"isDraft": True},
+        {"viewerDidAuthor": False},
+        {"reviewThreads": {"nodes": [{"isResolved": False, "isOutdated": False}]}},
+    ]
+    rows = [approved]
+    for number, change in enumerate(blocked, start=108):
+        # Keep the other author's PR visible so the merge decision is exercised.
+        if change.get("viewerDidAuthor") is False:
+            change["reviews"] = {"nodes": [review(number, submitted=datetime.now(UTC), mine=True)]}
+        rows.append(
+            {
+                **approved,
+                "id": f"pr-{number}",
+                "number": number,
+                "url": f"{ORIGIN}/pull/{number}",
+                "headRefName": f"feature/{number}",
+                **change,
+            }
+        )
+    github(monkeypatch, rows)
+    view = result("status")
+    assert {p["key"]["number"] for work in view["work"] for p in work["pulls"]} == {
+        row["number"] for row in rows
+    }
+    reasons = [a["reason"] for a in view["attention"]]
+    assert [r for r in reasons if "is ready to merge" in r] == ["PR #107 is ready to merge"]
 
 
 def test_an_offline_copy_read_for_a_later_day_says_so(

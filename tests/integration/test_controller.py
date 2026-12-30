@@ -344,12 +344,16 @@ def test_interrupted_setup_needs_approval_only_for_incomplete_command(
     assert (parent / "second.log").read_text() == "ran\nran\n"
 
 
-@pytest.mark.parametrize(
-    "problem", ["prose", "wrong-tool", "denied", "timeout", "invalid", "blank", None]
-)
 def test_crossby_structured_review_has_one_attempt_per_call(
-    run: Run, monkeypatch: pytest.MonkeyPatch, problem: str | None
+    run: Run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    ready(run)
+    for problem in ("prose", "wrong-tool", "denied", "timeout", "invalid", "blank", None):
+        check_review_attempt(run, monkeypatch, problem)
+
+
+def check_review_attempt(run: Run, monkeypatch: pytest.MonkeyPatch, problem: str | None) -> None:
+    before = len(run.attempts)
     data = PASS.model_dump(mode="json")
     if problem == "invalid":
         data["findings"] = [{"description": "x", "paths": [], "blocking": "true"}]
@@ -377,7 +381,6 @@ def test_crossby_structured_review_has_one_attempt_per_call(
     monkeypatch.setattr(api, "ask", call)
     usage = Mock()
     monkeypatch.setattr(api, "record_usage_attempt", usage)
-    ready(run)
     person = run.preview.recipe.writer
 
     def review() -> Assessment:
@@ -394,7 +397,9 @@ def test_crossby_structured_review_has_one_attempt_per_call(
         api.RestrictionChannel.FILE_EDITS,
         api.RestrictionChannel.SHELL_WRITES,
     }
-    (attempt,) = records.load(run.common, run.id).attempts
+    attempts = records.load(run.common, run.id).attempts
+    assert len(attempts) == before + 1, problem
+    attempt = attempts[-1]
     assert (attempt.outcome == "succeeded") == (problem in (None, "denied"))
     assert attempt.round == 1 and not attempt.focused and attempt.finished
     assert attempt.usage and attempt.usage.total_tokens == 20

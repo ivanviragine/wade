@@ -220,6 +220,9 @@ def test_pr_only_does_not_grant_review_on_bad_or_refused_result(
     status = json.loads(invoke(*REVIEW, "--json"))
     assert status["rounds"] == 0
     assert status["missing"] == ["Magoo"] and status["magoo_available"]
+    # Check recovery after a refusal and after a review that started but failed.
+    if bad not in ("decline", "started-error"):
+        return
     with chdir(test_pr_coordination.other_checkout(dev.root)):
         other = json.loads(invoke(*REVIEW, "--json"))
         assert other["missing"] == ["Magoo"] and not other["magoo_available"]

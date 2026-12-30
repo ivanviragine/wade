@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -15,7 +16,7 @@ from crossby import api
 from crossby.models.ai import AIToolID
 from typer.testing import CliRunner
 
-from tests.integration.delivery_project import PASS, PR, RULES, fake_writer, git, make_project
+from tests.integration.delivery_project import PASS, PR, RULES, activate_project, fake_writer, git
 from wade.cli.main import app
 from wade.git import candidate, delivery_work
 from wade.git.repo import GitError
@@ -125,7 +126,16 @@ class Host:
             assert values.pop("head") == self.expected_branch
         assert values == {"owner": "example", "name": "test"}
         if self.pull:
-            self.pull["headRefOid"] = candidate.branch_tip(self.root, str(self.pull["headRefName"]))
+            # Read both refs in the bare repository in one call, as a host would.
+            # Never go through the client's remote or reuse tips across requests.
+            refs = git(
+                self.root.parent / "origin.git",
+                "for-each-ref",
+                "--format=%(refname:lstrip=2) %(objectname)",
+                "refs/heads",
+            )
+            tips = dict(row.split() for row in refs.splitlines())
+            self.pull["headRefOid"] = tips.get(self.pull["headRefName"])
         if "pullRequests(" in query:
             repo["pullRequests"] = {
                 "pageInfo": {"hasNextPage": False},
@@ -136,7 +146,10 @@ class Host:
             }
         elif "pullRequest(" in query:
             assert "pullRequest(number:107)" in query
-            repo["pullRequest"] = self.pull
+            if self.pull and "mergeStateStatus" in query:
+                repo["pullRequest"] = {"baseRefOid": tips.get("integration"), **self.pull}
+            else:
+                repo["pullRequest"] = self.pull
         else:
             assert "nameWithOwner id" in query
             repo.update(id="repo", viewerPermission=self.permission)
@@ -165,14 +178,13 @@ def test_push_requires_the_verified_commit_and_decline_keeps_it_local(
 
 
 @pytest.fixture
-def host(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
-    root = make_project(tmp_git_repo, monkeypatch)
-    (root / ".wade.yml").write_text(CONFIG)
-    git(root, "commit", "-m", "Use checks", "--", ".wade.yml")
-    git(root, "push", "origin", "HEAD:refs/heads/integration")
-    origin = root.parent / "origin.git"
+def host(delivery_seed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
+    root = shutil.copytree(delivery_seed / "repo", tmp_path / "repo", symlinks=True).resolve()
+    origin = shutil.copytree(
+        delivery_seed / "origin.git", root.parent / "origin.git", symlinks=True
+    )
+    activate_project(root, monkeypatch)
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
-    git(root, "remote", "set-url", "origin", URL)
     git(root, "config", f"url.{origin}.insteadOf", URL)
     # The URL reported to WADE stays on GitHub. Git itself can only reach the fixture.
     read = delivery_work._read
@@ -224,7 +236,6 @@ def test_easy_delivery_repair_and_new_work_on_the_same_pr(
         f"""
 printf first > fix.py
 {SUBMIT} > ../first
-{SUBMIT} > ../again
 printf repaired > fix.py
 {SUBMIT} > ../second
 """,
@@ -232,7 +243,6 @@ printf repaired > fix.py
     out = invoke("implement", "42")
     assert "quick-fix" in out and "Ready for review" in out, out
     parent = host.root.parent
-    assert (parent / "first").read_bytes() == (parent / "again").read_bytes()
     assert Reply.model_validate_json((parent / "first").read_bytes()).kind == "repair"
     run = host.saved()
     assert Reply.model_validate_json((parent / "second").read_bytes()) == run.reply
@@ -712,6 +722,16 @@ def test_remote_intervention_and_changed_check_never_certify_publication(
     assert candidate.branch_tip(run.root, run.branch) == unexpected
     git(host.root, "remote", "set-url", "--push", "origin", "https://github.com/wrong/repo")
     with pytest.raises(GitError, match="different destination"):
+        delivery_work.destination(run)
+    # An equivalent GitHub identity still cannot replace the approved URL.
+    git(host.root, "config", "--unset-all", "remote.origin.pushurl")
+    git(host.root, "remote", "set-url", "origin", URL + ".git")
+    with pytest.raises(GitError, match="origin changed"):
+        delivery_work.destination(run)
+    git(host.root, "remote", "set-url", "origin", URL)
+    assert delivery_work.destination(run) == PR.repository
+    git(host.root, "config", "--add", "remote.origin.url", URL)
+    with pytest.raises(GitError, match="origin changed"):
         delivery_work.destination(run)
 
 

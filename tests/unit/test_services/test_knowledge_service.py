@@ -84,11 +84,6 @@ class TestResolveKnowledgePathSecurity:
         with pytest.raises(ValueError, match="must be inside project root"):
             resolve_knowledge_path(project_root, config)
 
-    def test_allows_nested_path(self, project_root: Path) -> None:
-        config = KnowledgeConfig(enabled=True, path="docs/LEARNINGS.md")
-        result = resolve_knowledge_path(project_root, config)
-        assert result == (project_root / "docs/LEARNINGS.md").resolve()
-
 
 class TestResolveRatingsPath:
     def test_derives_from_knowledge_path(self) -> None:

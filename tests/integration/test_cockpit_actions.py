@@ -31,7 +31,7 @@ host = test_delivery_status.host
 
 @contextmanager
 def browser(server: CockpitServer) -> Iterator[httpx.Client]:
-    thread = threading.Thread(target=server.serve_forever)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
     thread.start()
     try:
         with httpx.Client(

@@ -126,26 +126,18 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
             },
         )
 
+    # The argv checks cover every installed command. Exercise the pinned
+    # interpreter on each host, including a state change and an offline read.
     invoke_skill(".agents", "", "link", "001")
     started = json.loads(invoke_skill(".cursor", "", "start", "--json", "--", "001"))
     assert started["task"]["key"]["task_id"] == "001"
-    assert "paused" in invoke_skill(".agents", "", "reminders", "pause")
-    assert "resumed" in invoke_skill(".claude", "", "reminders", "resume")
-    invoke_skill(".agents", "", "park", "--next", "Check retry")
+    cli("park", "--next", "Check retry")
     cli("activity", "off")
     assert len(list(home.glob(".*/skills/wade*/SKILL.md"))) == 18
+    assert "Check retry" in invoke_skill(".claude", "", "resume", "001")
     assert facts(invoke_skill(".agents", "ask", "--offline")) == facts(
         cli("ask", "--json", "--offline")
     )
-    assert "Check retry" in invoke_skill(".claude", "", "resume", "001")
-    for host, intent in (
-        (".cursor", "status"),
-        (".claude", "today"),
-        (".agents", "next"),
-        (".cursor", "standup"),
-    ):
-        actual = invoke_skill(host, intent, "--offline", "--json")
-        assert facts(actual) == facts(cli(intent, "--offline", "--json"))
     assert git(root, "status", "--porcelain") == before
 
 

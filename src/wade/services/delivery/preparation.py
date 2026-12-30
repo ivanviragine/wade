@@ -11,8 +11,8 @@ from crossby.config.skills import SKILLS_DIR
 
 from wade.config.recipes import resolve_recipe
 from wade.git import adoption, candidate
-from wade.git.checkout import checkout_locations, origin_repository, primary_checkout, snapshot
-from wade.git.delivery import committed_file, origin_fingerprint
+from wade.git.checkout import primary_locations, snapshot
+from wade.git.delivery import committed_file, origin_identity
 from wade.models.recipe import AcceptedPlan, DeliveryTarget, Preview, ResolvedRecipe, ReviewChoice
 from wade.models.run import Authorization, Run
 from wade.models.skill import SkillRef, SkillSource
@@ -63,8 +63,8 @@ def methods(root: Path, request: Preview) -> dict[str, str]:
 
 
 def propose(path: Path, request: Preview) -> Run:
-    root = primary_checkout(path)
-    _, common = checkout_locations(root)
+    root, common = primary_locations(path)
+    origin, repository = origin_identity(root)
     token = encode_task_id(request.task.id)
     return Run(
         root=root,
@@ -72,8 +72,8 @@ def propose(path: Path, request: Preview) -> Run:
         checkout=root.parent / f"{root.name}-wade-{token}",
         branch=f"wade/{token}",
         start=request.target.revision,
-        origin=origin_fingerprint(root),
-        repository=origin_repository(root),
+        origin=origin,
+        repository=repository,
         preview=request,
         methods=methods(root, request),
     )
@@ -417,9 +417,9 @@ def authorize(run: Run, continuation: str) -> bool:
 
 def prepare(run: Run) -> None:
     if not run.prepared:
-        candidate.prepare(run)
+        initial = candidate.prepare(run)
         run.prepared = True
-        run.fingerprint = candidate.fingerprint(run)
+        run.fingerprint = candidate.snapshot_fingerprint(initial)
         records.save(run)
     candidate.inspect(run)
     if run.setup_completed is None:
