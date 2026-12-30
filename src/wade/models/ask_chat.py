@@ -15,7 +15,7 @@ from wade.models.defaults import Starter
 from wade.models.recipe import Settings
 from wade.models.repo_groups import Key
 from wade.models.task import Complexity
-from wade.models.task_creation import TaskDraft
+from wade.models.task_creation import TaskContents
 
 
 class Page(Settings):
@@ -36,7 +36,7 @@ class Exchange(Settings):
     answer: str = Field(max_length=16000)
 
 
-class Draft(TaskDraft):
+class Draft(TaskContents):
     # The developer can ask for a title having entered only a description.
     title: str = Field(max_length=256)
     project: Alias | Literal["@wade"] | None

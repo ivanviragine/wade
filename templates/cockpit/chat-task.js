@@ -2,6 +2,7 @@
 import {request} from "./api.js";
 import {$, action, area, copyButton, div, el, factList, field, icon, muted, select, span, status, tag, textField} from "./dom.js";
 import {observeJob, questionForm} from "./jobs.js";
+import {assigneeField, assignmentDraft} from "./launch.js";
 import {prose} from "./rich.js";
 import {placeOptions} from "./scope.js";
 import {repositories, repoMark, state} from "./state.js";
@@ -10,6 +11,7 @@ export function taskCard(changed, created) {
   const host = $("#chat-draft");
   const note = status();
   let draft = null;
+  let assignment = {};
   let mark = null;
   let destinationChosen = false;
   let editing = false;
@@ -22,7 +24,10 @@ export function taskCard(changed, created) {
   function set(value, edit = false, binding = repoMark(value?.project)) {
     // A follow-up can rewrite the text. Only the developer can change their own selection.
     if (value && draft && destinationChosen) value.project = draft.project;
-    else mark = binding;
+    else {
+      if (!value || value.project !== draft?.project || binding !== mark) assignment = {};
+      mark = binding;
+    }
     if (!value) destinationChosen = false;
     draft = value;
     editing = edit;
@@ -51,6 +56,7 @@ export function taskCard(changed, created) {
           draw();
           return;
         }
+        assignment = {};
         draft.project = value || null;
         mark = choices.get(value) || null;
         destinationChosen = true;
@@ -83,6 +89,7 @@ export function taskCard(changed, created) {
     }, editing ? "Preview" : "Edit");
     form = el("fieldset", "plan-fields", div("between", span("eyebrow", icon("task"), "Task draft"), edit),
       ...parts, field("Destination", picker),
+      !report && !stale && assigneeField(draft.project, mark, assignment),
       report && el("p", "gap", "Remove private details first. Opening the form sends the title, description and WADE version to GitHub. Submit the public report there."),
       !report && !names().length && muted("Register a repository to create a task here."),
       state.data?.offline && muted("Run wade ui online to create tasks."),
@@ -125,7 +132,7 @@ export function taskCard(changed, created) {
     note.className = "muted";
     note.textContent = "Checking the destination…";
     try {
-      const result = await request("tasks", {action: "create", project, mark, draft: contents});
+      const result = await request("tasks", {action: "create", project, mark, draft: {...contents, ...assignmentDraft(assignment)}});
       if (!result.job) {
         note.replaceChildren(el("p", "", result.message), copyButton(result.command, "Copy command"));
         finished();

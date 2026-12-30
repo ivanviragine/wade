@@ -14,6 +14,27 @@ import {repoMark, state} from "./state.js";
 const problem = error => error.cause === "workflow" ? error.message
   : "WADE did not confirm this. Refresh before trying again.";
 
+// User choices stay in the tab, separate from any text sent to the assistant.
+export const userIds = text => text.trim() ? text.split(",").map(id => id.trim()) : [];
+export const assignmentDraft = choice => choice.clear ? {assignees: []}
+  : choice.users?.trim() ? {assignees: userIds(choice.users)} : {};
+
+export function assigneeField(project, mark, choice) {
+  const box = div("stack");
+  box.hidden = true;
+  if (project && mark && project !== "@wade" && state.data && !state.data.offline && mark === repoMark(project)) {
+    request("tasks", {action: "options", project, mark}).then(options => {
+      if (!options.assignment) return;
+      const users = textField(choice.users || "", value => { choice.users = value; }, "me");
+      users.disabled = Boolean(choice.clear);
+      box.append(field("Assignees", users, "Defaults to me. Separate ClickUp user IDs with commas."),
+        check(Boolean(choice.clear), on => { choice.clear = on; users.disabled = on; }, "Leave unassigned"));
+      box.hidden = false;
+    }, () => {}); // The creation job always shows the actual destination and assignees.
+  }
+  return box;
+}
+
 // WADE checks the request and opens the action, or hands over the command to run yourself.
 export async function begin(route, payload, form, output, kept) {
   let sent = false;

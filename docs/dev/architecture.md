@@ -140,6 +140,13 @@ tracker reads to answer follow-ups. `project_tasks.project` verifies the
 registered primary checkout for `--repo` before using that connection.
 Unscoped task reads and delivery retain their project settings.
 
+For individual ClickUp tasks, `project_tasks` resolves `me` through the project
+tracker. A creation preview covers the requested selectors and their resolved
+user IDs. The Tasks job takes assignment edits from private material for a
+server-selected task. It asks for approval of the before and after lists,
+rechecks the task under the status lock, writes the difference and verifies
+the resulting membership. The browser keeps its choices outside the AI draft.
+
 `wade config ask` stores a validated tool choice in
 `~/.wade/personal/ask.json`. Without that file it reads `oracle.json`, from
 before the rename. Only an interactive Crossby adapter that

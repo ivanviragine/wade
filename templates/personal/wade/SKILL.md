@@ -13,7 +13,9 @@ Use the developer's checkout. Append the requested arguments to this installed c
 
 To choose work, compare priorities and explore blockers here with the [ask skill](../wade-ask/SKILL.md). Use `ask --json` for its shortlist. Never start a nested assistant. Use `config ask --json` to inspect the personal standalone tool, model and effort. Changing them requires a terminal decision with `config ask --tool TOOL [--model MODEL] [--effort LEVEL]`.
 
-For “file this bug” or “create a task”, follow [Create a task in this conversation](../wade-ask/SKILL.md#create-a-task-in-this-conversation). Use `task create --repo ALIAS --preview --json` with the title and details. Show the exact destination and contents. Wait for the developer's explicit yes to this preview before repeating the exact same title, description and labels with `task create --repo ALIAS --apply ID --json`. If in-tool creation is off, keep the draft and offer browser or terminal approval. Never start delivery or link the branch as part of creation.
+For “file this bug” or “create a task”, follow [Create a task in this conversation](../wade-ask/SKILL.md#create-a-task-in-this-conversation). Use `task create --repo ALIAS --preview --json` with the title and details. For ClickUp, creation defaults to `me`. Use repeated `--assignee ID` or `--unassigned` when requested. Show the exact destination, contents and resolved assignees. Wait for the developer's explicit yes to this preview before repeating the exact same title, description, labels and assignment flags with `task create --repo ALIAS --apply ID --json`. If in-tool creation is off, keep the draft and offer browser or terminal approval. Never start delivery or link the branch as part of creation.
+
+For an existing ClickUp task, offer the developer `task update PAY-142 --assignee 123 --remove-assignee me` in the project checkout, adapting the ID and requested changes. Adding keeps other users. Use `--unassigned` only to clear all users. This requires terminal or Tasks page confirmation. Never use the status-only approval for assignment.
 
 ## Configure a project
 

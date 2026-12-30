@@ -371,6 +371,33 @@ Use the project alias even from another directory. Creation
 always uses the project's configured tracker, including when personal reads
 use a different one. The regular `task create` command still asks in the terminal.
 
+### Assign ClickUp tasks
+
+`wade task create` assigns a new ClickUp task to the account behind the
+project's API token by default. Use `--assignee` to choose one or more people
+instead, or `--unassigned` to leave it open for someone to pick up.
+Supply numeric ClickUp user IDs or `me`. Repeat a flag or separate IDs with commas.
+
+```sh
+wade task create --title "Fix retries" --assignee me,123
+wade task create --title "Triage timeouts" --unassigned
+wade task update PAY-142 --assignee 456 --remove-assignee 123
+wade task update PAY-142 --unassigned
+```
+
+On an existing task, `--assignee` adds people and keeps everyone else.
+Combine it with `--remove-assignee` for a handoff. Use `--unassigned` alone
+to clear all users. Omitting these flags on an update leaves assignments alone.
+Make status changes separately. WADE shows the resolved user IDs for approval
+and reads the task back to verify the change. If a group or missing account
+prevents verification, manage that assignment in ClickUp.
+
+In **New task** or an **Ask WADE** draft, fill in **Assignees** or select
+**Leave unassigned**. For an open task, expand **Change assignees** on the
+task page and select **Review changes**. Confirm the before and after lists.
+These choices apply to individual tasks. Publishing a plan keeps its existing
+assignment behavior.
+
 ### Compare approaches and review a plan with Comitia
 
 For a single installed tool, choose `plan-claude`, `plan-codex` or
