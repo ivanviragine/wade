@@ -87,7 +87,7 @@ def test_accepted_scope_change_forgets_the_cached_repair_but_keeps_the_cost(
     assert host.review.call_count == 2 and host.saved().repairs == 1
 
 
-def test_new_exclusion_on_a_child_base_hides_its_saved_publication(host: Host) -> None:
+def test_checkout_exclusion_on_a_child_hides_its_saved_publication(host: Host) -> None:
     command = test_plan_publication.split(host)
     assert "Published" in invoke(*command)
     plan = test_planning.saved(host)
@@ -100,8 +100,12 @@ def test_new_exclusion_on_a_child_base_hides_its_saved_publication(host: Host) -
     change_base(
         host, ".wade.yml", test_delivery.CONFIG + f"exclude: {{tasks: ['{child.task_id}']}}\n"
     )
-    # The primary checkout still has the old permissions. Only origin/integration changed.
-    (host.root / ".wade.yml").write_text(original)
+    # Local choices still apply when the remote uses different settings.
+    config = host.root / ".wade.yml"
+    excluded = config.read_text()
+    config.write_text(original)
+    assert plan.id in invoke("stats", "--offline", "--json")
+    config.write_text(excluded)
     for args in ((), ("--offline",)):
         result = json.loads(invoke("stats", "--json", *args))
         assert not result["attempts"] and not result["samples"] and not result["comparisons"]

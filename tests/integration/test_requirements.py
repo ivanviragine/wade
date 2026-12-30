@@ -210,7 +210,10 @@ def test_accept_revised_plan_in_place_with_work_preserved(
     assert "parked" in invoke("implement", "42", "--recipe", "feature")
     original = host.saved()
     change_base(host, "policy.md", REVISED)
-    assert "needs review" in invoke("resume", "42")
+    host.prompt.return_value = False
+    assert "Scope left unchanged" in invoke("resume", "42")
+    assert "network failure" in host.prompt.call_args.args[0]
+    host.prompt.return_value = True
     revised = test_planning.file(host, test_planning.PLAN.replace("One retry", "One network retry"))
     invoke("plan", "--issue", "42", "--from", revised)
     fake_writer(host.root, monkeypatch, f'printf %s "$*" > ../prompt\n{SUBMIT} > ../response\n')
@@ -281,8 +284,14 @@ def test_proposal_uses_its_own_base_before_publication(host: Host, drift: bool) 
     publish = ("plan", "--resume", plan.id, "--publish")
     if drift:
         change_base(host, "policy.md", REVISED)
-        assert "network failure" in invoke(*publish, code=1)
+        host.prompt.return_value = False
+        assert "left unchanged" in invoke(*publish, code=1)
+        assert "network failure" in host.prompt.call_args.args[0]
         assert issue_file.read_bytes() == original
+        host.prompt.return_value = True
+        assert "Published" in invoke(*publish)
+        accepted = next(iter(test_planning.saved(host).accepted.values()))
+        assert accepted.requirements[0].content == REVISED
     else:
         assert "Published" in invoke(*publish)
         accepted = next(iter(test_planning.saved(host).accepted.values()))
@@ -307,8 +316,10 @@ def test_exclusions_apply_after_a_plan_was_saved(host: Host) -> None:
     saved = invoke("plan", "--resume", plan.id, "--json")
     assert "Only retry after a timeout" not in saved
     assert plan.requirements[0].version and plan.requirements[0].version in saved
+    host.prompt.return_value = False
     blocked = invoke("plan", "--resume", plan.id, "--publish", code=1)
-    assert "Excluded" in blocked and "Only retry after a timeout" not in blocked
+    assert "left unchanged" in blocked and "Only retry after a timeout" not in blocked
+    assert "Excluded" in host.prompt.call_args.args[0]
     personal.save_registry(
         Registry(projects=(project.model_copy(update={"exclude": Exclusions(tasks=("42",))}),))
     )
@@ -374,7 +385,7 @@ def test_spec_and_delivery_map_fit_the_same_brief(host: Host) -> None:
     change_base(host, "delivery.md", "d" * 26000)
     link(host, "PRD: spec.md\nSpec: delivery.md")
     documents = preview(host.root, "42").requirements
-    assert [len(d.content) for d in documents] == [67000, 26000]
+    assert [d.path.read_text() for d in documents if d.path] == ["s" * 67000, "d" * 26000]
 
 
 def test_permalink_stays_on_its_original_commit_after_tip_moves(host: Host) -> None:
@@ -428,7 +439,14 @@ def test_shared_document_is_sent_and_stored_once_for_the_whole_plan(host: Host) 
         assert saved.requirements[0].content == DOCUMENT
         assert preview(host.root, saved.task.task_id).requirements == saved.requirements
     data = json.loads(path.read_text())
-    del data["document_texts"]
+    texts = data.pop("document_texts")
+    path.write_text(json.dumps(data))
+    restored = records.plan(plan.common, plan.id)
+    assert restored
+    for item in restored.tasks:
+        (doc,) = item.requirements
+        assert doc.path and doc.path.read_text() == DOCUMENT
+    data["document_texts"] = dict.fromkeys(texts, REVISED)
     path.write_text(json.dumps(data))
     with pytest.raises(records.DeliveryError, match="Cannot read the saved plan"):
         records.plan(plan.common, plan.id)
