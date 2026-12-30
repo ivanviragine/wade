@@ -317,17 +317,20 @@ def _publish_member(plan: PlanRun, item: PlanItem, command: str) -> None:
     member = next(entry for entry in plan.tasks if entry.filename == name)
     documents = plan.requirements if item.existing else member.requirements
     previous = plan.accepted.get(name)
-    if previous and not item.existing:
-        documents = previous.requirements
     scope = delivery_preview.scope_digest(task, documents)
     if previous:
         if previous.task != key:
             raise DeliveryError(f"The task for {name} changed identity.")
-        if not item.existing and previous.scope_digest != scope:
+        if not item.existing:
+            # A prior retry can have accepted a new set of links on this child.
             documents = requirements.read(
                 plan.root, resolve_target(plan.root, explicit=item.base), task.body
             )
             scope = delivery_preview.scope_digest(task, documents)
+        edited = delivery_preview.scope_digest(task, previous.requirements) != previous.scope_digest
+        if not item.existing and (
+            edited or (documents != member.requirements and previous.scope_digest != scope)
+        ):
             if not approval.confirm_action(
                 f"Task {task.id} changed.\n{task.title}\n{task.body}\nKeep the plan for this task?",
                 command,
