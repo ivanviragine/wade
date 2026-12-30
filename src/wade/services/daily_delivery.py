@@ -97,7 +97,7 @@ def progress(run: Run) -> DeliveryFact:
     choice = run.preview.recipe.pr_review
     budget = records.saved_budget(run) if choice else None
     watching = choice and (not choice.optional or (budget and run.head in budget.heads))
-    local = bool(choice and choice.runner == "magoo" and watching)
+    local = bool(choice and choice.runner == "magoo")
     # Join to the observed base after loading the live or cached provider feed.
     report = (
         coordination.magoo_report(budget, run.head, choice.profile, base=None)
@@ -129,7 +129,7 @@ def progress(run: Run) -> DeliveryFact:
         bots=choice.bots if choice and watching else (),
         rounds=len(budget.heads) if budget else 0,
         review_limit=budget.limit if budget else 0,
-        magoo_pending=local and not report,
+        magoo_pending=bool(local and watching and (not report or report.incomplete)),
         magoo_base=report.base if report else None,
         local_findings=len(report.findings) if report else 0,
         local_blockers=sum(f.blocking for f in report.findings) if report else 0,

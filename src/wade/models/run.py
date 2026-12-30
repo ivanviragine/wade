@@ -217,6 +217,8 @@ class Attempt(BaseModel):
         "running", "succeeded", "failed", "cancelled", "timed_out", "invalid_output"
     ] = "running"
     assessment: Assessment | None = None
+    incomplete: str | None = Field(None, exclude_if=unset)
+    continued: bool = Field(False, exclude_if=unset)
     docs_valid: bool | None = None
     usage: RunUsage | None = None
     provider_outcome: str | None = Field(None, exclude_if=lambda v: v is None)
@@ -324,6 +326,7 @@ class ReviewReport(Settings):
     head: str
     base: str | None = None
     findings: tuple[Finding, ...]
+    incomplete: bool = Field(False, exclude_if=unset)
 
 
 class FeedbackItem(Settings):

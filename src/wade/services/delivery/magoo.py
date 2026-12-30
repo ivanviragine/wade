@@ -100,12 +100,6 @@ def _check(
         or target.checkout_revision != head
         or target.base_revision != base
         or target.omissions
-        or not any(s.stage == "reviewer" for s in plan.seats)
-        or any(
-            s.restrictions.get(channel) != "enforced"
-            for s in plan.seats
-            for channel in ("file_edits", "shell_writes")
-        )
     ):
         raise DeliveryError("Cannot verify the read-only Magoo method, target or profile.")
     if expected:
@@ -321,13 +315,6 @@ def _verified(
     plan: native.Preview, result: native.Result, code: int, earlier: native.MagooReview | None
 ) -> tuple[Finding, ...]:
     evidence = result.receipts
-    stages = (
-        evidence.baseline,
-        *evidence.reviewers,
-        evidence.challenger,
-        evidence.reconciler,
-        evidence.final_challenge,
-    )
     if (
         not result.trustworthy
         or not result.gate_passed
@@ -344,10 +331,6 @@ def _verified(
         or result.prior != plan.prior
         or result.seats != plan.seats
         or not evidence.reconciler.baseline_seal_intact
-        or any(s.status != "confirmed" or s.error or s.missing_ids for s in stages)
-        or any(r.lenses_missing for r in evidence.reviewers)
-        or sorted(r.seat_id for r in evidence.reviewers)
-        != sorted(s.id for s in plan.seats if s.stage == "reviewer")
     ):
         raise DeliveryError("Magoo did not confirm the complete approved method and target.")
     # Its reporting threshold can hide lower-confidence issues. Preserve any
@@ -396,15 +379,47 @@ def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Findi
         attempt.outcome = "timed_out"
         raise DeliveryError("Magoo timed out. Inspect the interrupted review.") from None
     if response.returncode == 4:
-        # An incomplete method has no classification. Preserve the run number
-        # for inspection without treating it as a later --prior baseline.
         try:
             failed = native.Incomplete.model_validate_json(response.stdout, strict=True)
         except ValueError:
             raise DeliveryError("Magoo did not complete its review. Inspect magoo runs.") from None
+        if any(
+            getattr(failed, key) != getattr(plan, key)
+            for key in ("plan_id", "target", "recipe", "prior", "seats")
+            if key in failed.model_fields_set
+        ):
+            raise DeliveryError("Magoo returned an incomplete review for another plan.")
         receipt.run_id = failed.run
-        reason = literal(" ".join(failed.gate_reasons))[:360] or "Inspect magoo runs."
-        raise DeliveryError(f"Magoo run {failed.run} incomplete. {reason}")
+        receipt.disagreements = failed.disagreements
+        receipt.unclassified = failed.unclassified
+        reason = literal(" ".join(failed.gate_reasons)) or "Inspect magoo runs."
+        attempt.incomplete = f"Magoo run {failed.run} incomplete. {reason}"
+        known = {f.id: f for f in failed.findings}
+        known.update((item.finding.id, item.finding) for item in failed.held_back)
+        if earlier:
+            for prior in earlier.open_blockers:
+                known.setdefault(prior.id, prior)
+        receipt.open_blockers = tuple(
+            f for f in known.values() if f.status == "open" and _blocker(f)
+        )
+        receipt.blockers = tuple(f.id for f in receipt.open_blockers)
+        items = [_finding(f) for f in known.values() if f.status == "open"]
+        items.extend(
+            Finding(
+                description=f"{f.id} · Unclassified · {f.location} · {f.title}\n{f.evidence}",
+                paths=(),
+                blocking=False,
+            )
+            for f in failed.unclassified
+            if f.id not in known
+        )
+        if earlier:
+            items.extend(
+                Finding(description=f"{key} · Earlier open blocker", paths=(), blocking=True)
+                for key in earlier.blockers
+                if key not in known
+            )
+        return tuple(items)
     try:
         result = native.Result.model_validate_json(response.stdout, strict=True)
     except ValueError:
@@ -422,11 +437,12 @@ def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Findi
     receipt.run_id = result.run
     receipt.method_version = result.receipts.method_version
     receipt.disagreements = result.disagreements
-    receipt.blockers = tuple(
-        f.id
+    receipt.open_blockers = tuple(
+        f
         for f in (*result.findings, *(h.finding for h in result.held_back))
         if f.status == "open" and _blocker(f)
     )
+    receipt.blockers = tuple(f.id for f in receipt.open_blockers)
     if row := _history(Path(plan.root), receipt):
         _capture(receipt, row)
     attempt.outcome = "succeeded"

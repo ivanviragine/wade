@@ -90,16 +90,15 @@ def latest(reviews: tuple[ReviewSignal, ...], head: str, name: str, bot: bool) -
 def magoo_report(
     budget: PublishedReview, head: str, profile: str | None, *, base: str | None
 ) -> ReviewReport | None:
-    """Only a verified run for this PR may satisfy its Magoo requirement."""
+    """Return the latest matching report, including usable partial findings."""
     for item in reversed(budget.attempts):
         receipt = item.magoo
         if (
             item.head == head
             and (base is None or item.base == base)
-            and item.outcome == "succeeded"
             and receipt
             and receipt.plan.recipe == budget.magoo_profile == profile
-            and receipt.method_version
+            and ((item.outcome == "succeeded" and receipt.method_version) or item.incomplete)
             and receipt.plan.target.kind == "pr"
         ):
             return next((r for r in budget.reports if r.head == head and r.id == item.id), None)
@@ -157,18 +156,20 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
             label = str(outcome)
             if outcome == "running" and not records.alive(receipt.owner):
                 label = "interrupted"
-            if outcome == "succeeded":
+            if attempt.incomplete:
+                label = attempt.incomplete
+            elif outcome == "succeeded":
                 noun = "blocker" if len(receipt.blockers) == 1 else "blockers"
                 label = f"run {receipt.run_id} · {len(receipt.blockers)} {noun}"
             if attempt.base != health.base_head:
                 label += " · earlier base"
             notes.append(f"Local Magoo {receipt.plan.recipe} · {attempt.head[:10]} · {label}")
-        if not report:
+        if not report or report.incomplete:
             expected = not choice.optional if choice else budget.magoo_expected
             if expected or pr.head in budget.heads:
                 missing.append("Magoo")
             magoo_available = bool(choice) and available and not pr.draft and not _running(budget)
-        elif report.findings:
+        if report and report.findings:
             local_blockers = sum(f.blocking for f in report.findings)
             if available and choice:
                 notes.append(f"Review local findings with wade feedback --pr {pr.key.number}.")
@@ -270,12 +271,8 @@ def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
     choice = run.preview.recipe.pr_review
     assert choice and choice.runner == "magoo"
     budget = records.pr_budget(pr, None)
-    if (
-        _running(budget)
-        or magoo_report(budget, pr.head, choice.profile, base=health.base_head)
-        or pr.draft
-        or pr.state != "OPEN"
-    ):
+    latest = magoo_report(budget, pr.head, choice.profile, base=health.base_head)
+    if _running(budget) or (latest and not latest.incomplete) or pr.draft or pr.state != "OPEN":
         return "No additional Magoo review to start."
     spent = len(budget.heads)
     extend = spent >= budget.limit
@@ -314,13 +311,23 @@ def _magoo_request(run: Run, health: PullHealth, *, launch: bool) -> str:
     report = None
     try:
         findings = magoo.execute(attempt, prior)
-        report = ReviewReport(id=attempt.id, head=pr.head, base=attempt.base, findings=findings)
+        report = ReviewReport(
+            id=attempt.id,
+            head=pr.head,
+            base=attempt.base,
+            findings=findings,
+            incomplete=bool(attempt.incomplete),
+        )
     finally:
         attempt.finished = datetime.now(UTC)
         records.pr_budget(pr, choice, attempt=attempt, report=report, extend=extend)
     after = published.inspect(pr.key)
     noun = "finding" if len(findings) == 1 else "findings"
-    message = f"Local Magoo review {attempt.magoo.run_id} · {len(findings)} {noun}."
+    message = (
+        attempt.incomplete or f"Local Magoo review {attempt.magoo.run_id} · {len(findings)} {noun}."
+    )
+    if attempt.incomplete:
+        message += f" Retry with {_command(run)}."
     if after.pr.state != "OPEN":
         message += f" PR #{pr.key.number} is {after.pr.state.lower()}."
     if after.pr.head != pr.head or after.pr.base != pr.base or after.base_head != health.base_head:

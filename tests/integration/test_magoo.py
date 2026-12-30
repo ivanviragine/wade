@@ -512,6 +512,21 @@ def test_failed_native_review_identifies_the_failed_stage(
     assert saved.attempts[-1].magoo and saved.attempts[-1].magoo.run_id == 51
 
 
+def test_checkpoint_visible_and_continued_once(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings(host, branch=1)
+    monkeypatch.setenv("MAGOO_MODE", "checkpoint")
+    out = invoke("implement", "42")
+    assert "Missing instructions" in out and "Unclassified" in out
+    assert "incomplete" in out
+    invoke("resume", "42")
+    saved = host.saved()
+    assert saved.publication.delivered and not saved.publication.covers_task
+    assert len(reviews(panel)) == 1
+    assert saved.attempts[-1].continued and not magoo.previous(saved.attempts)
+
+
 def test_native_refusal_does_not_leave_a_larger_limit_for_future_pushes(
     site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -74,7 +74,7 @@ def test_exact_bundle_and_read_only_preview(host: Host, panel: Path) -> None:
 
 @pytest.mark.parametrize(
     "result",
-    ["partial", "wrong profile", "missing", "wrong run", "wrong path", "wrong prior", "failure"],
+    ["wrong profile", "wrong run", "wrong path", "wrong prior"],
 )
 def test_incomplete_or_unrelated_reports_do_not_pass(
     host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, result: str
@@ -128,6 +128,19 @@ def test_inline_disagreement_and_prior_are_separate_full_plan_rounds(
     assert second.comitia and second.comitia.prior == 82 and second.comitia.run_id == 83
     assert second.round == 2 and not second.focused
     host.review.assert_called_once()
+
+
+@pytest.mark.parametrize("version", ["partial empty", "v2 partial"])
+def test_continue_partial_without_reusable_credit(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    monkeypatch.setenv("PANEL_RESULT", version)
+    out = invoke("plan", "--issue", "42", "--from", file(host))
+    assert "incomplete review" in out and "Plan reviewed." not in out
+    plan = saved(host)
+    assert plan.attempts[-1].continued and plan.attempts[-1].outcome == "failed"
+    assert not next(iter(plan.accepted.values())).reviewed
+    assert len(list(panel.glob("*.report"))) == 1
 
 
 def test_reuse_of_accepted_plan_skips_comitia_entirely(
@@ -223,7 +236,7 @@ def test_keep_open_findings_from_an_incomplete_review(
     host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
     monkeypatch.setenv("PANEL_RESULT", "partial")
-    assert "incomplete" in invoke("plan", "--issue", "42", "--from", file(host), code=1)
+    assert "Need a rollback" in invoke("plan", "--issue", "42", "--from", file(host))
     first = saved(host)
     assert not first.accepted and first.attempts[-1].comitia
     assert first.attempts[-1].comitia.findings[0].id == "F1"
@@ -303,10 +316,10 @@ def test_an_incomplete_followup_cannot_erase_a_previous_blocker(
     assert "Need a rollback" in invoke("plan", "--issue", "42", "--from", file(host))
     resume = ("plan", "--resume", saved(host).id)
     monkeypatch.setenv("PANEL_RESULT", "dropped")
-    invoke(*resume, "--from", file(host, PLAN + "\nClarification.\n"), code=1)
+    assert "Need a rollback" in invoke(*resume, "--from", file(host, PLAN + "\nClarification.\n"))
     assert not saved(host).accepted
     monkeypatch.delenv("PANEL_RESULT")
-    result = invoke(*resume, code=1)
+    result = invoke(*resume, "--from", file(host, PLAN + "\nUpdate.\n"), code=1)
     assert "account for each finding" in result and not saved(host).accepted
     assert saved(host).attempts[-1].round == 3
     assert "--prior 83" not in (panel / "calls").read_text()

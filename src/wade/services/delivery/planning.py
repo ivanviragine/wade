@@ -204,6 +204,24 @@ def _can_focus(previous: Attempt, plan: PlanRun, members: dict[str, str]) -> boo
     return bool(claims) and (len(members) == 1 or changed <= cited)
 
 
+def reviewed(plan: PlanRun) -> bool:
+    """Only grant reusable credit for a completed review of this exact bundle."""
+    if not plan.bundle or not plan.recipe.plan_review:
+        return False
+    attempt = next((a for a in reversed(plan.attempts) if a.stage == "plan_review"), None)
+    return bool(
+        attempt
+        and attempt.outcome == "succeeded"
+        and attempt.assessment
+        and attempt.assessment.covers_task
+        and not attempt.incomplete
+        and attempt.head == hashlib.sha256(plan.bundle.model_dump_json().encode()).hexdigest()
+        and attempt.base == plan.target.revision
+        and attempt.scope == requirements.plan_scope(plan)
+        and attempt.explanation == plan.explanation
+    )
+
+
 def _review(plan: PlanRun) -> str | None:
     """Return blockers, an empty string on success or None while waiting for a round."""
     choice = plan.recipe.plan_review
@@ -220,7 +238,7 @@ def _review(plan: PlanRun) -> str | None:
         previous
         and previous.head == digest
         and previous.assessment
-        and previous.outcome == "succeeded"
+        and (previous.outcome == "succeeded" or previous.continued)
         and previous.explanation == plan.explanation
         and previous.base == plan.target.revision
         and previous.scope == requirements.plan_scope(plan)
@@ -270,7 +288,19 @@ def _review(plan: PlanRun) -> str | None:
                 plan.reviewed_members = members
                 records.save(plan)
     problems = [f.description for f in result.findings if f.blocking]
-    if not result.covers_task:
+    attempt = plan.attempts[-1]
+    if attempt.incomplete:
+        details = "\n".join(f.description for f in result.findings)
+        if not attempt.continued and not approval.confirm_action(
+            f"{result.summary}. {details}\nContinue this plan without review credit? "
+            "Decline to retry on resume.",
+            continuation(plan),
+        ):
+            raise DeliveryError(f"{result.summary}. Resume to retry.")
+        attempt.continued = True
+        plan.permission = None  # A preapproved publication was for a reviewed plan.
+        records.save(plan)
+    elif not result.covers_task:
         problems.append("Incomplete coverage. " + result.summary)
     if problems and choice.runner == "comitia":
         problems.extend("Disagreement · " + note for note in result.risks)
@@ -334,7 +364,7 @@ def _advance(plan: PlanRun, supplied: PlanInput | None = None) -> None:
             plan_id=plan.id,
             content=member.markdown,
             base_branch=plan.target.base,
-            reviewed=plan.recipe.plan_review is not None,
+            reviewed=reviewed(plan),
             custom_id=plan.custom_id,
             estimate=plan.tasks[0].complexity,
         )

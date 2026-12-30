@@ -141,10 +141,33 @@ if mode == "decline":
         2,
     )
 number = 51 + len(list(home.glob("[0-9]*")))
-if mode == "incomplete":
+if mode in ("incomplete", "checkpoint"):
+    checkpoint = (
+        dict(
+            **common,
+            findings=[
+                dict(
+                    id="F2",
+                    title="Missing instructions",
+                    priority="P2",
+                    status="open",
+                    location="fix.py:1",
+                    evidence="Missing help",
+                    impact="Hard to use",
+                    action="Document it.",
+                )
+            ],
+            unclassified=[
+                dict(id="C1", title="Missing default", location="fix.py:2", evidence="No default")
+            ],
+        )
+        if mode == "checkpoint"
+        else {}
+    )
     emit(
         dict(
             run=number,
+            **checkpoint,
             exit_code=4,
             trustworthy=False,
             gate_passed=False,
@@ -156,7 +179,7 @@ stage = {"status": "confirmed"}
 receipts = dict(
     recipe=profile,
     method_version="1.15",
-    overall_passed=True,
+    overall_passed=mode != "partial",
     reasons=[],
     baseline=stage,
     reviewers=[dict(**stage, seat_id="reviewer", lenses_missing=[])],

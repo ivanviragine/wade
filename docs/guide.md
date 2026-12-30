@@ -401,8 +401,9 @@ the earlier review. Comitia keeps its own copy of the material.
 
 An open blocker keeps the proposal editable. A revised plan uses the
 specific earlier Comitia run and spends another full round. A refusal
-spends no round. A partial report spends a round and leaves review pending.
-Keep its findings for the next round. If reading a finished panel fails,
+spends no round. If Comitia returns a partial report, review its findings and choose
+whether to proceed or retry. Continuing applies to this plan and run only.
+The saved plan still shows the incomplete review. If reading a finished panel fails,
 resume the plan to retrieve the report without starting a new review.
 Inspect the saved result and disagreements with `wade plan --resume PLAN_ID --preview`.
 A design discussion alone gives no review credit. Reusing an accepted
@@ -632,7 +633,9 @@ for human review without copying the conversation into the PR body.
 Use `wade review pr --pr 107` to check the published PR review,
 then `wade feedback --pr 107 --edit` or the PR's page to work through them alongside any
 GitHub threads. WADE treats open P0, P1 and explicit Blocker findings as
-blocking. A required Magoo review needs a complete result for the current
+blocking. If a review stops early, WADE keeps confirmed findings and labels any
+unclassified items. Continue the branch delivery with partial coverage or retry.
+A required Magoo review needs a complete result for the current
 head and base with those findings resolved. When the shared base advances,
 use `wade review pr --pr 107 --request` for a new round. GitHub approval
 rules still apply. To share comments, inspect and approve them separately in Magoo.

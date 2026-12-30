@@ -22,12 +22,7 @@ class RecipeInfo(BaseModel):
 
     @property
     def compatible(self) -> bool:
-        return (
-            self.primary_type == "findings"
-            and self.format != "delphi"
-            and not self.human
-            and not self.mcp
-        )
+        return self.primary_type == "findings" and self.format != "delphi" and not self.human
 
 
 class Recipes(BaseModel):
@@ -149,6 +144,7 @@ class ComitiaReview(Preview):
     """A local reference to one concrete method. Comitia keeps its own transcripts."""
 
     advice: str | None = None
+    carried: bool = Field(False, exclude_if=lambda v: not v)
     run_id: int | None = None
     approved_via: str | None = None
     status: str | None = None

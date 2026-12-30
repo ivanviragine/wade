@@ -125,7 +125,7 @@ def _current(run: Run, attempt: Attempt | None) -> Assessment | None:
         and attempt.base == target.revision
         and attempt.scope == requirements.agreement(run.preview)
         and attempt.explanation == explanation
-        and attempt.outcome == "succeeded"
+        and (attempt.outcome == "succeeded" or attempt.incomplete is not None)
     ):
         return attempt.assessment
     return None
@@ -203,6 +203,8 @@ def _branch(
         attempt.assessment = summary.model_copy(
             update={
                 "findings": (*summary.findings, *findings),
+                "covers_task": summary.covers_task and not attempt.incomplete,
+                "summary": attempt.incomplete or summary.summary,
                 "risks": (*summary.risks, *(d.describe() for d in receipt.disagreements)),
             }
         )
@@ -245,6 +247,20 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
             prior = last.assessment if focused and last else None
             result = _crossby(run, stage, paths, docs, spent if focused else spent + 1, prior)
         verification.ensure_current(run)
+    last = next(
+        (a for a in reversed(run.attempts) if a.stage == stage and a.outcome != "cancelled"), None
+    )
+    if last and last.incomplete:
+        details = "\n".join(f.description for f in result.findings)
+        if decision := gates.decide(
+            run,
+            "incomplete",
+            gates.digest(last.id, last.head, last.base, last.scope),
+            f"{last.incomplete} {details}\nContinue and leave the task open? "
+            "Decline to retry the review.",
+        ):
+            return decision
+        last.continued = True
     # Gate on the full assessment, but publish only the separate docs and
     # coverage review. Magoo findings and panel disagreements stay local.
     public = result
@@ -253,7 +269,11 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
         summary = _current(run, docs_attempt)
         if not summary:
             raise DeliveryError("No matching documentation assessment. Review the change again.")
-        public = summary
+        public = (
+            summary.model_copy(update={"covers_task": False})
+            if last and last.incomplete
+            else summary
+        )
     problems = [f.description for f in result.findings if f.blocking]
     missing = doc_problem(result, docs)
     # Store the original gate outcome. A later checkout may have different docs.
@@ -296,12 +316,16 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
                 return decision
             return Verdict(review=public, draft=True, partial=True)
         return gates.repair(run, problems)
-    if not result.covers_task and (
-        decision := gates.decide(
-            run,
-            "partial",
-            gates.digest(run.head, requirements.agreement(run.preview)),
-            f"Partial coverage. {result.summary} Deliver this part and leave the task open?",
+    if (
+        not result.covers_task
+        and not (last and last.continued)
+        and (
+            decision := gates.decide(
+                run,
+                "partial",
+                gates.digest(run.head, requirements.agreement(run.preview)),
+                f"Partial coverage. {result.summary} Deliver this part and leave the task open?",
+            )
         )
     ):
         return decision

@@ -316,7 +316,7 @@ def _publish_member(plan: PlanRun, item: PlanItem, command: str) -> None:
         base_branch=item.base,
         content=planned_tasks.member_text(plan, item),
         estimate=item.complexity,
-        reviewed=plan.recipe.plan_review is not None,
+        reviewed=planning.reviewed(plan),
     )
     records.save(plan)
     if progress.offer.drafts and name not in progress.drafts:

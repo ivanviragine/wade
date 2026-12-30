@@ -39,6 +39,17 @@ if action in ("check", "run"):
         "format": "panel" if args[0] == "decision-debate" else "answers",
         "approval": "strict",
     }
+    if mode.startswith("v2"):
+        writer["role"] = "synthesizer"
+        common.update(
+            version=2,
+            integration_version=1,
+            recipe_sha="a" * 64,
+            origin=option("--origin") if "--origin" in args else None,
+            launch_key=option("--launch-key") if "--launch-key" in args else None,
+            primary="review",
+            declared={"review": "findings"},
+        )
     if action == "check":
         show(
             **common,
@@ -73,7 +84,9 @@ if action in ("check", "run"):
     report = dict(
         **common,
         run=run,
-        status="partial" if mode in ("partial", "dropped") else "done",
+        status="partial"
+        if mode in ("partial", "dropped", "partial empty", "v2 partial")
+        else "done",
         approved_via="the terminal",
         material=[str(material)],
         participants=[
@@ -87,7 +100,19 @@ if action in ("check", "run"):
         findings=findings,
         disagreements=differences,
     )
+    if mode.startswith("v2"):
+        report.update(
+            root=str(Path.cwd()),
+            plan_id=token,
+            material=[{"path": str(material), "sha256": current}],
+            completed=["one"],
+            outputs={"review": dict(type="findings", status="partial", value=findings)},
+        )
     (home / f"{run}.report").write_text(json.dumps(report))
+elif action == "integration":
+    report = json.loads((home / "82.report").read_text())
+    assert option("--launch-key") == report["launch_key"]
+    show(**report)
 elif action == "runs":
     reports = [json.loads(path.read_text()) for path in home.glob("*.report")]
     # A newer run in the same project is unrelated.

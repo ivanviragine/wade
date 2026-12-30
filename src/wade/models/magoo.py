@@ -129,7 +129,23 @@ class History(BaseModel):
     follow_up: object = None
 
 
+class Unclassified(BaseModel):
+    id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    location: str
+    evidence: str
+
+
 class Incomplete(BaseModel):
+    plan_id: str | None = None
+    recipe: str | None = None
+    target: Target | None = None
+    seats: tuple[Seat, ...] | None = None
+    prior: int | None = None
+    findings: tuple[Finding, ...] = ()
+    held_back: tuple[HeldBack, ...] = ()
+    unclassified: tuple[Unclassified, ...] = ()
+    disagreements: tuple[Disagreement, ...] = ()
     run: int = Field(gt=0)
     trustworthy: Literal[False]
     exit_code: Literal[4]
@@ -169,6 +185,8 @@ class MagooReview(BaseModel):
     run_id: int | None = None
     method_version: str | None = None
     blockers: tuple[str, ...] = ()
+    open_blockers: tuple[Finding, ...] = Field((), exclude_if=lambda v: not v)
+    unclassified: tuple[Unclassified, ...] = Field((), exclude_if=lambda v: not v)
     disagreements: tuple[Disagreement, ...] = ()
     sessions: Sessions | None = None
     details: ReviewDetails | None = Field(None, exclude_if=lambda v: v is None)
