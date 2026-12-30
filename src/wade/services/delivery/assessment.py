@@ -57,7 +57,7 @@ def _prompt(
     target = run.trusted or run.preview.target
     plan = run.preview.plan
     task = run.preview.task
-    guide = load_prompt_template("delivery-review.md")
+    guide = runtime.review_guide(run.preview.recipe.docs_check)
     material = load_prompt_template("delivery-material.md").format(
         stage=stage,
         method=run.methods.get(stage, stage),
@@ -69,7 +69,9 @@ def _prompt(
         head=run.head,
         patch=patch,
         paths="\n".join(paths),
-        docs="\n".join(docs) or "None",
+        docs=("Documentation paths changed\n" + ("\n".join(docs) or "None"))
+        if run.preview.recipe.docs_check
+        else "",
         checks="\n".join(verification.commands(run)) or "None configured",
         previous=prior.model_dump_json() if prior else "None. Run the full assessment.",
         response=(run.submission.review_evidence if run.submission else "") or "None",
@@ -111,7 +113,7 @@ def _focused(run: Run, last: Attempt, docs: tuple[str, ...]) -> bool:
         return False
     touched = set(delivery_work.paths(run.checkout, last.head, run.head))
     relevant = _affected(result)
-    if result.docs == "missing":
+    if run.preview.recipe.docs_check and result.docs == "missing":
         relevant.update(docs)
     return bool(relevant or any(f.blocking for f in result.findings)) and touched <= relevant
 
@@ -127,6 +129,8 @@ def _current(run: Run, attempt: Attempt | None) -> Assessment | None:
         and attempt.explanation == explanation
         and (attempt.outcome == "succeeded" or (attempt.incomplete and not attempt.retry_requested))
     ):
+        if attempt.stage == "docs" and attempt.assessment:
+            attempt.assessment = attempt.assessment.assessment(advisory=True)
         return attempt.assessment
     return None
 
@@ -162,6 +166,10 @@ def _crossby(
         )
 
 
+def _public_stage(run: Run) -> Stage:
+    return "docs" if run.preview.recipe.docs_check else "summary"
+
+
 def _branch(
     run: Run,
     paths: tuple[str, ...],
@@ -190,8 +198,10 @@ def _branch(
             return pending
     # Magoo reviews code. A separate read-only call supplies WADE's docs
     # and task-coverage fields, including the verified PR summary.
-    prior_docs = next((a for a in reversed(run.attempts) if a.stage == "docs"), None)
-    summary = _current(run, prior_docs) or _crossby(run, "docs", paths, docs, attempt.round)
+    prior_docs = next((a for a in reversed(run.attempts) if a.stage == _public_stage(run)), None)
+    summary = _current(run, prior_docs) or _crossby(
+        run, _public_stage(run), paths, docs, attempt.round
+    )
     verification.ensure_current(run)
     run.attempts.append(attempt)
     records.save(run)
@@ -229,9 +239,9 @@ def _branch(
 
 def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
     target = run.trusted or run.preview.target
-    docs = documents(run, paths)
+    docs = documents(run, paths) if run.preview.recipe.docs_check else ()
     choice = run.preview.recipe.implementation_review
-    stage: Stage = "implementation_review" if choice else "docs"
+    stage: Stage = "implementation_review" if choice else _public_stage(run)
     attempts = [
         item for item in run.attempts if item.stage == stage and item.outcome != "cancelled"
     ]
@@ -278,23 +288,25 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
     # coverage review. Magoo findings and panel disagreements stay local.
     public = result
     if choice and choice.runner == "magoo":
-        docs_attempt = next((a for a in reversed(run.attempts) if a.stage == "docs"), None)
+        docs_attempt = next(
+            (a for a in reversed(run.attempts) if a.stage == _public_stage(run)), None
+        )
         summary = _current(run, docs_attempt)
         if not summary:
-            raise DeliveryError("No matching documentation assessment. Review the change again.")
+            raise DeliveryError("No matching public summary. Review the change again.")
         public = (
             summary.model_copy(update={"covers_task": False})
             if last and last.incomplete
             else summary
         )
     problems = [f.description for f in result.findings if f.blocking]
-    missing = doc_problem(result, docs)
-    # Store the original gate outcome. A later checkout may have different docs.
-    for item in run.attempts:
-        if item.assessment is result or item.assessment is public:
-            item.docs_valid = missing is None
-    if missing:
-        problems.append(missing)
+    if run.preview.recipe.docs_check:
+        missing = doc_problem(result, docs)
+        for item in run.attempts:
+            if item.assessment is result or item.assessment is public:
+                item.docs_valid = missing is None
+                if missing:
+                    item.warning = "Documentation advice: " + missing
     if problems:
         recent = [
             item
@@ -306,8 +318,7 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
         ]
         previous = recent[-2].assessment if len(recent) > 1 else None
         if (
-            not missing
-            and run.submission
+            run.submission
             and run.submission.explanation
             and previous
             and any(f.blocking for f in previous.findings)

@@ -144,9 +144,7 @@ def _internal(stage: Stage, calls: list[Execution], enabled: bool, target: str |
     actors = {call.actor: call.outcome for call in calls}
     completed = [a for a in calls if a.outcome == "succeeded"]
     for call in completed:
-        if call.docs_valid is False or call.docs == "missing":
-            actors[call.actor] = "documentation required"
-        elif call.covers_task is False:
+        if call.covers_task is False:
             actors[call.actor] = "incomplete coverage"
         else:
             actors[call.actor] = "findings" if call.blockers or call.advisory else "clean"

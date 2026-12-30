@@ -128,13 +128,19 @@ recipes:
 
 
 @pytest.mark.parametrize("name", ["pr-only", "trivial"])
-def test_pr_only_needs_a_reviewer_and_cannot_disarm_a_requirement(name: str) -> None:
+def test_pr_only_honors_project_review_requirements(name: str) -> None:
     custom = "  definitions:\n    trivial: {planning: direct, implementation_review: false}\n"
     with pytest.raises(ConfigError, match="reviewer"):
-        resolve_recipe(settings("recipes:\n" + custom), task(), explicit=name)
+        resolve_recipe(
+            settings("project: {required_reviews: [pr_review]}\nrecipes:\n" + custom),
+            task(),
+            explicit=name,
+        )
     choices = "recipes:\n  defaults:\n    pr_review: {bots: [codex]}\n" + custom
     result = resolve_recipe(settings(choices), task(), explicit=name)
-    assert result.pr_review and result.pr_review.required and result.pr_review.bots == ("codex",)
+    assert (
+        result.pr_review and not result.pr_review.required and result.pr_review.bots == ("codex",)
+    )
     assert not result.plan_review and not result.implementation_review
     with pytest.raises(ConfigError, match="cannot skip implementation_review"):
         resolve_recipe(
@@ -154,7 +160,6 @@ def test_pr_only_needs_a_reviewer_and_cannot_disarm_a_requirement(name: str) -> 
         "version: 3\nchecks: {code: ['test']}\nchecks: {}",
         "version: 3\nproject: {base_branch: ../bad}",
         "version: 3\nrecipes: {by_complexity: {easy: unavailable}}",
-        "version: 3\nrecipes: {by_complexity: {easy: pr-only}}",
         "version: 3\nrecipes: {definitions: {pr-only: {planning: if_missing}}}",
         "version: 3\nrecipes: {definitions: {pr-only: {implementation_review: {max_rounds: 3}}}}",
         "version: 3\nrecipes: {defaults: {writer: missing}}",
@@ -214,21 +219,25 @@ def test_required_pr_review_cannot_be_fixed_by_switching_to_quick_fix() -> None:
     assert "choose quick-fix" not in str(exc.value)
 
 
-def test_pr_only_suggests_quick_fix_only_if_it_includes_review() -> None:
-    with pytest.raises(ConfigError, match="choose quick-fix"):
-        resolve_recipe(settings(""), task(), explicit="pr-only")
-    disabled = settings("recipes: {defaults: {implementation_review: false}}")
-    for name in ("quick-fix", "pr-only"):
-        with pytest.raises(ConfigError, match="reviewer") as exc:
-            resolve_recipe(disabled, task(), explicit=name)
-        assert "choose quick-fix" not in str(exc.value)
-    custom = settings("""
-project: {required_reviews: [plan_review]}
-recipes: {definitions: {planned: {implementation_review: false}}}
+def test_pr_only_can_skip_all_optional_reviews_and_docs() -> None:
+    config = settings("""
+recipes:
+  defaults: {docs_check: true, helper_timeout_seconds: 1250, docs_writer: codex}
+  definitions:
+    pr-only: {pr_review: false, docs_check: false, helper_timeout_seconds: 0.25}
+  by_complexity: {easy: pr-only}
 """)
-    with pytest.raises(ConfigError, match="reviewer") as exc:
-        resolve_recipe(custom, task(), explicit="planned")
-    assert "choose quick-fix" not in str(exc.value)
+    resolved = resolve_recipe(config, task("easy"))
+    assert resolved.name == "pr-only"
+    assert (
+        not resolved.implementation_review and not resolved.pr_review and not resolved.plan_review
+    )
+    assert not resolved.docs_check and not resolved.docs_writer
+    assert resolved.helper_timeout_seconds == 0.25
+    assert resolve_recipe(config, task()).helper_timeout_seconds == 1250
+    older = resolved.model_dump(exclude={"docs_check", "helper_timeout_seconds"})
+    saved = ResolvedRecipe.model_validate(older)
+    assert saved.docs_check and saved.helper_timeout_seconds == 900
 
 
 def test_bot_logins_use_github_casing_and_preserve_automatic_trigger_exemption() -> None:

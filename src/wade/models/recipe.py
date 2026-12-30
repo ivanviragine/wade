@@ -34,6 +34,7 @@ GitHubReviewer = Annotated[
 ]
 Command = Annotated[str, Field(pattern=r"^[^\s\x00][^\r\n\x00]*$")]
 Limit = Annotated[StrictInt, Field(gt=0)]
+Timeout = Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
 Stage = Literal["plan_review", "implementation_review", "pr_review"]
 Runner = Literal["wade", "comitia", "magoo", "github"]
 Planning = Literal["direct", "if_missing"]
@@ -89,6 +90,8 @@ class Recipe(Settings):
     implementation_review: Review | Literal[False] | None = None
     pr_review: Review | Literal[False] | None = None
     max_repairs: Limit | None = None
+    helper_timeout_seconds: Timeout | None = None
+    docs_check: bool | None = None
 
     @field_validator("plan_review", "implementation_review", "pr_review", mode="before")
     @classmethod
@@ -174,6 +177,8 @@ class ResolvedRecipe(Settings):
     implementation_review: ReviewChoice | None
     pr_review: ReviewChoice | None
     max_repairs: Limit
+    helper_timeout_seconds: Timeout = 900
+    docs_check: bool = True
 
 
 class Scaffold(Settings):

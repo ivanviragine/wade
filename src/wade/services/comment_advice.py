@@ -6,6 +6,8 @@ import json
 import threading
 from collections.abc import Sequence
 from contextlib import suppress
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
 from crossby.ai_tools import account_usage
@@ -13,7 +15,8 @@ from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
-from wade.git import patches as git_patches
+from wade.git.delivery import committed_file
+from wade.git.repo import GitError
 from wade.models.activity import Exclusions, Registration
 from wade.models.cockpit import Findings, GuideRequest, Outcome, Overview
 from wade.models.comment_advice import (
@@ -28,8 +31,7 @@ from wade.providers import delivery as github
 from wade.services import ask_chat, cockpit, heads_up, personal, project_tasks
 from wade.utils.templates import load_prompt_template
 
-_MOST = 20  # Conversations in one call. The next click reads the rest.
-_LONGEST = 8_000  # Characters of one conversation. A part could miss the point.
+_MOST = 20  # Conversations per batch.
 _AROUND = 30  # Lines of code before and after the commented one.
 _WIDTH = 300
 _KEPT = 20  # Deliveries.
@@ -41,14 +43,41 @@ class _Known(NamedTuple):
     found: tuple[Suggestion, ...]
 
 
-def _code(project: Registration, head: str, item: FeedbackItem) -> str | None:
-    """The commented lines at the commit on GitHub, with their numbers."""
-    if item.source != "github" or not item.line:
-        return None
-    lines = git_patches.lines(project.root, head, item.paths[0])
-    first = max(0, item.line - 1 - _AROUND)
-    shown = lines[first : item.line + _AROUND]
-    return "\n".join(f"{n} {text[:_WIDTH]}" for n, text in enumerate(shown, first + 1)) or None
+def _context(
+    project: Registration, head: str, item: FeedbackItem, folder: Path, number: int
+) -> dict[str, object]:
+    conversation = folder / f"thread-{number}.txt"
+    conversation.write_text(item.text, encoding="utf-8")
+    files = {}
+    code = None
+    for i, path in enumerate(item.paths):
+        try:
+            data = committed_file(project.root, head, path)
+        except GitError:
+            continue
+        if data is None:
+            continue
+        copy = folder / f"thread-{number}-file-{i}"
+        copy.write_bytes(data)
+        files[path] = str(copy)
+        if item.source == "github" and item.line and i == 0:
+            lines = data.decode("utf-8", errors="replace").splitlines()
+            first = max(0, item.line - 1 - _AROUND)
+            shown = lines[first : item.line + _AROUND]
+            code = (
+                "\n".join(f"{n} {text[:_WIDTH]}" for n, text in enumerate(shown, first + 1)) or None
+            )
+    return {
+        "number": number,
+        "from": "WADE's own review" if item.source == "report" else "GitHub",
+        "paths": item.paths,
+        "line": item.line,
+        "outdated": item.outdated,
+        "conversation": item.text[:8000],
+        "full_conversation": str(conversation),
+        "code": code,
+        "full_files": files,
+    }
 
 
 def _kept_here(item: FeedbackItem, rules: Exclusions) -> str:
@@ -59,13 +88,11 @@ def _kept_here(item: FeedbackItem, rules: Exclusions) -> str:
         return "WADE did not send this one. It is about an excluded file."
     if item.answered:
         return "You answered last. It is the reviewer's turn."
-    if len(item.text) > _LONGEST:
-        return "WADE did not send this one. It is too long to read in one go."
     return ""
 
 
 def _checked(answer: Opinions, sent: Sequence[FeedbackItem], tool: AIToolID) -> list[Suggestion]:
-    """One usable opinion for each conversation, or none at all."""
+    """Keep each unambiguous answer and leave the other threads open for retry."""
 
     def usable(opinion: Opinion) -> bool:
         lines = opinion.text.strip().expandtabs(4).split("\n")
@@ -77,12 +104,20 @@ def _checked(answer: Opinions, sent: Sequence[FeedbackItem], tool: AIToolID) -> 
             and bool(opinion.text.strip()) == (opinion.verdict != "decide")
         )
 
-    opinions = sorted(answer.comments, key=lambda opinion: opinion.number)
-    numbers = [opinion.number for opinion in opinions]
-    if numbers != list(range(1, len(sent) + 1)) or not all(map(usable, opinions)):
-        raise ConfigError("The assistant's answer was incomplete, so WADE dropped it. Try again.")
+    opinions = {item.number: item for item in answer.comments}
     found = []
-    for item, opinion in zip(sent, opinions, strict=True):
+    for number, item in enumerate(sent, 1):
+        opinion = opinions.get(number)
+        if not opinion or not usable(opinion):
+            found.append(
+                Suggestion(
+                    id=item.id,
+                    revision=item.revision,
+                    verdict="decide",
+                    why="No usable answer yet. Ask again to retry this thread.",
+                )
+            )
+            continue
         # WADE's own review has no conversation to answer.
         mute = item.source == "report" and opinion.verdict == "push_back"
         found.append(
@@ -161,41 +196,55 @@ class Desk:
             if item.id in done:
                 continue
             why = _kept_here(item, rules)
-            if not why and len(sent) == _MOST:
-                why = "Not read yet. Ask again for the rest."
             if why:
                 here.append(
                     Suggestion(id=item.id, revision=item.revision, verdict="decide", why=why)
                 )
             else:
                 sent.append(item)
-        opinions: list[Suggestion] = []
-        if sent:
-            facts = {
-                "pr": {"number": pr.key.number, "base": pr.base, "about": run.preview.task.title},
-                "comments": [
-                    {
-                        "number": number,
-                        "from": "WADE's own review" if item.source == "report" else "GitHub",
-                        "paths": item.paths,
-                        "line": item.line,
-                        "outdated": item.outdated,
-                        "conversation": item.text,
-                        "code": _code(project, found.head, item),
-                    }
-                    for number, item in enumerate(sent, 1)
-                ],
-            }
-            prompt = load_prompt_template("comment-advice.md") + "\n"
-            prompt += json.dumps(facts, ensure_ascii=False)
-            answer = ask_chat.consult(choice, prompt, Opinions, self._cancel, stage="comments")
-            opinions = _checked(answer, sent, choice.tool)
-        kept = tuple(item for item in before if item.by)
-        with self._lock:
-            self._known.pop(selected.run, None)
-            self._known[selected.run] = _Known(found.head, rules, (*kept, *opinions, *here))
-            while len(self._known) > _KEPT:
-                del self._known[next(iter(self._known))]
+        kept = [item for item in before if item.by] + here
+
+        def remember() -> None:
+            with self._lock:
+                self._known.pop(selected.run, None)
+                self._known[selected.run] = _Known(found.head, rules, tuple(kept))
+                while len(self._known) > _KEPT:
+                    del self._known[next(iter(self._known))]
+
+        if not sent:
+            remember()
+        for start in range(0, len(sent), _MOST):
+            batch = sent[start : start + _MOST]
+            with TemporaryDirectory(prefix="wade-comments-") as folder:
+                facts = {
+                    "pr": {
+                        "number": pr.key.number,
+                        "base": pr.base,
+                        "about": run.preview.task.title,
+                    },
+                    "comments": [
+                        _context(project, found.head, item, Path(folder), number)
+                        for number, item in enumerate(batch, 1)
+                    ],
+                }
+                prompt = (
+                    load_prompt_template("comment-advice.md")
+                    + "\n"
+                    + json.dumps(facts, ensure_ascii=False)
+                )
+                answer = ask_chat.consult(
+                    choice,
+                    prompt,
+                    Opinions,
+                    self._cancel,
+                    stage="comments",
+                    project=project.root,
+                    readable_dirs=(Path(folder),),
+                    inspection_range=f"{run.preview.target.revision}..{found.head}",
+                    timeout_seconds=run.preview.recipe.helper_timeout_seconds,
+                )
+            kept.extend(_checked(answer, batch, choice.tool))
+            remember()
 
 
 def _plain(text: str) -> str:

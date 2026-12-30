@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 from crossby.models.ai import AIToolID
-from pydantic import Field, TypeAdapter
+from pydantic import Field, TypeAdapter, ValidationError, field_validator
 
 from wade.models.activity import Alias
 from wade.models.recipe import Settings
@@ -48,6 +48,25 @@ class Opinion(Settings):
 
 class Opinions(Settings):
     comments: tuple[Opinion, ...]
+
+    @field_validator("comments", mode="before")
+    @classmethod
+    def individual(cls, value: object) -> object:
+        if not isinstance(value, (list, tuple)):
+            return value
+        entries: dict[int, Opinion | None] = {}
+        for row in value:
+            number = row.get("number") if isinstance(row, dict) else getattr(row, "number", None)
+            if type(number) is not int:
+                continue
+            if number in entries:
+                entries[number] = None
+                continue
+            try:
+                entries[number] = Opinion.model_validate(row, strict=True)
+            except ValidationError:
+                entries[number] = None
+        return tuple(item for item in entries.values() if item is not None)
 
 
 class Suggestion(Settings):

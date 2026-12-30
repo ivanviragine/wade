@@ -61,6 +61,11 @@ def sent_to(model: Mock) -> list[dict[str, Any]]:
 def asked(monkeypatch: pytest.MonkeyPatch) -> Mock:
     monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
     model = Mock(return_value=said(opinion(1), opinion(2, "push_back"), opinion(3, "decide")))
+    monkeypatch.setattr(
+        api,
+        "preflight",
+        Mock(return_value=Mock(unmet=(), provenance=api.CliProvenance(tool=AIToolID.CLAUDE))),
+    )
     monkeypatch.setattr(api, "ask", model)
     monkeypatch.setattr(api, "record_usage_attempt", Mock())
     return model
@@ -163,6 +168,7 @@ def test_a_click_sorts_the_open_comments(
 @pytest.mark.parametrize(
     "answer",
     [
+        said(opinion(1), opinion(2), {"number": 3}),
         said(opinion(1), opinion(2)),
         said(opinion(1), opinion(2), opinion(2)),
         said(opinion(1), opinion(2), opinion(3), opinion(4)),
@@ -172,17 +178,23 @@ def test_a_click_sorts_the_open_comments(
         said(opinion(1), opinion(2), opinion(3, text="Hide\x1b[31m this")),
         said(opinion(1), opinion(2), opinion(3, text="x" * 4001)),
     ],
-    ids=["missing", "twice", "unknown", "empty", "extra", "no-why", "control", "long"],
+    ids=["malformed", "missing", "twice", "unknown", "empty", "extra", "no-why", "control", "long"],
 )
-def test_an_incomplete_answer_is_dropped_whole(
+def test_an_incomplete_answer_keeps_valid_threads(
     talk: Conversations, visit: Visit, asked: Mock, answer: api.AskResult
 ) -> None:
     asked.return_value = answer
 
     def work(page: Page) -> None:
-        refused = page.suggest()
-        assert refused.status_code == 400 and "incomplete" in refused.json()["message"]
-        assert not page.read()["suggestions"]
+        rows = page.suggest().json()["suggestions"]
+        assert rows[0]["by"] == "claude"
+        pending = [row for row in rows if not row["by"]]
+        asked.return_value = said(*(opinion(n + 1) for n in range(len(pending))))
+        assert all(row["by"] for row in page.suggest().json()["suggestions"])
+        if pending:
+            assert len(sent_to(asked)) == len(pending)
+        else:
+            assert asked.call_count == 1
 
     visit(work)
 
@@ -201,17 +213,27 @@ def test_what_stays_on_this_computer_is_named(
     monkeypatch.setattr(comment_advice, "_MOST", 1)
     asked.return_value = said(opinion(1))
 
+    def inspect(req: api.AskRequest, **kwargs: object) -> api.AskResult:
+        if asked.call_count == 1:
+            full = (req.readable_dirs[0] / "thread-1.txt").read_text()
+            assert "x" * 9000 in full
+        return asked.return_value
+
+    asked.side_effect = inspect
+
     def work(page: Page) -> None:
         found = {s["id"]: s for s in page.suggest().json()["suggestions"]}
-        [row] = sent_to(asked)
+        assert asked.call_count == 3
+        request = asked.call_args_list[1].args[0]
+        assert request.inspection_root and request.readable_dirs
+        row = json.loads(request.prompt[request.prompt.index('{"pr":') :])["comments"][0]
         assert row["conversation"] == "reviewer: Check case 5" and row["code"] is None
         assert "secrets" not in asked.call_args.args[0].prompt
         assert found["T5"]["by"] == "claude"
         why = {key: s["why"] for key, s in found.items() if not s["by"]}
         assert "excluded file" in why["T1"] and why["T1"] == why["T2"]
-        assert "You answered last" in why["T3"] and "too long" in why["T4"]
-        assert "Ask again for the rest" in why["T6"]
-        # The next click reads what was left and keeps the first answer.
+        assert "You answered last" in why["T3"] and found["T4"]["by"] == "claude"
+        assert found["T6"]["by"] == "claude"
         found = {s["id"]: s for s in page.suggest().json()["suggestions"]}
         assert found["T5"]["by"] == found["T6"]["by"] == "claude"
         assert sent_to(asked)[0]["conversation"] == "reviewer: Check case 6"

@@ -103,8 +103,6 @@ def parse_settings(content: bytes) -> DeliveryConfig:
             "to configure those stages."
         )
     for name in recipes.by_complexity.values():
-        if name == "pr-only":
-            raise ConfigError("pr-only must be chosen explicitly with --recipe pr-only.")
         if name not in _BUILTINS and name not in recipes.definitions:
             raise ConfigError(f"No definition for recipe {name!r}.")
     for name in {*_BUILTINS, *recipes.definitions}:
@@ -208,12 +206,6 @@ def _pr_problem(config: DeliveryConfig, name: str, review: Review | None) -> str
         and _review(config, name, "implementation_review")
     ):
         return message + " Or turn off PR review in Repository → Review requirements."
-    if (
-        name == "pr-only"
-        and "pr_review" not in required
-        and _review(config, "quick-fix", "implementation_review")
-    ):
-        return message + " Or choose quick-fix."
     return message
 
 
@@ -224,10 +216,17 @@ def validate_review_requirements(config: DeliveryConfig) -> None:
         config.recipes.by_complexity.get(tier, name) for tier, name in DEFAULTS.items()
     )
     for name in names:
-        implementation = _review(config, name, "implementation_review")
+        implementation = (
+            None if name == "pr-only" else _review(config, name, "implementation_review")
+        )
         if not implementation and "implementation_review" in required:
-            raise ConfigError(f"{name} cannot skip implementation_review. Enable it in Recipes.")
-        if ("pr_review" in required or not implementation) and (
+            hint = (
+                "Choose a recipe with implementation review."
+                if name == "pr-only"
+                else "Enable it in Recipes."
+            )
+            raise ConfigError(f"{name} cannot skip implementation_review. {hint}")
+        if "pr_review" in required and (
             problem := _pr_problem(config, name, _review(config, name, "pr_review"))
         ):
             raise ConfigError(problem)
@@ -337,12 +336,12 @@ def _resolve(
     required = config.project.required_reviews
     published_review = _review(config, name, "pr_review")
     problem = ""
-    if "pr_review" in required or not implementation:
+    if "pr_review" in required:
         problem = _pr_problem(config, name, published_review)
 
     def stage_choice(stage: Stage, settings: Review | None) -> ReviewChoice | None:
         published = stage == "pr_review"
-        mandatory = stage in required or (published and implementation is None)
+        mandatory = stage in required
         if settings is None:
             if mandatory and not published:
                 raise ConfigError(
@@ -372,7 +371,14 @@ def _resolve(
             optional=published and name == "quick-fix" and not mandatory,
         )
 
+    docs_check = (
+        named.docs_check if named.docs_check is not None else defaults.docs_check is not False
+    )
     recipe = ResolvedRecipe(
+        docs_check=docs_check,
+        helper_timeout_seconds=named.helper_timeout_seconds
+        or defaults.helper_timeout_seconds
+        or 900,
         name=name,
         reason=reason,
         complexity=complexity,
@@ -387,7 +393,7 @@ def _resolve(
         writer=writer,
         alternatives=(participant(pair[0]), participant(pair[1])) if pair else None,
         test_writer=test_writer,
-        docs_writer=specialist("docs_writer"),
+        docs_writer=specialist("docs_writer") if docs_check else None,
         plan_review=stage_choice("plan_review", _review(config, name, "plan_review"))
         if needs_plan
         else None,

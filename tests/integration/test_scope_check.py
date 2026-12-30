@@ -86,7 +86,8 @@ def test_checks_commits_index_and_local_work_without_touching_the_tracker(
     ):
         assert expected in req.prompt
     assert "keep_me_local" not in req.prompt
-    assert req.workspace.path != root and not req.workspace.path.exists()
+    assert req.workspace.path == req.inspection_root == root
+    assert req.inspection_range and req.readable_dirs and not req.readable_dirs[0].exists()
     assert req.require_blocked == {
         api.RestrictionChannel.FILE_EDITS,
         api.RestrictionChannel.SHELL_WRITES,
@@ -339,6 +340,14 @@ def test_respects_exclusions_and_approved_plan_in_a_large_real_diff(
     (host.root / "secrets/tmp").write_text("hidden-from-review")
     (host.root / "zzz").write_text("truncated" * 10000 + "tail")
     (host.root / "zzz-tests.py").write_text("unseen_test()\n")
+
+    def inspect(request: api.AskRequest) -> api.AskResult:
+        full = (request.readable_dirs[0] / "scope.diff").read_text()
+        assert request.inspection_root == host.root
+        assert "tail" in full and "unseen_test()" in full and "hidden-from-review" not in full
+        return host.review.return_value
+
+    host.review.side_effect = inspect
     identity = run_check(host, "42")
     req = host.review.call_args.args[0]
     assert "secrets/" not in req.prompt and "hidden-from-review" not in req.prompt
@@ -430,7 +439,7 @@ def test_changes_in_a_large_untracked_set_invalidate_the_comparison(host: Host) 
         (files / f"part-{n:03}.txt").write_text("record")
     identity = run_check(host, "42")
     result = json.loads(invoke("scope-check", "42", "--json"))
-    assert result["partial"] and len(result["paths"]) <= 128
+    assert "sample/part-134.txt" in result["paths"] and len(result["paths"]) >= 135
     (files / "part-134.txt").write_text("new data")
     assert "changed" in invoke("scope-check", "--create", identity, code=1)
     assert (host.root / "ISSUES.md").read_text() == TASKS

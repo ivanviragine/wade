@@ -70,8 +70,12 @@ export function createRecipes(kit) {
   }
 
   function writeForm() {
+    const timeout = count(named("helper_timeout_seconds"), String(shared().helper_timeout_seconds || 900));
+    timeout.min = "0";
+    timeout.step = "any";
     return [pair(toolChoice("writer", "Writer", "Default tool"),
       label("Maximum repairs", count(named("max_repairs"), String(shared().max_repairs || 2)))),
+    label("Helper timeout in seconds", timeout),
     hint("The model and effort follow the task’s complexity, in AI & models.")];
   }
 
@@ -192,12 +196,15 @@ export function createRecipes(kit) {
     test_first: {title: "Test first", keys: ["test_writer"], draw: () => [
       toolChoice("test_writer", "Test writer", "Off", true), hint("Needs a code check that runs the tests.")]},
     compare: {title: "Compare", keys: ["alternatives"], draw: compareForm},
-    write: {title: "Write", keys: ["writer", "max_repairs"], draw: writeForm},
+    write: {title: "Write", keys: ["writer", "max_repairs","helper_timeout_seconds"], draw: writeForm},
     implementation_review: {title: reviewLabels.implementation_review, keys: ["implementation_review"],
       draw: again => reviewForm("implementation_review", again)},
-    docs: {title: "Docs check", keys: ["docs_writer"], draw: () => [
+    docs: {title: "Docs check", keys: ["docs_writer","docs_check"], draw: () => [
+      pick("Documentation advice", {"":"Default · " + (shared().docs_check === false ? "Off" : "On"), on:"On", off:"Off"},
+        get(...named("docs_check")) == null ? "" : get(...named("docs_check")) ? "on" : "off",
+        value => set(named("docs_check"), value ? value === "on" : undefined)),
       toolChoice("docs_writer", "Docs writer", "Off", true),
-      hint("WADE checks the documentation in every delivery. A docs writer only adds what is missing.")]},
+      hint("Advice never holds up publication. Task coverage and the public summary still run.")]},
     pr_review: {title: reviewLabels.pr_review, keys: ["pr_review"], draw: again => reviewForm("pr_review", again)},
   };
   const editable = key => Object.hasOwn(forms, key) && !(recipe === "pr-only" && beforeThePr.includes(key));
@@ -294,7 +301,7 @@ export function createRecipes(kit) {
 
   function clearTrial() {
     if (!trial) return false;
-    // The approved base may have different checks from the draft.
+    // Leave the task-specific graph and redraw the draft.
     trial = view = null;
     result.replaceChildren();
     return true;
@@ -418,7 +425,7 @@ export function createRecipes(kit) {
   }
 
   function mapping() {
-    const automatic = Object.fromEntries(names().filter(name => name !== "pr-only").map(name => [name, name]));
+    const automatic = Object.fromEntries(names().map(name => [name, name]));
     return Object.entries(levels).map(([key, title]) => pick(title,
       {"": "Default · " + kit.info().defaults.by_complexity[key], ...automatic}, get("recipes", "by_complexity", key),
       value => set(["recipes", "by_complexity", key], value || undefined)));

@@ -314,10 +314,10 @@ def test_doc_gap_is_reported_without_inventing_a_finding(
         host.root, monkeypatch, f"echo first > fix.py\n{test_delivery.SUBMIT} > ../first\n"
     )
     invoke("implement", "42")
-    assert host.saved().repairs == 1
+    assert host.saved().repairs == 0
     report = stats("--offline")
     review = report.samples[0].reviews[1]
-    assert review.result == "documentation required" and review.blockers == 0
+    assert review.result == "clean" and review.blockers == 0
     (call,) = [a for a in report.attempts if a.stage == "implementation_review"]
     assert call.outcome == "succeeded" and call.docs == decision and call.docs_valid is False
     assert review.reviewers[call.actor] == review.result

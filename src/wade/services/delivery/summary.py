@@ -108,7 +108,7 @@ def facts(request: Preview, *, reuse: bool = False, draft: bool = False) -> tupl
     if recipe.docs_writer:
         add(
             "Documentation writer",
-            f"{person(recipe.docs_writer)} · only for missing docs, within the repair limit",
+            f"{person(recipe.docs_writer)} · only for missing docs",
         )
     if config.project.setup:
         commands = " · ".join(config.project.setup)
@@ -118,7 +118,11 @@ def facts(request: Preview, *, reuse: bool = False, draft: bool = False) -> tupl
     how = (
         "with implementation review" if implementation and implementation.reviewer else "separately"
     )
-    add("Docs", " · ".join((f"Assess changes before publishing ({how})", *config.checks.docs)))
+    add(
+        "Docs",
+        " · ".join((f"Advisory ({how})" if recipe.docs_check else "Off", *config.checks.docs)),
+    )
+    add("Helper timeout", f"{recipe.helper_timeout_seconds:g} seconds")
     add("Before push", review(implementation))
     add("On ready PR", review(recipe.pr_review))
     return tuple(found)

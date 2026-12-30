@@ -103,7 +103,12 @@ def close(run: Run) -> Reply:
             # It neither updates the PR nor certifies a newer head or base.
             return feedback.finish(
                 run,
-                Reply(kind="published", message="Disputes recorded locally. No PR changes sent."),
+                Reply(
+                    kind="published",
+                    message="Disputes recorded locally. No PR changes sent."
+                    if run.submission.responses
+                    else "No PR changes sent.",
+                ),
             )
         if not run.head:
             raise DeliveryError("No verified candidate.")
@@ -112,11 +117,9 @@ def close(run: Run) -> Reply:
             return pending
         result = assessment.assess(run, paths)
         if isinstance(result, Reply):
-            if result.kind != "repair":
-                return result
-            if outstanding := specialists.documentation(run, result):
-                return outstanding
-            # The new edits need the same commit, sync, verification and review path.
+            return result
+        if specialists.documentation(run, result):
+            # Verify the helper's changes like every other edit.
             continue
         reviewed = requirements.agreement(run.preview)
         if pending := scope.reconcile(run, target):

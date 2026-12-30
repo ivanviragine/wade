@@ -108,7 +108,13 @@ def _generate(run: Run, comparison: Comparison) -> None:
             tests=run.test_first.expected_failure if run.test_first else "Use the existing suite.",
             approach=load_prompt_template(f"approach-{option.label.lower()}.md").strip(),
         )
-        req = runtime.request(person, local.checkout, prompt, schema=Proposal)
+        req = runtime.request(
+            person,
+            local.checkout,
+            prompt,
+            schema=Proposal,
+            timeout_seconds=run.preview.recipe.helper_timeout_seconds,
+        )
         runtime.check_review(req)
         attempt = Attempt(
             stage="alternative",

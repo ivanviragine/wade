@@ -96,13 +96,14 @@ def summary(run: Run, result: Verdict, paths: tuple[str, ...], body: str) -> str
     lines.extend(f"- Passed `{plain(name)}`" for name in cmds)
     if not cmds:
         lines.append("- No project check commands configured.")
-    lines.append("- Documentation — " + plain(result.review.docs_reason))
+    if run.preview.recipe.docs_check and result.review.docs_reason.strip():
+        lines.append("- Documentation — " + plain(result.review.docs_reason))
     if run.preview.recipe.implementation_review:
         state = (
             "disputed" if result.draft else "incomplete" if result.incomplete_review else "passed"
         )
         lines.append("- Implementation review — " + state)
-    else:
+    elif run.preview.recipe.pr_review:
         lines.append("- Implementation review deferred to the published PR.")
     risks = (
         *result.review.risks,

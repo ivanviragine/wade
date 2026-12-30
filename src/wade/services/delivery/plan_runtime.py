@@ -74,7 +74,12 @@ def preflight(recipe: ResolvedRecipe, root: Path, *, generate: bool) -> None:
         if not choice.reviewer or choice.runner != "wade":
             raise DeliveryError("This installation needs a WADE plan reviewer.")
         runtime.check_review(
-            runtime.request(choice.reviewer, root, load_prompt_template("delivery-plan-review.md"))
+            runtime.request(
+                choice.reviewer,
+                root,
+                load_prompt_template("delivery-plan-review.md"),
+                timeout_seconds=recipe.helper_timeout_seconds,
+            )
         )
     if not generate:
         return

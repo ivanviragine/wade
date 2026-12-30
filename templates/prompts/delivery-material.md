@@ -18,7 +18,6 @@ If the material is unavailable, report a blocking finding.
 Paths including additions and deletions
 {paths}
 
-Documentation paths changed
 {docs}
 
 Project checks passed

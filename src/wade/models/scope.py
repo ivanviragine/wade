@@ -14,6 +14,7 @@ class WorkDiff(Settings):
     paths: tuple[str, ...]
     digest: str
     excerpt: str = Field(repr=False, exclude=True)
+    patch: bytes = Field(b"", repr=False, exclude=True)
     partial: bool
 
 

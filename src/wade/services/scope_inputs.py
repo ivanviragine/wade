@@ -31,6 +31,9 @@ class Destination(BaseModel):
 class Evidence(Destination):
     check: ScopeCheck
     prompt: str = Field(exclude=True, repr=False)
+    patch: bytes = Field(b"", exclude=True, repr=False)
+    timeout_seconds: float = 900
+    inspection_range: str | None = None
 
 
 def _base(place: Checkout, root: Path, base: str | None, plan_base: str | None) -> ReferenceBase:
@@ -190,5 +193,10 @@ def inspect(
         check=check,
         config=config.model_copy(update={"provider": tracker}),
         prompt=prompt,
+        patch=changes.patch,
+        timeout_seconds=run.preview.recipe.helper_timeout_seconds
+        if run
+        else config.recipes.defaults.helper_timeout_seconds or 900,
+        inspection_range=f"{changes.base}..{place.head}" if place.head else None,
         root=root,
     )
