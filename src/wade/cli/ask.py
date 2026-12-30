@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -78,20 +79,28 @@ def ask_cmd(
     as_json: bool = typer.Option(False, "--json", help="Read the shortlist without starting AI."),
     offline: Offline = False,
     registered: str | None = typer.Option(None, "--registered", hidden=True),
+    worktree: Annotated[Path | None, typer.Option("--worktree", help="Open this checkout.")] = None,
+    wide: bool = typer.Option(False, "--all", help="Open all registered repositories."),
+    page: bool = typer.Option(False, "--page", help="Read this session's current page."),
 ) -> None:
     """Discuss priorities across registered repositories. Tool overrides last one session."""
     scope = chosen(repo, project)
     with personal_errors():
+        if page:
+            typer.echo(ask.current_page())
+            return
+        if wide and (worktree or scope):
+            raise typer.BadParameter("Choose --all or a specific checkout.")
         ask.verify_registry(registered)
         if as_json:
-            if any(value is not None for value in (tool, model, effort, question)):
+            if any(value is not None for value in (tool, model, effort, question, worktree)):
                 raise typer.BadParameter("Use --json with only --repo, --project or --offline.")
             selected = ask.briefing(scope, offline=offline, registered=registered)
             typer.echo(selected.model_dump_json(exclude_none=True))
             return
         if offline:
             raise typer.BadParameter("Use --offline with --json to read without launching AI.")
-        scope = ask.launch_scope(scope)
+        scope, root = ask.launch_scope(scope, checkout=worktree, wide=wide or bool(registered))
         view = ask.settings() if tool is None else None
         if view and not view.default:
             if not view.tools:
@@ -102,5 +111,8 @@ def ask_cmd(
             typer.echo("Choose No to use this tool just once. Ctrl+C cancels the launch.")
             ask.configure(ask.select(tool, None, None))
         choice = ask.select(tool, model, effort, view.default if view else None)
-        typer.echo(literal(f"WADE · via {ask.describe(choice)} · {ask.name_of(scope)}"))
-        raise typer.Exit(ask.converse(choice, scope, question, registered=registered))
+        target = ask.folder(scope, root)
+        typer.echo(literal(f"WADE · via {ask.describe(choice)} · {target}"))
+        raise typer.Exit(
+            ask.converse(choice, scope, question, registered=registered, checkout=root)
+        )

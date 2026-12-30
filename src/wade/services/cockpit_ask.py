@@ -9,21 +9,41 @@ from pydantic import ValidationError
 
 from wade import __version__
 from wade.config.loader import ConfigError
-from wade.models.cockpit_ask import REQUEST, AskedProject, AskOperation, AskPanel, ReadAsk
+from wade.models.cockpit_ask import (
+    REQUEST,
+    AskedProject,
+    AskOperation,
+    AskPanel,
+    Navigate,
+    PageContext,
+    ReadAsk,
+)
 from wade.models.cockpit_launch import Ready
 from wade.models.job import Fact
 from wade.models.repo_groups import Scope
-from wade.services import approval, ask, ask_chat, cockpit_actions, jobs, personal, repo_groups
+from wade.services import ask, ask_chat, cockpit_actions, jobs, personal, repo_groups
 from wade.services.delivery import terminal
 from wade.services.delivery.records import DeliveryError
 
 
-def respond(repo: str | None, body: bytes, *, offline: bool) -> AskPanel | Ready:
+def respond(
+    repo: str | None, body: bytes, *, offline: bool
+) -> AskPanel | Ready | Navigate | PageContext:
     try:
         request = REQUEST.validate_json(body)
     except ValidationError:
         raise ConfigError("Check your question, the model ID and the effort level.") from None
     project = personal.selection(repo) if repo else None
+    if isinstance(request, Navigate):
+        job = jobs.load(Path.home(), request.job)
+        if (
+            not isinstance(job.request, AskOperation)
+            or job.request.save
+            or (project and job.request.project != project)
+        ):
+            raise ConfigError("This is not the current conversation.")
+        ask.update_page(job.id, request.context)
+        return request
     if isinstance(request, ReadAsk):
         settings = ask.settings()
         return AskPanel(
@@ -62,6 +82,12 @@ def respond(repo: str | None, body: bytes, *, offline: bool) -> AskPanel | Ready
         ask.verify_registry(registered)
     ask.adapter_for(request.choice)
     question = "" if save else request.question.strip()
+    if request.checkout and not project:
+        raise ConfigError("Select the repository for this worktree.")
+    checkout = ask.folder(scope, request.checkout) if not save and project else None
+    if request.action == "context":
+        target = scope if scope.repo or scope.project else None
+        return PageContext(pointers=ask.context(ask.folder(target, checkout), target))
     home = Path.home()
     return Ready(
         request=AskOperation(
@@ -73,6 +99,8 @@ def respond(repo: str | None, body: bytes, *, offline: bool) -> AskPanel | Ready
             registered=registered,
             choice=request.choice,
             question=question,
+            checkout=checkout,
+            context=request.context,
             save=save,
         ),
         label="Save default assistant" if save else "Ask WADE",
@@ -85,6 +113,7 @@ def respond(repo: str | None, body: bytes, *, offline: bool) -> AskPanel | Ready
             scope=ask.named(scope),
             question=question,
             registered=registered,
+            checkout=request.checkout,
         ),
     )
 
@@ -107,9 +136,6 @@ def perform(op: AskOperation) -> str:
         if op.project and not op.repository
         else ask.named(op.scope)
     )
-    command = ask.command(
-        op.choice, save=op.save, scope=scope, question=op.question, registered=op.registered
-    )
     if op.save:
         jobs.show((Fact(label="Assistant", value=chosen),))
         if not ask.configure(op.choice):
@@ -122,11 +148,7 @@ def perform(op: AskOperation) -> str:
             Fact(label="Question", value=op.question or ask.OPENING),
             Fact(label="Assistant", value=chosen),
             Fact(label="Reads", value=ask.name_of(scope)),
-            Fact(
-                label="Task creation",
-                value="For repositories set up for chat, WADE trusts this assistant to show "
-                "the draft and ask for your approval before creating it.",
-            ),
+            Fact(label="Folder", value=str(ask.folder(scope, op.checkout))),
             Fact(
                 label="Access",
                 value="The assistant keeps its own permissions. "
@@ -134,13 +156,14 @@ def perform(op: AskOperation) -> str:
             ),
         )
     )
-    if not approval.confirm_action(f"Start a conversation with {chosen}?", command):
-        raise jobs.DeclinedError("Cancelled. No conversation started.")
-    verify(op)
     job = jobs.current()
     assert job
+    root = ask.folder(scope, op.checkout)
+    if not scope:
+        root.mkdir(parents=True, exist_ok=True)
+    ask.update_page(job.id, op.context if op.context is not None else ask.context(root, scope))
     code = terminal.converse(
-        [sys.executable, "-I", "-m", "wade.services.ask_session", job.id], op.root
+        [sys.executable, "-I", "-m", "wade.services.ask_session", job.id], root
     )
     if code not in (0, 130):
         raise DeliveryError(f"The assistant exited with code {code}.")

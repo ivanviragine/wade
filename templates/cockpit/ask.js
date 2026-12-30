@@ -70,7 +70,6 @@ function draw({settings, repo}) {
     kept.question = value;
     ready();
   });
-  question.maxLength = 8000;
   question.placeholder = "What should I do next and why?";
   const model = div("");
   const effort = div("");

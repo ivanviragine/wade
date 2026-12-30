@@ -20,7 +20,7 @@ Start with that briefing for prioritization. For a specific question go directly
 
 Answer the developer's question directly. Weigh the current constraints against WADE's ranking, including who is waiting and what can be finished. Identify the project and task or PR behind a recommendation. Separate evidence from estimates and mention gaps that could change the decision. Recheck the relevant facts when the developer changes priorities or asks to act.
 
-Keep discovery read-only. For a handoff, inspect a parked session with `resume --repo ALIAS --pr 107 --json` or the corresponding task ID. For new work, verify the same task on the project's delivery tracker with `implement ID --preview` in the correct checkout. A personal tracker may differ. Give the developer the matching terminal command. Never launch a writer here or answer a terminal approval prompt.
+Work in the selected checkout. Inspect files, make requested changes and start the developer’s tools when asked. For work tracked by WADE, run `implement ID` or resume the existing delivery. If a command requests a decision, show the exact action and ask the developer here. Carry their answer with the displayed `WADE_DECISION` command. When launched from the page, `wade ask --page` returns its current context. The session stays in the original folder when the developer navigates.
 
 ## Understand spending and forecast similar work
 

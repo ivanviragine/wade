@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import sys
@@ -9,9 +10,12 @@ from pathlib import Path
 
 from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID
+from crossby.utils.process import run_with_transcript
 from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
+from wade.git.checkout import checkout_locations, snapshot
+from wade.git.repo import GitError
 from wade.models.ask import AskChoice, AskSettings, Briefing, Candidate
 from wade.models.daily import Action, Daily, Work
 from wade.models.repo_groups import UNGROUPED, Scope
@@ -32,7 +36,9 @@ from wade.utils.templates import load_prompt_template
 _PREFERENCE = "ask.json"
 _EARLIER = "oracle.json"  # Saved before the rename. The next save writes the new name.
 _LIMIT = 12
-OPENING = "What should I do next and why?"
+OPENING = "Start an idle session"
+_PAGE = ("ask", "pages")
+PAGE_ENV = "WADE_ASK_SESSION"
 
 
 def _reason(action: Action, work: Work | None) -> str:
@@ -152,6 +158,7 @@ def command(
     scope: Scope | None = None,
     question: str | None = None,
     registered: str | None = None,
+    checkout: Path | None = None,
 ) -> str:
     args = [sys.executable, "-I", "-m", "wade"]
     if save:
@@ -163,6 +170,8 @@ def command(
         args += ["--effort", choice.effort]
     if not save:
         args += _options(scope)
+        if checkout is not None:
+            args += ["--worktree", str(checkout)]
         if registered is not None:
             args += ["--registered", registered]
     if question and not save:
@@ -198,13 +207,66 @@ def name_of(scope: Scope | None) -> str:
     return "No project" if loose else repo_groups.find(scope.project).name
 
 
-def launch_scope(scope: Scope | None) -> Scope | None:
-    if not approval.can_confirm():
-        raise personal.PersonalError(
-            "Use the wade-ask skill in this assistant, or run wade ask in an interactive terminal."
-        )
-    # Resolve '.' before changing directories. Keep the scope and question in this session only.
-    return named(scope)
+def launch_scope(
+    scope: Scope | None, *, checkout: Path | None = None, wide: bool = False
+) -> tuple[Scope | None, Path | None]:
+    """Resolve the current worktree before changing directory or binding an alias."""
+    if not checkout and (wide or (scope and scope.project)):
+        return named(scope), None
+    if scope and scope.repo and scope.repo != ".":
+        project = personal.selection(scope.repo)
+        return named(scope), checkout or project.root
+    try:
+        root, common = checkout_locations(checkout or Path.cwd())
+    except GitError:
+        if checkout or scope:
+            raise
+        return None, None
+    owner = personal.registration(common)
+    return (Scope(repo=owner.alias) if owner else None), root
+
+
+def folder(scope: Scope | None, checkout: Path | None) -> Path:
+    """A checkout must still belong to the repository the developer picked."""
+    if scope and scope.repo:
+        project = personal.selection(scope.repo)
+        root, common = checkout_locations(checkout or project.root)
+        if common != project.common_dir:
+            raise personal.PersonalError("Choose a worktree of the selected repository.")
+        return root
+    if checkout:
+        return checkout_locations(checkout)[0]
+    if scope and scope.project:
+        members = repo_groups.covered(scope)
+        if members:
+            return members[0].root
+    return Path.home() / ".wade" / "ask"
+
+
+def context(root: Path, scope: Scope | None) -> dict[str, str]:
+    details = {"Folder": str(root)}
+    if scope is not None:
+        details["Repository" if scope.repo else "Project"] = name_of(scope)
+    if root != Path.home() / ".wade" / "ask":
+        state = snapshot(root)
+        details["Branch"] = state.checkout.branch or state.checkout.head or "detached"
+        details["Changes"] = "uncommitted" if state.changes else "clean"
+    return details
+
+
+def update_page(job_id: str, pointers: dict[str, str]) -> None:
+    if not safe_state.atomic_write_state_file(
+        Path.home(), _PAGE, job_id + ".json", json.dumps(pointers).encode()
+    ):
+        raise personal.PersonalError("Could not save the current page for this session.")
+
+
+def current_page() -> str:
+    session = os.environ.get(PAGE_ENV)
+    raw = safe_state.read_state_file(Path.home(), _PAGE, session + ".json") if session else None
+    if not raw:
+        raise personal.PersonalError("No page is attached to this session.")
+    return raw.decode()
 
 
 def named(scope: Scope | None) -> Scope | None:
@@ -235,7 +297,7 @@ def bound(scope: Scope | None) -> Scope | None:
 def _limits(scope: Scope | None, registered: str | None = None) -> str:
     if not scope:
         if registered is None:
-            return "Use registered repositories."
+            return "Work in the current checkout."
         prefix = shlex.join([f"{personal.ASK_REGISTRY_ENV}={registered}", "wade"])
         return (
             "This conversation keeps the approved registered repositories. "
@@ -274,40 +336,49 @@ def converse(
     question: str | None,
     *,
     registered: str | None = None,
+    checkout: Path | None = None,
+    pointers: dict[str, str] | None = None,
 ) -> int:
     """The caller has the developer's approval, at a terminal or in the page."""
-    if scope is None and registered is None:
+    if scope is None and registered is None and checkout is None:
         registered = repo_groups.mark(personal.registry().projects)
     verify_registry(registered)
     scope = bound(scope)
     adapter = adapter_for(choice)
     skill = personal_skills.ask_skill()
-    home = Path.home()
-    if not safe_state.atomic_write_state_file(
-        home, ("ask", ".agents", "skills", "wade-ask"), "SKILL.md", skill.encode()
-    ):
-        raise personal.PersonalError("Cannot prepare the workspace at ~/.wade/ask.")
+    root = folder(scope, checkout)
+    if root == Path.home() / ".wade" / "ask":
+        root.mkdir(parents=True, exist_ok=True)
+    if pointers is None:
+        pointers = context(root, scope)
+    roots = [str(p.root) for p in repo_groups.covered(scope)] if not checkout or registered else []
     args = [sys.executable, "-I", "-m", "wade", "ask", "--json"]
     args += _options(scope)
     if registered is not None:
         args += ["--registered", registered]
-    prompt = load_prompt_template("ask.md").format(
+    instructions = load_prompt_template("ask.md").format(
         skill=skill,
         briefing=shlex.join(args),
         scope=_limits(scope, registered),
-        question=question or OPENING,
+        context=json.dumps(pointers, ensure_ascii=False),
     )
     verify_registry(registered)
     inherited = os.environ.get(personal.ASK_REGISTRY_ENV)
     if registered is not None:
         os.environ[personal.ASK_REGISTRY_ENV] = registered
     try:
-        code = adapter.launch(
-            working_dir=home / ".wade" / "ask",
-            prompt=prompt,
+        # The command inherits the user's permission profile. Supplying a linked
+        # Git path to the command builder would select a Codex sandbox preset.
+        command = adapter.build_launch_command(
+            trusted_dirs=roots or None,
+            initial_message=question or None,
+            instructions=instructions,
             model=choice.model,
             effort=runtime.effort(choice),
-            owned_process=True,
+        )
+        env = adapter.build_launch_environment()
+        code = run_with_transcript(
+            command, None, cwd=root, env={**os.environ, **env} if env else None, owned=True
         )
     finally:
         if registered is not None:
