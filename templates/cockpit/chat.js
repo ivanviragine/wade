@@ -50,7 +50,7 @@ export function initChat(context) {
   const welcome = $("#chat-welcome");
   const chips = $("#chat-context");
   const removed = new Set();
-  let info, choice, at, checkout, options, pointers, session, read, draftMark, submitting = false;
+  let info, choice, at, checkout, options, pointers, session, read, draftMark, draftPage, submitting = false;
   let navigating = Promise.resolve();
 
   function attached() {
@@ -59,9 +59,8 @@ export function initChat(context) {
       const id = current?.id || sessionStorage.getItem("ask-session");
       const saved = id && sessionStorage.getItem("ask-" + id);
       if (saved && current?.live !== false) session = JSON.parse(saved);
-      if (current && session?.id !== current.id) return null;
     } catch { /* Session storage is optional. */ }
-    return jobById(session?.id);
+    return current && session?.id !== current.id ? null : jobById(session?.id);
   }
 
   function choose(tool) {
@@ -85,7 +84,7 @@ export function initChat(context) {
     });
     assistant.setAttribute("aria-label", "Chat assistant");
     const about = info.repo ? select([[info.repo, info.repo]], info.repo, () => {})
-      : viewSelect(at, next => { at = next; draftMark = null; checkout = null; preview(); });
+      : viewSelect(at, next => { at = next; draftMark = draftPage = null; checkout = null; preview(); });
     about.setAttribute("aria-label", "Chat scope");
     if (!caps.supports_model) choice.model = null;
     if (!effortsOf(caps, choice.model).includes(choice.effort)) choice.effort = null;
@@ -100,7 +99,7 @@ export function initChat(context) {
 
   function pointersOf(page, row) {
     const values = {Page: page.name, Repository: row?.project || page.project,
-      Tracker: page.project_tracker ? "Project" : undefined, Worktree: row?.path, Task: page.task, PR: row?.pr ?? page.pr, Stage: row?.stage, Pending: row?.pending};
+      Tracker: page.project_tracker ? "Project" : undefined, Worktree: row?.path, Task: page.task, PR: row ? row.pr : page.pr, Stage: row?.stage, Pending: row?.pending};
     return Object.fromEntries(Object.entries(values).filter(([, v]) => v != null && v !== "")
       .map(([k, v]) => [k, String(v)]));
   }
@@ -125,13 +124,13 @@ export function initChat(context) {
     chips.replaceChildren();
     if (entry.value.trim() && draftMark && draftMark !== viewMark(at)) {
       welcome.append(muted("The selected repositories changed."), action("secondary", () => {
-        draftMark = null;
+        draftMark = draftPage = null;
         preview();
       }, "Use the current selection"));
       return;
     }
     draftMark = viewMark(at);
-    const page = context(at);
+    const page = draftPage = entry.value.trim() && draftPage || context(at);
     const rows = (page.checkouts || []).filter(row => covers([row.project], at));
     if (rows.length === 1) checkout = rows[0].id;
     const row = rows.find(item => item.id === checkout);
@@ -141,7 +140,7 @@ export function initChat(context) {
       welcome.append(field("Worktree", picker));
       if (!row) return;
     }
-    const selected = row ? {kind: "repo", id: row.project} : at;
+    const selected = row && at.kind === "all" ? {kind: "repo", id: row.project} : at;
     options = {...scoped(selected), mark: selected.kind === "all" ? state.data.registered : markOf(selected),
       checkout: row?.path || null};
     const resume = attached();
@@ -179,12 +178,12 @@ export function initChat(context) {
           copyButton(result.command, "Copy command"));
         return;
       }
-      session = {id: result.job, repo: target.repo, omitted};
+      const started = {id: result.job, repo: target.repo, omitted};
       try {
-        sessionStorage.setItem("ask-" + session.id, JSON.stringify(session));
-        sessionStorage.setItem("ask-session", session.id);
+        sessionStorage.setItem("ask-" + started.id, JSON.stringify(started));
       } catch { /* Session storage is optional. */ }
       if (entry.value !== sent || pending !== read) return;
+      session = started;
       entry.value = "";
       dialog.close();
       openJob(result.job);
@@ -206,6 +205,7 @@ export function initChat(context) {
       if (!dialog.open) return;
       const active = context();
       if (!at || !entry.value.trim()) {
+        draftPage = null;
         const here = info.repo || active.project;
         at = here ? {kind: "repo", id: here} : scope();
         checkout = null;

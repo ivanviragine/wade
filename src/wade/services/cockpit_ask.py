@@ -82,9 +82,9 @@ def respond(
         ask.verify_registry(registered)
     ask.adapter_for(request.choice)
     question = "" if save else request.question.strip()
-    if request.checkout and not project:
+    if request.checkout and not (project or group):
         raise ConfigError("Select the repository for this worktree.")
-    checkout = ask.folder(scope, request.checkout) if not save and project else None
+    checkout = ask.folder(scope, request.checkout) if not save and (project or group) else None
     if request.action == "context":
         target = scope if scope.repo or scope.project else None
         return PageContext(pointers=ask.context(ask.folder(target, checkout), target))

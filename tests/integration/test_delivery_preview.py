@@ -192,13 +192,16 @@ def test_confirmation_belongs_to_the_operation(
     monkeypatch.setenv("WADE_DECISION", answer)
     assert approval.confirm_action("Use?", "wade init")
     monkeypatch.setenv("WADE_DECISION", answer)
-    with pytest.raises(approval.NeedsTerminalError):
+    with pytest.raises(approval.NeedsTerminalError) as retry:
         approval.confirm_action("Use?", "wade init")
+    old = str(retry.value).split("WADE_DECISION=")[1].split()[0]
     for stream in (sys.stdin, sys.stdout):
         monkeypatch.setattr(stream, "isatty", lambda: True)
     prompt = Mock(return_value=True)
     monkeypatch.setattr(approval.prompts, "confirm", prompt)
     assert approval.confirm_action("Use?", "wade init")
+    monkeypatch.setenv("WADE_DECISION", old)
+    assert approval._answer("Use?", "wade init", ["no", "yes"]) is None
     prompt.assert_called_once_with("Use?", default=False)
 
 

@@ -79,6 +79,13 @@ def _answer(question: str, continuation: str, choices: list[str]) -> int | None:
     return None
 
 
+def _retire(question: str, continuation: str) -> None:
+    home, name = Path.home(), _operation(question, continuation)
+    if safe_state.read_state_file(home, _DECISIONS, name):
+        with safe_state.hold_state_file(home, _DECISIONS, "lock"):
+            safe_state.delete_state_file(home, _DECISIONS, name)
+
+
 def confirm_action(question: str, continuation: str, plain: str = "") -> bool:
     """The page leads with the plain question and folds details under it."""
     if (answer := _answer(question, continuation, ["no", "yes"])) is not None:
@@ -86,8 +93,11 @@ def confirm_action(question: str, continuation: str, plain: str = "") -> bool:
     if not can_confirm():
         raise NeedsTerminalError(pending(question, continuation))
     if plain and prompts.remote():
-        return prompts.confirm(plain, default=False, details=question)
-    return prompts.confirm(question, default=False)
+        accepted = prompts.confirm(plain, default=False, details=question)
+    else:
+        accepted = prompts.confirm(question, default=False)
+    _retire(question, continuation)
+    return accepted
 
 
 def choose(question: str, choices: list[str], continuation: str) -> int:
@@ -99,4 +109,6 @@ def choose(question: str, choices: list[str], continuation: str) -> int:
         raise NeedsTerminalError(
             f"{details}\nRun WADE_DECISION={key}.NUMBER {continuation} with your choice."
         )
-    return prompts.select(question, choices)
+    selected = prompts.select(question, choices)
+    _retire(details, continuation)
+    return selected

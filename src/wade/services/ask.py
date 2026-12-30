@@ -365,7 +365,11 @@ def converse(
         root.mkdir(parents=True, exist_ok=True)
     if pointers is None:
         pointers = context(root, scope)
-    roots = [str(p.root) for p in repo_groups.covered(scope)] if not checkout or registered else []
+    roots = (
+        [str(p.root) for p in repo_groups.covered(scope)]
+        if not checkout or registered or (scope and scope.project)
+        else []
+    )
     args = [sys.executable, "-I", "-m", "wade", "ask", "--json"]
     args += _options(scope)
     if registered is not None:
