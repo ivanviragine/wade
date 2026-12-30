@@ -109,6 +109,7 @@ def test_browser_links_only_the_offered_branch_and_recovers_the_same_checkpoint(
         [old] = [c.key for c in before.cards if any(x.kind == "link" for x in c.controls)]
         [card] = [c for c in ui.view.cards if old in c.aliases]
         assert card.work.task and card.key != old
+        ui.launches = False
         started = tab.post("/api/action", json={"id": current["start"]})
         assert "wade implement -- 86Ab" in started.json()["command"]
         result("park", "--next", "Try a second worker")

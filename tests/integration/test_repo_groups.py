@@ -155,7 +155,7 @@ def test_a_conversation_about_a_project_names_its_repositories(
     # Its ID, because the name can change or go to another project meanwhile.
     assert f"ask --json --project {repo_groups.find('Mobile app').id}" in sent
     assert "That is one project, with these repositories: shared, web." in sent
-    assert repo_groups.find("Mobile app").id in sent and "Mobile app" not in sent
+    assert '"Project": "Mobile app"' in sent
     assert "--repo ALIAS" in sent and "project list --json" in sent
 
 

@@ -15,6 +15,13 @@ class MissingBaseError(GitError):
     """The chosen branch is not on origin. The message carries no output from Git."""
 
 
+def changed_paths(root: Path, before: str, after: str) -> str:
+    """Show the files that differ between two selected commits."""
+    if before == after:
+        return ""
+    return _read(root, "diff", "--name-status", before, after, "--").strip()
+
+
 def origin_fingerprint(root: Path) -> str:
     urls = _read(root, "config", "--get-all", "remote.origin.url", optional=True)
     return hashlib.sha256(urls.encode()).hexdigest()

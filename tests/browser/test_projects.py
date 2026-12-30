@@ -900,8 +900,9 @@ def test_an_unsent_question_never_moves_to_other_repositories(
     ):
         ui.launches = False
         view = web.locator("#view")
-        show(web, "Payments")
         web.evaluate("location.hash = '/ask'")
+        view.get_by_label("Your question").wait_for()
+        show(web, "Payments")
         view.get_by_label("Your question").fill("What blocks the fee?")
         start = view.get_by_role("button", name="Start terminal")
         expect(start).to_be_enabled()

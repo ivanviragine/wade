@@ -27,6 +27,7 @@ from wade.services import approval, continuity, delivery_preview
 from wade.services.delivery import (
     assessment,
     controller,
+    gates,
     preparation,
     publication,
     records,
@@ -72,6 +73,7 @@ class Host:
         self.mutations: list[str] = []
         self.drop = ""
         self.prompt = Mock(return_value=True)
+        self.push = Mock(return_value=None)
         self.review = Mock(return_value=response(PASS))
 
     def saved(self) -> Run:
@@ -140,6 +142,27 @@ class Host:
         return Mock(stdout=json.dumps({"data": {"repository": repo}}))
 
 
+confirm_push = gates.push
+
+
+def test_push_requires_the_verified_commit_and_decline_keeps_it_local(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gates, "push", confirm_push)
+    fake_writer(host.root, monkeypatch, f"echo first > fix.py\n{SUBMIT} > ../first\n")
+    out = invoke("implement", "42")
+    saved = host.saved()
+    assert saved.head and saved.head in out and "fix.py" in out
+    assert not host.mutations and not candidate.branch_tip(host.root, saved.destination_branch)
+    host.prompt.return_value = False
+    invoke("resume", "42")
+    assert not host.mutations and host.saved().head == saved.head
+    host.prompt.return_value = True
+    assert "Ready for review" in invoke("resume", "42")
+    assert host.saved().publication.pushed == saved.head
+    host.review.assert_called_once()
+
+
 @pytest.fixture
 def host(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
     root = make_project(tmp_git_repo, monkeypatch)
@@ -162,6 +185,7 @@ def host(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
     monkeypatch.setattr(github, "run", host.request)
     monkeypatch.setattr(approval, "can_confirm", lambda: True)
     monkeypatch.setattr(approval, "confirm_action", host.prompt)
+    monkeypatch.setattr(gates, "push", host.push)
     monkeypatch.setattr(api, "ask", host.review)
     return host
 

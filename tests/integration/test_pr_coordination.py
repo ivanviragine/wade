@@ -827,13 +827,30 @@ def test_delivery_status_and_today_show_missing_review_offline(
 
 
 @pytest.mark.parametrize("who", ["absent", "me", "wrong/team", "invisible"])
-def test_required_reviewer_must_be_available_before_a_writer(site: GitHub, who: str) -> None:
+def test_required_reviewer_can_be_corrected_for_one_run(
+    site: GitHub, who: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     host = site.host
     settings = CONFIG + "\nrecipes:\n  defaults:\n    pr_review: {reviewers: [" + who + "]}\n"
     change_base(host, ".wade.yml", settings)
-    assert "quick-fix" in invoke("implement", "42", "--recipe", "pr-only", "--preview", code=1)
+    assert who in invoke("implement", "42", "--recipe", "pr-only", "--preview")
     assert not records.history(host.root / ".git") and not site.requests
     host.prompt.assert_not_called()
+    monkeypatch.setattr("wade.ui.prompts.input_prompt", lambda *args, **kwargs: "pat")
+    invoke("implement", "42", "--recipe", "pr-only")
+    assert host.saved().preview.recipe.pr_review.reviewers == ("pat",)
+    assert who in (host.root / ".wade.yml").read_text()
+
+
+def test_skipped_unavailable_name_preserves_the_required_review(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(prompts, "input_prompt", lambda *args, **kwargs: "")
+    run = deliver(site, monkeypatch, reviewers="reviewers: [absent]")
+    assert not site.requests and run.head
+    assert json.loads(invoke(*REVIEW, "--json"))["missing"] == ["a human reviewer"]
+    site.review("pat", run.head)
+    assert not json.loads(invoke(*REVIEW, "--json"))["missing"]
 
 
 def test_approval_rechecks_merge_and_request_and_rejects_unconfirmed_result(

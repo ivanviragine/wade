@@ -61,7 +61,7 @@ def local_content(root: Path) -> bytes | None:
 
 
 def check_local(root: Path) -> DeliveryConfig:
-    """Read local edits for inspection only. Delivery uses the approved target."""
+    """Read the selected project settings, including local edits."""
     try:
         data = local_content(root)
     except OSError as exc:
@@ -361,30 +361,21 @@ def confirmed_tracker(root: Path, common: Path) -> Tracker | None:
     return confirmed.provider if confirmed else None
 
 
-def _approved_file(root: Path, receipt: SetupApproval) -> bytes | None:
-    # Once the base supplies rules the draft can identify the branch only.
-    return None if receipt.base_configured else _matching_file(root, receipt)
-
-
 def preferred_settings(root: Path, common: Path) -> DeliveryConfig | None:
-    """Use only committed or init-approved preferences to identify the tracker."""
-    receipt = _receipt(root, safe_state.read_state_file(common, _APPROVAL, _RECORD))
-    local = _approved_file(root, receipt) if receipt else None
-    return parse_settings(local) if local else committed_settings(root)
+    """The primary checkout owns personal work, including uncommitted edits."""
+    primary = primary_checkout(root)
+    if local_content(primary) is not None:
+        return check_local(primary)
+    return committed_settings(primary)
 
 
 def target_exclusions(root: Path, common: Path, base: str, *, offline: bool) -> Exclusions:
-    """Read current reporting rules without consuming an initial setup approval."""
-    if offline:
-        revision = tracked_tip(root, base)
-        default = local_default(root)
-    else:
-        default, _, revision = remote_target(root, base)
+    """Report on the same settings the delivery uses, even from a linked checkout."""
+    primary = primary_checkout(root)
+    if local_content(primary) is not None:
+        return check_local(primary).exclude or Exclusions()
+    revision = tracked_tip(root, base) if offline else remote_target(root, base)[2]
     content = project_file(root, revision)
-    if content is None:
-        receipt = _receipt(root, safe_state.read_state_file(common, _APPROVAL, _RECORD))
-        if receipt and base == (receipt.base_branch or default):
-            content = _approved_file(root, receipt)
     if content is None:
         raise ConfigError("Cannot verify base settings.")
     rules = parse_settings(content).exclude or Exclusions()
@@ -414,55 +405,37 @@ def resolve_target(
     explicit: str | None = None,
     plan_base: str | None = None,
     retire: bool = True,
+    external: bool = False,
 ) -> DeliveryTarget:
-    """Choose a branch once, then read its rules. Never follow a second base preference.
+    """Choose the base independently of the developer's local settings.
 
-    Published rules retire the approval of the initial setup. A look at a draft leaves it alone.
+    Another author's PR uses settings from its base. Existing callers may still
+    specify retire, but a local settings file needs no approval to retire.
     """
-    _, common = checkout_locations(path)
     root = primary_checkout(path)
-    data = safe_state.read_state_file(common, _APPROVAL, _RECORD)
-    receipt = _receipt(root, data)
-    requested, reason = explicit, "--base"
+    local = None if external else local_content(root)
+    requested = explicit or plan_base
+    reason = "--base" if explicit else "accepted plan"
+    try:
+        settings = parse_settings(local) if local is not None else None
+    except ConfigError as exc:
+        raise ConfigError(f"Invalid settings in {root / CONFIG_FILENAME}. {exc}") from None
     if requested is None:
-        requested, reason = plan_base, "accepted plan"
-    if requested is None:
-        if receipt and _matching_file(root, receipt):
-            requested = receipt.base_branch
-        elif settings := committed_settings(root):
+        if settings:
             requested = settings.project.base_branch
-        elif receipt:
-            # A changed draft cannot redirect us. Check the approved base itself.
-            requested = receipt.base_branch
-        elif data is not None:
-            raise ConfigError(
-                "The saved initial setup is unreadable or belongs to another origin. "
-                "Confirm it with wade init or select a configured branch with --base."
-            )
         reason = "project.base_branch"
     default, base, revision = remote_target(root, requested)
-    # An override can inspect a different branch's committed rules, but cannot
-    # borrow or retire the temporary approval for the original destination.
-    if receipt and base != (receipt.base_branch or default):
-        receipt = None
-    content = project_file(root, revision)
-    from_base = content is not None
-    if from_base:
-        if retire and receipt and not receipt.base_configured:
-            retired = receipt.model_copy(update={"base_configured": True})
-            _save_approval(common, retired.model_dump_json().encode(), previous=data)
-    elif receipt:
-        content = _approved_file(root, receipt)
+    content = local if local is not None else project_file(root, revision)
     if content is None:
         raise ConfigError(
-            f"No .wade.yml on origin/{base} and no matching setup approval. "
-            "Confirm the intended branch with wade init in the primary checkout "
-            "or publish the project settings to that branch."
+            f"No .wade.yml on origin/{base}. Run wade init or select a configured base."
         )
     try:
-        config = user_defaults.resolve(parse_settings(content), user_defaults.read(root))
+        config = user_defaults.resolve(
+            settings or parse_settings(content), user_defaults.read(root)
+        )
     except ConfigError as exc:
-        source = f"origin/{base}" if from_base else "initial setup"
+        source = str(root / CONFIG_FILENAME) if local is not None else f"origin/{base}"
         raise ConfigError(f"Invalid settings on {source}. {exc}") from None
     return DeliveryTarget(
         base=base,
@@ -470,6 +443,7 @@ def resolve_target(
         revision=revision,
         config=config,
         reason=reason if requested is not None else "repository default",
-        source="base" if from_base else "init",
+        source="local" if local is not None else "base",
+        external=external,
         config_digest=hashlib.sha256(content).hexdigest(),
     )

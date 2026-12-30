@@ -262,8 +262,14 @@ def _claim_here(run: Run, *, resume: bool) -> Run:
         if other and not (resume and other.id == run.id and not busy(other)):
             return other
         if resume:
-            if other is None or other.updated != run.updated:
-                raise DeliveryError("The run changed. Review its latest progress before resuming.")
+            if other is None:
+                raise DeliveryError("The saved delivery is missing. Check its history.")
+            if other.updated != run.updated:
+                # Reload the unowned snapshot in the claim lock. Never overwrite newer work.
+                if other.phase == "published" or other.writer:
+                    return other
+                for name in Run.model_fields:
+                    setattr(run, name, getattr(other, name))
             run.writer = None
         own(run)
         save(run)

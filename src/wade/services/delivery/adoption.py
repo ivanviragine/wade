@@ -145,7 +145,14 @@ def inspect(
     if title and task_id:
         raise DeliveryError("Choose an existing task or propose a new title.")
     task = (
-        delivery_preview.preview(path, task_id, base=base, recipe=recipe, use_brief=use_brief)
+        delivery_preview.preview(
+            path,
+            task_id,
+            base=base,
+            recipe=recipe,
+            use_brief=use_brief,
+            external=bool(pull and pull.external),
+        )
         if task_id
         else None
     )
@@ -153,7 +160,11 @@ def inspect(
         raise DeliveryError("This branch has a linked task. Unlink before creating another.")
     if linked and task and task.key != linked:
         raise DeliveryError("The task differs from the local link. Check it with wade link first.")
-    target = task.target if task else resolve_target(path, explicit=base)
+    target = (
+        task.target
+        if task
+        else resolve_target(path, explicit=base, external=bool(pull and pull.external))
+    )
     if not task:
         if pull:
             # A new task cannot be the target of an existing closing link.
@@ -245,13 +256,58 @@ def reserve_pull(offer: Offer) -> Iterator[None]:
         yield
 
 
+def refresh_source(run: Run, continuation: str) -> bool:
+    original = run.adoption
+    assert original
+    if adoption.current(original):
+        return True
+    place = original.source
+    fresh = inspect(
+        place.path,
+        run.preview.key.task_id,
+        pr=run.pr.number if run.pr else None,
+        base=run.preview.target.base,
+        title=None,
+        recipe=run.preview.recipe.name,
+        use_brief=run.preview.recipe.planning == "brief",
+        diff=True,
+    )
+    changes = fresh.changes
+    now = changes.material
+    if (
+        fresh.origin != run.origin
+        or now.source.common_dir != place.common_dir
+        or place.branch != now.source.branch
+        or fresh.pull != run.publication.confirmed
+        or not fresh.task
+        or fresh.task.key != run.preview.key
+    ):
+        raise DeliveryError("The linked task, checkout or PR changed. Select the original source.")
+    if not approval.confirm_action(
+        f"The source changed. {original.tree[:10]} → {now.tree[:10]}\n{changes.stat}\n"
+        "Copy this version instead?",
+        continuation,
+    ):
+        return False
+    adoption.verify(now)
+    run.adoption = now
+    return True
+
+
 def validate(offer: Offer) -> None:
     place = offer.changes.material.source
     if origin_fingerprint(place.path) != offer.origin:
         raise DeliveryError("The adoption origin changed. Refresh the preview.")
     if offer.pull:
-        if github.read(offer.pull.key) != offer.pull:
-            raise DeliveryError("The PR changed. Refresh the adoption preview.")
+        current = github.read(offer.pull.key)
+        if (current.node_id, current.head, current.base, current.state) != (
+            offer.pull.node_id,
+            offer.pull.head,
+            offer.pull.base,
+            offer.pull.state,
+        ):
+            raise DeliveryError("The PR changed while creating the task. Inspect the new target.")
+        offer.pull = current
         _check_delivery(place.common_dir, offer.pull)
         _other_delivery(place.common_dir, offer.pull)
     adoption.verify(offer.changes.material)
@@ -287,7 +343,7 @@ def create(offer: Offer, *, recipe: str | None, use_brief: bool, edit: bool) -> 
         return None
     with file_lock(place.common_dir / ".wade/delivery" / item.token, create_parent=False):
         validate(offer)
-        target = resolve_target(root, explicit=offer.target.base)
+        target = resolve_target(root, explicit=offer.target.base, external=offer.target.external)
         if (target.revision, target.config_digest) != (
             offer.target.revision,
             offer.target.config_digest,

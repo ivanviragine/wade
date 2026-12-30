@@ -80,7 +80,7 @@ def preview(run: Run, health: PullHealth) -> MergePreview:
     ref = publication.reference(run.preview, partial=not run.publication.covers_task)
     blocked = blockers(health, review)
     if pr.state == "OPEN" and not blocked:
-        target = resolve_target(run.root, explicit=pr.base)
+        target = resolve_target(run.root, explicit=pr.base, external=run.preview.target.external)
         if (
             target.default_branch != run.preview.target.default_branch
             or target.revision != health.base_head
@@ -164,13 +164,13 @@ def _checkout_files(run: Run) -> tuple[str, ...]:
     return candidate.ignored_paths(run.checkout)
 
 
-def remove_checkout(run: Run, *, continuation: str) -> str:
+def remove_checkout(run: Run, *, continuation: str, recheck: bool = False) -> str:
     if not run.checkout.exists():
         return "No local task checkout to remove."
     coordination.verify(run, _cleanup_health(run))
     ignored = _checkout_files(run)
     stamp = candidate.ignored_stamp(run.checkout, ignored)
-    warning = ""
+    warning = " Ignored files changed." if recheck else ""
     if ignored:
         # Keep a dependency tree readable at the prompt, but compare every file.
         if len(ignored) <= 20:
@@ -193,6 +193,10 @@ def remove_checkout(run: Run, *, continuation: str) -> str:
     # Finish network reads first. Serialize the last local checks and removal
     # with writer claims, without holding that lock over a prompt or GitHub.
     health = _cleanup_health(run)
+    if not recheck and (
+        _checkout_files(run) != ignored or candidate.ignored_stamp(run.checkout, ignored) != stamp
+    ):
+        return remove_checkout(run, continuation=continuation, recheck=True)
     with file_lock(run.common / ".wade/delivery", create_parent=False):
         coordination.verify(run, health)
         if (
@@ -239,7 +243,9 @@ def _cleanup_options(run: Run) -> str:
     return " Removed the approved comparison checkouts and branches."
 
 
-def merge(run: Run, health: PullHealth, offer: MergePreview, *, cleanup: bool) -> str:
+def merge(
+    run: Run, health: PullHealth, offer: MergePreview, *, cleanup: bool, recheck: bool = False
+) -> str:
     pr = health.pr
     if offer.blockers:
         raise DeliveryError("Resolve the blockers before merging.")
@@ -248,8 +254,10 @@ def merge(run: Run, health: PullHealth, offer: MergePreview, *, cleanup: bool) -
         note = f"Already merged into {pr.base}. No tracker change."
     else:
         extra = ""
+        if recheck:
+            extra = " The PR or base changed during the previous confirmation."
         if health.unresolved:
-            extra = f" GitHub allows merging with {health.unresolved} open discussions."
+            extra += f" GitHub allows merging with {health.unresolved} open discussions."
         if health.truncated:
             extra += " Partial GitHub history. Inspect earlier review activity before approving."
         closes = offer.reference if not offer.reference.startswith("Refs ") else ""
@@ -273,7 +281,12 @@ def merge(run: Run, health: PullHealth, offer: MergePreview, *, cleanup: bool) -
             or current.unresolved != health.unresolved
             or current.truncated != health.truncated
         ):
-            raise DeliveryError("The PR, review or target changed during approval. Refresh first.")
+            if refreshed.blockers or recheck:
+                raise DeliveryError(
+                    "The PR, review or target changed during approval. "
+                    + " ".join(refreshed.blockers)
+                )
+            return merge(run, current, refreshed, cleanup=cleanup, recheck=True)
         # A dropped response can still mean success. Never submit a second mutation.
         failure = ""
         try:

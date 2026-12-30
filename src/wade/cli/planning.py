@@ -116,7 +116,7 @@ def plan_v2(
         session = plan_session.prepare(Path.cwd(), order)
         plan, display = session.plan, session.display
         request = (
-            plan_publication.offer(display, session.drafts)
+            plan_publication.offer(display, session.drafts, preview=True)
             if (preview or as_json) and session.publish and display.tasks
             else None
         )

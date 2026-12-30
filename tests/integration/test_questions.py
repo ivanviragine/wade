@@ -173,14 +173,14 @@ def test_tagged_reply_reaches_writer_and_review_but_grants_no_permission(
     host.prompt.assert_called_once()
 
 
-def test_post_requires_interactive_specific_decision_and_revalidates_inputs(
+def test_post_requires_specific_decision_and_revalidates_inputs(
     host: Host, discussion: Discussion, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tag = park(host, monkeypatch)
     with monkeypatch.context() as context:
         context.setattr(approval, "can_confirm", lambda: False)
         assert tag in invoke("resume", "42", "--ask", "alex")
-        assert "terminal" in invoke("resume", "42")
+        assert "How many retries?" in invoke("resume", "42")
         host.prompt.assert_not_called()
     invoke("resume", "42", "--ask", "alex", "--json", code=2)
     invoke("resume", "42", "--ask", "alex @another", code=1)
@@ -193,12 +193,12 @@ def test_post_requires_interactive_specific_decision_and_revalidates_inputs(
 
     host.prompt.side_effect = rename
     assert "recipient changed" in invoke("resume", "42", "--ask", "alex", code=1)
-    discussion.task["state"] = "closed"
-    assert "closed" in invoke("resume", "42", "--ask", "alex", code=1)
-    discussion.task["state"] = "open"
     discussion.task["body"] = "Something else"
     assert "requirements changed" in invoke("resume", "42", "--ask", "alex", code=1)
     assert not discussion.comments and host.saved().phase == "parked"
+    discussion.task.update(state="closed", body="Limit retries.")
+    assert "Posted" in invoke("resume", "42", "--ask", "alex")
+    assert len(discussion.comments) == 1 and discussion.task["state"] == "closed"
 
 
 def test_superseded_edited_unrelated_or_stale_answers_cannot_restart_a_writer(

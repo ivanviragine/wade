@@ -62,7 +62,9 @@ def _body(question: ScopeQuestion, login: str) -> str:
 
 
 def _current(run: Run, question: ScopeQuestion) -> None:
-    target = resolve_target(run.root, explicit=run.preview.target.base)
+    target = resolve_target(
+        run.root, explicit=run.preview.target.base, external=run.preview.target.external
+    )
     preparation.check_scope(run, target)
     if (
         requirements.agreement(run.preview) != question.scope

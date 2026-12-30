@@ -262,8 +262,6 @@ def _read_changes(op: Operation, request: ReadChanges) -> Patches:
     source = _source(op, request)
     project = op.work.registrations[op.control.project]
     offer = _inspect(project, source, request.recipe, request.use_brief, diff=True)
-    if _seen(offer) != request.seen:
-        raise DeliveryError(_CHANGED)
     return patches.parse(offer.changes.patch or "")
 
 
@@ -271,8 +269,6 @@ def _adopt(op: Operation, request: StartAdoption) -> Ready:
     source = _source(op, request, request.seen)
     project = op.work.registrations[op.control.project]
     offer = _inspect(project, source, request.choice.recipe, request.choice.use_brief)
-    if _seen(offer) != request.seen:
-        raise DeliveryError(_CHANGED)
     if offer.pull:
         source = source.model_copy(update={"pull": offer.pull.key})
     task = offer.task
@@ -376,14 +372,18 @@ def _deliver(target: JobRequest) -> Reply:
     if checkout_locations(source.path)[1] != target.registration.common_dir:
         raise DeliveryError(_CHANGED)
     offer = _inspect(target.registration, source, choice.recipe, choice.use_brief)
-    if _seen(offer) != source.seen or (
-        source.pull is not None and (not offer.pull or offer.pull.key != source.pull)
-    ):
+    if source.pull is not None and (not offer.pull or offer.pull.key != source.pull):
         raise DeliveryError(_CHANGED)
     with adoption.reserve_pull(offer):
         if branch := offer.changes.material.source.branch:
             jobs.on_branch(branch)
         found = _found(offer)
+        if _seen(offer) != source.seen:
+            found += (
+                Fact(
+                    label="Changed since preview", value=offer.changes.stat or offer.target.revision
+                ),
+            )
         preview = offer.task
         if item := offer.proposed:
             # Refuse an outdated choice before the tracker gets a task for it.
@@ -400,6 +400,7 @@ def _deliver(target: JobRequest) -> Reply:
                     source.path,
                     key.task_id,
                     base=offer.target.base,
+                    external=offer.target.external,
                     recipe=choice.recipe,
                     use_brief=choice.use_brief,
                 )

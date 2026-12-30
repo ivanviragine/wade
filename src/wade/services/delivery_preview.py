@@ -27,14 +27,20 @@ from wade.models.recipe import (
     Requirements,
 )
 from wade.models.run import PlanRun
-from wade.models.task import Task, TaskState, format_task_ref, parse_task_refs
+from wade.models.task import (
+    Task,
+    TaskState,
+    format_task_ref,
+    parse_dependency_refs,
+    parse_task_refs,
+)
 from wade.providers import published
 from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
 from wade.providers.markdown import MarkdownIssueProvider, MarkdownProviderError
 from wade.services import associations, personal, requirements
 from wade.services.continuity import task_key, task_scope
-from wade.services.delivery import plan_input, records
+from wade.services.delivery import plan_input, records, refresh
 from wade.services.project_setup import preferred_settings, resolve_target
 from wade.utils.http import APIError
 from wade.utils.markdown import MarkdownStructureError, scan_markdown_structure
@@ -120,6 +126,23 @@ def read_task(
     if task.id != key.task_id:
         raise ConfigError(f"{key.provider} returned a different task ID. Refresh the task.")
     return task
+
+
+def task_warnings(place: Checkout, config: DeliveryConfig, task: Task) -> tuple[str, ...]:
+    warnings = []
+    provider = config.provider
+    if task.state == TaskState.CLOSED:
+        warnings.append(f"Task {task.id} is closed. Working on it will not reopen it.")
+    rules = personal.delivery_rules(place.common_dir, config.exclude)
+    for ref in parse_dependency_refs(task.body, provider.name)["depends_on"]:
+        try:
+            other = read_task(place.path, provider, task_key(place, provider, ref), rules=rules)
+        except (ConfigError, ValueError, OSError):
+            warnings.append(f"Cannot verify prerequisite {ref}.")
+            continue
+        if other.state != TaskState.CLOSED:
+            warnings.append(f"Prerequisite {ref} is still open.")
+    return tuple(warnings)
 
 
 def choices(request: Preview) -> tuple[str, ...]:
@@ -333,6 +356,7 @@ def preview(
     draft: DeliveryConfig | None = None,
     extra: Exclusions | None = None,
     listed: ProviderConfig | None = None,
+    external: bool = False,
 ) -> Preview:
     """`draft` tries unsaved settings. Only the settings page passes one, to show the result.
 
@@ -340,7 +364,11 @@ def preview(
     """
     checkout = snapshot(path).checkout
     retire = draft is None
-    explicit = resolve_target(path, explicit=base, retire=retire) if base is not None else None
+    explicit = (
+        resolve_target(path, explicit=base, retire=retire, external=external)
+        if base is not None
+        else None
+    )
     prior = (
         PlanMatch(task=accepted.task, base=accepted.base_branch, plan=accepted)
         if accepted
@@ -354,7 +382,7 @@ def preview(
         )
     )
     target = explicit or resolve_target(
-        path, plan_base=prior.base if prior else None, retire=retire
+        path, plan_base=prior.base if prior else None, retire=retire, external=external
     )
     if (
         not accepted
@@ -388,17 +416,22 @@ def preview(
         raise ConfigError(
             "This plan belongs to a different task or tracker. Select the intended --base."
         )
-    if task.state == TaskState.CLOSED:
-        raise ConfigError(f"Task {task_id!r} is closed. Check its status before implementation.")
+    warnings = task_warnings(checkout, config, task)
     documents = requirements.read(path, target, task.body, extra=extra)
     digest = scope_digest(task, documents)
+    change = ""
     if accepted and accepted.scope_digest != digest:
-        change = requirements.changes(accepted.requirements, documents)
-        raise ConfigError(
-            "The task changed after plan acceptance. Revisit it with wade plan --issue "
-            f"{task_id} or use --use-brief for the current requirements."
-            + (f"\n{change}" if change else "")
-        )
+        saved = records.plan(checkout.common_dir, accepted.plan_id) if accepted.plan_id else None
+        original = saved.brief if saved and saved.task == key else "Previously accepted brief"
+        change = "\n".join(
+            (
+                "The task changed. Reuse its plan and repeat the required plan review?"
+                if "plan_review" in config.project.required_reviews
+                else "The task changed. Reuse its plan without previous review credit?",
+                refresh.compare(original, f"{task.title}\n\n{task.body}"),
+                requirements.changes(accepted.requirements, documents),
+            )
+        ).strip()
     if accepted and "plan_review" in config.project.required_reviews and not accepted.reviewed:
         raise ConfigError("This project requires plan review. Revisit the plan with wade plan.")
     resolved = resolve_recipe(
@@ -411,19 +444,19 @@ def preview(
         estimate=accepted.estimate if accepted else None,
     )
     review = resolved.pr_review
+    unavailable = []
     if not plan_requested and review and review.required and review.reviewers:
         if not checkout.repository:
             raise ConfigError("Required PR review needs a GitHub repository.")
-        try:
-            published.check_reviewers(checkout.repository, review.reviewers)
-        except ValueError as exc:
-            hint = (
-                " Try --recipe quick-fix."
-                if "pr_review" not in config.project.required_reviews
-                else ""
-            )
-            raise ConfigError(f"{exc} Check the configured reviewer.{hint}") from exc
+        for name in review.reviewers:
+            try:
+                published.check_reviewers(checkout.repository, (name,))
+            except ValueError:
+                unavailable.append(name)
     return Preview(
+        warnings=warnings,
+        plan_change=change,
+        unavailable_reviewers=tuple(unavailable),
         key=key,
         custom_id=custom_id,
         list_id=list_id,

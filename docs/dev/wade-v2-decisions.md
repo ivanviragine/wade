@@ -1472,3 +1472,12 @@ read-only chat decision. The user's ordinary Claude or Codex session owns
 its conversation, permissions and tools. WADE supplies the chosen folder
 and removable page pointers at launch. Tracker changes use the user's
 answer to the displayed draft. The page and CLI accept decisions in place.
+
+## Refresh work in place
+
+The current primary checkout sets the project rules for the developer’s
+own work, including uncommitted changes. This replaces the earlier setup
+approval requirement. External PRs use their base commit. Compare the
+material inputs to each decision and carry forward unaffected choices.
+Keep an active owner’s lease, the selected destination and operation receipts
+when refreshing. Read back a remote change before considering a retry.

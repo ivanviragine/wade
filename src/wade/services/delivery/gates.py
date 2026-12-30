@@ -34,6 +34,19 @@ def decision(run: Run, question: Authorization) -> Reply:
     )
 
 
+def push(run: Run, evidence: str, description: str) -> Reply | None:
+    """Let a live writer keep its terminal while the owner answers this decision."""
+    pending = decide(run, "push", evidence, description)
+    if pending is None or run.writer or not approval.can_confirm():
+        return pending
+    if not approval.confirm_action(description, resume_command(run)):
+        run.retry_closing = True
+        return Reply(kind="parked", message="Push declined. The verified commit stays local.")
+    assert pending.question
+    run.approvals.append(pending.question)
+    return None
+
+
 def extension(run: Run, stage: str, limit: int, spent: int) -> Reply | None:
     action = f"extend:{stage}"
     allowed = limit + sum(item.action == action for item in run.approvals)

@@ -134,8 +134,7 @@ def test_fresh_setup_and_both_cli_views(project: Path, monkeypatch: pytest.Monke
     assert claude["medium"]["model"] == "claude-sonnet-5.6"
     assert claude["complex"]["model"] == "claude-sonnet-5.6"
     assert claude["very_complex"]["model"] == "claude-opus-5.6"
-    with pytest.raises(ConfigError, match="no matching setup approval"):
-        preview(root, "42")
+    assert preview(root, "42").target.source == "local"
     assert runner.invoke(app, ["check-config"]).exit_code == 0
     monkeypatch.setattr(project_setup, "confirm_action", lambda *args: True)
     assert runner.invoke(app, ["init"]).exit_code == 0
@@ -143,7 +142,7 @@ def test_fresh_setup_and_both_cli_views(project: Path, monkeypatch: pytest.Monke
     cmd = ["implement", "42", "--preview"]
     shown = runner.invoke(app, cmd)
     assert shown.exit_code == 0, shown.output
-    assert "quick-fix" in shown.stdout and "approved initial setup" in shown.stdout
+    assert "quick-fix" in shown.stdout and "primary checkout .wade.yml" in shown.stdout
     assert "Before push" in shown.stdout and "On ready PR" in shown.stdout
     assert "Plan review" not in shown.stdout
     response = runner.invoke(app, ["i", "42", "--preview", "--json", "--recipe", "rigorous"])
@@ -151,7 +150,7 @@ def test_fresh_setup_and_both_cli_views(project: Path, monkeypatch: pytest.Monke
     assert parsed.target.base == "feature/checkout"
     assert parsed.target.default_branch == "trunk"
     assert parsed.target.revision == before
-    assert parsed.target.source == "init"
+    assert parsed.target.source == "local"
     assert parsed.recipe.planning == "new" and parsed.recipe.plan_review
     assert parsed.recipe.plan_review.max_rounds == 3
     assert parsed.recipe.complexity == "easy"
@@ -246,7 +245,7 @@ def test_invalid_local_is_left_alone(project: Path, content: bytes) -> None:
     assert not (project / ".wade").exists()
 
 
-def test_exact_approval_and_untouched_local_file(
+def test_local_file_needs_no_approval_but_setup_preserves_new_edits(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     file = project / ".wade.yml"
@@ -254,21 +253,18 @@ def test_exact_approval_and_untouched_local_file(
     initial = propose(project)
     monkeypatch.setattr(project_setup, "confirm_action", lambda *args: False)
     assert not save_setup(initial, draft_only=False)
-    with pytest.raises(ConfigError, match="no matching"):
-        resolve_target(project)
+    assert resolve_target(project).source == "local"
     monkeypatch.setattr(project_setup, "confirm_action", lambda *args: True)
     file.write_text(RULES + "# after preview\n")
     with pytest.raises(ConfigError, match="changed"):
         save_setup(initial, draft_only=False)
     approve(project, monkeypatch)
-    assert resolve_target(project).source == "init"
+    assert resolve_target(project).source == "local"
     file.write_text(RULES)
-    with pytest.raises(ConfigError, match="no matching"):
-        resolve_target(project)
+    assert resolve_target(project).source == "local"
     approve(project, monkeypatch)
     git(project, "remote", "set-url", "origin", "../origin.git")
-    with pytest.raises(ConfigError, match="another origin"):
-        resolve_target(project)
+    assert resolve_target(project).source == "local"
 
 
 def test_target_discovery_honors_git_transport_settings(
@@ -282,27 +278,26 @@ def test_target_discovery_honors_git_transport_settings(
     with pytest.raises(GitError, match="ls-remote"):
         resolve_target(project)
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
-    assert resolve_target(project).source == "init"
+    assert resolve_target(project).source == "local"
 
 
-def test_preview_on_another_branch_cannot_use_or_end_setup(
+def test_explicit_or_accepted_base_overrides_the_local_preference(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (project / ".wade.yml").write_text(RULES + "project: {base_branch: feature/checkout}\n")
     approve(project, monkeypatch)
     for selection in ({"explicit": "trunk"}, {"plan_base": "trunk"}):
-        with pytest.raises(ConfigError, match="no matching"):
-            resolve_target(project, **selection)
+        assert resolve_target(project, **selection).base == "trunk"
     other = project.parent / "peer"
     git(project, "worktree", "add", "-b", "peer", str(other))
     publish_config(other, "version: 2\n")
     with pytest.raises(ConfigError, match="origin/trunk"):
-        resolve_target(project, explicit="trunk")
-    assert resolve_target(project).source == "init"
+        resolve_target(project, explicit="trunk", external=True)
+    assert resolve_target(project).source == "local"
     assert resolve_target(project).base == "feature/checkout"
 
 
-def test_fresh_approval_takes_precedence_over_a_local_only_commit(
+def test_local_edits_take_precedence_over_a_local_only_commit(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = project / ".wade.yml"
@@ -312,13 +307,13 @@ def test_fresh_approval_takes_precedence_over_a_local_only_commit(
     config.write_text(RULES + "project: {base_branch: feature/checkout}\n")
     approve(project, monkeypatch)
     selected = resolve_target(project)
-    assert selected.base == "feature/checkout" and selected.source == "init"
+    assert selected.base == "feature/checkout" and selected.source == "local"
     assert resolve_target(project, explicit="feature/checkout") == selected.model_copy(
         update={"reason": "--base"}
     )
 
 
-def test_publication_keeps_approved_branch_but_retires_local_rules(
+def test_base_and_local_rules_remain_independent_during_publication(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = project / ".wade.yml"
@@ -333,13 +328,18 @@ def test_publication_keeps_approved_branch_but_retires_local_rules(
     publish_config(peer, RULES.replace("codex", "claude"), branch)
     for _ in range(2):
         target = resolve_target(project)
-        assert target.base == branch and target.source == "base"
-        assert target.config.ai.default_tool == "claude"
+        assert target.base == branch and target.source == "local"
+        assert target.config.ai.default_tool == "codex"
+        assert (
+            resolve_target(project, explicit=branch, external=True).config.ai.default_tool
+            == "claude"
+        )
     git(peer, "rm", ".wade.yml")
     git(peer, "commit", "-m", "Remove project settings")
     git(peer, "push", "origin", f"HEAD:refs/heads/{branch}")
+    assert resolve_target(project).source == "local"
     with pytest.raises(ConfigError, match="origin/feature/checkout"):
-        resolve_target(project)
+        resolve_target(project, explicit=branch, external=True)
 
 
 def test_older_preview_keeps_newer_approval(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -357,9 +357,9 @@ def test_older_preview_keeps_newer_approval(project: Path, monkeypatch: pytest.M
 
     with monkeypatch.context() as patch:
         patch.setattr(project_setup, "remote_target", during_lookup)
-        assert resolve_target(project).source == "base"
+        assert resolve_target(project).source == "local"
     selected = resolve_target(project)
-    assert selected.base == "feature/checkout" and selected.source == "init"
+    assert selected.base == "feature/checkout" and selected.source == "local"
 
 
 def test_committed_preference_replaces_an_outdated_setup(
@@ -369,27 +369,27 @@ def test_committed_preference_replaces_an_outdated_setup(
     branch = "feature/checkout"
     publish_config(project, RULES + f"project: {{base_branch: {branch}}}\n", branch)
     selected = resolve_target(project)
-    assert selected.base == branch and selected.source == "base"
+    assert selected.base == branch and selected.source == "local"
 
 
-def test_changed_setup_keeps_last_approved_destination_for_lookup(
+def test_local_preference_changes_and_explicit_base_override(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     file = project / ".wade.yml"
     file.write_text(RULES + "project: {base_branch: feature/checkout}\n")
     approve(project, monkeypatch)
     file.write_text(RULES + "project: {base_branch: unknown}\n")
-    with pytest.raises(ConfigError, match="origin/feature/checkout"):
+    with pytest.raises(GitError, match="unknown"):
         resolve_target(project)
     other = project.parent / "peer"
     git(project, "worktree", "add", "-b", "peer", str(other))
     publish_config(other, RULES.replace("codex", "claude"), "feature/checkout")
-    selected = resolve_target(project)
-    assert selected.base == "feature/checkout" and selected.source == "base"
-    assert selected.config.ai.default_tool == "claude"
+    selected = resolve_target(project, explicit="feature/checkout")
+    assert selected.base == "feature/checkout" and selected.source == "local"
+    assert selected.config.ai.default_tool == "codex"
 
 
-def test_remote_rules_win_and_expire_initial_approval(
+def test_local_rules_apply_to_own_work_and_base_rules_to_external_prs(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     approve(project, monkeypatch)
@@ -404,14 +404,15 @@ def test_remote_rules_win_and_expire_initial_approval(
     assert git(project, "for-each-ref", "refs/remotes") == tracking
     assert result.target.base == "trunk"  # The target does not redirect itself.
     assert result.target.revision == revision
-    assert result.target.source == "base" and result.recipe.writer.tool == "claude"
+    assert result.target.source == "local" and result.recipe.writer.tool == "codex"
+    other = preview(project, "42", base="trunk", external=True)
+    assert other.target.source == "base" and other.recipe.writer.tool == "claude"
     assert (project / ".wade.yml").read_text() == RULES
-    assert project_setup.preferred_settings(project, project / ".git") is None
+    assert project_setup.preferred_settings(project, project / ".git") is not None
     updated = propose(project).model_copy(update={"content": (RULES + "# New settings\n").encode()})
     assert save_setup(updated, draft_only=False, replace=RULES.encode())
-    assert project_setup.preferred_settings(project, project / ".git") is None
-    with pytest.raises(ConfigError, match="no matching"):
-        resolve_target(project, explicit="feature/checkout")
+    assert project_setup.preferred_settings(project, project / ".git") is not None
+    assert resolve_target(project, explicit="feature/checkout").source == "local"
 
 
 @pytest.mark.parametrize("invalid", ["version: 2\n", "version: 3\nproject: [", ""])
@@ -423,8 +424,8 @@ def test_unsupported_remote_never_falls_back(
     git(project, "worktree", "add", "-b", "writer", str(other))
     publish_config(other, invalid)
     with pytest.raises(ConfigError, match="origin/trunk"):
-        resolve_target(project)
-    assert project_setup.preferred_settings(project, project / ".git") is None
+        resolve_target(project, external=True)
+    assert project_setup.preferred_settings(project, project / ".git") is not None
     assert (project / ".wade.yml").read_text() == RULES
 
 
@@ -437,11 +438,11 @@ def test_concurrent_retirement_is_already_complete(
 
     def resolve_first(root: Path, branch: str | None) -> tuple[str, str, str]:
         monkeypatch.setattr(project_setup, "remote_target", remote)
-        assert resolve_target(project).source == "base"
+        assert resolve_target(project).source == "local"
         return remote(root, branch)
 
     monkeypatch.setattr(project_setup, "remote_target", resolve_first)
-    assert resolve_target(project).source == "base"
+    assert resolve_target(project).source == "local"
 
 
 def test_exact_blob_and_corrupt_local_approval(project: Path) -> None:
@@ -453,9 +454,8 @@ def test_exact_blob_and_corrupt_local_approval(project: Path) -> None:
     record.write_bytes(b"{")
     result = resolve_target(project)
     assert result.config_digest == hashlib.sha256(config.encode()).hexdigest()
-    assert result.source == "base"
-    with pytest.raises(ConfigError, match="no matching"):
-        resolve_target(project, explicit="feature/checkout")
+    assert result.source == "local"
+    assert resolve_target(project, explicit="feature/checkout").source == "local"
 
 
 def test_unreadable_base_config_still_ends_setup(
@@ -469,8 +469,8 @@ def test_unreadable_base_config_still_ends_setup(
     git(peer, "commit", "-m", "Invalid encoding")
     git(peer, "push", "origin", "HEAD:refs/heads/trunk")
     with pytest.raises(ConfigError, match=r"origin/trunk.*UTF-8"):
-        resolve_target(project)
-    assert project_setup.preferred_settings(project, project / ".git") is None
+        resolve_target(project, external=True)
+    assert project_setup.preferred_settings(project, project / ".git") is not None
 
 
 def test_committed_preference_and_pinned_rules_ignore_writer(project: Path) -> None:
@@ -478,12 +478,11 @@ def test_committed_preference_and_pinned_rules_ignore_writer(project: Path) -> N
     writer = project.parent / "writer"
     git(project, "worktree", "add", "-b", "writer", str(writer))
     base = publish_config(writer, RULES.replace("codex", "claude"), "feature/checkout")
-    for checkout in (project, writer):
-        (checkout / ".wade.yml").write_text("version: 3\nproject: {base_branch: other}\n")
+    (writer / ".wade.yml").write_text("version: 3\nproject: {base_branch: other}\n")
     start = preview(writer, "42")
     assert start.target.base == "feature/checkout" and start.target.revision == base
-    assert start.target.source == "base"
-    assert start.recipe.writer.tool == "claude"
+    assert start.target.source == "local"
+    assert start.recipe.writer.tool == "codex"
     assert start.target.config.checks.code == ("./scripts/check.sh",)
     assert start.target.config.methods.writer.canonical == "builtin:implementation"
     with pytest.raises(ConfigError, match="primary checkout"):
@@ -505,11 +504,9 @@ def test_committed_preference_and_pinned_rules_ignore_writer(project: Path) -> N
     with pytest.raises(GitError, match="Invalid base"):
         preview(writer, "42", base="--all")
     (project / "ISSUES.md").write_text(TASK + "More scope.\n")
-    with pytest.raises(ConfigError, match="task changed"):
-        preview(writer, "42", accepted=plan)
+    assert "task changed" in preview(writer, "42", accepted=plan).plan_change
     (project / "ISSUES.md").write_text(TASK.replace("state: open", "state: closed"))
-    with pytest.raises(ConfigError, match="closed"):
-        preview(writer, "42")
+    assert "closed" in preview(writer, "42").warnings[0]
 
 
 def test_github_read_is_scoped_and_rejects_a_pr(monkeypatch: pytest.MonkeyPatch) -> None:

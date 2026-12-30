@@ -244,6 +244,7 @@ def take_answer(run: Run) -> bool:
             last.retry_requested = True
         else:
             run.phase = "parked"
+            run.retry_closing = response.question.action == "push"
             run.next_action = "Decision declined. Work preserved."
         run.ticket = uuid4().hex
         records.save(run)

@@ -24,7 +24,7 @@ from wade.models.run import (
 from wade.models.task import Task, parse_dependency_refs
 from wade.providers import delivery as github
 from wade.providers.markdown import MarkdownProviderError
-from wade.services import approval, delivery_preview, personal
+from wade.services import approval, delivery_preview, personal, requirements
 from wade.services.continuity import task_scope
 from wade.services.delivery import (
     gates,
@@ -85,7 +85,7 @@ def _destination(plan: PlanRun, repository: str | None, drafts: bool) -> str:
     return destination
 
 
-def _original(plan: PlanRun) -> Task | None:
+def _original(plan: PlanRun, *, preview: bool = False) -> Task | None:
     if not plan.task:
         return None
     provider = plan.target.config.provider
@@ -101,21 +101,31 @@ def _original(plan: PlanRun) -> Task | None:
             )
     except _TRACKER_ERRORS:
         raise DeliveryError("Cannot verify the original task. Check tracker access.") from None
-    if (
-        task.state == "closed"
-        or delivery_preview.scope_digest(task, plan.requirements) != plan.scope_digest
-    ):
+    if not preview and delivery_preview.scope_digest(task, plan.requirements) != plan.scope_digest:
         raise DeliveryError("The original task changed. Revisit the plan before publishing.")
     return task
 
 
-def offer(plan: PlanRun, drafts: bool) -> PlanOffer:
+def offer(plan: PlanRun, drafts: bool, *, preview: bool = False) -> PlanOffer:
     """Resolve each target and show the recipe the resulting task would select."""
     if plan.inline:
         raise DeliveryError("Continue the original delivery with " + planning.continuation(plan))
     if plan.publication:
         if drafts and not plan.publication.offer.drafts:
             raise DeliveryError("This publication was approved without drafts. Use wade implement.")
+        if (
+            not preview
+            and plan.task
+            and planning.update_brief(
+                plan,
+                resolve_target(plan.root, explicit=plan.target.base),
+                continuation(plan, drafts),
+            )
+        ):
+            assert plan.bundle
+            plan.publication.offer = plan.publication.offer.model_copy(
+                update={"content": gates.digest(plan.bundle.model_dump_json(), plan.scope_digest)}
+            )
         return plan.publication.offer
     if not plan.bundle or not plan.tasks:
         raise DeliveryError("Submit a plan before publishing it.")
@@ -136,23 +146,26 @@ def offer(plan: PlanRun, drafts: bool) -> PlanOffer:
         raise DeliveryError(
             f"Draft #{known.pr.number} already exists. Use wade implement with the new plan."
         )
-    task = _original(plan)
-    by_name = {item.filename: item for item in plan.tasks}
     source = resolve_target(plan.root, explicit=plan.target.base)
-    planning.check_documents(plan, source)
+    if not preview:
+        planning.update_brief(plan, source, continuation(plan, drafts))
+        planning.check_documents(plan, source, continuation(plan, drafts))
+    task = _original(plan, preview=preview)
     if source.config_digest != plan.target.config_digest or not delivery_work.ancestor(
         plan.root, plan.target.revision, source.revision
     ):
         raise DeliveryError("The planning base changed. Revisit the plan before publishing.")
     targets = {source.base: source}
+    for base in sorted({item.base for item in plan.tasks} - {source.base}):
+        targets[base] = resolve_target(plan.root, explicit=base)
+        if not preview:
+            planning.check_documents(plan, targets[base], continuation(plan, drafts))
+    by_name = {item.filename: item for item in plan.tasks}
     items = []
     for name in TopologicalSorter(
         {name: item.depends_on for name, item in by_name.items()}
     ).static_order():
         proposal = by_name[name]
-        if proposal.base not in targets:
-            targets[proposal.base] = resolve_target(plan.root, explicit=proposal.base)
-            planning.check_documents(plan, targets[proposal.base])
         target = targets[proposal.base]
         config = target.config
         if (
@@ -270,7 +283,7 @@ def _current(plan: PlanRun, request: PlanOffer) -> None:
     targets.setdefault(plan.target.base, (plan.target.config_digest, plan.target.revision))
     for branch, (digest, before) in targets.items():
         target = resolve_target(plan.root, explicit=branch)
-        planning.check_documents(plan, target)
+        planning.check_documents(plan, target, continuation(plan, request.drafts))
         if target.config_digest != digest or not delivery_work.ancestor(
             plan.root, before, target.revision
         ):
@@ -300,13 +313,32 @@ def _publish_member(plan: PlanRun, item: PlanItem, command: str) -> None:
         progress.created[name] = key
         progress.pending = None
         records.save(plan)
-    task, alias = planned_tasks.verify(plan, item, key)
-    documents = plan.requirements if item.existing else item.requirements
+    task, alias = planned_tasks.verify(plan, item, key, allow_edit=True)
+    member = next(entry for entry in plan.tasks if entry.filename == name)
+    documents = plan.requirements if item.existing else member.requirements
+    previous = plan.accepted.get(name)
     scope = delivery_preview.scope_digest(task, documents)
-    if (previous := plan.accepted.get(name)) and (
-        previous.task != key or previous.scope_digest != scope
-    ):
-        raise DeliveryError(f"Check changes to task {task.id} before resuming.")
+    if previous:
+        if previous.task != key:
+            raise DeliveryError(f"The task for {name} changed identity.")
+        if not item.existing:
+            # A prior retry can have accepted a new set of links on this child.
+            documents = requirements.read(
+                plan.root, resolve_target(plan.root, explicit=item.base), task.body
+            )
+            scope = delivery_preview.scope_digest(task, documents)
+        edited = delivery_preview.scope_digest(task, previous.requirements) != previous.scope_digest
+        if not item.existing and (
+            edited or (documents != member.requirements and previous.scope_digest != scope)
+        ):
+            if not approval.confirm_action(
+                f"Task {task.id} changed.\n{task.title}\n{task.body}\nKeep the plan for this task?",
+                command,
+            ):
+                raise DeliveryError("The previous plan is preserved.")
+            current, _ = planned_tasks.verify(plan, item, key, allow_edit=True)
+            if delivery_preview.scope_digest(current, documents) != scope:
+                raise DeliveryError("The task changed again. Review the latest brief.")
     plan.accepted[name] = AcceptedPlan(
         task=key,
         custom_id=alias,
@@ -316,7 +348,8 @@ def _publish_member(plan: PlanRun, item: PlanItem, command: str) -> None:
         base_branch=item.base,
         content=planned_tasks.member_text(plan, item),
         estimate=item.complexity,
-        reviewed=planning.reviewed(plan),
+        reviewed=planning.reviewed(plan)
+        and (previous is None or (previous.reviewed and previous.scope_digest == scope)),
     )
     records.save(plan)
     if progress.offer.drafts and name not in progress.drafts:

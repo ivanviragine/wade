@@ -949,9 +949,11 @@ def test_no_piped_approval_and_no_hook_effect_for_an_unregistered_repo(
     command = runner.invoke(app, ["repo", "add", "--as", "test"], input="y\n")
     assert command.exit_code == 1
     assert "WADE_DECISION" in command.output
-    assert not (home / ".wade/personal").exists()
+    personal = home / ".wade/personal"
+    files = {p: p.read_bytes() for p in personal.rglob("*") if p.is_file()}
+    assert files and all(p.parent.name == "decisions" for p in files)
     fire("claude", "PostToolUse", tool_name="Write", tool_input={"file_path": "secret.txt"})
-    assert not (home / ".wade/personal").exists()
+    assert {p: p.read_bytes() for p in personal.rglob("*") if p.is_file()} == files
 
 
 def test_git_style_globs_apply_to_all_evidence_including_root_files(home: Path) -> None:

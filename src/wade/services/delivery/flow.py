@@ -10,6 +10,7 @@ from wade.models.continuity import Checkpoint
 from wade.models.recipe import Preview
 from wade.models.run import Feedback, Pull, Reply, Run, StatusAction
 from wade.providers import delivery as github
+from wade.providers import published
 from wade.services import (
     approval,
     continuity,
@@ -236,6 +237,7 @@ def continue_pr(
         saved.root,
         saved.preview.key.task_id,
         base=pr.base,
+        external=pr.external,
         recipe=recipe or saved.preview.recipe.name,
         use_brief=saved.preview.plan is None,
         accepted=preparation.current_plan(saved, saved.trusted or saved.preview.target),
@@ -262,15 +264,30 @@ def continue_pr(
             not original
             or not selected
             or selected.model_copy(
-                update={"max_rounds": original.max_rounds, "optional": original.optional}
+                update={
+                    "max_rounds": original.max_rounds,
+                    "optional": original.optional,
+                    "reviewers": original.reviewers
+                    if request.unavailable_reviewers
+                    else selected.reviewers,
+                }
             )
             != original
         ):
             raise DeliveryError(
                 "The PR review requirements changed. Check the approved reviewers first."
             )
+        unavailable = []
+        for reviewer in original.reviewers if (request_review or original.required) else ():
+            try:
+                published.check_reviewers(pr.key.repository, (reviewer,))
+            except ValueError:
+                unavailable.append(reviewer)
         request = request.model_copy(
-            update={"recipe": request.recipe.model_copy(update={"pr_review": original})}
+            update={
+                "recipe": request.recipe.model_copy(update={"pr_review": original}),
+                "unavailable_reviewers": tuple(unavailable),
+            }
         )
     run = preparation.propose(saved.root, request)
     run.status_actions = task_status.follow_up(saved, request)

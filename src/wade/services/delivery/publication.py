@@ -211,7 +211,7 @@ def verify_closure(run: Run | None, intended: str, body: str, links: tuple[str, 
 def _target(run: Run) -> None:
     verification.ensure_current(run)
     target = run.trusted or run.preview.target
-    current = resolve_target(run.root, explicit=target.base)
+    current = resolve_target(run.root, explicit=target.base, external=run.preview.target.external)
     if (current.default_branch, current.base) != (target.default_branch, target.base):
         raise DeliveryError("The destination or default branch changed. Check task closure intent.")
     if current.revision != target.revision or current.config_digest != target.config_digest:
@@ -219,7 +219,9 @@ def _target(run: Run) -> None:
     preparation.check_scope(run, target)
 
 
-def _push(run: Run, head: str) -> None:
+def _push(
+    run: Run, head: str, paths: tuple[str, ...], existing: Pull | None, result: Verdict
+) -> Reply | None:
     operation = run.publication
     observed = candidate.branch_tip(run.root, run.destination_branch)
     if operation.pushing and operation.pushing == observed:
@@ -230,8 +232,34 @@ def _push(run: Run, head: str) -> None:
         raise DeliveryError("Unexpected remote branch tip. Inspect the branch before pushing.")
     if observed == head:
         operation.pushed = head
-        return
+        return None
     _target(run)
+    target = run.trusted or run.preview.target
+    destination = f"{run.repository} · {run.destination_branch} → {target.base}"
+    change = "create" if not expected else f"update {expected[:10]} to"
+    question = (
+        f"Push to {destination} ({change} {head})?\n"
+        f"{', '.join(paths)}\n"
+        f"{reference(run.preview, partial=result.partial)}"
+    )
+    evidence = gates.digest(
+        run.id,
+        operation.repository_id,
+        run.destination_branch,
+        head,
+        expected,
+        target.revision,
+        run.preview.scope_digest,
+        existing.node_id if existing else None,
+        question,
+    )
+    if pending := gates.push(run, evidence, question):
+        return pending
+    _target(run)
+    if existing:
+        _match(run, github.read(existing.key), existing.head, result)
+    if candidate.branch_tip(run.root, run.destination_branch) != expected:
+        raise DeliveryError("The remote branch moved during approval. Reconcile it before pushing.")
     operation.pushing = head
     records.save(run)
     delivery_work.push(run, head, expected)
@@ -239,6 +267,7 @@ def _push(run: Run, head: str) -> None:
         raise DeliveryError("The push is unconfirmed. Resume to check the branch.")
     operation.pushed, operation.pushing = head, None
     records.save(run)
+    return None
 
 
 def _body(text: str) -> str:
@@ -296,7 +325,8 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
             records.save(run)
     proposed = summary(run, result, paths, existing.body if existing else "")
     _closure(run, result, proposed, ())
-    _push(run, head)
+    if pending := _push(run, head, paths, existing, result):
+        return pending
     _target(run)
     if not existing:
         if run.pr:
