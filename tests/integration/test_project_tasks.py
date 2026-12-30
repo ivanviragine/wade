@@ -377,9 +377,12 @@ def test_clickup_filters_aliases_and_writes_only_the_verified_native_id(
         "name": "Fix retries",
         "id": "01A/z",
         "custom_id": "PAY-142",
+        "assignees": [{"id": 81}],
     }
 
     def lookup(path: str, **kwargs: object) -> dict[str, object]:
+        if path == "/api/v2/user":
+            return {"user": {"id": "81"}}
         if path == "/api/v2/team/team/task":
             return {
                 "tasks": [
@@ -415,6 +418,7 @@ def test_clickup_filters_aliases_and_writes_only_the_verified_native_id(
     assert "002 depends on 01A/z" in invoke("task", "deps", "01A/z", "002")
     assert "01A/z" in invoke("task", "create", "--title", "Fix retries")
     assert post.call_args.args == ("/api/v2/list/tray/task",)
+    assert post.call_args.kwargs["json"]["assignees"] == [81]
     invoke("task", "update", "PAY-142", "--comment", "Proceed")
     assert post.call_args.args == ("/api/v2/task/01A%2Fz/comment",)
     assert "excluded" in invoke("task", "read", "PAY-100", code=1)
@@ -661,6 +665,8 @@ def test_chat_creation_cannot_replay_after_lost_clickup_response(
         "version: 3\nprovider: {name: clickup, settings: {team_id: team, list_id: tray}}\n"
     )
     git(registered_tracker, "commit", "-am", "Use team tracker")
+    viewer = Mock(return_value={"user": {"id": 81}})
+    monkeypatch.setattr(HTTPClient, "get", viewer)
     post = Mock(side_effect=TimeoutError)
     monkeypatch.setattr(HTTPClient, "post", post)
     monkeypatch.setenv("CLICKUP_API_TOKEN", "dummy")
@@ -671,7 +677,140 @@ def test_chat_creation_cannot_replay_after_lost_clickup_response(
         "team",
         "tray",
     )
-    post.assert_not_called()
-    assert "before retrying" in invoke(*args, "--apply", pending["id"], code=1)
+    assert pending["assignee_ids"] == [81]
+    viewer.return_value = {"user": {"id": 82}}
+    changed = json.loads(invoke(*args, "--apply", pending["id"], code=1))
+    assert changed["changed"] and changed["assignee_ids"] == [82]
     assert "already used" in invoke(*args, "--apply", pending["id"], code=1)
+    explicit = json.loads(invoke(*args, "--assignee", "82", "--apply", changed["id"], code=1))
+    assert explicit["changed"] and explicit["draft"]["assignees"] == ["82"]
+    updated = json.loads(invoke(*args, "--unassigned", "--apply", explicit["id"], code=1))
+    assert updated["changed"] and updated["assignee_ids"] == []
+    post.assert_not_called()
+    assert "before retrying" in invoke(*args, "--unassigned", "--apply", updated["id"], code=1)
+    assert "already used" in invoke(*args, "--unassigned", "--apply", updated["id"], code=1)
     post.assert_called_once()
+
+
+@pytest.fixture
+def clickup_users(tracker: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    (tracker / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: clickup, settings: {team_id: team, list_id: tray}}\n"
+    )
+    git(tracker, "commit", "-am", "Use ClickUp")
+    task: dict[str, object] = {
+        "id": "01A/z",
+        "custom_id": "PAY-142",
+        "team_id": "team",
+        "list": {"id": "tray"},
+        "name": "Fix retries",
+        "status": {"status": "Open"},
+        "assignees": [{"id": 11}, {"id": "22"}],
+    }
+
+    def lookup(path: str, **kwargs: object) -> dict[str, object]:
+        if path == "/api/v2/user":
+            return {"user": {"id": 33}}
+        assert path in {"/api/v2/task/PAY-142", "/api/v2/task/01A%2Fz"}
+        return task
+
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "dummy")
+    monkeypatch.setattr(HTTPClient, "get", Mock(side_effect=lookup))
+    monkeypatch.setattr(approval, "can_confirm", lambda: True)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=True))
+    return task
+
+
+def test_create_clickup_with_explicit_assignees_or_none(
+    clickup_users: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    post = Mock(return_value=clickup_users)
+    monkeypatch.setattr(HTTPClient, "post", post)
+    args = ("task", "create", "--title", "Fix retries")
+    invoke(*args, "--assignee", "11", "--assignee", "22,11")
+    assert post.call_args.kwargs["json"]["assignees"] == [11, 22]
+    assert "details differ" in invoke(*args, "--assignee", "33", code=1)
+    clickup_users["assignees"] = []
+    invoke(*args, "--unassigned")
+    assert "assignees" not in post.call_args.kwargs["json"]
+    monkeypatch.setattr(HTTPClient, "get", Mock(return_value={}))
+    assert "user ID" in invoke(*args, code=1)
+    assert post.call_count == 3
+
+
+def test_clickup_assigns_by_delta_and_checks_after_a_lost_reply(
+    clickup_users: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def write(path: str, **kwargs: object) -> None:
+        assert path == "/api/v2/task/01A%2Fz"
+        clickup_users["assignees"] = [{"id": 22}, {"id": 33}]
+        clickup_users["markdown_description"] = "New body"
+        raise TimeoutError
+
+    put = Mock(side_effect=write)
+    monkeypatch.setattr(HTTPClient, "put", put)
+    (Path.cwd() / "body.md").write_text("New body")
+    args = ("task", "update", "PAY-142")
+    invoke(*args, "--assignee", "me,22", "--remove-assignee", "11", "--plan-file", "body.md")
+    put.assert_called_once_with(
+        "/api/v2/task/01A%2Fz",
+        json={"markdown_content": "New body", "assignees": {"add": [33], "rem": [11]}},
+    )
+    invoke(*args, "--assignee", "me")
+    put.assert_called_once()
+    put.side_effect = lambda *a, **kw: clickup_users.update(assignees=[])
+    invoke(*args, "--unassigned")
+    assert put.call_args.kwargs["json"] == {"assignees": {"add": [], "rem": [22, 33]}}
+
+
+def test_clickup_rechecks_assignments_and_blocks_uncertain_followups(
+    clickup_users: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = ("task", "update", "PAY-142", "--assignee", "me")
+    put, post = Mock(), Mock()
+    monkeypatch.setattr(HTTPClient, "put", put)
+    monkeypatch.setattr(HTTPClient, "post", post)
+    assert "same" in invoke(*args, "--remove-assignee", "33", code=1)
+    monkeypatch.setattr(approval.prompts, "confirm", Mock(return_value=False))
+    assert "Cancelled" in invoke(*args, code=1)
+
+    def change(*args: object, **kwargs: object) -> bool:
+        clickup_users["assignees"] = [{"id": 11}]
+        return True
+
+    monkeypatch.setattr(approval.prompts, "confirm", change)
+    assert "changed" in invoke(*args, code=1)
+    put.assert_not_called()
+    assert "verified" in invoke(*args, "--comment", "Done", code=1)
+    post.assert_not_called()
+    clickup_users["group_assignees"] = [{"id": "team"}]
+    assert "group" in invoke(*args, code=1)
+    put.assert_called_once()
+
+
+def test_assignee_flags_do_not_change_other_trackers_or_status(tracker: Path) -> None:
+    assert "only available for ClickUp" in invoke(
+        "task", "create", "--title", "Test", "--assignee", "me", code=1
+    )
+    args = ("task", "update", "42")
+    assert "only available for ClickUp" in invoke(*args, "--unassigned", code=1)
+    for bad in ("0", "bad", "1,", "-2", "1.5"):
+        assert "numeric" in invoke(*args, "--assignee", bad, code=2)
+    assert "separately" in invoke(*args, "--assignee", "me", "--unassigned", code=2)
+    assert "separately" in invoke(*args, "--remove-assignee", "11", "--status", "Done", code=2)
+
+
+@pytest.mark.parametrize("create", [True, False])
+def test_clickup_account_change_during_confirmation_blocks_assignment(
+    clickup_users: dict[str, object], monkeypatch: pytest.MonkeyPatch, create: bool
+) -> None:
+    post, put = Mock(), Mock()
+    monkeypatch.setattr(HTTPClient, "post", post)
+    monkeypatch.setattr(HTTPClient, "put", put)
+    monkeypatch.setattr(
+        "wade.providers.clickup.ClickUpProvider.viewer", Mock(side_effect=["33", "44"])
+    )
+    args = ("create", "--title", "New") if create else ("update", "PAY-142", "--assignee", "me")
+    assert "account changed" in invoke("task", *args, code=1)
+    post.assert_not_called()
+    put.assert_not_called()

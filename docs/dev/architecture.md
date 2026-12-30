@@ -148,6 +148,13 @@ The page collects action decisions through the job that owns the question.
 A command without a terminal prints a content-bound `WADE_DECISION` answer
 for that operation.
 
+For individual ClickUp tasks, `project_tasks` resolves `me` through the project
+tracker. A creation preview covers the requested selectors and their resolved
+user IDs. The Tasks job takes assignment edits from private material for a
+server-selected task. It asks for approval of the before and after lists,
+rechecks the task under the status lock, writes the difference and verifies
+the resulting membership. The Tasks page presents the assignment for approval.
+
 ### Activity and status
 
 `start` records intent on the same local association as `link`. It returns

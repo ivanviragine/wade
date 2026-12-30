@@ -112,10 +112,13 @@ class JobRequest(Settings):
 
 
 class TaskOperation(Settings):
-    """Create one task. Its text waits in a private file beside the job."""
+    """Create one task or edit its assignees. The material waits beside the job."""
 
     kind: Literal["task"] = "task"
     registration: Registration
+    task: TaskKey | None = None
+    custom_id: str | None = None
+    list_id: str | None = None
     order: str = Field(pattern=r"^[a-f0-9]{64}$")  # The digest of that file.
 
 

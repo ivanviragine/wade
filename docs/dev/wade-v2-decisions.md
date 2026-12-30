@@ -1481,3 +1481,14 @@ approval requirement. External PRs use their base commit. Compare the
 material inputs to each decision and carry forward unaffected choices.
 Keep an active owner’s lease, the selected destination and operation receipts
 when refreshing. Read back a remote change before considering a retry.
+
+## ClickUp user assignment
+
+Match DALE's default of assigning a directly created task to the signed-in
+user. An explicit empty selection omits assignment. Use the existing ClickUp
+client so `me` resolves with the same credential that writes the task.
+Bind the resolved IDs to the preview so an account switch refreshes it.
+On update, apply only additions and removals to preserve other assignees.
+A group or incomplete list prevents an exact comparison, so leave those
+edits to ClickUp. Keep plan publication separate because its approved
+bundle has no assignment choice.

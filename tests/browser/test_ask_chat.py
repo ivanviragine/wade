@@ -2,16 +2,19 @@
 
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID
 from playwright.sync_api import expect
 
+from tests.browser.test_workflow import work_through
 from tests.integration import test_daily
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_jobs import Page as Api
 from wade.services.cockpit_server import CockpitServer
+from wade.utils.http import HTTPClient
 
 project = test_daily.project
 
@@ -126,3 +129,54 @@ def test_chat_resizes_from_the_left_and_fits_a_phone(page: Api, tab: Any) -> Non
         web.set_viewport_size({"width": 375, "height": 760})
         expect(edge).to_be_hidden()
         expect(chat).to_have_css("width", "375px")
+
+
+def test_new_clickup_task_can_be_left_unassigned(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git = test_daily.git
+    git("branch", "-M", "main")
+    (project / ".wade.yml").write_text(
+        "version: 3\nprovider: {name: clickup, settings: {team_id: team, list_id: tray}}\n"
+    )
+    git("add", ".wade.yml")
+    git("commit", "-qm", "Configure ClickUp")
+    monkeypatch.setenv("CLICKUP_API_TOKEN", "dummy")
+    test_daily.cli("repo", "add", "--as", "client")
+    task = {
+        "id": "001",
+        "team_id": "team",
+        "list": {"id": "tray"},
+        "name": "Triage",
+        "status": {"status": "Open"},
+        "assignees": [],
+    }
+    reads = {
+        "/api/v2/user": {"user": {"id": 1}},
+        "/api/v2/list/tray/task": {"tasks": []},
+        "/api/v2/team/team/task": {"tasks": []},
+        "/api/v2/task/001": task,
+    }
+    post = Mock(return_value=task)
+    monkeypatch.setattr(HTTPClient, "get", Mock(side_effect=lambda path, **kw: reads[path]))
+    monkeypatch.setattr(HTTPClient, "post", post)
+
+    def visit(ui: CockpitServer) -> None:
+        ui.attended = True
+        with tab(ui) as web:
+            web.get_by_role("button", name="Tasks", exact=True).click()
+            web.get_by_role("button", name="New task").click()
+            web.get_by_label("Title").fill("Triage")
+            web.get_by_label("Leave unassigned").check()
+            expect(web.get_by_label("Assignees")).to_be_disabled()
+            web.get_by_role("button", name="Create task").click()
+            panel = web.locator("#job")
+            expect(panel).to_contain_text("Assignees · Unassigned")
+            post.assert_not_called()
+            panel.get_by_role("button", name="Create", exact=True).click()
+            expect(web.locator("#title")).to_have_text("Triage")
+
+    work_through(monkeypatch, visit)
+    post.assert_called_once_with(
+        "/api/v2/list/tray/task", json={"name": "Triage", "markdown_content": ""}
+    )
