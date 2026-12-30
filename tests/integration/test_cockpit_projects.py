@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import shlex
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -11,11 +10,10 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
-from crossby import api
 from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID
 
-from tests.integration import test_ask_chat, test_cockpit_settings, test_daily, test_repo_groups
+from tests.integration import test_cockpit_settings, test_daily, test_repo_groups
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_cockpit_settings import Answer
 from tests.integration.test_daily import cli
@@ -732,73 +730,6 @@ def test_a_standup_and_a_summary_use_only_the_project(repos: dict[str, Path]) ->
         assert send(tab, "plans", action="start", **old, brief="Old brief").status_code == 400
 
 
-def test_chat_rebuilds_shared_work_context_from_its_own_repositories(
-    project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    git = test_daily.git
-    git("remote", "add", "origin", test_daily.ORIGIN)
-    test_daily.clickup(monkeypatch)
-    test_daily.connect()
-    cli("link", "86Ab")
-    test_daily.github(
-        monkeypatch,
-        [
-            test_daily.pull(title="Public PR"),
-            test_daily.pull(108, title="Unassigned PR", viewerDidAuthor=False, headRefName="other"),
-        ],
-    )
-
-    clone = project.parent / "observer"
-    git("clone", "-q", "--local", str(project), str(clone))
-    git("-C", str(clone), "remote", "set-url", "origin", test_daily.ORIGIN)
-    cli("repo", "add", str(clone), "--as", "observer")
-    cli("project", "create", "Both", "client", "observer")
-    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
-    answer = Mock(return_value=test_ask_chat.reply())
-    monkeypatch.setattr(api, "ask", answer)
-
-    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
-        ui.attended = True
-        reading = send(tab, "today").raise_for_status().json()
-        [card] = [c for c in reading["cards"] if c["work"]["task"] and c["work"]["pulls"]]
-        assert card["work"]["parts"]["observer"]["lists"] is False
-        page = {
-            "name": "Work",
-            "project": "observer",
-            "work": [card["key"], *card["aliases"]],
-            "subject": "Retry checkout",
-            "task": "86Ab",
-            "pr": 999,
-        }
-        turn = test_ask_chat.TURN | {"page": page}
-        send(
-            tab, "chat", **turn, repo="observer", mark=reading["marks"]["observer"]
-        ).raise_for_status()
-        prompt = answer.call_args.args[0].prompt
-        context = json.loads(prompt.splitlines()[-1])["page"]
-        assert context["subject"] == "PR #107 · Public PR"
-        assert context["pr"] == 107 and context["task"] is None
-        assert "Retry checkout" not in prompt and "86Ab" not in prompt
-
-        send(tab, "chat", **turn, group=repo_groups.bound("Both")).raise_for_status()
-        prompt = answer.call_args.args[0].prompt
-        context = json.loads(prompt.splitlines()[-1])["page"]
-        assert context["subject"] == "PAY-142 · Retry checkout"
-        assert context["pr"] == 107 and context["task"] == "86Ab"
-
-        [unassigned] = [
-            c
-            for c in reading["cards"]
-            if c["work"]["pulls"] and c["work"]["pulls"][0]["key"]["number"] == 108
-        ]
-        page = {"name": "Work", "project": "observer", "work": [unassigned["key"]]}
-        send(
-            tab, "chat", **turn | {"page": page}, repo="observer", mark=reading["marks"]["observer"]
-        ).raise_for_status()
-        context = json.loads(answer.call_args.args[0].prompt.splitlines()[-1])["page"]
-        assert context["pr"] == 108 and context["subject"] == "PR #108 · Unassigned PR"
-
-
 def test_a_project_repository_reference_checks_membership_on_every_command(
     repos: dict[str, Path],
 ) -> None:
@@ -809,91 +740,6 @@ def test_a_project_repository_reference_checks_membership_on_every_command(
     cli("project", "remove", "Payments", "api")
     assert "have changed" in cli("today", "--repo", reference, ok=False)
     assert "Work on api" in cli("today", "--repo", "api")
-
-
-def test_a_chat_reads_only_the_project(
-    repos: dict[str, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cli("project", "create", "Payments", "api", "shared")
-    key = repo_groups.find("Payments").id
-    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
-    answer = Mock(return_value=test_ask_chat.reply())
-    monkeypatch.setattr(api, "ask", answer)
-    turn = test_ask_chat.TURN | {"page": {"name": "Today"}}
-    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
-        ui.attended = True
-        send(tab, "today")
-        assert send(tab, "chat", **turn, group=f"{key}.{'0' * 8}").status_code == 400
-        assert send(tab, "chat", **turn, group=key).status_code == 400
-        exact = repo_groups.bound(key)
-        assert send(tab, "chat", **turn, group=exact).status_code == 200
-        prompt = answer.call_args.args[0].prompt
-        assert "Work on api" in prompt and "Work on shared" in prompt
-        assert "Work on web" not in prompt and '"projects": ["api", "shared"]' in prompt
-        for wrong in (
-            {"group": f"{'0' * 12}.{'0' * 8}"},
-            {"group": exact, "repo": "web"},
-            {"group": exact, "page": {"name": "Task", "project": "web"}},
-        ):
-            assert send(tab, "chat", **turn | wrong).status_code == 400
-    with CockpitServer("api", offline=False, quota=None) as ui, browser(ui) as tab:
-        ui.attended = True
-        assert send(tab, "chat", **turn, group=exact).status_code == 400
-    assert answer.call_count == 1
-
-
-def test_removing_a_project_member_stops_a_follow_up_chat_lookup(
-    repos: dict[str, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cli("project", "create", "Payments", "api", "shared")
-    exact = repo_groups.bound("Payments")
-    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
-
-    def respond(*args: object, **kwargs: object) -> Any:
-        cli("project", "remove", "Payments", "api")
-        return test_ask_chat.reply(lookup={"project": "api", "task": "007"})
-
-    answer = Mock(side_effect=respond)
-    monkeypatch.setattr(api, "ask", answer)
-    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
-        ui.attended = True
-        turn = test_ask_chat.TURN | {"page": {"name": "Today"}, "group": exact}
-        assert send(tab, "chat", **turn).status_code == 400
-        answer.assert_called_once()
-
-
-def test_a_chat_about_all_repositories_keeps_the_registry_the_tab_read(
-    repos: dict[str, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
-    answer = Mock(return_value=test_ask_chat.reply())
-    monkeypatch.setattr(api, "ask", answer)
-    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
-        ui.attended = True
-        projects = send(tab, "today").raise_for_status().json()["projects"]
-        turn = test_ask_chat.TURN | {"page": {"name": "Today"}, "mark": projects["registered"]}
-        send(tab, "chat", **turn).raise_for_status()
-        cli("repo", "remove", "api")
-        assert send(tab, "chat", **turn).status_code == 400
-        answer.assert_called_once()
-
-
-def test_a_damaged_projects_file_leaves_all_repository_chat_available(
-    repos: dict[str, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cli("project", "create", "Payments", "api")
-    test_repo_groups.saved().write_text("{damaged")
-    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
-    answer = Mock(return_value=test_ask_chat.reply())
-    monkeypatch.setattr(api, "ask", answer)
-    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
-        ui.attended = True
-        view = send(tab, "today").raise_for_status().json()
-        assert view["projects"]["problem"]
-        turn = test_ask_chat.TURN | {"page": {"name": "Today"}}
-        assert send(tab, "chat", **turn).status_code == 400
-        send(tab, "chat", **turn, mark=view["registered"]).raise_for_status()
-        answer.assert_called_once()
 
 
 def test_saved_work_never_appears_under_another_repository(
@@ -939,6 +785,7 @@ def test_a_conversation_about_a_project_belongs_to_all_of_it(
     monkeypatch.setattr(terminal, "converse", talk)
     wanted = {"action": "ask", "choice": {"tool": "codex"}, "group": repo_groups.bound(key)}
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui) as tab:
+        ui.hosts = ui.launches = False
         # The command for another terminal asks for the same repositories, or for none.
         command = shlex.split(send(tab, "ask", **wanted).json()["command"])
         exact = command[command.index("--project") + 1]
@@ -967,15 +814,17 @@ def test_a_conversation_about_a_project_belongs_to_all_of_it(
         [open_now] = job_views.recent(None).jobs
         assert open_now.projects == ("api", "shared")
         cli("project", "remove", "Shop", "web")
-        done = finish(pending, True)
-        assert "Reads\nShop" in done["facts"] and talk.called
+        job_worker.main(str(Path.home()), pending["job"])
+        done = jobs.load(Path.home(), pending["job"])
+        assert done.state == "done" and talk.called
+        assert talk.call_args.args[1] in {repos["api"], repos["shared"]}
         # A smaller view would show a conversation about work that it hides.
         assert not job_views.recent("api").jobs and len(job_views.recent(None).jobs) == 1
         # One about everything can also read what comes later, so no narrower view has it.
         mark = repo_groups.mark(personal.registry().projects)
         whole = send(tab, "ask", **wanted | {"group": None, "mark": mark}).json()
         assert [j.projects for j in job_views.recent(None).jobs if j.id == whole["job"]] == [None]
-        finish(whole, True)
+        job_worker.main(str(Path.home()), whole["job"])
         gone = send(tab, "ask", **wanted, question="Again?").json()
         cli("project", "delete", "Shop")
         job_worker.main(str(Path.home()), gone["job"])

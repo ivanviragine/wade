@@ -84,7 +84,6 @@ _ASSETS = {
             "brief",
             "calendar",
             "chat",
-            "chat-task",
             "setup-chat",
             "checks",
             "check",
@@ -182,7 +181,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.review_lock = threading.Lock()
         self.trials = threading.BoundedSemaphore(3)
         self.limits = Limits()
-        self.chat = ask_chat.Chat(self.limits)
+        self.chat = ask_chat.Chat()
         self.alerts = usage_alerts.Watch(self.limits)
         self.actions = job_alerts.Watch(self.repo)
         self.visits = visits.Log(self.repo)
@@ -368,7 +367,7 @@ class CockpitServer(ThreadingHTTPServer):
         elif path == "/api/chat":
             if offline or not self.attended:
                 raise ConfigError("Run wade ui online in your own terminal to chat.")
-            return self.chat.respond(repo, body, self.view)
+            return self.chat.respond(repo, body)
         elif path == "/api/alerts":
             if offline:
                 raise ConfigError("Run wade ui online to watch your AI accounts.")

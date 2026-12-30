@@ -255,7 +255,7 @@ const ask = initChat((at = scope()) => {
     // Never preselect the task reader when a different repository has the checkout.
     const project = owners.size > 1 ? null : checkouts[0]?.project || nearby(shown.work, at)[0];
     return {name: "Work", project, subject: shown.subject,
-      task: shown.work.task?.key.task_id, pr: shown.work.pr_number, checkouts};
+      task: shown.work.task?.key.task_id, pr: shown.work.pulls?.[0]?.key.number, checkouts};
   }
   if (page === "task" || page === "plan-task") return taskLinkMark(key, mark) === repoMark(key)
     ? {name: "Task", project: key, task: more, subject: title.textContent, project_tracker: true} : {name: "Task"};
