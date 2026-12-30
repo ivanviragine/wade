@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.6.0](https://github.com/ivanviragine/wade/compare/v2.5.0...v2.6.0) (2026-12-30)
+
+
+### Features
+
+* set ClickUp assignees when creating and updating tasks ([#710](https://github.com/ivanviragine/wade/issues/710)) ([44de808](https://github.com/ivanviragine/wade/commit/44de808858b4c2d8546a0d3af18ecadadbb74582))
+* show AI tool icons in Ask WADE ([#706](https://github.com/ivanviragine/wade/issues/706)) ([af26748](https://github.com/ivanviragine/wade/commit/af26748e06791236dab9aea0c722d9f282ff6f58))
+
 ## [2.5.0](https://github.com/ivanviragine/wade/compare/v2.4.0...v2.5.0) (2026-12-29)
 
 
