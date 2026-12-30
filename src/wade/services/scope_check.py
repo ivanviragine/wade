@@ -113,6 +113,7 @@ def _ask(evidence: Evidence) -> Comparison:
             if not comparison.summary.strip():
                 raise ValueError("Missing comparison summary.")
             attempt.outcome = "succeeded"
+            runtime.warn_denials(attempt, result)
             return comparison
         except api.AskError as exc:
             raise ValueError(f"Could not compare the work with {person.tool}.") from exc

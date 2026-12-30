@@ -218,6 +218,7 @@ class Attempt(BaseModel):
     ] = "running"
     assessment: Assessment | None = None
     incomplete: str | None = Field(None, exclude_if=unset)
+    warning: str | None = Field(None, exclude_if=unset)
     continued: bool = Field(False, exclude_if=unset)
     docs_valid: bool | None = None
     usage: RunUsage | None = None

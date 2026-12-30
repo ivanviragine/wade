@@ -127,12 +127,15 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
     # recipe can authorize a request or make a review mandatory.
     roster = choice or budget
     uses_magoo = choice.runner == "magoo" if choice else budget.magoo_profile is not None
-    notes, missing, actions = [], [], []
+    notes: list[str] = []
+    missing, actions = [], []
     manual = []
     magoo_available = False
     local_blockers = 0
     available = bool(active and run and run.phase == "published" and _matches_delivery(run, health))
     history = [r for r in budget.requests if r.head == pr.head]
+    if run:
+        notes.extend(a.warning for a in run.attempts if a.warning)
     if health.truncated:
         notes.append("Partial GitHub history. Check the PR for earlier activity.")
     if not run:

@@ -50,6 +50,8 @@ def show(plan: PlanRun) -> None:
             )
         )
     for attempt in plan.attempts:
+        if attempt.warning:
+            typer.echo(literal(attempt.warning))
         for line in comitia.describe(attempt, plan.checkout):
             typer.echo(literal(line))
 

@@ -192,7 +192,19 @@ def page(repo: str | None, offered: Offered, request: ReadPlan, *, offline: bool
     for attempt in plan.attempts:
         who = attempt.participant.tool if attempt.participant else ""
         stage = attempt.stage.replace("_", " ").capitalize()
-        history.append(" · ".join(filter(None, (stage, who, attempt.outcome.replace("_", " ")))))
+        history.append(
+            " · ".join(
+                filter(
+                    None,
+                    (
+                        stage,
+                        who,
+                        attempt.incomplete or attempt.outcome.replace("_", " "),
+                        attempt.warning,
+                    ),
+                )
+            )
+        )
     return PlanPage(
         project=project.alias,
         id=plan.id,

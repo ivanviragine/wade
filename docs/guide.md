@@ -594,6 +594,10 @@ shared branch, default branch, remote branch and run history. A dirty or
 parked checkout stays in place. Read the ignored paths in the cleanup
 prompt before approving removal. Git also removes these files.
 
+WADE passes model names such as `opus` through to the selected CLI. A reviewer
+can return a useful answer even when an operation was denied. WADE keeps
+valid answers and records the denial as a warning on the attempt.
+
 ### Review code with Magoo
 
 With [Magoo](https://github.com/ivanviragine/magoo-pr) installed, use
