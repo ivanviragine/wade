@@ -14,7 +14,7 @@ from wade.models.run import FeedbackItem, Pull
 from wade.utils.process import CommandError, run
 
 _FIELDS = """
-id number url state body isDraft baseRefName baseRefOid headRefName headRefOid
+id number url state body isDraft viewerDidAuthor baseRefName baseRefOid headRefName headRefOid
 headRepository { nameWithOwner }
 mergedAt mergeCommit { oid }
 closingIssuesReferences(first:50) {
@@ -101,6 +101,7 @@ def _pull(repository: str, item: dict[str, Any]) -> Pull:
             raise ValueError("Could not verify the PR head or draft state.")
         return Pull(
             key=key,
+            external=item.get("viewerDidAuthor") is False,
             node_id=item["id"],
             url=item["url"],
             state=item["state"],

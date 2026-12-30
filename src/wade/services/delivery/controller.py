@@ -397,4 +397,9 @@ def resume(run: Run, advance: Advance) -> Reply:
     # Let the operator save a local answer even when the tracker is down.
     if not latest.scope_question:
         preparation.current_task(latest, latest.trusted or latest.preview.target)
-    return coordination.after_launch(latest, _drive(latest, advance, resume=True))
+    reply = coordination.after_launch(latest, _drive(latest, advance, resume=True))
+    if latest.preview.warnings:
+        return reply.model_copy(
+            update={"message": "\n".join((*latest.preview.warnings, reply.message))}
+        )
+    return reply

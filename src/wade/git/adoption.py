@@ -142,16 +142,21 @@ def capture(
     )
 
 
-def verify(material: Adoption) -> None:
+def current(material: Adoption) -> bool:
     source = material.source
     if material.remote_only:
         if source.branch and remote_target(source.path, source.branch)[2] == source.head:
-            return
+            return True
     elif snapshot(source.path).checkout == source:
         with _scratch_objects(source) as objects:
             if _working_tree(source, material.omit, objects) == material.tree:
-                return
-    raise GitError("The source changed during approval. Refresh the adoption preview.")
+                return True
+    return False
+
+
+def verify(material: Adoption) -> None:
+    if not current(material):
+        raise GitError("The source changed again during approval. Check the latest edits.")
 
 
 def retain(run: Run) -> None:

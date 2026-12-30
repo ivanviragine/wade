@@ -277,12 +277,11 @@ def test_deliver_existing_work_from_its_card(source: Host, tab: Tab) -> None:
 
     begin = {**read, "action": "adopt", "seen": offer["seen"]}
     (root / "fix.py").write_text("later\n")
-    assert "changed since you read it" in tab.ask("launch", **begin)["message"]
-    (root / "fix.py").write_text("final\n")
     job = tab.ask("launch", **begin)["job"]
     (root / "fix.py").write_text("while waiting\n")
-    late = tab.run(job)
-    assert late["state"] == "failed" and "changed since you read it" in late["message"]
+    tab.run(job, False)
+    assert "Changed since preview" in tab.asked[-1][1] and not source.mutations
+    tab.asked.clear()
     (root / "fix.py").write_text("final\n")
     done = tab.act("launch", True, **begin)
     [(question, facts)] = tab.asked

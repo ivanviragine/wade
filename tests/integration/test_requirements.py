@@ -103,16 +103,17 @@ def test_unavailable_documents_do_not_disappear_or_trigger_a_download(host: Host
     assert len(docs) == 5
     assert all(d.gap and not d.version and not d.content for d in docs)
     shown = invoke("implement", "42", "--preview")
-    for text in ("missing.md", "reader", "Excluded", "regular file", "four documents"):
+    for text in ("missing.md", "reader", "Excluded", "regular file", "extra.md"):
         assert text in shown
     assert "personal" not in shown
 
 
-def test_local_privacy_and_size_limits_apply_before_reading_content(host: Host) -> None:
+def test_large_documents_are_accessible_and_exclusions_still_apply(host: Host) -> None:
     link(host)
     change_base(host, "policy.md", "x" * (96 * 1024 + 1))
     (doc,) = preview(host.root, "42").requirements
-    assert not doc.content and doc.gap and "96 KiB" in doc.gap
+    assert not doc.content and not doc.gap and doc.path
+    assert doc.path.read_text() == "x" * (96 * 1024 + 1)
     change_base(host, "policy.md", "excluded-note-sentinel")
     personal.save_registry(
         Registry(
@@ -180,15 +181,19 @@ def test_revision_during_review_shows_diff_and_keeps_the_original_budget(
     assert saved.preview.requirements[0].content == REVISED
 
 
-def test_a_changed_link_blocks_old_plan_reuse_and_publication(host: Host) -> None:
+def test_a_changed_link_offers_reuse_with_the_current_requirements(host: Host) -> None:
     change_base(host, "policy.md", DOCUMENT)
     link(host)
     invoke("plan", "--issue", "42", "--from", test_planning.file(host))
     plan = test_planning.saved(host)
     change_base(host, "policy.md", REVISED)
-    for args in (("plan", "--resume", plan.id, "--publish"), ("implement", "42", "--preview")):
-        text = invoke(*args, code=1)
-        assert "policy.md" in text and "confirmed network failure" in text
+    text = invoke("implement", "42", "--preview")
+    assert "policy.md" in text and "confirmed network failure" in text
+    host.prompt.return_value = False
+    assert "declined" in invoke("implement", "42")
+    assert test_planning.saved(host).accepted == plan.accepted
+    assert "left unchanged" in invoke("plan", "--resume", plan.id, "--publish", code=1)
+    assert "confirmed network failure" in host.prompt.call_args.args[0]
     current = json.loads(invoke("implement", "42", "--use-brief", "--preview", "--json"))
     assert current["requirements"][0]["version"] == hashlib.sha256(REVISED.encode()).hexdigest()
     assert not current["requirements"][0]["content"] and not host.mutations
@@ -232,11 +237,12 @@ def test_an_edited_document_during_planning_cannot_certify_an_old_review(host: H
     def review(req: api.AskRequest) -> api.AskResult:
         assert DOCUMENT.strip() in req.prompt
         change_base(host, "policy.md", REVISED)
+        host.prompt.return_value = False
         return response(test_planning.CLEAN)
 
     host.review.side_effect = review
     out = invoke("plan", "--issue", "42", "--from", test_planning.file(host), code=1)
-    assert "Linked requirements changed" in out and "network failure" in out
+    assert "left unchanged" in out and "network failure" in host.prompt.call_args.args[0]
     assert not test_planning.saved(host).accepted and not host.mutations
 
 
@@ -428,15 +434,32 @@ def test_shared_document_is_sent_and_stored_once_for_the_whole_plan(host: Host) 
         records.plan(plan.common, plan.id)
 
 
-def test_plan_budget_applies_to_the_combined_unique_documents(host: Host) -> None:
+def test_large_combined_plans_keep_their_files(host: Host) -> None:
     files = []
     for name in ("a", "b"):
         change_base(host, name + ".md", name * 60000)
         files.append(
             test_planning.file(host, test_planning.PLAN + f"\nPRD: {name}.md\n", f"PLAN-{name}.md")
         )
-    out = invoke("plan", "--from", files[0], "--from", files[1], code=1)
-    assert "96 KiB" in out and not host.review.called and not host.mutations
+    invoke("plan", "--from", files[0], "--from", files[1])
+    plan = test_planning.saved(host)
+    assert host.review.called and not host.mutations
+    for item in plan.tasks:
+        (doc,) = item.requirements
+        assert doc.path and doc.path.read_text() == doc.source[0] * 60000
+        assert str(doc.path) in host.review.call_args.args[0].prompt
+
+
+def test_fifth_link_supplies_a_path_to_the_selected_revision(host: Host) -> None:
+    for i in range(5):
+        change_base(host, f"policy-{i}.md", f"Original {i}")
+    link(
+        host,
+        "## Requirements\n\n" + "\n".join(f"- [document {i}](policy-{i}.md)" for i in range(5)),
+    )
+    doc = preview(host.root, "42").requirements[4]
+    (host.root / "policy-4.md").write_text("Uncommitted changes")
+    assert doc.path and doc.path.read_text() == "Original 4"
 
 
 def test_excluded_task_cannot_be_read_from_an_empty_draft(host: Host) -> None:

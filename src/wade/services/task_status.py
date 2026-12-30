@@ -209,7 +209,7 @@ def _delivered(run: Run, *, merged: bool, draft: bool = False) -> None:
     if not pub.covers_task or pr.state != "MERGED" or not pr.merged_at or not pr.merge_commit:
         raise PersonalError("A complete, verified merge is required before closing this task.")
     try:
-        target = resolve_target(run.root, explicit=pr.base)
+        target = resolve_target(run.root, explicit=pr.base, external=run.preview.target.external)
         tip = target.revision
         present = bool(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", pr.merge_commit)) and (
             delivery_work.ancestor(run.root, pr.merge_commit, tip)
@@ -821,6 +821,18 @@ def preapproved(run: Run, when: StatusEvent) -> str:
                 )
             ):
                 return " No tracker change needed or eligible."
+            if not approval.confirm_action(
+                f"Move {key.provider} {key.scope!r} task {daily_views.task_name(task)!r} "
+                f"({task.title!r}) "
+                f"from {task.current_status!r} to {target!r}?",
+                daily_views.command(project.alias, task, target, run.pr.number if run.pr else None),
+            ):
+                return " Kept the current task status."
+            current = _read(project, tracker, rules, key.task_id, resolve_dependencies=True)
+            if current != task.model_copy(update={"observed_at": current.observed_at}):
+                raise PersonalError("The tracker changed during confirmation.")
+            if when != "started":
+                _delivered(run, merged=when == "merged", draft=when == "draft")
             observed = _apply(
                 Change(
                     project=project,

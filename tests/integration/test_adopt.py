@@ -103,7 +103,7 @@ def test_approval_does_not_grant_authority_over_new_edits(
     def confirm(*_: str) -> bool:
         if decision == "drift":
             (root / "fix.py").write_text("later\n")
-            return True
+            return source.prompt.call_count == 1
         return False
 
     source.prompt.side_effect = confirm
@@ -113,11 +113,11 @@ def test_approval_does_not_grant_authority_over_new_edits(
         monkeypatch.setattr(approval, "can_confirm", lambda: False)
         monkeypatch.setattr(approval, "confirm_action", terminal_confirm)
     objects = git(root, "count-objects", "-v")
-    result = invoke("adopt", "42", code=0 if decision == "decline" else 1)
+    result = invoke("adopt", "42", code=1 if decision == "noninteractive" else 0)
     assert git(root, "count-objects", "-v") == objects
     assert {
         "decline": "Launch declined",
-        "drift": "source changed",
+        "drift": "Launch declined",
         "noninteractive": "WADE_DECISION",
     }[decision] in result
     assert not records.history(root / ".git") and not source.mutations

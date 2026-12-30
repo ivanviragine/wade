@@ -22,6 +22,7 @@ from wade.services import (
     personal,
     requirements,
 )
+from wade.services.continuity import task_key
 from wade.services.delivery import (
     comitia,
     gates,
@@ -29,6 +30,7 @@ from wade.services.delivery import (
     plan_runtime,
     preparation,
     records,
+    refresh,
     runtime,
 )
 from wade.services.delivery.records import DeliveryError
@@ -135,45 +137,77 @@ def existing(path: Path, identity: str) -> PlanRun:
     return result
 
 
-def check_documents(plan: PlanRun, target: DeliveryTarget) -> None:
-    groups = [item.requirements for item in plan.tasks if item.base == target.base]
-    if target.base == plan.target.base:
-        groups.append(plan.requirements)
-    for documents in groups:
-        current = requirements.refresh(plan.root, target, documents)
-        if current != documents:
-            change = requirements.changes(documents, current)
-            raise DeliveryError(f"Linked requirements changed. Revisit the plan.\n{change}")
+def check_documents(plan: PlanRun, target: DeliveryTarget, command: str | None = None) -> None:
+    """Refresh only documents on this base and keep the proposal itself."""
+    for i, item in enumerate(plan.tasks):
+        if item.base != target.base:
+            continue
+        current = requirements.refresh(plan.root, target, item.requirements)
+        if current != item.requirements:
+            changes = requirements.changes(item.requirements, current)
+            if not approval.confirm_action(
+                f"Updated {item.filename} links.\n{changes}\nKeep this plan?",
+                command or continuation(plan),
+            ):
+                raise DeliveryError("Requirements left unchanged. The plan is preserved.")
+            updated = item.model_copy(update={"requirements": current})
+            plan.tasks = (*plan.tasks[:i], updated, *plan.tasks[i + 1 :])
+            plan.permission = None
+
+
+def update_brief(plan: PlanRun, target: DeliveryTarget, command: str | None = None) -> bool:
+    brief = plan.brief
+    if plan.task:
+        provider = target.config.provider
+        if task_key(snapshot(plan.root).checkout, provider, plan.task.task_id) != plan.task:
+            raise DeliveryError("The planning tracker changed. Select the original project.")
+        task = delivery_preview.read_task(
+            plan.root,
+            provider,
+            plan.task,
+            rules=personal.delivery_rules(plan.common, target.config.exclude),
+        )
+        brief = f"{task.title}\n\n{task.body}"
+        docs = requirements.read(plan.root, target, task.body)
+        digest = delivery_preview.scope_digest(task, docs)
+    else:
+        docs = requirements.refresh(plan.root, target, plan.requirements)
+        digest = requirements.version(gates.digest(brief), docs)
+    if digest == plan.scope_digest:
+        return False
+    changes = requirements.changes(plan.requirements, docs)
+    if not approval.confirm_action(
+        f"Brief or requirements changed.\n{refresh.compare(plan.brief, brief)}\n{changes}"
+        "\nKeep this plan with the updated requirements, without previous review credit?",
+        command or continuation(plan),
+    ):
+        raise DeliveryError("Requirements left unchanged. The plan is preserved.")
+    plan.brief, plan.requirements, plan.scope_digest = brief, docs, digest
+    plan.permission = None
+    return True
 
 
 def _verify(plan: PlanRun, *, sync: bool = False) -> None:
     if origin_fingerprint(plan.root) != plan.origin:
         raise DeliveryError("The planning origin changed. Recheck the project.")
-    target = resolve_target(plan.root, explicit=plan.target.base)
-    if target.config_digest != plan.target.config_digest:
-        raise DeliveryError("The planning rules changed. Revisit the plan on the updated base.")
+    target = resolve_target(plan.root, explicit=plan.target.base, external=plan.target.external)
+    update_brief(plan, target)
     check_documents(plan, target)
     for base in {item.base for item in plan.tasks if item.requirements} - {target.base}:
         check_documents(plan, resolve_target(plan.root, explicit=base))
-    if plan.task:
-        task = delivery_preview.read_task(
-            plan.root,
-            target.config.provider,
-            plan.task,
-            rules=personal.delivery_rules(plan.common, target.config.exclude),
-        )
-        if (
-            task.state == "closed"
-            or delivery_preview.scope_digest(task, plan.requirements) != plan.scope_digest
+    if target.revision != plan.target.revision or target.config_digest != plan.target.config_digest:
+        changes = refresh.base_changes(plan.root, plan.target, target)
+        if changes and not approval.confirm_action(
+            f"Planning inputs changed.\n{changes}\nUse this version?", continuation(plan)
         ):
-            raise DeliveryError("The issue changed during planning. Revisit its requirements.")
-    if target.revision != plan.target.revision:
-        if not sync:
-            raise DeliveryError("The base moved. Resume to review against the updated base.")
-        _unchanged(plan)
-        delivery_work.advance_start(plan.checkout, plan.target.revision, target.revision)
+            raise DeliveryError("Planning inputs left unchanged. The proposal is preserved.")
+        if sync or plan.checkout.exists():
+            _unchanged(plan)
+            if plan.target.revision != target.revision:
+                delivery_work.advance_start(plan.checkout, plan.target.revision, target.revision)
         plan.target = target
-        records.save(plan)
+        if changes:
+            plan.permission = None
 
 
 def _unchanged(plan: PlanRun) -> None:
@@ -354,7 +388,20 @@ def _advance(plan: PlanRun, supplied: PlanInput | None = None) -> None:
         plan.phase = "blocked"
         return
     _unchanged(plan)
+    before = plan.target.revision, requirements.plan_scope(plan)
     _verify(plan)
+    if before != (plan.target.revision, requirements.plan_scope(plan)) and plan.recipe.plan_review:
+        feedback = _review(plan)
+        if feedback is None or feedback:
+            plan.feedback = feedback or "Work preserved. Resume for a new review."
+            if feedback:
+                plan.phase = "blocked"
+            return
+        _unchanged(plan)
+        before = plan.target.revision, requirements.plan_scope(plan)
+        _verify(plan)
+        if before != (plan.target.revision, requirements.plan_scope(plan)):
+            raise DeliveryError("Inputs changed again while reviewing. Resume with the new brief.")
     knowledge_proposals.stage_plan(plan)
     plan.phase = "ready"
     if plan.task and len(plan.tasks) == 1:
@@ -461,14 +508,40 @@ def for_delivery(run: Run) -> Reply | None:
     try:
         if plan.phase != "ready":
             _advance(plan)
+        elif update_brief(plan, plan.target):
+            # Keep the accepted plan, but not the review of replaced inputs.
+            for filename, prior in plan.accepted.items():
+                plan.accepted[filename] = prior.model_copy(
+                    update={
+                        "scope_digest": plan.scope_digest,
+                        "requirements": plan.requirements,
+                        "reviewed": False,
+                    }
+                )
         run.fingerprint = candidate.fingerprint(run)
         if not plan.accepted:
             run.phase = "parked"
             run.next_action = f"{plan.feedback}\nContinue with {continuation(plan)}."
             return Reply(kind="parked", message=run.next_action)
         accepted = next(iter(plan.accepted.values()))
-        if accepted.task != run.preview.key or accepted.scope_digest != run.preview.scope_digest:
-            raise DeliveryError("Plan and task no longer agree.")
+        if accepted.task != run.preview.key:
+            raise DeliveryError("The plan belongs to another task.")
+        if accepted.scope_digest != run.preview.scope_digest:
+            current = preparation.current_task(run, plan.target)
+            if (
+                delivery_preview.scope_digest(current, accepted.requirements)
+                != accepted.scope_digest
+            ):
+                raise DeliveryError(
+                    "The task changed again during planning. Review the latest brief."
+                )
+            run.preview = run.preview.model_copy(
+                update={
+                    "task": current,
+                    "scope_digest": accepted.scope_digest,
+                    "requirements": accepted.requirements,
+                }
+            )
         preparation.check_scope(run, plan.target)
         _unchanged(plan)
         if plan.target.revision != run.preview.target.revision:

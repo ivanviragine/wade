@@ -191,6 +191,7 @@ class Requirement(Settings):
 
     source: str
     version: str | None = None
+    path: Path | None = Field(None, exclude_if=lambda x: x is None)
     content: str = Field(default="", repr=False, validate_default=True)
     gap: str | None = None
 
@@ -199,6 +200,8 @@ class Requirement(Settings):
     def _saved_text(cls, value: str, info: ValidationInfo) -> str:
         if isinstance(info.context, dict) and (version := info.data.get("version")):
             text = info.context.get(version)
+            if info.data.get("path") and not text:
+                return ""
             if not isinstance(text, str) or hashlib.sha256(text.encode()).hexdigest() != version:
                 raise ValueError("Missing or changed saved document")
             return text
@@ -245,7 +248,8 @@ class ReferenceBase(Settings):
 class DeliveryTarget(ReferenceBase):
     default_branch: str
     reason: str
-    source: Literal["base", "init"]
+    source: Literal["base", "init", "local"]
+    external: bool = Field(False, exclude_if=lambda x: not x)
     config_digest: str
 
 
@@ -267,6 +271,9 @@ class Setup(Settings):
 
 
 class Preview(Settings):
+    warnings: tuple[str, ...] = Field((), exclude_if=lambda x: not x)
+    plan_change: str = Field("", exclude_if=lambda x: not x)
+    unavailable_reviewers: tuple[str, ...] = Field((), exclude_if=lambda x: not x)
     key: TaskKey
     custom_id: str | None = None
     list_id: str | None = None

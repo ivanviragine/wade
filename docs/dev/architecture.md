@@ -27,11 +27,13 @@ browser assets in the packaged `templates/` tree.
 - Use `utils/safe_state.py` and `utils/filelock.py` for shared files.
   Recheck identity and expected state under the relevant lock before a write.
 
+See [Recovering a changed operation](refresh-work.md) for the remaining conflict and recovery paths.
+
 ## Where state lives
 
 | Data | Location and authority |
 | --- | --- |
-| Delivery rules | Pinned target commit, or a matching setup approval when the target has no file |
+| Delivery rules | Current primary checkout for your own work, pinned base commit for external PRs |
 | Task, PR, reviews and CI | Their provider. Refresh before an action that depends on them |
 | Personal registrations, links, observations and cached views | Local files in `~/.wade/personal/` |
 | Plan and delivery state | Under `.wade/` in Git's common directory, shared by linked checkouts |

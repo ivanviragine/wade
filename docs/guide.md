@@ -77,16 +77,19 @@ the token in `CLICKUP_API_TOKEN`.
 Review the proposed file in your terminal. WADE saves `.wade.yml` locally
 and leaves the commit to you. `wade init --yes` creates a draft only. To
 change an existing v3 file, edit it directly and run `wade init` to confirm
-it. WADE refuses confirmation from detected agents and piped input.
+it. Give your answer in the current terminal, page or conversation.
 
-`wade check-config` validates the local file. For delivery, WADE reads
-`.wade.yml` from the target branch on `origin`. If that branch has no file
-yet, WADE can use the exact settings you approved for that branch at setup.
-Editing the draft ends the match. The primary checkout's committed settings
-can still select the base. A different target needs its own committed
-`version: 3` file. Once WADE sees the file on the approved branch, removing
-it cannot reactivate the draft. [Older settings](../README.md#upgrade-from-v1) or an
-invalid file on the target stop delivery.
+`wade check-config` validates the local file. For your own work, WADE uses
+the primary checkout’s valid `.wade.yml`, including edits you have yet to
+commit. An explicit base still selects the branch. When working on someone
+else’s PR, WADE reads project settings from its base commit.
+
+If the task, linked requirements or selected files change, WADE shows
+the differences. You can accept the changes or keep the work as it is.
+Changes to timestamps alone need no answer. A closed task or open dependency
+is a warning. A reviewer typo can be corrected or skipped for this run.
+WADE asks again at the point of pushing, merging, deleting a checkout or
+changing a task status. Declining a push keeps the verified commit local.
 
 The preview reads the task and verifies the remote branch. It shows which
 recipe WADE selected, what will run and when it will ask for another decision.
@@ -262,12 +265,10 @@ with the findings. Plan corrections spend only plan review rounds.
 Link a requirements file in a task or brief with `PRD: docs/retries.md`,
 `[Spec](docs/retries.md)` or a list of links under `## Requirements`.
 WADE reads the version on the selected base. The preview lists each
-document fingerprint or explains what’s missing. It includes up to four
-UTF-8 text files (`.md`, `.mdx`, `.rst`, `.txt`) per brief and 96 KiB
-total per plan. Tasks sharing the same document version share one copy
-in the review. For a long Markdown file, link a heading such as
-`[Spec](docs/design.md#retry-policy)`. Only that section and its subsections
-count toward the total. WADE can read sections from files up to 1 MiB.
+document fingerprint or explains what’s missing. All linked text documents
+are available as files at their selected revisions. The preview includes
+short excerpts and paths to longer documents. A Markdown heading such as
+`[Spec](docs/design.md#retry-policy)` selects that section with its subsections.
 Use a repository path or a GitHub file link on that base. A permalink to
 a commit in the branch’s history keeps that version across merges.
 External links stay visible without a download. Include relevant excerpts
@@ -332,8 +333,7 @@ wade task update 42 --comment "Reproduced on a slow connection."
 wade task deps --check 42 43
 ```
 
-These commands use the primary checkout’s committed tracker settings or its
-confirmed initial setup. They work from linked checkouts too. GitHub commands
+These commands use the primary checkout’s tracker settings. They work from linked checkouts too. GitHub commands
 use the repository on `origin`. ClickUp accepts a verified custom ID such as
 `PAY-142`. With Markdown, check the displayed file path. A shared task file
 can live outside the checkout. `task list` shows up to 50 visible tasks by
@@ -782,7 +782,7 @@ wade skills list
 wade skills check --base feature/checkout
 ```
 
-`list` shows the primary checkout's committed or approved settings. `check`
+`list` shows the primary checkout's current settings. `check`
 verifies all six methods on the selected target. Check that the output names
 `path:team/methods/build` and `project:review`. Otherwise you may have
 verified an older configuration. A run saves the instructions for

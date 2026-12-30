@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import difflib
-import shlex
-
 from wade.models.recipe import DeliveryTarget
 from wade.models.run import Reply, Run
 from wade.services import approval, delivery_preview, requirements
 from wade.services.delivery import gates, preparation, records
+from wade.services.delivery import refresh as updates
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import resolve_target
 
@@ -28,40 +26,15 @@ def reconcile(run: Run, target: DeliveryTarget) -> Reply | None:
             run.preview = updated
             records.save(run)
         return None
-    change = requirements.changes(run.preview.requirements, documents)
-    if plan and (
-        plan.scope_digest != digest
-        or (run.preview.plan and run.preview.plan.reviewed and not plan.reviewed)
-    ):
-        command = shlex.join(["wade", "plan", "--issue", current.id, "--base", target.base])
-        raise DeliveryError(
-            f"The accepted plan needs review for the new scope. Run {command} and resume.\n{change}"
-        )
-    changes = "\n".join(
-        difflib.unified_diff(
-            [
-                previous.title,
-                *previous.body.splitlines(),
-                *(run.preview.plan.content.splitlines() if run.preview.plan else []),
-            ],
-            [
-                current.title,
-                *current.body.splitlines(),
-                *(plan.content.splitlines() if plan else []),
-            ],
-            lineterm="",
-            n=1,
-        )
-    )
+    changes = updates.scope_changes(run.preview, updated)
     if pending := gates.decide(
         run,
         "scope",
         gates.digest(before, after),
-        f"Task requirements changed.\n{change}\n{changes[:2500]}"
-        "\nAccept scope and repeat verification?",
+        f"Task requirements changed.\n{changes}\nAccept scope and repeat verification?",
     ):
         return pending
-    run.preview = updated
+    run.preview = preparation.bind_plan(updated)
     # A resubmission of the same work now answers a different question.
     run.last_failure = None
     # Keep a deliberate park note, not the previous scope's recovery instructions.
@@ -78,7 +51,7 @@ def reconcile(run: Run, target: DeliveryTarget) -> Reply | None:
 
 def refresh(run: Run) -> Reply | None:
     original = run.preview.target
-    target = resolve_target(run.root, explicit=original.base)
+    target = resolve_target(run.root, explicit=original.base, external=run.preview.target.external)
     if target.default_branch != original.default_branch:
         raise DeliveryError("The default branch changed. Recheck the closure intent.")
     if pending := reconcile(run, target):

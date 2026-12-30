@@ -422,6 +422,7 @@ class CheckResult(Settings):
 
 
 class Pull(Settings):
+    external: bool = Field(False, exclude_if=unset)
     key: PullRequestKey
     node_id: str = Field(min_length=1)
     url: str

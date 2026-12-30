@@ -10,7 +10,7 @@ from wade.git.checkout import snapshot
 from wade.models.config import ProviderConfig, ProviderID
 from wade.models.continuity import TaskKey
 from wade.models.run import PlanItem, PlanOffer, PlanRun
-from wade.models.task import Task, TaskState, format_task_ref, parse_dependency_refs
+from wade.models.task import Task, format_task_ref, parse_dependency_refs
 from wade.providers import delivery as github
 from wade.providers.clickup import ClickUpProvider
 from wade.providers.github import GitHubProvider
@@ -142,7 +142,9 @@ def find_in(
     return task_key(snapshot(root).checkout, config, results[0].id) if results else None
 
 
-def verify(plan: PlanRun, item: PlanItem, key: TaskKey) -> tuple[Task, str | None]:
+def verify(
+    plan: PlanRun, item: PlanItem, key: TaskKey, *, allow_edit: bool = False
+) -> tuple[Task, str | None]:
     assert plan.publication
     offer = plan.publication.offer
     config = plan.target.config.provider
@@ -152,8 +154,6 @@ def verify(plan: PlanRun, item: PlanItem, key: TaskKey) -> tuple[Task, str | Non
         task, alias = clickup_task(plan, key)
     else:
         task, alias = delivery_preview.read_task(plan.root, config, key), None
-    if task.state == TaskState.CLOSED:
-        raise DeliveryError(f"Task {key.task_id} is already closed. Check the tracker.")
     if item.existing:
         if (
             plan.task != key
@@ -164,6 +164,15 @@ def verify(plan: PlanRun, item: PlanItem, key: TaskKey) -> tuple[Task, str | Non
     parent = task.parent_id
     if config.name == ProviderID.GITHUB and offer.parent:
         parent = github.issue_identity(key.scope, key.task_id)[1]
+    if parent != (offer.parent.task_id if offer.parent else None):
+        raise DeliveryError(f"Check the parent of task {task.id}.")
+    if (previous := plan.accepted.get(item.filename)) and previous.task == key:
+        if (
+            not allow_edit
+            and delivery_preview.scope_digest(task, previous.requirements) != previous.scope_digest
+        ):
+            raise DeliveryError("The task changed again. Review the latest brief.")
+        return task, alias
     normalized = task.body.replace("\r\n", "\n").strip()
     expected = body(plan, item)
     if config.name == ProviderID.CLICKUP:
@@ -174,7 +183,6 @@ def verify(plan: PlanRun, item: PlanItem, key: TaskKey) -> tuple[Task, str | Non
     if (
         task.title != item.title
         or task.complexity != item.complexity
-        or parent != (offer.parent.task_id if offer.parent else None)
         or not same
         or tuple(parse_dependency_refs(normalized, config.name)["depends_on"])
         != dependencies(plan, item)

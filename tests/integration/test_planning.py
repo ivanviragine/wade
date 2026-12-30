@@ -281,7 +281,8 @@ def test_changed_base_during_planning_uses_a_new_full_round(host: Host) -> None:
     updated = saved(host)
     assert updated.target.revision != original.target.revision
     assert (updated.checkout / "other.txt").read_text() == "Another task landed."
-    assert host.prompt.call_count == 2 and "one more" in host.prompt.call_args.args[0]
+    assert "other.txt" in host.prompt.call_args_list[1].args[0]
+    assert "one more" in host.prompt.call_args.args[0]
     assert [(a.round, a.focused) for a in updated.attempts] == [(1, False), (2, False)]
     assert updated.target.revision in host.review.call_args.args[0].prompt
 
@@ -316,7 +317,7 @@ def test_accepted_scope_must_still_match_and_required_review_cannot_be_skipped(
     assert "cannot skip" in invoke(*FEATURE, "--preview", "--use-brief", code=1)
     source = host.root / "ISSUES.md"
     source.write_text(source.read_text().replace("one retry", "two retries"))
-    assert "task changed" in invoke(*FEATURE, "--preview", code=1)
+    assert "requires plan review" in invoke(*FEATURE, "--preview", code=1)
     assert not host.mutations
 
 
@@ -351,8 +352,15 @@ def test_standalone_decline_and_changed_task_never_authorize_old_material(
     again = ("plan", "--resume", job.id, "--from", file(host, PLAN + "Updated.\n"))
     source = host.root / "ISSUES.md"
     source.write_text(source.read_text().replace("one retry", "two retries"))
-    assert "issue changed" in invoke(*again, code=1)
+    host.prompt.return_value = False
+    assert "left unchanged" in invoke(*again, code=1)
+    assert "two retries" in host.prompt.call_args.args[0]
     host.review.assert_called_once()
+    host.prompt.return_value = True
+    host.review.return_value = response(CLEAN)
+    assert "reviewed" in invoke(*again)
+    assert "two retries" in saved(host).brief
+    assert host.review.call_count == 2
 
 
 @pytest.mark.parametrize("completed", [True, False])
@@ -663,7 +671,7 @@ def test_first_run_respects_a_newly_approved_tracker(
     )
     approve(root, monkeypatch)
     data = json.loads(invoke(*FEATURE, "--preview", "--json"))
-    assert data["target"]["source"] == "init" and data["key"]["scope"].endswith("/NEW.md")
+    assert data["target"]["source"] == "local" and data["key"]["scope"].endswith("/NEW.md")
     assert data["plan"] is None
 
 

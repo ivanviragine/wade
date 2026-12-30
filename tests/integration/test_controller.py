@@ -255,12 +255,13 @@ def test_scope_and_eligibility_recheck(run: Run, monkeypatch: pytest.MonkeyPatch
         ]
     )
     monkeypatch.setattr(delivery_preview, "read_task", read)
-    with pytest.raises(DeliveryError, match="Waiting for prerequisite 43"):
-        preparation.check_scope(run, target)
+    assert preparation.current_task(run, target) == updated
+    assert "Prerequisite 43" in run.preview.warnings[0]
     with pytest.raises(DeliveryError, match="requirements changed"):
         preparation.check_scope(run, target)
-    with pytest.raises(DeliveryError, match="task is closed"):
-        preparation.check_scope(run, target)
+    assert not run.preview.warnings
+    assert preparation.current_task(run, target).state == TaskState.CLOSED
+    assert "is closed" in run.preview.warnings[0]
 
 
 def test_base_moves_during_launch_approval(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -270,9 +271,31 @@ def test_base_moves_during_launch_approval(run: Run, monkeypatch: pytest.MonkeyP
         return True
 
     monkeypatch.setattr(approval, "confirm_action", approve)
-    with pytest.raises(DeliveryError, match="base changed"):
-        controller.start(run.root, run.preview, Mock(), continuation="test")
+    previous = run.start
+    assert preparation.authorize(run, "test")
+    assert run.start == run.preview.target.revision != previous
     assert not run.checkout.exists() and not records.history(run.common)
+
+
+@pytest.mark.parametrize("accept", [True, False])
+def test_file_changes_at_launch_can_be_accepted_here(
+    run: Run, monkeypatch: pytest.MonkeyPatch, accept: bool
+) -> None:
+    previous = run.start
+
+    def approve(question: str, *args: str) -> bool:
+        if "Work changed" in question:
+            assert "added.txt" in question
+            return accept
+        (run.root / "added.txt").write_text("new work")
+        git(run.root, "add", "added.txt")
+        git(run.root, "commit", "-m", "Edit during launch")
+        git(run.root, "push", "origin", "HEAD:integration")
+        return True
+
+    monkeypatch.setattr(approval, "confirm_action", approve)
+    assert preparation.authorize(run, "test") is accept
+    assert (run.start != previous) is accept
 
 
 def test_existing_checkout_or_branch_and_switched_origin(run: Run) -> None:

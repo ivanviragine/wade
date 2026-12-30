@@ -205,7 +205,7 @@ def rules_changed(run: Run, paths: tuple[str, ...]) -> Reply | None:
             gates.digest(
                 target.config_digest, delivery_work.blobs(run.checkout, run.head, (".wade.yml",))
             ),
-            "Propose the .wade.yml change while using the base rules for this delivery?",
+            "Propose the .wade.yml change while using the selected rules for this delivery?",
         )
         if result:
             return result
