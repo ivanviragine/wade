@@ -184,7 +184,7 @@ receipts = dict(
     baseline=stage,
     reviewers=[dict(**stage, seat_id="reviewer", lenses_missing=[])],
     challenger=stage,
-    reconciler=dict(**stage, baseline_seal_intact=True),
+    reconciler=dict(**stage, baseline_seal_intact=mode != "broken seal"),
     final_challenge=stage if mode != "partial" else {"status": "pending"},
 )
 findings = []
@@ -209,6 +209,26 @@ code = (
     if block and mode in ("p0", "p1", "drop", "changed-and-blocked", "dispute")
     else 0
 )
+held = [dict(finding=item) for item in findings] if mode == "held" and block else []
+if mode in ("held legacy", "held modern", "mixed", "contradiction"):
+    held = [
+        dict(
+            finding=dict(
+                id="F2",
+                title="Hidden",
+                priority="P0",
+                location="a.py:1",
+                status="open",
+                evidence="Missed",
+                impact="Fails",
+                action="Fix",
+            )
+        )
+    ]
+    if mode == "mixed":
+        findings = [dict(held[0]["finding"], id="F1", priority="P1")]
+    if mode != "held legacy":
+        status, code = "findings", 1 if mode == "contradiction" else 2
 if mode == "relabeled":
     target.update(kind="branch", pull_request=None)
 if mode == "profile":
@@ -228,7 +248,7 @@ result = dict(
     status=status,
     classification_status=status,
     findings=findings if status == "findings" or prior else [],
-    held_back=[dict(finding=item) for item in findings] if mode == "held" and block else [],
+    held_back=held,
     disagreements=[
         dict(topic="Retry delay", positions=[dict(participant="one", position="Add jitter")])
     ],

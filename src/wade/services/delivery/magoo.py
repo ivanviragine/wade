@@ -311,46 +311,94 @@ def _finding(item: native.Finding) -> Finding:
     )
 
 
-def _verified(
-    plan: native.Preview, result: native.Result, code: int, earlier: native.MagooReview | None
-) -> tuple[Finding, ...]:
+def _verdict(items: list[native.Finding]) -> tuple[str, int]:
+    priorities = {f.priority for f in items if f.status == "open"}
+    code = 2 if "P0" in priorities else 1 if "P1" in priorities else 0
+    return ("findings" if priorities else "clean", code)
+
+
+def _verified(result: native.Result, code: int, items: list[native.Finding]) -> str | None:
     evidence = result.receipts
+    if not evidence.reconciler.baseline_seal_intact:
+        return "The baseline answer seal was broken."
+    reasons = (*result.gate_reasons, *result.classification_errors, *evidence.reasons)
+    if reasons or not (result.trustworthy and result.gate_passed and evidence.overall_passed):
+        return literal(" ".join(reasons)) or "Magoo did not confirm complete coverage."
+    # Older Magoo reports only the displayed findings in its status and process code.
     if (
-        not result.trustworthy
-        or not result.gate_passed
-        or result.gate_reasons
-        or result.classification_errors
+        result.exit_code != code
         or result.classification_status != result.status
-        or result.exit_code != code
-        or not evidence.overall_passed
-        or evidence.reasons
-        or result.plan_id != plan.plan_id
-        or result.target != plan.target
-        or result.recipe != plan.recipe
-        or evidence.recipe != plan.recipe
-        or result.prior != plan.prior
-        or result.seats != plan.seats
-        or not evidence.reconciler.baseline_seal_intact
+        or (result.status, code) not in (_verdict(list(result.findings)), _verdict(items))
     ):
-        raise DeliveryError("Magoo did not confirm the complete approved method and target.")
-    # Its reporting threshold can hide lower-confidence issues. Preserve any
-    # unresolved blocker even when it did not make the displayed shortlist.
-    shown = [f for f in result.findings if f.status == "open"]
-    priorities = {f.priority for f in shown}
-    expected = 2 if "P0" in priorities else 1 if "P1" in priorities else 0
-    all_items = (*result.findings, *(f.finding for f in result.held_back))
-    ids = {f.id for f in all_items}
-    if (
-        code != expected
-        or bool(shown) != (result.status == "findings")
-        or len(ids) != len(all_items)
-        or (earlier and not ids.issuperset(earlier.blockers))
-    ):
-        raise DeliveryError("Magoo's findings do not account for this review and its blockers.")
-    shown.extend(
-        f.finding for f in result.held_back if f.finding.status == "open" and _blocker(f.finding)
+        return f"Magoo's verdict conflicts with the findings or process exit {code}."
+    return None
+
+
+def _record(
+    attempt: Attempt,
+    result: native.Result | native.Incomplete,
+    earlier: native.MagooReview | None,
+    code: int,
+) -> tuple[Finding, ...]:
+    receipt = attempt.magoo
+    assert receipt
+    plan = receipt.plan
+    receipt.run_id = result.run
+    receipt.exit_code = code
+    if any(
+        getattr(result, key) != getattr(plan, key)
+        for key in ("plan_id", "target", "recipe", "prior", "seats")
+        if key in result.model_fields_set
+    ) or (isinstance(result, native.Result) and result.receipts.recipe != plan.recipe):
+        raise DeliveryError("Magoo returned a result for another plan or target.")
+    receipt.disagreements = result.disagreements
+    known = {f.id: f for f in result.findings}
+    held = {h.finding.id: h.finding for h in result.held_back if h.finding.id not in known}
+    known.update(held)
+    receipt.held_blockers = sum(f.status == "open" and _blocker(f) for f in held.values())
+    reason: str | None
+    if isinstance(result, native.Incomplete):
+        receipt.unclassified = result.unclassified
+        reason = literal(" ".join(result.gate_reasons)) or "Inspect magoo runs."
+    else:
+        receipt.method_version = result.receipts.method_version
+        reason = _verified(
+            result, code, [f for f in known.values() if _blocker(f) or f.id not in held]
+        )
+        if not reason and earlier and not known.keys() >= set(earlier.blockers):
+            reason = "Magoo's findings do not account for prior blockers."
+        if row := _history(Path(plan.root), receipt):
+            _capture(receipt, row)
+    if reason:
+        attempt.incomplete = f"Magoo run {result.run} incomplete. {reason}"
+        if earlier:
+            for prior in earlier.open_blockers:
+                known.setdefault(prior.id, prior)
+    else:
+        attempt.outcome = "succeeded"
+    receipt.open_blockers = tuple(f for f in known.values() if f.status == "open" and _blocker(f))
+    receipt.blockers = tuple(f.id for f in receipt.open_blockers)
+    items = [
+        _finding(f)
+        for f in known.values()
+        if f.status == "open" and (reason or f.id not in held or _blocker(f))
+    ]
+    items.extend(
+        Finding(
+            description=f"{f.id} · Unclassified · {f.location} · {f.title}\n{f.evidence}",
+            paths=(),
+            blocking=False,
+        )
+        for f in receipt.unclassified
+        if f.id not in known
     )
-    return tuple(_finding(f) for f in shown)
+    if earlier and reason:
+        items.extend(
+            Finding(description=f"{key} · Earlier open blocker", paths=(), blocking=True)
+            for key in earlier.blockers
+            if key not in known
+        )
+    return tuple(items)
 
 
 def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Finding, ...]:
@@ -383,43 +431,7 @@ def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Findi
             failed = native.Incomplete.model_validate_json(response.stdout, strict=True)
         except ValueError:
             raise DeliveryError("Magoo did not complete its review. Inspect magoo runs.") from None
-        if any(
-            getattr(failed, key) != getattr(plan, key)
-            for key in ("plan_id", "target", "recipe", "prior", "seats")
-            if key in failed.model_fields_set
-        ):
-            raise DeliveryError("Magoo returned an incomplete review for another plan.")
-        receipt.run_id = failed.run
-        receipt.disagreements = failed.disagreements
-        receipt.unclassified = failed.unclassified
-        reason = literal(" ".join(failed.gate_reasons)) or "Inspect magoo runs."
-        attempt.incomplete = f"Magoo run {failed.run} incomplete. {reason}"
-        known = {f.id: f for f in failed.findings}
-        known.update((item.finding.id, item.finding) for item in failed.held_back)
-        if earlier:
-            for prior in earlier.open_blockers:
-                known.setdefault(prior.id, prior)
-        receipt.open_blockers = tuple(
-            f for f in known.values() if f.status == "open" and _blocker(f)
-        )
-        receipt.blockers = tuple(f.id for f in receipt.open_blockers)
-        items = [_finding(f) for f in known.values() if f.status == "open"]
-        items.extend(
-            Finding(
-                description=f"{f.id} · Unclassified · {f.location} · {f.title}\n{f.evidence}",
-                paths=(),
-                blocking=False,
-            )
-            for f in failed.unclassified
-            if f.id not in known
-        )
-        if earlier:
-            items.extend(
-                Finding(description=f"{key} · Earlier open blocker", paths=(), blocking=True)
-                for key in earlier.blockers
-                if key not in known
-            )
-        return tuple(items)
+        return _record(attempt, failed, earlier, response.returncode)
     try:
         result = native.Result.model_validate_json(response.stdout, strict=True)
     except ValueError:
@@ -433,20 +445,7 @@ def execute(attempt: Attempt, earlier: native.MagooReview | None) -> tuple[Findi
             except ValueError:
                 pass
         raise DeliveryError("Magoo review incomplete. " + _error(response.stdout)) from None
-    findings = _verified(plan, result, response.returncode, earlier)
-    receipt.run_id = result.run
-    receipt.method_version = result.receipts.method_version
-    receipt.disagreements = result.disagreements
-    receipt.open_blockers = tuple(
-        f
-        for f in (*result.findings, *(h.finding for h in result.held_back))
-        if f.status == "open" and _blocker(f)
-    )
-    receipt.blockers = tuple(f.id for f in receipt.open_blockers)
-    if row := _history(Path(plan.root), receipt):
-        _capture(receipt, row)
-    attempt.outcome = "succeeded"
-    return findings
+    return _record(attempt, result, earlier, response.returncode)
 
 
 def recipes(root: Path) -> tuple[native.RecipeInfo, ...]:

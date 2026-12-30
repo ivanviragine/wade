@@ -50,11 +50,11 @@ class Seat(BaseModel):
 class Method(BaseModel):
     recipe: str
     seats: tuple[Seat, ...]
-    provider_overrides: dict[str, tuple[str, ...] | None]
+    provider_overrides: dict[str, tuple[str, ...] | None] = Field(default_factory=dict)
     max_sessions: int = Field(gt=0)
     mcp_digests: dict[str, str]
     related_repositories: tuple[dict[str, str], ...]
-    require_baseline_isolation: bool
+    require_baseline_isolation: bool = False
 
 
 class Preview(Method):
@@ -69,21 +69,12 @@ class Preview(Method):
     refusals: tuple[str, ...]
 
     def method(self) -> Method:
-        return Method.model_validate(self.model_dump())
+        return Method.model_validate(
+            self.model_dump(exclude={"require_baseline_isolation", "provider_overrides"})
+        )
 
 
-class Stage(BaseModel):
-    status: str
-    missing_ids: tuple[str, ...] = ()
-    error: str | None = None
-
-
-class Reviewer(Stage):
-    seat_id: str
-    lenses_missing: tuple[str, ...]
-
-
-class Reconciliation(Stage):
+class Reconciliation(BaseModel):
     baseline_seal_intact: bool
 
 
@@ -92,11 +83,7 @@ class Receipts(BaseModel):
     method_version: str = Field(min_length=1)
     overall_passed: bool
     reasons: tuple[str, ...]
-    baseline: Stage
-    reviewers: tuple[Reviewer, ...]
-    challenger: Stage
     reconciler: Reconciliation
-    final_challenge: Stage
 
 
 class Finding(BaseModel):
@@ -184,6 +171,8 @@ class MagooReview(BaseModel):
     owner: int
     run_id: int | None = None
     method_version: str | None = None
+    exit_code: int | None = Field(None, exclude_if=lambda v: v is None)
+    held_blockers: int = Field(0, exclude_if=lambda v: not v)
     blockers: tuple[str, ...] = ()
     open_blockers: tuple[Finding, ...] = Field((), exclude_if=lambda v: not v)
     unclassified: tuple[Unclassified, ...] = Field((), exclude_if=lambda v: not v)

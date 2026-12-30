@@ -161,6 +161,8 @@ def status(health: PullHealth, run: Run | None) -> ReviewStatus:
             elif outcome == "succeeded":
                 noun = "blocker" if len(receipt.blockers) == 1 else "blockers"
                 label = f"run {receipt.run_id} · {len(receipt.blockers)} {noun}"
+            if receipt.held_blockers:
+                label += f" · {receipt.held_blockers} held back"
             if attempt.base != health.base_head:
                 label += " · earlier base"
             notes.append(f"Local Magoo {receipt.plan.recipe} · {attempt.head[:10]} · {label}")

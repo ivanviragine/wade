@@ -151,9 +151,7 @@ def test_branch_repair_costs_a_full_round(
     assert steps[0].assessment and steps[0].assessment.findings[0].paths == ("fix.py",)
 
 
-@pytest.mark.parametrize(
-    "bad", ["partial", "base", "profile", "plan", "fail", "wrong head", "wrong prior"]
-)
+@pytest.mark.parametrize("bad", ["base", "profile", "plan", "wrong head", "wrong prior"])
 def test_invalid_branch_result_cannot_publish(
     host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, bad: str
 ) -> None:
@@ -187,7 +185,7 @@ def test_preflight_refusal_precedes_work(
     assert not records.history(host.root / ".git")
 
 
-@pytest.mark.parametrize("bad", ["wrong repo", "relabeled", "partial", "decline", "started-error"])
+@pytest.mark.parametrize("bad", ["wrong repo", "relabeled", "decline", "started-error"])
 def test_pr_only_does_not_grant_review_on_bad_or_refused_result(
     site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch, bad: str
 ) -> None:
@@ -339,6 +337,35 @@ def test_advice_is_visible_and_blockers_still_count(
     dev.pull["id"] = "replacement"
     assert "local findings" not in invoke("status")
     assert "local findings" not in invoke("today", "--offline")
+
+
+@pytest.mark.parametrize(
+    ("mode", "code", "count"), [("held legacy", 0, 1), ("held modern", 2, 1), ("mixed", 2, 2)]
+)
+def test_held_blockers_count_once(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch, mode: str, code: int, count: int
+) -> None:
+    settings(site.host, pr=1)
+    monkeypatch.setenv("MAGOO_MODE", mode)
+    invoke("implement", "42")
+    budget = records.pr_budget(PR, None)
+    receipt = budget.attempts[-1].magoo
+    assert receipt and receipt.exit_code == code
+    assert len(receipt.blockers) == len(budget.reports[-1].findings) == count
+    assert "1 held back" in invoke(*REVIEW)
+    assert json.loads(invoke(*MERGE, "--json"))["blockers"]
+
+
+@pytest.mark.parametrize("mode", ["partial", "fail", "broken seal", "contradiction"])
+def test_contradictory_receipt_retains_evidence_without_credit(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    settings(site.host, pr=1)
+    monkeypatch.setenv("MAGOO_MODE", mode)
+    assert "incomplete" in invoke("implement", "42")
+    budget = records.pr_budget(PR, None)
+    assert budget.attempts[-1].incomplete and budget.reports[-1].incomplete
+    assert json.loads(invoke(*REVIEW, "--json"))["missing"] == ["Magoo"]
 
 
 def test_optional_review_never_holds_up_delivery(
