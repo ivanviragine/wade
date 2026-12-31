@@ -22,12 +22,25 @@ checks and CI exercise the same entry points.
 | `./scripts/check-package.sh` | Build both formats, compare bundled assets and check clean installs |
 
 The default suite and `./scripts/test.sh tests/integration/` use up to eight
-pytest workers. Use `./scripts/test.sh tests/` for a serial run. The unit,
-browser, live and focused commands stay serial.
-
+pytest workers. Use `./scripts/test.sh tests/` for a serial run. Unit,
+browser, live and focused commands run serially by default.
 Use `./scripts/test.sh PATH -k expression --tb=short` to narrow a failure.
-The CI matrix runs Python 3.11, 3.12 and 3.13. A focused local run does
-not replace the other lanes.
+
+## Reproduce a CI job
+
+Full CI runs both integration groups on each of Python 3.11, 3.12 and 3.13.
+Run `./scripts/test.sh --integration-shard first` for files starting with
+`test_a` through `test_j` and `./scripts/test.sh --integration-shard second`
+for everything else in the integration directory. Both use four workers.
+The first group also shares its runner with unit, concurrency and CLI tests.
+The required Python checks depend on the whole matrix. The verified
+release-only path still runs its focused checks once per version.
+
+Run `./scripts/test-browser.sh -n 2 --dist=worksteal -q` for the CI Chromium
+configuration. Integration and browser logs show the 15 slowest phases.
+Download the matching integration or browser artifact for per-test JUnit
+timings. Compare both job durations and total runner time before changing
+the split in `scripts/test.sh`.
 
 ## Keep fixtures isolated
 
