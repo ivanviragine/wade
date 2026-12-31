@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pydantic import Field
 
-from wade.git.checkout import checkout_locations, origin_repository, snapshot
+from wade.git.checkout import checkout_locations, snapshot
 from wade.models.continuity import PullRequestKey
 from wade.models.published import PullHealth
 from wade.models.recipe import Settings
@@ -35,7 +35,7 @@ class Inbox(Settings):
 
 def targets(path: Path, number: int | None) -> tuple[Pull, ...]:
     place = snapshot(path).checkout
-    repository = origin_repository(place.path)
+    repository = place.repository
     if not repository:
         raise DeliveryError("Select a checkout with a GitHub origin.")
     if number is not None:

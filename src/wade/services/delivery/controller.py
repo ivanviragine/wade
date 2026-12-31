@@ -206,16 +206,16 @@ def _serve(run: Run, advance: Advance) -> None:
 def _include_edits(run: Run) -> bool:
     if run.fingerprint is None:
         return True
-    fingerprint = candidate.fingerprint(run)
+    state = candidate.inspect(run)
+    fingerprint = candidate.snapshot_fingerprint(state)
     if fingerprint == run.fingerprint:
         return True
-    state = candidate.inspect(run)
     copying = run.adoption if run.phase == "preparing" else None
-    if copying and get_conflicted_files(run.checkout):
+    conflicts = ", ".join(get_conflicted_files(run.checkout))
+    if copying and conflicts:
         raise DeliveryError(f"Resolve and stage the conflicts in {run.checkout} before resuming.")
     paths = ", ".join(change.path for change in state.changes) or "committed edits"
     description = f"Work changed at {run.checkout} ({paths}). Include and recheck these edits?"
-    conflicts = ", ".join(get_conflicted_files(run.checkout))
     if conflicts:
         # The merge also stages every clean change from the base. Name only what needs a hand.
         description = (

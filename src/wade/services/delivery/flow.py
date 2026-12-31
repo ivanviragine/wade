@@ -42,8 +42,7 @@ from wade.services.delivery.records import DeliveryError
 
 def _accept_commit(run: Run, head: str) -> None:
     run.head = head
-    run.fingerprint = candidate.fingerprint(run)
-    verification.ensure_current(run)
+    run.fingerprint = verification.clean_fingerprint(run)
     records.save(run)
 
 
