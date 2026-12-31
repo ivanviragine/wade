@@ -866,6 +866,54 @@ def test_task_and_plan_drafts_stay_with_their_repository(repos: None, tab: Any) 
             field.fill("")
 
 
+@pytest.mark.parametrize(
+    ("kind", "label"), [("task", "Title"), ("plan", "What should this accomplish?")]
+)
+def test_an_older_draft_can_be_recovered_after_removal(
+    repos: None, tab: Any, kind: str, label: str
+) -> None:
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        quiet(web)
+        without_standup(web)
+        expect(web.locator("#fresh")).to_contain_text("Updated")
+        web.route(
+            "**/api/plans",
+            lambda route: route.fulfill(
+                json={
+                    "project": route.request.post_data_json.get("project"),
+                    "recipes": [],
+                    "branches": [],
+                    "plans": [],
+                    "marks": {},
+                }
+            ),
+        )
+        view = web.locator("#view")
+        field = view.get_by_label(label, exact=True)
+        listing = web.get_by_role("button", name=kind.title() + "s", exact=True)
+        for repo in ("api", "web"):
+            show(web, repo)
+            listing.click()
+            view.get_by_role("button", name="New " + kind).click()
+            field.fill(repo + " draft")
+            listing.click()
+        cli("repo", "remove", "api")
+        web.get_by_role("button", name="Refresh").click()
+        expect(web.locator("#fresh")).to_contain_text("Updated")
+        expect(view.locator(".draft-row")).to_have_count(1)
+        show(web, "All repositories")
+        rows = view.locator(".draft-row")
+        expect(rows).to_have_count(2)
+        rows.filter(has_text="Choose a repository").get_by_text("Resume draft").click()
+        destination = view.get_by_label("Repository")
+        expect(destination).to_have_value("")
+        destination.select_option("shared")
+        expect(field).to_have_value("api draft")
+        listing.click()
+        rows.filter(has_text="web").get_by_text("Resume draft").click()
+        expect(field).to_have_value("web draft")
+
+
 def test_a_late_form_never_fills_a_choice_that_was_cleared(repos: None, tab: Any) -> None:
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
         quiet(web)

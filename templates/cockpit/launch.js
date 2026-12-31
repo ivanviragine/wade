@@ -22,6 +22,7 @@ export function creationDrafts(kind, blank, typed) {
   const pending = draft => typed(draft) && !saved(draft) && !jobById(draft.job)?.live;
   const visible = draft => draft.project ? covers([draft.project]) && !strayed(draft)
     : draft.scope === viewMark();
+  const recoverable = draft => everything() && pending(draft) && (strayed(draft) || !draft.project);
   addEventListener("beforeunload", event => {
     if ([...drafts].some(pending)) event.preventDefault();
   });
@@ -32,7 +33,7 @@ export function creationDrafts(kind, blank, typed) {
     if (project === undefined) {
       if (drafts.has(current) && visible(current) && (typed(current) || current.job || current.explicit)) return current;
       // A removed registration leaves its text recoverable, with no destination or old choices.
-      if (drafts.has(current) && typed(current) && strayed(current) && everything()) {
+      if (drafts.has(current) && recoverable(current)) {
         Object.assign(current, {project: "", mark: null, scope: viewMark(), assignment: {},
           base: "", recipe: "", publish: false, drafts: false});
         return current;
@@ -57,8 +58,8 @@ export function creationDrafts(kind, blank, typed) {
     return next;
   }
   function rows() {
-    return [...drafts].filter(draft => visible(draft) && pending(draft)).map(draft =>
-      draftRow(kind, draft.project, () => { current = draft; go("new-" + kind); }, () => drafts.delete(draft)));
+    return [...drafts].filter(draft => (visible(draft) && pending(draft)) || recoverable(draft)).map(draft =>
+      draftRow(kind, visible(draft) ? draft.project : "", () => { current = draft; go("new-" + kind); }, () => drafts.delete(draft)));
   }
   return {open, choose, rows, remove: draft => drafts.delete(draft)};
 }
