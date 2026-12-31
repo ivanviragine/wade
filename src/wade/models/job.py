@@ -153,6 +153,7 @@ Request = (
     | AddOperation
     | SetupOperation
 )
+LaunchStatus = Literal["pending", "declined"]
 JobState = Literal["starting", "working", "waiting", "done", "failed", "stopped"]
 
 
@@ -172,6 +173,7 @@ class Job(BaseModel):
     request: Request
     owner: int | None = Field(default=None, gt=0)
     state: JobState = "starting"
+    launch: LaunchStatus | None = None  # Display only. A job may finish without starting a run.
     question: Question | None = None
     facts: tuple[Fact, ...] = ()
     stages: tuple[WorkflowStage, ...] = ()  # The same launch as a picture.

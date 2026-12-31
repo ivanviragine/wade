@@ -125,6 +125,9 @@ to capture work already done. Review the draft and destination before creating i
 
 **Tasks** remembers your Ownership choice and shows linked work as **In progress**
 or **Parked**. Choose **Open in Today** to continue on the same branch.
+Use **Hide panel** to switch jobs without ending the tool. Reopen a job
+from **Running** to return to its terminal or unfinished answer in this tab.
+Reloading clears unsent answers.
 
 ### Reviews in Today
 

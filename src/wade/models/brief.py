@@ -37,6 +37,7 @@ class Happened(Settings):
         "changes",
         "commented",
         "finished",
+        "declined",
         "paused",
         "failed",
         "unblocked",

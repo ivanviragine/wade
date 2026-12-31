@@ -336,8 +336,12 @@ def events(
         how = _ENDS.get(job.state)
         if job.live or not how or not left < job.updated <= back:
             continue
-        paused = job.state == "done" and job.unfinished
-        kind = "paused" if paused else "finished" if job.state == "done" else "failed"
+        if job.launch == "declined":
+            kind = how = "declined"
+        elif job.state == "done" and job.unfinished:
+            kind = how = "paused"
+        else:
+            kind = "finished" if job.state == "done" else "failed"
         found.append(
             Happened(
                 kind=kind,
@@ -345,7 +349,7 @@ def events(
                 projects=job.projects,
                 marks=job.marks,
                 title=job.subject,
-                text=f"{job.label} {'paused' if paused else how}",
+                text=f"{job.label} {how}",
                 job=job.id,
             )
         )

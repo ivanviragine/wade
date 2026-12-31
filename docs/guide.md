@@ -1383,7 +1383,9 @@ The **Standup** panel beside the work covers your last working day and today,
 ready to copy. It looks back up to a week, and on Monday it includes the
 weekend. Select a project or repository to see and copy only its update,
 including its own last working day. The link below the panel opens the same update with
-the evidence for each observation.
+the evidence for each observation. For an opened or updated PR, “ready
+for review” means the PR is out of draft. The update also includes known
+CI failures and requested changes, so they appear in the copy you share.
 
 **Today** reads its sources again about every five minutes while you look at
 it, and when you come back to it. With many repositories it does so less often.
@@ -1564,9 +1566,14 @@ of the launch names each stage and the tool that does it. Once you choose an
 alert level under **Usage**, a tool that has reached it is marked, and WADE
 says when it resets and which tools have more room. **Every detail** has
 the full list, as in the terminal. WADE also
-brings later questions to the page, such as another review round. Closing
-the panel leaves a question open, and **No** declines it. If two tabs answer,
-the first one counts. `wade resume` can answer the same delivery question.
+brings later questions to the page, such as another review round.
+
+**Waiting for launch approval** means the task hasn't started. Choose
+**No** to decline the launch. **Hide panel** or Escape leaves the question
+open. You can switch jobs and return to an unfinished text answer in the
+same tab. Reloading or closing the tab clears the draft. If two tabs answer,
+the first answer counts and the other tab drops its draft when it sees the
+question has changed. `wade resume` can answer the same delivery question.
 
 Each action runs in its own process. **Running** lists them at the top of
 every page, with the ones waiting for you first. Today and Tasks mark the work
@@ -1578,10 +1585,12 @@ Crossby 0.96.1 handles the two-row status area introduced in Codex 0.180.0.
 If Codex offers an update during Plan startup, choose **Skip** to continue
 with the installed version. Crossby waits for your choice. If you choose
 to update and Codex exits, start a new session after the update finishes.
-You can reload, close the tab or stop `wade ui`
-and carry on later. **Finish session** closes a tool that has delivered its
-work and lets WADE continue. **Stop** ends the action and its tool, keeping
-your files. From a terminal, use:
+**Hide panel** keeps the tool running. Reopen it from **Running** to return
+to the same terminal. You can also reload, close the tab or stop `wade ui`
+and reconnect later. **Close session** ends the tool. If a writer has
+submitted nothing, WADE parks the work. **Finish session** closes a tool
+that has delivered its work and lets WADE continue. **Stop** ends the
+action and its tool, keeping your files. From a terminal, use:
 
 ```bash
 wade jobs

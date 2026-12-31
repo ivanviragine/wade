@@ -1523,3 +1523,20 @@ with the checkout paths and reject a change to the worktree pointer during
 the read. Read the ownership marker every time. Derive a clean commit's
 fingerprint from its verified snapshot. Never carry a checkout observation
 across an edit, approval or external command that can change the work.
+
+## Show what happened when switching jobs or sharing progress
+
+Keep unsent text in the tab's memory, keyed by job and question ID. A new
+question can repeat the same words. Drop the draft as soon as the question
+changes or disappears. Keep approvals and terminal input out of that cache.
+Hiding the panel detaches its view and leaves the tool running.
+
+A job can finish successfully because the developer declined its launch.
+Expose the controller's pending or declined launch separately from job state
+so the page and briefing can explain the outcome without interpreting prose.
+Only show a pending launch during a live confirmation. Keep approval and
+delivery checks independent of these labels.
+
+Describe a non-draft PR as ready for review in the shared Standup projection.
+Include known CI failures and requested changes there so the CLI, Today and
+the clipboard agree. Keep local check results separate.

@@ -69,7 +69,7 @@ def test_start_type_and_finish_a_task_without_leaving_the_page(
             question = panel.get_by_role("group", name="WADE needs your answer")
             expect(question).to_contain_text("wade/42")
             expect(panel.locator("dl")).to_contain_text("claude")
-            panel.get_by_role("button", name="Close panel").click()
+            panel.get_by_role("button", name="Hide panel").click()
             assert page.job(job_id)["question"]  # Leaving is not an answer.
             web.reload()
             web.locator("#running button").click()
@@ -77,6 +77,8 @@ def test_start_type_and_finish_a_task_without_leaving_the_page(
             shell = web.frame_locator("#job-screen iframe")
             expect(panel.get_by_text("Live terminal")).to_be_visible()
             expect(shell.locator("body")).to_contain_text("Update available")
+            expect(panel.locator("#job-commands")).to_contain_text("WADE parks the work")
+            expect(panel.locator("#job-commands button .icon")).to_have_count(0)
             shell.locator("body").click()
             web.keyboard.press("2")
             web.keyboard.press("Enter")
@@ -85,6 +87,7 @@ def test_start_type_and_finish_a_task_without_leaving_the_page(
             web.keyboard.type("typed in the page\n")
             expect(panel.locator("#job-head")).to_contain_text("Published")
             expect(panel).to_contain_text("Ready for review")
+            expect(panel.locator("#job-commands")).to_contain_text("lets WADE continue")
             assert web.evaluate("!location.hash && !document.cookie")
             panel.get_by_role("button", name="Finish session").click()
             expect(web.locator("#toast")).to_contain_text("Finished")
@@ -119,6 +122,39 @@ def test_paused_work_keeps_its_reason_on_screen(
     assert job.state == "done" and job.unfinished and host.saved().phase == "parked"
 
 
+def test_a_new_question_with_the_same_words_drops_the_previous_draft(
+    host: Host, start: Callable[[str], Job], tab: Any
+) -> None:
+    job = start("ask_twice")
+    first = until(lambda: reload(job).question)
+    with (
+        CockpitServer("client", offline=True, quota=None) as ui,
+        browser(ui),
+        tab(ui) as web,
+    ):
+        ui.launches = True
+        other = web.context.new_page()
+        other.goto(ui.url)
+        for page in (web, other):
+            page.locator("#running button").first.click()
+        field = web.get_by_label("What should it do?")
+        field.fill("Temporary draft")
+        web.reload()
+        expect(field).to_have_value("")
+        field.fill("Private draft")
+        other.get_by_label("What should it do?").fill("First answer")
+        other.get_by_role("button", name="Continue").click()
+        until(lambda: (q := reload(job).question) and q.id != first.id)
+        expect(field).to_have_value("")
+        web.keyboard.press("Escape")
+        web.locator("#running button").first.click()
+        expect(field).to_have_value("")
+        field.fill("Second answer")
+        web.get_by_role("button", name="Continue").click()
+        expect(web.locator("#toast")).to_contain_text("Finished")
+        assert (host.root.parent / "answer").read_text() == "Second answer"
+
+
 def test_two_tasks_run_while_one_waits_and_the_other_is_stopped(
     host: Host, start: Callable[[str], Job], tab: Any
 ) -> None:
@@ -143,14 +179,34 @@ def test_two_tasks_run_while_one_waits_and_the_other_is_stopped(
         web.wait_for_timeout(2500)  # Two polls later the text and focus remain.
         expect(field).to_have_value("Keep / what I typed")
         expect(field).to_be_focused()
+        other_field = other.get_by_label("What should it do?")
+        expect(other_field).to_have_value("")
+        other_field.fill("A different answer")
+        web.keyboard.press("Escape")
+        expect(web.locator("#job")).to_be_hidden()
+        strip.first.click()
+        expect(field).to_have_value("Keep / what I typed")
+        hide = web.get_by_role("button", name="Hide panel")
+        hide.click()
+        strip.last.click()
+        expect(web.locator("#job-screen iframe")).to_be_visible()
+        expect(web.locator("#job-commands")).to_contain_text("Hide panel keeps it running")
+        terminal = reload(busy).terminal
+        assert terminal
+        hide.click()
+        strip.first.click()
+        expect(field).to_have_value("Keep / what I typed")
+        assert not (host.root.parent / "answer").exists()
         web.get_by_role("button", name="Continue").click()
         for page in (web, other):  # Nobody has to close a panel that has nothing left to ask.
             expect(page.locator("#toast")).to_contain_text("Finished")
             expect(page.locator("#job")).to_be_hidden()
+        expect(other_field).to_have_count(0)
         assert (host.root.parent / "answer").read_text() == "Keep / what I typed"
         expect(strip).to_have_count(1)
         strip.click()
         expect(web.locator("#job-screen iframe")).to_be_visible()
+        assert reload(busy).terminal == terminal
         web.get_by_role("button", name="Stop", exact=True).click()
         web.get_by_role("button", name="Keep running").click()
         assert jobs.live(reload(busy))
@@ -411,7 +467,7 @@ def test_write_a_task_and_choose_how_to_start_it(
             web.get_by_role("button", name="Create task").click()
             expect(panel.locator("dl")).to_contain_text("Say why a timeout is tried again.")
             # Nothing typed now could reach the running action, so its form waits.
-            panel.get_by_role("button", name="Close panel").click()
+            panel.get_by_role("button", name="Hide panel").click()
             expect(web.get_by_label("Title")).to_be_disabled()
             web.locator("#view").get_by_role("button", name="Open", exact=True).click()
             panel.get_by_role("button", name="Create", exact=True).click()
@@ -433,8 +489,17 @@ def test_write_a_task_and_choose_how_to_start_it(
             web.get_by_role("button", name="Start task").click()
             expect(panel).to_contain_text("Start feature on wade/")
             expect(panel.locator("dl")).to_contain_text("work from the brief")
+            panel.get_by_role("button", name="Hide panel").click()
+            expect(web.locator("#running")).to_contain_text("Waiting for launch approval")
+            expect(web.locator("#view")).to_contain_text("Waiting for launch approval")
+            expect(web.locator("#view")).not_to_contain_text("already working")
+            expect(web.locator("#view")).not_to_contain_text("false")
+            web.locator("#view").get_by_role("button", name="Answer", exact=True).click()
             panel.get_by_role("button", name="No", exact=True).click()
             expect(panel).to_be_hidden()
+            expect(web.locator("#toast strong")).to_contain_text("Launch declined")
+            expect(web.locator("#toast > .icon")).to_have_count(0)
+            expect(web.locator("#view")).to_contain_text("Last launch declined")
             web.get_by_role("button", name="Plan first").click()
             expect(title).to_have_text("New plan")
             expect(web.locator(".plan-form")).to_contain_text("Explain retries")
@@ -540,7 +605,7 @@ def test_ask_ask_and_answer_it_in_the_page(
             web.keyboard.type("why that one\n")
             expect(shell.locator("body")).to_contain_text("Noted: why that one")
             # The next question can wait here while this conversation runs.
-            panel.get_by_role("button", name="Close panel").click()
+            panel.get_by_role("button", name="Hide panel").click()
             web.get_by_label("Your question").fill("And after lunch?")
             web.locator("#running").get_by_role("button").click()
             panel.get_by_role("button", name="Close session").click()

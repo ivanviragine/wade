@@ -18,7 +18,7 @@ from wade.models.comment_advice import Suggestion
 from wade.models.continuity import PullRequestKey, Recovery
 from wade.models.daily import Action, ReportLine, Standup, TrackerReading, Work
 from wade.models.insights import Insights
-from wade.models.job import MOST_FINDINGS, Answer, Fact, FollowUp, JobState, Question
+from wade.models.job import MOST_FINDINGS, Answer, Fact, FollowUp, JobState, LaunchStatus, Question
 from wade.models.outcomes import Counts, Review
 from wade.models.published import ReviewSignal
 from wade.models.receipts import Receipt
@@ -106,6 +106,7 @@ class JobView(Settings):
     updated: AwareDatetime
     live: bool
     state: JobState | Literal["interrupted"]
+    launch: LaunchStatus | None = None
     question: Question | None
     sign_in: str | None = None  # A page of another service that waits for the developer.
     facts: tuple[Fact, ...]

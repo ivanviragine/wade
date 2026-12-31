@@ -374,7 +374,17 @@ def launch(run: Run, advance: Advance, *, continuation: str) -> Reply:
         return _taken(run, existing)
     if not run.prepared:
         candidate.ensure_available(run)
-    if not preparation.authorize(run, continuation):
+    job = jobs.current()
+    if job:
+        job.launch = "pending"
+    try:
+        approved = preparation.authorize(run, continuation)
+    finally:
+        if job:
+            job.launch = None
+    if not approved:
+        if job:
+            job.launch = "declined"
         return Reply(kind="parked", message="Launch declined. No worktree created.")
     reply = coordination.after_launch(run, _drive(run, advance, resume=False))
     if run.start_status:
