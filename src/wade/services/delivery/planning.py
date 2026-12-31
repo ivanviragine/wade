@@ -473,7 +473,7 @@ def run_local(
         # A partial panel or changed requirements can leave a ready plan
         # without the review its destination requires. Reuse the proposal.
         if (
-            plan.publication
+            (plan.publication and plan.publication.complete)
             or not plan.recipe.plan_review
             or reviewed(plan)
             or not _requires_review(plan)

@@ -108,6 +108,16 @@ def _original(plan: PlanRun, *, preview: bool = False) -> Task | None:
     return task
 
 
+def _require_review(plan: PlanRun, base: str, drafts: bool, *, preview: bool = False) -> None:
+    if not plan.recipe.plan_review:
+        raise DeliveryError(f"{base} requires plan review. Choose a reviewed recipe.")
+    if not preview and not planning.reviewed(plan):
+        raise DeliveryError(
+            f"{base} requires review of the updated plan. "
+            f"Continue with {continuation(plan, drafts)}."
+        )
+
+
 def offer(plan: PlanRun, drafts: bool, *, preview: bool = False) -> PlanOffer:
     """Resolve each target and show the recipe the resulting task would select."""
     if plan.inline:
@@ -183,15 +193,7 @@ def offer(plan: PlanRun, drafts: bool, *, preview: bool = False) -> PlanOffer:
                 f"{proposal.base} uses a different tracker. Check the publication destination."
             )
         if "plan_review" in config.project.required_reviews:
-            if not plan.recipe.plan_review:
-                raise DeliveryError(
-                    f"{proposal.base} requires plan review. Choose a reviewed recipe."
-                )
-            if not preview and not planning.reviewed(plan):
-                raise DeliveryError(
-                    f"{proposal.base} requires review of the updated plan. "
-                    f"Continue with {continuation(plan, drafts)}."
-                )
+            _require_review(plan, proposal.base, drafts, preview=preview)
         if len(proposal.title) > 256:
             raise DeliveryError(f"Shorten the task title in {name} before publishing.")
         estimate = task.complexity if task and existing and task.complexity else proposal.complexity
@@ -307,6 +309,7 @@ def _current(plan: PlanRun, request: PlanOffer) -> None:
     _original(plan)
     targets = {item.base: (item.config_digest, item.revision) for item in request.tasks}
     targets.setdefault(plan.target.base, (plan.target.config_digest, plan.target.revision))
+    required_by = None
     for branch, (digest, before) in targets.items():
         target = resolve_target(plan.root, explicit=branch)
         planning.check_documents(plan, target, continuation(plan, request.drafts))
@@ -314,6 +317,11 @@ def _current(plan: PlanRun, request: PlanOffer) -> None:
             plan.root, before, target.revision
         ):
             raise DeliveryError(f"The rules or history of {branch} changed. Verify the target.")
+        if "plan_review" in target.config.project.required_reviews:
+            required_by = branch
+    # Any refreshed document can change the scope of the same bundle.
+    if required_by:
+        _require_review(plan, required_by, request.drafts)
 
 
 def _publish_member(plan: PlanRun, item: PlanItem, command: str) -> None:

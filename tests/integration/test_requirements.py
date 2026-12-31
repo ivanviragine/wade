@@ -252,7 +252,10 @@ def test_conversation_can_finish_after_requirements_change(
         assert (host.root.parent / "resumed").exists()
 
 
-def test_required_review_can_follow_changed_publication_inputs(host: Host) -> None:
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_required_review_can_follow_changed_publication_inputs(
+    host: Host, interrupted: bool
+) -> None:
     config = (host.root / ".wade.yml").read_text()
     change_base(
         host,
@@ -263,12 +266,18 @@ def test_required_review_can_follow_changed_publication_inputs(host: Host) -> No
     change_base(host, "policy.md", DOCUMENT)
     invoke("plan", "--issue", "42", "--from", test_planning.file(host))
     plan = test_planning.saved(host)
-    change_base(host, "policy.md", REVISED)
     command = ("plan", "--resume", plan.id, "--publish")
+    if interrupted:
+        host.drop = "createPullRequest"
+        command = (*command, "--drafts")
+        assert "Resume" in invoke(*command, code=1)
+    change_base(host, "policy.md", REVISED)
     assert "requires review of the updated plan" in invoke(*command, code=1)
     assert "Published" in invoke(*command)
     assert test_planning.saved(host).accepted["PLAN.md"].reviewed
     assert host.review.call_count == 2
+    assert REVISED.strip() in host.review.call_args.args[0].prompt
+    assert host.mutations == (["createPullRequest"] if interrupted else [])
 
 
 def test_accept_revised_plan_in_place_with_work_preserved(
