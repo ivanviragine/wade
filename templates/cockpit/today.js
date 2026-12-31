@@ -3,6 +3,7 @@ import {modelEffort, toolNames} from "./ai.js";
 import {setupChat} from "./setup-chat.js";
 import {begin} from "./launch.js";
 import {request} from "./api.js";
+import {openFailure} from "./checks.js";
 import {briefing} from "./brief.js";
 import {dayName, readStandup, update} from "./evidence.js";
 import {
@@ -95,11 +96,11 @@ function nextStep(card, tone, note) {
     }, "Merge");
     return button;
   }
-  if (choice?.kind === "checks" && pull) return page("See what failed");
+  if (choice?.kind === "checks" && pull) return action(tone, () => openFailure(card.key, pull), "See what failed");
   if (choice?.kind === "review" && pull) {
     const github = outside("Review", "/files");
     const project = choice.project || seenBy(work, pull);
-    if (state.data.saved || state.data.offline || !state.data.review_previews?.includes(project)
+    if (!pull.requested || state.data.saved || state.data.offline || !state.data.review_previews?.includes(project)
         || !covers([project]) || pull.state !== "ready") return github;
     const preview = reviewButton("Preview in Magoo", project, note,
       {card: card.key, head: pull.head, number: pull.key.number});
@@ -153,7 +154,7 @@ function localReviews() {
     note.setAttribute("role", "status");
     return div("stack", reviewButton("Check " + project, project, note), note);
   });
-  const fold = el("details", "panel", el("summary", "", "Local reviews"),
+  const fold = el("details", "panel panel-body", el("summary", "", "Local reviews"),
     muted("Look for unposted Magoo drafts and Comitia turns waiting for your answer."), ...rows);
   const key = "reviews/" + viewMark();
   fold.open = unfolded.has(key);
@@ -173,13 +174,19 @@ function workRow(card) {
       span("reason", steps.length > 0 && track(steps), span("", reasonFor(card, job)))), !act && icon("right")), act, note);
 }
 
+function reviewGroup(card) {
+  if (card.action?.kind !== "review" || running(card)) return "";
+  const pull = only(card.work);
+  return pull?.requested ? "For me" : pull?.team_requested ? "My teams" : pull?.follow_up ? "Follow-ups" : "";
+}
+
 function hero(card) {
   const note = el("p", "gap");
   note.setAttribute("role", "status");
   const start = card.controls.some(c => c.kind === "start") && action("primary", () => go("work/" + card.key), "Start");
   const act = nextStep(card, "primary", note) || start;
   return div("hero", $("#landscape").content.cloneNode(true), opener("work next", "work/" + card.key,
-    span("summary", span("eyebrow", icon("arrow"), "Up next"), span("work-title", nameOf(card)),
+    span("summary", span("eyebrow", icon("arrow"), "Up next", reviewGroup(card) && tag(reviewGroup(card))), span("work-title", nameOf(card)),
       span("reason", reasonFor(card)), card.steps.length > 0 && track(card.steps), workFacts(card))),
   act && (act.classList.contains("actions") ? act : div("actions", act)), note);
 }
@@ -197,10 +204,13 @@ function queue() {
   const next = found.find(card => leads(card) && card.group === "you") || found.find(leads);
   if (next) section.append(hero(next));
   const placed = {};
-  for (const card of found) if (card !== next) (placed[turnOf(card)] ??= []).push(card);
+  for (const card of found) if (card !== next) (placed[reviewGroup(card) || turnOf(card)] ??= []).push(card);
   for (const [key, name] of lists) {
     if (placed[key]) list(name, placed[key]);
-    if (key === "you" && more) section.append(more);
+    if (key === "you") {
+      for (const group of ["For me", "My teams", "Follow-ups"]) if (placed[group]) list(group, placed[group]);
+      if (more) section.append(more);
+    }
   }
   const empty = !next && !Object.keys(placed).length;
   if (empty && state.data.saved) section.append(muted("Reading your work…"));
@@ -231,12 +241,15 @@ export function waitingElsewhere() {
     action("text-button", () => state.showAll(), "Show all", icon("arrow")));
 }
 
-let skipped = false;
+const skipped = new Set();
 let guide = {};
 function suggestSetup(container, replace) {
-  if (skipped || state.data.offline) return;
+  if (state.data.offline) return;
   request("settings", {action: "setup_hint"}).then(({project, mark, name, revision, choices, preferred, terminal}) => {
-    if (!container.isConnected || !project || skipped) return;
+    if (!container.isConnected || !project) return;
+    const key = "wade-setup-" + JSON.stringify([project, mark, revision]);
+    if (skipped.has(key)) return;
+    try { if (sessionStorage.getItem(key)) return; } catch { /* Private storage unavailable. */ }
     if (project === "." ? !everything() : !covers([project]) || mark !== repoMark(project)) return;
     const native = tool => ["claude","codex"].includes(tool);
     if (guide.revision !== revision) guide = {revision, ...(Object.hasOwn(choices,preferred?.tool) ? preferred :
@@ -245,7 +258,8 @@ function suggestSetup(container, replace) {
     const panel = el("section", "panel panel-body plan-form", subhead("wade", "Set up " + name + " with WADE"),
       muted("This repository has no .wade.yml yet. The WADE skill can suggest settings and walk you through the choices."));
     const later = action("text-button", () => {
-      skipped = true;
+      skipped.add(key);
+      try { sessionStorage.setItem(key, "later"); } catch { /* Keep it until reload. */ }
       if (replace) panel.replaceWith(container);
       else panel.remove();
     }, "Maybe later");
@@ -280,7 +294,7 @@ function suggestSetup(container, replace) {
         div("actions", manual, later));
     }
     if (replace) container.replaceWith(panel);
-    else container.prepend(panel);
+    else container.append(panel);
   }).catch(() => {}); // Keep the ordinary setup link if the checkout cannot be verified.
 }
 

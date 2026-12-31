@@ -119,6 +119,25 @@ export function redraw(render) {
   settle(top, name);
 }
 
+// Boot draws a quick snapshot, then a fresh one. Wait for the fresh page before settling.
+let reload;
+try {
+  const saved = JSON.parse(sessionStorage.getItem("wade-position"));
+  if (saved?.entry === entry && saved.work === shown) reload = saved;
+  sessionStorage.removeItem("wade-position");
+} catch { /* Nothing to restore. */ }
+for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+  if (reload) addEventListener(type, () => { reload = null; }, {capture:true, once:true, passive:true});
+}
+export function restorePosition() {
+  if (reload && shown === reload.work) settle(reload.top, null);
+  reload = null;
+}
+addEventListener("pagehide", () => {
+  if (!shown.startsWith("#/work/")) return;
+  try { sessionStorage.setItem("wade-position", JSON.stringify({entry, work:shown, top:window.scrollY})); }
+  catch { /* Private storage unavailable. */ }
+});
 history.scrollRestoration = "manual";
 addEventListener("scroll", note, {passive: true});
 $("#back").onclick = () => { linkedBack = true; };

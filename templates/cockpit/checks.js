@@ -2,7 +2,25 @@
 import {request} from "./api.js";
 import {action, div, el, icon, link, muted, span, subhead, tag} from "./dom.js";
 import {prose} from "./rich.js";
-import {everything, repoMark, scoped, state} from "./state.js";
+import {everything, go, repoMark, scoped, state, viewMark} from "./state.js";
+
+let pending;
+export function openFailure(key, pull) {
+  pending?.stop();
+  const events = new AbortController();
+  const stop = () => {
+    events.abort();
+    clearTimeout(timer);
+    pending = null;
+  };
+  const timer = setTimeout(stop, 15000);
+  for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+    addEventListener(type, stop, {capture:true, passive:true, signal:events.signal});
+  }
+  const path = "work/" + key;
+  pending = {path, view:viewMark(), ...pull.key, stop};
+  go(path);
+}
 
 function check({name, result, summary, log, url, on_base: outside}, base) {
   return el("details", "failed-check", el("summary", "", span("path", name),
@@ -25,6 +43,14 @@ export function failedChecks(project, {key: {number, repository}, base}, advised
       if (items.length) items[0].open = true;
       body.replaceChildren(advice && advised ? advised(advice) : "", ...items.length ? items : [muted("No check fails for the latest commit now.")],
         action("text-button", again, icon("refresh"), "Read again"));
+      const target = pending;
+      if (target && target.number === number && target.repository === repository) requestAnimationFrame(() => {
+        if (pending !== target || !body.isConnected || location.hash !== "#/" + target.path || viewMark() !== target.view) return;
+        target.stop();
+        const summary = items[0]?.querySelector("summary") || body.querySelector("button");
+        summary.focus({preventScroll:true});
+        summary.scrollIntoView({block:"center"});
+      });
       for (const log of body.querySelectorAll(".log")) {
         log.tabIndex = 0;
         // The end says what went wrong.

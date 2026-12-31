@@ -109,7 +109,7 @@ export async function begin(route, payload, form, output, kept) {
       if (kept) kept.job = result.job;
       sent = Boolean(kept);
       output.textContent = "";
-      openJob(result.job);
+      openJob(result.job, route === "ask" && payload.action === "ask");
     } else {
       output.className = "callout";
       output.replaceChildren(el("p", "", result.message), el("code", "", result.command),

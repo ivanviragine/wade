@@ -62,53 +62,41 @@ proposed acceptance checks. Keep the existing approval steps in every flow.
 
 ### Layout and keyboard access
 
-- [ ] **Make the approval controls easy to reach.** On a 390 × 844 screen,
-  **Start** and **No** began at y=898 below the stage diagram. Keep the
-  decision and destination together, with the full outline and exact
-  details accessible. Escape should return focus to **Answer** while the
-  job waits. After declining, return it to the launch control. Both paths
-  left focus on the document body.
-- [ ] **Take “See what failed” to the failed checks.** On the same narrow
-  screen, **Fix CI** appeared at y=320 and the first failed check at y=869.
-  Let the Today action land on the first failure once loaded, with the
-  check name, log and link in reach. Keep the full stage tracker available
-  and respect scrolling while the checks load.
-- [ ] **Condense empty Usage reports.** Four repositories with no runs
-  produced a 2,341 px page of repeated zero metrics, unknown costs and
-  empty history messages at 1280 px wide. Group repositories without
-  history into a compact list. Show active reports first and distinguish
-  unavailable data, missing costs and zero spend.
+- [x] **Make the approval controls easy to reach.** The destination and
+  decision now precede the stage diagram. The outline and exact details
+  remain available. Chromium checks the controls at 390 × 844, Escape
+  back to **Answer**, and focus on **Start task** after declining.
+- [x] **Take “See what failed” to the failed checks.** The Today action
+  focuses the first failure once it loads for the selected PR. Moving
+  elsewhere or scrolling cancels the jump.
+- [x] **Condense empty Usage reports.** Repositories without recorded
+  activity share a single panel below active reports. Unavailable data,
+  missing costs and recorded zero spend keep their own explanations.
 
-### Earlier PR feedback review
+### PR feedback and review
 
-- [ ] **Recover feedback drafts on reload.** A reload lost notes, replies,
-  a change request, unchecked items and scroll position. Restore typed text
-  in the same tab. Recheck repository, PR, run, head and thread revision
-  before restoring selections. Leave new or changed threads unselected.
-  Never persist AI suggestions, posting confirmation or permission to resolve.
-- [ ] **Keep feedback actions in reach.** With nine comments, **Address
-  selected** began at y=1,965 in a 900 px window. Show selected and hidden
-  counts, bulk selection for visible rows, verdict filters including
-  unclassified items, and J/K navigation outside text fields. Respect the
-  run limit and keep resolution choices separate.
-- [ ] **Show code and review evidence.** Show the available file and line,
-  then a bounded excerpt at the reviewed commit with exclusions applied.
-  Label outdated or unmapped lines. Link to the exact location only when
-  verified. Keep current feedback separate from historical findings and
-  link to a matching Magoo report when available.
-- [ ] **Keep Ask WADE beside the work on desktop.** Let developers select
-  a comment for context, inspect what will be sent and remove duplicate
-  folder paths. Test the launcher and the running terminal, with a
-  full-width option on narrow screens.
-- [ ] **Keep urgent work ahead of setup.** On a phone with four repositories
-  the setup prompt pushed **Up next** to the bottom of the first screen.
-  Keep first-run guidance prominent when nothing is registered. Otherwise
-  put urgent work first, remember **Maybe later** per checkout and give
-  **Local reviews** the same inset as adjacent panels.
-- [ ] **Separate direct requests, team requests and follow-ups.** Extend
-  the daily GitHub read to verify team membership and prior participation.
-  Show one PR when categories overlap. Flag incomplete evidence and keep
-  these indicators separate from approval or merge decisions.
+- [x] **Recover feedback drafts on reload.** This tab keeps typed notes,
+  replies, change requests and scroll position. Selections need the same
+  registration, PR, run, head and thread revision. Suggestions, posting
+  confirmations and permission to resolve stay out of browser storage.
+- [x] **Keep feedback actions in reach.** The sticky bar counts selected
+  and hidden rows. Filters include unclassified feedback. Bulk selection
+  applies to visible rows within the run limit. J and K navigate outside
+  the editor.
+- [x] **Show code and review evidence.** The page shows bounded code and
+  a line link when the reviewed commit and line are available. The task
+  history presents saved findings separately. Magoo stores reports locally,
+  so WADE offers the matching command when it has a verified run number.
+- [x] **Keep Ask WADE beside the work on desktop.** Both the launcher
+  and running terminal leave the page usable. An eligible comment can be
+  quoted in an editable question. Duplicate folder chips are removed.
+- [x] **Keep urgent work ahead of setup.** Today leads with work for
+  registered repositories and remembers **Maybe later** for this checkout
+  in the tab. **Local reviews** has the same inset as adjacent panels.
+- [x] **Separate direct requests, team requests and follow-ups.** Today
+  shows each PR once, using the direct request first. A failed membership
+  read leaves direct requests visible. Only a verified direct request can
+  offer a review preview.
 
 ## Ask WADE
 

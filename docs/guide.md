@@ -1134,7 +1134,8 @@ opens idle. For other tools, include a question so WADE can send those
 instructions with your opening message.
 
 In the cockpit, select **Ask WADE** on any page or press **⌘K** / **Ctrl+K**.
-Drag the left edge to resize the drawer. With that edge focused, use the
+On desktop, the drawer and the running Ask terminal leave the page beside
+them available. Drag the left edge to resize the drawer. With that edge focused, use the
 arrow keys, Home or End. Phones use the full width.
 
 Choose Claude Code or Codex, check the folder, and remove any page details
@@ -1243,8 +1244,14 @@ to get intermediate moves.
 
 ### Open the local cockpit
 
+Today labels direct requests **For me**, requests to a team you belong to
+**My teams**, and PRs whose head changed since your last submitted review
+**Follow-ups**. A direct request takes priority over the other two. WADE
+checks membership when it sees team requests. An incomplete organization
+read appears in the source gaps. You can still open the PR on GitHub.
+
 Start `wade ui` in your terminal. In a fresh online view without path or
-list exclusions, choose **Preview in Magoo** on an incoming review request
+list exclusions, choose **Preview in Magoo** on a direct review request
 to check the current head and base and see the proposed non-posting panel.
 Copy the command into that repository to open the PR in Magoo. Inspect its
 settings there before starting. This preview spends no review round.
@@ -1440,7 +1447,8 @@ in work you are about to deliver. **Open in** takes the folder to an editor
 installed on this computer and remembers which one. **Copy branch** and **Copy
 folder** are for the terminal. Tasks, plans and findings show their Markdown.
 
-When CI fails, **Why CI failed** lists the failed checks with the end of their
+Select **See what failed** on Today to jump to the first failing check.
+Scrolling while the results load cancels the jump. **Why CI failed** lists the failed checks with the end of their
 GitHub Actions logs. It marks a check that also fails on the base branch,
 because then the cause may be outside this PR. **Fix CI** gives a writer that
 evidence and asks before it starts. The result goes through the checks and
@@ -1460,6 +1468,24 @@ changes** continues the PR with your own description. The page keeps what
 you chose or typed while other tasks update it. A thread or reply that
 arrives after your first look is marked and left unselected. One run takes
 up to 200 findings.
+
+Filter the list by verdict or show unclassified comments. **Select visible**
+and **Clear visible** affect only the rows you see. **Address selected**
+includes selected rows outside the filter. Check the count before continuing.
+Use **J** and **K** to move between visible findings outside text fields.
+
+Reloading the same tab restores typed notes, replies and change requests
+when session storage is available. WADE checks the repository, PR, run,
+commit and thread revision before restoring a selection. Check the
+resolution boxes again if you want WADE to resolve threads. Closing the
+tab ends this recovery window.
+
+For a mapped line, WADE shows nearby code from the local copy of the PR
+commit and links to the exact line on GitHub. **Ask about this comment**
+puts a quote into an editable question. Review it before starting a terminal.
+**Details → Reviews and usage** shows historical findings separately.
+For a matching local Magoo receipt, copy the report command and run it in
+the indicated repository.
 
 **Suggest what to do** has your **Ask WADE** assistant read up to 20 of these
 conversations with the code around each line. It has to be Claude Code or Codex,

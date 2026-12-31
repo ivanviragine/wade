@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from unittest.mock import Mock
 
@@ -18,7 +19,7 @@ from tests.integration import (
 from tests.integration.delivery_project import fake_writer
 from tests.integration.test_comment_advice import opinion, said
 from tests.integration.test_delivery import SUBMIT
-from tests.integration.test_feedback import Conversations, comment
+from tests.integration.test_feedback import Conversations, comment, point
 from tests.integration.test_pr_coordination import GitHub
 from wade.models.activity import Exclusions
 from wade.services import personal
@@ -57,9 +58,16 @@ def test_sort_the_comments_then_fix_one_and_answer_another(
             ).to_be_visible()
             first, second, third = (findings.nth(n) for n in range(3))
             expect(first.locator(".advice")).to_contain_text("Reason 1.")
+            filters = web.get_by_label("Filter feedback")
+            filters.select_option("push_back")
+            expect(web.locator(".finding:visible")).to_have_count(1)
+            expect(web.locator(".feedback-bar")).to_contain_text("1 selected outside filter")
+            filters.select_option("all")
             expect(first.get_by_label("Check case 1")).to_be_checked()
             note = first.get_by_label("Note for the AI tool")
             expect(note).to_have_value("Reset the count.")
+            storage = web.evaluate("JSON.stringify(sessionStorage)")
+            assert "Reset the count." not in storage and "The caller already checks" not in storage
             note.fill("Reset the count, and keep the test.")
             expect(second.get_by_label("Check case 2")).not_to_be_checked()
             expect(third.get_by_label("Check case 3")).not_to_be_checked()
@@ -123,4 +131,75 @@ def test_sort_the_comments_then_fix_one_and_answer_another(
             expect(panel).to_be_hidden()
 
     fake_writer(site.host.root, monkeypatch, f"echo more >> fix.py\n{SUBMIT} > ../reply\n")
+    work_through(monkeypatch, visit)
+
+
+def test_feedback_reload_rechecks_each_thread(
+    site: GitHub, talk: Conversations, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(site.host, monkeypatch)
+    talk.items.extend(point(n) for n in range(4, 10))
+
+    def visit(ui: CockpitServer) -> None:
+        with tab(ui) as web:
+            web.get_by_role("button", name="Duplicate retries").first.click()
+            rows = web.locator(".finding")
+            expect(rows).to_have_count(9)
+            expect(rows.first.locator(".excerpt")).to_contain_text("fix")
+            rows.first.get_by_text("Add a note").click()
+            note = rows.first.get_by_label("Note for the AI tool")
+            note.fill("keep this")
+            note.press("j")
+            expect(note).to_be_focused()
+            rows.nth(1).get_by_label("Check case 2").uncheck()
+            rows.nth(1).get_by_text("Reply", exact=True).click()
+            reply = rows.nth(1).get_by_label("Your reply")
+            reply.fill("please clarify")
+            rows.nth(1).get_by_label("Resolve the thread as well").check()
+            rows.nth(1).get_by_text("Post reply").click()
+            web.get_by_text("Ask for more changes").click()
+            more = web.get_by_label("What should change?")
+            more.fill("also add a test")
+            rows.nth(4).scroll_into_view_if_needed()
+            expect(web.get_by_role("button", name="Address selected")).to_be_in_viewport()
+            top = web.evaluate("scrollY")
+            talk.items[2]["comments"]["nodes"].append(comment(10))
+            talk.items.append(point(11))
+            web.reload()
+            expect(rows).to_have_count(10)
+            web.wait_for_function("y => Math.abs(scrollY-y)<3", arg=top, timeout=5000)
+            expect(note).to_have_value("keep thisj")
+            expect(reply).to_have_value("please clarify")
+            expect(more).to_have_value("also add a test")
+            expect(rows.first.get_by_label("Resolve the thread")).not_to_be_checked()
+            expect(rows.nth(1).get_by_label("Resolve the thread as well")).not_to_be_checked()
+            expect(web.get_by_text("Post now")).to_have_count(0)
+            expect(rows.nth(2).get_by_label("Check case 3")).not_to_be_checked()
+            expect(rows.last.get_by_label("Check case 11")).not_to_be_checked()
+            web.get_by_text("Clear visible").click()
+            expect(web.locator(".feedback-bar")).to_contain_text("0 of 10 selected")
+            web.get_by_text("Select visible").click()
+            expect(rows.first.get_by_label("Resolve the thread")).not_to_be_checked()
+            web.keyboard.press("j")
+            expect(rows.first).to_be_focused()
+            web.keyboard.press("j")
+            expect(rows.nth(1)).to_be_focused()
+            web.keyboard.press("k")
+            expect(rows.first).to_be_focused()
+            # Simulate a draft from an older commit on this same PR.
+            web.evaluate("""() => {
+              const key = Object.keys(sessionStorage).find(key => key.startsWith("wade-feedback-"));
+              const saved = JSON.parse(sessionStorage.getItem(key));
+              sessionStorage.setItem(key, JSON.stringify({...saved, head:"older"}));
+            }""")
+            web.reload()
+            expect(web.locator(".feedback-bar")).to_contain_text("0 of 10 selected")
+            rows.first.get_by_label("Check case 1").check()
+            expect(note).to_have_value("keep thisj")
+            rows.first.get_by_text("Ask about this comment").click()
+            expect(web.locator("#chat-question")).to_have_value(re.compile("Check case 1"))
+            assert not web.locator("#chat").evaluate("node => node.matches(':modal')")
+            assert not talk.replies
+
     work_through(monkeypatch, visit)

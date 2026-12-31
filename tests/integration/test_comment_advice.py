@@ -113,6 +113,8 @@ def test_a_click_sorts_the_open_comments(
     def work(page: Page) -> None:
         before = page.read()
         assert before["assistant"] == "Claude Code" and not before["suggestions"]
+        assert before["excerpts"]["T1"]["lines"][0].startswith("fix")
+        assert before["excerpts"]["T1"]["url"].endswith(f"/blob/{site.head}/fix.py#L1")
         asked.assert_not_called()  # Reading the page sends nothing.
         found = page.suggest().json()
         assert [(s["id"], s["verdict"], s["text"]) for s in found["suggestions"]] == [
@@ -147,6 +149,7 @@ def test_a_click_sorts_the_open_comments(
         page.suggest()
         [row] = sent_to(asked)
         assert row["line"] is None and row["code"] is None
+        assert "T1" not in page.read()["excerpts"]
         talk.items[0]["diffSide"] = "RIGHT"
         # Without the commit on this computer there is no code, not an empty file.
         talk.items[0]["path"] = "gone.py"
@@ -221,6 +224,9 @@ def test_what_stays_on_this_computer_is_named(
 
     def work(page: Page) -> None:
         found = {s["id"]: s for s in page.suggest().json()["suggestions"]}
+        data = page.read()
+        assert not {"T1", "T2", "T5"} & data["excerpts"].keys()
+        assert not {"T1", "T2"} & set(data["quotable"])
         assert asked.call_count == 3
         request = asked.call_args_list[1].args[0]
         assert request.inspection_root and request.readable_dirs

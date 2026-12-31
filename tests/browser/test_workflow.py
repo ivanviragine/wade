@@ -487,10 +487,15 @@ def test_write_a_task_and_choose_how_to_start_it(
             web.get_by_role("button", name="Refresh", exact=True).click()
             expect(web.locator("#fresh")).to_contain_text("Updated")
             expect(web.get_by_label("Use the task as it is")).to_be_checked()
+            web.set_viewport_size({"width": 390, "height": 844})
             web.get_by_role("button", name="Start task").click()
             expect(panel).to_contain_text("Start feature on wade/")
             expect(panel.locator("dl")).to_contain_text("work from the brief")
-            panel.get_by_role("button", name="Hide panel").click()
+            expect(panel.get_by_role("button", name="No", exact=True)).to_be_in_viewport()
+            web.keyboard.press("Escape")
+            expect(
+                web.locator("#view").get_by_role("button", name="Answer", exact=True)
+            ).to_be_focused()
             expect(web.locator("#running")).to_contain_text("Waiting for launch approval")
             expect(web.locator("#view")).to_contain_text("Waiting for launch approval")
             expect(web.locator("#view")).not_to_contain_text("already working")
@@ -501,6 +506,7 @@ def test_write_a_task_and_choose_how_to_start_it(
             expect(web.locator("#toast strong")).to_contain_text("Launch declined")
             expect(web.locator("#toast > .icon")).to_have_count(0)
             expect(web.locator("#view")).to_contain_text("Last launch declined")
+            expect(web.get_by_role("button", name="Start task")).to_be_focused()
             web.get_by_role("button", name="Plan first").click()
             expect(title).to_have_text("New plan")
             expect(web.locator(".plan-form")).to_contain_text("Explain retries")
@@ -602,6 +608,11 @@ def test_ask_ask_and_answer_it_in_the_page(
             expect(panel.locator("dl")).to_contain_text("before lunch?")
             shell = web.frame_locator("#job-screen iframe")
             expect(shell.locator("body")).to_contain_text("Start with 42>")
+            assert not panel.evaluate("node => node.matches(':modal')")
+            assert web.evaluate(
+                "document.querySelector('main').getBoundingClientRect().right <= "
+                "document.querySelector('#job').getBoundingClientRect().left"
+            )
             shell.locator("body").click()
             web.keyboard.type("why that one\n")
             expect(shell.locator("body")).to_contain_text("Noted: why that one")

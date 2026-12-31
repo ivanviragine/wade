@@ -490,6 +490,11 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target,
     if (now === live) return;
     live = now;
     next.replaceChildren(...(job ? inProgress(job) : idle()).filter(Boolean));
+    const button = next.querySelector("button.primary");
+    if (button && (job || declined)) {
+      button.dataset.returnJob = (job || latest).id;
+      button.dataset.spot = "launch-" + button.dataset.returnJob;
+    }
     if (declined) next.append(muted("Last launch declined. No worktree created."));
   };
   update();

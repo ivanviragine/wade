@@ -1,6 +1,6 @@
 // Delivery history, tool usage and account limits.
 import {request} from "./api.js";
-import {action, countOf, div, el, field, group, icon, label, muted, select, span, subhead, tag, when} from "./dom.js";
+import {action, copyButton, countOf, div, el, field, group, icon, label, muted, select, span, subhead, tag, when} from "./dom.js";
 import {poll} from "./jobs.js";
 import {nothingHere} from "./scope.js";
 import {inView, repoMark, state} from "./state.js";
@@ -88,7 +88,7 @@ function magooDetails({run, revision, phases, preview, impact, follow_up: later}
   return list.childElementCount === 1 ? muted(title + " · No breakdown available") : list;
 }
 
-export async function showReport(project, target, id, ask) {
+export async function showReport(project, target, id, ask, empty) {
   try {
     const batch = state.reports;
     if (!batch.has(project)) batch.set(project, request("report", {project, mark: repoMark(project)}).catch(error => {
@@ -107,9 +107,24 @@ export async function showReport(project, target, id, ask) {
           return div("entry", div("between", el("strong","",label(r.stage)), tag(r.result)),
             muted(notes.join(" · ")), ...Object.entries(r.reviewers).map(([actor,state]) => muted(actor + " · " + state)));
         }));
+        for (const review of report.evidence?.[id] || []) {
+          const group = el("details", "usage-entry", el("summary", "", "Saved review · " + label(review.stage) +
+            (review.head ? " · " + review.head.slice(0, 8) : "")));
+          for (const finding of review.findings) group.append(div("entry",
+            tag(finding.blocking ? "Blocking" : "Advisory"), el("p", "", finding.description),
+            muted(finding.paths.join(" · "))));
+          if (review.magoo_run) {
+            const command = "magoo report " + review.magoo_run + " --open";
+            group.append(muted("Run in " + project), el("code", "", command), copyButton(command, "Copy Magoo command"));
+          }
+          target.append(group);
+        }
       }
     } else {
       const t = report.totals;
+      if (empty && !t.samples && !t.attempts && t.reported_usd == null && !report.gaps.length && !report.usage.entries.length &&
+          !report.insights?.owner_usage.length && !report.insights?.work.length && !report.insights?.gaps.length &&
+          !Object.values(report.receipts || {}).some(rows => rows.length)) return empty();
       const measure = (name, value) => div("metric", el("strong","",value), span("",name));
       target.replaceChildren(muted("Run history · " + when(report.at)),
         div("metrics", measure("Runs",t.samples), measure("Delivered",t.delivered), measure("Reworked",t.reworked),
@@ -326,10 +341,18 @@ function accountPanel() {
 
 export function usage(ask) {
   const list = div("stack");
+  const names = div("actions");
+  const empty = el("section", "panel panel-body", subhead("branch", "No delivery history"), muted("0 attempts"), names);
   for (const source of inView()) {
     const body = div("", muted("Reading delivery history…"));
     list.append(el("section","panel panel-body",subhead("branch",source.project),body));
-    if (source.state === "current") showReport(source.project,body,null,ask);
+    if (source.state === "current") showReport(source.project,body,null,ask, () => {
+      body.parentElement.remove();
+      names.append(div("actions", tag(source.project), ask && !state.data.offline &&
+        action("text-button", () => ask("For " + source.project +
+          ", which tasks cost the most, why, and what could we do differently next time?"), "Ask WADE about costs")));
+      list.append(empty);
+    });
     else body.replaceChildren(muted("Repository unavailable."));
   }
   // The accounts above belong to no repository, so they stay.

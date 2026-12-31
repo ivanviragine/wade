@@ -95,6 +95,8 @@ class PullFact(_Fact):
     author: bool
     opened_by: str | None = None
     requested: bool
+    team_requested: bool = False
+    follow_up: bool = False
     checks: str | None
     # Of an open PR. Every attempt of a check has another name, so a new failure is not an old one.
     failed: tuple[str, ...] = ()

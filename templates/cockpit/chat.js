@@ -12,7 +12,7 @@ function resizeChat(dialog) {
   const width = () => dialog.offsetWidth;
   const resize = next => {
     const px = Math.max(minimum, Math.min(next, window.innerWidth));
-    dialog.style.setProperty("--chat-width", px + "px");
+    document.body.style.setProperty("--chat-width", px + "px");
   };
   let start;
   edge.onpointerdown = event => {
@@ -110,7 +110,9 @@ export function initChat(context) {
     for (const [key, value] of Object.entries(visible(pointers))) {
       const drop = action("close", () => { removed.add(key); showPointers(); }, icon("close"));
       drop.setAttribute("aria-label", "Remove " + key);
-      const chip = div("chat-chip", span("", key + " · " + value), drop);
+      const path = key === "Folder" || key === "Worktree";
+      const shown = path && value.length > 48 ? "…" + value.slice(-45) : value;
+      const chip = div("chat-chip", span("", key + " · " + shown), drop);
       chip.title = key + " · " + value;
       chips.append(chip);
     }
@@ -155,6 +157,7 @@ export function initChat(context) {
       if (ticket !== read) return;
       const here = !page.project || covers([page.project], selected);
       pointers = {...target.pointers, ...pointersOf(here ? page : {name: page.name}, row)};
+      if (pointers.Folder === pointers.Worktree) delete pointers.Worktree;
       showPointers();
       send.disabled = submitting;
     } catch (error) {
@@ -189,7 +192,7 @@ export function initChat(context) {
       session = started;
       entry.value = "";
       dialog.close();
-      openJob(result.job);
+      openJob(result.job, true);
     } catch (error) { note.textContent = error.message; }
     finally {
       submitting = false;
@@ -200,7 +203,8 @@ export function initChat(context) {
 
   async function open() {
     if (!state.data || dialog.open) return;
-    dialog.showModal();
+    if (matchMedia("(min-width: 1100px)").matches && !document.querySelector("dialog:modal")) dialog.show();
+    else dialog.showModal();
     send.disabled = true;
     note.textContent = "Reading assistants…";
     try {
@@ -232,6 +236,21 @@ export function initChat(context) {
     if (!entry.value.trim()) { at = null; draftMark = null; entry.value = text; }
     open();
   };
+  openWith.comment = async (text, project) => {
+    if (entry.value.trim() || submitting) {
+      await open();
+      note.textContent = "Your draft is still here. Start a new chat before adding this comment.";
+      entry.focus();
+      return;
+    }
+    at = {kind:"repo", id:project};
+    draftMark = viewMark(at);
+    draftPage = context(at);
+    checkout = null;
+    entry.value = text;
+    if (dialog.open) { toolbar(); await preview(); entry.focus(); }
+    else await open();
+  };
   openWith.page = () => {
     if (!attached()?.live) return;
     const page = context();
@@ -257,6 +276,7 @@ export function initChat(context) {
     button.onclick = open;
   }
   document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && dialog.open && !document.querySelector("dialog:modal")) dialog.close();
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
       event.preventDefault();
       if (dialog.open) dialog.close(); else open();

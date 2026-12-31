@@ -241,6 +241,10 @@ def actions(groups: tuple[Work, ...], day: date) -> tuple[Action, ...]:
                 continue
             if p.requested and p.state == "ready":
                 reasons.append((2, f"Your review was requested on PR #{p.key.number}", "review"))
+            elif p.team_requested and p.state == "ready":
+                reasons.append((2, f"Your team was asked to review PR #{p.key.number}", "review"))
+            elif p.follow_up and p.state == "ready":
+                reasons.append((2, f"PR #{p.key.number} changed since your review", "review"))
             if p.author and p.checks in ("FAILURE", "ERROR"):
                 reasons.append((0, f"Checks failed on PR #{p.key.number}", "checks"))
             if p.author and (p.open_threads or p.decision == "CHANGES_REQUESTED" or p.rejected):

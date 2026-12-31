@@ -163,19 +163,49 @@ function jobBox(card) {
 // Keep a half-made choice when the page is drawn again. What was typed belongs to the PR.
 // The chosen findings belong to one delivery, and the next one starts a new list.
 const drafts = new Map();
+function recover(kept) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(kept.key));
+    if (!saved) return;
+    kept.restore = new Set();
+    if (saved.run !== kept.run) return;
+    const typed = rows => new Map(rows.filter(([id, text]) => typeof id === "string" && typeof text === "string")
+      .map(([id, text]) => [id, {text, typed:true}]));
+    Object.assign(kept, {text:typeof saved.text === "string" ? saved.text : "", notes:typed(saved.notes),
+      replies:typed(saved.replies), restore:new Set(saved.selected), head:saved.head});
+  } catch { /* An unreadable draft grants no selections. */ }
+}
+
+function save(kept) {
+  const typed = texts => [...texts].filter(([, value]) => value.typed).map(([id, value]) => [id, value.text]);
+  const selected = kept.restore || kept.items?.filter(item => !kept.skip.has(item.id)).map(markOf) || [];
+  try {
+    sessionStorage.setItem(kept.key, JSON.stringify({run:kept.run, head:kept.head, selected:[...selected],
+      text:kept.text, notes:typed(kept.notes), replies:typed(kept.replies)}));
+    kept.unsaved = false;
+  } catch { kept.unsaved = true; }
+}
+addEventListener("beforeunload", event => {
+  if ([...drafts.values()].some(draft => draft.unsaved)) event.preventDefault();
+});
 function draft(card, row) {
   const {pr, run_id: idOfRun} = row.delivery;
   const id = JSON.stringify([row.project, repoMark(row.project), pr?.repository, pr?.number, pr ? null : idOfRun]);
   const run = row.delivery.run_id;
-  const kept = drafts.get(id) || {text: "", sent: null};
+  const fresh = !drafts.has(id);
+  const kept = drafts.get(id) || {text: "", sent: null, key:"wade-feedback-" + id};
   drafts.set(id, kept);
   if (kept.run !== run) {
-    Object.assign(kept, {run, read: false, ask: false, seen: new Set(), added: new Set(), skip: new Set(),
+    Object.assign(kept, {run, head:null, restore:null, items:[], read: false, ask: false, added: new Set(), skip: new Set(),
       open: new Set(), keep: new Set(),
       advised: new Map(), notes: new Map(), replies: new Map(), close: new Set()});
+    if (fresh) recover(kept);
   }
   // Once a run starts it holds the text. A declined request leaves it here.
-  if (kept.sent && jobsFor(card).find(job => job.id === kept.sent)?.run_id) Object.assign(kept, {text: "", sent: null});
+  if (kept.sent && jobsFor(card).find(job => job.id === kept.sent)?.run_id) {
+    Object.assign(kept, {text: "", sent: null});
+    save(kept);
+  }
   return kept;
 }
 
@@ -186,6 +216,9 @@ const held = (texts, item) => texts.get(item.id)?.text || "";
 // The first reading selects what fits in one run. Anything that arrives later waits to be chosen.
 function arrive(found, kept) {
   const first = !kept.read;
+  const restore = kept.restore;
+  const same = kept.head === found.head;
+  const seen = new Set(same ? kept.items.map(markOf) : []);
   kept.read = true;
   found.items.forEach((item, i) => {
     const mark = markOf(item);
@@ -194,12 +227,12 @@ function arrive(found, kept) {
       kept.open.add(item.id);
       if (!first) kept.keep.add(item.id);
     }
-    if (kept.seen.has(mark)) return;
-    kept.seen.add(mark);
+    if (seen.has(mark)) return;
     if (first && i < found.most && !item.answered) return;
     kept.skip.add(item.id);
     if (first) return;
     kept.keep.add(item.id);
+    kept.close.delete(item.id);
     if (!item.answered) kept.added.add(item.id);
   });
   // An untouched draft leaves with its suggestion. What the developer typed stays.
@@ -213,10 +246,20 @@ function arrive(found, kept) {
     const said = JSON.stringify([advice.revision, advice.verdict, advice.text]);
     if (kept.advised.get(advice.id) === said) continue;
     kept.advised.set(advice.id, said);
-    toggle(kept.skip, advice.id, advice.verdict !== "fix");
+    if (first || seen.has(markOf(advice))) toggle(kept.skip, advice.id, advice.verdict !== "fix");
     const texts = {fix: kept.notes, push_back: kept.replies}[advice.verdict];
-    if (texts && !held(texts, advice)) texts.set(advice.id, {text: advice.text});
+    if (texts && !texts.get(advice.id)?.typed) texts.set(advice.id, {text: advice.text});
   }
+  if (restore) {
+    for (const item of found.items) {
+      kept.keep.add(item.id);
+      toggle(kept.skip, item.id, !same || !restore.has(markOf(item)));
+    }
+    kept.restore = null;
+  }
+  kept.items = found.items.map(({id, revision}) => ({id, revision}));
+  kept.head = found.head;
+  save(kept);
 }
 
 const verdicts = {fix: ["Fix", "teal"], push_back: ["Push back", "violet"], decide: ["Your call", "amber"]};
@@ -253,6 +296,7 @@ function replyForm(item, kept, post) {
         try {
           await post(item, {text: input.value, resolve: kept.close.has(item.id)});
           kept.replies.delete(item.id);
+          save(kept);
         } catch (error) {
           output.className = "gap";
           output.textContent = error.cause === "workflow" ? error.message
@@ -269,9 +313,10 @@ function replyForm(item, kept, post) {
     "Resolve the thread as well"), buttons, output);
 }
 
-function finding(item, kept, advice, post) {
+function finding(item, kept, advice, post, excerpt, ask) {
   const [first, ...rest] = item.text.trim().split("\n");
-  const where = [item.source === "report" ? "WADE review" : "GitHub", ...item.paths].join(" · ");
+  const where = [item.source === "report" ? "WADE review" : "GitHub", ...item.paths].join(" · ") +
+    (item.line ? ":" + item.line : item.source === "github" && item.paths.length ? " · No mapped line" : "");
   const text = rest.join("\n").trim();
   const more = div("");
   // Whoever gets the comment, the AI tool or the reviewer, gets the words that go with it.
@@ -295,7 +340,15 @@ function finding(item, kept, advice, post) {
     }, first),
     span("meta", muted(where), kept.added.has(item.id) && tag("New since you chose", "amber"), item.answered && tag("You replied"),
       item.outdated && tag("Outdated"), item.resolved && tag("Resolved, look again", "amber"), item.url && link("Open thread", item.url)),
+    excerpt ? div("excerpt", el("pre", "", ...excerpt.lines.map((line, index) => {
+      const number = excerpt.first + index;
+      return el("code", number === item.line ? "at-line" : "", String(number).padStart(String(excerpt.first + excerpt.lines.length - 1).length) + "  " + line);
+    })))
+      : item.line && !item.outdated && muted("Code unavailable at this commit."),
     text && el("details", "", el("summary", "", "Full text"), prose(text, "scroll")),
+    div("actions finding-tools", excerpt && link("Open at line " + item.line, excerpt.url),
+      ask && action("text-button", () => ask("How should I address this review comment?\n\n" + where +
+      "\n" + item.text.slice(0, 3000).split("\n").map(line => "> " + line).join("\n")), "Ask about this comment")),
     advice && advised(advice), more);
 }
 
@@ -303,7 +356,77 @@ function finding(item, kept, advice, post) {
 const reading = new Map();
 
 // What reviewers left open. The job reads it again and stops if a reply has arrived since.
-function corrections(card, row, control) {
+// Navigate only visible feedback. Native input and dialog shortcuts keep priority.
+document.addEventListener("keydown", event => {
+  if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
+      !["j","k"].includes(event.key) || event.target.isContentEditable ||
+      event.target.closest("input:not([type=checkbox]), select, textarea, dialog") || document.querySelector("dialog:modal")) return;
+  const rows = [...document.querySelectorAll("#view .finding:not([hidden])")];
+  if (!rows.length) return;
+  const index = rows.indexOf(event.target.closest(".finding"));
+  const next = index < 0 ? (event.key === "j" ? 0 : rows.length - 1) : index + (event.key === "j" ? 1 : -1);
+  if (!rows[next]) return;
+  event.preventDefault();
+  rows[next].focus({preventScroll:true});
+  rows[next].scrollIntoView({block:"center"});
+});
+
+function triage(found, kept, advice, post, ask, button, read, output) {
+  const rows = found.items.map(item => {
+    const tip = advice.get(markOf(item));
+    const row = finding(item, kept, tip, post, found.excerpts?.[item.id], found.quotable?.includes(item.id) && ask);
+    row.tabIndex = -1;
+    row.dataset.verdict = tip?.by ? tip.verdict : "unclassified";
+    return row;
+  });
+  const list = el("ul", "findings", ...rows);
+  list.setAttribute("aria-label", "Feedback · J next, K previous");
+  const count = el("strong");
+  count.setAttribute("role", "status");
+  const filter = select([["all","All findings"], ["fix","Fix"], ["push_back","Push back"], ["decide","Your call"],
+    ["unclassified","Unclassified"]], kept.filter || "all", value => { kept.filter = value; update(); });
+  filter.setAttribute("aria-label", "Filter feedback");
+  const selected = () => found.items.filter(item => !kept.skip.has(item.id)).length;
+  let choosing = false;
+  function update() {
+    let hidden = 0;
+    let outside = 0;
+    rows.forEach((row, i) => {
+      row.hidden = filter.value !== "all" && row.dataset.verdict !== filter.value;
+      if (row.hidden) {
+        hidden++;
+        if (!kept.skip.has(found.items[i].id)) outside++;
+      }
+    });
+    count.textContent = selected() + " of " + rows.length + " selected" + (hidden ? " · " + hidden + " hidden" : "") +
+      (outside ? " · " + outside + " selected outside filter" : "");
+    output.textContent = selected() > found.most ? "Choose up to " + found.most + " findings for one run." : "";
+  }
+  function choose(on) {
+    choosing = true;
+    let left = found.most - selected();
+    for (const [index, row] of rows.entries()) {
+      const box = row.querySelector("input");
+      if (row.hidden || box.checked === on) continue;
+      if (on && left-- <= 0) break;
+      if (on) kept.keep.add(found.items[index].id);
+      box.click();
+    }
+    choosing = false;
+    update();
+    save(kept);
+    if (on && rows.some(row => !row.hidden && !row.querySelector("input").checked))
+      output.textContent = "Run limit reached · " + found.most + " findings.";
+  }
+  list.onchange = () => { if (!choosing) { update(); save(kept); } };
+  list.oninput = event => { if (event.target.matches("textarea")) save(kept); };
+  update();
+  return [list, div("feedback-bar", div("actions", count, filter, action("text-button", () => choose(true), "Select visible"),
+    action("text-button", () => choose(false), "Clear visible"),
+    div("actions feedback-submit", button, action("secondary", read, "Read again"))), output)];
+}
+
+function corrections(card, row, control, ask) {
   const run = row.delivery.run_id;
   const at = {project: row.project, run};
   const kept = draft(card, row);
@@ -373,11 +496,10 @@ function corrections(card, row, control) {
     }, output, button), icon("arrow"), control.label);
     body.replaceChildren(
       ...found.previous.map(text => el("p", "gap", text)),
-      found.items.length ? el("ul", "findings", ...found.items.map(item => finding(item, kept, advice.get(markOf(item)), post)))
-        : muted("No open threads or WADE findings. Read other comments on GitHub."),
       found.reviewers && found.items.length ? check(kept.ask, on => { kept.ask = on; },
         "Ask " + found.reviewers + " to review the result · " + countOf(found.remaining, "round") + " left") : "",
-      div("actions", found.items.length ? button : "", action("secondary", read, "Read again")), output);
+      ...found.items.length ? triage(found, kept, advice, post, ask, button, read, output)
+        : [muted("No open threads or WADE findings. Read other comments on GitHub."), action("secondary", read, "Read again")]);
   }
   async function read() {
     const turn = ++asked;
@@ -406,7 +528,7 @@ function moreWork(card, row, control) {
   input.required = true;
   input.value = kept.text;
   input.setAttribute("aria-label", "What should change?");
-  input.oninput = () => { kept.text = input.value; };
+  input.oninput = () => { kept.text = input.value; save(kept); };
   const output = muted("");
   output.setAttribute("role", "status");
   const collect = () => {
@@ -482,7 +604,7 @@ function changedFiles({files, more_files: more}, read) {
 }
 
 // `lead` goes above the page's columns, `extra` into the main one.
-function guide(card, row, options) {
+function guide(card, row, options, ask) {
   const run = row.delivery.run_id;
   const lead = div("", muted("Reading the current stage…"));
   const extra = div("stack");
@@ -508,7 +630,7 @@ function guide(card, row, options) {
     const key = follow.map(c => c.id).join();
     if (key !== shown) {
       shown = key;
-      extra.replaceChildren(...follow.map(c => forms[c.kind](card, row, c)));
+      extra.replaceChildren(...follow.map(c => forms[c.kind](card, row, c, text => ask.comment(text, row.project))));
     }
     // The same list again would close a file that someone is reading.
     const now = JSON.stringify([latest.files, latest.more_files]);
@@ -606,9 +728,9 @@ function details(row) {
       ...named("Folder", row.location.path)), takeAway(row.project, row.location.path, d.destination_branch), reports, ...evidence(row));
 }
 
-function delivery(card, row, options) {
+function delivery(card, row, options, ask) {
   const live = !busy(card) && options.find(c => c.kind === "terminal");
-  const parts = guide(card, row, options);
+  const parts = guide(card, row, options, ask);
   const asked = row.delivery.question_action;
   return {
     lead: div("stack", asked && el("p", "callout", asked),
@@ -799,7 +921,7 @@ function taskStatus(work, options) {
   return panel;
 }
 
-export function workPage(card) {
+export function workPage(card, ask) {
   const {work} = card;
   const facts = () => workFacts(card, work.task?.url?.startsWith("https:") && link("Open task", work.task.url));
   const head = div("work-head", facts());
@@ -808,7 +930,7 @@ export function workPage(card) {
   const pulls = work.pulls.map(pullPanel);
   let next = whenIdle(card, () => start(card));
   const rows = work.local.map((row, i) => [row, card.controls.filter(c => c.row === i)]);
-  const delivered = rows.filter(([row]) => row.delivery).map(([row, options]) => delivery(card, row, options));
+  const delivered = rows.filter(([row]) => row.delivery).map(([row, options]) => delivery(card, row, options, ask));
   const lead = !delivered.length && card.steps.length ? pullLead(card) : "";
   // What another repository does with it stays there. Say that it exists.
   const other = apart(work);
