@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.7.0](https://github.com/ivanviragine/wade/compare/v2.6.0...v2.7.0) (2026-12-31)
+
+
+### Features
+
+* resume approved work and keep review progress ([#716](https://github.com/ivanviragine/wade/issues/716)) ([88f9163](https://github.com/ivanviragine/wade/commit/88f9163df927373f5b71e26bd64b31aec3a970a0))
+
 ## [2.6.0](https://github.com/ivanviragine/wade/compare/v2.5.0...v2.6.0) (2026-12-30)
 
 
