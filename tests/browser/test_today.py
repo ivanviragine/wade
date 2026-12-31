@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +36,52 @@ project = test_daily.project
 
 def scrolled(web: Page) -> int:
     return round(web.evaluate("scrollY"))
+
+
+def test_review_groups_use_membership_and_the_last_review(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    cli("repo", "add", "--as", "client")
+    team = {"requestedReviewer": {"id": "team-7"}}
+    direct = {"requestedReviewer": {"login": "dev"}}
+    prior = {
+        **test_daily.review(109, submitted=datetime.now(UTC), mine=True),
+        "commit": {"oid": "f" * 40},
+    }
+    peer = {"viewerDidAuthor": False, "reviews": {"nodes": [prior]}}
+    mock = github(
+        monkeypatch,
+        [
+            pull(107, title="Direct", **peer, reviewRequests={"nodes": [team, direct]}),
+            pull(108, title="Team request", **peer, reviewRequests={"nodes": [team]}),
+            pull(109, title="New commits", **peer),
+        ],
+    )
+    main = mock.return_value
+    membership = {
+        "login": "Acme",
+        "teams": {"nodes": [{"id": "team-7"}], "pageInfo": {"hasNextPage": False}},
+    }
+
+    def answer(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if "login=dev" not in cmd:
+            return main
+        return subprocess.CompletedProcess(
+            cmd, 0, json.dumps({"data": {"viewer": {"login": "dev"}, "organization": membership}})
+        )
+
+    mock.side_effect = answer
+    with CockpitServer("client", offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        queue = web.locator(".queue")
+        for text in ("For me", "My teams", "Follow-ups"):
+            expect(queue).to_contain_text(text)
+        expect(queue.get_by_role("link", name="Review", exact=True)).to_have_count(3)
+        expect(queue.get_by_role("button", name="Preview in Magoo")).to_have_count(1)
+        membership["login"] = "different"
+        web.get_by_role("button", name="Refresh", exact=True).click()
+        expect(queue).not_to_contain_text("My teams")
+        expect(queue).to_contain_text("For me")
 
 
 def test_review_preview_and_pending_metadata_are_explicit_reads(

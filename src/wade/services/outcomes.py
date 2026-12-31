@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -430,6 +431,7 @@ def collect(
     offline: bool = False,
     refresh_magoo: bool = False,
     owner_history: bool = False,
+    evidence: Callable[[str, Attempt, tuple[Finding, ...], Exclusions], None] | None = None,
 ) -> Statistics:
     path, _ = continuity.resume_target(repo)
     root = primary_checkout(path)
@@ -513,6 +515,16 @@ def collect(
         ids[work.id] = tuple(items)
         active = records.busy(work) if isinstance(work, Run) else records.controller_alive(work)
         for item in items.values():
+            if evidence and isinstance(work, Run) and item.outcome == "succeeded":
+                current = base_rules(work.preview.target.base)
+                if current is not None:
+                    findings = (
+                        item.assessment.findings if item.assessment else reports.get(item.id, ())
+                    )
+                    effective = personal.combine(rules, current)
+                    if extra := (work.trusted or work.preview.target).config.exclude:
+                        effective = personal.combine(effective, extra)
+                    evidence(work.id, item, findings, effective)
             previous = attempts.get(item.id)
             if previous and (
                 not item.finished or (previous.finished and previous.finished >= item.finished)

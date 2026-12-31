@@ -24,7 +24,7 @@ from wade.models.published import ReviewSignal
 from wade.models.receipts import Receipt
 from wade.models.recipe import Settings
 from wade.models.repo_groups import Key
-from wade.models.run import FeedbackItem
+from wade.models.run import FeedbackItem, Finding
 from wade.models.stage import WorkflowStage
 from wade.models.steps import Step
 from wade.models.usage_alerts import UsageAlert
@@ -267,6 +267,12 @@ class Guide(Settings):
     more_files: int = 0
 
 
+class CodeExcerpt(Settings):
+    first: int
+    lines: tuple[str, ...]
+    url: str
+
+
 class Findings(Settings):
     """Open feedback on one PR, as the developer reads it before choosing."""
 
@@ -275,6 +281,8 @@ class Findings(Settings):
     previous: tuple[str, ...]  # Earlier answers that need another look.
     reviewers: str  # Who one more review round would ask, or empty.
     remaining: int
+    excerpts: dict[str, CodeExcerpt] = Field(default_factory=dict)
+    quotable: tuple[str, ...] = ()
     most: int = MOST_FINDINGS  # For one run.
     suggestions: tuple[Suggestion, ...] = ()  # What an assistant made of them, if asked.
     assistant: str = ""  # Who would read them. The page says so before the click.
@@ -342,6 +350,13 @@ class Usage(Settings):
     total: TokenCount
 
 
+class ReviewEvidence(Settings):
+    stage: str
+    head: str | None
+    findings: tuple[Finding, ...]
+    magoo_run: int | None
+
+
 class Report(Settings):
     project: Alias
     at: AwareDatetime
@@ -351,4 +366,5 @@ class Report(Settings):
     usage: Usage
     run_usage: dict[str, Usage]
     reviews: dict[str, tuple[Review, ...]]
+    evidence: dict[str, tuple[ReviewEvidence, ...]] = Field(default_factory=dict)
     gaps: tuple[str, ...]

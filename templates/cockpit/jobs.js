@@ -183,8 +183,7 @@ export function questionForm(job) {
   output.setAttribute("role", "status");
   const reply = value => send("answer", {job: job.id, answer: {question: asked.id, ...value}}, area, output);
   area.append(el("legend", "", "WADE needs your answer"),
-    ...asked.notes.map(note => el("pre", "note", note)), el("p", "ask", asked.text), picture || "",
-    asked.details && el("details", "exact", el("summary", "", "Exact details"), el("p", "ask", asked.details)));
+    ...asked.notes.map(note => el("pre", "note", note)), el("p", "ask", asked.text));
   if (asked.kind === "confirm") {
     area.append(div("actions",
       action("primary", () => reply({approved: true}), (asked.text.match(verbs) || ["Yes"])[0]),
@@ -222,7 +221,9 @@ export function questionForm(job) {
       }, "Continue"),
       action("secondary", () => reply({approved: false}), "Cancel this action")));
   }
-  area.append(warnings, muted(asked.kind === "text"
+  area.append(warnings, picture || "",
+    asked.details && el("details", "exact", el("summary", "", "Exact details"), el("p", "ask", asked.details)),
+    muted(asked.kind === "text"
     ? "Hide the panel to keep your draft in this tab. Reloading clears it."
     : "Hiding this panel keeps the question open."), output);
   return area;
@@ -396,13 +397,23 @@ export async function poll() {
   timer = setTimeout(poll, busy && !document.hidden ? 1200 : 8000);
 }
 
-export async function openJob(id) {
+const conversations = new Set();
+export async function openJob(id, conversation = false) {
+  if (conversation) conversations.add(id);
+  // Opening a different action from the side panel must restore its own focus mode.
+  if (dialog.open && current !== id) dialog.close();
   remember(id);
+  dialog.dataset.job = id;
   seen(id);
   drawn = {strip: drawn.strip};
   for (const part of body.children) part.replaceChildren();
   screenPane.replaceChildren();
-  if (!dialog.open) dialog.showModal();
+  if (!dialog.open) {
+    conversation = conversations.has(id);
+    try { conversation ||= Boolean(sessionStorage.getItem("ask-" + id)); } catch { /* Use the full panel. */ }
+    if (conversation && matchMedia("(min-width: 1100px)").matches && !document.querySelector("dialog:modal")) dialog.show();
+    else dialog.showModal();
+  }
   showPanel();
   await poll();
 }
@@ -449,8 +460,31 @@ function notices() {
   }, "Notify me on this computer when an action needs me or ends"), said);
 }
 $("#job-close").onclick = leave;
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && dialog.open && !document.querySelector("dialog:modal, #chat[open]")) dialog.close();
+});
+
 dialog.onclose = () => {
   if (dialog.open) return;
+  const id = dialog.dataset.job;
+  // A job poll can replace the control that opened the panel.
+  const view = $("#view");
+  const events = new AbortController();
+  const watcher = new MutationObserver(restore);
+  const stop = () => { watcher.disconnect(); clearTimeout(timer); events.abort(); };
+  const timer = setTimeout(stop, 5000);
+  for (const type of ["pointerdown", "keydown", "wheel", "touchstart"]) {
+    addEventListener(type, stop, {capture:true, passive:true, signal:events.signal});
+  }
+  function restore() {
+    const field = document.activeElement;
+    if (dialog.open || (field !== document.body && field.dataset.returnJob !== id)) return stop();
+    const button = [...view.querySelectorAll("[data-return-job]")].find(node => node.dataset.returnJob === id);
+    // The immediate job update and the fresh task read may each replace this button.
+    if (button && button !== field && !button.matches(":disabled")) button.focus();
+  }
+  watcher.observe(view, {childList:true, subtree:true, attributes:true, attributeFilter:["disabled"]});
+  restore();
   remember(null);
   $("#job-question").replaceChildren();
   drawn = {strip: drawn.strip};

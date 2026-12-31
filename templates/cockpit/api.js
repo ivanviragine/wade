@@ -38,6 +38,9 @@ async function privateLink() {
   try {
     sessionStorage.removeItem("wade-link");
     sessionStorage.removeItem("wade-view");
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith("wade-feedback-") || key.startsWith("wade-setup-")) sessionStorage.removeItem(key);
+    }
     if (key) {
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const data = await crypto.subtle.encrypt({name:"AES-GCM", iv}, key, new TextEncoder().encode(fromLink));

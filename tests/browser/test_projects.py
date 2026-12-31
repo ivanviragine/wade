@@ -88,6 +88,34 @@ def quiet(web: Page) -> None:
     web.route("**/api/read", lambda route: route.fulfill(json=read))
 
 
+def test_quiet_repositories_share_one_history_panel(repos: None, tab: Any) -> None:
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        quiet(web)
+        web.route(
+            "**/api/settings",
+            lambda route: route.fulfill(
+                json={"project": ".", "name": "example", "revision": "abc", "choices": {}}
+            ),
+        )
+        web.get_by_role("button", name="Refresh", exact=True).click()
+        later = web.get_by_role("button", name="Maybe later")
+        expect(later).to_be_visible()
+        queue = web.locator(".queue")
+        assert queue.inner_text().lower().index("up next") < queue.inner_text().lower().index(
+            "maybe later"
+        )
+        later.click()
+        web.reload()
+        expect(web.locator("#fresh")).to_contain_text("Updated")
+        expect(later).to_have_count(0)
+        web.get_by_role("button", name="Usage", exact=True).click()
+        panel = web.locator("#view section", has_text="No delivery history")
+        expect(panel).to_have_count(1)
+        for name in TITLES:
+            expect(panel).to_contain_text(name)
+        expect(web.locator("#view")).not_to_contain_text("Reported cost")
+
+
 def test_a_retired_view_can_be_replaced_without_showing_other_work(repos: None, tab: Any) -> None:
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
         quiet(web)

@@ -707,7 +707,9 @@ def _combine(
             if pull not in group.pulls:
                 group.pulls.append(pull)
     for p in facts.pulls.values():
-        if p.key in used or not (p.author or p.requested or any(r.by_viewer for r in p.reviews)):
+        if p.key in used or not (
+            p.author or p.requested or p.team_requested or any(r.by_viewer for r in p.reviews)
+        ):
             continue
         related = _related(facts, p)
         group = groups.setdefault(

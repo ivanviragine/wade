@@ -9,7 +9,7 @@ import {$, action, clock, copyButton, div, el, heading, icon, muted, span, tag} 
 import {coverage, standup} from "./evidence.js";
 import {finderChanged, initFinder} from "./find.js";
 import {belongs, currentJob, follow, showStrip, watchJobs} from "./jobs.js";
-import {arrive, redraw} from "./place.js";
+import {arrive, redraw, restorePosition} from "./place.js";
 import {projectsJobsChanged, projectsPage} from "./projects.js";
 import {drawScope, initScope, nothingHere} from "./scope.js";
 import {createSettings} from "./settings.js";
@@ -62,7 +62,7 @@ const inside = {
     // The work gained a task or a PR since this address was made.
     if (card && card.key !== key) history.replaceState(history.state, "", "#/work/" + card.key);
     heading(card ? nameOf(card) : state.data.saved ? "Work" : "Work not found");
-    return card ? workPage(card) : muted(state.data.saved ? "Reading your work…"
+    return card ? workPage(card, ask) : muted(state.data.saved ? "Reading your work…"
       : "This work is no longer in the current view. It may be finished, moved or filtered out.");
   },
   ask: () => {
@@ -407,6 +407,7 @@ async function boot() {
   });
   await glance();
   if (!state.data || state.data.saved) await refresh();
+  restorePosition();
   await watching;
   await restoreTerminal();
 }

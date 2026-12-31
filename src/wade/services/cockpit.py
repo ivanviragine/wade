@@ -13,7 +13,7 @@ from crossby.ai_tools import account_usage
 from wade.git import patches as git_patches
 from wade.git.checkout import checkout_locations, origin_repository
 from wade.git.repo import changed_files
-from wade.models.activity import Registration
+from wade.models.activity import Exclusions, Registration
 from wade.models.cockpit import (
     AccountReading,
     Accounts,
@@ -28,6 +28,7 @@ from wade.models.cockpit import (
     Overview,
     PastDay,
     Report,
+    ReviewEvidence,
     Share,
     Standing,
     StandupReport,
@@ -41,7 +42,7 @@ from wade.models.outcomes import Execution
 from wade.models.published import PullHealth, ReviewStatus
 from wade.models.reading import FailedChecks, OpenFolder, Patches, ReadChecks, ReadFile
 from wade.models.repo_groups import Scope
-from wade.models.run import Pull, Run
+from wade.models.run import Attempt, Finding, Pull, Run
 from wade.providers import delivery as github
 from wade.providers import published
 from wade.services import (
@@ -548,13 +549,44 @@ def report(view: Overview, alias: str, *, mark: str | None = None) -> Report:
     current = repo_groups.mark([project])
     if current != view.marks.get(alias) or (mark is not None and current != mark):
         raise personal.PersonalError("Repository changed. Refresh and try again.")
-    data = outcomes.collect(str(project.root), offline=view.offline, owner_history=True)
     visible = {
         row.delivery.run_id
         for card in view.cards
         for row in card.work.local
         if row.project == alias and row.delivery
     }
+    evidence: dict[str, list[ReviewEvidence]] = {}
+
+    def collect(
+        run: str, attempt: Attempt, findings: tuple[Finding, ...], rules: Exclusions
+    ) -> None:
+        if run not in visible or len(evidence.get(run, [])) >= 20:
+            return
+        shown = tuple(
+            finding.model_copy(update={"description": finding.description[:2000]})
+            for finding in findings[:20]
+            if all(personal.included(path, rules) for path in finding.paths)
+            and not personal.names_excluded(finding.description, rules)
+        )
+        receipt = attempt.magoo
+        number = (
+            receipt.run_id
+            if receipt and receipt.method_version and receipt.plan.root == str(project.root)
+            else None
+        )
+        if shown or number:
+            evidence.setdefault(run, []).append(
+                ReviewEvidence(
+                    stage=attempt.stage,
+                    head=attempt.head,
+                    findings=shown,
+                    magoo_run=number,
+                )
+            )
+
+    data = outcomes.collect(
+        str(project.root), offline=view.offline, owner_history=True, evidence=collect
+    )
     attempts = {a.id: a for a in data.attempts}
     runs = [s for s in data.samples if s.id in visible]
     tasks = receipts.project(data, "task")
@@ -581,5 +613,6 @@ def report(view: Overview, alias: str, *, mark: str | None = None) -> Report:
         usage=_usage(attempts.values()),
         run_usage={s.id: _usage(attempts[key] for key in s.attempts) for s in runs},
         reviews={s.id: s.reviews for s in runs},
+        evidence={s.id: tuple(evidence.get(s.id, [])) for s in runs},
         gaps=data.gaps,
     )

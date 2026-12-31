@@ -21,6 +21,10 @@ def test_magoo_usage(host: Host, panel: Path, tab: Any, monkeypatch: pytest.Monk
     test_delivery_status.register(monkeypatch)
     before = (panel / "calls").read_text()
     with CockpitServer("client", offline=True, quota=None) as ui, browser(ui), tab(ui) as web:
+        web.locator(".queue .work").first.click()
+        web.get_by_text("Reviews and usage", exact=True).click()
+        web.locator("summary", has_text="Saved review").first.click()
+        expect(web.get_by_text("magoo report 51 --open", exact=True)).to_be_visible()
         web.get_by_role("button", name="Usage", exact=True).click()
         expect(web.get_by_text("Smart stats", exact=True)).to_be_visible()
         expect(

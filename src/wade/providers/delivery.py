@@ -292,7 +292,9 @@ def _thread(pr: Pull, raw: dict[str, Any]) -> FeedbackItem:
         outdated=raw["isOutdated"],
         can_resolve=raw["viewerCanResolve"],
         # The number of a deleted line belongs to the old file.
-        line=None if raw.get("diffSide") == "LEFT" else raw.get("line") or raw.get("originalLine"),
+        line=None
+        if raw.get("diffSide") == "LEFT"
+        else raw.get("line") or (raw.get("originalLine") if raw.get("isOutdated") else None),
         answered=any(r.get("viewerDidAuthor") for r in (raw.get("last") or {}).get("nodes", ())),
     )
 

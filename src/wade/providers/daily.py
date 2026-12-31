@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import time
 from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime
@@ -15,10 +16,10 @@ from wade.models.daily import Feed, PullFact, ReviewFact, TaskFact
 from wade.models.task import Task, TaskState, parse_dependency_refs
 from wade.providers.checks import attempts
 from wade.providers.published import signals
-from wade.utils.process import run
+from wade.utils.process import CommandError, run
 
-# One request per repository. Surface truncation rather than presenting a
-# partial or inaccessible review history as complete.
+# One repository read, plus membership only when a team was requested.
+# Surface truncation rather than presenting partial review history as complete.
 _PULL_FIELDS = """fragment DailyPull on PullRequest {
         id number title url headRefName headRefOid baseRefName baseRefOid state isDraft
         createdAt updatedAt mergedAt closedAt mergeStateStatus changedFiles additions deletions
@@ -28,7 +29,7 @@ _PULL_FIELDS = """fragment DailyPull on PullRequest {
         }
         reviewDecision
         reviewRequests(first:10) {
-          pageInfo{hasNextPage} nodes{requestedReviewer {... on User {login}}}
+          pageInfo{hasNextPage} nodes{requestedReviewer {... on User {login} ... on Team {id}}}
         }
         comments(last:15) {
           pageInfo{hasPreviousPage} nodes{body createdAt updatedAt author { __typename login }}
@@ -172,12 +173,67 @@ def _github_issue(repository: str, row: dict[str, Any], viewer: str, gaps: set[s
     )
 
 
+def _memberships(repository: str, viewer: str, deadline: float, gaps: set[str]) -> set[str]:
+    """Intersect opaque team IDs in memory. A denied organization read loses no direct requests."""
+    host, owner, _ = repository.split("/")
+    query = """query($owner:String!, $login:String!) {
+      viewer {login}
+      organization(login:$owner) {
+        login teams(first:100, userLogins:[$login]) {nodes{id} pageInfo{hasNextPage}}
+      }
+    }"""
+    try:
+        response = run(
+            [
+                "gh",
+                "api",
+                "graphql",
+                "--hostname",
+                host,
+                "-f",
+                "query=" + query,
+                "-f",
+                "owner=" + owner,
+                "-f",
+                "login=" + viewer,
+            ],
+            timeout=remaining(deadline),
+            check=False,
+        )
+        result = json.loads(response.stdout)
+        data = result["data"]
+        org = data["organization"]
+        if (
+            response.returncode
+            or result.get("errors")
+            or data["viewer"]["login"] != viewer
+            or org["login"].lower() != owner
+        ):
+            raise ValueError
+        teams = org["teams"]
+        if teams["pageInfo"]["hasNextPage"]:
+            gaps.add("team membership")
+        return {node["id"] for node in teams["nodes"] if node["id"]}
+    except (
+        CommandError,
+        subprocess.TimeoutExpired,
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+    ):
+        gaps.add("team membership")
+        return set()
+
+
 def _pull(
     repository: str,
     row: dict[str, Any],
     viewer: str,
     noticed: set[str],
     since: datetime | None = None,
+    teams: set[str] | None = None,
 ) -> PullFact:
     host = repository.split("/")[0]
     reviews = []
@@ -187,6 +243,7 @@ def _pull(
     submitted = _nodes(
         row, "reviews", gaps, enough=lambda r: not mine and _before(r.get("submittedAt"), since)
     )
+    last_review: tuple[datetime, str | None] | None = None
     for item in submitted:
         if not item.get("submittedAt") or item.get("state") == "PENDING":
             continue
@@ -210,6 +267,14 @@ def _pull(
                 or str(author.get("login", "")).endswith("[bot]"),
             )
         )
+        review = reviews[-1]
+        if (
+            review.by_viewer
+            and not review.automated
+            and (not last_review or review.submitted_at >= last_review[0])
+        ):
+            oid = (item.get("commit") or {}).get("oid") if review.state != "DISMISSED" else None
+            last_review = (review.submitted_at, oid)
     commits = _nodes(row, "commits", gaps)
     commit = commits[-1]["commit"] if commits else {}
     checks = (
@@ -273,6 +338,18 @@ def _pull(
         author=row["viewerDidAuthor"],
         opened_by=(row.get("author") or {}).get("login"),
         requested=any((r.get("requestedReviewer") or {}).get("login") == viewer for r in requests),
+        team_requested=bool(
+            not mine
+            and teams
+            and any((r.get("requestedReviewer") or {}).get("id") in teams for r in requests)
+        ),
+        follow_up=bool(
+            not mine
+            and state == "ready"
+            and last_review
+            and last_review[1]
+            and last_review[1] != row["headRefOid"]
+        ),
         checks=checks,
         failed=attempts(runs.get("nodes") or []) if last.get("oid") == row["headRefOid"] else (),
         decision=row.get("reviewDecision"),
@@ -389,11 +466,17 @@ def github(
     # The most recent update comes first, so this page can already reach past the viewed day.
     if not (ended and _before(ended[-1].get("updatedAt"), since)):
         gaps |= earlier
-    pulls = tuple(
-        _pull(repository, row, viewer, gaps, since) for row in (*_nodes(repo, "open", gaps), *ended)
+    opened = _nodes(repo, "open", gaps)
+    has_team = any(
+        (request.get("requestedReviewer") or {}).get("id")
+        for row in opened
+        if not row["viewerDidAuthor"]
+        for request in _nodes(row, "reviewRequests", gaps)
     )
+    teams = _memberships(repository, viewer, deadline, gaps) if has_team else set()
+    pulls = tuple(_pull(repository, row, viewer, gaps, since, teams) for row in (*opened, *ended))
     if requested and repo.get("requested"):
-        specific = _pull(repository, repo["requested"], viewer, gaps, since)
+        specific = _pull(repository, repo["requested"], viewer, gaps, since, teams)
         if specific.key.number != requested:
             raise ValueError("GitHub returned a different PR.")
         if not any(p.key == specific.key for p in pulls):

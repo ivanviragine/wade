@@ -1560,3 +1560,24 @@ Keep validation in the settings service. Use the paths it reports to open
 the appropriate editor and focus its control. Leave unstructured messages
 readable. The initial detection is historical. Current check guidance reads
 the unsaved draft without running a command or approving a setting.
+
+## Keep feedback recovery separate from approval
+
+Keep developer-authored feedback in the tab's session storage. Discard it
+when the private link changes. Match the registration and PR, then verify
+the run, head and thread revision before restoring selections. A restored
+selection grants no permission to resolve, reply, request review or launch.
+The job still verifies each thread when the developer approves it.
+
+Read small excerpts from regular Git blobs at the PR head, subject to
+exclusions. Omit the link for a missing, outdated or unmapped line. Join
+historical findings while outcomes already has the visible attempts and
+their applicable exclusions. Keep those findings out of CLI statistics.
+Magoo has local HTML reports and a command to open one by number. Offer
+that command only for the matching repository and completed receipt.
+
+Use the remaining GitHub refresh deadline to verify team membership only
+when an open PR asks a team. Compare team node IDs in memory and keep the
+result as a display flag. Prefer a direct request over a team request,
+then a follow-up on a different head. The existing preview, delivery and
+merge checks still require their own evidence.

@@ -9,6 +9,7 @@ from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
+from urllib.parse import quote
 
 from crossby.ai_tools import account_usage
 from crossby.models.ai import AIToolID
@@ -18,7 +19,7 @@ from wade.config.loader import ConfigError
 from wade.git.delivery import committed_file
 from wade.git.repo import GitError
 from wade.models.activity import Exclusions, Registration
-from wade.models.cockpit import Findings, GuideRequest, Outcome, Overview
+from wade.models.cockpit import CodeExcerpt, Findings, GuideRequest, Outcome, Overview
 from wade.models.comment_advice import (
     REQUEST,
     Opinion,
@@ -80,11 +81,58 @@ def _context(
     }
 
 
+def _included(item: FeedbackItem, rules: Exclusions) -> bool:
+    return all(
+        personal.included(path, rules) for path in item.paths
+    ) and not personal.names_excluded(item.text, rules)
+
+
+def _excerpts(
+    project: Registration,
+    repository: str,
+    head: str,
+    items: Sequence[FeedbackItem],
+    rules: Exclusions,
+) -> dict[str, CodeExcerpt]:
+    """Only the right side of the current diff can point into this commit."""
+    shown = {}
+    files: dict[str, list[str]] = {}
+    for item in items[:50]:
+        if (
+            item.source != "github"
+            or item.outdated
+            or not item.line
+            or item.line < 1
+            or not item.paths
+        ):
+            continue
+        path = item.paths[0]
+        if path not in files:
+            files[path] = []
+            try:
+                data = committed_file(project.root, head, path, max_bytes=256_000)
+                if data and b"\0" not in data:
+                    files[path] = data.decode().split("\n")
+                    if not files[path][-1]:
+                        files[path].pop()
+            except (GitError, ValueError):
+                continue
+        if item.line > len(files[path]):
+            continue
+        first = max(1, item.line - 2)
+        lines = tuple(line[:_WIDTH].rstrip("\r") for line in files[path][first - 1 : item.line + 2])
+        if not personal.names_excluded("\n".join(lines), rules):
+            shown[item.id] = CodeExcerpt(
+                first=first,
+                lines=lines,
+                url=f"https://{repository}/blob/{head}/{quote(path)}#L{item.line}",
+            )
+    return shown
+
+
 def _kept_here(item: FeedbackItem, rules: Exclusions) -> str:
     """Why this conversation does not go to an assistant."""
-    if any(not personal.included(path, rules) for path in item.paths) or personal.names_excluded(
-        item.text, rules
-    ):
+    if not _included(item, rules):
         return "WADE did not send this one. It is about an excluded file."
     if item.answered:
         return "You answered last. It is the reviewer's turn."
@@ -169,10 +217,20 @@ class Desk:
         """The open comments as GitHub has them now, with what still fits them."""
         project, run, pr = cockpit.open_pr(view, selected)
         found = cockpit.findings_on(project, run, pr)
-        known = self._fitting(selected.run, found, personal.exclusions(project))
+        rules = personal.exclusions(project)
+        known = self._fitting(selected.run, found, rules)
+        allowed = [item for item in found.items if _included(item, rules)]
+        excerpts = _excerpts(project, pr.key.repository, found.head, allowed, rules)
         choice, _ = heads_up.assistant()
         name = account_usage.usage_tool_name(choice.tool) if choice else ""
-        return found.model_copy(update={"suggestions": known, "assistant": name})
+        return found.model_copy(
+            update={
+                "suggestions": known,
+                "assistant": name,
+                "excerpts": excerpts,
+                "quotable": tuple(item.id for item in allowed),
+            }
+        )
 
     def _fitting(self, run: str, found: Findings, rules: Exclusions) -> tuple[Suggestion, ...]:
         with self._lock:
