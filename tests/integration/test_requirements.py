@@ -273,10 +273,14 @@ def test_required_review_can_follow_changed_publication_inputs(
         assert "Resume" in invoke(*command, code=1)
     change_base(host, "policy.md", REVISED)
     assert "requires review of the updated plan" in invoke(*command, code=1)
+    latest = REVISED
+    if interrupted:
+        latest += "Log the failed attempt."
+        change_base(host, "policy.md", latest)
     assert "Published" in invoke(*command)
     assert test_planning.saved(host).accepted["PLAN.md"].reviewed
     assert host.review.call_count == 2
-    assert REVISED.strip() in host.review.call_args.args[0].prompt
+    assert latest.strip() in host.review.call_args.args[0].prompt
     assert host.mutations == (["createPullRequest"] if interrupted else [])
 
 

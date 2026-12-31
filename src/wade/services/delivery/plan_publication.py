@@ -125,20 +125,12 @@ def offer(plan: PlanRun, drafts: bool, *, preview: bool = False) -> PlanOffer:
     if plan.publication:
         if drafts and not plan.publication.offer.drafts:
             raise DeliveryError("This publication was approved without drafts. Use wade implement.")
-        if (
-            not preview
-            and plan.task
-            and planning.update_brief(
+        if not preview and plan.task:
+            planning.update_brief(
                 plan,
                 resolve_target(plan.root, explicit=plan.target.base),
                 continuation(plan, drafts),
             )
-        ):
-            assert plan.bundle
-            plan.publication.offer = plan.publication.offer.model_copy(
-                update={"content": gates.digest(plan.bundle.model_dump_json(), plan.scope_digest)}
-            )
-            planning.save_refresh(plan, continuation(plan, drafts))
         return plan.publication.offer
     if not plan.bundle or not plan.tasks:
         raise DeliveryError("Submit a plan before publishing it.")

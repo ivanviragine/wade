@@ -197,8 +197,12 @@ def update_brief(plan: PlanRun, target: DeliveryTarget, command: str | None = No
         raise DeliveryError("Requirements left unchanged. The plan is preserved.")
     plan.brief, plan.requirements, plan.scope_digest = brief, docs, digest
     plan.permission = None
-    if not plan.publication:
-        save_refresh(plan, command)
+    if plan.publication:
+        assert plan.bundle
+        plan.publication.offer = plan.publication.offer.model_copy(
+            update={"content": gates.digest(plan.bundle.model_dump_json(), digest)}
+        )
+    save_refresh(plan, command)
     return True
 
 
