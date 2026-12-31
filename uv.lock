@@ -274,8 +274,8 @@ wheels = [
 
 [[package]]
 name = "crossby"
-version = "0.96.1"
-source = { git = "https://github.com/ivanviragine/crossby?branch=crossby-limits-cleanup#b402223c083b08ef69baf9f56f031586b7ad8319" }
+version = "0.97.0"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jsonschema" },
     { name = "pexpect", marker = "sys_platform != 'win32'" },
@@ -288,6 +288,10 @@ dependencies = [
     { name = "structlog" },
     { name = "tomli-w" },
     { name = "typer" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f3/d2/b406e7f42d4d72e70cf3edc7b765b3745bfb00652109b25e5d957c04db47/crossby-0.97.0.tar.gz", hash = "sha256:5977366eb345066414a8df07b17ca6d2fb933ff7411b5ef4154bc6d42345d636", size = 6397697, upload-time = "2026-12-31T00:34:22.79Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/43/ed/aa795e9c1a77cb9dd8edb9e2de8a7e50bca2cd28a59f612c49c5a1b6b67e/crossby-0.97.0-py3-none-any.whl", hash = "sha256:d60a109ea065efd5a8210d274a02b2464b482ca3c05376846a7ba2fa316adcc2", size = 919898, upload-time = "2026-12-31T00:34:21.03Z" },
 ]
 
 [[package]]
@@ -1460,7 +1464,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "crossby", git = "https://github.com/ivanviragine/crossby?branch=crossby-limits-cleanup" },
+    { name = "crossby", specifier = ">=0.97.0,<0.98.0" },
     { name = "httpx", specifier = ">=0.27,<1.0" },
     { name = "markdown-it-py", specifier = ">=4.2,<5" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.14" },
