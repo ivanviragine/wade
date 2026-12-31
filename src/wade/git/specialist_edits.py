@@ -51,8 +51,8 @@ def apply(
 ) -> str:
     """Validate the entire change in a temporary index before touching the checkout."""
     root = run.checkout
-    current = candidate.fingerprint(run)
     state = candidate.inspect(run)
+    current = candidate.snapshot_fingerprint(state)
     head = state.checkout.head
     if not head or head != run.head:
         raise GitError("The checkout changed while waiting for the specialist.")

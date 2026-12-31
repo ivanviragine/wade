@@ -192,7 +192,7 @@ def _checkout_dirs(path: Path, *, end: float | None = None) -> tuple[Path, Path,
         or not Path(paths[2]).is_absolute()
     ):
         raise GitError(f"Cannot identify the checkout at {path}.")
-    return Path(paths[0]).resolve(), (path / paths[1]).resolve(), Path(paths[2]).resolve()
+    return Path(paths[0]).resolve(), (path / paths[1]).resolve(), Path(paths[2])
 
 
 def primary_checkout(
@@ -208,7 +208,7 @@ def primary_locations(
     """Return the primary checkout and its verified shared Git directory."""
     root, common, own = _checkout_dirs(path, end=end)
     # Submodules and separate Git directories can list metadata as the first worktree.
-    if own == common:
+    if own.resolve() == common:
         return root, common
     primary = _read(path, "worktree", "list", "--porcelain", end=end)
     primary = primary.partition("\n\n")[0]
@@ -241,7 +241,12 @@ def checkpoint_root(checkout: Checkout) -> Path:
 
 def snapshot(path: Path) -> Snapshot:
     """Read branch, HEAD and paths together, including unborn and detached work."""
-    root, common = checkout_locations(path)
+    return snapshot_with_git_dir(path)[0]
+
+
+def snapshot_with_git_dir(path: Path) -> tuple[Snapshot, Path]:
+    """Keep the private Git directory from the same lookup as the shared one."""
+    root, common, private = _checkout_dirs(path)
     raw = _read(
         root, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--renames"
     )
@@ -269,7 +274,7 @@ def snapshot(path: Path) -> Snapshot:
             )
     if not branch or not head:
         raise GitError(f"Missing Git branch information at {root}.")
-    return Snapshot(
+    state = Snapshot(
         checkout=Checkout(
             common_dir=common,
             path=root,
@@ -279,3 +284,4 @@ def snapshot(path: Path) -> Snapshot:
         ),
         changes=tuple(changes),
     )
+    return state, private

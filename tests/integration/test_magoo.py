@@ -21,7 +21,8 @@ from wade.models.run import Attempt, FeedbackItem, Finding
 from wade.providers import delivery as github
 from wade.providers import published
 from wade.services import cockpit, jobs
-from wade.services.delivery import coordination, magoo, records
+from wade.services.delivery import coordination, magoo, preparation, records
+from wade.services.delivery_preview import preview as delivery_preview
 from wade.ui import prompts
 
 host = test_delivery.host
@@ -202,7 +203,31 @@ def test_preflight_refusal_precedes_work(
     assert not records.history(host.root / ".git")
 
 
-@pytest.mark.parametrize("bad", ["wrong repo", "relabeled", "decline", "started-error"])
+@pytest.mark.parametrize("bad", ["wrong repo", "relabeled"])
+def test_review_must_match_the_selected_pr(
+    site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    root = site.host.root
+    settings(site.host, pr=1)
+    run = preparation.propose(root, delivery_preview(root, "42", recipe="pr-only"))
+    git(root, "commit", "--allow-empty", "-m", "PR head")
+    git(root, "push", "origin", f"HEAD:refs/heads/{run.branch}")
+    github.create(PR.repository, "repo", run.branch, "integration", "Fix", "", draft=False)
+    health = published.inspect(PR)
+    run.head = health.pr.head
+    monkeypatch.setenv("MAGOO_MODE", bad)
+    if bad == "wrong repo":
+        with pytest.raises(records.DeliveryError, match="different PR"):
+            magoo.preview(run, 1, None, health=health)
+        assert not reviews(panel)
+    else:
+        attempt = magoo.preview(run, 1, None, health=health)
+        with pytest.raises(records.DeliveryError, match="another plan or target"):
+            magoo.execute(attempt, None)
+        assert attempt.outcome == "failed"
+
+
+@pytest.mark.parametrize("bad", ["decline", "started-error"])
 def test_pr_only_does_not_grant_review_on_bad_or_refused_result(
     site: GitHub, panel: Path, monkeypatch: pytest.MonkeyPatch, bad: str
 ) -> None:
@@ -221,8 +246,6 @@ def test_pr_only_does_not_grant_review_on_bad_or_refused_result(
     assert status["rounds"] == 0
     assert status["missing"] == ["Magoo"] and status["magoo_available"]
     # Check recovery after a refusal and after a review that started but failed.
-    if bad not in ("decline", "started-error"):
-        return
     with chdir(test_pr_coordination.other_checkout(dev.root)):
         other = json.loads(invoke(*REVIEW, "--json"))
         assert other["missing"] == ["Magoo"] and not other["magoo_available"]

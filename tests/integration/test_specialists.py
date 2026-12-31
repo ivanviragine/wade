@@ -248,12 +248,11 @@ def test_invalid_doc_change_remains_advice_without_writing_code(
     assert host.review.call_count == 2
 
 
-@pytest.mark.parametrize("code", [2, 101])
-def test_test_first_accepts_the_expected_assertion_with_runner_exit_codes(
-    host: Host, monkeypatch: pytest.MonkeyPatch, code: int
+def test_test_first_accepts_an_expected_assertion_with_a_nonstandard_exit_code(
+    host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup(host, monkeypatch)
-    draft = regression(TEST.replace("exit 1", f"exit {code}"))
+    draft = regression(TEST.replace("exit 1", "exit 101"))
     assert isinstance(draft.output, api.JsonOutput)
     assert isinstance(draft.output.value, dict)
     draft.output.value["edits"].append(

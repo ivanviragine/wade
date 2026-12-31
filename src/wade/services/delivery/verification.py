@@ -252,12 +252,18 @@ def rules_changed(run: Run, paths: tuple[str, ...]) -> Reply | None:
     )
 
 
-def ensure_current(run: Run) -> None:
+def clean_fingerprint(run: Run) -> str:
+    """Bind the fingerprint to the same clean checkout and expected commit."""
     state = candidate.inspect(run)
-    if (
-        delivery_work.clean_head(state) != run.head
-        or candidate.snapshot_fingerprint(state) != run.fingerprint
-    ):
+    if delivery_work.clean_head(state) != run.head:
+        raise DeliveryError(
+            "The checkout changed during verification. Inspect the changes before resuming."
+        )
+    return candidate.snapshot_fingerprint(state)
+
+
+def ensure_current(run: Run) -> None:
+    if clean_fingerprint(run) != run.fingerprint:
         raise DeliveryError(
             "The checkout changed during verification. Inspect the changes before resuming."
         )

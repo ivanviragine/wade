@@ -1506,3 +1506,20 @@ On update, apply only additions and removals to preserve other assignees.
 A group or incomplete list prevents an exact comparison, so leave those
 edits to ClickUp. Keep plan publication separate because its approved
 bundle has no assignment choice.
+
+## Shorten full CI while keeping every Python version
+
+Run two integration groups per version. The A–J file range took about
+half the time in the serial Linux logs. Select the other group by excluding
+that same list from normal collection so new files stay covered. Keep the
+required Python checks tied to the entire matrix and preserve the verified
+release shortcut. Use two isolated Chromium workers. Report per-test times
+so changes in runtime and total runner minutes can be checked independently.
+
+Exercise independent reviewer corrections and thread outcomes in batches
+on a single PR. Keep the real delivery path for recovery and approval.
+For a single inspection, use the private Git directory already returned
+with the checkout paths and reject a change to the worktree pointer during
+the read. Read the ownership marker every time. Derive a clean commit's
+fingerprint from its verified snapshot. Never carry a checkout observation
+across an edit, approval or external command that can change the work.

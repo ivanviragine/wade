@@ -54,7 +54,7 @@ class Conversations:
         self.items = [point(1)]
         self.writes: list[str] = []
         self.replies: list[tuple[str, str]] = []
-        self.calls = 0
+        self.races: dict[str, str] = {}
         self.race = ""
         self.start = host.saved().head
         self.paginate = False
@@ -74,6 +74,7 @@ class Conversations:
             if self.race in ("failure", "timeout"):
                 raise subprocess.TimeoutExpired(args, timeout)
             return Mock(stdout=json.dumps({"data": {}}))
+        race = self.races.get(data.get("id"), self.race)
         if "resolveReviewThread(" in query:
             key = data["id"]
             self.writes.append(key)
@@ -83,11 +84,11 @@ class Conversations:
                 assert self.host.review.call_count > 0 and head != self.start
                 assert candidate.branch_tip(self.host.root, "wade/42") == head
             entry = next(i for i in self.items if i["id"] == key)
-            if self.race not in ("failure", "unresolved"):
+            if race not in ("failure", "unresolved"):
                 entry.update(isResolved=True, viewerCanResolve=False)
-            if self.race == "during":
+            if race == "during":
                 entry["comments"]["nodes"].append(comment(22))
-            if self.race in ("failure", "timeout"):
+            if race in ("failure", "timeout"):
                 raise subprocess.TimeoutExpired(args, timeout)
             return Mock(
                 stdout=json.dumps({"data": {"resolveReviewThread": {"thread": {"id": key}}}})
@@ -104,14 +105,13 @@ class Conversations:
                 },
             }
         elif "PullRequestReviewThread" in query:
-            self.calls += 1
             entry = next(i for i in self.items if i["id"] == data["id"])
-            if self.race == "before" and self.calls == 1:
+            if race == "before":
                 entry["comments"]["nodes"].append(comment(21))
             node = {**entry, "pullRequest": self.host.pull}
             if data.get("commentsAfter") == "next":
                 node["comments"] = {"nodes": [comment(51)], "pageInfo": {"hasNextPage": False}}
-            if self.race == "head":
+            if race == "head":
                 node["pullRequest"] = {**self.host.pull, "headRefOid": "b" * 40}
         else:
             return self.host.request(args, input_text=input_text, timeout=timeout)
@@ -200,7 +200,7 @@ if {SUBMIT} --fixed '1=incomplete' --dispute '1=twice' > ../invalid 2>&1; then e
     assert now.preview.recipe.pr_review == saved.preview.recipe.pr_review
     assert "Fresh PR review optional" in output
     assert now.reply and "rounds left" not in now.reply.message
-    assert reviews.writes == ["T1"] and reviews.calls == 2
+    assert reviews.writes == ["T1"]
     assert "disputed" in output and "guard already present" in output and "0 rounds left" in output
     assert now.feedback and now.feedback.outcomes == {
         "T1": "resolved",
@@ -306,28 +306,35 @@ def test_park_correction_then_resume_by_pr(
     host.prompt.assert_called_once()
 
 
-@pytest.mark.parametrize("event", ["before", "during", "timeout", "failure", "head"])
-def test_resolution_checks_live_replies_and_ownership(
-    host: Host, reviews: Conversations, monkeypatch: pytest.MonkeyPatch, event: str
+def test_resolution_checks_each_thread_after_the_same_push(
+    host: Host, reviews: Conversations, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    reviews.race = event
-    fake_writer(
-        host.root,
-        monkeypatch,
-        f"echo better > fix.py\n{SUBMIT} --fixed '1=guard added' > ../result\n",
-    )
+    reviews.items = [point(n) for n in range(1, 6)]
+    reviews.races = {
+        "T1": "before",
+        "T2": "during",
+        "T3": "timeout",
+        "T4": "failure",
+        "T5": "head",
+    }
+    answers = " ".join(f"--fixed '{n}=guard added'" for n in range(1, 6))
+    fake_writer(host.root, monkeypatch, f"echo better > fix.py\n{SUBMIT} {answers} > ../result\n")
     out = invoke(*ARGS)
-    assert host.saved().phase == "published", out
-    assert reviews.writes == ([] if event in ("before", "head") else ["T1"])
-    if event in ("before", "during"):
-        assert "changed" in out
-        pending = json.loads(invoke(*ARGS, "--json"))
-        assert len(pending["items"]) == 1 and "Check case 2" in pending["items"][0]["text"]
-        assert pending["items"][0]["resolved"] == (event == "during")
-    elif event == "timeout":
-        assert "resolved" in out and "unconfirmed" not in out
-    else:
-        assert "unconfirmed" in out
+    run = host.saved()
+    assert run.phase == "published", out
+    assert sorted(reviews.writes) == ["T2", "T3", "T4"]
+    assert run.feedback and run.feedback.outcomes == {
+        "T1": "changed",
+        "T2": "changed",
+        "T3": "resolved",
+        "T4": "unconfirmed",
+        "T5": "unconfirmed",
+    }
+    assert "changed" in out and "resolved" in out and "unconfirmed" in out
+    pending = {item["id"]: item for item in json.loads(invoke(*ARGS, "--json"))["items"]}
+    assert "Check case 21" in pending["T1"]["text"] and not pending["T1"]["resolved"]
+    assert "Check case 22" in pending["T2"]["text"] and pending["T2"]["resolved"]
+    assert "T3" not in pending
 
 
 @pytest.mark.parametrize("changed", [False, True])

@@ -7,7 +7,13 @@ import os
 import stat
 from pathlib import Path
 
-from wade.git.checkout import _read, _read_bytes, checkout_locations, snapshot
+from wade.git.checkout import (
+    _read,
+    _read_bytes,
+    checkout_locations,
+    file_stamp,
+    snapshot_with_git_dir,
+)
 from wade.git.delivery import origin_identity, remote_target
 from wade.git.repo import GitError
 from wade.git.worktree import create_worktree
@@ -52,12 +58,20 @@ def owns_checkout(run: Run) -> bool:
         directory = _worktree_dir(run)
     except GitError:
         return False
+    return _has_marker(run, directory)
+
+
+def _has_marker(run: Run, directory: Path) -> bool:
     return safe_state.read_state_file(directory, (), "checkout") == run.checkout_id.encode()
 
 
 def inspect(run: Run) -> Snapshot:
     verify_source(run)
-    state = snapshot(run.checkout)
+    # A linked worktree's .git file selects its private directory. Reject a
+    # replacement during status collection, even if it points at the same branch.
+    link = run.checkout / ".git"
+    before = file_stamp(link)
+    state, directory = snapshot_with_git_dir(run.checkout)
     place = state.checkout
     if (
         place.common_dir != run.common
@@ -65,7 +79,10 @@ def inspect(run: Run) -> Snapshot:
         or place.repository != run.repository
         or place.branch != run.branch
         or not place.head
-        or not owns_checkout(run)
+        or before is None
+        or file_stamp(link) != before
+        or directory.parent != run.common / "worktrees"
+        or not _has_marker(run, directory)
     ):
         raise GitError("The task worktree or branch changed. Restore it before continuing.")
     return state

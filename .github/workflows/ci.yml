@@ -74,12 +74,13 @@ jobs:
       - name: Type check with mypy
         run: ./scripts/check.sh --types
 
-  test:
+  suite:
     needs: lint
     runs-on: ubuntu-latest
     strategy:
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
+        shard: ${{ fromJSON(needs.lint.outputs.reuse == 'true' && '["release"]' || '["first","second"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,19 +98,41 @@ jobs:
           git config --global user.name "wade test"
           git config --global init.defaultBranch main
       - name: Run unit tests
+        if: matrix.shard != 'second'
         run: ./scripts/test.sh tests/unit/
       - name: Run integration tests
-        if: needs.lint.outputs.reuse != 'true'
-        run: ./scripts/test.sh tests/integration/
+        if: matrix.shard != 'release'
+        run: >-
+          ./scripts/test.sh --integration-shard ${{ matrix.shard }}
+          --durations=15 --junitxml="${{ runner.temp }}/integration.xml"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: "!cancelled() && matrix.shard != 'release'"
+        with:
+          name: integration-${{ matrix.python-version }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/integration.xml
       - name: Exercise release behavior on the new version
-        if: needs.lint.outputs.reuse == 'true'
+        if: matrix.shard == 'release'
         run: >-
           ./scripts/test.sh tests/integration/test_release_contract.py
           tests/integration/test_auto_version.py tests/integration/test_ci_reuse.py
       - name: Run concurrency lane (shared git/remote state)
+        if: matrix.shard != 'second'
         run: ./scripts/test-concurrency.sh
       - name: Run top-level CLI contract smoke
+        if: matrix.shard != 'second'
         run: ./scripts/test.sh tests/test_cli_basics.py
+
+  # Preserve the required check names. A skipped or failed suite must block merging.
+  test:
+    needs: [lint, suite]
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - name: Verify all test jobs completed
+        run: test "${{ needs.lint.result }}" = success && test "${{ needs.suite.result }}" = success
 
   browser:
     needs: lint
@@ -132,7 +155,14 @@ jobs:
           git config --global user.name "wade test"
           git config --global init.defaultBranch main
       - name: Work through the local UI in Chromium
-        run: ./scripts/test-browser.sh
+        run: >-
+          ./scripts/test-browser.sh -n 2 --dist=worksteal -q
+          --durations=15 --junitxml="${{ runner.temp }}/browser.xml"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: "!cancelled()"
+        with:
+          name: browser
+          path: ${{ runner.temp }}/browser.xml
 
   e2e_docker:
     runs-on: ubuntu-latest

@@ -298,6 +298,18 @@ def test_file_changes_at_launch_can_be_accepted_here(
     assert (run.start != previous) is accept
 
 
+def test_checkout_replaced_during_status_cannot_inherit_ownership(run: Run) -> None:
+    candidate.prepare(run)
+    root = run.checkout
+    # A clean filter runs inside Git's status read. Replace the worktree
+    # pointer with an identical copy while keeping the branch and HEAD.
+    (root / ".gitattributes").write_text("ISSUES.md filter=swap\n")
+    git(root, "config", "filter.swap.clean", "cp .git .git-next && mv .git-next .git && cat")
+    (root / "ISSUES.md").write_text(TASKS.replace("one retry", "two tries"))
+    with pytest.raises(GitError, match="worktree or branch changed"):
+        candidate.inspect(run)
+
+
 def test_existing_checkout_or_branch_and_switched_origin(run: Run) -> None:
     run.checkout.mkdir()
     marker = run.checkout / "keep"
