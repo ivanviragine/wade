@@ -5,7 +5,7 @@ import {
 } from "./dom.js";
 import {describe, jobById, openJob, planJob} from "./jobs.js";
 import {swap} from "./place.js";
-import {begin, hold, launcher, load, unload} from "./launch.js";
+import {begin, creationDrafts, draftRow, hold, launcher, load} from "./launch.js";
 import {prose} from "./rich.js";
 import {placeOptions} from "./scope.js";
 import {covers, everything, go, only, opener, repoMark, repositories, state, strayed, taskLinkMark, viewName, wholeCard} from "./state.js";
@@ -24,6 +24,9 @@ export const planJobsChanged = () => update();
 
 const typed = kept => Boolean(kept.brief || kept.text || kept.options || (kept.note || "") !== (kept.saved || "")
   || Object.keys({...kept.members, ...kept.levels}).length);
+const blank = () => ({brief: "", base: "", recipe: "", options: "", text: "", publish: false,
+  drafts: false, explicit: false, job: null});
+const drafts = creationDrafts("plan", blank, typed);
 // A running action holds the text that it was sent. Afterwards only the plan does.
 const unsaved = (kept, saved) => {
   const job = jobById(kept.job);
@@ -44,10 +47,13 @@ export function plansPage() {
       muted("Register a repository first."),
       action("primary", () => go("settings"), icon("settings"), "Set up a repository"));
   }
+  const unfinished = [...drafts.rows(), ...[...forms].filter(([, draft]) =>
+    covers([draft.project]) && !strayed(draft) && unsaved(draft, "plan")).map(([key, draft]) =>
+    draftRow("plan", draft.project + " · " + draft.subject, () => go(draft.path), () => forms.delete(key)))];
   load(list, "plans", {action: "list"}, ({plans, marks}) => {
     const found = plans.filter(plan => covers([plan.project]) && marks[plan.project] === repoMark(plan.project));
     if (!found.length) {
-      return [div("panel panel-body", el("h2", "", everything() ? "No plans yet" : "No plans in " + viewName() + " yet"),
+      return [div("panel panel-body", el("h2", "", unfinished.length ? "No saved plans yet" : everything() ? "No plans yet" : "No plans in " + viewName() + " yet"),
         muted("Describe a change. WADE plans it, reviews the plan and can create its tasks."))];
     }
     const rows = div("panel list");
@@ -61,7 +67,7 @@ export function plansPage() {
     update();
     return [rows];
   });
-  return div("stack", div("between", muted("Plan a change before anyone writes code."),
+  return div("stack", ...unfinished, div("between", muted("Plan a change before anyone writes code."),
     action("primary", () => go("new-plan"), icon("plans"), "New plan")), list);
 }
 
@@ -97,41 +103,27 @@ export function newPlanPage(key, alias) {
 }
 
 // `target` selects the task on the server. Without one, the developer writes the brief.
-function planning(id, alias, target) {
+function planning(id, alias, target, selected) {
   const names = repositories().map(s => s.project);
   const mark = target ? repoMark(alias) : null;
   const formKey = JSON.stringify([id, mark]);
-  let kept = forms.get(formKey);
-  if (!kept || jobById(kept.job)?.plan) {
-    kept = {project: target ? alias : only(), brief: "", base: "", recipe: "", options: "", text: "", publish: false,
-      drafts: false, explicit: false, job: null};
-    kept.mark = mark;
+  let kept = target ? forms.get(formKey) : selected || drafts.open();
+  if (target && (!kept || jobById(kept.job)?.plan)) {
+    kept = {...blank(), project: alias, mark, path:location.hash.slice(2), subject:"Task plan"};
     forms.set(formKey, kept);
-  }
-  // Text that someone already wrote stays with its repository.
-  if (!target) {
-    // Once that one is gone, the text must not move to another one by itself.
-    const gone = strayed(kept);
-    const same = gone ? "" : kept.project;
-    const project = typed(kept) || (kept.explicit && covers([same])) ? same : only();
-    // A branch or a recipe of one repository says nothing in another one.
-    if (gone || project !== kept.project)
-      Object.assign(kept, {project, base: "", recipe: "", publish: false, drafts: false, explicit: false});
-    kept.mark = repoMark(project);
   }
   const body = div("", muted(kept.project ? "Reading the choices for this repository…" : "Choose where to plan this change."));
   const last = div("");
   const choose = () => load(body, "plans", {action: "form", project: kept.project, mark: kept.mark, task: target}, info => {
+    if (target) kept.subject = info.task || "Task plan";
     queueMicrotask(() => update());
     return planForm(info, kept, target);
   });
-  const place = !target && (names.length > 1 || !kept.project) && field("Repository", select(placeOptions(kept.project), kept.project,
+  const place = !target && (names.length > 1 || !kept.project) && field("Repository", select(placeOptions(""), kept.project,
     name => {
-      Object.assign(kept, {project: name, mark: repoMark(name), base: "", recipe: "", publish: false, drafts: false, explicit: true});
-      unload(body);
-      if (!name) return body.replaceChildren(muted("Choose where to plan this change."));
-      body.replaceChildren(muted("Reading the choices for this repository…"));
-      choose();
+      const next = planning("", null, null, drafts.choose(kept, name));
+      page.replaceWith(next);
+      next.querySelector("select")?.focus({preventScroll:true});
     }));
   if (kept.project) choose();
   // The plan has its own page as soon as WADE saves it, behind the open panel.
@@ -140,10 +132,12 @@ function planning(id, alias, target) {
     const form = body.querySelector("fieldset");
     if (job && !job.plan && form) hold(form, last, job);
     if (!body.isConnected || !job?.plan) return;
-    forms.delete(formKey);
+    if (target) forms.delete(formKey);
+    else drafts.remove(kept);
     go("plan/" + job.project + "/" + job.plan);
   };
-  return el("section", "panel panel-body plan-form", place, body, last);
+  const page = el("section", "panel panel-body plan-form", place, body, last);
+  return page;
 }
 
 function planForm(info, kept, target) {

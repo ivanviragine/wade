@@ -1540,3 +1540,23 @@ delivery checks independent of these labels.
 Describe a non-draft PR as ready for review in the shared Standup projection.
 Include known CI failures and requested changes there so the CLI, Today and
 the clipboard agree. Keep local check results separate.
+
+## Keep discovery and unfinished work within the selected view
+
+Read task lists independently. Show results in the selected sort order as
+they arrive, combine updates in one animation frame and retain identical
+rows on reread. A retry belongs to the failed repository in the same view
+and generation. A temporary ownership override affects only the loaded
+list. Only an explicit Ownership selection updates the personal preference.
+
+Compare pasted PR links with the current view's observed URLs. Never
+fetch a pasted link, create a launch target from it or widen the view for
+a match. Failed search reads can be retried without losing the query.
+Keep creation drafts in tab memory with the registration mark and show
+their destination before resuming or discarding. Task-bound plans still
+resolve the target through a fresh read.
+
+Keep validation in the settings service. Use the paths it reports to open
+the appropriate editor and focus its control. Leave unstructured messages
+readable. The initial detection is historical. Current check guidance reads
+the unsaved draft without running a command or approving a setting.

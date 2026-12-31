@@ -1286,7 +1286,9 @@ Select a row to open its page. Back returns you to the same row.
 
 Press `/` on any page, or select **Find**, to open a task, PR, branch, plan or
 page by any words in it. An exact task ID works even when no list shows the
-task.
+task. Paste a PR link to find it in the current view. WADE matches the
+host, repository and number. If a task list or the plans list is unavailable,
+**Try again** retries the failed sources and keeps your search text.
 
 The button next to the logo chooses what every page shows: all repositories, one
 of your [projects](#group-repositories-into-projects), or a single repository.
@@ -1482,6 +1484,11 @@ More work on a draft PR marks it ready after its checks, and the question at
 the start says so. If someone returns the PR to draft while the writer is
 working, WADE asks before marking it ready.
 
+When you leave a new task or plan unfinished, its list shows the destination
+and offers **Resume draft** and **Discard**. Drafts stay in memory in this
+tab. Switching repositories keeps each draft with its repository. Reloading
+or closing the tab clears the drafts.
+
 **Plans** lists the plans saved on this computer. Select **New plan** to
 describe a change, or **Plan first** on a task. You can paste a plan you
 already have, choose the base and recipe, or name approaches for Comitia to
@@ -1497,12 +1504,16 @@ older version and shows your text and estimates beside the current one. The page
 offer `--publish-up-to`, which approves tasks before they exist.
 
 **Tasks** starts with 50 open tasks per repository, most recently updated first.
+You can browse as repositories respond. The count shows how many have loaded.
+Use **Try again** on a failed repository to read just that list.
 Use **Show** to choose open, snoozed, closed or all tasks. **Ownership**
 defaults to **Assigned to or created by me**. A task appears once if you
 created it, are one of its assignees, or both. You can also choose
 **All tasks**, **Assigned to me**, **Created by me** or **Unassigned**.
 WADE remembers this choice on this computer across visits, even if you
 choose **All tasks**. **Clear filters** leaves Show and Ownership alone.
+When Ownership hides matches, **Show all owners here** reveals them for
+this view without changing the saved preference.
 
 Ownership uses the signed-in account for each GitHub or ClickUp tracker.
 Only an empty assignee list counts as unassigned. If WADE cannot verify
@@ -1535,6 +1546,8 @@ its own status, priority and due date. Markdown tasks can include
 `priority: high` and `due: 2027-01-15` in the WADE metadata block. Choose one
 repository to get **Open by ID**, which reads any other task, such as `42` or
 `#42`. **New task** creates one after you confirm it. From a task you can **Start task** or **Plan first**.
+The task header shows the tracker label alongside the repository. **Copy ID**
+copies the exact identifier, including any leading zeros.
 Open **Recipe and optional actions** to pick another recipe, skip planning
 where the project allows it, or include tracker updates and a review request.
 These are the choices of `wade implement --edit`.
@@ -1559,6 +1572,11 @@ Open a checkout to **Link task** or recover its parked notes. The list uses
 the same personal tracker as `wade task list --repo .`. If you use ClickUp
 personally and your project uses GitHub, **Link task** offers ClickUp tasks
 and **Deliver this work** offers GitHub issues. You can also enter an ID.
+
+In **Settings**, a new checkout shows the checks detected during setup and
+the current number of code checks in your draft. If **Review changes**
+reports a field error, select the error to open its section and correct it.
+Your other edits stay in the draft.
 
 **Start** or **Resume** a task, save settings or set up activity straight from the page.
 WADE shows what will happen and asks there before anything starts. A picture

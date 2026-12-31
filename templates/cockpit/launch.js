@@ -5,14 +5,76 @@ import {
   subhead, textField,
 } from "./dom.js";
 import {changedFile, counts} from "./diff.js";
-import {openJob} from "./jobs.js";
+import {jobById, openJob} from "./jobs.js";
 import {outline} from "./outline.js";
 import {swap} from "./place.js";
 import {prose} from "./rich.js";
-import {repoMark, state} from "./state.js";
+import {covers, everything, go, only, repoMark, state, strayed, viewMark} from "./state.js";
 
 const problem = error => error.cause === "workflow" ? error.message
   : "WADE did not confirm this. Refresh before trying again.";
+
+// Each new task or plan belongs to a registration. Never move a named draft when the view changes.
+export function creationDrafts(kind, blank, typed) {
+  const drafts = new Set();
+  let current;
+  const saved = draft => jobById(draft.job)?.[kind];
+  const pending = draft => typed(draft) && !saved(draft) && !jobById(draft.job)?.live;
+  const visible = draft => draft.project ? covers([draft.project]) && !strayed(draft)
+    : draft.scope === viewMark();
+  const recoverable = draft => everything() && pending(draft) && (strayed(draft) || !draft.project);
+  addEventListener("beforeunload", event => {
+    if ([...drafts].some(pending)) event.preventDefault();
+  });
+  function open(project) {
+    for (const draft of drafts) {
+      if (saved(draft) || (draft !== current && !typed(draft) && !draft.job)) drafts.delete(draft);
+    }
+    if (project === undefined) {
+      if (drafts.has(current) && visible(current) && (typed(current) || current.job || current.explicit)) return current;
+      // A removed registration leaves its text recoverable, with no destination or old choices.
+      if (drafts.has(current) && recoverable(current)) {
+        Object.assign(current, {project: "", mark: null, scope: viewMark(), assignment: {},
+          base: "", recipe: "", publish: false, drafts: false});
+        return current;
+      }
+      project = only();
+    }
+    current = [...drafts].find(draft => draft.project === project && visible(draft));
+    if (!current) {
+      current = {...blank(), project, mark: repoMark(project), scope: viewMark()};
+      drafts.add(current);
+    }
+    return current;
+  }
+  function choose(draft, project) {
+    if (!draft.project && typed(draft) && ![...drafts].some(other =>
+      other.project === project && visible(other) && typed(other))) {
+      Object.assign(draft, {project, mark:repoMark(project), explicit:true});
+      return draft;
+    }
+    const next = open(project);
+    next.explicit = true;
+    return next;
+  }
+  function rows() {
+    return [...drafts].filter(draft => (visible(draft) && pending(draft)) || recoverable(draft)).map(draft =>
+      draftRow(kind, visible(draft) ? draft.project : "", () => { current = draft; go("new-" + kind); }, () => drafts.delete(draft)));
+  }
+  return {open, choose, rows, remove: draft => drafts.delete(draft)};
+}
+
+export function draftRow(kind, destination, resume, discard) {
+  const row = div("panel panel-body between draft-row",
+    div("", el("strong", "", (kind === "task" ? "Task" : "Plan") + " draft · " + (destination || "Choose a repository")),
+      muted("Only in this tab. Reloading clears this draft.")),
+    div("actions", action("secondary", resume, "Resume draft"), action("text-button", () => {
+      if (!window.confirm("Discard this " + kind + " draft?")) return;
+      discard();
+      row.remove();
+    }, "Discard")));
+  return row;
+}
 
 // User choices stay in the tab, separate from any text sent to the assistant.
 export const userIds = text => text.trim() ? text.split(",").map(id => id.trim()) : [];
@@ -98,8 +160,11 @@ export function openTasks(project, purpose) {
   const reads = taskLists.get(state.data);
   const key = purpose + ":" + project;
   if (!reads.has(key)) {
-    reads.set(key, request("tasks", {action: "list", project, mark: repoMark(project), state: "open", purpose}));
-    setTimeout(() => reads.delete(key), 60000);
+    const reading = request("tasks", {action: "list", project, mark: repoMark(project), state: "open", purpose});
+    reads.set(key, reading);
+    const expire = () => { if (reads.get(key) === reading) reads.delete(key); };
+    reading.catch(expire);
+    setTimeout(expire, 60000);
   }
   return reads.get(key);
 }

@@ -1,6 +1,6 @@
 // Any work, task, PR, plan or page from anywhere, by keyboard.
 import {request} from "./api.js";
-import {$, icon, span} from "./dom.js";
+import {$, action, icon, span} from "./dom.js";
 import {openTasks} from "./launch.js";
 import {picker} from "./pick.js";
 import {mark, placeNames, show as showView, turnOf} from "./scope.js";
@@ -18,6 +18,7 @@ const pages = [["Today", "today"], ["Tasks", "tasks"], ["Plans", "plans"], ["Usa
   ["New plan", "new-plan", "plans"], ["Projects", "projects", "sources"], ["Assistant settings", "ask", "wade"]];
 let ask = () => {};
 let tasks = [], plans = [], turn = 0;
+let report = () => {}, noResults = false;
 let scope = null; // The reading that these lists belong to. An exclusion can come with the next one.
 
 // `places` are its repositories. A page belongs to none of them.
@@ -53,7 +54,22 @@ function rank({words}, asked) {
 
 const inside = ({places}) => !places || covers(places);
 
+// Compare against the observed URL. A pasted link never selects another scope or a tracker.
+function pullLink(text) {
+  if (!/^https:\/\/[^\s/?#@]+\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*(?:[/?#].*)?$/i.test(text)) return null;
+  try {
+    const url = new URL(text);
+    const match = url.pathname.match(/^\/([^/]+\/[^/]+)\/pull\/([1-9]\d*)(?:\/|$)/i);
+    return match && [url.host, match[1], match[2]].join("/").toLowerCase();
+  } catch { return null; }
+}
+
 function groups(text) {
+  const pull = pullLink(text);
+  if (pull) {
+    const matches = cards().filter(card => card.work.pulls.some(row => pullLink(row.url) === pull));
+    return [["Your work", matches.map(card => entryOf(card, placesOf(card.work), nearby(card.work)))]];
+  }
   const asked = text.toLowerCase().split(/\s+/).filter(Boolean);
   const goTo = pages.map(([name, path, look = path]) => item(name, look, [], path));
   const mine = work();
@@ -90,26 +106,45 @@ const options = picker(entry, list, {draw, leave: () => dialog.close(), choose(c
 function draw() {
   if (!state.data) return dialog.close();
   if (scope !== state.data) read();
-  options.show(groups(entry.value.trim()).map(([name, found]) => [name, found.map(choice => ({...choice,
+  const results = groups(entry.value.trim());
+  noResults = !results.some(([name, found]) => name !== "Ask" && found.length);
+  options.show(results.map(([name, found]) => [name, found.map(choice => ({...choice,
     content: [typeof choice.look === "string" ? icon(choice.look) : choice.look, span("option-name", choice.name),
       span("meta", ...choice.details.map(text => span("repo", text)))]}))]),
   (a, b) => a.name === b.name && String(a.details) === String(b.details));
+  report();
 }
 
 // The page has newer data, or lost it.
 export const finderChanged = () => { if (dialog.open) draw(); };
 
-async function read() {
+function read() {
   const mine = ++turn;
   const names = placeNames();
-  const missing = [];
-  let left = names.length;
+  const missing = new Set();
+  let planState = "reading";
+  const current = () => mine === turn && dialog.open && scope === state.data;
+  let left = 0;
   const tell = () => {
-    if (mine !== turn) return;
-    note.replaceChildren(left ? "Reading tasks…" : missing.length ? "Could not read the tasks of " + missing.join(", ") + "." : "");
+    if (!current()) return;
+    const unavailable = [...missing].filter(name => covers([name]));
+    const retry = planState === "failed" || unavailable.length;
+    note.replaceChildren(...[
+      left && "Reading tasks… ",
+      planState === "reading" && "Reading plans… ",
+      planState === "failed" && "Plans unavailable. ",
+      unavailable.length && "Could not read the tasks of " + unavailable.join(", ") + ". ",
+      retry && action("text-button", () => {
+        entry.focus();
+        if (planState === "failed") readPlans();
+        unavailable.forEach(readTasks);
+      }, "Try again"),
+      !retry && !left && planState === "done" && noResults && "No matching work in this view.",
+    ].filter(Boolean));
   };
+  report = tell;
   const add = change => {
-    if (mine !== turn || !dialog.open || scope !== state.data) return;
+    if (!current()) return;
     change();
     draw();
   };
@@ -117,16 +152,32 @@ async function read() {
   tasks = [];
   plans = [];
   note.replaceChildren();
-  if (state.data.offline) return;
-  tell();
-  request("plans", {action: "list"}).then(({plans: found, marks}) => add(() => {
-    plans = found.filter(plan => marks[plan.project] === repoMark(plan.project)).map(plan => item(plan.title || "Plan without a title", "plans", [plan.project], "plan/" + plan.project + "/" + plan.id, [plan.project]));
-  }), () => {});
-  await Promise.all(names.map(project => openTasks(project, "project").then(page => add(() => {
-    const shown = new Set(state.data.cards.flatMap(card => [card.key, ...card.aliases]));
-    tasks.push(...page.tasks.filter(task => !shown.has(task.work)).map(task => ({project, id: task.id,
-      item: item(task.title, "task", [task.label, project], "task/" + taskPath(project, task.id), [project], task.id, ...task.labels)})));
-  }), () => { if (covers([project])) missing.push(project); }).finally(() => { left -= 1; tell(); })));
+  if (state.data.offline) {
+    report = () => {};
+    return;
+  }
+  function readPlans() {
+    planState = "reading";
+    tell();
+    request("plans", {action: "list"}).then(({plans: found, marks}) => add(() => {
+      plans = found.filter(plan => marks[plan.project] === repoMark(plan.project))
+        .map(plan => item(plan.title || "Plan without a title", "plans", [plan.project],
+          "plan/" + plan.project + "/" + plan.id, [plan.project]));
+      planState = "done";
+    }), () => { planState = "failed"; tell(); });
+  }
+  function readTasks(project) {
+    missing.delete(project);
+    left += 1;
+    tell();
+    openTasks(project, "project").then(page => add(() => {
+      const shown = new Set(state.data.cards.flatMap(card => [card.key, ...card.aliases]));
+      tasks.push(...page.tasks.filter(task => !shown.has(task.work)).map(task => ({project, id: task.id,
+        item: item(task.title, "task", [task.label, project], "task/" + taskPath(project, task.id), [project], task.id, ...task.labels)})));
+    }), () => missing.add(project)).finally(() => { left -= 1; tell(); });
+  }
+  readPlans();
+  names.forEach(readTasks);
 }
 
 export function openFinder() {

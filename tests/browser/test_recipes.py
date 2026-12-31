@@ -159,6 +159,31 @@ def test_copy_a_recipe_change_a_stage_and_save_it(
     }
 
 
+def test_settings_errors_reopen_the_recipe_and_focus_its_stage(project: Path, tab: Any) -> None:
+    (project / ".wade.yml").write_text(RULES)
+    with (
+        CockpitServer(None, offline=True, quota=None) as ui,
+        browser(ui),
+        tab(ui, refusals=1) as web,
+    ):
+        web.get_by_role("button", name="Settings", exact=True).click()
+        web.get_by_role("button", name="Recipes", exact=True).click()
+        web.get_by_role("button", name="Edit recipe", exact=True).click()
+        web.locator("[data-stage=write] .flow-card").click()
+        repairs = web.locator("#flow-inspector").get_by_label("Maximum repairs")
+        repairs.fill("0")
+        web.get_by_role("button", name="Repository", exact=True).click()
+        web.get_by_role("button", name="Review changes").click()
+        error = web.locator(".setting-error").filter(has_text="max_repairs")
+        error.click()
+        expect(repairs).to_be_focused()
+        expect(repairs).to_have_value("0")
+        repairs.fill("2")
+        web.get_by_role("button", name="Review changes").click()
+        expect(web.locator(".settings-diff")).to_be_visible()
+        expect(error).to_have_count(0)
+
+
 def test_fix_a_recipe_that_the_project_refuses(
     project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
