@@ -17,6 +17,7 @@ from tests.integration.delivery_project import PR, fake_writer, git
 from tests.integration.test_delivery import CONFIG, SUBMIT, Host, change_base, invoke
 from wade.cli.main import app
 from wade.git import candidate
+from wade.git.repo import GitError
 from wade.models.continuity import PullRequestKey
 from wade.models.published import PullHealth
 from wade.models.recipe import ReviewChoice
@@ -465,6 +466,8 @@ def test_recreated_checkout_at_same_commit_does_not_inherit_cleanup(
     git(run.root, "worktree", "remove", str(run.checkout))
     git(run.root, "worktree", "add", str(run.checkout), run.branch)
     assert git(run.checkout, "rev-parse", "HEAD") == run.head
+    with pytest.raises(GitError, match="worktree or branch changed"):
+        candidate.inspect(run)
     site.host.prompt.reset_mock()
     assert invoke("cd", run.branch).strip() == str(run.checkout)
     assert "Select one checkout" in invoke("cd", "42", code=1)
@@ -832,26 +835,30 @@ def test_delivery_status_and_today_show_missing_review_offline(
     assert len(site.requests) == 1
 
 
-@pytest.mark.parametrize("who", ["absent", "me", "wrong/team", "invisible"])
-def test_required_reviewer_can_be_corrected_for_one_run(
-    site: GitHub, who: str, monkeypatch: pytest.MonkeyPatch
+def test_required_reviewers_can_be_corrected_for_one_run(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host = site.host
+    unavailable = ("absent", "me", "wrong/team", "invisible")
     settings = CONFIG.replace("project:\n", "project:\n  required_reviews: [pr_review]\n")
-    settings += f"\nrecipes:\n  defaults:\n    pr_review: {{reviewers: [{who}]}}\n"
+    settings += (
+        f"\nrecipes:\n  defaults:\n    pr_review: {{reviewers: [{', '.join(unavailable)}]}}\n"
+    )
     change_base(host, ".wade.yml", settings)
-    replacement = Mock(side_effect=["pat"])
+    replacement = Mock(side_effect=["pat", "bob", "example/dev", "pat"])
     monkeypatch.setattr(prompts, "input_prompt", replacement)
-    assert f"Cannot verify {who}" in invoke("implement", "42", "--recipe", "pr-only", "--preview")
+    preview = invoke("implement", "42", "--recipe", "pr-only", "--preview")
+    for who in unavailable:
+        assert f"Cannot verify {who}" in preview
     assert not records.history(host.root / ".git") and not site.requests
     host.prompt.assert_not_called()
     replacement.assert_not_called()
 
     fake_writer(host.root, monkeypatch, f"echo fix > fix.py\n{SUBMIT} > ../first\n")
     invoke("implement", "42", "--recipe", "pr-only")
-    assert host.saved().preview.recipe.pr_review.reviewers == ("pat",)
+    assert host.saved().preview.recipe.pr_review.reviewers == ("pat", "bob", "example/dev")
     [request] = site.requests
-    assert request["userLogins"] == ["pat"] and not request["teamSlugs"]
+    assert request["userLogins"] == ["pat", "bob"] and request["teamSlugs"] == ["example/dev"]
     assert (host.root / ".wade.yml").read_text() == settings
 
 
