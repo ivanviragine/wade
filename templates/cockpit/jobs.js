@@ -28,6 +28,8 @@ const unlisted = {
 };
 const followers = new Map();
 const observers = new Map();
+// Unsent answers belong only to this tab and this exact question.
+const answers = new Map();
 let jobs = [];
 let checked = "";
 let current = null;
@@ -60,10 +62,13 @@ function leave() {
 
 export const waits = job => Boolean(job.question || job.sign_in);
 const paused = job => job.state === "done" && job.unfinished;
-const status = job => waits(job) ? "Waiting for you" : job.live && phases[job.phase]
+const status = job => job.launch === "pending" ? "Waiting for launch approval"
+  : job.launch === "declined" ? "Launch declined"
+  : waits(job) ? "Waiting for you" : job.live && phases[job.phase]
   || (paused(job) ? "Paused" : states[job.state]);
 const tones = {interrupted: "amber", failed: "red", stopped: ""};
-const tone = job => waits(job) || paused(job) ? "amber" : tones[job.state] ?? "teal";
+const tone = job => job.launch === "declined" ? ""
+  : waits(job) || paused(job) ? "amber" : tones[job.state] ?? "teal";
 // Work can be shared, but an action on it belongs to its own repository. Elsewhere, only say that it runs.
 export const belongs = (job, at = scope()) => at.kind === "all" || (
   holds(job.projects, at) && job.projects.every(name => job.marks?.[name] && job.marks[name] === repoMark(name))
@@ -191,6 +196,12 @@ export function questionForm(job) {
       input.rows = 5;
       input.maxLength = 32000;
       input.setAttribute("aria-label", asked.text);
+      const draft = answers.get(job.id);
+      if (draft?.question === asked.id) input.value = draft.text;
+      input.oninput = () => {
+        if (input.value) answers.set(job.id, {question: asked.id, text: input.value});
+        else answers.delete(job.id);
+      };
       area.append(input);
       value = () => asked.optional || input.value.trim() ? {text: input.value} : input.focus();
     } else {
@@ -211,7 +222,9 @@ export function questionForm(job) {
       }, "Continue"),
       action("secondary", () => reply({approved: false}), "Cancel this action")));
   }
-  area.append(warnings, muted("Closing this panel keeps the question open."), output);
+  area.append(warnings, muted(asked.kind === "text"
+    ? "Hide the panel to keep your draft in this tab. Reloading clears it."
+    : "Hiding this panel keeps the question open."), output);
   return area;
 }
 
@@ -226,11 +239,15 @@ function commands(job) {
       action("secondary", () => { drawn.commands = null; showPanel(); }, "Keep running"));
   }, "Stop");
   if (job.can_finish) {
-    area.append(action(job.ready ? "primary" : "secondary", () => run("finish"), icon("check"),
-      job.ready ? "Finish session" : "Close session"));
+    area.append(action(job.ready ? "primary" : "secondary", () => run("finish"),
+      job.ready && icon("check"), job.ready ? "Finish session" : "Close session"));
   }
   area.append(stop);
-  return div("", area, output);
+  const hint = !job.terminal ? "" : !job.can_finish ? "Hide panel keeps the tool running."
+    : job.ready ? "Finish session closes the tool and lets WADE continue with its result."
+    : job.phase === "writing" ? "Close session ends the writer. Without a submission, WADE parks the work."
+    : "Close session ends the tool. Hide panel keeps it running.";
+  return div("", area, hint && muted(hint), output);
 }
 
 async function showTerminal(job) {
@@ -269,8 +286,11 @@ function toast(job) {
   const box = $("#toast");
   const close = action("close", hideToast, icon("close"));
   close.setAttribute("aria-label", "Dismiss");
-  box.replaceChildren(icon(job.state === "done" ? "check" : "close"), div("", el("strong", "", job.label + " · " + status(job)),
-    job.message && el("p", "prose muted", job.message)), close);
+  const declined = job.launch === "declined";
+  const title = declined ? status(job) : job.label + " · " + status(job);
+  const detail = declined ? job.subject + " · No worktree created." : job.message;
+  box.replaceChildren(declined ? "" : icon(job.state === "done" ? "check" : "close"),
+    div("", el("strong", "", title), detail && el("p", "prose muted", detail)), close);
   box.hidden = false;
   const fade = () => { clearTimeout(fading); fading = setTimeout(hideToast, 12_000); };
   box.onmouseenter = box.onfocusin = () => clearTimeout(fading);
@@ -307,7 +327,7 @@ function showPanel() {
     job.message && el("p", "callout prose", job.message),
     !job.live && action("primary", place ? visit : leave, place ? name : "Back to work"),
   ]);
-  redraw("commands", JSON.stringify([job.live, job.terminal, job.can_finish, job.ready]), $("#job-commands"),
+  redraw("commands", JSON.stringify([job.live, job.terminal, job.can_finish, job.ready, job.phase]), $("#job-commands"),
     () => [job.live && commands(job)]);
   redraw("steps", JSON.stringify(job.steps), $("#job-steps"), () => [job.steps.length > 0 && stepList(job.steps)]);
   redraw("notify", job.live && notify !== "none", $("#job-notify"), () => [job.live && notify !== "none" && notices()]);
@@ -347,6 +367,10 @@ export async function poll() {
     const watched = id => id === current || observers.has(id) || followers.has(id);
     unseen = [...unseen, ...ended.map(job => job.id).filter(id => !watched(id))].slice(-3);
     jobs = next;
+    for (const [id, draft] of answers) {
+      const job = jobById(id);
+      if (!job?.live || job.question?.id !== draft.question) answers.delete(id);
+    }
     failures = 0;
     showPanel();
     const over = ended.find(job => job.id === current);
@@ -424,10 +448,11 @@ function notices() {
     try { await request("page", {notify: on}); } catch { said.textContent = "Could not save this choice."; }
   }, "Notify me on this computer when an action needs me or ends"), said);
 }
-$("#job-close").replaceChildren(icon("close"));
 $("#job-close").onclick = leave;
 dialog.onclose = () => {
+  if (dialog.open) return;
   remember(null);
+  $("#job-question").replaceChildren();
   drawn = {strip: drawn.strip};
   dialog.classList.remove("with-terminal");
   screenPane.replaceChildren();

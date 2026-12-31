@@ -14,6 +14,7 @@ from wade.models.daily import (
     ActionKind,
     Daily,
     LocalWork,
+    PullFact,
     ReportLine,
     Standup,
     TaskFact,
@@ -359,6 +360,17 @@ def history_text(row: LocalWork) -> str:
     )
 
 
+def _pr_summary(pull: PullFact) -> str:
+    if pull.state not in ("draft", "ready"):
+        return pull.state
+    parts = ["ready for review" if pull.state == "ready" else "draft"]
+    if pull.checks in ("FAILURE", "ERROR"):
+        parts.append("CI failed")
+    if pull.decision == "CHANGES_REQUESTED" or pull.rejected:
+        parts.append("changes requested")
+    return " · ".join(parts)
+
+
 def standup(view: Daily, plans: tuple[str, ...]) -> Standup:
     entries = []
     for work in view.work:
@@ -409,7 +421,7 @@ def standup(view: Daily, plans: tuple[str, ...]) -> Standup:
                 parts.append(f"PR #{number} merged into {pull.base}{state}")
                 refs.append(pull.url)
             elif pull.author and pull.created_at.astimezone().date() == view.date:
-                parts.append(f"Opened PR #{number} for {pull.base} · now {pull.state}")
+                parts.append(f"Opened PR #{number} for {pull.base} · now {_pr_summary(pull)}")
                 refs.append(pull.url)
             elif pull.author and any(
                 row.delivery
@@ -418,7 +430,7 @@ def standup(view: Daily, plans: tuple[str, ...]) -> Standup:
                 and row.delivery.delivered.astimezone().date() == view.date
                 for row in work.local
             ):
-                parts.append(f"Updated PR #{number} for {pull.base} · now {pull.state}")
+                parts.append(f"Updated PR #{number} for {pull.base} · now {_pr_summary(pull)}")
                 refs.append(pull.url)
             submitted = [r for r in pull.reviews if r.submitted_at.astimezone().date() == view.date]
             mine = [r for r in submitted if r.by_viewer and not r.automated]

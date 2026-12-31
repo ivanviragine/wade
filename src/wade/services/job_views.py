@@ -273,6 +273,11 @@ def _view(job: Job, live: bool, about: tuple[str, ...] | None, *, full: bool) ->
     wrote = None
     if terminal and not (question or sign_in or ready):
         wrote = last_output(terminal.pid, terminal.id)
+    launch = None
+    if (question and question.kind == "confirm" and job.launch == "pending") or (
+        not live and job.state == "done" and job.launch == "declined"
+    ):
+        launch = job.launch
     source = job.request.source if isinstance(job.request, JobRequest) else None
     ask = job.request if isinstance(job.request, AskOperation) else None
     return JobView(
@@ -293,6 +298,7 @@ def _view(job: Job, live: bool, about: tuple[str, ...] | None, *, full: bool) ->
         else job.state
         if live or job.ended
         else "interrupted",
+        launch=launch,
         question=question,
         sign_in=sign_in,
         facts=job.facts if full or question else (),  # Nobody can approve what is not shown.

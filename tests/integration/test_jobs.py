@@ -34,6 +34,7 @@ from wade.models.job import Answer, Fact, Job, JobRequest, JobState, Question
 from wade.services import (
     approval,
     associations,
+    briefing,
     cockpit,
     cockpit_actions,
     cockpit_settings,
@@ -151,6 +152,7 @@ def test_browser_approves_a_task_and_finishes_its_writer(
         assert "wade/42" in asked["details"]
         # A page that never opened this action still gets what the question approves.
         [listed] = page.tab.post("/api/jobs", json={}).json()["jobs"]
+        assert listed["launch"] == "pending"
         assert listed["question"] and "Writer" in {fact["label"] for fact in listed["facts"]}
         config = host.root / ".wade.yml"
         rules = config.read_text()
@@ -215,6 +217,7 @@ def test_browser_decision_is_shared_with_the_cli_and_the_first_answer_stands(
 
     job = deliver(page, monkeypatch, act)
     assert job.state == "done" and "Ready for review" in job.message
+    assert job.launch is None
     assert host.saved().attempts[-1].round == 2
 
 
@@ -247,6 +250,9 @@ def test_declining_in_the_browser_creates_nothing(
         lambda job_id: page.answer(job_id, page.question(job_id)["id"], approved=False) and None,
     )
     assert job.state == "done" and "declined" in job.message
+    assert job.launch == page.job(job.id)["launch"] == "declined"
+    [event] = briefing.events((), job_views.recent("client").jobs, job.created, job.updated)
+    assert event.kind == "declined" and event.text == f"{job.label} declined"
     assert not host.mutations and not records.history(job.common)
 
 

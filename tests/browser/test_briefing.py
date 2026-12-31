@@ -141,6 +141,30 @@ def test_standup_display_and_copy_follow_the_repository(two_projects: None, tab:
         expect(view).to_contain_text("client release")
 
 
+def test_standup_keeps_failed_ci_and_requested_changes_in_the_copy(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    cli("repo", "add", "--as", "client")
+    pr = pull(title="Retry once", reviewDecision="CHANGES_REQUESTED")
+    pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "FAILURE"
+    github(monkeypatch, [pr])
+    with CockpitServer("client", offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        web.evaluate("""() => Object.defineProperty(navigator, "clipboard", {
+            value: {writeText: async text => window.copied = text}
+        })""")
+        view = web.locator("#view")
+        status = "ready for review · CI failed · changes requested"
+        expect(view.locator(".digest")).to_contain_text(status)
+        view.get_by_role("button", name="Copy", exact=True).click()
+        assert status in web.evaluate("window.copied")
+        view.get_by_role("button", name="View standup").click()
+        expect(view).to_contain_text(status)
+        web.evaluate("window.copied = null")
+        view.get_by_role("button", name="Copy update").click()
+        assert status in web.evaluate("window.copied")
+
+
 def test_someone_who_comes_back_sees_what_happened(
     project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

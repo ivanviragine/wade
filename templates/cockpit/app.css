@@ -487,6 +487,9 @@ dl {margin:10px 0 0; font-size:13px}
 dt {color:var(--muted); margin-top:10px}
 dd {margin:1px 0 0; white-space:pre-wrap; overflow-wrap:anywhere}
 .sheet-head {position:sticky; top:0; background:var(--panel); padding:16px 24px; border-bottom:1px solid var(--line)}
+#job .sheet-head {padding:10px 18px; gap:14px}
+#job-kind {flex:1; overflow-wrap:anywhere}
+#job .sheet-head button {margin:0; min-height:36px; white-space:nowrap}
 .close {width:34px; height:34px; border-radius:8px}
 .close:hover {background:var(--hover)}
 #job-body {padding:22px 26px 42px}

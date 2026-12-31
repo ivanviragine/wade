@@ -12,7 +12,7 @@ const tipLooks = {quiet: ["time", "amber"], unblocked: ["unlock", "teal"], overl
 const eventLooks = {
   merged: ["merge", "violet"], closed: ["close", ""], opened: ["pr", "blue"], approved: ["check", "teal"],
   changes: ["review", "amber"], commented: ["review", "blue"], finished: ["check", "teal"], paused: ["pause", "amber"],
-  failed: ["fail", "red"], unblocked: ["unlock", "teal"],
+  declined: ["close", ""], failed: ["fail", "red"], unblocked: ["unlock", "teal"],
 };
 // They stay in place while a new answer changes what is in them.
 const summary = el("section", "panel away");

@@ -218,6 +218,7 @@ def test_manual_work_from_park_to_browser_pr_task_and_standup(
     assert report["plans"] == ["Reproduce with two workers"]
     [line] = report["observed"]
     assert "PAY-142" in line["text"] and "working diff" in line["text"]
+    assert "ready for review" in line["text"] and "CI failed" not in line["text"]
     assert f"{ORIGIN}/pull/107" in line["evidence"]
     for format_name in ("markdown", "plain", "slack", "json"):
         assert "PAY-142" in cli("standup", "--format", format_name)
@@ -449,6 +450,19 @@ def test_submitted_summary_counts_even_with_replies_and_flags_partial_comment_ev
     assert "Reviewed client #107" in report and "Reviewed client #109" in report
     assert "#108" not in report and "partial comments" in report
     assert "PRIVATE REVIEW" not in files()
+
+
+def test_standup_distinguishes_a_draft_from_review_readiness(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", ORIGIN)
+    cli("repo", "add", "--as", "client")
+    draft = pull(isDraft=True)
+    draft["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "ERROR"
+    github(monkeypatch, [draft])
+    [entry] = result("standup")["observed"]
+    assert "draft · CI failed" in entry["text"]
+    assert "ready" not in entry["text"]
 
 
 def test_standup_attributes_reachable_history_to_the_pr_containing_each_commit(

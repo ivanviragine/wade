@@ -3,7 +3,7 @@ import {request} from "./api.js";
 import {
   action, area, check, countOf, div, el, field, heading, icon, link, muted, select, sentence, span, status, subhead, tag, textField, when,
 } from "./dom.js";
-import {away, describe, jobButton, jobById, running, runningTag} from "./jobs.js";
+import {away, describe, jobButton, jobById, jobsFor, running, runningTag, waits} from "./jobs.js";
 import {assigneeField, assignmentDraft, begin, hold, launcher, load, userIds} from "./launch.js";
 import {swap} from "./place.js";
 import {prose} from "./rich.js";
@@ -406,7 +406,8 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target,
   // Offer nothing else while an action already works on this task.
   const inProgress = job => [
     div("between", el("h2", "", away(job) ? "WADE is working on it" : job.label), runningTag(job)),
-    muted("WADE is already working on this task."), div("actions", jobButton(job, "primary", "Open", icon("arrow"))),
+    !away(job) && !waits(job) && muted("WADE is already working on this task."),
+    div("actions", jobButton(job, "primary", "Open", icon("arrow"))),
   ];
   const idle = () => {
     if (busy || (target && status)) return [
@@ -426,10 +427,14 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target,
   let live;
   update = () => {
     const job = running({key: task.work});
-    const now = JSON.stringify([job?.id, job && describe(job)]);
+    const latest = !job && task.work && jobsFor({key: task.work}).find(item =>
+      item.project === project && !away(item) && item.marks?.[project] === repoMark(project));
+    const declined = latest?.launch === "declined" && !busy;
+    const now = JSON.stringify([job?.id, job && describe(job), declined]);
     if (now === live) return;
     live = now;
-    next.replaceChildren(...job ? inProgress(job) : idle());
+    next.replaceChildren(...(job ? inProgress(job) : idle()).filter(Boolean));
+    if (declined) next.append(muted("Last launch declined. No worktree created."));
   };
   update();
   const delay = div("panel panel-body");

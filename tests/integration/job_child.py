@@ -37,9 +37,11 @@ finally:
 
 
 def perform(_: JobRequest) -> str:
-    if action == "ask":
+    if action in ("ask", "ask_twice"):
         prompts.note("Some context")
         text = prompts.input_prompt("What should it do?")
+        if action == "ask_twice":
+            text = prompts.input_prompt("What should it do?")
         Path(folder, "answer").write_text(text)
     elif action == "panel":
         shield = [sys.executable, "-I", "-m", "wade.utils.hangup"]
