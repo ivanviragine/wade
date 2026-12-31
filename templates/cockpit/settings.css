@@ -91,6 +91,12 @@
 .recipe-bar > :first-child {flex:1 1 445px}
 .recipe-bar .secondary {height:40px}
 .settings-feedback.problem .text-button {margin-top:8px}
+.setting-error {width:100%; justify-content:space-between; flex-wrap:wrap; color:inherit}
+.setting-error span {display:flex; align-items:center; gap:6px; color:var(--teal)}
+.draft-row,.ownership-note {flex-wrap:wrap; gap:10px}
+.draft-row .actions,.draft-row .text-button,.ownership-note .text-button {margin:0}
+.ownership-note {margin-bottom:10px; font-size:14px}
+#find-note .text-button {display:inline; margin:0}
 .flow-conditions {display:grid; gap:15px 20px; grid-template-columns:repeat(3,minmax(0,1fr))}
 .flow-conditions .combo {width:100%}
 .settings-content p:empty,.flow-result:empty {display:none}

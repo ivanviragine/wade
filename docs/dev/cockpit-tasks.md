@@ -29,52 +29,36 @@ proposed acceptance checks. Keep the existing approval steps in every flow.
   still asks for confirmation. The browser test checks that reopening
   reconnects to the same terminal.
 
-### Next — find work and recover from interruptions
+### Find work and recover from interruptions
 
-- [ ] **Show results as repositories respond.** In Tasks, hold one of four
-  responses. Three succeeded but no rows appeared until the fourth arrived.
-  Show available rows and “3 of 4 repositories loaded”. In a separate run,
-  **Try again** on one failure reread all four. Retry only that repository.
-  Keep filters and keyboard focus stable and ignore late results from an
-  older view. Exercise both cases in `test_starting.py`.
-- [ ] **Explain why a task is hidden.** With four tasks owned by others,
-  searching for their exact ID and then using **Clear filters** left
-  “0 of 4 tasks” and “None of these tasks match.” Show how many the
-  ownership choice hides and offer a way to view them in this scope.
-  Preserve the saved ownership preference unless explicitly changed.
-  Distinguish an empty tracker from a partial list or a failed read.
-- [ ] **Recognize a pasted PR link in Find.** With PR #17 visible in Today,
-  pasting `https://github.com/acme/api/pull/17` offered four “Open task”
-  rows using the entire URL as an ID. Rank the matching visible PR first
-  by host, repository and number. Test another repository with the same
-  number. Preserve exact task IDs, including slashes and leading zeros.
-  A pasted link alone must never widen the view or start work.
-- [ ] **Tell the developer when Find is incomplete.** Fail the plans
-  request and search for a plan by title. Only **Ask WADE** appeared.
-  Announce that plans are unavailable, retain the query and usable results,
-  and let the developer retry. Keep a successful search with no matches
-  distinct from a failed source. See `find.js` and `test_starting.py`.
-- [ ] **Keep the task ID visible from list to launch.** Open Markdown task
-  #42. Its ID disappears from the detail header and returns at approval.
-  Show the exact label beside the repository even without a tracker URL.
-  Make the ID copyable and keep linked tasks clickable. Check two tasks
-  with the same title and different IDs in `tasks.js`.
-- [ ] **Make unfinished task and plan drafts discoverable.** Type a brief,
-  leave the form and return to Plans. “No plans yet” appears, but **New
-  plan** restores the brief. **New task** also reopens a hidden draft.
-  Offer **Resume draft** and **Discard** on the appropriate list, identify
-  the destination and explain the draft lives in this tab. Check that a
-  repository switch cannot move or reveal another repository’s text.
-- [ ] **Take settings errors to the field.** Enter an excessive check
-  timeout under Repository, switch to Task tracker and review changes.
-  The error appears above the tracker with the invalid field out of view.
-  Link each error to its section and focus the affected input. Retain
-  the other edits and clear the error after successful validation.
-- [ ] **Update setup guidance as the draft changes.** On a new checkout,
-  enter a command in **Code checks**. “No check commands” still appears
-  under **What WADE found**. Separate initial detection from the current
-  draft and link unresolved warnings to the relevant fields. Verify that
-  adding and clearing a command updates the guidance before saving.
+- [x] **Show results as repositories respond.** Tasks shows the loaded
+  count while another tracker is slow. Each failed repository has its own
+  retry. Keep the filters and focused row on a refresh and ignore late
+  results after a view change.
+- [x] **Explain why a task is hidden.** Show how many matching tasks the
+  ownership preference hides. **Show all owners here** reveals them without
+  writing a new preference. Distinguish a failed or incomplete read from
+  an empty tracker.
+- [x] **Recognize a pasted PR link in Find.** Match an observed PR by host,
+  repository and number in the current view, including links to its files.
+  Leave exact task IDs such as `part/007` intact.
+- [x] **Tell the developer when Find is incomplete.** Keep the query and
+  usable results while retrying failed plan or task sources. Show a
+  separate message when the search succeeds without a match.
+- [x] **Keep the task ID visible from list to launch.** Show the tracker
+  label alongside the repository, link it when a URL exists and provide
+  **Copy ID** even for local Markdown tasks with identical titles.
+- [x] **Make unfinished task and plan drafts discoverable.** **Resume draft**
+  and **Discard** appear in the appropriate list with the destination.
+  Drafts stay in the tab and follow their registration. Switching between
+  two repositories keeps the two sets of edits separate.
+- [x] **Take settings errors to the field.** Path-based validation errors
+  open the relevant section, including closed groups and recipe stages.
+  Keep the rest of the draft when returning to the affected control.
+- [x] **Update setup guidance as the draft changes.** Keep the initial check
+  detection separate from the current draft. Update the check count
+  immediately when typing or clearing commands. Link to the controls for
+  checks, the tracker and a missing tool.
 
 ### Layout and keyboard access
 

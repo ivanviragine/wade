@@ -15,6 +15,7 @@ from crossby.models.ai import AIToolID
 from crossby.models.usage import AccountUsage, QuotaWindow, UsageStatus
 from playwright.sync_api import Route, expect
 
+from tests.browser import test_projects
 from tests.browser.test_briefing import show
 from tests.browser.test_workflow import work_through
 from tests.integration import test_daily, test_delivery_status
@@ -26,6 +27,7 @@ from wade.services import personal, repo_groups, usage_alerts
 from wade.services.cockpit_server import CockpitServer
 
 project = test_daily.project
+repos = test_projects.repos
 
 
 def test_a_start_shows_who_does_what_and_who_is_nearly_out(
@@ -84,10 +86,12 @@ def test_tasks_of_every_repository_and_one_choice_for_all_pages(
         (folder / "notes.txt").write_text("Loose edits")
     github(monkeypatch, [])
     broken = ["twin"]
+    calls: list[str] = []
 
     def answer(route: Route) -> None:
         asked = json.loads(route.request.post_data or "")
         name = asked["project"]
+        calls.append(name)
         if name in broken:
             return route.fulfill(status=400, json={"message": "Sign in to its tracker."})
         row = {"id": "7", "label": "#7", "title": f"Fix the {name}", "state": "open", "labels": []}
@@ -112,8 +116,10 @@ def test_tasks_of_every_repository_and_one_choice_for_all_pages(
         expect(web.locator("#view")).to_contain_text("twin · Sign in to its tracker.")
         expect(web.get_by_label("Open by ID")).to_have_count(0)
         broken.clear()
+        calls.clear()
         web.get_by_role("button", name="Try again").click()
         expect(rows).to_have_count(2)
+        assert calls == ["twin"]
         expect(rows.first).to_contain_text("Fix the twin")  # Changed last.
 
         show(web, "client")
@@ -132,6 +138,67 @@ def test_tasks_of_every_repository_and_one_choice_for_all_pages(
         expect(web.locator(".work")).to_have_count(1)
         web.evaluate("location.hash = '#/new-task'")
         expect(web.locator("#view").get_by_label("Repository")).to_have_value("client")
+
+
+def test_tasks_arrive_independently_and_late_pages_stay_in_their_view(
+    repos: None, tab: Any
+) -> None:
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        expect(web.locator("#fresh")).to_contain_text("Updated")
+        # Hold one response until the developer has started using the other three.
+        web.evaluate("""() => {
+          const real = window.fetch;
+          window.fetch = async (path, options) => {
+            if (!path.endsWith("/api/tasks")) return real(path, options);
+            const {project, state} = JSON.parse(options.body);
+            if (project === "web") await new Promise(resolve => window.release = resolve);
+            const row = {id:"007", label:"#007", title: project + " " + state, state, labels:[]};
+            return Response.json({project, tracker:"Demo", tasks:[row], more:false});
+          };
+        }""")
+        web.get_by_role("button", name="Tasks", exact=True).click()
+        view = web.locator("#view")
+        rows = view.locator(".task-line")
+        expect(view).to_contain_text("3 of 4 repositories loaded")
+        expect(rows).to_have_count(3)
+        search = web.get_by_label("Filter this list")
+        search.fill("007")
+        web.evaluate("window.release()")
+        expect(rows).to_have_count(4)
+        expect(search).to_be_focused()
+        expect(search).to_have_value("007")
+        web.get_by_label("Show", exact=True).select_option("closed")
+        expect(view).to_contain_text("3 of 4 repositories loaded")
+        show(web, "api")
+        expect(rows).to_have_count(1)
+        web.evaluate("window.release()")
+        expect(rows).to_have_count(1)
+        expect(rows).to_contain_text("api open")
+
+
+def test_find_opens_only_the_matching_visible_pull_request(repos: None, tab: Any) -> None:
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        test_projects.quiet(web)
+        expect(web.locator("#fresh")).to_contain_text("Updated")
+        web.keyboard.press("/")
+        search = web.get_by_label("Find anything")
+        selected = web.locator("#finder [aria-selected=true]")
+        for address in (
+            "https://example.org/acme/api/pull/17",
+            "https://github.com/acme/web/pull/17",
+        ):
+            search.fill(address)
+            expect(selected).to_have_count(0)
+        search.fill("https://github.com/acme/api/pull/17/files#diff-abc")
+        expect(selected).to_contain_text(test_projects.TITLES["api"])
+        search.press("Escape")
+        show(web, "web")
+        web.keyboard.press("/")
+        search.fill("https://github.com/acme/api/pull/17")
+        expect(web.locator("#find-note")).to_contain_text("No matching work")
+        expect(selected).to_have_count(0)
+        search.fill("part/007")
+        expect(selected).to_contain_text("Open task part/007")
 
 
 CLOCK = "new Date('2026-12-24T10:00:00Z').toLocaleTimeString([], {timeStyle: 'short'})"
@@ -187,6 +254,14 @@ def test_anything_is_a_few_keys_away(
             expect(web.get_by_label("Find anything")).to_have_value("")
             web.keyboard.type("old pl")
             expect(option).to_contain_text("Ask WADE: old pl")
+            expect(box).to_contain_text("Plans unavailable")
+            plans.pop()
+            box.get_by_role("button", name="Try again").click()
+            expect(option).to_contain_text("Old plan")
+            expect(web.get_by_label("Find anything")).to_have_value("old pl")
+            expect(box).not_to_contain_text("Plans unavailable")
+            web.get_by_label("Find anything").fill("unknown plan title")
+            expect(box).to_contain_text("No matching work in this view")
             web.get_by_label("Find anything").fill("")
             web.keyboard.type("new ta")
             web.keyboard.press("Enter")

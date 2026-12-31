@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shlex
 import sys
 import threading
@@ -618,6 +619,26 @@ def test_ask_ask_and_answer_it_in_the_page(
     assert "before lunch?" in asked and "ask --json" in asked and "opus" in asked
 
 
+def test_task_id_survives_duplicate_titles_and_has_a_copy_action(
+    host: Host, page: Api, tab: Any
+) -> None:
+    file = host.root / "ISSUES.md"
+    file.write_text(file.read_text() + "\n## #77 Duplicate retries\n\nOther task.\n")
+    with tab(page.server) as web:
+        web.evaluate("""() => Object.defineProperty(navigator, "clipboard", {
+            value: {writeText: async text => window.copied = text}
+        })""")
+        for number in ("42", "77"):
+            web.get_by_role("button", name="Tasks", exact=True).click()
+            rows = web.locator(".task-line").filter(has_text="Duplicate retries")
+            expect(rows).to_have_count(2)
+            rows.filter(has_text="#" + number).locator(".work").click()
+            header = web.locator(".work-head")
+            expect(header).to_contain_text("#" + number)
+            header.get_by_role("button", name="Copy ID").click()
+            assert web.evaluate("window.copied") == number
+
+
 def test_snooze_and_restore_a_subtask(host: Host, page: Api, tab: Any) -> None:
     file = host.root / "ISSUES.md"
     file.write_text(file.read_text() + "\n## #77 Smaller retry\n\n<!-- wade\nparent: 42\n-->\n")
@@ -812,6 +833,14 @@ def test_set_up_a_new_checkout_in_settings(
             expect(found).to_contain_text("The supported tool installed here")
             expect(found).to_contain_text("No check commands")
             expect(found).to_contain_text("GitHub Issues")
+            checks = web.get_by_label("Code checks", exact=True)
+            found.get_by_role("button", name="Add a check").click()
+            expect(checks).to_be_focused()
+            checks.fill("./scripts/test.sh")
+            expect(found).to_contain_text("1 code check")
+            expect(found).not_to_contain_text("No check commands")
+            checks.fill("")
+            expect(found).to_contain_text("No check commands")
             problem = web.locator(".settings-feedback.problem")
             nav = web.locator("[data-page=settings]")
             expect(nav).to_have_accessible_description("")
@@ -820,9 +849,14 @@ def test_set_up_a_new_checkout_in_settings(
             web.get_by_role("button", name="Tasks", exact=True).click()
             expect(nav).to_have_accessible_description("Unsaved changes")
             nav.click()
+            web.get_by_role("button", name="Task tracker", exact=True).click()
             web.get_by_role("button", name="Review changes").click()
             expect(problem).to_contain_text("Check timeout — This should be less than or equal to")
-            web.get_by_label("Check timeout in seconds").fill("")
+            problem.get_by_role("button", name=re.compile("Check timeout")).click()
+            timeout = web.get_by_label("Check timeout in seconds")
+            expect(timeout).to_be_focused()
+            expect(timeout).to_have_value("999999999999")
+            timeout.fill("")
             expect(nav).to_have_accessible_description("")
             base = web.get_by_label("Base branch")
             expect(base.locator("option[value='main']")).to_have_count(1)

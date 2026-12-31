@@ -105,21 +105,26 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     input.onchange = () => change(input.checked);
     return el("label","check-line", input, title);
   }
-  const text = (path, example="") => field(get(...path), example, v => set(path,v.trim() || undefined));
+  const setting = (path, input) => {
+    input.dataset.setting = path.join(".");
+    return input;
+  };
+  const text = (path, example="") => setting(path, field(get(...path), example, v => set(path,v.trim() || undefined)));
   const count = (path, example, most) => {
     const input = field(get(...path),example, v => set(path,v ? Number(v) : undefined),"number");
     if (most) input.max = most;
-    return input;
+    return setting(path, input);
   };
   const list = (path, placeholder, lines=false) => {
     const sep = lines ? "\n" : ",";
-    return field((get(...path) || []).join(lines ? sep : ", "), placeholder, v => {
+    return setting(path, field((get(...path) || []).join(lines ? sep : ", "), placeholder, v => {
       const items = split(v, sep);
-      set(path, items.length ? items : undefined);
-    },lines ? "lines" : "text");
+      const initial = read(info.config.settings, path);
+      set(path, items.length || initial?.length === 0 ? items : undefined);
+    },lines ? "lines" : "text"));
   };
   const recipes = createRecipes({
-    get, set, select, field, label, pair, panel, count, hint, ask, notify, perform, errorText,
+    get, set, setting, select, field, label, pair, panel, count, hint, ask, notify, perform, errorText,
     info:() => info, draft:unsaved, alias:() => project.alias, offline:() => offline,
     redraw:() => showSection(), go:name => { section = name; showSection(); },
   });
@@ -143,6 +148,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     } else row[last] = value;
     showState();
     recipes.changed();
+    if (path.join(".") === "checks.code") updateChecks();
   }
   function showState() {
     if (!draft) return;
@@ -163,6 +169,46 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     return e.message === "link" ? "Reopen the current private link from your WADE terminal."
       : e.message === "unavailable" ? "Could not verify these settings. Refresh and check the checkout."
       : e.message.split("\n").map(explain).join("\n");
+  }
+  function focusSetting(key, destination) {
+    const [group, name] = key.split(".");
+    if (group === "recipes") recipes.locate(key);
+    if (group === "models" && info.config.tools.some(item => item.tool === name)) tool = name;
+    if (section !== destination || group === "recipes" || group === "models") {
+      section = destination;
+      showSection(true);
+    }
+    const choices = [...content.querySelectorAll("[data-setting]")];
+    const target = choices.find(node => node.dataset.setting === key)
+      || choices.find(node => node.dataset.setting.startsWith(key + "."));
+    const controls = "input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled)";
+    const input = target?.matches(controls) ? target : target?.querySelector(controls);
+    if (!input) {
+      const heading = content.querySelector("h2");
+      if (heading) {
+        heading.tabIndex = -1;
+        heading.focus();
+      }
+      return;
+    }
+    for (let node = input.parentElement; node; node = node.parentElement) {
+      if (node.tagName === "DETAILS") node.open = true;
+    }
+    input.focus({preventScroll:true});
+    input.scrollIntoView({block:"center"});
+  }
+  function validation(error) {
+    notify(errorText(error), true);
+    if (!error.message?.startsWith("Invalid .wade.yml\n")) return;
+    message.replaceChildren(...error.message.split("\n").map(line => {
+      const path = line.split(" — ")[0].replace(/\.\d+$/, "");
+      const [group, name] = path.split(".");
+      const destination = {project:"project", checks:"project", recipes:"recipes", ai:"models", models:"models",
+        provider:["status_aliases","status_rules"].includes(name) ? "statuses" : "tracker"}[group];
+      if (!destination || !line.includes(" — ")) return div("", line);
+      return action("text-button setting-error", () => focusSetting(path, destination),
+        explain(line), span("", "Go to " + sections[destination][0], icon("arrow")));
+    }));
   }
   function changing() {
     return !busy && (!dirty() || window.confirm("Discard unsaved settings?"));
@@ -291,7 +337,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     try {
       await operation();
     } catch (e) {
-      notify(errorText(e),true);
+      validation(e);
       message.scrollIntoView({block:"nearest"});
     } finally {
       busy = false;
@@ -355,36 +401,46 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
   }
 
   const reviewLabels = {plan_review:"Plan review", implementation_review:"Implementation review", pr_review:"PR review"};
-  // A new project starts from what WADE found here. Say what that was, and what is missing.
+  // Keep the initial detection separate from the checks in the editable draft.
+  function checksLine() {
+    const checks = get("checks","code") || [];
+    return el("li", "draft-checks" + (checks.length ? "" : " missing"), icon(checks.length ? "check" : "fail"),
+      div("", el("strong", "", checks.length ? checks.length + (checks.length === 1 ? " code check" : " code checks") : "No check commands"),
+        muted(checks.length ? "In your current draft." : "Add a test or lint command so WADE can check the code before publishing."),
+        action("text-button", () => focusSetting("checks.code","project"), checks.length ? "Edit checks" : "Add a check")));
+  }
+  function updateChecks() {
+    content.querySelector(".draft-checks")?.replaceWith(checksLine());
+  }
   function starting() {
     if (info.config.existing) return [];
     const found = info.config.tools.filter(t => t.installed).map(t => tools[t.tool] || t.tool);
-    const picked = info.config.settings.ai?.default_tool || info.layers.effective?.tool;
-    const checks = info.config.settings.checks?.code || [];
-    const tracker = info.config.settings.provider?.name;
-    const line = (good, title, detail) => el("li", good ? "" : "missing", icon(good ? "check" : "fail"),
-      div("", el("strong", "", title), muted(detail)));
-    return [panel("What WADE found", "These are suggestions. Nothing is saved until you review and approve them.",
+    const picked = info.layers.checkout.assistant?.tool || currentTool() || info.layers.everywhere.assistant?.tool;
+    const name = tools[picked] || picked;
+    const installed = found.includes(name);
+    const initial = info.config.settings.checks?.code || [];
+    const detected = initial.length ? "Detected in the repository docs · " + initial.join(", ")
+      : "WADE found no check commands in the repository docs.";
+    return [panel("Setup draft", detected + " Review and approve your choices before saving.",
       el("ul", "found",
-        picked ? line(found.includes(tools[picked] || picked), tools[picked] || picked,
-          !info.config.settings.ai?.default_tool ? "Inherited from " + info.layers.source + " defaults. Check Personal defaults to change it." :
-          found.length > 1
-            ? "Picked from " + found.join(", ") + ". Change it under AI & models." : "The supported tool installed here.")
-          : line(false, "No supported tool", "Install one, or choose it under AI & models."),
-        checks.length ? line(true, checks.join(", "), "Your repository's docs name " + (checks.length > 1 ? "these scripts." : "this script."))
-          : line(false, "No check commands", "Add your test or lint command below. Without one, WADE can't check the code before publishing it."),
-        line(true, trackers[tracker] || "GitHub Issues", tracker === "markdown" ? "This repository has an ISSUES.md file."
-          : "The default. Change it under Task tracker.")))];
+        el("li", installed ? "" : "missing", icon(installed ? "check" : "fail"),
+          div("", el("strong", "", name || "No supported tool"),
+            muted(installed ? found.length > 1 ? "Installed tools · " + found.join(", ") : "The supported tool installed here."
+              : "Install a supported tool or choose another one."),
+            !installed && action("text-button", () => focusSetting("ai.default_tool","models"), "Choose a tool"))),
+        checksLine(),
+        el("li", "", icon("task"), div("", el("strong", "", trackers[provider()]),
+          action("text-button", () => focusSetting("provider.name","tracker"), "Change tracker")))))];
   }
   function general() {
     return [
       ...(guide ? [] : starting()),
       panel("Repository defaults",
         "Delivery uses the committed settings on the target branch. A new repository can start with a locally confirmed setup.",
-        pair(label("Base branch",combo(info.branches,get("project","base_branch"),
+        pair(label("Base branch",setting(["project","base_branch"],combo(info.branches,get("project","base_branch"),
             value => set(["project","base_branch"],value || undefined),
             {blank:info.config.default_branch ? "Default · " + info.config.default_branch : "Repository default",
-              hint:"Branch name", other:"Other branch…"}),
+              hint:"Branch name", other:"Other branch…"})),
             "Use a shared integration branch to collect several PRs."),
           label("Check timeout in seconds",count(["checks","timeout_seconds"],"900",86400),
             "Applies to each check command. One day at most."))),
@@ -470,7 +526,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
 
   function trackerPage() {
     const rows = [panel("Task tracker","Choose the source for this repository's tasks. Pull requests still use GitHub.",
-      label("Provider",select(trackers,provider(),changeProvider)),providerWarning())];
+      label("Provider",setting(["provider","name"],select(trackers,provider(),changeProvider))),providerWarning())];
     if (!offline) {
       const access = action("secondary",() => perform("Checking GitHub…",async () => {
         github = await ask("check_github",{revision:info.config.revision});
@@ -571,7 +627,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
         };
         if (manual) {
           const entry = field(get(...path),"Enter ID",update);
-          return label(caption + (key === "space_id" ? " ID (optional)" : " ID"),entry);
+          return label(caption + (key === "space_id" ? " ID (optional)" : " ID"),setting(path,entry));
         }
         if (!lookup[group]?.length) return null;
         const names = Object.fromEntries(lookup[group].map(item =>
@@ -586,7 +642,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
         }, caption);
         // Numeric ClickUp IDs sort before a blank key in JS objects.
         control.prepend([...control.options].find(opt => !opt.value));
-        return label(caption,control);
+        return label(caption,setting(path,control));
       }
       rows.push(panel("ClickUp list", manual ? "Enter the workspace and list IDs. The space ID is optional." :
           "Select a workspace, then a space to see its lists.",
@@ -687,7 +743,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
             else control.placeholder = now;
           }
         });
-        const first = native(values?.[0],defaults(key)[0],aliases.move,title + " destination");
+        const first = setting(path,native(values?.[0],defaults(key)[0],aliases.move,title + " destination"));
         return div("form-row",span("field-name",title),cell("Destination",first),cell("Also recognize",aliases.box));
       });
       panels.push(panel("Status mapping",
@@ -721,10 +777,11 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
           if (name && !get(...path)) set(path,{mode:"suggest"});
           set(dest,name || undefined);
         },title + " status");
+        setting(dest, target);
         target.dataset.stage = stage;
         target.firstChild.disabled = mode === "off";
       }
-      actions.push(div("form-row",span("field-name",title),cell("Action",picker),cell("Destination",target)));
+      actions.push(div("form-row",span("field-name",title),cell("Action",setting([...path,"mode"],picker)),cell("Destination",target)));
     }
     panels.push(panel("Status updates",
       mapped ? "Choose when to suggest or apply a move. Override a destination here for a single event." :
@@ -827,13 +884,14 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
       const [models, efforts] = modelEffort(info.choices[tool],get(...path) || {},change => {
         for (const [key,value] of Object.entries(change)) set([...path,key],value || undefined);
       },{model:title + " model", effort:title + " effort"});
-      return div("form-row",span("field-name",title),cell("Model",models),cell("Effort",efforts));
+      return div("form-row",span("field-name",title),cell("Model",setting([...path,"model"],models)),
+        cell("Effort",setting([...path,"effort"],efforts)));
     }
     return [
       panel("Default AI tool","Recipes can override this choice for individual roles.",
         info.layers.source === "local" && hint("Your checkout override takes precedence here. Other developers use their own defaults."),
         info.layers.source === "global" && !currentTool() && hint("Using " + tools[info.layers.effective.tool] + " from global defaults. Other developers use their own defaults."),
-        label("Repository default",selectDefault)),
+        label("Repository default",setting(["ai","default_tool"],selectDefault))),
       panel("Models by complexity",
         "Edit any tool your recipes use. Leave a value blank to let the tool decide.",
         div("model-bar",label("Editing models for",select(names,tool,v => {tool=v; showSection();})), fill),

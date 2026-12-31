@@ -821,6 +821,51 @@ def test_pages_follow_a_project_whose_repositories_change(repos: None, tab: Any)
         expect(view).to_contain_text("Later has no repositories yet")
 
 
+def test_task_and_plan_drafts_stay_with_their_repository(repos: None, tab: Any) -> None:
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        quiet(web)
+        expect(web.locator("#fresh")).to_contain_text("Updated")
+
+        def plans(route: Route) -> None:
+            request = route.request.post_data_json
+            if request["action"] == "list":
+                return route.fulfill(json={"plans": [], "marks": {}})
+            route.fulfill(json={"project": request["project"], "recipes": [], "branches": []})
+
+        web.route("**/api/plans", plans)
+        web.on("dialog", lambda dialog: dialog.accept())
+        view = web.locator("#view")
+        for kind, label in (("task", "Title"), ("plan", "What should this accomplish?")):
+            show(web, "api")
+            listing = web.get_by_role("button", name=kind.title() + "s", exact=True)
+            listing.click()
+            view.get_by_role("button", name="New " + kind).click()
+            field = view.get_by_label(label, exact=True)
+            field.fill("First draft")
+            show(web, "web")
+            expect(field).to_have_value("")
+            listing.click()
+            expect(view.locator(".draft-row")).to_have_count(0)
+            view.get_by_role("button", name="New " + kind).click()
+            field.fill("Second draft")
+            listing.click()
+            show(web, "api")
+            row = view.locator(".draft-row")
+            expect(row).to_have_count(1)
+            expect(row).to_contain_text("api")
+            if kind == "plan":
+                expect(view).to_contain_text("No saved plans yet")
+            row.get_by_role("button", name="Resume draft").click()
+            expect(field).to_have_value("First draft")
+            listing.click()
+            row.get_by_role("button", name="Discard").click()
+            expect(row).to_have_count(0)
+            show(web, "web")
+            row.get_by_role("button", name="Resume draft").click()
+            expect(field).to_have_value("Second draft")
+            field.fill("")
+
+
 def test_a_late_form_never_fills_a_choice_that_was_cleared(repos: None, tab: Any) -> None:
     with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
         quiet(web)
@@ -1209,6 +1254,13 @@ def test_tasks_ownership_is_personal_across_launches_and_does_not_change_today(
         expect(titles).to_have_text(["Assigned only", "Both roles"])
         owner.select_option(label="Created by me")
         expect(titles).to_have_text(["Created only", "Both roles", "Open seat"])
+        web.get_by_label("Filter this list").fill("Assigned only")
+        expect(web.locator("#view")).to_contain_text("Ownership hides 1 matching task")
+        web.get_by_role("button", name="Show all owners here").click()
+        expect(titles).to_have_text(["Assigned only"])
+        expect(owner).to_have_value("created")
+        web.get_by_role("button", name="Use saved ownership").click()
+        expect(titles).to_have_count(0)
         web.get_by_label("Filter this list").fill("Both")
         expect(titles).to_have_text(["Both roles"])
         web.get_by_role("button", name="Clear filters").click()

@@ -123,7 +123,7 @@ export function createRecipes(kit) {
         set(property(name), items.length || usual.length ? items : undefined);
         input.placeholder = hintFor(get(...property(name)));
       });
-      return label(title, input);
+      return label(title, kit.setting(property(name), input));
     };
     const options = [];
     if (runner === "github") options.push(listed("bots", "Bots", "Bot names"), listed("reviewers", "Reviewers", "People or teams"));
@@ -493,6 +493,16 @@ export function createRecipes(kit) {
 
   return {
     page, changed,
+    // Open the editor at the stage owning a validation error, preserving the draft.
+    locate(path) {
+      const [, group, name, field] = path.split(".");
+      const selected = group === "defaults" ? "" : group === "definitions" ? name : recipe;
+      if (selected && !names().includes(selected)) return;
+      editing = true;
+      choose(selected);
+      if (!recipe || group !== "definitions") return;
+      open = Object.keys(forms).find(key => editable(key) && forms[key].keys.includes(field)) || null;
+    },
     // Back from another page. An answer to the last visit no longer applies.
     returned: () => waiting?.(),
     // A different project or a discarded draft. Answers on their way no longer apply.

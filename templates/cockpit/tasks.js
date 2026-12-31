@@ -1,14 +1,14 @@
 // The tasks of each repository, read from its own tracker.
 import {request} from "./api.js";
 import {
-  action, area, check, countOf, div, el, field, heading, icon, link, muted, select, sentence, span, status, subhead, tag, textField, when,
+  action, area, check, copyButton, countOf, div, el, field, heading, icon, link, muted, select, sentence, span, status, subhead, tag, textField, when,
 } from "./dom.js";
 import {away, describe, jobButton, jobById, jobsFor, running, runningTag, waits} from "./jobs.js";
-import {assigneeField, assignmentDraft, begin, hold, launcher, load, userIds} from "./launch.js";
+import {assigneeField, assignmentDraft, begin, creationDrafts, hold, launcher, load, userIds} from "./launch.js";
 import {swap} from "./place.js";
 import {prose} from "./rich.js";
 import {placeOptions, show} from "./scope.js";
-import {cardFor, cards, go, inView, localStatus, only, opener, repoMark, repositories, state, strayed, taskLinkMark, viewMark} from "./state.js";
+import {cardFor, cards, go, inView, localStatus, only, opener, repoMark, repositories, state, taskLinkMark, viewMark} from "./state.js";
 
 const defaults = {filter: "", project: "", status: "", priority: "", due: "", kind: "", sort: "updated"};
 const ownershipOptions = [
@@ -20,22 +20,18 @@ let ownership;
 let saving = Promise.resolve(true);
 let shown = {};
 const blank = () => ({project: "", title: "", body: "", labels: "", assignment: {}, job: null});
-let kept = blank();
+let active;
 let update = () => {};
 // The last lists, so that going back shows it while WADE reads the tracker again.
 let last = null;
 export const forgetTasks = () => { last = null; };
 export const taskJobsChanged = () => update();
-export const taskProject = () => state.page === "new-task" ? kept.project
+export const taskProject = () => state.page === "new-task" ? active?.project
   : state.data ? only() : "";
 export const leaveTasks = () => { update = () => {}; };
 
-const typed = () => Boolean(kept.title || kept.body || kept.labels || kept.assignment.users || kept.assignment.clear);
-// A running action holds the text that it was sent. Afterwards only a created task does.
-addEventListener("beforeunload", e => {
-  const job = jobById(kept.job);
-  if (typed() && !(job && (job.live || job.task))) e.preventDefault();
-});
+const typed = kept => Boolean(kept.title || kept.body || kept.labels || kept.assignment.users || kept.assignment.clear);
+const drafts = creationDrafts("task", blank, typed);
 
 export const taskPath = (alias, id, mark = repoMark(alias)) =>
   alias + "/" + encodeURIComponent(id) + (mark ? "/" + mark : "");
@@ -63,10 +59,12 @@ export function tasksPage() {
   expand.setAttribute("aria-expanded", "false");
   expand.setAttribute("aria-controls", filters.id);
   let draw = () => {};
-  let rows;
+  const progress = status();
+  let reveal = false;
   const notice = status();
   const owner = select(ownershipOptions, ownership ?? "mine", value => {
     ownership = value;
+    reveal = false;
     notice.textContent = "";
     draw();
     saving = saving.then(() => request("tasks", {action: "ownership", ownership: value}, {keepalive: true}))
@@ -77,7 +75,9 @@ export function tasksPage() {
   });
   owner.setAttribute("aria-label", "Ownership");
   owner.disabled = true;
-  const show = pages => {
+  const chosen = inView().map(({project}) => project);
+  const show = (pages, retry, loading) => {
+    const focused = filters.contains(document.activeElement) && document.activeElement;
     const saved = pages.find(page => page.ownership_filter)?.ownership_filter;
     owner.value = ownership ?? saved ?? "mine";
     owner.disabled = false;
@@ -88,7 +88,10 @@ export function tasksPage() {
     const byList = pages.map(page => [page.project, page.project + (page.list_name ? " · " + page.list_name : "")]);
     const controls = {};
     function facet(key, title, options) {
-      if (!options.some(([value]) => value === shown[key])) shown[key] = options[0][0];
+      if (!options.some(([value]) => value === shown[key])) {
+        if (loading || pages.some(page => page.problem)) options.push([shown[key], shown[key]]);
+        else shown[key] = options[0][0];
+      }
       controls[key] = select(options, shown[key], value => { shown[key] = value; draw(); });
       controls[key].setAttribute("aria-label", title);
       return field(title, controls[key]);
@@ -101,7 +104,7 @@ export function tasksPage() {
       filter.focus();
     }, "Clear filters");
     filters.replaceChildren(...[
-      pages.length > 1 && facet("project", "List or repository", [["", "All lists"], ...byList]),
+      chosen.length > 1 && facet("project", "List or repository", [["", "All lists"], ...byList]),
       facet("status", "Status", [["", "All statuses"], ...choices("status")]),
       facet("priority", "Priority", [["", "All priorities"], ...choices("priority", byPriority), ["-", "No priority"]]),
       facet("due", "Due date", [["", "Any date"], ["late", "Overdue"], ["today", "Today"],
@@ -111,13 +114,25 @@ export function tasksPage() {
         ["priority", "Highest priority"], ["created", "Newest first"], ["title", "Alphabetical"]]),
       reset,
     ].filter(Boolean));
-    const node = rows = div("");
+    if (focused) {
+      const target = focused.tagName === "BUTTON" ? reset
+        : Object.values(controls).find(input => input.getAttribute("aria-label") === focused.getAttribute("aria-label"));
+      target?.focus({preventScroll:true});
+    }
+    const node = div("");
     let live;
     draw = () => {
       reset.disabled = Object.keys(defaults).every(key => shown[key] === defaults[key]);
       const active = Object.keys(controls).filter(key => shown[key] !== defaults[key]).length;
       expand.textContent = "Filters and sort" + (active ? " (" + active + ")" : "");
-      node.replaceChildren(...taskList(pages, tasks, read, owner.value));
+      node.replaceChildren(...taskList(pages, tasks, {
+        again: read, retry, total: chosen.length, loading, ownershipFilter: owner.value, reveal,
+        toggle() {
+          reveal = !reveal;
+          draw();
+          node.querySelector(".task-reveal")?.focus({preventScroll:true});
+        },
+      }));
     };
     update = () => {
       const now = JSON.stringify(pages.flatMap(page => page.tasks).map(task => running({key: task.work})).map(job => job && describe(job)));
@@ -128,34 +143,67 @@ export function tasksPage() {
     update();
     return [node];
   };
-  const chosen = inView().map(({project}) => project);
   let turn = 0;
   async function read() {
     const mine = ++turn;
     const marks = new Map(chosen.map(name => [name, repoMark(name)]));
     const wanted = JSON.stringify([[...marks], shown.state, shown.limit]);
-    if (last?.wanted === wanted) list.replaceChildren(...show(last.pages));
-    else {
-      filters.replaceChildren();
-      list.replaceChildren(muted("Reading tasks…"));
+    const cached = last?.wanted === wanted ? last.pages.filter(page => !page.problem) : [];
+    const results = new Map(cached.map(page => [page.project, page]));
+    const loading = new Set(chosen);
+    const scope = shown.scope;
+    const current = () => mine === turn && list.isConnected && scope === viewMark();
+    let scheduled = false;
+    function redraw() {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        if (current()) display();
+      });
     }
-    // A fresh visit should pick up changes from another tab. Preserve any
-    // local selection made during this read, or one we could not save.
     const pending = saving;
-    const saved = await pending;
-    if (mine !== turn || !list.isConnected) return;
-    // One tracker that fails must not hide the tasks of the others.
-    const pages = await Promise.all(chosen.map(project => request("tasks", {action: "list", purpose: "browse",
-      project, mark: marks.get(project), state: shown.state, limit: shown.limit})
-      .catch(error => ({project, tasks: [], problem: error.cause === "workflow" ? error.message : "Could not read this."}))));
-    if (mine !== turn || !list.isConnected) return;
-    const choice = pages.find(page => page.ownership_filter)?.ownership_filter;
-    if (choice && saved && pending === saving) ownership = choice;
-    // Replacing identical rows could swallow a click or a scroll that is under way.
-    const same = rows?.isConnected && last?.wanted === wanted && owner.value === (ownership ?? "mine")
-      && JSON.stringify(last.pages) === JSON.stringify(pages);
-    last = {wanted, marks, pages};
-    if (!same) swap(list, () => list.replaceChildren(...show(pages)));
+    let saved = false, previous;
+    function display() {
+      const pages = chosen.map(name => results.get(name)).filter(Boolean);
+      const loaded = pages.filter(page => !page.problem && !loading.has(page.project)).length;
+      progress.hidden = chosen.length < 2 || (!loading.size && loaded === chosen.length);
+      progress.textContent = progress.hidden ? "" : loaded + " of " + chosen.length + " repositories loaded";
+      if (!pages.length) {
+        previous = null;
+        update = draw = () => {};
+        filters.replaceChildren();
+        list.replaceChildren(muted("Reading tasks…"));
+        return;
+      }
+      const choice = pages.find(page => !loading.has(page.project) && page.ownership_filter)?.ownership_filter;
+      if (choice && saved && pending === saving) ownership = choice;
+      // Preserve the mounted rows and controls on identical background reads.
+      const snapshot = JSON.stringify([pages, ownership, !pages.some(page => page.tasks.length) && loading.size > 0]);
+      if (previous === snapshot) return;
+      previous = snapshot;
+      last = {wanted, marks, pages};
+      swap(list, () => list.replaceChildren(...show(pages, fetchPage, loading.size)));
+    }
+    async function fetchPage(project) {
+      if (!current()) return;
+      if (!loading.has(project)) {
+        loading.add(project);
+        results.delete(project);
+        display();
+      }
+      const page = await request("tasks", {action: "list", purpose: "browse",
+        project, mark: marks.get(project), state: shown.state, limit: shown.limit})
+        .catch(error => ({project, tasks: [], problem: error.cause === "workflow" ? error.message : "Could not read this."}));
+      if (!current()) return;
+      loading.delete(project);
+      results.set(project, page);
+      redraw();
+    }
+    if (!current()) return;
+    display();
+    saved = await pending;
+    if (current()) chosen.forEach(fetchPage);
   }
   const filter = textField(shown.filter, value => { shown.filter = value; draw(); });
   filter.type = "search";
@@ -168,15 +216,15 @@ export function tasksPage() {
   // The page has to hold the list before an answer may replace it.
   queueMicrotask(read);
   const view = select([["open", "Open tasks"], ["snoozed", "Snoozed"], ["closed", "Closed tasks"], ["all", "All tasks"]],
-    shown.state, value => { shown.state = value; shown.limit = 50; read(); });
+    shown.state, value => { shown.state = value; shown.limit = 50; reveal = false; read(); });
   view.setAttribute("aria-label", "Show");
-  return div("stack", el("section", "panel plan-form task-tools", div("task-filters",
+  return div("stack", ...drafts.rows(), el("section", "panel plan-form task-tools", div("task-filters",
     field("Show", view),
     field("Ownership", owner),
     field("Filter this list", filter),
     // An ID alone names no repository.
     chosen.length === 1 && div("form-field", field("Open by ID", exact), action("secondary", open, "Open")),
-    action("primary", () => go("new-task"), icon("task"), "New task")), expand, filters, notice), list);
+    action("primary", () => go("new-task"), icon("task"), "New task")), expand, filters, notice), progress, list);
 }
 
 const rank = value => ({Urgent: 0, P0: 0, High: 1, P1: 1, Normal: 2, Medium: 2, P2: 2, Low: 3, P3: 3, P4: 4})[value] ?? (value ? 5 : 6);
@@ -210,17 +258,19 @@ function owned(who, filter) {
   return who.assigned_to_me == null || who.created_by_me == null ? null : false;
 }
 
-function taskList(pages, tasks, again, ownershipFilter) {
-  const several = pages.length > 1;
+function taskList(pages, tasks, {again, retry, total, loading, ownershipFilter, reveal, toggle}) {
+  const several = total > 1;
   const failed = pages.filter(page => page.problem).map(({project, problem}) => div("callout",
-    el("p", "gap", (several ? project + " · " : "") + problem), action("text-button", again, "Try again")));
+    el("p", "gap", (several ? project + " · " : "") + problem), action("text-button", () => retry(project), "Try again")));
   const read = pages.filter(page => !page.problem);
   if (read.some(page => page.snoozed_unavailable)) failed.push(muted("Some snoozed tasks could not be verified."));
   if (!read.length) return failed;
   const from = several ? countOf(read.length, "repository").replace(/ys$/, "ies")
     : [read[0].list_name, read[0].tracker].filter(Boolean).join(" · ");
+  if (!tasks.length && loading) return [...failed, muted("Reading tasks…")];
+  if (!tasks.length && read.length < total) return [...failed, muted("No tasks in the repositories that loaded.")];
   if (!tasks.length) return [...failed, div("panel panel-body", el("h2", "", shown.state === "snoozed" ? "No snoozed tasks" : "No tasks here"), muted(from))];
-  if (ownershipFilter !== "all") {
+  if (!reveal && ownershipFilter !== "all") {
     if (tasks.some(task => !task.ownership)) failed.push(muted(ownershipFilter === "mine"
       ? "Markdown tasks have no ownership information and are included here."
       : "Markdown tasks have no ownership information. Choose All tasks to include them."));
@@ -229,8 +279,7 @@ function taskList(pages, tasks, again, ownershipFilter) {
   }
   const query = shown.filter.trim();
   const search = query.toLowerCase();
-  const found = tasks.filter(task =>
-    owned(task.ownership, ownershipFilter) &&
+  const matches = tasks.filter(task =>
     (!shown.project || task.project === shown.project) &&
     (!shown.status || task.status === shown.status) &&
     (!shown.kind || task[shown.kind]) &&
@@ -238,6 +287,13 @@ function taskList(pages, tasks, again, ownershipFilter) {
     (!query || task.id === query || task.label === query ||
       [task.title, task.project, task.status, task.priority, ...shownLabels(task.labels)]
         .some(text => text?.toLowerCase().includes(search))));
+  const visible = matches.filter(task => owned(task.ownership, ownershipFilter));
+  const hidden = matches.length - visible.length;
+  const found = reveal ? matches : visible;
+  if (hidden || reveal) failed.push(div("between ownership-note",
+    muted(reveal ? "Showing all owners in this view. Your preference is unchanged."
+      : "Ownership hides " + countOf(hidden, "matching task") + "."),
+    action("text-button task-reveal", toggle, reveal ? "Use saved ownership" : "Show all owners here")));
   found.sort((a,b) => by[shown.sort](a,b) || by.updated(a,b));
   const long = read.filter(page => page.more).map(page => page.project);
   const missing = read.filter(page => page.board_unavailable).map(page => page.project);
@@ -251,7 +307,7 @@ function taskList(pages, tasks, again, ownershipFilter) {
   columns.setAttribute("aria-hidden","true");
   return [...failed, ...missing.length ? [muted("Showing issue states. Board status unavailable for " + missing.join(", ") + ".")] : [],
     info, div("panel list task-list", ...found.length ? [columns, ...found.map(task => taskRow(task.project, task, several, again))]
-      : [div("panel-body", muted("None of these tasks match."), long.length > 0 && hintById())])];
+      : [div("panel-body", muted(hidden ? "No matches for the selected ownership." : "None of these tasks match."), long.length > 0 && hintById())])];
 }
 
 const hintById = () => muted("Press / to open another task by ID.");
@@ -444,11 +500,12 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target,
       ...snooze(project, task, drawDelay, true));
   }
   drawDelay(task.snoozed_until);
-  return div("", div("work-head", span("meta", span("repo", project), taskStatus(task),
+  return div("", div("work-head", span("meta", span("repo", project),
+    url ? link(task.label, url) : span("repo", task.label), copyButton(task.id, "Copy ID"), taskStatus(task),
     ...taskTags(task).slice(0, 2),
     task.priority && priorityTag(task.priority), task.due && taskDate(task, true),
     task.created && span("", "Created " + when(task.created)), task.updated && span("", "Updated " + when(task.updated)),
-    ...shownLabels(task.labels).map(labelTag)), url && div("refs", link(tracker + " · " + task.label, url))),
+    ...shownLabels(task.labels).map(labelTag)), url && muted(tracker)),
   div("layout task-layout", el("section", "panel panel-body", subhead("task", "Description"),
     body.trim() ? prose(body) : muted("No description.")),
   el("aside", "rail", next, assignment && target && assignmentPanel(project, target), delay, needs.length > 0 && el("section", "panel panel-body", subhead("link", "Depends on"),
@@ -456,7 +513,7 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target,
 }
 
 // The labels that open tasks already use. Typing still works for any other.
-function labelField() {
+function labelField(kept) {
   const names = () => kept.labels.split(",").map(name => name.trim()).filter(Boolean);
   const input = textField(kept.labels, value => { kept.labels = value; draw(); });
   const box = div("label-choices");
@@ -496,13 +553,11 @@ function labelField() {
 export function newTaskPage() {
   if (!repositories().length) return register();
   if (state.data.offline) return muted("Run wade ui online to create a task.");
-  // The tracker confirmed it while another page was open.
-  if (jobById(kept.job)?.task) kept = blank();
-  // A draft stays with its repository while the list shows another one.
-  if (!typed()) kept.project = only();
-  // Its repository is gone. What someone wrote for it must not move to another one by itself.
-  else if (strayed(kept)) Object.assign(kept, {project: "", assignment: {}});
-  kept.mark = repoMark(kept.project);
+  return taskForm(drafts.open());
+}
+
+function taskForm(kept) {
+  active = kept;
   const output = status();
   const last = div("");
   const title = textField(kept.title, value => { kept.title = value; });
@@ -510,16 +565,12 @@ export function newTaskPage() {
   title.required = true;
   const text = area(kept.body, 10, value => { kept.body = value; });
   text.maxLength = 64_000;
-  let labels = labelField();
-  let users = assigneeField(kept.project, kept.mark, kept.assignment);
+  const labels = labelField(kept);
+  const users = assigneeField(kept.project, kept.mark, kept.assignment);
   const place = (names().length > 1 || !kept.project) && select(placeOptions(kept.project), kept.project, name => {
-    Object.assign(kept, {project: name, mark: repoMark(name), assignment: {}});
-    const nextUsers = assigneeField(name, kept.mark, kept.assignment);
-    users.replaceWith(nextUsers);
-    users = nextUsers;
-    const other = labelField();
-    labels.replaceWith(other);
-    labels = other;
+    const next = taskForm(drafts.choose(kept, name));
+    page.replaceWith(next);
+    next.querySelector("select")?.focus({preventScroll:true});
   });
   if (place) place.required = true;
   const form = el("fieldset", "plan-fields", field("Title", title), field("Description", text),
@@ -536,7 +587,7 @@ export function newTaskPage() {
     const job = jobById(kept.job);
     if (job && !job.task) hold(form, last, job);
     if (!job?.task || !page.isConnected) return;
-    kept = blank();
+    drafts.remove(kept);
     const mark = job.marks?.[job.project];
     if (mark) go("task/" + taskPath(job.project, job.task, mark));
     else output.textContent = job.message;
