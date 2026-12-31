@@ -152,9 +152,16 @@ def origin_config_stamp(common: Path) -> tuple[tuple[int, ...] | None, ...]:
 
 def origin_repository(path: Path, *, end: float | None = None) -> str | None:
     """Return a unique normalized host/owner/name for origin, when available."""
-    urls = _read(
-        path, "config", "--get-all", "remote.origin.url", optional=True, end=end
-    ).splitlines()
+    return repository_from_urls(origin_urls(path, end=end))
+
+
+def origin_urls(path: Path, *, end: float | None = None) -> str:
+    """Keep the exact config output, including duplicates and trailing newlines."""
+    return _read(path, "config", "--get-all", "remote.origin.url", optional=True, end=end)
+
+
+def repository_from_urls(raw: str) -> str | None:
+    urls = raw.splitlines()
     if len(urls) != 1:
         return None
     try:
@@ -168,28 +175,46 @@ def checkout_locations(path: Path, *, end: float | None = None) -> tuple[Path, P
 
     `end` is when Git must have answered, on the monotonic clock. Several calls can share it.
     """
-    raw = _read(path, "rev-parse", "--show-toplevel", "--git-common-dir", end=end)
+    root, common, _ = _checkout_dirs(path, end=end)
+    return root, common
+
+
+def _checkout_dirs(path: Path, *, end: float | None = None) -> tuple[Path, Path, Path]:
+    """Resolve the worktree, common directory and private Git directory together."""
+    raw = _read(
+        path, "rev-parse", "--show-toplevel", "--git-common-dir", "--absolute-git-dir", end=end
+    )
     paths = raw.removesuffix("\n").split("\n")
-    if len(paths) != 2 or not Path(paths[0]).is_absolute() or not paths[1]:
+    if (
+        len(paths) != 3
+        or not Path(paths[0]).is_absolute()
+        or not paths[1]
+        or not Path(paths[2]).is_absolute()
+    ):
         raise GitError(f"Cannot identify the checkout at {path}.")
-    return Path(paths[0]).resolve(), (path / paths[1]).resolve()
+    return Path(paths[0]).resolve(), (path / paths[1]).resolve(), Path(paths[2]).resolve()
 
 
 def primary_checkout(
     path: Path, *, allow_bare_worktree: bool = False, end: float | None = None
 ) -> Path:
     """Resolve shared project files from the same repository as the snapshot."""
-    root, common = checkout_locations(path, end=end)
-    # Git lists the metadata directory as the first worktree for a submodule
-    # or --separate-git-dir. Only the primary uses the common directory directly.
-    own = _read(root, "rev-parse", "--absolute-git-dir", end=end).strip()
-    if Path(own).resolve() == common:
-        return root
+    return primary_locations(path, allow_bare_worktree=allow_bare_worktree, end=end)[0]
+
+
+def primary_locations(
+    path: Path, *, allow_bare_worktree: bool = False, end: float | None = None
+) -> tuple[Path, Path]:
+    """Return the primary checkout and its verified shared Git directory."""
+    root, common, own = _checkout_dirs(path, end=end)
+    # Submodules and separate Git directories can list metadata as the first worktree.
+    if own == common:
+        return root, common
     primary = _read(path, "worktree", "list", "--porcelain", end=end)
     primary = primary.partition("\n\n")[0]
     if "bare" in primary.splitlines():
         if allow_bare_worktree:
-            return root
+            return root, common
         raise GitError("A bare repository has no primary checkout for project settings.")
     first = primary.partition("\n")[0]
     if not first.startswith("worktree "):
@@ -197,7 +222,7 @@ def primary_checkout(
     candidate = Path(first.removeprefix("worktree ")).resolve()
     if candidate == common or checkout_locations(candidate, end=end) != (candidate, common):
         raise GitError("Cannot identify the primary checkout. Run this from the primary checkout.")
-    return candidate
+    return candidate, common
 
 
 def checkpoint_root(checkout: Checkout) -> Path:

@@ -189,13 +189,13 @@ def test_someone_who_comes_back_sees_what_happened(
         summary.get_by_role("button", name="Got it").click()
         expect(summary).to_be_hidden()
         tips.get_by_role("button", name=re.compile("^Dismiss · PR #20")).click()
-        expect(tips).to_be_hidden()
+        expect(tips.locator(".tip")).to_have_count(0)
         with web.expect_response("**/api/today"):
             web.reload()
         expect(web.locator("#fresh")).to_contain_text("Updated")
         expect(web.locator(".queue")).to_contain_text("Keep one retry")
         expect(summary).to_be_hidden()
-        expect(tips).to_be_hidden()
+        expect(tips.locator(".tip")).to_have_count(0)
 
 
 def test_a_tool_that_went_quiet_becomes_a_tip(

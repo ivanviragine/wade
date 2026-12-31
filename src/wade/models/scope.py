@@ -14,6 +14,7 @@ class WorkDiff(Settings):
     paths: tuple[str, ...]
     digest: str
     excerpt: str = Field(repr=False, exclude=True)
+    patch: bytes = Field(b"", repr=False, exclude=True)
     partial: bool
 
 
@@ -69,4 +70,5 @@ class ScopeCheck(BaseModel):
     list_id: str | None
     reviewer: Participant | None
     summary: str | None = None
+    warning: str | None = None
     follow_ups: tuple[Suggestion, ...] = ()

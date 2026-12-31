@@ -27,17 +27,17 @@ from wade.utils.http import HTTPClient
 host = test_delivery.host
 
 
-def split(host: Host, *, issue: bool = True) -> tuple[str, ...]:
+def split(host: Host, *, issue: bool = True, content: str = PLAN) -> tuple[str, ...]:
     files = (
         file(
             host,
-            PLAN.replace("medium", "complex")
+            content.replace("medium", "complex")
             + "\n## Depends On\n- PLAN-copy.md\n\n## Base Branch\nintegration\n",
             "PLAN-migrate.md",
         ),
         file(
             host,
-            PLAN.replace("Bound retries", "Explain retries").replace("medium", "easy")
+            content.replace("Bound retries", "Explain retries").replace("medium", "easy")
             + "\n## Base Branch\nintegration\n",
             "PLAN-copy.md",
         ),
@@ -87,7 +87,7 @@ def test_split_creates_linked_children_on_their_own_base_once(host: Host) -> Non
         assert data["plan"]["task"]["task_id"] == child.id
         assert not data.get("scaffold")
     host.expected_branch = "wade/" + migrate.id
-    assert "prerequisite" in invoke("implement", migrate.id, code=1)
+    assert "still open" in str(preview(migrate.id)["warnings"])
     assert not records.history(host.root / ".git")
     parent = preview("42")
     assert parent["target"]["base"] == "trunk" and parent["plan"] is None
@@ -101,6 +101,29 @@ def test_split_creates_linked_children_on_their_own_base_once(host: Host) -> Non
     store.close_task(migrate.id)
     assert not store.read_task("42").keep_open
     assert preview("42")["target"]["base"] == "trunk"
+
+
+def test_retry_keeps_refreshed_requirements_on_created_child(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery.change_base(host, "spec.md", "original requirement")
+    command = split(host, content=PLAN.replace("Add a cap", "PRD: spec.md\n\nAdd a cap"))
+    original = MarkdownIssueProvider.create_planned
+
+    def interrupt(self: MarkdownIssueProvider, *args: object, **kwargs: object) -> Task:
+        if "Bound retries" in str(args):
+            raise OSError("interrupted")
+        return original(self, *args, **kwargs)
+
+    with monkeypatch.context() as changed:
+        changed.setattr(MarkdownIssueProvider, "create_planned", interrupt)
+        assert "Resume" in invoke(*command, code=1)
+    previous = saved(host).accepted["PLAN-copy.md"]
+    test_delivery.change_base(host, "spec.md", "updated requirement")
+    assert "Published" in invoke(*command)
+    current = saved(host).accepted["PLAN-copy.md"]
+    assert current.requirements[0].content == "updated requirement"
+    assert current.scope_digest != previous.scope_digest and not current.reviewed
 
 
 def test_lost_task_create_result_recovers_without_a_duplicate(
@@ -407,40 +430,49 @@ def test_publication_rechecks_the_approved_targets_before_first_creation(
     assert not saved(host).publication and not host.mutations
 
 
-@pytest.mark.parametrize(
-    "change", ["head", "changed_base", "body", "draft", "closed", "new_pr", "during_approval"]
-)
-def test_implementation_requires_the_original_planning_draft(host: Host, change: str) -> None:
+def test_implementation_requires_the_original_planning_draft(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert "Published" in invoke("plan", "--issue", "42", "--from", file(host), "--drafts")
     host.prompt.reset_mock()
-    if change == "head":
-        repo = host.root
-        git(repo, "fetch", "origin", "wade/42")
-        new = git(
-            repo, "commit-tree", "FETCH_HEAD^{tree}", "-p", "FETCH_HEAD", "-m", "Someone else"
-        )
-        git(repo, "push", "origin", new + ":refs/heads/wade/42")
-    elif change == "changed_base":
-        host.pull["baseRefName"] = "trunk"
-    elif change == "body":
-        host.pull["body"] = "Changed plan"
-    elif change == "draft":
+    # Each failed preview leaves the same draft available for the next read.
+    for field, value in (
+        ("baseRefName", "trunk"),
+        ("body", "Changed plan"),
+        ("isDraft", False),
+        ("id", "new"),
+        ("state", "CLOSED"),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setitem(host.pull, field, value)
+            output = invoke("implement", "42", code=1)
+            assert "draft" in output or "GitHub returned" in output, field
+            host.prompt.assert_not_called()
+            assert not records.history(host.root / ".git"), field
+
+    def change_draft(*args: object) -> bool:
         host.pull["isDraft"] = False
-    elif change == "new_pr":
-        host.pull["id"] = "new"
-    elif change == "closed":
-        host.pull["state"] = "CLOSED"
-    else:
+        return True
 
-        def change_draft(*args: object) -> bool:
-            host.pull["isDraft"] = False
-            return True
+    host.prompt.side_effect = change_draft
+    output = invoke("implement", "42", code=1)
+    assert "The PR changed head, destination or state" in output
+    host.prompt.assert_called_once()
+    assert not records.history(host.root / ".git")
+    assert host.mutations == ["createPullRequest"]
 
-        host.prompt.side_effect = change_draft
+
+def test_implementation_rejects_a_new_commit_on_the_planning_draft(host: Host) -> None:
+    assert "Published" in invoke("plan", "--issue", "42", "--from", file(host), "--drafts")
+    host.prompt.reset_mock()
+    repo = host.root
+    git(repo, "fetch", "origin", "wade/42")
+    new = git(repo, "commit-tree", "FETCH_HEAD^{tree}", "-p", "FETCH_HEAD", "-m", "Someone else")
+    git(repo, "push", "origin", new + ":refs/heads/wade/42")
     output = invoke("implement", "42", code=1)
     assert "draft" in output or "GitHub returned" in output
     assert not records.history(host.root / ".git")
-    assert host.prompt.call_count == int(change == "during_approval")
+    host.prompt.assert_not_called()
     assert host.mutations == ["createPullRequest"]
 
 

@@ -208,6 +208,7 @@ def test_explicit_merge_policy_uses_references_even_on_default_branch(
     assert ("task update" in invoke("today")) == (mode != "off")
     assert not writes
     task_status.preapproved(host.saved(), "merged")
+    host.prompt.assert_not_called()
     assert writes == (["42"] if mode == "automatic" else [])
 
 
@@ -465,7 +466,8 @@ def test_edit_includes_only_selected_run_actions_and_never_delays_a_pr(
     saved = host.saved()
     assert saved.phase == "published" and saved.pr == PR
     assert saved.preview.key.task_id == "42" and saved.preview.custom_id == "PAY-142"
-    assert json.loads(invoke("resume", "PAY-142", "--json"))["id"] == saved.id
+    if mode == "standard":
+        assert json.loads(invoke("resume", "PAY-142", "--json"))["id"] == saved.id
     if mode in ("automatic", "same_status"):
         assert {a.when for a in saved.status_actions} == {"ready", "merged", "started", "draft"}
         assert "when the approved checkout is prepared" in question

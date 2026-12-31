@@ -17,8 +17,9 @@ from wade.services.project_setup import resolve_target
 from wade.utils.markdown import replace_owned_section, scan_markdown_structure
 
 _CLOSE = re.compile(
-    r"\b(?:fix(?:es|ed)?|clos(?:e[sd]?|ing)|resolv(?:e[sd]?|ing))\s*:?\s+"
-    r"(?:(?:[\w.-]+/[\w.-]+)?#\d+|https?://[^\s]+/issues/\d+)",
+    r"\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s*:?\s+"
+    r"(?:(?:(?P<repo>[\w.-]+/[\w.-]+))?#|https?://github\.com/(?P<url>[\w.-]+/[\w.-]+)/issues/)"
+    r"(?P<issue>\d+)\b",
     re.I,
 )
 
@@ -95,10 +96,14 @@ def summary(run: Run, result: Verdict, paths: tuple[str, ...], body: str) -> str
     lines.extend(f"- Passed `{plain(name)}`" for name in cmds)
     if not cmds:
         lines.append("- No project check commands configured.")
-    lines.append("- Documentation — " + plain(result.review.docs_reason))
+    if run.preview.recipe.docs_check and result.review.docs_reason.strip():
+        lines.append("- Documentation — " + plain(result.review.docs_reason))
     if run.preview.recipe.implementation_review:
-        lines.append("- Implementation review — " + ("disputed" if result.draft else "passed"))
-    else:
+        state = (
+            "disputed" if result.draft else "incomplete" if result.incomplete_review else "passed"
+        )
+        lines.append("- Implementation review — " + state)
+    elif run.preview.recipe.pr_review:
         lines.append("- Implementation review deferred to the published PR.")
     risks = (
         *result.review.risks,
@@ -112,21 +117,27 @@ def summary(run: Run, result: Verdict, paths: tuple[str, ...], body: str) -> str
     )
 
 
-def check_commit_text(content: str) -> None:
-    if _CLOSE.search(content):
-        raise DeliveryError(
-            "Commit messages contain issue closing keywords. Check them before pushing."
-        )
+def closures(repository: str, text: str, links: tuple[str, ...] = ()) -> tuple[str, ...]:
+    """Normalize both GitHub references and issue IDs in outgoing text."""
+    local = "/".join(repository.split("/")[-2:])
+    found = {item.lower() for item in links}
+    for match in _CLOSE.finditer(text):
+        owner = match["repo"] or match["url"] or local
+        found.add(f"{owner.lower()}#{int(match['issue'])}")
+    return tuple(sorted(found))
 
 
-def check_draft_text(content: str) -> None:
-    if _CLOSE.search(content):
-        raise DeliveryError("Remove issue closing keywords from the plan before sharing a draft.")
+def effects(issues: tuple[str, ...], intended: str, repository: str = "") -> str:
+    if not issues:
+        return ""
+    linked = "/".join(repository.split("/")[-2:]).lower() + intended.removeprefix("Refs ")
+    conflict = intended.startswith("Refs #") and linked in issues
+    warning = " This conflicts with the keep-open reference." if conflict else ""
+    return "May close on merge to the default branch: " + ", ".join(issues) + "." + warning
 
 
 def draft_digest(body: str) -> str:
     """A teammate may add notes outside both managed sections."""
-    check_draft_text(body)
     body = body.replace("\r\n", "\n")
     fields = scan_markdown_structure(body)
     plan = fields.owned("plan")
@@ -140,7 +151,6 @@ def draft_digest(body: str) -> str:
 
 def draft_body(reference_line: str, content: str) -> str:
     """Keep the accepted plan outside the summary that delivery will replace."""
-    check_draft_text(content)
     summary = replace_owned_section(
         "",
         name="summary",
@@ -187,28 +197,20 @@ def _match(run: Run, pull: Pull, head: str, result: Verdict) -> None:
         )
     if result.draft and not pull.draft:
         raise DeliveryError("This PR is ready. Changing it to a draft needs a separate decision.")
-    _closure(run, result, pull.body, pull.closing)
 
 
-def _closure(run: Run, result: Verdict, body: str, links: tuple[str, ...]) -> None:
-    verify_closure(run, reference(run.preview, partial=result.partial), body, links)
-
-
-def verify_closure(run: Run | None, intended: str, body: str, links: tuple[str, ...]) -> None:
-    allowed = set()
-    if run and intended.startswith("Closes ") and run.repository:
-        allowed.add(run.repository.split("/", 1)[1] + "#" + run.preview.key.task_id)
-    if set(links) - allowed or any(match.group() != intended for match in _CLOSE.finditer(body)):
-        raise DeliveryError(
-            "A PR link or closing keyword would close an unapproved task. "
-            "Remove the closing link or change the keyword to Refs on the PR, then resume."
-        )
+def _closing(
+    run: Run, head: str, body: str, pull: Pull | None, *, base: str | None = None
+) -> tuple[str, ...]:
+    target = run.trusted or run.preview.target
+    messages = delivery_work.messages(run.root, base or target.revision, head)
+    return closures(run.repository or "", f"{messages}\n{body}", pull.closing if pull else ())
 
 
 def _target(run: Run) -> None:
     verification.ensure_current(run)
     target = run.trusted or run.preview.target
-    current = resolve_target(run.root, explicit=target.base)
+    current = resolve_target(run.root, explicit=target.base, external=run.preview.target.external)
     if (current.default_branch, current.base) != (target.default_branch, target.base):
         raise DeliveryError("The destination or default branch changed. Check task closure intent.")
     if current.revision != target.revision or current.config_digest != target.config_digest:
@@ -216,7 +218,14 @@ def _target(run: Run) -> None:
     preparation.check_scope(run, target)
 
 
-def _push(run: Run, head: str) -> None:
+def _push(
+    run: Run,
+    head: str,
+    paths: tuple[str, ...],
+    existing: Pull | None,
+    result: Verdict,
+    proposed: str,
+) -> Reply | None:
     operation = run.publication
     observed = candidate.branch_tip(run.root, run.destination_branch)
     if operation.pushing and operation.pushing == observed:
@@ -225,10 +234,57 @@ def _push(run: Run, head: str) -> None:
     expected = operation.pushed or operation.expected
     if observed != expected:
         raise DeliveryError("Unexpected remote branch tip. Inspect the branch before pushing.")
+    issues = _closing(run, head, proposed, existing)
+    if observed == head and operation.closing == issues:
+        operation.pushed = head
+        return None
+    _target(run)
+    target = run.trusted or run.preview.target
+    destination = f"{run.repository} · {run.destination_branch} → {target.base}"
+    change = "create" if not expected else f"update {expected[:10]} to"
+    question = (
+        f"Push to {destination} ({change} {head})?\n"
+        f"{', '.join(paths)}\n"
+        f"{reference(run.preview, partial=result.partial)}"
+    )
+    if observed == head:
+        question = f"Update PR for {destination} at {head}?"
+    details = (
+        *delivery_work.gitlinks(run.checkout, expected or target.revision, head),
+        effects(issues, reference(run.preview, partial=result.partial), run.repository or ""),
+    )
+    question = "\n".join(filter(None, (question, *details)))
+    evidence = gates.digest(
+        run.id,
+        operation.repository_id,
+        run.destination_branch,
+        head,
+        expected,
+        target.revision,
+        run.preview.scope_digest,
+        existing.node_id if existing else None,
+        question,
+    )
+    if pending := gates.push(run, evidence, question):
+        return pending
+    _target(run)
+    if existing:
+        current = github.read(existing.key)
+        _match(run, current, existing.head, result)
+        refreshed = summary(run, result, paths, current.body)
+        if _closing(run, head, refreshed, current) != issues:
+            run.retry_closing = True
+            return Reply(
+                kind="parked",
+                message="The closing issues changed. Resume to review the updated list.",
+            )
+    if candidate.branch_tip(run.root, run.destination_branch) != expected:
+        raise DeliveryError("The remote branch moved during approval. Reconcile it before pushing.")
+    operation.closing = issues
     if observed == head:
         operation.pushed = head
-        return
-    _target(run)
+        records.save(run)
+        return None
     operation.pushing = head
     records.save(run)
     delivery_work.push(run, head, expected)
@@ -236,6 +292,7 @@ def _push(run: Run, head: str) -> None:
         raise DeliveryError("The push is unconfirmed. Resume to check the branch.")
     operation.pushed, operation.pushing = head, None
     records.save(run)
+    return None
 
 
 def _body(text: str) -> str:
@@ -259,7 +316,6 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
         or github.access(repository) != operation.repository_id
     ):
         raise DeliveryError("The approved GitHub repository is unavailable or changed.")
-    check_commit_text(delivery_work.messages(run.checkout, target.revision, head))
     existing = github.read(run.pr) if run.pr else github.find(repository, run.destination_branch)
     if existing:
         if not run.pr and not operation.creating:
@@ -292,8 +348,8 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
             operation.creating = None
             records.save(run)
     proposed = summary(run, result, paths, existing.body if existing else "")
-    _closure(run, result, proposed, ())
-    _push(run, head)
+    if pending := _push(run, head, paths, existing, result, proposed):
+        return pending
     _target(run)
     if not existing:
         if run.pr:
@@ -378,7 +434,11 @@ def publish(run: Run, result: Verdict, paths: tuple[str, ...]) -> Reply:
     # requires a live, non-draft PR at this exact verified commit.
     operation.covers_task = not result.partial and not result.draft
     operation.reviewed_base = (
-        target.revision if run.preview.recipe.implementation_review and not result.draft else None
+        target.revision
+        if run.preview.recipe.implementation_review
+        and not result.draft
+        and not result.incomplete_review
+        else None
     )
     operation.delivered = datetime.now(UTC)
     records.save(run)

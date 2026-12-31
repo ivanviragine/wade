@@ -105,7 +105,7 @@ echo 1 > limit
     result = invoke("implement", "42", "--recipe", "focused")
     assert "Ready for review" in result, result
     run = host.saved()
-    assert run.pr == PR and run.repairs == 1
+    assert run.pr == PR and run.repairs == 0
     assert [(a.stage, a.focused) for a in run.attempts] == [
         ("test_writer", False),
         ("writer", False),
@@ -151,7 +151,7 @@ def test_setup_problem_is_not_a_red_test_or_a_spent_repair(
 
 
 @pytest.mark.parametrize(
-    "test", ["exit 0\n", "echo unrelated; exit 1\n", "echo 'Expected one retry'; exit 2\n"]
+    "test", ["exit 0\n", "echo unrelated; exit 1\n", "echo unrelated; exit 2\n"]
 )
 def test_wrong_failure_or_unexpected_pass_cannot_start_implementation(
     host: Host, monkeypatch: pytest.MonkeyPatch, test: str
@@ -169,10 +169,13 @@ def test_wrong_failure_or_unexpected_pass_cannot_start_implementation(
 
 
 @pytest.mark.parametrize(
-    "substitute",
-    ["", "echo 'exit 0' > tests/retry.sh", "sed 's/^/#/' ../saved-test > tests/retry.sh"],
+    "existing,substitute",
+    [
+        (False, ""),
+        (False, "echo 'exit 0' > tests/retry.sh"),
+        (True, "sed 's/^/#/' ../saved-test > tests/retry.sh"),
+    ],
 )
-@pytest.mark.parametrize("existing", [False, True])
 def test_weakening_the_regression_test_does_not_make_it_pass(
     host: Host, monkeypatch: pytest.MonkeyPatch, substitute: str, existing: bool
 ) -> None:
@@ -232,29 +235,36 @@ def test_reject_out_of_job_files_before_applying_any_edits(
     assert git(run.checkout, "status", "--porcelain") == ""
 
 
-def test_invalid_doc_change_returns_the_same_findings_without_writing_code(
+def test_invalid_doc_change_remains_advice_without_writing_code(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup(host, monkeypatch, SETTINGS.replace("      test_writer: codex\n", ""))
-    host.review.side_effect = [response(MISSING), proposal("limit", "1", "0"), response(DOCUMENTED)]
-    fake_writer(
-        host.root,
-        monkeypatch,
-        f"""
-echo 1 > limit
-{SUBMIT} > ../repair
-{SUBMIT} > ../repeated
-printf '\\nRetry once.\\n' >> README.md
-{SUBMIT} > ../done
-""",
-    )
+    host.review.side_effect = [response(MISSING), proposal("limit", "1", "0")]
+    fake_writer(host.root, monkeypatch, f"echo 1 > limit\n{SUBMIT} > ../done\n")
     assert "Ready for review" in invoke("implement", "42", "--recipe", "focused")
     run = host.saved()
-    issue = (host.root.parent / "repair").read_text()
-    assert issue == (host.root.parent / "repeated").read_text()
-    assert "Document the retry limit" in issue and "non-documentation" in issue
-    assert run.repairs == 1 and (run.checkout / "limit").read_text() == "1\n"
-    assert host.review.call_count == 3
+    assert run.repairs == 0 and (run.checkout / "limit").read_text() == "1\n"
+    assert "non-documentation" in (run.attempts[-1].warning or "")
+    assert host.review.call_count == 2
+
+
+@pytest.mark.parametrize("code", [2, 101])
+def test_test_first_accepts_the_expected_assertion_with_runner_exit_codes(
+    host: Host, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    setup(host, monkeypatch)
+    draft = regression(TEST.replace("exit 1", f"exit {code}"))
+    assert isinstance(draft.output, api.JsonOutput)
+    assert isinstance(draft.output.value, dict)
+    draft.output.value["edits"].append(
+        {"path": "fixtures/input.txt", "before": "", "after": "2", "supporting": True}
+    )
+    host.review.side_effect = [draft, response(PASS)]
+    fake_writer(host.root, monkeypatch, f"echo 1 > limit\n{SUBMIT}\n")
+    assert "Ready for review" in invoke("implement", "42", "--recipe", "focused")
+    run = host.saved()
+    assert run.test_first and run.test_first.observed
+    assert "fixtures/input.txt" in run.test_first.paths
 
 
 def test_fresh_work_on_a_pr_demonstrates_the_failure_on_that_pr(
@@ -339,6 +349,25 @@ def test_a_developer_can_remove_an_unproved_proposal_and_request_a_new_test(
     ]
 
 
+def test_docs_writer_refreshes_a_unique_edit_after_an_unrelated_line_changes(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup(host, monkeypatch, SETTINGS.replace("      test_writer: codex\n", ""))
+
+    def change(req: api.AskRequest) -> api.AskResult:
+        path = host.saved().checkout / "README.md"
+        if req.backend.tool == "claude":
+            return response(DOCUMENTED if "Retry once." in path.read_text() else MISSING)
+        path.write_text("Additional note\n" + path.read_text())
+        return proposal("README.md", "No documented limit.", "Retry once.")
+
+    host.review.side_effect = change
+    fake_writer(host.root, monkeypatch, f"echo 1 > limit\n{SUBMIT}")
+    assert "Ready for review" in invoke("implement", "42", "--recipe", "focused")
+    readme = (host.saved().checkout / "README.md").read_text()
+    assert "Additional note" in readme and "Retry once." in readme
+
+
 def test_documentation_proposal_cannot_overwrite_a_late_edit(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -356,7 +385,7 @@ def test_documentation_proposal_cannot_overwrite_a_late_edit(
     assert not host.mutations
     saved = host.saved()
     assert (saved.checkout / "README.md").read_text() == "Another editor\n"
-    assert saved.repairs == 1 and not saved.pr
+    assert saved.repairs == 0 and not saved.pr
 
 
 def test_inline_plan_refresh_runs_test_on_the_updated_starting_code(

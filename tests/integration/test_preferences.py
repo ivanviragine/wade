@@ -58,7 +58,7 @@ def test_fresh_settings_select_tool_and_apply_once(
     assert "+  default_tool: claude" in draft["diff"]
     path = root / ".wade.yml"
     assert not path.exists()
-    assert "separate terminal" in cli("apply", draft["id"], code=1, stdin="y\n")
+    assert "WADE_DECISION" in cli("apply", draft["id"], code=1, stdin="y\n")
     assert not path.exists()
     monkeypatch.setattr(approval, "can_confirm", lambda: True)
     monkeypatch.setattr(approval.prompts, "confirm", Mock(side_effect=[False, True]))

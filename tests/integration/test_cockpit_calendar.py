@@ -106,6 +106,7 @@ def test_connect_reconnect_and_disconnect(
         assert "Choose" in send(400, action="connect", file=FILE, path="/tmp")["message"]
 
         # Without a terminal of its own, the page hands over the command.
+        ui.hosts = ui.launches = False
         shown = send(action="connect", file=FILE)
         assert shown["command"].endswith("calendar connect --credentials FILE")
         assert not jobs.history([Path.home()])

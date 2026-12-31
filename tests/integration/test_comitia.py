@@ -14,8 +14,9 @@ from tests.integration import test_delivery
 from tests.integration.delivery_project import git
 from tests.integration.test_delivery import CONFIG, SUBMIT, Host, change_base, invoke
 from tests.integration.test_planning import FEATURE, PLAN, file, planner, saved
-from wade.services import jobs
-from wade.services.delivery import comitia, records, terminal
+from wade.services import approval, jobs
+from wade.services.approval import confirm_action
+from wade.services.delivery import comitia, planning, records, terminal
 from wade.ui import prompts
 
 host = test_delivery.host
@@ -74,7 +75,7 @@ def test_exact_bundle_and_read_only_preview(host: Host, panel: Path) -> None:
 
 @pytest.mark.parametrize(
     "result",
-    ["partial", "wrong profile", "missing", "wrong run", "wrong path", "wrong prior", "failure"],
+    ["wrong profile", "wrong run", "wrong path", "wrong prior"],
 )
 def test_incomplete_or_unrelated_reports_do_not_pass(
     host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, result: str
@@ -128,6 +129,78 @@ def test_inline_disagreement_and_prior_are_separate_full_plan_rounds(
     assert second.comitia and second.comitia.prior == 82 and second.comitia.run_id == 83
     assert second.round == 2 and not second.focused
     host.review.assert_called_once()
+
+
+@pytest.mark.parametrize("version", ["partial empty", "v2 partial", "failure"])
+def test_continue_partial_without_reusable_credit(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    monkeypatch.setenv("PANEL_RESULT", version)
+    out = invoke("plan", "--issue", "42", "--from", file(host))
+    assert "incomplete review" in out and "Plan reviewed." not in out
+    plan = saved(host)
+    if version == "failure":
+        assert "unavailable" in str(plan.attempts[-1].incomplete)
+    assert plan.attempts[-1].continued and plan.attempts[-1].outcome == "failed"
+    assert not next(iter(plan.accepted.values())).reviewed
+    assert len(list(panel.glob("*.report"))) == 1
+
+
+def test_answering_a_partial_review_reuses_the_same_panel(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PANEL_RESULT", "partial empty")
+    monkeypatch.setattr(approval, "confirm_action", confirm_action)
+    monkeypatch.setattr(approval, "can_confirm", lambda: False)
+    args = ("plan", "--issue", "42", "--from", file(host))
+    launch = invoke(*args, code=1)
+    monkeypatch.setenv("WADE_DECISION", launch.split("WADE_DECISION=")[1].split()[0])
+    partial = invoke(*args, code=1)
+    assert "Continue this plan" in partial
+    monkeypatch.setenv("WADE_DECISION", partial.split("WADE_DECISION=")[1].split()[0])
+    invoke("plan", "--resume", saved(host).id)
+    assert saved(host).attempts[-1].continued
+    assert len(list(panel.glob("*.report"))) == 1
+
+
+def test_required_partial_review_retries_before_writing(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = (host.root / ".wade.yml").read_text()
+    change_base(
+        host,
+        ".wade.yml",
+        config.replace("project:\n", "project:\n  required_reviews: [plan_review]\n"),
+    )
+    monkeypatch.setenv("PANEL_RESULT", "partial empty")
+    planner(host, monkeypatch, f'{SUBMIT} --plan - < "{file(host)}"')
+    assert "Resume to retry" in invoke(*FEATURE)
+    assert not (host.root.parent / "writing.log").exists()
+    monkeypatch.delenv("PANEL_RESULT")
+    assert "published" in invoke("resume", "42")
+    assert len(list(panel.glob("*.report"))) == 2
+
+
+def test_saved_partial_can_finish_a_required_review_before_publication(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = (host.root / ".wade.yml").read_text()
+    change_base(
+        host,
+        ".wade.yml",
+        config.replace("project:\n", "project:\n  required_reviews: [plan_review]\n"),
+    )
+    with monkeypatch.context() as earlier:
+        earlier.setenv("PANEL_RESULT", "partial empty")
+        earlier.setattr(planning, "_requires_review", lambda plan: False)
+        invoke("plan", "--issue", "42", "--from", file(host))
+    plan = saved(host)
+    assert plan.phase == "ready" and not plan.accepted["PLAN.md"].reviewed
+    assert "Resume to retry" in invoke("plan", "--resume", plan.id, "--publish", code=1)
+    assert not host.mutations and len(list(panel.glob("*.report"))) == 1
+    invoke("plan", "--resume", plan.id)
+    assert saved(host).accepted["PLAN.md"].reviewed
+    assert len(list(panel.glob("*.report"))) == 2
 
 
 def test_reuse_of_accepted_plan_skips_comitia_entirely(
@@ -223,7 +296,7 @@ def test_keep_open_findings_from_an_incomplete_review(
     host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
     monkeypatch.setenv("PANEL_RESULT", "partial")
-    assert "incomplete" in invoke("plan", "--issue", "42", "--from", file(host), code=1)
+    assert "Need a rollback" in invoke("plan", "--issue", "42", "--from", file(host))
     first = saved(host)
     assert not first.accepted and first.attempts[-1].comitia
     assert first.attempts[-1].comitia.findings[0].id == "F1"
@@ -235,7 +308,7 @@ def test_keep_open_findings_from_an_incomplete_review(
         assert "account for each finding" in invoke(*args, code=1)
     assert "--prior 82" in (panel / "calls").read_text()
     job = saved(host)
-    assert job.attempts[-1].round == 2
+    assert job.attempts[-1].round == 1
     assert bool(job.accepted) == (path == "continue")
 
 
@@ -284,7 +357,7 @@ def test_permanent_report_loss_allows_a_confirmed_replacement(
     host.prompt.return_value = True
     assert "Plan reviewed." in invoke(*resume)
     a, b = saved(host).attempts
-    assert a.outcome == "failed" and b.round == 2 and b.outcome == "succeeded"
+    assert a.outcome == "failed" and b.round == 1 and b.outcome == "succeeded"
 
 
 def test_unreported_usage_is_not_a_review_failure(
@@ -303,12 +376,28 @@ def test_an_incomplete_followup_cannot_erase_a_previous_blocker(
     assert "Need a rollback" in invoke("plan", "--issue", "42", "--from", file(host))
     resume = ("plan", "--resume", saved(host).id)
     monkeypatch.setenv("PANEL_RESULT", "dropped")
-    invoke(*resume, "--from", file(host, PLAN + "\nClarification.\n"), code=1)
+    assert "Need a rollback" in invoke(*resume, "--from", file(host, PLAN + "\nClarification.\n"))
     assert not saved(host).accepted
     monkeypatch.delenv("PANEL_RESULT")
-    result = invoke(*resume, code=1)
+    result = invoke(*resume, "--from", file(host, PLAN + "\nUpdate.\n"), code=1)
     assert "account for each finding" in result and not saved(host).accepted
-    assert saved(host).attempts[-1].round == 3
+    assert saved(host).attempts[-1].round == 2
+    assert "--prior 83" not in (panel / "calls").read_text()
+
+
+def test_followup_retains_new_findings_without_using_a_carried_native_prior(
+    host: Host, panel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PANEL_RESULT", "blocking")
+    invoke("plan", "--issue", "42", "--from", file(host))
+    resume = ("plan", "--resume", saved(host).id, "--from")
+    monkeypatch.setenv("PANEL_RESULT", "second")
+    out = invoke(*resume, file(host, PLAN + "\nSecond attempt.\n"))
+    assert "Need a backup" in out and "Need a rollback" in out
+    monkeypatch.setenv("PANEL_RESULT", "fixed")
+    out = invoke(*resume, file(host, PLAN + "\nFix F1.\n"), code=1)
+    assert "account for each finding" in out and not saved(host).accepted
+    assert "Need a backup" in (panel / "84.input").read_text()
     assert "--prior 83" not in (panel / "calls").read_text()
 
 

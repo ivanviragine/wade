@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -57,12 +58,8 @@ def git(root: Path, *args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
 
 
-def make_project(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_git_repo.resolve()
-    monkeypatch.chdir(root)
-    monkeypatch.setenv("HOME", str(root.parent))
-    monkeypatch.setenv("XDG_STATE_HOME", str(root.parent / "state"))
-    monkeypatch.setenv("LOCALAPPDATA", str(root.parent / "state"))
+def build_project(root: Path) -> None:
+    """Create the history and bare remote shared by the delivery scenarios."""
     (root / ".wade.yml").write_text(RULES)
     (root / "ISSUES.md").write_text(TASKS)
     method = root / ".agents/skills/implement-test/SKILL.md"
@@ -76,6 +73,14 @@ def make_project(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     git(root, "remote", "add", "origin", str(origin))
     git(root, "push", "origin", "HEAD:refs/heads/integration")
     method.write_text("Unapproved method.")
+
+
+def activate_project(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tools, state and the working directory private to one test."""
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("HOME", str(root.parent))
+    monkeypatch.setenv("XDG_STATE_HOME", str(root.parent / "state"))
+    monkeypatch.setenv("LOCALAPPDATA", str(root.parent / "state"))
     monkeypatch.setattr(runtime.AbstractAITool, "detect_installed", lambda: [AIToolID.CLAUDE])
     monkeypatch.setattr(
         api,
@@ -84,6 +89,12 @@ def make_project(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     )
     monkeypatch.setattr(api, "record_usage_attempt", Mock())
     monkeypatch.setattr(api, "ask", Mock(side_effect=AssertionError("Unexpected live review")))
+
+
+def make_project(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_git_repo.resolve()
+    activate_project(root, monkeypatch)
+    build_project(root)
     return root
 
 
@@ -95,4 +106,8 @@ def fake_writer(root: Path, monkeypatch: pytest.MonkeyPatch, script: str) -> Non
     tool = directory / "claude"
     tool.write_text("#!/bin/sh\nset -eu\n" + script)
     tool.chmod(0o755)
-    monkeypatch.setenv("PATH", os.pathsep.join([str(directory), "/usr/bin", "/bin"]))
+    paths = [str(directory), "/usr/bin", "/bin"]
+    if sys.platform == "darwin":
+        # Retain the system Git binary without restoring any personal CLI directories.
+        paths.insert(1, subprocess.check_output(["/usr/bin/git", "--exec-path"], text=True).strip())
+    monkeypatch.setenv("PATH", os.pathsep.join(paths))

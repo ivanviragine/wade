@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 
 import typer
-from crossby.api import under_agent
 
 from wade.models.cockpit_ask import AskOperation
 from wade.models.cockpit_calendar import CalendarOperation
@@ -67,8 +66,6 @@ def perform(job: Job) -> None:
 
 
 def main(common: str, job_id: str) -> None:
-    if under_agent():
-        raise SystemExit("Start this action from wade ui in your own terminal.")
     with jobs.owned(Path(common), job_id) as job:
         prompts.answer_with(jobs.ask)
         try:

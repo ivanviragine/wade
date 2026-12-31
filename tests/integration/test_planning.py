@@ -16,6 +16,7 @@ from tests.integration.test_delivery import SUBMIT, Host, invoke, response
 from wade.models.plan_bundle import BUNDLE_MARKER
 from wade.models.run import Finding, PlanRun
 from wade.services import approval
+from wade.services.approval import confirm_action
 from wade.services.delivery import plan_input, plan_runtime, preparation, records, writer
 from wade.services.delivery_preview import preview
 from wade.utils.http import HTTPClient
@@ -280,7 +281,8 @@ def test_changed_base_during_planning_uses_a_new_full_round(host: Host) -> None:
     updated = saved(host)
     assert updated.target.revision != original.target.revision
     assert (updated.checkout / "other.txt").read_text() == "Another task landed."
-    assert host.prompt.call_count == 2 and "one more" in host.prompt.call_args.args[0]
+    assert "other.txt" in host.prompt.call_args_list[1].args[0]
+    assert "one more" in host.prompt.call_args.args[0]
     assert [(a.round, a.focused) for a in updated.attempts] == [(1, False), (2, False)]
     assert updated.target.revision in host.review.call_args.args[0].prompt
 
@@ -315,8 +317,45 @@ def test_accepted_scope_must_still_match_and_required_review_cannot_be_skipped(
     assert "cannot skip" in invoke(*FEATURE, "--preview", "--use-brief", code=1)
     source = host.root / "ISSUES.md"
     source.write_text(source.read_text().replace("one retry", "two retries"))
-    assert "task changed" in invoke(*FEATURE, "--preview", code=1)
+    assert "requires plan review" in invoke(*FEATURE, "--preview", code=1)
     assert not host.mutations
+
+
+def test_required_review_tracks_the_current_brief_before_launch(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery.change_base(
+        host,
+        ".wade.yml",
+        test_delivery.CONFIG.replace("project:\n", "project:\n  required_reviews: [plan_review]\n"),
+    )
+    assert "reviewed" in invoke("plan", "--issue", "42", "--from", file(host))
+    assert "reuse accepted" in invoke(*FEATURE, "--preview")
+    tasks = host.root / "ISSUES.md"
+    tasks.write_text(tasks.read_text().replace("one retry", "two retries"))
+    fake_writer(host.root, monkeypatch, "echo fix > fix.py")
+    assert "parked" in invoke(*FEATURE)
+    run = host.saved()
+    assert run.preview.plan and run.preview.plan.reviewed
+    assert "two retries" in host.review.call_args.args[0].prompt
+    assert host.review.call_count == 2 and not host.mutations
+
+
+def test_plan_accepts_the_same_conversational_decision(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = ("plan", "--issue", "42", "--from", file(host))
+    monkeypatch.setattr(approval, "confirm_action", confirm_action)
+    monkeypatch.setattr(approval, "can_confirm", lambda: False)
+    answer = invoke(*args, code=1).split("WADE_DECISION=")[1].split()[0]
+    file(host, PLAN + "Additional acceptance criteria.\n")
+    monkeypatch.setenv("WADE_DECISION", answer)
+    assert "WADE_DECISION" in invoke(*args, code=1)
+    file(host)
+    monkeypatch.setenv("WADE_DECISION", answer)
+    host.review.return_value = response(BLOCK)
+    invoke(*args)
+    host.review.assert_called_once()
 
 
 def test_standalone_decline_and_changed_task_never_authorize_old_material(
@@ -330,15 +369,18 @@ def test_standalone_decline_and_changed_task_never_authorize_old_material(
     host.review.return_value = response(BLOCK)
     invoke(*args)
     job = saved(host)
-    monkeypatch.setattr(approval, "can_confirm", lambda: False)
     again = ("plan", "--resume", job.id, "--from", file(host, PLAN + "Updated.\n"))
-    assert "separate terminal" in invoke(*again, code=1)
-    assert job.bundle == saved(host).bundle
-    monkeypatch.setattr(approval, "can_confirm", lambda: True)
     source = host.root / "ISSUES.md"
     source.write_text(source.read_text().replace("one retry", "two retries"))
-    assert "issue changed" in invoke(*again, code=1)
+    host.prompt.return_value = False
+    assert "left unchanged" in invoke(*again, code=1)
+    assert "two retries" in host.prompt.call_args.args[0]
     host.review.assert_called_once()
+    host.prompt.return_value = True
+    host.review.return_value = response(CLEAN)
+    assert "reviewed" in invoke(*again)
+    assert "two retries" in saved(host).brief
+    assert host.review.call_count == 2
 
 
 @pytest.mark.parametrize("completed", [True, False])
@@ -577,7 +619,9 @@ def test_inline_failure_after_fast_forward_does_not_offer_the_base_as_local_edit
     planner(host, monkeypatch, f'{SUBMIT} --plan "{file(host)}"')
     host.review.side_effect = [response(CLEAN), response(PASS)]
     assert "Ready for review" in invoke("resume", "42")
-    host.prompt.assert_called_once()
+    start, refresh = host.prompt.call_args_list
+    assert "Start feature" in start.args[0]
+    assert "Planning inputs changed" in refresh.args[0] and "new.txt" in refresh.args[0]
 
 
 def test_unresolved_new_plan_does_not_silently_select_an_old_proposal(host: Host) -> None:
@@ -649,7 +693,7 @@ def test_first_run_respects_a_newly_approved_tracker(
     )
     approve(root, monkeypatch)
     data = json.loads(invoke(*FEATURE, "--preview", "--json"))
-    assert data["target"]["source"] == "init" and data["key"]["scope"].endswith("/NEW.md")
+    assert data["target"]["source"] == "local" and data["key"]["scope"].endswith("/NEW.md")
     assert data["plan"] is None
 
 

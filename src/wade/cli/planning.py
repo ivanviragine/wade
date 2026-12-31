@@ -22,7 +22,7 @@ from wade.services.delivery import (
 )
 from wade.services.project_setup import SETUP_ERRORS
 from wade.ui import prompts
-from wade.ui.console import literal
+from wade.ui.console import literal, literal_lines
 
 
 def read_input(files: list[Path], explanation: str = "") -> PlanInput:
@@ -50,6 +50,8 @@ def show(plan: PlanRun) -> None:
             )
         )
     for attempt in plan.attempts:
+        if attempt.warning:
+            typer.echo(literal(attempt.warning))
         for line in comitia.describe(attempt, plan.checkout):
             typer.echo(literal(line))
 
@@ -114,7 +116,7 @@ def plan_v2(
         session = plan_session.prepare(Path.cwd(), order)
         plan, display = session.plan, session.display
         request = (
-            plan_publication.offer(display, session.drafts)
+            plan_publication.offer(display, session.drafts, preview=True)
             if (preview or as_json) and session.publish and display.tasks
             else None
         )
@@ -147,7 +149,11 @@ def plan_v2(
         def reviewed(plan: PlanRun) -> None:
             typer.echo(f"Plan {plan.id} · {plan.phase}")
             if plan.phase == "ready":
-                done = "Plan reviewed." if plan.recipe.plan_review else None
+                done = (
+                    "Plan reviewed."
+                    if planning.reviewed(plan)
+                    else ("Plan ready with incomplete review." if plan.recipe.plan_review else None)
+                )
                 typer.echo(done or "Plan review skipped by recipe.")
 
         def present(plan: PlanRun, offer: PlanOffer) -> None:
@@ -182,5 +188,5 @@ def plan_v2(
     except SETUP_ERRORS as exc:
         if session:
             _progress(session.plan)
-        typer.echo(literal(str(exc)), err=True)
+        typer.echo(literal_lines(str(exc)), err=True)
         raise typer.Exit(1) from None

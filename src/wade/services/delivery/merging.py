@@ -18,6 +18,7 @@ from wade.services import approval, continuity, task_status
 from wade.services.delivery import alternatives, coordination, preparation, publication
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import SETUP_ERRORS, resolve_target
+from wade.ui import prompts
 from wade.utils.filelock import file_lock
 from wade.utils.safe_state import state_file_present
 
@@ -80,7 +81,7 @@ def preview(run: Run, health: PullHealth) -> MergePreview:
     ref = publication.reference(run.preview, partial=not run.publication.covers_task)
     blocked = blockers(health, review)
     if pr.state == "OPEN" and not blocked:
-        target = resolve_target(run.root, explicit=pr.base)
+        target = resolve_target(run.root, explicit=pr.base, external=run.preview.target.external)
         if (
             target.default_branch != run.preview.target.default_branch
             or target.revision != health.base_head
@@ -88,9 +89,11 @@ def preview(run: Run, health: PullHealth) -> MergePreview:
             raise DeliveryError("The target branch changed. Refresh before merging.")
         preparation.check_required_reviews(run, target)
         preparation.check_scope(run, target)
-        publication.verify_closure(run, ref, pr.body, pr.closing)
+        issues = publication._closing(run, pr.head, pr.body, pr, base=target.revision)
         if ref not in pr.body.splitlines():
-            raise DeliveryError("The PR's task reference changed. Check closure intent.")
+            ref = "No managed task reference"
+        if issues:
+            ref += " · " + publication.effects(issues, ref, pr.key.repository)
     return MergePreview(
         review=review,
         base_head=health.base_head,
@@ -164,27 +167,37 @@ def _checkout_files(run: Run) -> tuple[str, ...]:
     return candidate.ignored_paths(run.checkout)
 
 
-def remove_checkout(run: Run, *, continuation: str) -> str:
+def remove_checkout(run: Run, *, continuation: str, recheck: bool = False) -> str:
     if not run.checkout.exists():
         return "No local task checkout to remove."
     coordination.verify(run, _cleanup_health(run))
     ignored = _checkout_files(run)
     stamp = candidate.ignored_stamp(run.checkout, ignored)
+    # A repeated CLI invocation starts without the transient recheck notice.
+    # Keep the question stable for the same file stamp.
     warning = ""
+    if recheck:
+        if approval.can_confirm():
+            warning = " Ignored files changed."
+        else:
+            prompts.note("Ignored files changed.")
     if ignored:
         # Keep a dependency tree readable at the prompt, but compare every file.
         if len(ignored) <= 20:
-            warning = f" Also removes ignored paths {', '.join(map(repr, ignored))}."
+            warning += f" Also removes ignored paths {', '.join(map(repr, ignored))}."
         else:
             paths = sorted(
                 {name.split("/", 1)[0] + "/" if "/" in name else name for name in ignored}
             )
-            warning = (
+            warning += (
                 f" Also removes {len(ignored)} ignored files in {', '.join(map(repr, paths))}."
             )
     if not approval.confirm_action(
-        f"Remove clean task checkout {run.checkout} and its local branch {run.branch} "
-        f"at {run.head}?{warning} Keep the remote branch and run history.",
+        approval.bound(
+            f"Remove clean task checkout {run.checkout} and its local branch {run.branch} "
+            f"at {run.head}?{warning} Keep the remote branch and run history.",
+            stamp,
+        ),
         continuation,
         f"Remove the local copy of this merged work?{warning} "
         "The branch on GitHub and the history stay.",
@@ -193,6 +206,10 @@ def remove_checkout(run: Run, *, continuation: str) -> str:
     # Finish network reads first. Serialize the last local checks and removal
     # with writer claims, without holding that lock over a prompt or GitHub.
     health = _cleanup_health(run)
+    if not recheck and (
+        _checkout_files(run) != ignored or candidate.ignored_stamp(run.checkout, ignored) != stamp
+    ):
+        return remove_checkout(run, continuation=continuation, recheck=True)
     with file_lock(run.common / ".wade/delivery", create_parent=False):
         coordination.verify(run, health)
         if (
@@ -239,7 +256,9 @@ def _cleanup_options(run: Run) -> str:
     return " Removed the approved comparison checkouts and branches."
 
 
-def merge(run: Run, health: PullHealth, offer: MergePreview, *, cleanup: bool) -> str:
+def merge(
+    run: Run, health: PullHealth, offer: MergePreview, *, cleanup: bool, recheck: bool = False
+) -> str:
     pr = health.pr
     if offer.blockers:
         raise DeliveryError("Resolve the blockers before merging.")
@@ -248,11 +267,13 @@ def merge(run: Run, health: PullHealth, offer: MergePreview, *, cleanup: bool) -
         note = f"Already merged into {pr.base}. No tracker change."
     else:
         extra = ""
+        if recheck:
+            extra = " The PR or base changed during the previous confirmation."
         if health.unresolved:
-            extra = f" GitHub allows merging with {health.unresolved} open discussions."
+            extra += f" GitHub allows merging with {health.unresolved} open discussions."
         if health.truncated:
             extra += " Partial GitHub history. Inspect earlier review activity before approving."
-        closes = offer.reference if not offer.reference.startswith("Refs ") else ""
+        closes = offer.reference
         if not approval.confirm_action(
             f"Merge {pr.url} at {pr.head} into {pr.base} at {offer.base_head} "
             f"using {offer.method} ({offer.reference})?{extra}",
@@ -266,14 +287,20 @@ def merge(run: Run, health: PullHealth, offer: MergePreview, *, cleanup: bool) -
         refreshed = preview(run, current)
         if (
             refreshed.blockers
-            or pr != current.pr
+            or pr.model_copy(update={"body": current.pr.body, "closing": current.pr.closing})
+            != current.pr
             or refreshed.base_head != offer.base_head
             or refreshed.method != offer.method
             or refreshed.reference != offer.reference
             or current.unresolved != health.unresolved
             or current.truncated != health.truncated
         ):
-            raise DeliveryError("The PR, review or target changed during approval. Refresh first.")
+            if refreshed.blockers or recheck:
+                raise DeliveryError(
+                    "The PR, review or target changed during approval. "
+                    + " ".join(refreshed.blockers)
+                )
+            return merge(run, current, refreshed, cleanup=cleanup, recheck=True)
         # A dropped response can still mean success. Never submit a second mutation.
         failure = ""
         try:

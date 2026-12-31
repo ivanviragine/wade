@@ -255,7 +255,7 @@ def test_inline_plan_uses_its_owning_clickup_delivery_visibility(host: Host) -> 
     assert not stats("--offline").samples
 
 
-def test_new_base_exclusion_hides_delivery_even_before_pr_reads(
+def test_checkout_exclusion_hides_delivery_even_before_pr_reads(
     site: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run = deliver(site, monkeypatch)
@@ -265,8 +265,7 @@ def test_new_base_exclusion_hides_delivery_even_before_pr_reads(
     ref = "refs/remotes/origin/integration"
     before = git(run.root, "rev-parse", ref).strip()
     test_delivery.change_base(site.host, ".wade.yml", original + "\nexclude: {tasks: ['42']}\n")
-    (run.root / ".wade.yml").write_text(original)
-    # Simulate a push from a second clone. The last fetch predates the live restriction.
+    # The checkout excludes the task, even with an older remote-tracking ref.
     git(run.root, "update-ref", ref, before)
     assert not stats().samples
     assert not stats("--offline").samples
@@ -274,16 +273,19 @@ def test_new_base_exclusion_hides_delivery_even_before_pr_reads(
     inspect.assert_not_called()
     git(run.root, "fetch", "origin", "refs/heads/integration:" + ref)
     assert not stats("--offline").samples
+    (run.root / ".wade.yml").write_text(original)
+    assert stats("--offline").samples
 
 
-def test_offline_cannot_fetch_or_guess_a_missing_target(
+def test_offline_can_use_checkout_settings_without_fetching_a_missing_target(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run = submitted(host)
     git(run.root, "update-ref", "-d", "refs/remotes/origin/integration")
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "")
     report = stats("--offline")
-    assert not report.samples and any("base" in g for g in report.gaps)
+    assert [sample.id for sample in report.samples] == [run.id]
+    assert any("base" in gap for gap in report.gaps)
     assert "base" in invoke("stats", "--offline")
 
 
@@ -314,10 +316,10 @@ def test_doc_gap_is_reported_without_inventing_a_finding(
         host.root, monkeypatch, f"echo first > fix.py\n{test_delivery.SUBMIT} > ../first\n"
     )
     invoke("implement", "42")
-    assert host.saved().repairs == 1
+    assert host.saved().repairs == 0
     report = stats("--offline")
     review = report.samples[0].reviews[1]
-    assert review.result == "documentation required" and review.blockers == 0
+    assert review.result == "clean" and review.blockers == 0
     (call,) = [a for a in report.attempts if a.stage == "implementation_review"]
     assert call.outcome == "succeeded" and call.docs == decision and call.docs_valid is False
     assert review.reviewers[call.actor] == review.result

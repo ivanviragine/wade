@@ -14,7 +14,7 @@ from wade.models.run import FeedbackItem, Pull
 from wade.utils.process import CommandError, run
 
 _FIELDS = """
-id number url state body isDraft baseRefName baseRefOid headRefName headRefOid
+id number url state body isDraft viewerDidAuthor baseRefName baseRefOid headRefName headRefOid
 headRepository { nameWithOwner }
 mergedAt mergeCommit { oid }
 closingIssuesReferences(first:50) {
@@ -76,6 +76,13 @@ def issue_repository(repository: str) -> str:
     return str(repo["id"])
 
 
+def identity(repository: str) -> str:
+    result = _repo(repository, "id")
+    if not result.get("id"):
+        raise ValueError(f"Could not identify {repository}.")
+    return str(result["id"])
+
+
 def access(repository: str) -> str:
     repo = _repo(repository, "id viewerPermission")
     if repo.get("viewerPermission") not in ("ADMIN", "MAINTAIN", "WRITE") or not repo.get("id"):
@@ -101,6 +108,7 @@ def _pull(repository: str, item: dict[str, Any]) -> Pull:
             raise ValueError("Could not verify the PR head or draft state.")
         return Pull(
             key=key,
+            external=item.get("viewerDidAuthor") is False,
             node_id=item["id"],
             url=item["url"],
             state=item["state"],

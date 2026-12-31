@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
+import sys
 from datetime import date
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from functools import cmp_to_key
@@ -659,11 +661,7 @@ def execute(
         )
         board = literal(snapshot.project.url)
         prompt = f"Apply {len(edits)} numeric changes on {board}?\n{details}"
-        if not approval.can_confirm():
-            raise ProjectError(
-                prompt + "\nRun the same wade board sync --apply command in a separate terminal."
-            )
-        if not approval.confirm_action(prompt, "wade board sync --apply"):
+        if not approval.confirm_action(prompt, shlex.join(["wade", *sys.argv[1:]])):
             raise ProjectError("Cancelled. No board values changed.")
     fresh_schema = provider.schema(target, multi_select=multi)
     fresh = provider.snapshot(fresh_schema, required, labels=labels, assignees=assignees)

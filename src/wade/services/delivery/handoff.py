@@ -82,22 +82,20 @@ def submit(
         if run.phase == "writing" and _pending(root, _REQUEST, run.ticket) is None:
             fingerprint = candidate.fingerprint(run)
             previous = run.submission
+            feedback.validate(run, responses)
+            if previous and fingerprint in (run.reply_fingerprint, previous.fingerprint):
+                answered = {row.item: row for row in (*previous.responses, *responses)}
+                responses = tuple(answered[i] for i in sorted(answered))
             if (
                 not park
                 and previous
                 and run.reply
                 and run.reply.kind == "repair"
                 and fingerprint == run.reply_fingerprint
+                and responses == previous.responses
+                and (not explanation or explanation == previous.explanation)
             ):
-                # Explaining an internal finding on unchanged files preserves
-                # the writer's responses to the PR comments.
-                responses = responses or previous.responses
-                if responses == previous.responses and (
-                    not explanation or explanation == previous.explanation
-                ):
-                    return run.reply
-            if not park:
-                feedback.validate(run, responses)
+                return run.reply
             request = Submission(
                 ticket=run.ticket,
                 fingerprint=fingerprint,
@@ -144,11 +142,14 @@ def take_submission(run: Run) -> bool:
             raise DeliveryError("Invalid writer request. Inspect the checkout.") from None
         if request.ticket != run.ticket:
             raise DeliveryError("Completion request belongs to another submission.")
-        if not request.park:
-            feedback.validate(run, request.responses)
-        elif run.submission and request.fingerprint == run.reply_fingerprint:
-            # A checkpoint is a change of session, not a new answer to a reviewer.
-            request = request.model_copy(update={"responses": run.submission.responses})
+        feedback.validate(run, request.responses)
+        if run.feedback:
+            answered = {row.item for row in request.responses}
+            run.feedback.unanswered = {
+                item.id: item.revision
+                for n, item in enumerate(run.feedback.items, 1)
+                if n not in answered
+            }
         run.submission = request
         run.fingerprint = request.fingerprint
         if request.park:
@@ -156,6 +157,8 @@ def take_submission(run: Run) -> bool:
             run.next_action = request.explanation or (
                 run.reply.message if run.reply else "Continue writing."
             )
+            if run.feedback and (waiting := feedback.pending(run.feedback)):
+                run.next_action += "\n" + waiting
             if request.question:
                 questions.remember(run, request.question, request.fingerprint)
         else:
@@ -178,7 +181,7 @@ def clear_request(run: Run) -> None:
 
 
 def answer(run: Run) -> Reply:
-    """Prompt in the operator's terminal. Never take an answer from the skill."""
+    """Accept the answer to the decision attached to this exact revision."""
     if run.phase != "decision" or not run.reply or not run.reply.question:
         return progress(run)
     question = run.reply.question
@@ -236,8 +239,15 @@ def take_answer(run: Run) -> bool:
             run.approvals.append(response.question)
             run.phase = "closing"
             run.reply = None
+        elif response.question.action == "incomplete":
+            # Declining incomplete coverage asks for a retry of this review.
+            run.phase = "closing"
+            run.reply = None
+            last = next(a for a in reversed(run.attempts) if a.incomplete)
+            last.retry_requested = True
         else:
             run.phase = "parked"
+            run.retry_closing = response.question.action == "push"
             run.next_action = "Decision declined. Work preserved."
         run.ticket = uuid4().hex
         records.save(run)

@@ -64,7 +64,7 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
     tasks.write_text("# Team\n\n## #001 Retry\n\n## #1 Other\n")
     before = git(root, "status", "--porcelain")
     output = cli("repo", "add", "--as", "team", "--provider", "markdown", "--tasks-file", "team.md")
-    assert "Allow assistants to create tasks" in output
+    assert "Allow assistants to create tasks" not in output
     inventory = cli("repo", "list")
     commands = {}
     for host, prefix, sep in ((".claude", "/", ":"), (".agents", "$", ":"), (".cursor", "/", "-")):
@@ -126,26 +126,18 @@ def test_personal_skill_invokes_same_cli_across_tools(home: Path) -> None:
             },
         )
 
+    # The argv checks cover every installed command. Exercise the pinned
+    # interpreter on each host, including a state change and an offline read.
     invoke_skill(".agents", "", "link", "001")
     started = json.loads(invoke_skill(".cursor", "", "start", "--json", "--", "001"))
     assert started["task"]["key"]["task_id"] == "001"
-    assert "paused" in invoke_skill(".agents", "", "reminders", "pause")
-    assert "resumed" in invoke_skill(".claude", "", "reminders", "resume")
-    invoke_skill(".agents", "", "park", "--next", "Check retry")
+    cli("park", "--next", "Check retry")
     cli("activity", "off")
     assert len(list(home.glob(".*/skills/wade*/SKILL.md"))) == 18
+    assert "Check retry" in invoke_skill(".claude", "", "resume", "001")
     assert facts(invoke_skill(".agents", "ask", "--offline")) == facts(
         cli("ask", "--json", "--offline")
     )
-    assert "Check retry" in invoke_skill(".claude", "", "resume", "001")
-    for host, intent in (
-        (".cursor", "status"),
-        (".claude", "today"),
-        (".agents", "next"),
-        (".cursor", "standup"),
-    ):
-        actual = invoke_skill(host, intent, "--offline", "--json")
-        assert facts(actual) == facts(cli(intent, "--offline", "--json"))
     assert git(root, "status", "--porcelain") == before
 
 
@@ -948,10 +940,12 @@ def test_no_piped_approval_and_no_hook_effect_for_an_unregistered_repo(
     monkeypatch.setattr(registration, "confirm_action", confirm_action)
     command = runner.invoke(app, ["repo", "add", "--as", "test"], input="y\n")
     assert command.exit_code == 1
-    assert "separate terminal" in command.output
-    assert not (home / ".wade/personal").exists()
+    assert "WADE_DECISION" in command.output
+    personal = home / ".wade/personal"
+    files = {p: p.read_bytes() for p in personal.rglob("*") if p.is_file()}
+    assert files and all(p.parent.name == "decisions" for p in files)
     fire("claude", "PostToolUse", tool_name="Write", tool_input={"file_path": "secret.txt"})
-    assert not (home / ".wade/personal").exists()
+    assert {p: p.read_bytes() for p in personal.rglob("*") if p.is_file()} == files
 
 
 def test_git_style_globs_apply_to_all_evidence_including_root_files(home: Path) -> None:

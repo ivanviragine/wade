@@ -54,6 +54,15 @@ def facts(request: Preview, *, reuse: bool = False, draft: bool = False) -> tupl
         found.append(Fact(label=label, value="\n".join(literal(line) for line in lines)))
 
     add("Task", f"{request.custom_id or task.id} · {task.title}")
+    for warning in request.warnings:
+        add("Warning", warning)
+    if request.plan_change:
+        add("Changes", *request.plan_change.splitlines())
+    for name in request.unavailable_reviewers:
+        add(
+            "Reviewer",
+            f"Cannot verify {name}. Enter a GitHub login or owner/team at launch, or leave it out.",
+        )
     for document in request.requirements:
         add("Requirements", requirements.summary(document))
     readiness = "draft PR" if draft else "ready PR"
@@ -63,7 +72,10 @@ def facts(request: Preview, *, reuse: bool = False, draft: bool = False) -> tupl
         removal = "Remove the earlier plan from the PR and deliver against the brief."
         add("Draft", update, *([] if request.plan else [removal]))
     add("PR link", reference(request))
-    add("Rules", "approved initial setup" if target.source == "init" else f"origin/{target.base}")
+    add(
+        "Rules",
+        "primary checkout .wade.yml" if target.source != "base" else f"origin/{target.base}",
+    )
     add("Recipe", f"{recipe.name} · {recipe.complexity or 'unknown'} · {recipe.reason}")
     if recipe.planner:
         required = "plan_review" in config.project.required_reviews
@@ -96,7 +108,7 @@ def facts(request: Preview, *, reuse: bool = False, draft: bool = False) -> tupl
     if recipe.docs_writer:
         add(
             "Documentation writer",
-            f"{person(recipe.docs_writer)} · only for missing docs, within the repair limit",
+            f"{person(recipe.docs_writer)} · only for missing docs",
         )
     if config.project.setup:
         commands = " · ".join(config.project.setup)
@@ -106,7 +118,11 @@ def facts(request: Preview, *, reuse: bool = False, draft: bool = False) -> tupl
     how = (
         "with implementation review" if implementation and implementation.reviewer else "separately"
     )
-    add("Docs", " · ".join((f"Assess changes before publishing ({how})", *config.checks.docs)))
+    add(
+        "Docs",
+        " · ".join((f"Advisory ({how})" if recipe.docs_check else "Off", *config.checks.docs)),
+    )
+    add("Helper timeout", f"{recipe.helper_timeout_seconds:g} seconds")
     add("Before push", review(implementation))
     add("On ready PR", review(recipe.pr_review))
     return tuple(found)

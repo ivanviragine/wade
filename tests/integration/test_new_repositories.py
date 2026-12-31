@@ -207,6 +207,7 @@ def test_copied_selection_registers_and_joins_in_one_transaction(
     cli("project", "create", "Payments", "api")
     group = repo_groups.find("Payments").id
     with CockpitServer(None, offline=True, quota=None) as ui, browser(ui) as tab:
+        ui.hosts = False
         command = (
             ask(
                 tab,

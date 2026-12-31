@@ -34,6 +34,7 @@ GitHubReviewer = Annotated[
 ]
 Command = Annotated[str, Field(pattern=r"^[^\s\x00][^\r\n\x00]*$")]
 Limit = Annotated[StrictInt, Field(gt=0)]
+Timeout = Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
 Stage = Literal["plan_review", "implementation_review", "pr_review"]
 Runner = Literal["wade", "comitia", "magoo", "github"]
 Planning = Literal["direct", "if_missing"]
@@ -89,6 +90,8 @@ class Recipe(Settings):
     implementation_review: Review | Literal[False] | None = None
     pr_review: Review | Literal[False] | None = None
     max_repairs: Limit | None = None
+    helper_timeout_seconds: Timeout | None = None
+    docs_check: bool | None = None
 
     @field_validator("plan_review", "implementation_review", "pr_review", mode="before")
     @classmethod
@@ -174,6 +177,8 @@ class ResolvedRecipe(Settings):
     implementation_review: ReviewChoice | None
     pr_review: ReviewChoice | None
     max_repairs: Limit
+    helper_timeout_seconds: Timeout = 900
+    docs_check: bool = True
 
 
 class Scaffold(Settings):
@@ -191,6 +196,7 @@ class Requirement(Settings):
 
     source: str
     version: str | None = None
+    path: Path | None = Field(None, exclude_if=lambda x: x is None)
     content: str = Field(default="", repr=False, validate_default=True)
     gap: str | None = None
 
@@ -199,6 +205,8 @@ class Requirement(Settings):
     def _saved_text(cls, value: str, info: ValidationInfo) -> str:
         if isinstance(info.context, dict) and (version := info.data.get("version")):
             text = info.context.get(version)
+            if info.data.get("path") and not text:
+                return ""
             if not isinstance(text, str) or hashlib.sha256(text.encode()).hexdigest() != version:
                 raise ValueError("Missing or changed saved document")
             return text
@@ -245,7 +253,8 @@ class ReferenceBase(Settings):
 class DeliveryTarget(ReferenceBase):
     default_branch: str
     reason: str
-    source: Literal["base", "init"]
+    source: Literal["base", "init", "local"]
+    external: bool = Field(False, exclude_if=lambda x: not x)
     config_digest: str
 
 
@@ -267,6 +276,9 @@ class Setup(Settings):
 
 
 class Preview(Settings):
+    warnings: tuple[str, ...] = Field((), exclude_if=lambda x: not x)
+    plan_change: str = Field("", exclude_if=lambda x: not x)
+    unavailable_reviewers: tuple[str, ...] = Field((), exclude_if=lambda x: not x)
     key: TaskKey
     custom_id: str | None = None
     list_id: str | None = None

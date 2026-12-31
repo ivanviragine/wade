@@ -17,10 +17,11 @@ from crossby.ai_tools import AbstractAITool
 from pydantic import BaseModel
 
 from wade.models.recipe import Participant, Preview
-from wade.models.run import Assessment, Attempt, Changes, PlanRun, Proposal, Regression, Run, Stage
+from wade.models.run import Assessment, Attempt, Coverage, PlanRun, Proposal, Regression, Run, Stage
 from wade.services import jobs, requirements
 from wade.services.delivery import records
 from wade.services.delivery.records import DeliveryError
+from wade.ui.console import console, literal
 from wade.utils import safe_state
 from wade.utils.templates import load_prompt_template
 
@@ -55,13 +56,18 @@ def request(
     *,
     readable_dirs: tuple[Path, ...] = (),
     schema: type[BaseModel] = Assessment,
+    inspection_range: str | None = None,
+    inspect: bool = True,
+    timeout_seconds: float = 900,
 ) -> api.AskRequest:
     req = api.AskRequest(
         backend=api.CliBackend(tool=person.tool, model=person.model, effort=effort(person)),
         workspace=api.ProjectWorkspace(path=root),
         prompt=prompt,
         readable_dirs=readable_dirs,
-        timeout_seconds=900,
+        timeout_seconds=timeout_seconds,
+        inspection_root=root if inspect else None,
+        inspection_range=inspection_range,
         require_blocked=frozenset(
             {api.RestrictionChannel.FILE_EDITS, api.RestrictionChannel.SHELL_WRITES}
         ),
@@ -86,10 +92,8 @@ def check_review(req: api.AskRequest) -> None:
 def check_choice(author: Participant, adapter: AbstractAITool) -> None:
     level = effort(author)
     caps = adapter.capabilities()
-    if author.model and (
-        not caps.supports_model_flag or not adapter.is_model_compatible(author.model)
-    ):
-        raise DeliveryError(f"Choose a compatible model for {author.tool}.")
+    if author.model and not caps.supports_model_flag:
+        raise DeliveryError(f"{author.tool} cannot receive an explicit model.")
     if level and (not caps.supports_effort or level not in caps.supported_efforts):
         raise DeliveryError(f"{author.tool} cannot use {level} effort. Adjust the model settings.")
 
@@ -114,36 +118,55 @@ def preflight(preview: Preview, root: Path, *, compared: bool = False) -> None:
     if recipe.alternatives and not compared:
         for person in recipe.alternatives:
             check_review(
-                request(person, root, load_prompt_template("alternative.md"), schema=Proposal)
+                request(
+                    person,
+                    root,
+                    load_prompt_template("alternative.md"),
+                    schema=Proposal,
+                    timeout_seconds=recipe.helper_timeout_seconds,
+                )
             )
     if recipe.test_writer:
         check_review(
             request(
-                recipe.test_writer, root, load_prompt_template("test-writer.md"), schema=Regression
+                recipe.test_writer,
+                root,
+                load_prompt_template("test-writer.md"),
+                schema=Regression,
+                timeout_seconds=recipe.helper_timeout_seconds,
             )
         )
-    if recipe.docs_writer:
+    if recipe.plan_review and recipe.plan_review.reviewer:
         check_review(
             request(
-                recipe.docs_writer, root, load_prompt_template("docs-writer.md"), schema=Changes
+                recipe.plan_review.reviewer,
+                root,
+                load_prompt_template("delivery-review.md"),
+                timeout_seconds=recipe.helper_timeout_seconds,
             )
         )
-    assessors = {
-        choice.reviewer
-        for choice in (recipe.plan_review, recipe.implementation_review)
-        if choice and choice.reviewer
-    }
-    if not recipe.implementation_review or not recipe.implementation_review.reviewer:
-        assessors.add(recipe.writer)  # Independent documentation assessment.
-    for person in assessors:
-        check_review(request(person, root, load_prompt_template("delivery-review.md")))
+    choice = recipe.implementation_review
+    assessor = choice.reviewer if choice and choice.reviewer else recipe.writer
+    check_review(
+        request(
+            assessor,
+            root,
+            review_guide(recipe.docs_check),
+            schema=Assessment if recipe.docs_check else Coverage,
+            timeout_seconds=recipe.helper_timeout_seconds,
+        )
+    )
+
+
+def review_guide(docs: bool) -> str:
+    return load_prompt_template("delivery-review.md" if docs else "delivery-coverage.md")
 
 
 _Response = TypeVar("_Response", bound=BaseModel)
 
 
 def structured(result: api.AskResult, person: Participant, schema: type[_Response]) -> _Response:
-    if not result.succeeded or result.denials or result.provenance.tool != person.tool:
+    if not result.succeeded or result.provenance.tool != person.tool:
         raise DeliveryError(f"{person.tool} could not complete the review ({result.status}).")
     if not isinstance(result.output, api.JsonOutput):
         raise DeliveryError("Reviewer returned no structured assessment.")
@@ -153,6 +176,13 @@ def structured(result: api.AskResult, person: Participant, schema: type[_Respons
         )
     except (TypeError, ValueError):
         raise DeliveryError("Review output did not satisfy the requested schema.") from None
+
+
+def warn_denials(attempt: Attempt, result: api.AskResult) -> None:
+    if result.denials:
+        actions = ", ".join(dict.fromkeys(result.denials))
+        attempt.warning = literal(f"{result.provenance.tool} returned an answer. Denied: {actions}")
+        console.warn(console.escape_markup(attempt.warning))
 
 
 def finish(run: Run | PlanRun, attempt: Attempt, *, checkout: Path | None = None) -> None:
@@ -194,16 +224,20 @@ def review(
     focused: bool = False,
     attachments: tuple[Path, ...] = (),
 ) -> Assessment:
-    return ask(
+    schema = Coverage if isinstance(run, Run) and not run.preview.recipe.docs_check else Assessment
+    ask(
         run,
         stage,
         person,
         prompt,
-        Assessment,
+        schema,
         number=number,
         focused=focused,
         attachments=attachments,
     )
+    result = run.attempts[-1].assessment
+    assert result is not None
+    return result
 
 
 def _material(prompt: str, attachments: tuple[Path, ...]) -> str:
@@ -228,8 +262,6 @@ def ask(
 ) -> _Response:
     """Record each read-only provider call with its own role and schema."""
     readable_dirs = tuple(dict.fromkeys(path.parent for path in attachments))
-    req = request(person, run.checkout, prompt, readable_dirs=readable_dirs, schema=schema)
-    check_review(req)
     head: str | None
     if isinstance(run, PlanRun):
         assert run.bundle
@@ -241,6 +273,17 @@ def ask(
         base = (run.trusted or run.preview.target).revision
         scope = requirements.agreement(run.preview)
         explanation = run.submission.review_evidence if run.submission else ""
+    recipe = run.recipe if isinstance(run, PlanRun) else run.preview.recipe
+    req = request(
+        person,
+        run.checkout,
+        prompt,
+        readable_dirs=readable_dirs,
+        schema=schema,
+        timeout_seconds=recipe.helper_timeout_seconds,
+        inspection_range=f"{base}..{head}" if isinstance(run, Run) and head else None,
+    )
+    check_review(req)
     attempt = Attempt(
         stage=stage,
         head=head,
@@ -297,18 +340,18 @@ def collect(
         elif result.status == api.AskStatus.CANCELLED:
             attempt.outcome = "cancelled"
         elif result.status == api.AskStatus.INVALID_OUTPUT or (
-            result.succeeded and not result.denials and result.provenance.tool == person.tool
+            result.succeeded and result.provenance.tool == person.tool
         ):
             attempt.outcome = "invalid_output"
         value = structured(result, person, schema)
-        if isinstance(value, Assessment):
+        if isinstance(value, Coverage):
             if not value.summary.strip() or any(not f.description.strip() for f in value.findings):
                 raise DeliveryError("Reviewer returned an empty assessment or finding.")
-            attempt.assessment = value
+            attempt.assessment = value.assessment(advisory=attempt.stage == "docs")
         attempt.outcome = "succeeded"
+        warn_denials(attempt, result)
         return value
     except jobs.Stopped:
-        # Only an explicit stop is a cancelled round. A crash still counts.
         attempt.outcome = "cancelled"
         raise
     except api.AskError as exc:

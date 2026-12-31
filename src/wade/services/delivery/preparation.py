@@ -9,19 +9,22 @@ from pathlib import Path
 
 from crossby.config.skills import SKILLS_DIR
 
+from wade.config.recipes import resolve_recipe
 from wade.git import adoption, candidate
-from wade.git.checkout import checkout_locations, origin_repository, primary_checkout, snapshot
-from wade.git.delivery import committed_file, origin_fingerprint
+from wade.git.checkout import primary_locations, snapshot
+from wade.git.delivery import committed_file, origin_identity
 from wade.models.recipe import AcceptedPlan, DeliveryTarget, Preview, ResolvedRecipe, ReviewChoice
 from wade.models.run import Authorization, Run
 from wade.models.skill import SkillRef, SkillSource
-from wade.models.task import Task, TaskState, parse_dependency_refs
+from wade.models.task import Task
 from wade.providers import delivery as github
+from wade.providers import published
 from wade.services import approval, delivery_preview, jobs, personal, requirements, task_status
 from wade.services.continuity import task_key
-from wade.services.delivery import feedback, magoo, records, runtime
+from wade.services.delivery import feedback, magoo, records, refresh, runtime
 from wade.services.delivery.records import DeliveryError
 from wade.services.project_setup import resolve_target
+from wade.ui import prompts
 from wade.utils import process
 from wade.utils.task_identity import encode_task_id
 from wade.utils.templates import get_skills_templates_dir
@@ -60,8 +63,8 @@ def methods(root: Path, request: Preview) -> dict[str, str]:
 
 
 def propose(path: Path, request: Preview) -> Run:
-    root = primary_checkout(path)
-    _, common = checkout_locations(root)
+    root, common = primary_locations(path)
+    origin, repository = origin_identity(root)
     token = encode_task_id(request.task.id)
     return Run(
         root=root,
@@ -69,8 +72,8 @@ def propose(path: Path, request: Preview) -> Run:
         checkout=root.parent / f"{root.name}-wade-{token}",
         branch=f"wade/{token}",
         start=request.target.revision,
-        origin=origin_fingerprint(root),
-        repository=origin_repository(root),
+        origin=origin,
+        repository=repository,
         preview=request,
         methods=methods(root, request),
     )
@@ -101,13 +104,9 @@ def current_task(run: Run, target: DeliveryTarget) -> Task:
         raise DeliveryError("The task destination changed. Check the tracker before continuing.")
     rules = personal.delivery_rules(run.common, target.config.exclude)
     task = delivery_preview.read_task(run.root, provider, request.key, rules=rules)
-    if task.state == TaskState.CLOSED:
-        raise DeliveryError("The task is closed. Confirm its status before continuing.")
-    for dependency in parse_dependency_refs(task.body, provider.name)["depends_on"]:
-        key = task_key(place, provider, dependency)
-        prerequisite = delivery_preview.read_task(run.root, provider, key, rules=rules)
-        if prerequisite.state != TaskState.CLOSED:
-            raise DeliveryError(f"Waiting for prerequisite {dependency}. No work was published.")
+    run.preview = request.model_copy(
+        update={"warnings": delivery_preview.task_warnings(place, target.config, task)}
+    )
     return task
 
 
@@ -132,6 +131,8 @@ def current_plan(run: Run, target: DeliveryTarget) -> AcceptedPlan | None:
         snapshot(run.root).checkout, run.preview.key.task_id, target, reuse=True
     )
     if latest and latest.task == run.preview.key and latest.plan:
+        if latest.plan.plan_id == previous.plan_id and latest.plan.content == previous.content:
+            return previous
         return latest.plan
     return previous
 
@@ -152,13 +153,135 @@ def check_scope(run: Run, target: DeliveryTarget) -> None:
         )
 
 
+def _latest(run: Run) -> Preview:
+    old = run.preview
+    target = resolve_target(
+        run.root, explicit=old.target.base, external=run.preview.target.external
+    )
+    task = current_task(run, target)
+    docs = requirements.read(run.root, target, task.body)
+    return run.preview.model_copy(
+        update={
+            "target": target.model_copy(update={"reason": old.target.reason}),
+            "task": task,
+            "requirements": docs,
+            "scope_digest": delivery_preview.scope_digest(task, docs),
+            "plan": current_plan(run, target),
+        }
+    )
+
+
+def bind_plan(request: Preview) -> Preview:
+    if request.plan and request.plan.scope_digest != request.scope_digest:
+        plan = request.plan.model_copy(
+            update={
+                "scope_digest": request.scope_digest,
+                "requirements": request.requirements,
+                "reviewed": False,
+            }
+        )
+        recipe = request.recipe
+        if (
+            "plan_review" in request.target.config.project.required_reviews
+            and not recipe.plan_review
+        ):
+            review = resolve_recipe(
+                request.target.config,
+                request.task,
+                explicit=recipe.name if recipe.name != "pr-only" else "feature",
+                plan_requested=True,
+            ).plan_review
+            recipe = recipe.model_copy(update={"plan_review": review})
+        return request.model_copy(update={"plan": plan, "recipe": recipe, "plan_change": ""})
+    return request
+
+
+def _correct_reviewers(run: Run) -> None:
+    request = run.preview
+    choice = request.recipe.pr_review
+    if (
+        not request.unavailable_reviewers
+        or not choice
+        or not run.repository
+        or (choice.optional and not run.request_review)
+    ):
+        return
+    reviewers = []
+    for name in choice.reviewers:
+        if name in request.unavailable_reviewers:
+            while name:
+                name = (
+                    prompts.input_prompt(
+                        f"Replace {name} with a login or owner/team, blank to skip",
+                        allow_empty=True,
+                    )
+                    .strip()
+                    .lower()
+                )
+                if not name:
+                    break
+                try:
+                    published.check_reviewers(run.repository, (name,))
+                except ValueError:
+                    continue
+                break
+            if not name:
+                continue
+        reviewers.append(name)
+    corrected = choice.model_copy(update={"reviewers": tuple(dict.fromkeys(reviewers))})
+    recipe = request.recipe.model_copy(update={"pr_review": corrected})
+    run.preview = request.model_copy(update={"recipe": recipe, "unavailable_reviewers": ()})
+    if not corrected.reviewers and not corrected.bots:
+        run.request_review = False
+
+
+def _after_launch(run: Run, continuation: str) -> bool:
+    old = run.preview
+    new = _latest(run)
+    update = refresh.preview(run.root, old, new)
+    if not update.changed:
+        return True
+    if update.needs_answer:
+        if not approval.confirm_action(
+            f"Work changed during approval.\n{update.detail}\nStart with these changes?",
+            continuation,
+        ):
+            return False
+        latest = _latest(run)
+        if refresh.preview(run.root, new, latest).needs_answer:
+            raise DeliveryError(
+                "The work changed again during confirmation. Review the latest changes."
+            )
+        new = latest
+    new = bind_plan(new)
+    run.preview = new
+    check_required_reviews(run, new.target)
+    if not run.prepared and run.start == old.target.revision:
+        run.start = new.target.revision
+    if update.needs_answer:
+        run.methods = methods(run.root, new)
+    return True
+
+
 def authorize(run: Run, continuation: str) -> bool:
     """The preview covers this exact checkout, branch, recipe and disclosed actions."""
+    unavailable = run.preview.unavailable_reviewers
+    _correct_reviewers(run)
+    change = run.preview.plan_change
+    if change:
+        run.preview = bind_plan(run.preview)
+        run.methods = methods(run.root, run.preview)
+    current_task(run, run.preview.target)
     request = run.preview
     runtime.preflight(request, run.root)
-    check_scope(run, request.target)
     destination = f"update PR #{run.pr.number}" if run.pr else "open a ready PR"
     extra = " ".join(task_status.describe(request, action) + "." for action in run.status_actions)
+    if (
+        unavailable
+        and not request.unavailable_reviewers
+        and not (prompts.is_tty() or prompts.remote())
+    ):
+        extra += " Skip unverified reviewers: " + ", ".join(unavailable) + "."
     if pair := request.recipe.alternatives:
         extra += (
             f" Compare two parallel proposals from {pair[0].tool} and {pair[1].tool} "
@@ -176,6 +299,7 @@ def authorize(run: Run, continuation: str) -> bool:
         extra = (
             extra + f" Request {reviewers} on the ready head within the remaining rounds."
         ).strip()
+    extra = " ".join((*request.warnings, extra)).strip()
     copied = ""
     if run.adoption:
         source = run.adoption.source
@@ -210,8 +334,9 @@ def authorize(run: Run, continuation: str) -> bool:
         request_review=run.request_review,
         evidence=hashlib.sha256(run.model_dump_json().encode()).hexdigest(),
         description=(
-            f"Start {request.recipe.name} on {run.branch} in {run.checkout}, run the listed "
-            f"checks and internal reviews, push verified work to origin and {destination} "
+            (change + "\n" if change else "")
+            + f"Start {request.recipe.name} on {run.branch} in {run.checkout}, run the listed "
+            f"checks and internal reviews, then ask before pushing to {destination} "
             f"into {request.target.base}?"
             + (
                 " Posting findings requires separate approval."
@@ -224,33 +349,67 @@ def authorize(run: Run, continuation: str) -> bool:
     result = f"updates PR #{run.pr.number}" if run.pr else "opens a PR that is ready for review"
     plain = (
         "Start this work? WADE uses its own copy of the repository, runs the checks and "
-        f"reviews listed here, then {result} into {request.target.base}."
+        f"reviews listed here, then asks before it {result} into {request.target.base}."
     )
     if extra:
         plain += " " + (extra.replace(copied, "", 1) if copied else extra).strip()
+    if change:
+        plain = f"{change}\n{plain}"
     jobs.on_branch(run.branch)
-    if not approval.confirm_action(question.description, continuation, plain):
+    shown = approval.bound(
+        question.description,
+        request.plan.content if request.plan else None,
+        run.feedback.model_dump_json() if run.feedback else None,
+        run.instructions,
+        request.target.revision,
+        request.target.config_digest,
+        request.scope_digest,
+        request.recipe.model_dump_json(),
+    )
+    if not approval.confirm_action(shown, continuation, plain):
         return False
-    target = resolve_target(run.root, explicit=request.target.base)
-    if target.model_copy(update={"reason": request.target.reason}) != request.target:
-        raise DeliveryError("The base changed during approval. Refresh the preview.")
-    check_scope(run, target)
-    if run.pr and not run.prepared and github.read(run.pr) != run.publication.confirmed:
-        subject = "planning draft" if request.scaffold else "PR"
-        raise DeliveryError(f"The {subject} changed during approval. Refresh first.")
+    if not _after_launch(run, continuation):
+        return False
+    if run.pr:
+        current_pr = github.read(run.pr)
+        seen = run.publication.confirmed
+        if (
+            not seen
+            or current_pr.model_copy(update={"base_head": seen.base_head, "body": seen.body})
+            != seen
+        ):
+            raise DeliveryError(
+                "The PR changed head, destination or state. Select the live PR before publishing."
+            )
+        if seen.body != current_pr.body:
+            detail = refresh.compare(seen.body, current_pr.body)
+            if not approval.confirm_action(
+                f"PR #{run.pr.number} changed.\n{detail}\nContinue with this description?",
+                continuation,
+            ):
+                return False
+            if github.read(run.pr) != current_pr:
+                raise DeliveryError(
+                    "The PR changed again. Inspect the latest version before publishing."
+                )
+        run.publication.confirmed = current_pr
     if run.pr and run.prepared:
         current = candidate.inspect(run)
         if (
-            github.read(run.pr) != run.publication.confirmed
-            or candidate.branch_tip(run.root, run.destination_branch) != run.start
+            candidate.branch_tip(run.root, run.destination_branch) != run.start
             or current.changes
             or current.checkout.head != run.start
         ):
-            raise DeliveryError("The PR or checkout changed during approval. Refresh first.")
+            raise DeliveryError(
+                "Local work changed. Save those edits before updating this checkout."
+            )
         if run.feedback and run.publication.confirmed:
-            feedback.verify_selection(run.feedback, run.publication.confirmed)
+            feedback.verify_selection(run.feedback, run.publication.confirmed, run.common)
     if run.adoption:
-        adoption.verify(run.adoption)
+        from wade.services.delivery.adoption import refresh_source
+
+        if not refresh_source(run, continuation):
+            return False
         adoption.retain(run)
     run.approvals.append(question)
     return True
@@ -258,9 +417,9 @@ def authorize(run: Run, continuation: str) -> bool:
 
 def prepare(run: Run) -> None:
     if not run.prepared:
-        candidate.prepare(run)
+        initial = candidate.prepare(run)
         run.prepared = True
-        run.fingerprint = candidate.fingerprint(run)
+        run.fingerprint = candidate.snapshot_fingerprint(initial)
         records.save(run)
     candidate.inspect(run)
     if run.setup_completed is None:
@@ -275,7 +434,7 @@ def prepare(run: Run) -> None:
         run.setup_in_progress = True
         records.save(run)
         try:
-            result = process.run_project_command(command, cwd=run.checkout, timeout=900)
+            result = process.run_project_command(command, cwd=run.checkout)
         except (process.CommandError, subprocess.TimeoutExpired) as exc:
             raise DeliveryError(f"Setup could not finish {command!r} in {run.checkout}.") from exc
         if result.returncode:

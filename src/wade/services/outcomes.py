@@ -144,21 +144,18 @@ def _internal(stage: Stage, calls: list[Execution], enabled: bool, target: str |
     actors = {call.actor: call.outcome for call in calls}
     completed = [a for a in calls if a.outcome == "succeeded"]
     for call in completed:
-        if call.docs_valid is False or call.docs == "missing":
-            actors[call.actor] = "documentation required"
-        elif call.covers_task is False:
+        if call.covers_task is False:
             actors[call.actor] = "incomplete coverage"
         else:
             actors[call.actor] = "findings" if call.blockers or call.advisory else "clean"
-    charged = [a for a in calls if a.outcome != "cancelled"]
     last = (completed or calls)[-1] if calls else None
     result = actors[last.actor] if last else "not started" if enabled else "skipped"
     return Review(
         stage=stage,
         target=last.target if last else target,
         result=result,
-        rounds=sum(not a.focused for a in charged),
-        focused=sum(a.focused for a in charged),
+        rounds=sum(not a.focused for a in completed),
+        focused=sum(a.focused for a in completed),
         reviewers=actors,
         blockers=sum(a.blockers for a in calls),
         advisory=sum(a.advisory for a in calls),

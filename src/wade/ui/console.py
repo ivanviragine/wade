@@ -24,6 +24,11 @@ def literal(value: str) -> str:
     return "".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in value)
 
 
+def literal_lines(value: str) -> str:
+    """Preserve line breaks in diffs and copyable continuation commands."""
+    return "\n".join(literal(line) for line in value.split("\n"))
+
+
 # Semantic color palette — ~35 entries
 _theme = Theme(
     {

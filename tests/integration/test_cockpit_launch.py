@@ -91,8 +91,6 @@ class Tab:
 
 @pytest.fixture
 def tab(page: test_jobs.Page, monkeypatch: pytest.MonkeyPatch) -> Iterator[Tab]:
-    monkeypatch.setattr(approval, "under_agent", lambda: False)
-    monkeypatch.setattr(job_worker, "under_agent", lambda: False)
     monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
     monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
     page.tab.post("/api/today").raise_for_status()
@@ -279,12 +277,11 @@ def test_deliver_existing_work_from_its_card(source: Host, tab: Tab) -> None:
 
     begin = {**read, "action": "adopt", "seen": offer["seen"]}
     (root / "fix.py").write_text("later\n")
-    assert "changed since you read it" in tab.ask("launch", **begin)["message"]
-    (root / "fix.py").write_text("final\n")
     job = tab.ask("launch", **begin)["job"]
     (root / "fix.py").write_text("while waiting\n")
-    late = tab.run(job)
-    assert late["state"] == "failed" and "changed since you read it" in late["message"]
+    tab.run(job, False)
+    assert "Changed since preview" in tab.asked[-1][1] and not source.mutations
+    tab.asked.clear()
     (root / "fix.py").write_text("final\n")
     done = tab.act("launch", True, **begin)
     [(question, facts)] = tab.asked
@@ -334,8 +331,6 @@ def test_ask_on_github_from_a_parked_task(
     test_jobs.test_delivery_status.register(monkeypatch)
     test_jobs.test_delivery_status.github_view(host, monkeypatch)
     monkeypatch.setattr(approval, "confirm_action", test_jobs._CONFIRM)
-    monkeypatch.setattr(approval, "under_agent", lambda: False)
-    monkeypatch.setattr(job_worker, "under_agent", lambda: False)
     monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
     monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
     with CockpitServer("client", offline=False, quota=None) as ui, browser(ui) as client:

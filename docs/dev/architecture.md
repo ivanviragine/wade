@@ -27,11 +27,13 @@ browser assets in the packaged `templates/` tree.
 - Use `utils/safe_state.py` and `utils/filelock.py` for shared files.
   Recheck identity and expected state under the relevant lock before a write.
 
+See [Recovering a changed operation](refresh-work.md) for the remaining conflict and recovery paths.
+
 ## Where state lives
 
 | Data | Location and authority |
 | --- | --- |
-| Delivery rules | Pinned target commit, or a matching setup approval when the target has no file |
+| Delivery rules | Current primary checkout for your own work, pinned base commit for external PRs |
 | Task, PR, reviews and CI | Their provider. Refresh before an action that depends on them |
 | Personal registrations, links, observations and cached views | Local files in `~/.wade/personal/` |
 | Plan and delivery state | Under `.wade/` in Git's common directory, shared by linked checkouts |
@@ -56,7 +58,7 @@ JSON merge patch against the local file. The private preview in Git's
 common directory binds the origin, checkout and file revision to the
 complete proposed YAML. Preserve comments through a round-trip edit,
 verify the result with the normal parser, and show the full file again
-for terminal approval. Also check for conflicting edits after the prompt.
+for approval in the current conversation or terminal. Also check for conflicting edits after the prompt.
 ClickUp discovery reads the selected hierarchy level on demand and
 returns only names, scoped identifiers and status types.
 
@@ -132,81 +134,26 @@ field on a daily observation identifies that repository.
 
 ### Ask WADE
 
-`services/ask.py` projects the first twelve `daily.collect` actions into
-an advisory briefing. Keep the original order, source timestamps, partial
-coverage and number omitted. Matching a task uses the action's exact work
-index. The assistant can use the existing daily views and explicit personal
-tracker reads to answer follow-ups. `project_tasks.project` verifies the
-registered primary checkout for `--repo` before using that connection.
-Unscoped task reads and delivery retain their project settings.
+`services/ask.py` shares an ordinary interactive launch between the CLI
+and the page. The question is optional. Crossby loads skill text and the
+selected pointers as session instructions without a synthetic first turn.
+Only the all-repositories session uses the personal Ask folder. The page
+keeps the terminal job under the user's home directory while running the
+tool inside the selected checkout. Navigation updates a per-session pointer
+file that `wade ask --page` reads on demand.
+
+Structured setup, Heads Up and comment suggestions still use
+`services/ask_chat.py`. They have no role in an interactive Ask session.
+The page collects action decisions through the job that owns the question.
+A command without a terminal prints a content-bound `WADE_DECISION` answer
+for that operation.
 
 For individual ClickUp tasks, `project_tasks` resolves `me` through the project
 tracker. A creation preview covers the requested selectors and their resolved
 user IDs. The Tasks job takes assignment edits from private material for a
 server-selected task. It asks for approval of the before and after lists,
 rechecks the task under the status lock, writes the difference and verifies
-the resulting membership. The browser keeps its choices outside the AI draft.
-
-`wade config ask` stores a validated tool choice in
-`~/.wade/personal/ask.json`. Without that file it reads `oracle.json`, from
-before the rename. Only an interactive Crossby adapter that
-accepts an initial message can host a standalone conversation. Resolve
-`--repo .` before launch. The page asks through `/api/ask` and
-`services/cockpit_ask.py`. Saving a choice or opening a terminal session is a
-job under `~/.wade/delivery/jobs/`, with a command as the fallback. A page
-started with `--repo` lists only the conversations about that repository. The
-job opens `services/ask_session.py` in its terminal, which refuses any
-other parent process. The existing
-assistant can use the same skill with no new session. See the
-[personal commands](skills-system.md#personal-commands).
-
-The native drawer sends one bounded turn to `/api/chat` on an attended,
-online server. `services/ask_chat.py` reuses the filtered local and
-cached daily view. It removes the cache-only read's offline marker. It
-can report the last online failure for the same source, registration,
-exclusions, tracker and observation time. Daily reads start independent
-provider clocks after local inspection. `daily_sources.refresh_seconds`
-checks the environment, then private checkout and global limits. Shared
-settings cannot control provider deadlines. Chat offers the model one optional lookup through
-`project_tasks` and supplies the result in a second call. The Tasks page
-uses its project tracker. Other pages use the personal queue. Match
-reference indices to WADE's own work addresses. Every model call uses
-a fresh temporary workspace, the read-only Crossby request, a required
-response schema and metadata-only usage accounting. A stop addresses one
-turn. Leaving the tab sends a best-effort stop. A busy response lets another
-tab stop the same turn without seeing any part of that conversation. Chat
-does not log or persist the transcript in WADE.
-
-Each turn also carries account limits and the tools behind each recipe, so
-advice about a tool can name a recipe to choose. `services/account_limits.py`
-is the one reader of Crossby's `read_account_usage`. The server keeps its last
-reading, and a turn accepts one up to five minutes old. It sends tool names,
-percentages and reset times, and leaves out plans, charges and provider IDs. The
-installed skill runs `crossby usage --json` from the same environment as WADE.
-
-`services/usage_alerts.py` compares the same readings with the level saved in
-`~/.wade/personal/usage-alerts.json`. The server's loop starts a check every
-five minutes in its own thread, and only when a level is set. The file records
-each warning until its limit resets, under a lock, so two open pages send one
-notification. Save before notifying. The server that found a warning retries it
-at the next check if this desktop refuses the notification. Each warning keeps
-the time it started, so a dismissal in a tab hides that one and not the next one
-about the same limit. `/api/jobs` carries the current warnings,
-which saves the page another request. `utils/desktop.py` passes text to
-`osascript` or `notify-send` as arguments, never inside a script.
-
-The tab holds a proposed `TaskDraft`. Review uses the same Tasks job,
-facts, question and readback as manual creation, even over a running
-terminal. The separate public WADE bug form opens only on a developer
-click. An assistant in a coding tool uses `task create --preview` followed
-by a conversational decision. The registration confirmation covers this
-trust for the named project. Older registrations need an explicit
-`--chat-tasks` or the corresponding setting. The preview binds the normalized task fields
-to the registration, project tracker, destination and exclusions. Keep
-only its digest and expiry on disk and verify the repeated fields. Replace
-the previous preview for that project under the same lock used to consume
-it. Consume the exact ID before the provider call so a lost response cannot
-replay it. The host is responsible for collecting the developer's yes.
+the resulting membership. The Tasks page presents the assignment for approval.
 
 ### Activity and status
 

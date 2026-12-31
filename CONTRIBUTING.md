@@ -28,7 +28,7 @@ use `uv sync --all-extras` to verify the installed release without a local overr
 
 | Command | What it does |
 |---------|-------------|
-| `./scripts/test.sh` | Default suite, excluding live and browser tests |
+| `./scripts/test.sh` | Up to eight workers, excluding live and browser tests |
 | `./scripts/test.sh tests/unit/` | Unit tests only |
 | `./scripts/test-browser.sh` | Drive the cockpit in Chromium with disposable repositories |
 | `./scripts/check.sh` | Lint + type-check |
@@ -93,4 +93,3 @@ the [decision log](docs/dev/wade-v2-decisions.md).
 | Adding AI tools, providers, subcommands | `docs/dev/extending.md` |
 | Writing and running tests | `docs/dev/testing.md` |
 | Skills system and `wade init` | `docs/dev/skills-system.md` |
-| Documentation policies | `docs/dev/documentation-policies.md` |

@@ -96,6 +96,22 @@ seats = [
 ]
 identifier = hashlib.sha256(json.dumps([target, profile, prior, seats]).encode()).hexdigest()[:12]
 common = dict(recipe=profile, plan_id=identifier, seats=seats, target=target, prior=prior)
+preview = dict(
+    **common,
+    root=str(Path.cwd()),
+    post="never",
+    repo_workspace="owned",
+    max_sessions=10,
+    turn_timeout=120,
+    refusals=[],
+    inputs_digest="3" * 64,
+    mcp_digests={},
+    related_repositories=[],
+)
+if first:
+    preview.update(provider_overrides={}, require_baseline_isolation=True)
+if mode == "legacy refresh" and (home / "refreshed").exists():
+    preview["plan_id"] = common["plan_id"] = "b" * 12
 if checking:
     if mode == "base" and not first:
         target["base_revision"] = "a" * 40
@@ -103,24 +119,28 @@ if checking:
         target["checkout_revision"] = "a" * 40
     if mode == "refused":
         emit(dict(refusals=["Seat cannot run"]), 2)
+    emit(preview)
+
+assert flag("--plan") == common["plan_id"] and not first
+if mode == "legacy refresh" and not (home / "refreshed").exists():
+    (home / "refreshed").touch()
     emit(
         dict(
-            **common,
-            root=str(Path.cwd()),
-            post="never",
-            repo_workspace="owned",
-            max_sessions=10,
-            turn_timeout=120,
-            refusals=[],
-            inputs_digest="3" * 64,
-            mcp_digests={},
-            provider_overrides={},
-            require_baseline_isolation=False,
-            related_repositories=[],
-        )
+            exit_code=2,
+            outcome="error",
+            trustworthy=False,
+            gate_passed=None,
+            error="Plan changed since check.",
+        ),
+        2,
     )
-
-assert flag("--plan") == identifier and not first
+if mode in ("refresh", "new revision", "refreshed partial"):
+    preview["plan_id"] = "d" * 12
+    if mode == "new revision":
+        target["checkout_revision"] = "c" * 40
+    common.update(
+        plan_id=preview["plan_id"], previous_plan_id=identifier, effective_preview=preview
+    )
 if mode == "started-error":
     emit(
         dict(
@@ -141,10 +161,36 @@ if mode == "decline":
         2,
     )
 number = 51 + len(list(home.glob("[0-9]*")))
-if mode == "incomplete":
+if mode in ("incomplete", "checkpoint", "refreshed partial"):
+    if mode == "checkpoint":
+        usage = dict(count=1, reported_cost_usd=None, tokens_by_tool={})
+        (home / str(number)).write_text(json.dumps(dict(**common, run=number, usage=usage)))
+    checkpoint = (
+        dict(
+            **common,
+            findings=[
+                dict(
+                    id="F2",
+                    title="Missing instructions",
+                    priority="P2",
+                    status="open",
+                    location="fix.py:1",
+                    evidence="Missing help",
+                    impact="Hard to use",
+                    action="Document it.",
+                )
+            ],
+            unclassified=[
+                dict(id="C1", title="Missing default", location="fix.py:2", evidence="No default")
+            ],
+        )
+        if mode in ("checkpoint", "refreshed partial")
+        else {}
+    )
     emit(
         dict(
             run=number,
+            **checkpoint,
             exit_code=4,
             trustworthy=False,
             gate_passed=False,
@@ -156,12 +202,12 @@ stage = {"status": "confirmed"}
 receipts = dict(
     recipe=profile,
     method_version="1.15",
-    overall_passed=True,
+    overall_passed=mode != "partial",
     reasons=[],
     baseline=stage,
     reviewers=[dict(**stage, seat_id="reviewer", lenses_missing=[])],
     challenger=stage,
-    reconciler=dict(**stage, baseline_seal_intact=True),
+    reconciler=dict(**stage, baseline_seal_intact=mode != "broken seal"),
     final_challenge=stage if mode != "partial" else {"status": "pending"},
 )
 findings = []
@@ -186,6 +232,28 @@ code = (
     if block and mode in ("p0", "p1", "drop", "changed-and-blocked", "dispute")
     else 0
 )
+held = [dict(finding=item) for item in findings] if mode == "held" and block else []
+if mode in ("held legacy", "held modern", "mixed", "contradiction", "conflict"):
+    held = [
+        dict(
+            finding=dict(
+                id="F2",
+                title="Hidden",
+                priority="P0",
+                location="a.py:1",
+                status="open",
+                evidence="Missed",
+                impact="Fails",
+                action="Fix",
+            )
+        )
+    ]
+    if mode == "conflict":
+        findings = [dict(held[0]["finding"], status="resolved")]
+    if mode == "mixed":
+        findings = [dict(held[0]["finding"], id="F1", priority="P1")]
+    if mode != "held legacy":
+        status, code = "findings", 1 if mode == "contradiction" else 2
 if mode == "relabeled":
     target.update(kind="branch", pull_request=None)
 if mode == "profile":
@@ -205,7 +273,7 @@ result = dict(
     status=status,
     classification_status=status,
     findings=findings if status == "findings" or prior else [],
-    held_back=[dict(finding=item) for item in findings] if mode == "held" and block else [],
+    held_back=held,
     disagreements=[
         dict(topic="Retry delay", positions=[dict(participant="one", position="Add jitter")])
     ],

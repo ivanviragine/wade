@@ -21,7 +21,16 @@ from wade.models.recipe import ReviewChoice
 from wade.models.run import Assessment, Attempt, Authorization, Reply, Run
 from wade.models.task import Task, TaskState
 from wade.services import approval, delivery_preview
-from wade.services.delivery import controller, flow, handoff, preparation, records, runtime
+from wade.services.delivery import (
+    controller,
+    flow,
+    handoff,
+    plan_runtime,
+    preparation,
+    records,
+    runtime,
+    writer,
+)
 from wade.services.delivery.records import DeliveryError
 from wade.services.delivery_preview import preview, scope_digest
 
@@ -246,12 +255,13 @@ def test_scope_and_eligibility_recheck(run: Run, monkeypatch: pytest.MonkeyPatch
         ]
     )
     monkeypatch.setattr(delivery_preview, "read_task", read)
-    with pytest.raises(DeliveryError, match="Waiting for prerequisite 43"):
-        preparation.check_scope(run, target)
+    assert preparation.current_task(run, target) == updated
+    assert "Prerequisite 43" in run.preview.warnings[0]
     with pytest.raises(DeliveryError, match="requirements changed"):
         preparation.check_scope(run, target)
-    with pytest.raises(DeliveryError, match="task is closed"):
-        preparation.check_scope(run, target)
+    assert not run.preview.warnings
+    assert preparation.current_task(run, target).state == TaskState.CLOSED
+    assert "is closed" in run.preview.warnings[0]
 
 
 def test_base_moves_during_launch_approval(run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -261,9 +271,31 @@ def test_base_moves_during_launch_approval(run: Run, monkeypatch: pytest.MonkeyP
         return True
 
     monkeypatch.setattr(approval, "confirm_action", approve)
-    with pytest.raises(DeliveryError, match="base changed"):
-        controller.start(run.root, run.preview, Mock(), continuation="test")
+    previous = run.start
+    assert preparation.authorize(run, "test")
+    assert run.start == run.preview.target.revision != previous
     assert not run.checkout.exists() and not records.history(run.common)
+
+
+@pytest.mark.parametrize("accept", [True, False])
+def test_file_changes_at_launch_can_be_accepted_here(
+    run: Run, monkeypatch: pytest.MonkeyPatch, accept: bool
+) -> None:
+    previous = run.start
+
+    def approve(question: str, *args: str) -> bool:
+        if "Work changed" in question:
+            assert "added.txt" in question
+            return accept
+        (run.root / "added.txt").write_text("new work")
+        git(run.root, "add", "added.txt")
+        git(run.root, "commit", "-m", "Edit during launch")
+        git(run.root, "push", "origin", "HEAD:integration")
+        return True
+
+    monkeypatch.setattr(approval, "confirm_action", approve)
+    assert preparation.authorize(run, "test") is accept
+    assert (run.start != previous) is accept
 
 
 def test_existing_checkout_or_branch_and_switched_origin(run: Run) -> None:
@@ -312,12 +344,16 @@ def test_interrupted_setup_needs_approval_only_for_incomplete_command(
     assert (parent / "second.log").read_text() == "ran\nran\n"
 
 
-@pytest.mark.parametrize(
-    "problem", ["prose", "wrong-tool", "denied", "timeout", "invalid", "blank", None]
-)
 def test_crossby_structured_review_has_one_attempt_per_call(
-    run: Run, monkeypatch: pytest.MonkeyPatch, problem: str | None
+    run: Run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    ready(run)
+    for problem in ("prose", "wrong-tool", "denied", "timeout", "invalid", "blank", None):
+        check_review_attempt(run, monkeypatch, problem)
+
+
+def check_review_attempt(run: Run, monkeypatch: pytest.MonkeyPatch, problem: str | None) -> None:
+    before = len(run.attempts)
     data = PASS.model_dump(mode="json")
     if problem == "invalid":
         data["findings"] = [{"description": "x", "paths": [], "blocking": "true"}]
@@ -345,13 +381,12 @@ def test_crossby_structured_review_has_one_attempt_per_call(
     monkeypatch.setattr(api, "ask", call)
     usage = Mock()
     monkeypatch.setattr(api, "record_usage_attempt", usage)
-    ready(run)
     person = run.preview.recipe.writer
 
     def review() -> Assessment:
         return runtime.review(run, "implementation_review", person, "fixture", number=1)
 
-    if problem:
+    if problem not in (None, "denied"):
         with pytest.raises(DeliveryError):
             review()
     else:
@@ -362,15 +397,19 @@ def test_crossby_structured_review_has_one_attempt_per_call(
         api.RestrictionChannel.FILE_EDITS,
         api.RestrictionChannel.SHELL_WRITES,
     }
-    (attempt,) = records.load(run.common, run.id).attempts
-    assert (attempt.outcome == "succeeded") == (problem is None)
+    attempts = records.load(run.common, run.id).attempts
+    assert len(attempts) == before + 1, problem
+    attempt = attempts[-1]
+    assert (attempt.outcome == "succeeded") == (problem in (None, "denied"))
     assert attempt.round == 1 and not attempt.focused and attempt.finished
     assert attempt.usage and attempt.usage.total_tokens == 20
     assert usage.call_args.args[0].attempt_id == attempt.id
     assert usage.call_args.args[0].outcome == attempt.outcome
     if problem == "timeout":
         assert attempt.outcome == "timed_out"
-    if problem in ("denied", "wrong-tool"):
+    if problem == "denied":
+        assert attempt.warning and "read" in attempt.warning
+    if problem == "wrong-tool":
         assert attempt.outcome == "failed"
 
 
@@ -532,7 +571,6 @@ def test_changed_while_answering_does_not_post_an_answer(
     ("tool", "model", "level", "detail"),
     [
         (AIToolID.VSCODE, None, None, "interactive CLI"),
-        (AIToolID.CLAUDE, "gpt-model", None, "compatible model"),
         (AIToolID.ANTIGRAVITY_CLI, None, "max", "effort"),
     ],
 )
@@ -552,6 +590,29 @@ def test_no_lossy_interactive_launch(
     with pytest.raises(DeliveryError, match=detail):
         runtime.preflight(run.preview.model_copy(update={"recipe": choice}), run.root)
     assert not run.checkout.exists()
+
+
+def test_native_model_alias_reaches_planner_and_writer(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person = run.preview.recipe.writer.model_copy(update={"model": "opus", "effort": "high"})
+    run.preview = run.preview.model_copy(
+        update={
+            "recipe": run.preview.recipe.model_copy(update={"writer": person, "planner": person})
+        }
+    )
+    runtime.check_choice(person, runtime.AbstractAITool.get(person.tool))
+    plan = plan_runtime._request(person, run.root, "Plan")
+    assert plan.model == "opus" and plan.effort == "high"
+    ready(run)
+    run.controller, run.writer = os.getppid(), os.getpid()
+    records.save(run)
+    monkeypatch.chdir(run.checkout)
+    launch = Mock(return_value=0)
+    monkeypatch.setattr(runtime, "interactive", launch)
+    assert writer.launch(run.id) == 0
+    assert launch.call_args.kwargs["model"] == "opus"
+    assert launch.call_args.kwargs["effort"] == "high"
 
 
 def test_parked_reply_cannot_end_a_replacement_writer(

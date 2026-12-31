@@ -46,17 +46,29 @@ def _updated(root: Path, head: str, edits: tuple[Edit, ...]) -> dict[str, str]:
     return files
 
 
-def apply(run: Run, edits: tuple[Edit, ...], validate: Callable[[str], None]) -> str:
+def apply(
+    run: Run, edits: tuple[Edit, ...], validate: Callable[[str], None], *, refresh: bool = False
+) -> str:
     """Validate the entire change in a temporary index before touching the checkout."""
-    root, head = run.checkout, delivery_work.clean(run)
-    if head != run.head:
+    root = run.checkout
+    current = candidate.fingerprint(run)
+    state = candidate.inspect(run)
+    head = state.checkout.head
+    if not head or head != run.head:
         raise GitError("The checkout changed while waiting for the specialist.")
-    delivery_work.protect(root, tuple(e.path for e in edits))
-    files = _updated(root, head, edits)
+    paths = tuple(e.path for e in edits)
+    delivery_work.protect(root, paths)
+    changed = {p for c in state.changes for p in (c.path, c.original_path) if p}
+    if changed and (not refresh or not changed.issubset(paths)):
+        raise GitError("Review the other changes in this checkout before continuing.")
     with TemporaryDirectory(prefix="wade-edits-") as directory:
         temp = Path(directory)
         index, proposed = temp / "index", temp / "replacement"
         _git(root, "read-tree", head, index=index)
+        if changed:
+            _git(root, "--literal-pathspecs", "add", "--", *sorted(changed), index=index)
+            head = _git(root, "write-tree", index=index)
+        files = _updated(root, head, edits)
         for name, contents in files.items():
             proposed.write_bytes(contents.encode())
             mode = delivery_work.blobs(root, head, (name,)).partition(" ")[0] or "100644"
@@ -66,11 +78,11 @@ def apply(run: Run, edits: tuple[Edit, ...], validate: Callable[[str], None]) ->
         if set(delivery_work.paths(root, head, tree)) != set(files):
             raise GitError("The specialist change did not match the proposed files.")
         validate(tree)
-    _apply_tree(run, head, tree)
+    _apply_tree(run, head, tree, refreshed=current if changed else None)
     return tree
 
 
-def _apply_tree(run: Run, head: str, tree: str) -> None:
+def _apply_tree(run: Run, head: str, tree: str, *, refreshed: str | None = None) -> None:
     root = run.checkout
     with TemporaryDirectory(prefix="wade-patch-") as directory:
         patch = Path(directory) / "changes.diff"
@@ -87,8 +99,19 @@ def _apply_tree(run: Run, head: str, tree: str) -> None:
             tree,
             "--",
         )
-        if candidate.fingerprint(run) != run.fingerprint:
+        if candidate.fingerprint(run) != (refreshed or run.fingerprint):
             raise GitError("Work changed before applying the specialist edit. Inspect it first.")
+        if refreshed:
+            # Apply against the refreshed worktree without replacing staged changes.
+            _git(root, "apply", "--whitespace=nowarn", str(patch))
+            index = Path(directory) / "index"
+            _git(root, "read-tree", head, index=index)
+            _git(root, "add", "--all", index=index)
+            if _git(root, "write-tree", index=index) != tree:
+                raise GitError(
+                    "Work changed during the specialist edit. Inspect the preserved work."
+                )
+            return
         _git(root, "apply", "--index", "--whitespace=nowarn", str(patch))
     if (
         _git(root, "write-tree") != tree

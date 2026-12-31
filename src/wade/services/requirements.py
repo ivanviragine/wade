@@ -19,13 +19,13 @@ from wade.models.activity import Exclusions
 from wade.models.recipe import Preview, ReferenceBase, Requirement, Requirements
 from wade.models.run import PlanRun, ProposedTask
 from wade.services import personal
+from wade.utils import safe_state
 from wade.utils.markdown import MarkdownStructureError
 
 _LABEL = r"(?:prd|(?:product )?requirements?(?: doc(?:ument)?)?|spec(?:ification)?)"
 _PREFIX = re.compile(rf"^{_LABEL}\s*:\s*", re.I)
 _NAME = re.compile(rf"^{_LABEL}\s*:?$", re.I)
-_MAX_FILES = 4
-_MAX_BYTES = 96 * 1024
+_INLINE_BYTES = 8 * 1024
 
 
 def sources(brief: str) -> tuple[str, ...]:
@@ -143,8 +143,7 @@ def _read(
     if extra:
         rules = personal.combine(rules, extra)
     documents = []
-    remaining = _MAX_BYTES
-    for source in refs[:_MAX_FILES]:
+    for source in refs:
         try:
             location = _location(root, source, target)
         except GitError:
@@ -165,21 +164,30 @@ def _read(
             continue
         try:
             anchor = unquote(source.partition("#")[2]) if suffix in {".md", ".mdx"} else ""
-            data = committed_file(
-                root, revision, path, max_bytes=1024 * 1024 if anchor else remaining
-            )
+            data = committed_file(root, revision, path)
             if data and b"\x00" not in data and (content := data.decode("utf-8")).strip():
                 if anchor:
                     content = _section(content, anchor)
                     data = content.encode()
-                    if len(data) > remaining:
-                        raise ValueError("Section exceeds the remaining space")
+                version = hashlib.sha256(data).hexdigest()
+                # Address the selected bytes rather than the live checkout. Saved plans
+                # can be resumed and compared even after a source has been edited.
+                filename = f"{version}{suffix}"
+                saved = common / ".wade" / "requirements" / filename
+                if (
+                    not saved.exists() or saved.read_bytes() != data
+                ) and not safe_state.atomic_write_state_file(
+                    common, ("requirements",), filename, data, max_bytes=len(data)
+                ):
+                    raise OSError("Cannot save linked document")
                 documents.append(
                     Requirement(
-                        source=source, version=hashlib.sha256(data).hexdigest(), content=content
+                        source=source,
+                        version=version,
+                        path=saved,
+                        content=content if len(data) <= _INLINE_BYTES else "",
                     )
                 )
-                remaining -= len(data)
                 continue
             gap = (
                 "Binary document"
@@ -190,13 +198,11 @@ def _read(
             gap = "Needs UTF-8 text"
         except MarkdownStructureError:
             gap = "Cannot locate one Markdown heading for this link"
-        except ValueError:
-            gap = "Exceeds the 96 KiB total for requirements or 1 MiB source for section links"
+        except OSError:
+            gap = "Cannot save a readable copy of this document"
         except GitError:
             gap = "Cannot read a regular file on the selected base"
         documents.append(Requirement(source=source, gap=gap))
-    if len(refs) > _MAX_FILES:
-        documents.append(Requirement(source="Other references", gap="Only four documents included"))
     return tuple(documents)
 
 
@@ -205,7 +211,7 @@ def version(digest: str, documents: Requirements) -> str:
         return digest
     value = hashlib.sha256(digest.encode())
     for document in documents:
-        value.update(document.model_dump_json(exclude={"content"}).encode())
+        value.update(document.model_dump_json(exclude={"content", "path"}).encode())
     return value.hexdigest()
 
 
@@ -217,8 +223,6 @@ def texts(brief: Requirements, tasks: tuple[ProposedTask, ...]) -> dict[str, str
         for d in group
         if d.version
     }
-    if sum(len(value.encode()) for value in documents.values()) > _MAX_BYTES:
-        raise ValueError("Limit linked requirements to 96 KiB per plan. Link specific headings.")
     return documents
 
 
@@ -260,11 +264,25 @@ def agreement(request: Preview) -> str:
 
 
 def summary(document: Requirement) -> str:
-    return f"{document.source} · {document.gap or (document.version or '')[:12]}"
+    path = f" · {document.path}" if document.path else ""
+    return f"{document.source} · {document.gap or (document.version or '')[:12]}{path}"
 
 
 def material(brief: str, documents: Requirements) -> str:
     return "\n\n".join([brief, *(f"{summary(d)}\n{d.content}".strip() for d in documents)])
+
+
+def _snapshot(document: Requirement) -> str:
+    """Large documents keep their original bytes in the saved copy."""
+    if document.content or not document.path:
+        return document.content
+    try:
+        data = document.path.read_bytes()
+        if hashlib.sha256(data).hexdigest() == document.version:
+            return data.decode()
+    except (OSError, UnicodeError):
+        pass
+    return ""
 
 
 def changes(before: Requirements, after: Requirements) -> str:
@@ -279,14 +297,19 @@ def changes(before: Requirements, after: Requirements) -> str:
         if not left or not right or left.gap or right.gap:
             lines.append(f"{name} · {right.gap or 'now available' if right else 'removed'}")
             continue
+        old_text, new_text = _snapshot(left), _snapshot(right)
+        before_lines, after_lines = old_text.splitlines(), new_text.splitlines()
+        if not old_text or not new_text or before_lines == after_lines:
+            lines.append(f"{summary(left)} → {summary(right)}")
+            continue
         lines.extend(
             difflib.unified_diff(
-                left.content.splitlines(),
-                right.content.splitlines(),
+                before_lines,
+                after_lines,
                 fromfile=summary(left),
                 tofile=summary(right),
                 n=1,
                 lineterm="",
             )
         )
-    return "\n".join(lines)[:2500]
+    return "\n".join(lines)

@@ -57,7 +57,7 @@ def _prompt(
     target = run.trusted or run.preview.target
     plan = run.preview.plan
     task = run.preview.task
-    guide = load_prompt_template("delivery-review.md")
+    guide = runtime.review_guide(run.preview.recipe.docs_check)
     material = load_prompt_template("delivery-material.md").format(
         stage=stage,
         method=run.methods.get(stage, stage),
@@ -69,7 +69,9 @@ def _prompt(
         head=run.head,
         patch=patch,
         paths="\n".join(paths),
-        docs="\n".join(docs) or "None",
+        docs=("Documentation paths changed\n" + ("\n".join(docs) or "None"))
+        if run.preview.recipe.docs_check
+        else "",
         checks="\n".join(verification.commands(run)) or "None configured",
         previous=prior.model_dump_json() if prior else "None. Run the full assessment.",
         response=(run.submission.review_evidence if run.submission else "") or "None",
@@ -111,7 +113,7 @@ def _focused(run: Run, last: Attempt, docs: tuple[str, ...]) -> bool:
         return False
     touched = set(delivery_work.paths(run.checkout, last.head, run.head))
     relevant = _affected(result)
-    if result.docs == "missing":
+    if run.preview.recipe.docs_check and result.docs == "missing":
         relevant.update(docs)
     return bool(relevant or any(f.blocking for f in result.findings)) and touched <= relevant
 
@@ -125,8 +127,10 @@ def _current(run: Run, attempt: Attempt | None) -> Assessment | None:
         and attempt.base == target.revision
         and attempt.scope == requirements.agreement(run.preview)
         and attempt.explanation == explanation
-        and attempt.outcome == "succeeded"
+        and (attempt.outcome == "succeeded" or (attempt.incomplete and not attempt.retry_requested))
     ):
+        if attempt.stage == "docs" and attempt.assessment:
+            attempt.assessment = attempt.assessment.assessment(advisory=True)
         return attempt.assessment
     return None
 
@@ -162,6 +166,10 @@ def _crossby(
         )
 
 
+def _public_stage(run: Run) -> Stage:
+    return "docs" if run.preview.recipe.docs_check else "summary"
+
+
 def _branch(
     run: Run,
     paths: tuple[str, ...],
@@ -169,21 +177,18 @@ def _branch(
     attempts: list[Attempt],
 ) -> Reply | Assessment:
     prior = magoo.previous(attempts)
-    attempt = magoo.preview(run, len(attempts) + 1, prior)
+    attempt = magoo.preview(run, sum(a.spends_round for a in attempts) + 1, prior)
+    attempt.link_retry(attempts)
     receipt = attempt.magoo
     assert receipt
     plan = receipt.plan
     interrupted = attempts and attempts[-1].outcome == "running"
-    if interrupted or run.magoo.get(plan.recipe) != plan.method():
-        if interrupted:
-            evidence = gates.digest(attempt.round, plan.plan_id)
-            question = (
-                "Previous review interrupted. Run a full branch review "
-                f"at {plan.target.checkout_revision[:10]}?"
-            )
-        else:
-            evidence = gates.digest(run.id, "branch", plan.method().model_dump(mode="json"))
-            question = "The method changed. Use this method for the remaining branch rounds?"
+    if interrupted:
+        evidence = gates.digest(attempt.round, plan.plan_id)
+        question = (
+            "Previous review interrupted. Run a full branch review "
+            f"at {plan.target.checkout_revision[:10]}?"
+        )
         if pending := gates.decide(
             run,
             "magoo",
@@ -193,19 +198,40 @@ def _branch(
             return pending
     # Magoo reviews code. A separate read-only call supplies WADE's docs
     # and task-coverage fields, including the verified PR summary.
-    prior_docs = next((a for a in reversed(run.attempts) if a.stage == "docs"), None)
-    summary = _current(run, prior_docs) or _crossby(run, "docs", paths, docs, attempt.round)
+    prior_docs = next((a for a in reversed(run.attempts) if a.stage == _public_stage(run)), None)
+    summary = _current(run, prior_docs) or _crossby(
+        run, _public_stage(run), paths, docs, attempt.round
+    )
     verification.ensure_current(run)
     run.attempts.append(attempt)
     records.save(run)
     try:
         findings = magoo.execute(attempt, prior)
+        if attempt.incomplete:
+            for old in reversed(attempts):
+                if old.outcome == "succeeded":
+                    break
+                if (
+                    old.incomplete
+                    and old.assessment
+                    and old.magoo
+                    and old.magoo.plan.target == receipt.plan.target
+                    and old.scope == attempt.scope
+                ):
+                    previous = tuple(
+                        f for f in old.assessment.findings if f not in summary.findings
+                    )
+                    findings = magoo.carry_forward(previous, findings)
+                    break
         attempt.assessment = summary.model_copy(
             update={
                 "findings": (*summary.findings, *findings),
+                "covers_task": summary.covers_task and not attempt.incomplete,
+                "summary": attempt.incomplete or summary.summary,
                 "risks": (*summary.risks, *(d.describe() for d in receipt.disagreements)),
             }
         )
+        magoo.capture_usage(receipt)
         return attempt.assessment
     finally:
         runtime.finish(run, attempt)
@@ -213,11 +239,9 @@ def _branch(
 
 def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
     target = run.trusted or run.preview.target
-    docs = documents(run, paths)
+    docs = documents(run, paths) if run.preview.recipe.docs_check else ()
     choice = run.preview.recipe.implementation_review
-    stage: Stage = "implementation_review" if choice else "docs"
-    # Explicit cancellation preserves the pending round, even during a focused
-    # verification. Failed calls and timeouts still consume their allowance.
+    stage: Stage = "implementation_review" if choice else _public_stage(run)
     attempts = [
         item for item in run.attempts if item.stage == stage and item.outcome != "cancelled"
     ]
@@ -225,8 +249,9 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
     explanation = run.submission.review_evidence if run.submission else ""
     result = _current(run, last)
     if result is None:
-        focused = bool(choice and choice.runner == "wade" and last and _focused(run, last, docs))
-        spent = sum(not item.focused for item in attempts)
+        valid = next((a for a in reversed(attempts) if a.outcome == "succeeded"), None)
+        focused = bool(choice and choice.runner == "wade" and valid and _focused(run, valid, docs))
+        spent = sum(item.spends_round for item in attempts)
         if (
             choice
             and not focused
@@ -242,26 +267,46 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
                 return checked
             result = checked
         else:
-            prior = last.assessment if focused and last else None
+            prior = valid.assessment if focused and valid else None
             result = _crossby(run, stage, paths, docs, spent if focused else spent + 1, prior)
         verification.ensure_current(run)
+    last = next(
+        (a for a in reversed(run.attempts) if a.stage == stage and a.outcome != "cancelled"), None
+    )
+    if last and last.incomplete:
+        details = "\n".join(f.description for f in result.findings)
+        if decision := gates.decide(
+            run,
+            "incomplete",
+            gates.digest(last.id, last.head, last.base, last.scope),
+            f"{last.incomplete} {details}\nContinue and leave the task open? "
+            "Decline to retry the review.",
+        ):
+            return decision
+        last.continued = True
     # Gate on the full assessment, but publish only the separate docs and
     # coverage review. Magoo findings and panel disagreements stay local.
     public = result
     if choice and choice.runner == "magoo":
-        docs_attempt = next((a for a in reversed(run.attempts) if a.stage == "docs"), None)
+        docs_attempt = next(
+            (a for a in reversed(run.attempts) if a.stage == _public_stage(run)), None
+        )
         summary = _current(run, docs_attempt)
         if not summary:
-            raise DeliveryError("No matching documentation assessment. Review the change again.")
-        public = summary
+            raise DeliveryError("No matching public summary. Review the change again.")
+        public = (
+            summary.model_copy(update={"covers_task": False})
+            if last and last.incomplete
+            else summary
+        )
     problems = [f.description for f in result.findings if f.blocking]
-    missing = doc_problem(result, docs)
-    # Store the original gate outcome. A later checkout may have different docs.
-    for item in run.attempts:
-        if item.assessment is result or item.assessment is public:
-            item.docs_valid = missing is None
-    if missing:
-        problems.append(missing)
+    if run.preview.recipe.docs_check:
+        missing = doc_problem(result, docs)
+        for item in run.attempts:
+            if item.assessment is result or item.assessment is public:
+                item.docs_valid = missing is None
+                if missing:
+                    item.warning = "Documentation advice: " + missing
     if problems:
         recent = [
             item
@@ -273,8 +318,7 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
         ]
         previous = recent[-2].assessment if len(recent) > 1 else None
         if (
-            not missing
-            and run.submission
+            run.submission
             and run.submission.explanation
             and previous
             and any(f.blocking for f in previous.findings)
@@ -294,15 +338,28 @@ def assess(run: Run, paths: tuple[str, ...]) -> Reply | Verdict:
                 "Share only a draft for human review and keep the task open?",
             ):
                 return decision
-            return Verdict(review=public, draft=True, partial=True)
+            return Verdict(
+                review=public,
+                draft=True,
+                partial=True,
+                incomplete_review=bool(last and last.incomplete),
+            )
         return gates.repair(run, problems)
-    if not result.covers_task and (
-        decision := gates.decide(
-            run,
-            "partial",
-            gates.digest(run.head, requirements.agreement(run.preview)),
-            f"Partial coverage. {result.summary} Deliver this part and leave the task open?",
+    if (
+        not result.covers_task
+        and not (last and last.continued)
+        and (
+            decision := gates.decide(
+                run,
+                "partial",
+                gates.digest(run.head, requirements.agreement(run.preview)),
+                f"Partial coverage. {result.summary} Deliver this part and leave the task open?",
+            )
         )
     ):
         return decision
-    return Verdict(review=public, partial=not result.covers_task)
+    return Verdict(
+        review=public,
+        partial=not result.covers_task,
+        incomplete_review=bool(last and last.incomplete),
+    )

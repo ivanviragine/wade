@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -62,14 +63,10 @@ def _neutral_sandbox_signals(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
-@pytest.fixture
-def tmp_git_repo(tmp_path: Path) -> Path:
-    """Create a temporary git repository with an initial commit.
-
-    Returns the path to the repo root.
-    """
-    repo = tmp_path / "repo"
-    repo.mkdir()
+@pytest.fixture(scope="session")
+def _git_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Prepare one ordinary initial commit per worker."""
+    repo = tmp_path_factory.mktemp("git-seed")
     subprocess.run(["git", "init"], cwd=repo, capture_output=True, check=True)
     subprocess.run(
         ["git", "config", "user.email", "test@test.com"],
@@ -94,6 +91,32 @@ def tmp_git_repo(tmp_path: Path) -> Path:
         check=True,
     )
     return repo
+
+
+@pytest.fixture
+def tmp_git_repo(tmp_path: Path, _git_seed: Path) -> Path:
+    """Give the test a private working tree, object store and refs."""
+    return shutil.copytree(_git_seed, tmp_path / "repo", symlinks=True)
+
+
+@pytest.fixture(scope="session")
+def delivery_seed(tmp_path_factory: pytest.TempPathFactory, _git_seed: Path) -> Path:
+    """Prepare the delivery commits once. Never share writable refs across cases."""
+    from tests.integration.delivery_project import build_project, git
+    from tests.integration.test_delivery import CONFIG, URL
+
+    seed = tmp_path_factory.mktemp("delivery")
+    root = shutil.copytree(_git_seed, seed / "repo", symlinks=True)
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("HOME", str(seed))
+        env.setenv("GIT_ALLOW_PROTOCOL", "file")
+        build_project(root)
+        (root / ".wade.yml").write_text(CONFIG)
+        git(root, "commit", "-m", "Use checks", "--", ".wade.yml")
+        git(root, "push", "origin", "HEAD:refs/heads/integration")
+        git(root, "remote", "set-url", "origin", URL)
+        git(seed / "origin.git", "config", "remote.origin.url", "../repo")
+    return seed
 
 
 @pytest.fixture

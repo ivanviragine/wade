@@ -111,7 +111,6 @@ def page(host: Host, monkeypatch: pytest.MonkeyPatch) -> Iterator[Page]:
 
 def deliver(page: Page, monkeypatch: pytest.MonkeyPatch, act: Callable[[str], None]) -> Job:
     """Run the job on the main thread, where fixtures apply, while a tab answers it."""
-    monkeypatch.setattr(job_worker, "under_agent", lambda: False)
     monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
     monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
     [control] = [
@@ -500,7 +499,6 @@ def test_a_slow_process_never_runs_beside_its_replacement(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     test_delivery_status.register(monkeypatch)
-    monkeypatch.setattr(job_worker, "under_agent", lambda: False)
     monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
     monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
     task = TaskKey(provider=ProviderID.CLICKUP, scope="team", task_id="86ab")
@@ -628,7 +626,25 @@ def test_results_stay_visible_beside_many_actions_and_leave_nothing_behind(
     assert not left
 
 
-def test_an_agent_cannot_run_a_job(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_page_can_save_an_entire_requirements_diff(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    project = personal.by_alias("client")
+    question = Question(kind="confirm", text="Use this plan?", details="a" * 1_100_000)
+    job = Job(
+        project="client",
+        label="Review changes",
+        subject="Plan",
+        common=project.common_dir,
+        request=JobRequest(kind="start", registration=project),
+        question=question,
+    )
+    jobs.save(job)
+    assert jobs.load(job.common, job.id).question == question
+
+
+def test_an_agent_can_run_a_page_job(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
     test_delivery_status.register(monkeypatch)
     project = personal.by_alias("client")
     job = Job(
@@ -641,11 +657,12 @@ def test_an_agent_cannot_run_a_job(host: Host, monkeypatch: pytest.MonkeyPatch) 
     jobs.save(job)
     command = [sys.executable, "-I", "-m", "wade.services.job_worker", str(job.common), job.id]
     assert jobs._command(job) == command
-    result = subprocess.run(
-        command, env={**os.environ, "CLAUDECODE": "1"}, capture_output=True, text=True
-    )
-    assert result.returncode and "your own terminal" in result.stderr
-    assert jobs.load(job.common, job.id).state == "starting"
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setattr(job_worker, "perform", lambda current: setattr(current, "state", "done"))
+    job_worker.main(str(job.common), job.id)
+    assert jobs.load(job.common, job.id).state == "done"
+    with pytest.raises(jobs.JobError, match="already ran"):
+        job_worker.main(str(job.common), job.id)
 
 
 def test_lifetime_lock_is_released_by_the_kernel_and_probes_do_not_collide(tmp_path: Path) -> None:

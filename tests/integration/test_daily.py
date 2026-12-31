@@ -263,7 +263,7 @@ def test_markdown_links_are_local_exact_and_require_confirmation_to_replace(
     cli("park")
     assert result("resume", "001")["checkpoint"]["links"]["task"]["task_id"] == "001"
     cli("resume", "1", ok=False)
-    assert "separate terminal" in cli("link", "1", ok=False)
+    assert "WADE_DECISION" in cli("link", "1", ok=False)
     assert "Fix retry" in cli("status")
     monkeypatch.setattr(daily_sources, "confirm_action", lambda *_: True)
     cli("link", "1")
@@ -1065,7 +1065,7 @@ def test_shared_task_keeps_project_scope_and_requires_fresh_status_per_checkout(
     [ready] = [w for w in result("status")["work"] if w["task"]]
     assert ready["suggestion"] == "In Review"
     assert "--repo other" in ready["command"]
-    assert "separate terminal" in cli(
+    assert "WADE_DECISION" in cli(
         "task", "update", "PAY-142", "--repo", "other", "--status", "In Review", ok=False
     )
     request.side_effect = TimeoutError("Offline")
@@ -1328,7 +1328,7 @@ def test_status_move_rechecks_link_task_and_pr_after_the_answer(
     args = ("task", "update", "PAY-142", "--repo", "client", "--status", "In Review")
     pending = runner.invoke(app, args, input="y\n")
     assert pending.exit_code == 1
-    assert "separate terminal" in pending.output and "wade task update PAY-142" in pending.output
+    assert "WADE_DECISION" in pending.output and "wade task update PAY-142" in pending.output
     assert "In Review" in pending.output and "pull/107" in pending.output
     cli(*args, "--comment", "no", ok=False)
     cli(*args, "--yes", ok=False)
@@ -1497,28 +1497,43 @@ def test_a_removed_checkout_leaves_only_the_work_it_did(
     assert [c["location"]["head"] for c in kept["commits"]] == [commits["kept"]]
 
 
-@pytest.mark.parametrize(
-    ("change", "ready"),
-    [
-        ({}, True),
-        ({"reviewDecision": None}, False),
-        ({"reviewDecision": "REVIEW_REQUIRED"}, False),
-        ({"mergeStateStatus": "BLOCKED"}, False),
-        ({"mergeStateStatus": "UNKNOWN"}, False),
-        ({"isDraft": True}, False),
-        ({"viewerDidAuthor": False}, False),
-        ({"reviewThreads": {"nodes": [{"isResolved": False, "isOutdated": False}]}}, False),
-    ],
-)
-def test_an_approved_pr_is_suggested_for_merging(
-    project: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], ready: bool
+def test_only_an_approved_mergeable_pr_is_suggested(
+    project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     git("remote", "add", "origin", ORIGIN)
     cli("repo", "add", "--as", "client")
-    approved = {"reviewDecision": "APPROVED", "mergeStateStatus": "CLEAN"}
-    github(monkeypatch, [pull(**{**approved, **change})])
-    reasons = [a["reason"] for a in result("status")["attention"]]
-    assert ("PR #107 is ready to merge" in reasons) == ready
+    approved = pull(reviewDecision="APPROVED", mergeStateStatus="CLEAN")
+    blocked = [
+        {"reviewDecision": None},
+        {"reviewDecision": "REVIEW_REQUIRED"},
+        {"mergeStateStatus": "BLOCKED"},
+        {"mergeStateStatus": "UNKNOWN"},
+        {"isDraft": True},
+        {"viewerDidAuthor": False},
+        {"reviewThreads": {"nodes": [{"isResolved": False, "isOutdated": False}]}},
+    ]
+    rows = [approved]
+    for number, change in enumerate(blocked, start=108):
+        # Keep the other author's PR visible so the merge decision is exercised.
+        if change.get("viewerDidAuthor") is False:
+            change["reviews"] = {"nodes": [review(number, submitted=datetime.now(UTC), mine=True)]}
+        rows.append(
+            {
+                **approved,
+                "id": f"pr-{number}",
+                "number": number,
+                "url": f"{ORIGIN}/pull/{number}",
+                "headRefName": f"feature/{number}",
+                **change,
+            }
+        )
+    github(monkeypatch, rows)
+    view = result("status")
+    assert {p["key"]["number"] for work in view["work"] for p in work["pulls"]} == {
+        row["number"] for row in rows
+    }
+    reasons = [a["reason"] for a in view["attention"]]
+    assert [r for r in reasons if "is ready to merge" in r] == ["PR #107 is ready to merge"]
 
 
 def test_an_offline_copy_read_for_a_later_day_says_so(

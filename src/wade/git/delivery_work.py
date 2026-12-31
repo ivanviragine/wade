@@ -10,6 +10,7 @@ from wade.git import candidate
 from wade.git.checkout import _read, _read_bytes, parse_origin_repository
 from wade.git.repo import GitError, git_environment
 from wade.git.sync import get_conflicted_files
+from wade.models.continuity import Snapshot
 from wade.models.run import Run
 
 
@@ -151,24 +152,43 @@ def blobs(root: Path, head: str, names: tuple[str, ...]) -> str:
 
 
 def protect(root: Path, names: tuple[str, ...]) -> None:
-    hooks = Path(_read(root, "rev-parse", "--git-path", "hooks").rstrip("\n"))
-    directory = root / hooks
-    resolved = directory.resolve()
     for name in names:
-        path = root / name
-        if (
-            name.split("/")[0].casefold() in {".wade", ".git", ".githooks", ".husky"}
-            or path.is_relative_to(directory)
-            or path.is_relative_to(resolved)
-        ):
-            raise GitError(f"Protected workflow or hook file changed. Inspect {name} separately.")
+        if ".git" in Path(name.casefold()).parts:
+            raise GitError(f"Git administrative data cannot be published: {name}.")
+
+
+def gitlinks(root: Path, base: str, head: str) -> tuple[str, ...]:
+    """Show the actual outgoing object IDs, not a nested working directory."""
+    raw = _read(
+        root,
+        "diff",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        "--ignore-submodules=none",
+        "-z",
+        base,
+        head,
+        "--",
+    ).split("\0")
+    links = []
+    for header, name in zip(raw[::2], raw[1::2], strict=False):
+        old, new, before, after, _ = header.removeprefix(":").split()
+        if "160000" in (old, new):
+            links.append(f"Submodule {name}: {before} → {after}")
+    return tuple(links)
+
+
+def clean_head(state: Snapshot) -> str:
+    if not state.checkout.head or state.changes:
+        raise GitError(
+            f"Worktree changed in {state.checkout.path}. Review the edits before continuing."
+        )
+    return state.checkout.head
 
 
 def clean(run: Run) -> str:
-    state = candidate.inspect(run)
-    if not state.checkout.head or state.changes:
-        raise GitError(f"Worktree changed in {run.checkout}. Review the edits before continuing.")
-    return state.checkout.head
+    return clean_head(candidate.inspect(run))
 
 
 def commit(
@@ -224,10 +244,7 @@ def commit(
             f"{exc} Inspect the staged work in {root}. The previous index is saved at {ref}/index."
         ) from exc
     result = clean(run)
-    if (
-        _git(root, "rev-parse", result + "^{tree}") != tree
-        or _git(root, "rev-parse", result + "^") != head
-    ):
+    if _git(root, "rev-parse", result + "^{tree}", result + "^").splitlines() != [tree, head]:
         raise GitError(
             "A hook changed the candidate. Inspect the resulting commit before continuing."
         )
@@ -257,9 +274,6 @@ def sync(run: Run, base: str) -> str:
     if not changed:
         raise GitError("No changes relative to the target branch. Nothing to publish.")
     protect(root, changed)
-    raw = _read(root, "diff", "--raw", "--no-renames", "-z", base, head, "--").split("\0")
-    if any("160000" in item.split()[:2] or item.startswith(":160000 ") for item in raw[::2]):
-        raise GitError("The change modifies a submodule. Review the gitlink separately.")
     return head
 
 

@@ -36,7 +36,6 @@ from wade.models.cockpit_settings import GuideSetup, SetupOperation, StatusReque
 from wade.models.page import PageChange
 from wade.models.reading import FailedChecks
 from wade.services import (
-    approval,
     ask_chat,
     briefing,
     cockpit,
@@ -85,7 +84,6 @@ _ASSETS = {
             "brief",
             "calendar",
             "chat",
-            "chat-task",
             "setup-chat",
             "checks",
             "check",
@@ -183,15 +181,15 @@ class CockpitServer(ThreadingHTTPServer):
         self.review_lock = threading.Lock()
         self.trials = threading.BoundedSemaphore(3)
         self.limits = Limits()
-        self.chat = ask_chat.Chat(self.limits)
+        self.chat = ask_chat.Chat()
         self.alerts = usage_alerts.Watch(self.limits)
         self.actions = job_alerts.Watch(self.repo)
         self.visits = visits.Log(self.repo)
         self.comments = comment_advice.Desk()
         self.check = heads_up.Watch(self.repo, self.limits, self.actions, refresh=self.refresh)
-        # A developer opened this server in a terminal, so its page can approve work.
-        self.attended = approval.can_confirm()
-        self.hosts = self.attended and api.pty_supported()
+        # The page has its own prompt and answer channel, even without a parent TTY.
+        self.attended = True
+        self.hosts = api.pty_supported()
         self.launches = self.hosts and not offline
         # Another tab's refresh must not disable the buttons this one still shows.
         self.earlier: deque[Overview] = deque(maxlen=24)
@@ -369,7 +367,7 @@ class CockpitServer(ThreadingHTTPServer):
         elif path == "/api/chat":
             if offline or not self.attended:
                 raise ConfigError("Run wade ui online in your own terminal to chat.")
-            return self.chat.respond(repo, body, self.view)
+            return self.chat.respond(repo, body)
         elif path == "/api/alerts":
             if offline:
                 raise ConfigError("Run wade ui online to watch your AI accounts.")

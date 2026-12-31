@@ -45,6 +45,7 @@ let unseen = [];
 function remember(id) {
   current = id;
   try {
+    if (id && sessionStorage.getItem("ask-" + id)) sessionStorage.setItem("ask-session", id);
     if (id) sessionStorage.setItem("wade-job", id);
     else sessionStorage.removeItem("wade-job");
   } catch { /* Storage is optional. */ }

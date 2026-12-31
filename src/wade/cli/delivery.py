@@ -17,7 +17,7 @@ from wade.services.delivery.adoption import Offer, existing_work
 from wade.services.delivery.handoff import submit
 from wade.services.delivery_preview import preview
 from wade.services.project_setup import SETUP_ERRORS
-from wade.ui.console import literal
+from wade.ui.console import literal, literal_lines
 
 
 def submit_cmd(
@@ -57,7 +57,7 @@ def submit_cmd(
                 responses=feedback.parse(fixed or [], dispute or []),
             )
     except SETUP_ERRORS as exc:
-        typer.echo(literal(str(exc)), err=True)
+        typer.echo(literal_lines(str(exc)), err=True)
         raise typer.Exit(1) from None
     if as_json:
         typer.echo(result.model_dump_json())
@@ -66,7 +66,7 @@ def submit_cmd(
 
 
 def display_reply(result: Reply) -> None:
-    message = "\n".join(literal(line) for line in result.message.split("\n"))
+    message = literal_lines(result.message)
     typer.echo(f"{result.kind} · {message}")
 
 
@@ -93,10 +93,18 @@ def run_task(
     from wade.ui import prompts
 
     try:
+        external = bool(adopted and adopted.target.external)
         result = (
             adopted.task
             if adopted and adopted.task
-            else preview(Path.cwd(), task_id, base=base, recipe=recipe, use_brief=use_brief)
+            else preview(
+                Path.cwd(),
+                task_id,
+                base=base,
+                external=external,
+                recipe=recipe,
+                use_brief=use_brief,
+            )
         )
         if adopted:
             result = existing_work(result)
@@ -113,12 +121,26 @@ def run_task(
                 raise ValueError("Edit the preview in a separate interactive terminal.")
             names = delivery_preview.choices(result)
             recipe = names[prompts.select("Recipe for this run", list(names))]
-            result = preview(Path.cwd(), task_id, base=base, recipe=recipe, use_brief=use_brief)
+            result = preview(
+                Path.cwd(),
+                task_id,
+                base=base,
+                external=external,
+                recipe=recipe,
+                use_brief=use_brief,
+            )
             offer = launch_options.offered(result.target, result.recipe)
             if result.recipe.planning == "new" and offer.may_skip_plan:
                 use_brief = prompts.confirm("Use the brief as-is and skip planning?")
                 if use_brief:
-                    result = preview(Path.cwd(), task_id, base=base, recipe=recipe, use_brief=True)
+                    result = preview(
+                        Path.cwd(),
+                        task_id,
+                        base=base,
+                        external=external,
+                        recipe=recipe,
+                        use_brief=True,
+                    )
             if adopted:
                 result = existing_work(result)
             for warning in offer.warnings:
@@ -169,7 +191,7 @@ def run_task(
             )
         )
     except SETUP_ERRORS as exc:
-        typer.echo(literal(str(exc)), err=True)
+        typer.echo(literal_lines(str(exc)), err=True)
         raise typer.Exit(1) from None
 
 
@@ -262,5 +284,5 @@ def adopt_cmd(
                 adopted=offer,
             )
     except SETUP_ERRORS as exc:
-        typer.echo(literal(str(exc)), err=True)
+        typer.echo(literal_lines(str(exc)), err=True)
         raise typer.Exit(1) from None

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -15,7 +16,7 @@ from crossby import api
 from crossby.models.ai import AIToolID
 from typer.testing import CliRunner
 
-from tests.integration.delivery_project import PASS, PR, RULES, fake_writer, git, make_project
+from tests.integration.delivery_project import PASS, PR, RULES, activate_project, fake_writer, git
 from wade.cli.main import app
 from wade.git import candidate, delivery_work
 from wade.git.repo import GitError
@@ -27,6 +28,7 @@ from wade.services import approval, continuity, delivery_preview
 from wade.services.delivery import (
     assessment,
     controller,
+    gates,
     preparation,
     publication,
     records,
@@ -70,8 +72,10 @@ class Host:
         self.pull: dict[str, object] = {}
         self.expected_branch = "wade/42"
         self.mutations: list[str] = []
+        self.permission = "WRITE"
         self.drop = ""
         self.prompt = Mock(return_value=True)
+        self.push = Mock(return_value=None)
         self.review = Mock(return_value=response(PASS))
 
     def saved(self) -> Run:
@@ -122,7 +126,16 @@ class Host:
             assert values.pop("head") == self.expected_branch
         assert values == {"owner": "example", "name": "test"}
         if self.pull:
-            self.pull["headRefOid"] = candidate.branch_tip(self.root, str(self.pull["headRefName"]))
+            # Read both refs in the bare repository in one call, as a host would.
+            # Never go through the client's remote or reuse tips across requests.
+            refs = git(
+                self.root.parent / "origin.git",
+                "for-each-ref",
+                "--format=%(refname:lstrip=2) %(objectname)",
+                "refs/heads",
+            )
+            tips = dict(row.split() for row in refs.splitlines())
+            self.pull["headRefOid"] = tips.get(self.pull["headRefName"])
         if "pullRequests(" in query:
             repo["pullRequests"] = {
                 "pageInfo": {"hasNextPage": False},
@@ -133,22 +146,45 @@ class Host:
             }
         elif "pullRequest(" in query:
             assert "pullRequest(number:107)" in query
-            repo["pullRequest"] = self.pull
+            if self.pull and "mergeStateStatus" in query:
+                repo["pullRequest"] = {"baseRefOid": tips.get("integration"), **self.pull}
+            else:
+                repo["pullRequest"] = self.pull
         else:
-            assert "viewerPermission" in query
-            repo.update(id="repo", viewerPermission="WRITE")
+            assert "nameWithOwner id" in query
+            repo.update(id="repo", viewerPermission=self.permission)
         return Mock(stdout=json.dumps({"data": {"repository": repo}}))
 
 
+confirm_push = gates.push
+
+
+def test_push_requires_the_verified_commit_and_decline_keeps_it_local(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gates, "push", confirm_push)
+    fake_writer(host.root, monkeypatch, f"echo first > fix.py\n{SUBMIT} > ../first\n")
+    out = invoke("implement", "42")
+    saved = host.saved()
+    assert saved.head and saved.head in out and "fix.py" in out
+    assert not host.mutations and not candidate.branch_tip(host.root, saved.destination_branch)
+    host.prompt.return_value = False
+    invoke("resume", "42")
+    assert not host.mutations and host.saved().head == saved.head
+    host.prompt.return_value = True
+    assert "Ready for review" in invoke("resume", "42")
+    assert host.saved().publication.pushed == saved.head
+    host.review.assert_called_once()
+
+
 @pytest.fixture
-def host(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
-    root = make_project(tmp_git_repo, monkeypatch)
-    (root / ".wade.yml").write_text(CONFIG)
-    git(root, "commit", "-m", "Use checks", "--", ".wade.yml")
-    git(root, "push", "origin", "HEAD:refs/heads/integration")
-    origin = root.parent / "origin.git"
+def host(delivery_seed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
+    root = shutil.copytree(delivery_seed / "repo", tmp_path / "repo", symlinks=True).resolve()
+    origin = shutil.copytree(
+        delivery_seed / "origin.git", root.parent / "origin.git", symlinks=True
+    )
+    activate_project(root, monkeypatch)
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
-    git(root, "remote", "set-url", "origin", URL)
     git(root, "config", f"url.{origin}.insteadOf", URL)
     # The URL reported to WADE stays on GitHub. Git itself can only reach the fixture.
     read = delivery_work._read
@@ -162,8 +198,23 @@ def host(tmp_git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
     monkeypatch.setattr(github, "run", host.request)
     monkeypatch.setattr(approval, "can_confirm", lambda: True)
     monkeypatch.setattr(approval, "confirm_action", host.prompt)
+    monkeypatch.setattr(gates, "push", host.push)
     monkeypatch.setattr(api, "ask", host.review)
     return host
+
+
+def test_read_access_keeps_the_work_ready_to_publish(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.permission = "READ"
+    fake_writer(host.root, monkeypatch, f"echo change > fix.py\n{SUBMIT} > ../answer\n")
+    output = invoke("implement", "42")
+    saved = host.saved()
+    assert "Write access" in output and saved.head and not host.mutations
+    assert (saved.checkout / "fix.py").is_file()
+    host.permission = "WRITE"
+    assert "published" in invoke("resume", "42")
+    assert host.saved().head == saved.head
 
 
 def test_easy_delivery_repair_and_new_work_on_the_same_pr(
@@ -185,7 +236,6 @@ def test_easy_delivery_repair_and_new_work_on_the_same_pr(
         f"""
 printf first > fix.py
 {SUBMIT} > ../first
-{SUBMIT} > ../again
 printf repaired > fix.py
 {SUBMIT} > ../second
 """,
@@ -193,7 +243,6 @@ printf repaired > fix.py
     out = invoke("implement", "42")
     assert "quick-fix" in out and "Ready for review" in out, out
     parent = host.root.parent
-    assert (parent / "first").read_bytes() == (parent / "again").read_bytes()
     assert Reply.model_validate_json((parent / "first").read_bytes()).kind == "repair"
     run = host.saved()
     assert Reply.model_validate_json((parent / "second").read_bytes()) == run.reply
@@ -437,8 +486,53 @@ def test_another_merge_after_review_needs_fresh_checks_and_an_extra_round(
     assert git(run.checkout, "rev-list", "--count", "--merges", "HEAD") == "1"
 
 
-def test_pr_only_checks_docs_and_never_reports_implementation_review(
+def test_pr_only_without_optional_reviews_or_docs_retains_public_summary(
     host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    change_base(
+        host,
+        ".wade.yml",
+        CONFIG
+        + """
+recipes:
+  by_complexity: {easy: pr-only}
+  defaults: {docs_writer: codex, helper_timeout_seconds: 1200}
+  definitions:
+    pr-only: {docs_check: false, pr_review: false, helper_timeout_seconds: 2400}
+""",
+    )
+    chosen = []
+
+    def check(req: api.AskRequest) -> Mock:
+        chosen.append(req)
+        return Mock(unmet=(), provenance=api.CliProvenance(tool=req.backend.tool))
+
+    monkeypatch.setattr(api, "preflight", check)
+    fake_writer(host.root, monkeypatch, f"echo fix > fix.py\n{SUBMIT} > ../done\n")
+    result = response(PASS)
+    public = PASS.model_dump(mode="json", exclude={"docs", "docs_reason", "docs_paths"})
+    host.review.return_value = result.model_copy(update={"output": api.JsonOutput(value=public)})
+    out = invoke("implement", "42")
+    run = host.saved()
+    assert "Ready for review" in out and "2400 seconds" in out
+    assert run.preview.recipe.name == "pr-only" and not run.preview.recipe.pr_review
+    assert [a.stage for a in run.attempts] == ["writer", "summary"]
+    assert host.review.call_count == 1
+    req = host.review.call_args.args[0]
+    assert chosen[-1] == req and all(r.timeout_seconds == 2400 for r in chosen)
+    assert req.inspection_root == run.checkout and req.inspection_range.endswith(".." + run.head)
+    assert not any(path.is_relative_to(run.checkout) for path in req.readable_dirs)
+    assert "docs_reason" not in req.response_schema["properties"]
+    assert (
+        PASS.summary in host.pull["body"]
+        and "Implementation review deferred" not in host.pull["body"]
+    )
+    assert host.mutations == ["createPullRequest"]
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_pr_only_checks_docs_and_never_reports_implementation_review(
+    host: Host, monkeypatch: pytest.MonkeyPatch, missing: bool
 ) -> None:
     change_base(
         host,
@@ -451,13 +545,23 @@ recipes:
 """,
     )
     fake_writer(host.root, monkeypatch, f"echo Example > README.md\n{SUBMIT} > ../first\n")
-    host.review.return_value = response(
-        PASS.model_copy(update={"docs": "updated", "docs_paths": ("README.md",)})
-    )
+    docs = PASS.model_copy(update={"docs": "updated", "docs_paths": ("README.md",)})
+    if missing:
+        gap = Finding(description="Document retries.", paths=("README.md",), blocking=True)
+        docs = docs.model_copy(
+            update={"docs": "missing", "docs_reason": gap.description, "findings": (gap,)}
+        )
+    host.review.return_value = response(docs)
     out = invoke("implement", "42", "--recipe", "pr-only")
     assert "separately" in out and "GitHub review status" in out, out
     run = host.saved()
     assert [a.stage for a in run.attempts] == ["writer", "docs"]
+    advice = run.attempts[-1]
+    assert advice.docs_valid is (not missing) and not run.repairs
+    if missing:
+        assert "Document retries." in (advice.warning or "")
+        assert advice.assessment and not advice.assessment.findings[0].blocking
+    assert PASS.summary in host.pull["body"]
     assert records.pr_budget(PR, None).bots == ("codex",)
     assert "Implementation review deferred" in str(host.pull["body"])
     assert host.mutations == ["createPullRequest"]
@@ -478,6 +582,17 @@ def commit(run: Run, file: str, value: str) -> tuple[str, ...]:
     run.head = delivery_work.commit(run, "fix: change the test fixture")
     run.fingerprint = candidate.fingerprint(run)
     return delivery_work.paths(run.checkout, run.start, run.head)
+
+
+def test_only_effective_check_changes_need_a_decision(host: Host) -> None:
+    run = submitted(host)
+    paths = commit(run, ".wade.yml", CONFIG + "knowledge: {enabled: true}\n")
+    assert verification.rules_changed(run, paths) is None
+    paths = commit(run, ".wade.yml", CONFIG.replace("echo check", "echo changed"))
+    decision = verification.rules_changed(run, paths)
+    assert decision and decision.question and "echo changed" in decision.message
+    run.approvals.append(decision.question)
+    assert verification.rules_changed(run, paths) is None
 
 
 def test_check_inputs_and_verifier_approvals_survive_only_related_changes(
@@ -577,12 +692,17 @@ def test_reference_and_summary_cannot_close_unrelated_tasks(host: Host) -> None:
     result = Verdict(review=review)
     old = "Intro\n\n## Plan\n\nKeep these steps.\n"
     body = publication.summary(run, result, ("README.md",), old)
-    publication._closure(run, result, body, ("example/test#42",))
+    assert publication.closures(PR.repository, body, ("example/test#42",)) == ("example/test#42",)
     assert old in body and "@codex" not in body and "Fixes #11" not in body
     assert publication.summary(run, result, ("README.md",), body) == body
-    for text, refs in (("Resolve #11", ()), ("", ("other/project#42",))):
-        with pytest.raises(ValueError, match="unapproved"):
-            publication._closure(run, result, text, refs)
+    issues = publication.closures(
+        PR.repository,
+        "Resolve #11, Fixes https://github.com/Example/Test/issues/11, fixed Other/Project#42",
+        ("example/test#8",),
+    )
+    assert issues == ("example/test#11", "example/test#8", "other/project#42")
+    assert "keep-open" in publication.effects(issues, "Refs #11", PR.repository)
+    assert "keep-open" not in publication.effects(issues, "Refs #42", PR.repository)
 
 
 def test_remote_intervention_and_changed_check_never_certify_publication(
@@ -598,10 +718,20 @@ def test_remote_intervention_and_changed_check_never_certify_publication(
     git(host.root, "push", "origin", "HEAD:refs/heads/" + run.branch)
     unexpected = candidate.branch_tip(run.root, run.branch)
     with pytest.raises(ValueError, match="Unexpected remote branch"):
-        publication._push(run, run.head)
+        publication._push(run, run.head, ("fix.py",), None, Verdict(review=PASS), "")
     assert candidate.branch_tip(run.root, run.branch) == unexpected
     git(host.root, "remote", "set-url", "--push", "origin", "https://github.com/wrong/repo")
     with pytest.raises(GitError, match="different destination"):
+        delivery_work.destination(run)
+    # An equivalent GitHub identity still cannot replace the approved URL.
+    git(host.root, "config", "--unset-all", "remote.origin.pushurl")
+    git(host.root, "remote", "set-url", "origin", URL + ".git")
+    with pytest.raises(GitError, match="origin changed"):
+        delivery_work.destination(run)
+    git(host.root, "remote", "set-url", "origin", URL)
+    assert delivery_work.destination(run) == PR.repository
+    git(host.root, "config", "--add", "remote.origin.url", URL)
+    with pytest.raises(GitError, match="origin changed"):
         delivery_work.destination(run)
 
 
@@ -698,7 +828,7 @@ def test_cannot_start_new_work_after_remote_changed_during_approval(
         return True
 
     host.prompt.side_effect = intervene
-    assert "changed during approval" in invoke("resume", "--pr", "107", "--work", "More", code=1)
+    assert "Local work changed" in invoke("resume", "--pr", "107", "--work", "More", code=1)
     assert host.saved().id == saved.id and (saved.checkout / "fix.py").read_text() == "human work"
     assert host.mutations == ["createPullRequest"]
 
@@ -770,16 +900,16 @@ def test_relevant_documentation_and_diagnostics(host: Host) -> None:
     assert not result.passed and "failure details" in result.detail and "warning" in result.detail
 
 
-def test_worktree_hooks_are_protected_before_staging(host: Host) -> None:
+def test_checkout_can_publish_hook_and_workflow_files(host: Host) -> None:
     run = submitted(host)
     root = run.checkout
     git(root, "config", "core.hooksPath", "dev/git-hooks")
     for path in (".GitHooks/test", "dev/git-hooks/pre-commit", ".WADE/file"):
         (root / path).parent.mkdir(exist_ok=True, parents=True)
-        with pytest.raises(GitError, match="Protected"):
-            commit(run, path, "proposed")
-        assert git(root, "ls-files", "--", path) == ""
-        (root / path).unlink()
+        assert path in commit(run, path, "proposed")
+        assert git(root, "ls-files", "--", path).strip() == path
+    with pytest.raises(GitError, match="administrative"):
+        delivery_work.protect(root, (".git/config",))
 
 
 def test_partial_coverage_can_publish_only_after_confirming_and_keeps_task_open(
@@ -860,14 +990,14 @@ echo first > fix.py
 """,
     )
     assert "No result" in invoke("implement", "42")
-    assert "Allow one more" in invoke("resume", "42")
     assert host.review.call_count == 2 and not host.mutations
     assert "Share only a draft" in invoke("resume", "42")
     run = host.saved()
-    assert run.attempts[-1].round == 2 and run.repairs == 1 and not host.mutations
+    assert run.attempts[-1].round == 1 and run.repairs == 1 and not host.mutations
+    assert run.attempts[-1].retry_of == run.attempts[-2].id
 
 
-def test_partial_followup_waits_for_closing_link_correction_before_push(
+def test_partial_followup_updates_the_managed_closing_link_during_push(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task = preview(host.root, "42").task
@@ -883,11 +1013,8 @@ def test_partial_followup_waits_for_closing_link_correction_before_push(
     host.review.return_value = response(PASS.model_copy(update={"covers_task": False}))
     fake_writer(host.root, monkeypatch, f"echo more >> fix.py\n{SUBMIT} > ../next\n")
     assert "Partial coverage" in invoke("resume", "--pr", "107", "--work", "One more change")
-    assert "change the keyword" in invoke("resume", "42", code=1)
-    assert candidate.branch_tip(previous.root, previous.branch) == previous.head
-    assert host.mutations == ["createPullRequest"]
-    host.pull["body"] = str(host.pull["body"]).replace("Closes #42", "Refs #42")
-    assert "Ready for review" in invoke("resume", "--pr", "107")
+    assert "Ready for review" in invoke("resume", "42")
+    assert candidate.branch_tip(previous.root, previous.branch) != previous.head
     assert "Refs #42" in str(host.pull["body"]) and "Human notes" in str(host.pull["body"])
     assert host.review.call_count == 2 and not host.saved().publication.covers_task
     assert host.mutations == ["createPullRequest", "updatePullRequest"]
@@ -1106,7 +1233,7 @@ def test_knowledge_publication_in_a_fresh_integration_clone(
     assert [item["publication"] for item in report["entries"]] == ["integrated", "branch-local"]
 
 
-def test_unchanged_review_retry_in_next_round_keeps_its_cost(
+def test_unchanged_review_retry_in_same_round_keeps_its_cost(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     paid = response(PASS).model_copy(
@@ -1115,11 +1242,10 @@ def test_unchanged_review_retry_in_next_round_keeps_its_cost(
     host.review.side_effect = [api.AskError("No result"), paid]
     fake_writer(host.root, monkeypatch, f"echo first > fix.py\n{SUBMIT} > ../first\n")
     assert "No result" in invoke("implement", "42")
-    assert "Allow one more" in invoke("resume", "42")
     assert "Ready for review" in invoke("resume", "42")
     run = host.saved()
     first, second = [a for a in run.attempts if a.stage == "implementation_review"]
-    assert first.round == 1 and second.round == 2
+    assert first.round == second.round == 1
     assert first.material == second.material and second.retry_of == first.id
     receipt = json.loads(invoke("stats", "--by-task", "--offline", "--json"))
     assert receipt["groups"][0]["retry_usd"] == "0.18"

@@ -125,6 +125,37 @@ def discussion(host: Host, monkeypatch: pytest.MonkeyPatch) -> Discussion:
     return issue
 
 
+def test_large_launch_approval_survives_resume(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    park(host, monkeypatch)
+    run = host.saved()
+    large = "changed requirement" * 500_000
+    run.approvals[0] = run.approvals[0].model_copy(update={"description": large})
+    records.save(run)
+    assert host.saved().approvals[0].description == run.approvals[0].description
+
+
+def test_parked_question_accepts_a_local_answer_without_a_terminal(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tag = park(host, monkeypatch)
+    monkeypatch.setattr(approval, "can_confirm", lambda: False)
+    assert f"--question-id {tag} --answer" in invoke("resume", "42")
+    stale = invoke("resume", "42", "--question-id", "earlier", "--answer", "Skip", code=1)
+    assert "question changed" in stale
+    fake_writer(host.root, monkeypatch, 'printf "%s" "$*" > ../prompt')
+    invoke(
+        "resume",
+        "--repo",
+        str(host.saved().checkout),
+        "--question-id",
+        tag,
+        "--answer",
+        "Retry exactly once",
+    )
+    assert "Retry exactly once" in (host.root.parent / "prompt").read_text()
+    assert host.saved().scope_question is None
+
+
 @pytest.mark.parametrize("lost", [False, True])
 def test_tagged_reply_reaches_writer_and_review_but_grants_no_permission(
     host: Host, discussion: Discussion, monkeypatch: pytest.MonkeyPatch, lost: bool
@@ -136,8 +167,9 @@ def test_tagged_reply_reaches_writer_and_review_but_grants_no_permission(
     out = invoke("resume", "42", "--ask", "@alex")
     assert ("unconfirmed" if lost else "#issuecomment-2") in out
     assert ("unconfirmed" if lost else "Already") in invoke("resume", "42", "--ask", "Alex")
-    with pytest.raises(ValueError, match="run changed"):
-        questions.post(stale, "alex")
+    # Claiming the stale snapshot reloads the earlier post, even after a lost reply.
+    repeat = questions.post(stale, "alex")
+    assert ("unconfirmed" if lost else "Already") in repeat.message
     (original,) = discussion.comments
     preview, command = host.prompt.call_args.args
     assert ISSUE in preview and original["body"] in preview and "@alex" in preview
@@ -173,14 +205,14 @@ def test_tagged_reply_reaches_writer_and_review_but_grants_no_permission(
     host.prompt.assert_called_once()
 
 
-def test_post_requires_interactive_specific_decision_and_revalidates_inputs(
+def test_post_requires_specific_decision_and_revalidates_inputs(
     host: Host, discussion: Discussion, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tag = park(host, monkeypatch)
     with monkeypatch.context() as context:
         context.setattr(approval, "can_confirm", lambda: False)
         assert tag in invoke("resume", "42", "--ask", "alex")
-        assert "terminal" in invoke("resume", "42")
+        assert "How many retries?" in invoke("resume", "42")
         host.prompt.assert_not_called()
     invoke("resume", "42", "--ask", "alex", "--json", code=2)
     invoke("resume", "42", "--ask", "alex @another", code=1)
@@ -193,12 +225,12 @@ def test_post_requires_interactive_specific_decision_and_revalidates_inputs(
 
     host.prompt.side_effect = rename
     assert "recipient changed" in invoke("resume", "42", "--ask", "alex", code=1)
-    discussion.task["state"] = "closed"
-    assert "closed" in invoke("resume", "42", "--ask", "alex", code=1)
-    discussion.task["state"] = "open"
     discussion.task["body"] = "Something else"
     assert "requirements changed" in invoke("resume", "42", "--ask", "alex", code=1)
     assert not discussion.comments and host.saved().phase == "parked"
+    discussion.task.update(state="closed", body="Limit retries.")
+    assert "Posted" in invoke("resume", "42", "--ask", "alex")
+    assert len(discussion.comments) == 1 and discussion.task["state"] == "closed"
 
 
 def test_superseded_edited_unrelated_or_stale_answers_cannot_restart_a_writer(
@@ -320,7 +352,8 @@ def test_local_status_offers_the_next_step_without_reading_or_sharing_replies(
         message = invoke("resume", "42", "--repo", "client", "--ask", "alex")
         continuation = ["wade", "resume", "42", "--repo", str(host.saved().checkout)]
         assert shlex.join([*continuation, "--ask", "alex"]) in message
-        assert shlex.join(continuation) in invoke("resume", "42", "--repo", "client")
+        answer = ["wade", "resume", "--repo", str(host.saved().checkout), "--question-id", tag]
+        assert shlex.join([*answer, "--answer"]) in invoke("resume", "42", "--repo", "client")
         assert not discussion.comments
     invoke("resume", "42", "--ask", "alex")
     discussion.comments.append(note("U", f"{tag} Confidential answer"))

@@ -89,7 +89,7 @@ def test_copy_a_recipe_change_a_stage_and_save_it(
         stage["docs"].locator(".flow-card").click()
         expect(inspector).to_contain_text("claude adds it")
         expect(edge(web, "docs", "checks", "back")).to_have_count(1)
-        expect(edge(web, "docs", "write", "back")).to_have_count(1)
+        expect(edge(web, "docs", "write", "back")).to_have_count(0)
         inspector.get_by_role("button", name="Close").click()
         expect(inspector).to_be_hidden()
         expect(stage["docs"].locator(".flow-card")).to_be_focused()
@@ -402,7 +402,7 @@ def test_leaving_a_task_preview_restores_the_draft_checks(
 ) -> None:
     publish_config(project, RULES)
     approve(project, monkeypatch)
-    # Only the local draft checks knowledge history. A task uses the approved base.
+    # Task previews and the draft both follow the current, uncommitted project rules.
     (project / ".wade.yml").write_text(RULES + "knowledge: {enabled: true}\n")
     with (
         CockpitServer(None, offline=False, quota=None) as ui,
@@ -419,15 +419,18 @@ def test_leaving_a_task_preview_restores_the_draft_checks(
         checks.locator(".flow-card").click()
         task.fill("42")
         preview.click()
-        expect(checks).to_contain_text("1 check")
+        expect(web.locator(".flow-result")).to_contain_text("Duplicate retries")
+        expect(checks).to_contain_text("2 checks")
         task.fill("")
+        expect(web.locator(".flow-result")).to_be_empty()
         expect(checks).to_contain_text("2 checks")
         expect(inspector).to_contain_text("Knowledge history")
 
         # If the draft cannot be drawn, neither the node nor its details can speak for it.
         task.fill("42")
         preview.click()
-        expect(checks).to_contain_text("1 check")
+        expect(web.locator(".flow-result")).to_contain_text("Duplicate retries")
+        expect(checks).to_contain_text("2 checks")
         web.route(
             "**/api/settings",
             lambda route: route.fulfill(status=400, json={"message": "Settings changed on disk."}),
@@ -443,7 +446,8 @@ def test_leaving_a_task_preview_restores_the_draft_checks(
         task.fill("42")
         preview.click()
         expect(checks).to_be_visible()
-        expect(checks).to_contain_text("1 check")
+        expect(web.locator(".flow-result")).to_contain_text("Duplicate retries")
+        expect(checks).to_contain_text("2 checks")
         (project / "ISSUES.md").rename(project / "elsewhere.md")
         preview.click()
         expect(web.get_by_text("Cannot read markdown task")).to_be_visible()

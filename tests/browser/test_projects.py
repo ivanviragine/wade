@@ -11,13 +11,12 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
-from crossby import api
 from crossby.ai_tools import AbstractAITool
 from crossby.models.ai import AIToolID
 from playwright.sync_api import Page, Request, Route, expect
 
 from tests.browser.test_briefing import show
-from tests.integration import test_ask_chat, test_daily
+from tests.integration import test_daily
 from tests.integration.test_cockpit_actions import browser
 from tests.integration.test_daily import cli, git, pull
 from wade.models.ask import AskChoice
@@ -412,8 +411,6 @@ def test_a_task_with_a_pull_request_in_two_repositories_shows_each_view_its_own(
 ) -> None:
     """One task, two repositories that work on it and a third one that only lists it."""
     monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
-    ask = Mock(return_value=test_ask_chat.reply(answer="Nothing yet."))
-    monkeypatch.setattr(api, "ask", ask)
     git("remote", "add", "origin", test_daily.ORIGIN)
     test_daily.clickup(monkeypatch)
     test_daily.connect()
@@ -523,20 +520,10 @@ def test_a_task_with_a_pull_request_in_two_repositories_shows_each_view_its_own(
         assert {row for row in reads if row[1] == "checks"} == {("second", "checks", "second")}
         # The assistant hears about the task, and nothing about a PR that this view leaves out.
         web.keyboard.press("Control+k")
-        web.get_by_label("Message WADE").fill("What is next?")
-        web.get_by_label("Message WADE").press("Enter")
-        expect(web.locator("#chat")).to_contain_text("Nothing yet.")
-        sent = ask.call_args.args[0].prompt
-        facts = json.loads(sent.rsplit("\n", 1)[-1])
-        assert facts["projects"] == ["third"]
-        assert facts["page"]["task"] == "86Ab" and facts["page"]["pr"] is None
-        # Coverage timestamps can contain either PR number in the fractional seconds.
-        for observation in facts["today"]["coverage"]:
-            observation.pop("at", None)
-        scoped = json.dumps(facts)
-        assert "PAY-142" in scoped
-        for hidden in ("Client half", "Server half", "107", "230"):
-            assert hidden not in scoped
+        context = web.locator("#chat-context")
+        expect(context).to_contain_text("third")
+        expect(context).to_contain_text("86Ab")
+        expect(context).not_to_contain_text("PR ·")
         web.keyboard.press("Escape")
         web.evaluate("location.hash = '/'")
         show(web, "All repositories")
@@ -852,144 +839,16 @@ def test_a_late_form_never_fills_a_choice_that_was_cleared(repos: None, tab: Any
         expect(view.locator("fieldset")).to_have_count(0)
 
 
-def test_the_chat_says_what_it_is_about_and_follows_the_header(
+def test_regular_ask_preserves_a_selected_repository(
     repos: None, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
-    ask = Mock(return_value=test_ask_chat.reply(answer="Start with the fee."))
-    monkeypatch.setattr(api, "ask", ask)
-    cli("project", "create", "Payments", "web")
-    cli("project", "create", "Mobile app", "shared")
-    with (
-        CockpitServer(None, offline=False, quota=None) as ui,
-        browser(ui),
-        tab(ui, refusals=2) as web,  # A changed project and a reading that fails.
-    ):
-        ui.attended = True
-        expect(web.locator("#fresh")).to_contain_text("Updated")
-        chat = web.locator("#chat")
-        entry = chat.get_by_label("Message WADE")
-        about = chat.get_by_label("Chat scope")
-        chosen = "node => node.selectedOptions[0].text"
-        show(web, "Payments")
-        web.keyboard.press("Control+k")
-        entry.fill("What next?")
-        assert about.evaluate(chosen) == "Payments"
-        entry.press("Enter")
-        expect(chat).to_contain_text("Start with the fee.")
-        sent = ask.call_args.args[0].prompt
-        assert TITLES["web"] in sent and TITLES["shared"] not in sent and TITLES["api"] not in sent
-        web.keyboard.press("Escape")
-        show(web, "Mobile app")
-        web.keyboard.press("Control+k")
-        # The conversation stays until its developer drops it, and never changes sides by itself.
-        expect(chat).to_contain_text("This chat is about Payments. WADE now shows Mobile app.")
-        assert about.evaluate(chosen) == "Payments"
-        web.once("dialog", lambda asked: asked.accept())
-        chat.get_by_role("button", name="Ask about Mobile app").click()
-        expect(chat).not_to_contain_text("Start with the fee.")
-        assert about.evaluate(chosen) == "Mobile app"
-        entry.fill("And here?")
-        entry.press("Enter")
-        expect(chat).to_contain_text("Start with the fee.")
-        sent = ask.call_args.args[0].prompt
-        assert TITLES["shared"] in sent and TITLES["web"] not in sent
-        # Answers about a repository that has left go along only if the developer agrees.
-        expect(web.locator("#view")).not_to_contain_text("Reading standup")
-        cli("project", "add", "Mobile app", "blog")
-        cli("project", "remove", "Mobile app", "shared")
-        # This page has not heard of it yet, so WADE stops the question.
-        entry.fill("And now?")
-        entry.press("Enter")
-        expect(chat).to_contain_text("The repositories of this project have changed.")
-        expect(entry).to_have_value("And now?")
-        web.keyboard.press("Escape")
-        web.get_by_role("button", name="Refresh").click()
-        expect(web.locator("#view .queue")).to_contain_text(TITLES["blog"])
-        asked = ask.call_count
-        web.keyboard.press("Control+k")
-        expect(chat).to_contain_text("Mobile app has other repositories now")
-        entry.press("Enter")
-        expect(entry).to_have_value("And now?")
-        assert ask.call_count == asked
-        chat.get_by_role("button", name="Continue this one").click()
-        # Today can read again behind the open chat. After a failure, nobody knows the members.
-        web.route("**/api/today", lambda route: route.fulfill(status=400, json={}))
-        web.evaluate("document.querySelector('#refresh').click()")
-        expect(web.locator("#notice")).to_contain_text("Refresh failed")
-        web.unroute("**/api/today")
-        entry.press("Enter")
-        expect(chat).to_contain_text("Refresh first, so that this chat stays in Mobile app.")
-        assert ask.call_count == asked
-        web.keyboard.press("Escape")
-        web.get_by_role("button", name="Refresh").click()
-        expect(web.locator("#view .queue")).to_contain_text(TITLES["blog"])
-        web.keyboard.press("Control+k")
-        entry.press("Enter")
-        expect(chat.locator(".chat-reply")).to_have_count(2)
-        assert ask.call_count == asked + 1
-
-
-def test_a_chat_never_moves_to_another_repository_with_the_same_name(
-    repos: None, project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
-    draft = {"project": "web", "title": "Show the fee", "body": "Show it early.", "labels": []}
-    ask = Mock(return_value=test_ask_chat.reply(answer="Start with the fee.", draft=draft))
-    monkeypatch.setattr(api, "ask", ask)
-    with (
-        CockpitServer(None, offline=False, quota=None) as ui,
-        browser(ui),
-        tab(ui, refusals=2) as web,  # A reading that fails and a question for another repository.
-    ):
-        ui.attended = True
-        without_standup(web)
-        expect(web.locator("#fresh")).to_contain_text("Updated")
-        chat = web.locator("#chat")
-        entry = chat.get_by_label("Message WADE")
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
         show(web, "web")
         web.keyboard.press("Control+k")
-        entry.fill("What next?")
-        entry.press("Enter")
-        expect(chat).to_contain_text("Start with the fee.")
-        # A failed reading takes the list of repositories away, and not the draft.
-        web.route("**/api/today", lambda route: route.fulfill(status=400, json={}))
-        web.evaluate("document.querySelector('#refresh').click()")
-        expect(web.locator("#notice")).to_contain_text("Refresh failed")
-        web.unroute("**/api/today")
-        card = chat.locator("#chat-draft")
-        card.get_by_role("button", name="Edit").click()
-        expect(card.get_by_label("Description")).to_have_value("Show it early.")
-        expect(card.locator("select").first).to_have_value("web")
-        web.evaluate("document.querySelector('#refresh').click()")
-        expect(web.locator("#fresh")).to_contain_text("Updated")
-        expect(web.locator("#view")).not_to_contain_text("Reading standup")
-        for name in ("web", "blog"):
-            cli("repo", "remove", name)
-        cli("repo", "add", str(project.parent / "blog"), "--as", "web")
-        cli("repo", "add", str(project.parent / "web"), "--as", "another")
-        # This page has not heard of it yet.
-        entry.fill("And now?")
-        entry.press("Enter")
-        expect(chat).to_contain_text("web is another repository now. Refresh")
-        web.keyboard.press("Escape")
-        web.get_by_role("button", name="Refresh").click()
-        expect(web.locator("#view")).to_contain_text("web is a different repository now")
-        web.keyboard.press("Control+k")
-        entry.press("Enter")
-        expect(chat).to_contain_text("This chat is about the earlier one.")
-        expect(card.locator("select").first).to_have_value("")
-        expect(card.get_by_role("option", name="another")).to_have_count(1)
-        card.get_by_role("button", name="Preview").click()
-        expect(card).to_contain_text("Choose a destination for this draft again.")
-        assert ask.call_count == 1
-        web.once("dialog", lambda asked: asked.accept())
-        chat.get_by_role("button", name="Start a new chat").click()
-        entry.fill("And here?")
-        entry.press("Enter")
-        expect(chat).to_contain_text("Start with the fee.")
-        sent = ask.call_args.args[0].prompt
-        assert TITLES["blog"] in sent and "What next?" not in sent and TITLES["web"] not in sent
+        chat = web.locator("#chat")
+        expect(chat.locator("#chat-context")).to_contain_text("Repository · web")
+        expect(chat.locator("#chat-context")).not_to_contain_text("Repository · blog")
 
 
 def test_a_terminal_question_written_in_an_empty_project_keeps_its_scope(
@@ -1011,47 +870,41 @@ def test_a_terminal_question_written_in_an_empty_project_keeps_its_scope(
         expect(start).to_be_enabled()
 
 
+def test_ask_keeps_the_selected_project_on_member_work(
+    repos: None, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
+    cli("project", "create", "Payments", "web", "api")
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        show(web, "Payments")
+        view = web.locator("#view")
+        view.locator(".work", has_text=TITLES["web"]).first.click()
+        web.get_by_role("button", name="Ask WADE").click()
+        chat = web.locator("#chat")
+        expect(chat.get_by_label("Chat scope")).to_have_value(
+            "project:" + repo_groups.find("Payments").id
+        )
+        expect(chat.locator("#chat-context")).to_contain_text("Payments")
+        expect(chat.locator("#chat-context")).to_contain_text("web")
+
+
 def test_an_unsent_question_never_moves_to_other_repositories(
     repos: None, project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CLAUDE]))
-    ask = Mock()
-    monkeypatch.setattr(api, "ask", ask)
     cli("project", "create", "Payments", "web")
     with (
         CockpitServer(None, offline=False, quota=None) as ui,
         browser(ui),
         tab(ui, refusals=1) as web,
     ):
-        ui.attended = ui.hosts = True
-        expect(web.locator("#fresh")).to_contain_text("Updated")
-        view, chat = web.locator("#view"), web.locator("#chat")
-        entry = chat.get_by_label("Message WADE")
+        ui.launches = False
+        view = web.locator("#view")
+        web.evaluate("location.hash = '/ask'")
+        view.get_by_label("Your question").wait_for()
         show(web, "Payments")
-        web.keyboard.press("Control+k")
-        entry.fill("What blocks the fee?")
-        web.keyboard.press("Escape")
-        expect(view).not_to_contain_text("Reading standup")
-        cli("project", "add", "Payments", "blog")
-        web.get_by_role("button", name="Refresh").click()
-        expect(view.locator(".queue")).to_contain_text(TITLES["blog"])
-        expect(view).not_to_contain_text("Reading standup")
-        web.keyboard.press("Control+k")
-        for send in ("Terminal", "Send"):
-            chat.get_by_role("button", name=send).click()
-            expect(chat).to_contain_text("Payments has other repositories now")
-        assert not ask.called
-        chat.get_by_role("button", name="Continue this one").click()
-        chat.get_by_role("button", name="Terminal").click()
-        # The page with the terminal keeps the same promise.
+        view.get_by_label("Your question").fill("What blocks the fee?")
         start = view.get_by_role("button", name="Start terminal")
-        expect(view.get_by_label("Your question")).to_have_value("What blocks the fee?")
-        expect(start).to_be_enabled()
-        cli("project", "remove", "Payments", "blog")
-        web.get_by_role("button", name="Refresh").click()
-        expect(view).to_contain_text("Payments has other repositories now.")
-        expect(start).to_be_disabled()
-        view.get_by_role("button", name="Ask about it as it is now").click()
         expect(start).to_be_enabled()
         # Neither does another choice in the header.
         show(web, "web")

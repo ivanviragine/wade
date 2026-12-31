@@ -94,7 +94,17 @@ def _ask(evidence: Evidence) -> Comparison:
     if not person:
         raise ValueError("Choose a reviewer with --tool or configure ai.default_tool.")
     with TemporaryDirectory(prefix="wade-scope-") as temp:
-        request = runtime.request(person, Path(temp), evidence.prompt, schema=Comparison)
+        patch = Path(temp).resolve() / "scope.diff"
+        patch.write_bytes(evidence.patch)
+        request = runtime.request(
+            person,
+            check.checkout.path,
+            evidence.prompt + f"\nComplete visible patch: {patch}",
+            schema=Comparison,
+            readable_dirs=(patch.parent,),
+            timeout_seconds=evidence.timeout_seconds,
+            inspection_range=evidence.inspection_range,
+        )
         runtime.check_review(request)
         attempt = Attempt(
             stage="scope_check",
@@ -113,6 +123,8 @@ def _ask(evidence: Evidence) -> Comparison:
             if not comparison.summary.strip():
                 raise ValueError("Missing comparison summary.")
             attempt.outcome = "succeeded"
+            runtime.warn_denials(attempt, result)
+            check.warning = attempt.warning
             return comparison
         except api.AskError as exc:
             raise ValueError(f"Could not compare the work with {person.tool}.") from exc
@@ -140,6 +152,7 @@ def describe(check: ScopeCheck) -> str:
                 else []
             ),
             f"Follow-ups · {check.destination}",
+            *([check.warning] if check.warning else []),
         ]
     )
 
@@ -175,7 +188,8 @@ def compare(
         args = ["--base", check.base, *(["--tool", tool] if tool else []), "--", check.task.task_id]
         if not approval.confirm_action(
             describe(check)
-            + "\nSend the brief, linked text and visible changes for one read-only comparison?",
+            + "\nSend the brief, linked text and visible changes for one read-only comparison "
+            "with access to project files and Git history?",
             command(check, *args),
         ):
             return check

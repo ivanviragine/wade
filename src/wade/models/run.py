@@ -37,6 +37,7 @@ Stage = Literal[
     "plan_review",
     "implementation_review",
     "docs",
+    "summary",
     "pr_review",
     "scope_check",
     "ask_chat",
@@ -137,16 +138,32 @@ class Finding(Settings):
     blocking: bool
 
 
-class Assessment(Settings):
-    """Required fields also define the JSON contract sent to the reviewer."""
+class Coverage(Settings):
+    """Public summary and task coverage when the recipe skips documentation advice."""
 
     summary: str
     findings: tuple[Finding, ...]
+    risks: tuple[str, ...]
+    covers_task: bool
+
+    def assessment(self, *, advisory: bool = False) -> Assessment:
+        if isinstance(self, Assessment):
+            if advisory and any(item.blocking for item in self.findings):
+                return self.model_copy(
+                    update={
+                        "findings": tuple(
+                            item.model_copy(update={"blocking": False}) for item in self.findings
+                        )
+                    }
+                )
+            return self
+        return Assessment(**self.model_dump(), docs="not_applicable", docs_reason="", docs_paths=())
+
+
+class Assessment(Coverage):
     docs: Literal["updated", "not_needed", "missing", "not_applicable"]
     docs_reason: str
     docs_paths: tuple[str, ...]
-    risks: tuple[str, ...]
-    covers_task: bool
 
 
 class Edit(Settings):
@@ -155,6 +172,7 @@ class Edit(Settings):
     path: str = Field(pattern=r"^[^\x00-\x1f]+$")
     before: str
     after: str = Field(min_length=1)
+    supporting: bool = False
 
 
 class Changes(Settings):
@@ -217,6 +235,10 @@ class Attempt(BaseModel):
         "running", "succeeded", "failed", "cancelled", "timed_out", "invalid_output"
     ] = "running"
     assessment: Assessment | None = None
+    incomplete: str | None = Field(None, exclude_if=unset)
+    warning: str | None = Field(None, exclude_if=unset)
+    continued: bool = Field(False, exclude_if=unset)
+    retry_requested: bool = Field(False, exclude_if=unset)
     docs_valid: bool | None = None
     usage: RunUsage | None = None
     provider_outcome: str | None = Field(None, exclude_if=lambda v: v is None)
@@ -224,6 +246,25 @@ class Attempt(BaseModel):
         None, ge=0, allow_inf_nan=False, exclude_if=lambda v: v is None
     )
     retry_of: str | None = Field(None, exclude_if=lambda v: v is None)
+
+    extra_round: bool = Field(False, exclude_if=unset)
+
+    def link_retry(self, history: list[Attempt] | tuple[Attempt, ...]) -> None:
+        prior = next((a for a in reversed(history) if a.stage == self.stage), None)
+        if (
+            prior
+            and prior.outcome in {"failed", "timed_out", "invalid_output"}
+            and prior.head == self.head
+            and prior.base == self.base
+            and prior.material == self.material
+            and prior.scope == self.scope
+            and prior.explanation == self.explanation
+        ):
+            self.retry_of = prior.id
+
+    @property
+    def spends_round(self) -> bool:
+        return self.outcome == "succeeded" and not self.focused and not self.incomplete
 
 
 class ProposedTask(Settings):
@@ -324,6 +365,7 @@ class ReviewReport(Settings):
     head: str
     base: str | None = None
     findings: tuple[Finding, ...]
+    incomplete: bool = Field(False, exclude_if=unset)
 
 
 class FeedbackItem(Settings):
@@ -348,6 +390,7 @@ class Feedback(BaseModel):
     resolve: tuple[str, ...]
     draft: bool
     notes: dict[str, str] = Field({}, exclude_if=unset)  # What the developer says about an item.
+    unanswered: dict[str, str] = Field({}, exclude_if=unset)  # Thread ID to selected revision.
     outcomes: dict[
         str,
         Literal["pending", "resolved", "changed", "unconfirmed", "open", "disputed", "addressed"],
@@ -384,6 +427,7 @@ class Verdict(Settings):
     review: Assessment
     draft: bool = False
     partial: bool = False
+    incomplete_review: bool = Field(False, exclude_if=unset)
 
 
 class CheckResult(Settings):
@@ -397,6 +441,7 @@ class CheckResult(Settings):
 
 
 class Pull(Settings):
+    external: bool = Field(False, exclude_if=unset)
     key: PullRequestKey
     node_id: str = Field(min_length=1)
     url: str
@@ -417,6 +462,7 @@ class Publication(BaseModel):
 
     repository_id: str | None = None
     expected: str | None = None
+    closing: tuple[str, ...] = ()
     pushing: str | None = None
     pushed: str | None = None
     creating: str | None = None

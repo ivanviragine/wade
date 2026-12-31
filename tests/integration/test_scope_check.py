@@ -15,6 +15,7 @@ from tests.integration import test_delivery, test_delivery_status, test_planning
 from tests.integration.delivery_project import TASKS, fake_writer, git
 from tests.integration.test_delivery import Host, change_base, invoke
 from wade.git.checkout import snapshot
+from wade.git.scope import visible_patch
 from wade.providers import delivery as github
 from wade.providers import github as issues
 from wade.services import approval, associations, registration
@@ -86,7 +87,8 @@ def test_checks_commits_index_and_local_work_without_touching_the_tracker(
     ):
         assert expected in req.prompt
     assert "keep_me_local" not in req.prompt
-    assert req.workspace.path != root and not req.workspace.path.exists()
+    assert req.workspace.path == req.inspection_root == root
+    assert req.inspection_range and req.readable_dirs and not req.readable_dirs[0].exists()
     assert req.require_blocked == {
         api.RestrictionChannel.FILE_EDITS,
         api.RestrictionChannel.SHELL_WRITES,
@@ -131,7 +133,7 @@ def test_create_displays_payload_and_rechecks_before_one_append(
     with monkeypatch.context() as blocked:
         blocked.setattr(approval, "can_confirm", lambda: False)
         blocked.setattr(approval, "confirm_action", confirm_action)
-        assert "separate terminal" in invoke(*command, code=1)
+        assert "WADE_DECISION" in invoke(*command, code=1)
     path = host.root / "ISSUES.md"
     assert path.read_text() == TASKS
     created = invoke(*command).split()[3]
@@ -337,8 +339,18 @@ def test_respects_exclusions_and_approved_plan_in_a_large_real_diff(
     git(host.root, "add", "secrets")
     git(host.root, "commit", "-m", "local work")
     (host.root / "secrets/tmp").write_text("hidden-from-review")
+    (host.root / "binary").write_bytes(b"binary-only" + b"x" * 70000 + b"\0" + b"x" * 70000)
     (host.root / "zzz").write_text("truncated" * 10000 + "tail")
     (host.root / "zzz-tests.py").write_text("unseen_test()\n")
+
+    def inspect(request: api.AskRequest) -> api.AskResult:
+        full = (request.readable_dirs[0] / "scope.diff").read_text()
+        assert request.inspection_root == host.root
+        assert "tail" in full and "unseen_test()" in full and "hidden-from-review" not in full
+        assert "binary-only" not in full
+        return host.review.return_value
+
+    host.review.side_effect = inspect
     identity = run_check(host, "42")
     req = host.review.call_args.args[0]
     assert "secrets/" not in req.prompt and "hidden-from-review" not in req.prompt
@@ -349,6 +361,24 @@ def test_respects_exclusions_and_approved_plan_in_a_large_real_diff(
     (host.root / "zzz").write_text("truncated" * 10000 + "new tail")
     assert "changed" in invoke("scope-check", "--create", identity, code=1)
     assert (host.root / "ISSUES.md").read_text() == TASKS
+
+
+def test_filtered_diff_lists_each_child_of_a_replaced_file_once(host: Host) -> None:
+    folder = host.root / "demo"
+    folder.write_text("old file")
+    git(host.root, "add", "demo")
+    git(host.root, "commit", "-m", "starting point")
+    folder.unlink()
+    folder.mkdir()
+    for i in range(130):
+        (folder / f"task{i:03}").write_text(str(i))
+    (host.root / "hidden").write_text("omitted")
+    git(host.root, "add", "demo", "hidden")
+    paths, patch, partial = visible_patch(
+        host.root, ("--cached", "HEAD"), lambda name: name != "hidden"
+    )
+    assert partial and b"omitted" not in patch
+    assert len(paths) == patch.count(b"diff --git ") == 131
 
 
 def test_daily_withholds_earlier_suggestions_after_an_exclusion(
@@ -430,7 +460,7 @@ def test_changes_in_a_large_untracked_set_invalidate_the_comparison(host: Host) 
         (files / f"part-{n:03}.txt").write_text("record")
     identity = run_check(host, "42")
     result = json.loads(invoke("scope-check", "42", "--json"))
-    assert result["partial"] and len(result["paths"]) <= 128
+    assert "sample/part-134.txt" in result["paths"] and len(result["paths"]) >= 135
     (files / "part-134.txt").write_text("new data")
     assert "changed" in invoke("scope-check", "--create", identity, code=1)
     assert (host.root / "ISSUES.md").read_text() == TASKS

@@ -2,12 +2,9 @@ version: 3
 project:
   required_reviews: [pr_review]
   setup: [uv sync --locked --all-extras]
-  docs: [AGENTS.md, templates/personal]
+  docs: [CONTRIBUTING.md, templates/personal]
 provider:
   name: github
-knowledge:
-  enabled: true
-  path: KNOWLEDGE.md
 checks:
   code: [./scripts/check-all.sh]
   timeout_seconds: 5400

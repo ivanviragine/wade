@@ -223,7 +223,9 @@ def _include_edits(run: Run) -> bool:
             "then recheck everything?"
         )
     question = Authorization(action="include", evidence=fingerprint, description=description)
-    if not approval.confirm_action(question.description, preparation.resume_command(run)):
+    if not approval.confirm_action(
+        approval.bound(question.description, fingerprint), preparation.resume_command(run)
+    ):
         return False
     if candidate.fingerprint(run) != fingerprint:
         raise DeliveryError("Work changed during confirmation. The edits are preserved.")
@@ -295,11 +297,14 @@ def _drive(run: Run, advance: Advance, *, resume: bool) -> Reply:
         preparation.prepare(run)
         if not resume:
             run.start_status = task_status.preapproved(run, "started")
-        if planning_needed:
+        if planning_needed or (not resume and run.preview.plan and not run.preview.plan.reviewed):
             from wade.services.delivery import planning
 
-            if waiting := planning.for_delivery(run):
-                return waiting
+            if planning_needed:
+                if waiting := planning.for_delivery(run):
+                    return waiting
+            else:
+                planning.review_reuse(run, run.preview.target)
         if run.adoption and not run.adoption.applied:
             adoption.copy(run)
         if run.retry_closing:
@@ -395,4 +400,9 @@ def resume(run: Run, advance: Advance) -> Reply:
     # Let the operator save a local answer even when the tracker is down.
     if not latest.scope_question:
         preparation.current_task(latest, latest.trusted or latest.preview.target)
-    return coordination.after_launch(latest, _drive(latest, advance, resume=True))
+    reply = coordination.after_launch(latest, _drive(latest, advance, resume=True))
+    if latest.preview.warnings:
+        return reply.model_copy(
+            update={"message": "\n".join((*latest.preview.warnings, reply.message))}
+        )
+    return reply

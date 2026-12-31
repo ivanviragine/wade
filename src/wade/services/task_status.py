@@ -209,7 +209,7 @@ def _delivered(run: Run, *, merged: bool, draft: bool = False) -> None:
     if not pub.covers_task or pr.state != "MERGED" or not pr.merged_at or not pr.merge_commit:
         raise PersonalError("A complete, verified merge is required before closing this task.")
     try:
-        target = resolve_target(run.root, explicit=pr.base)
+        target = resolve_target(run.root, explicit=pr.base, external=run.preview.target.external)
         tip = target.revision
         present = bool(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", pr.merge_commit)) and (
             delivery_work.ancestor(run.root, pr.merge_commit, tip)
@@ -802,9 +802,7 @@ def preapproved(run: Run, when: StatusEvent) -> str:
             link = associations.current(state.checkout)
             if link and ((link.task and link.task.key != key) or (link.pr and link.pr != run.pr)):
                 raise PersonalError("Delivery conflicts with a personal link.")
-            if when != "started":
-                _delivered(run, merged=when == "merged", draft=when == "draft")
-            elif not run.prepared or run.phase != "preparing":
+            if when == "started" and (not run.prepared or run.phase != "preparing"):
                 raise PersonalError("This launch has already advanced.")
             task = _read(project, tracker, rules, key.task_id, resolve_dependencies=True)
             target = daily_views.transition(task, tracker, when)
@@ -821,6 +819,10 @@ def preapproved(run: Run, when: StatusEvent) -> str:
                 )
             ):
                 return " No tracker change needed or eligible."
+            if when != "started":
+                _delivered(run, merged=when == "merged", draft=when == "draft")
+            # The launch explicitly listed this task, event and destination.
+            # All three have just been checked against the live tracker.
             observed = _apply(
                 Change(
                     project=project,

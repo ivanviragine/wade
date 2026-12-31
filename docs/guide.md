@@ -77,16 +77,35 @@ the token in `CLICKUP_API_TOKEN`.
 Review the proposed file in your terminal. WADE saves `.wade.yml` locally
 and leaves the commit to you. `wade init --yes` creates a draft only. To
 change an existing v3 file, edit it directly and run `wade init` to confirm
-it. WADE refuses confirmation from detected agents and piped input.
+it. Give your answer in the current terminal, page or conversation.
 
-`wade check-config` validates the local file. For delivery, WADE reads
-`.wade.yml` from the target branch on `origin`. If that branch has no file
-yet, WADE can use the exact settings you approved for that branch at setup.
-Editing the draft ends the match. The primary checkout's committed settings
-can still select the base. A different target needs its own committed
-`version: 3` file. Once WADE sees the file on the approved branch, removing
-it cannot reactivate the draft. [Older settings](../README.md#upgrade-from-v1) or an
-invalid file on the target stop delivery.
+`wade check-config` validates the local file. For your own work, WADE uses
+the primary checkout’s valid `.wade.yml`, including edits you have yet to
+commit. An explicit base still selects the branch. When working on someone
+else’s PR, WADE reads project settings from its base commit.
+
+If the task, linked requirements or selected files change, WADE shows
+the differences. You can accept the changes or keep the work as it is.
+Changes to timestamps alone need no answer. A closed task or open dependency
+is a warning. A reviewer typo can be corrected or skipped for this run.
+WADE asks before pushing, merging, deleting a checkout or making a manual
+status change. One launch approval covers the automatic task moves it lists.
+Declining a push keeps the verified commit local.
+
+You can start with read access. WADE checks write permission on the actual
+GitHub destination at publication. If you need access, your verified work
+stays local. Run `wade resume 42` after permission is granted.
+
+The push question shows the outgoing paths, including project hooks and
+`.wade` files, and the old and new object IDs of changed submodules. Only
+the submodule pointer travels with the parent repository. Commit and push
+any nested changes in the submodule separately. GitHub closing keywords
+such as `Fixes #12` appear in this same decision. They can close issues
+when merged to the default branch. Check the issue IDs against any tasks
+that should stay open.
+
+Changing a display preference in `.wade.yml` needs no separate answer.
+WADE points out changes to check commands and the scripts they use.
 
 The preview reads the task and verifies the remote branch. It shows which
 recipe WADE selected, what will run and when it will ask for another decision.
@@ -262,12 +281,10 @@ with the findings. Plan corrections spend only plan review rounds.
 Link a requirements file in a task or brief with `PRD: docs/retries.md`,
 `[Spec](docs/retries.md)` or a list of links under `## Requirements`.
 WADE reads the version on the selected base. The preview lists each
-document fingerprint or explains what’s missing. It includes up to four
-UTF-8 text files (`.md`, `.mdx`, `.rst`, `.txt`) per brief and 96 KiB
-total per plan. Tasks sharing the same document version share one copy
-in the review. For a long Markdown file, link a heading such as
-`[Spec](docs/design.md#retry-policy)`. Only that section and its subsections
-count toward the total. WADE can read sections from files up to 1 MiB.
+document fingerprint or explains what’s missing. All linked text documents
+are available as files at their selected revisions. The preview includes
+short excerpts and paths to longer documents. A Markdown heading such as
+`[Spec](docs/design.md#retry-policy)` selects that section with its subsections.
 Use a repository path or a GitHub file link on that base. A permalink to
 a commit in the branch’s history keeps that version across merges.
 External links stay visible without a download. Include relevant excerpts
@@ -332,8 +349,12 @@ wade task update 42 --comment "Reproduced on a slow connection."
 wade task deps --check 42 43
 ```
 
-These commands use the primary checkout’s committed tracker settings or its
-confirmed initial setup. They work from linked checkouts too. GitHub commands
+With Markdown auto-commit enabled, WADE runs Git’s normal hooks and commits
+only the task path if it was clean before closure. A file with staged or
+unstaged edits stays uncommitted. If a hook adds other edits, inspect the
+commit and paths in WADE’s warning.
+
+These commands use the primary checkout’s tracker settings. They work from linked checkouts too. GitHub commands
 use the repository on `origin`. ClickUp accepts a verified custom ID such as
 `PAY-142`. With Markdown, check the displayed file path. A shared task file
 can live outside the checkout. `task list` shows up to 50 visible tasks by
@@ -392,8 +413,8 @@ Make status changes separately. WADE shows the resolved user IDs for approval
 and reads the task back to verify the change. If a group or missing account
 prevents verification, manage that assignment in ClickUp.
 
-In **New task** or an **Ask WADE** draft, fill in **Assignees** or select
-**Leave unassigned**. For an open task, expand **Change assignees** on the
+In **New task**, fill in **Assignees** or select **Leave unassigned**.
+In **Ask WADE**, describe who should be assigned and review the resolved IDs. For an open task, expand **Change assignees** on the
 task page and select **Review changes**. Confirm the before and after lists.
 These choices apply to individual tasks. Publishing a plan keeps its existing
 assignment behavior.
@@ -428,8 +449,11 @@ the earlier review. Comitia keeps its own copy of the material.
 
 An open blocker keeps the proposal editable. A revised plan uses the
 specific earlier Comitia run and spends another full round. A refusal
-spends no round. A partial report spends a round and leaves review pending.
-Keep its findings for the next round. If reading a finished panel fails,
+spends no round. If Comitia returns a partial report, review its findings and choose
+whether to proceed or retry. Continuing applies to this plan and run only.
+The saved plan still shows the incomplete review. If a destination requires a
+complete review, resume to retry the panel with the saved plan before writing
+or publishing. If reading a finished panel fails,
 resume the plan to retrieve the report without starting a new review.
 Inspect the saved result and disagreements with `wade plan --resume PLAN_ID --preview`.
 A design discussion alone gives no review credit. Reusing an accepted
@@ -524,7 +548,12 @@ If the writer needs clarification, keep the question with the work.
 wade park --question 'Should the initial call count as a retry?'
 wade resume 42 --ask alex  # optional, preview a comment on the linked GitHub issue
 wade resume 42             # use a verified reply, answer locally or leave parked
+wade resume 42 --answer "Retry once"  # supply the local answer directly
 ```
+
+The suggested answer command includes the question tag so a delayed reply
+won't answer a replacement question. Add `--offline` to save your answer
+without starting the writer.
 
 Parking is local. Posting needs your confirmation, including the exact
 question, recipient and issue. Only the question goes into the comment.
@@ -620,12 +649,21 @@ shared branch, default branch, remote branch and run history. A dirty or
 parked checkout stays in place. Read the ignored paths in the cleanup
 prompt before approving removal. Git also removes these files.
 
+WADE passes model names such as `opus` through to the selected CLI. A reviewer
+can return a useful answer even when an operation was denied. WADE keeps
+valid answers and records the denial as a warning on the attempt.
+
+When a command needs your approval, answer on the page or in the terminal.
+Without an interactive prompt, WADE shows the question and a command with
+`WADE_DECISION`. Review the action first, then use the displayed answer once.
+A changed question needs its own answer. Piping a plain yes has no effect.
+
 ### Review code with Magoo
 
 With [Magoo](https://github.com/ivanviragine/magoo-pr) installed, use
 `implementation_review: {runner: magoo, profile: standard, max_rounds: 2}`
 in a recipe to review the checked branch before pushing. WADE separately
-checks documentation and task coverage with a read-only session using
+checks task coverage and any requested documentation advice using
 the writer's tool. You receive one list of corrections.
 
 To review the **published PR**, choose
@@ -649,8 +687,10 @@ open the saved run with `magoo report 7 --open` using its actual run number.
 
 The default Magoo profile is `standard`. At launch, check the tools and
 maximum sessions per round. Selecting Magoo in both stages pays for two
-separate reviews. Each follow-up uses the earlier run number with
-`--prior` and spends a full round. Use the same checkout for follow-ups
+separate reviews. Only completed full reviews spend rounds, including
+those with blockers. Failures, interruptions and incomplete reviews keep
+their usage records. A retry uses the same round. Each follow-up uses the
+earlier complete run number with `--prior`. Use the same checkout for follow-ups
 so Magoo can verify the earlier result.
 
 Findings stay local. For a branch review, run the displayed `magoo report`
@@ -659,7 +699,9 @@ for human review without copying the conversation into the PR body.
 Use `wade review pr --pr 107` to check the published PR review,
 then `wade feedback --pr 107 --edit` or the PR's page to work through them alongside any
 GitHub threads. WADE treats open P0, P1 and explicit Blocker findings as
-blocking. A required Magoo review needs a complete result for the current
+blocking. If a review stops early, WADE keeps confirmed findings and labels any
+unclassified items. Continue the branch delivery with partial coverage or retry.
+A required Magoo review needs a complete result for the current
 head and base with those findings resolved. When the shared base advances,
 use `wade review pr --pr 107 --request` for a new round. GitHub approval
 rules still apply. To share comments, inspect and approve them separately in Magoo.
@@ -679,14 +721,15 @@ Examples in code blocks do not affect the recipe. Check the choice with
 `wade implement 42 --preview` or override it with `--recipe`.
 
 Use `--use-brief` when the requirements are already clear. Implementation
-review stays at the chosen depth. Use `--recipe pr-only` to explicitly
-request the first code review on the published PR. This needs an identified
-reviewer and a project that permits skipping internal implementation review.
+review stays at the chosen depth. Choose `pr-only` by complexity or with
+`--recipe pr-only` to skip internal implementation review. Set `pr_review: false`
+to skip optional requests too. Stages listed in `project.required_reviews`
+still apply.
 For GitHub requests, `reviewers` accepts logins and teams such as `acme/core-team`.
 Use `bots` for configured names such as `codex`. WADE checks support for
 structured, read-only assessments before launch. If your writer cannot return
 the required JSON, choose a separate implementation reviewer as shown below.
-With `pr-only`, the writer's tool must support a separate docs assessment.
+With `pr-only`, the writer’s tool provides the public summary and task coverage.
 
 Here is a complete file for a project that uses a shared branch, asks Codex
 to review implementations and names a GitHub bot for PR review.
@@ -753,10 +796,9 @@ To review implementations with Magoo in one kind of work:
    plan skips planning and plan review for that task. The recipe itself
    stays the same.
 4. Choose a task and select **Preview this task** to see what WADE would do
-   with your unsaved settings. This needs a confirmed project and an online page.
-   It reads the task and starts nothing. The graph shows the checks the
-   task would run against its approved base. Change or clear the task to
-   see your draft's checks again.
+   with your unsaved settings. The online page reads the task and starts
+   nothing. The graph shows the checks for that task using the current
+   project rules. Change or clear the task to see the draft again.
 5. To use the recipe automatically, choose it under **Select by complexity**.
 6. Select **Review changes** to check the exact `.wade.yml` diff, then approve
    it. Other settings and comments stay as they are.
@@ -795,7 +837,7 @@ wade skills list
 wade skills check --base feature/checkout
 ```
 
-`list` shows the primary checkout's committed or approved settings. `check`
+`list` shows the primary checkout's current settings. `check`
 verifies all six methods on the selected target. Check that the output names
 `path:team/methods/build` and `project:review`. Otherwise you may have
 verified an older configuration. A run saves the instructions for
@@ -847,13 +889,21 @@ To request a replacement, restore the starting files there and resume.
 Choose a recipe without `test_writer` when
 adopting existing work. PR feedback corrections skip the test-first step.
 
-**Documentation repairs.** A missing documentation verdict with no
-outstanding code fixes can go to `docs_writer`. Its changes stay in the
-README, `docs/` or locations named in `project.docs`. WADE charges one
-repair and verifies the updated commit in the same run. A failed proposal
-returns the original findings to the implementation writer. Both jobs
-inherit the recipe's complexity-based tool settings. Set a writer to
-`false` in a recipe to override a specialist configured in the defaults.
+**Documentation advice.** The default is to include documentation in the
+assessment. Set `docs_check: false` in the recipe or its defaults to skip
+it. Task coverage, the public summary and project commands still run. A
+configured `docs_writer` can propose missing documentation without spending a
+repair. A missing explanation or an unsuccessful documentation proposal is
+advisory. Test and documentation proposals may include explicitly marked
+supporting files alongside the primary changes. A regression can fail with
+any positive exit code if the expected assertion is present in test output.
+
+**Helpers.** Set `helper_timeout_seconds` in recipe defaults or an individual
+recipe. It defaults to 900 seconds. Code reviewers, comment advice and scope
+checks can inspect project files and available Git history. Excerpts link
+to full temporary inputs, including long conversations and local changes.
+Unanswered comments remain pending. Submit `--fixed` or `--dispute` for
+the numbered items you can answer, with evidence for each.
 
 ### Compare two implementations
 
@@ -1079,75 +1129,26 @@ Use `--tool` to skip saving and try a tool with its own defaults. Add
 `--model` or `--effort` to override them. Without `--tool`, overrides
 apply to the saved choice for one session. To replace that choice, run
 `wade config ask --tool TOOL` with the options you want to keep.
+Claude Code and Codex receive WADE's instructions even when the session
+opens idle. For other tools, include a question so WADE can send those
+instructions with your opening message.
+
 In the cockpit, select **Ask WADE** on any page or press **⌘K** / **Ctrl+K**.
 Drag the left edge to resize the drawer. With that edge focused, use the
-arrow keys, Home or End. Phones use the full width. Chat reads Today's saved
-observations and reports the last matching refresh failure when available.
-Use **Refresh** for current pull requests and checks.
-Ask a follow-up, open a referenced item in Today or stop a reply. Close the
-drawer with **Esc** and reopen it on another page to continue. The chat and
-unsent drafts live in the tab until you start a new chat or reload.
-Closing or reloading the tab requests a stop. If an answer is still
-running, another tab on the same dashboard can stop it and retry.
+arrow keys, Home or End. Phones use the full width.
 
-Start `wade ui` online from your own terminal. Chat supports Claude Code and
-Codex. Choose a tool and check which repositories the chat covers at the
-top of the drawer. Use the gear to override the model or effort for this
-conversation. **Settings → Assistant
-settings → Save as default** remembers your choice. For an interactive session
-with the tool's own commands, select **Terminal**. Confirm that launch in the
-page. You can reattach to it or use **Close session**.
+Choose Claude Code or Codex, check the folder, and remove any page details
+you don't want to share. **Start terminal** opens a regular session. It uses
+your tool's normal permissions, hooks, MCP and project instructions. Without
+a question the terminal waits for your first message. Select a worktree when
+a task has several. The session keeps its original folder as you navigate.
+Use **Continue session** to return to it or start another one elsewhere.
+Inside a page session, `wade ask --page` reports the current page.
 
-**Send** shares the question, up to eight recent exchanges, the current draft,
-your account limits in percent, the tools in each recipe and a compact view of
-work in scope with the selected assistant. The page chip shows the additional
-context, such as a settings section or task. Remove the chip to omit it. WADE
-leaves out unsaved form values and terminal output. The assistant can look up
-one task or open queue for more detail. Each answer names the AI tool that
-wrote it, because it is that tool's opinion. What WADE shows about tasks, PRs
-and checks comes from code. Refresh Today for the latest evidence.
-
-When a task has a linked checkout, **Tasks** shows **In progress** or
-**Parked** for that repository. Choose **Open in Today** to see the branch,
-checkpoint and available actions. You can do this before starting a managed
-delivery. An existing link needs no further setup.
-
-To ask "What's in this worktree?", open the work in **Today**, then open
-**Ask WADE**. Check the **Read-only** chip before sending. If the work has
-several live checkouts, choose one. Sending a question with a worktree
-attached shares excerpts of local changes with the selected AI tool,
-including untracked files. WADE compares commits with a locally available
-base and separates staged and unstaged changes. The assistant can also ask
-WADE to list, search and read files in that checkout. Reads are bounded,
-so a large change may need a more specific follow-up.
-
-WADE applies the repository and personal exclusions. It skips ignored
-untracked files, private WADE state and Markdown trackers, and never follows
-file links. Exclude sensitive paths before attaching a worktree. Remove
-the chip to stop sharing files or start a new chat to clear earlier answers.
-Chat cannot modify files or run commands in the checkout.
-
-Inside a coding tool, use the ask shortcut above. It answers in the
-current conversation with the current model. Refresh an existing skill
-installation with `wade repo add .` and reload the tool.
-
-The assistant starts from WADE's ranking and can check individual tasks. It
-can weigh a constraint you give it and recommend a different next step. It can
-also offer a command to resume work or preview delivery. The usual approvals
-still apply.
-
-Inspect the first twelve candidates, the number omitted and source
-coverage with `wade ask --json`. Add `--offline` to restrict this read
-to local and cached evidence. Neither command launches AI. Use
-`wade today --json` for more observations. An empty personal queue can
-still leave open work on the team tracker. Ask WADE to check the backlog
-or run `wade task list --repo payments --json`. Tracker coverage can be partial.
-
-The standalone working folder is `~/.wade/ask/`. WADE stores your
-tool preference locally and keeps questions and task data out of the
-shared skill. The selected AI tool can send your question and the facts
-it reads to its provider. `--repo` or `--project` scopes the requested WADE reads.
-The tool retains its own permissions and conversation history.
+In a terminal, `wade ask` opens the current checkout. Pass `--worktree PATH`
+to select another, or `--repo ALIAS` for a registered repository. Use
+`--all` to open `~/.wade/ask` with all registered roots available.
+`wade ask --json` prints the daily briefing without starting a session.
 
 #### Use the AI tool with room left
 
@@ -1177,41 +1178,14 @@ work. Repeat `wade repo add .` to replace the shortcut in your coding tools.
 
 #### Create a task from chat
 
-To record work you already did, open the worktree in **Today**, open
-**Ask WADE** and check the **Read-only** chip. Choose **Draft task from
-changes** or ask “Create a ClickUp task for what we did here.” Select
-**Send**. WADE uses the attached changes even without a linked task.
-Check the summary and any limits on what WADE could inspect.
+Ask the assistant for a draft. Check the destination, title, body and labels.
+Say yes to create it, suggest edits for a revised draft or decline. One
+approval creates one task. The draft stays usable until it changes or is
+consumed. After an uncertain response, check the tracker before retrying.
 
-Try “File a bug in payments. Changing the theme resets my language.”
-WADE drafts a title and description. Say “add steps to reproduce” or
-use **Edit**. You can also select **New task** to write it yourself
-without an AI call. Check the destination independently of the page
-you're viewing. **Review task** shows the tracker and the exact content.
-Choose **Create** to file it, then **Open task** to inspect the result.
-Declining keeps the draft. Creation leaves your current work and branch alone.
-
-Reporting a bug in WADE while working in a client repository? Select
-**WADE · public GitHub bug report**. Remove sensitive details before
-**Open GitHub draft** sends the title, description and WADE version in a
-[GitHub issue form link](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/creating-an-issue#creating-an-issue-from-a-url-query).
-You submit the public report on GitHub. A registered WADE checkout can
-also use its normal project tracker.
-
-In Claude Code, Codex or Cursor, use the WADE or ask skill to draft
-and approve the task in the conversation. **For an older registration**,
-review `wade repo add . --chat-tasks` in its checkout once and reload your
-coding tool. New registrations include this choice by default. WADE trusts
-the assistant to obtain your explicit yes. It cannot authenticate a chat reply.
-
-To require approval in the browser or terminal, turn off task creation by
-coding assistants in **Settings → Activity & skill** or run
-`wade repo add . --no-chat-tasks`. This leaves your activity hooks alone.
-
-WADE keeps only a digest and expiry in `~/.wade/personal/task-drafts/`.
-The latest preview per repository is valid for an hour. The CLI verifies
-the exact content and destination and consumes the ID before the write.
-Check the tracker before retrying an interrupted creation.
+The assistant runs `wade task create --repo ALIAS --preview --json` with
+the draft fields, then repeats the same arguments with `--apply ID` after
+your approval. The ID applies only to that draft and destination.
 
 ### See your day and link existing work
 
@@ -1337,8 +1311,7 @@ looking at, the page says so instead of showing everything.
 level below the folders that already hold a repository of yours, and only when
 you select it. It lists the name and folder of each new repository and reads
 none of their settings. Add one from anywhere else by its path. Tick the ones
-you want and optionally choose a project. Activity hooks and creating tasks
-you approve in chat are both on by default. You can turn either off for the
+you want and optionally choose a project. Activity hooks are on by default. You can turn them off for the
 selection before reviewing the setup. Approve the batch once. If the page
 offers a terminal command, it carries the same selection and settings.
 
@@ -1619,9 +1592,8 @@ For a writer you started from the CLI, choose **Open terminal** to join the
 same session. **Detach**, reload or close the tab and return later. When the
 writer exits, **View checkpoint** opens the saved work.
 
-Running work from the page needs macOS or Linux and a server that you started
-in your own terminal. A server started by an agent or with redirected input
-shows commands to copy instead, and cannot answer a waiting question. With
+Running work from the page needs macOS or Linux. The page can answer
+questions even when an agent started the server without a terminal. With
 `--offline`, you can still save settings and register a repository. Deliveries
 show commands to copy, and one that is already running can be watched or
 stopped, not moved forward. Until a repository is registered, its actions are
@@ -1818,7 +1790,7 @@ Each row covers whole runs, so the same work can appear in multiple rows.
 of target appears under **changed**, even on an open PR.
 **Reviews** counts runs with a completed assessment or a decisive PR response
 from that reviewer. A completed review can still report incomplete coverage
-or require documentation. `--json` includes those outcomes for each attempt.
+or suggest documentation. `--json` includes those outcomes for each attempt.
 Pending requests, abandoned attempts and work without
 a PR remain visible. **Approvals** counts recorded decisions beyond launch.
 **Reworked** counts runs with a new revision after assessment or a later
@@ -1991,7 +1963,7 @@ can prevent a move.
   skill can use `--apply` for a specific status you requested.
 - **For plain GitHub Issues or Markdown**, only the merged rule applies.
   Setting it explicitly makes WADE use `Refs` on a GitHub PR even on
-  the default branch, so a closing keyword cannot override the rule.
+  the default branch. Review other closing links in the push and merge questions.
   Omitting the rule preserves the usual default-branch closure.
 
 Hooks, `today` and `status` never change a tracker. There is no background

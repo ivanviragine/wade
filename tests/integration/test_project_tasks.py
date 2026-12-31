@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
@@ -158,7 +159,7 @@ def test_read_in_linked_checkout_uses_the_primary_tracker(
     assert "provider.name: github" in invoke("board", "items", code=1)
     (other / ".wade.yml").write_text("version: 2\nprovider: {name: markdown}\n")
     assert "Allow one retry." in invoke("task", "read", "42")
-    assert "separate terminal" in invoke("task", "create", "--title", "fix: wrong project", code=1)
+    assert "WADE_DECISION" in invoke("task", "create", "--title", "fix: wrong project", code=1)
     assert not (other / "ISSUES.md").read_text()
     assert not git(tracker, "status", "--porcelain")
     config = tracker / ".wade.yml"
@@ -190,7 +191,7 @@ def test_confirm_new_task_and_replace_or_comment_on_the_intended_body(
         "--label",
         "docs",
     )
-    assert "separate terminal" in invoke(*args, code=1)
+    assert "WADE_DECISION" in invoke(*args, code=1)
     assert (tracker / "ISSUES.md").read_text() == TASKS
     confirm = Mock(return_value=False)
     monkeypatch.setattr(approval, "can_confirm", lambda: True)
@@ -250,6 +251,19 @@ def test_waiting_update_checks_the_current_exclusions(
     assert (tracker / "ISSUES.md").read_text() == TASKS
 
 
+def test_conversation_rechecks_the_task_body(
+    tracker: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = ("task", "update", "42", "--plan-file", "README.md")
+    pending = invoke(*args, code=1)
+    answer = pending.split("WADE_DECISION=")[1].split()[0]
+    changed = TASKS.replace("one retry", "two retries")
+    (tracker / "ISSUES.md").write_text(changed)
+    monkeypatch.setenv("WADE_DECISION", answer)
+    assert "two retries" in invoke(*args, code=1)
+    assert (tracker / "ISSUES.md").read_text() == changed
+
+
 def test_recheck_task_before_overwriting(tracker: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def changed(*args: object, **kwargs: object) -> bool:
         (tracker / "ISSUES.md").write_text(TASKS.replace("one retry", "two retries"))
@@ -289,7 +303,7 @@ def test_markdown_rechecks_the_approved_body_under_the_write_lock(
 
 def test_terminal_instructions_do_not_echo_raw_control_characters(tracker: Path) -> None:
     output = invoke("task", "update", "42", "--comment", "Notes\x1b]0;test\x07", code=1)
-    assert "separate terminal" in output and "\x07" not in output and "\x1b" not in output
+    assert "WADE_DECISION" in output and "\x07" not in output and "\x1b" not in output
 
 
 def test_project_items_checks_the_configured_provider(tracker: Path) -> None:
@@ -562,7 +576,7 @@ def test_chat_draft_uses_the_project_tracker_and_only_its_last_preview(
     args += ("--title", "  Model resets  ", "--body", text, "--label", "bug")
     final = json.loads(invoke(*args, "--preview"))
     [receipt] = (Path.home() / ".wade/personal/task-drafts").glob("*.json")
-    assert json.loads(receipt.read_text()) == {"id": final["id"], "expires": final["expires"]}
+    assert json.loads(receipt.read_text())["id"] == final["id"] and "expires" not in final
     assert final["draft"] == {"title": "Model resets", "body": text, "labels": ["bug"]}
     assert (final["project"], final["provider"], final["destination"]) == (
         "api",
@@ -571,7 +585,12 @@ def test_chat_draft_uses_the_project_tracker_and_only_its_last_preview(
     )
     assert "binding" not in final and final["list_id"] is None
     assert "changed" in invoke(*args, "--apply", first["id"], code=1)
-    assert "Preview edits" in invoke(*args, "--apply", final["id"], "--label", "Changed", code=1)
+    changed = json.loads(invoke(*args, "--apply", final["id"], "--label", "Changed", code=1))
+    assert changed["changed"] and changed["id"] != final["id"]
+    assert changed["draft"]["labels"] == ["bug", "Changed"]
+    assert "already used" in invoke(*args, "--apply", final["id"], code=1)
+    args += ("--label", "Changed")
+    final = changed
     assert "Choose" in invoke(*args, "--apply", final["id"], "--preview", code=2)
     assert "changed" in invoke(*args, "--apply", "not-a-preview", code=1)
     assert file.read_text() == TASKS
@@ -589,7 +608,8 @@ def test_preview_shows_the_file_and_catches_later_edits(registered_tracker: Path
     assert "api · markdown" in message and path.read_text() in message
     identifier = message.split("--apply ")[-1].strip()
     path.write_text("Different text")
-    assert "Preview edits" in invoke(*args, "--apply", identifier, code=1)
+    revised = invoke(*args, "--apply", identifier, code=1)
+    assert "Different text" in revised and "changed" in revised and "--apply" in revised
     assert (registered_tracker / "ISSUES.md").read_text() == TASKS
 
 
@@ -602,12 +622,14 @@ def test_chat_draft_rechecks_registration_and_delivery_destination(
     config = registered_tracker / ".wade.yml"
     config.write_text("version: 3\nprovider: {name: markdown, settings: {path: OTHER.md}}\n")
     git(registered_tracker, "commit", "-am", "Switch tracker")
-    assert "changed" in invoke(*args, "--apply", pending["id"], code=1)
+    changed = json.loads(invoke(*args, "--apply", pending["id"], code=1))
+    assert changed["changed"] and changed["destination"].endswith("OTHER.md")
+    assert changed["id"] != pending["id"]
     assert not (registered_tracker / "OTHER.md").exists()
     assert (registered_tracker / "ISSUES.md").read_text() == TASKS
 
 
-def test_old_registration_does_not_silently_enable_in_tool_creation(
+def test_old_registration_can_create_a_confirmed_task(
     registered_tracker: Path,
 ) -> None:
     args = ("task", "create", "--repo", "api", "--json", "--title", "Fix retries")
@@ -616,20 +638,22 @@ def test_old_registration_does_not_silently_enable_in_tool_creation(
     [enabled] = state.projects
     earlier = type(enabled).model_validate(enabled.model_dump(exclude={"chat_tasks"}))
     personal.save_registry(state.model_copy(update={"projects": (earlier,)}))
-    assert "repo add" in invoke(*args, "--preview", code=1)
-    assert "repo add" in invoke(*args, "--apply", pending["id"], code=1)
-    assert (registered_tracker / "ISSUES.md").read_text() == TASKS
+    assert "Fix retries" in invoke(*args, "--apply", pending["id"])
+    assert "already used" in invoke(*args, "--apply", pending["id"], code=1)
+    assert (registered_tracker / "ISSUES.md").read_text().count("Fix retries") == 1
 
 
-def test_chat_creation_needs_a_fresh_preview(
-    registered_tracker: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_task_approval_survives_two_hours_and_cannot_apply_twice(registered_tracker: Path) -> None:
     args = ("task", "create", "--repo", "api", "--json", "--title", "Fix retries")
     pending = json.loads(invoke(*args, "--preview"))
-    later = datetime.now(UTC) + timedelta(hours=1)
-    monkeypatch.setattr(project_tasks, "datetime", Mock(now=Mock(return_value=later)))
-    assert "expired" in invoke(*args, "--apply", pending["id"], code=1)
-    assert (registered_tracker / "ISSUES.md").read_text() == TASKS
+    [receipt] = (Path.home() / ".wade/personal/task-drafts").glob("*.json")
+    earlier = (datetime.now(UTC) - timedelta(hours=2)).timestamp()
+    os.utime(receipt, (earlier, earlier))
+    assert "Fix retries" in invoke(*args, "--apply", pending["id"])
+    other = json.loads(invoke(*args, "--preview"))
+    assert other["id"] != pending["id"]
+    assert "changed" in invoke(*args, "--apply", pending["id"], code=1)
+    assert (registered_tracker / "ISSUES.md").read_text().count("Fix retries") == 1
 
 
 def test_chat_creation_cannot_replay_after_lost_clickup_response(
@@ -655,13 +679,16 @@ def test_chat_creation_cannot_replay_after_lost_clickup_response(
     )
     assert pending["assignee_ids"] == [81]
     viewer.return_value = {"user": {"id": 82}}
-    assert "changed" in invoke(*args, "--apply", pending["id"], code=1)
-    viewer.return_value = {"user": {"id": 81}}
-    assert "changed" in invoke(*args, "--assignee", "81", "--apply", pending["id"], code=1)
-    assert "changed" in invoke(*args, "--unassigned", "--apply", pending["id"], code=1)
-    post.assert_not_called()
-    assert "before retrying" in invoke(*args, "--apply", pending["id"], code=1)
+    changed = json.loads(invoke(*args, "--apply", pending["id"], code=1))
+    assert changed["changed"] and changed["assignee_ids"] == [82]
     assert "already used" in invoke(*args, "--apply", pending["id"], code=1)
+    explicit = json.loads(invoke(*args, "--assignee", "82", "--apply", changed["id"], code=1))
+    assert explicit["changed"] and explicit["draft"]["assignees"] == ["82"]
+    updated = json.loads(invoke(*args, "--unassigned", "--apply", explicit["id"], code=1))
+    assert updated["changed"] and updated["assignee_ids"] == []
+    post.assert_not_called()
+    assert "before retrying" in invoke(*args, "--unassigned", "--apply", updated["id"], code=1)
+    assert "already used" in invoke(*args, "--unassigned", "--apply", updated["id"], code=1)
     post.assert_called_once()
 
 

@@ -54,7 +54,6 @@ def test_start_here_then_update_from_a_conversation(
     task = request("/api/v2/task/86Ab", timeout=1)
     put = Mock(side_effect=lambda path, *, json: task["status"].update(json))
     monkeypatch.setattr(HTTPClient, "put", put)
-    monkeypatch.setattr(approval, "under_agent", lambda: True)
     move = ("task", "update", "PAY-142", "--status", "In Progress")
     # An explicit status action is distinct from passing a yes through stdin.
     assert runner.invoke(app, move, input="y\n").exit_code == 1
@@ -92,7 +91,6 @@ def test_verified_ready_draft_and_completion_from_the_same_tool(
     monkeypatch.setattr(HTTPClient, "get", Mock(side_effect=get))
     put = Mock(side_effect=lambda path, *, json: task["status"].update(json))
     monkeypatch.setattr(HTTPClient, "put", put)
-    monkeypatch.setattr(approval, "under_agent", lambda: True)
 
     def move(target: str, *, ok: bool = True) -> str:
         return cli(

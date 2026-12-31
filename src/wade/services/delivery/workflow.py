@@ -23,7 +23,7 @@ _LABELS: dict[StageKey, str] = {
     "merge": "Merge",
 }
 _ORDER: tuple[StageKey, ...] = get_args(StageKey)
-_FIXED: tuple[StageKey, ...] = ("prepare", "write", "checks", "docs", "publish", "merge")
+_FIXED: tuple[StageKey, ...] = ("prepare", "write", "checks", "publish", "merge")
 
 
 def outline(required: tuple[str, ...] = ()) -> tuple[WorkflowStage, ...]:
@@ -150,25 +150,16 @@ def _writing(config: DeliveryConfig, recipe: ResolvedRecipe) -> dict[StageKey, d
 
 
 def _docs(recipe: ResolvedRecipe) -> tuple[dict[str, object], tuple[Route, ...]]:
-    """The docs check and its ways back. WADE picks a repair once every finding is in."""
+    if not recipe.docs_check:
+        return _skipped("Off · task coverage and the public summary still run"), ()
     review, helper = recipe.implementation_review, recipe.docs_writer
-    routes: tuple[Route, ...]
+    routes: tuple[Route, ...] = ()
     if helper:
-        name = summary.person(helper)
         routes = (
             Route(
                 when="Only documentation missing",
-                then=f"{name} adds it, then checks again",
+                then=f"{summary.person(helper)} adds it and repeats checks",
                 to="checks",
-            ),
-            Route(when="Code needs a repair too", then="The writer does both", to="write"),
-        )
-    else:
-        routes = (
-            Route(
-                when="Documentation missing",
-                then="The writer adds it, then checks again",
-                to="write",
             ),
         )
     limit = "docs writer" if helper else ""
@@ -178,9 +169,7 @@ def _docs(recipe: ResolvedRecipe) -> tuple[dict[str, object], tuple[Route, ...]]
     where = f"Separately · {summary.person(recipe.writer)}"
     if review:
         # Magoo reads only code, so this call runs first and its result waits for the findings.
-        return _runs(where, "Repairs wait for the review", by=recipe.writer, limit=limit), routes[
-            :1
-        ]
+        return _runs(where, "Advisory", by=recipe.writer, limit=limit), routes[:1]
     return _runs(where, by=recipe.writer, routes=routes, limit=limit), ()
 
 
@@ -223,9 +212,7 @@ def draw(config: DeliveryConfig, recipe: ResolvedRecipe) -> tuple[WorkflowStage,
     repair = Route(
         when="Blocking findings", then="The writer repairs them, then checks again", to="write"
     )
-    again = (
-        "Sync, check and review again" if code else "Sync, then repeat the checks and docs check"
-    )
+    again = "Sync, check and review again" if code else "Sync, then repeat checks and task coverage"
     moved = Route(when="The base branch moved", then=again, to="checks")
     docs, later = _docs(recipe)
     without = _without_review(recipe.pr_review)

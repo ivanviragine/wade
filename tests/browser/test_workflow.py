@@ -164,7 +164,6 @@ def test_two_tasks_run_while_one_waits_and_the_other_is_stopped(
 def work_through(monkeypatch: pytest.MonkeyPatch, visit: Callable[[CockpitServer], None]) -> None:
     """One visit on another thread. Its actions need this one, where the fixtures apply."""
     monkeypatch.setattr(approval, "confirm_action", _CONFIRM)
-    monkeypatch.setattr(job_worker, "under_agent", lambda: False)
     monkeypatch.setattr(jobs, "_command", lambda job: ["true"])
     monkeypatch.setattr(jobs, "_reap", lambda child, job: child.wait())
     commons = [personal.by_alias("client").common_dir, Path.home()]
@@ -224,9 +223,9 @@ def test_a_task_page_guides_the_published_pr_to_its_merge(
             panel = web.locator("#job")
             expect(panel).to_contain_text("What this action will do")
             expect(panel.locator("dl")).to_contain_text("Passed")
-            # The question is one plain sentence. The exact commits are one click away.
+            # Show the affected task with the merge choice. Keep exact commits one click away.
             asked = panel.locator(".question > .ask")
-            expect(asked).to_have_text("Merge PR #107 into integration?")
+            expect(asked).to_have_text("Merge PR #107 into integration? Refs markdown:42.")
             exact = panel.get_by_text("https://github.com/example/test/pull/107 at")
             expect(exact).to_be_hidden()
             panel.get_by_text("Exact details").click()
@@ -521,8 +520,7 @@ def test_ask_ask_and_answer_it_in_the_page(
     def visit(ui: CockpitServer) -> None:
         with tab(ui) as web:
             panel = web.locator("#job")
-            web.get_by_role("button", name="Ask WADE").click()
-            web.locator("#chat").get_by_role("button", name="Terminal").click()
+            web.evaluate("location.hash = '/ask'")
             web.get_by_label("Your question").fill("What can I finish before lunch?")
             web.get_by_text("Assistant · Claude Code").click()
             web.get_by_label("Model ID").select_option("claude-opus-5.6")
@@ -536,7 +534,6 @@ def test_ask_ask_and_answer_it_in_the_page(
             )
             web.get_by_role("button", name="Start terminal", exact=True).click()
             expect(panel.locator("dl")).to_contain_text("before lunch?")
-            panel.get_by_role("button", name="Start").click()
             shell = web.frame_locator("#job-screen iframe")
             expect(shell.locator("body")).to_contain_text("Start with 42>")
             shell.locator("body").click()
@@ -782,16 +779,14 @@ def test_set_up_a_new_checkout_in_settings(
             expect(nav).to_have_accessible_description("")
             assert "integration" in (project / ".wade.yml").read_text()
             web.get_by_label("Repository alias").fill("demo")
-            consent = web.get_by_label("Allow coding assistants to create tasks I approve in chat")
-            expect(consent).to_be_checked()
-            consent.uncheck()
+            expect(
+                web.get_by_label("Allow coding assistants to create tasks I approve in chat")
+            ).to_have_count(0)
             web.get_by_role("button", name="Register repository").click()
             expect(panel.locator("dl")).to_contain_text("demo")
-            expect(panel.locator("dl")).to_contain_text("only in the browser or terminal")
             panel.get_by_role("button", name="Apply").click()
             expect(web.locator(".settings-feedback")).to_contain_text("Personal setup saved")
     assert personal.by_alias("demo").root == project
-    assert not personal.by_alias("demo").chat_tasks
 
 
 def test_choose_a_listed_model_or_type_another(

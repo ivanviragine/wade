@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 import yaml
@@ -89,24 +90,18 @@ def md_repo(tmp_path: Path) -> tuple[Path, Path]:
     return main, wt
 
 
-class TestProjectProvider:
-    """Project + config loader hand off cleanly to MarkdownIssueProvider."""
-
-    def test_load_config_returns_markdown_provider(self, md_repo) -> None:
-        main, _ = md_repo
-        provider = markdown_provider(main)
-        assert isinstance(provider, MarkdownIssueProvider)
-        assert provider._path == (main / "ISSUES.md").resolve()
-
-
 class TestMergeFlowEndsClosed:
     """Simulate what _merge_pr does post-merge: call provider.close_task."""
 
     def test_close_from_main_updates_main_file(self, md_repo) -> None:
         main, _ = md_repo
         provider = markdown_provider(main)
+        (main / "ISSUES.md").chmod(0o644)
+        head = _git_bytes(main, "rev-parse", "HEAD")
 
         provider.close_task("42")
+        assert _git_bytes(main, "rev-parse", "HEAD") == head
+        assert (main / "ISSUES.md").stat().st_mode & 0o777 == 0o644
 
         # The actual file on disk now reflects closed state.
         text = (main / "ISSUES.md").read_text(encoding="utf-8")
@@ -191,17 +186,6 @@ class TestMergeFlowEndsClosed:
             assert text.count(f"## #{task_id} ") == 1
 
 
-class TestFilePermissionsArePreserved:
-    def test_close_does_not_strip_permissions(self, md_repo) -> None:
-        main, _ = md_repo
-        os.chmod(main / "ISSUES.md", 0o644)
-        provider = markdown_provider(main)
-
-        provider.close_task("42")
-
-        assert os.stat(main / "ISSUES.md").st_mode & 0o777 == 0o644
-
-
 # Auto-commit/index isolation uses production providers and disposable real Git.
 def _git_bytes(root: Path, *args: str, data: bytes | None = None) -> bytes:
     return subprocess.run(
@@ -209,13 +193,16 @@ def _git_bytes(root: Path, *args: str, data: bytes | None = None) -> bytes:
     ).stdout
 
 
-def _auto_provider(main: Path, working: Path | None = None) -> MarkdownIssueProvider:
+def _auto_provider(
+    main: Path, working: Path | None = None, *, setting: str | bool = "true"
+) -> MarkdownIssueProvider:
     _git_bytes(main, "config", "user.name", "Test User")
     _git_bytes(main, "config", "user.email", "test@example.com")
     _git_bytes(main, "config", "commit.gpgsign", "false")
     _git_bytes(main, "config", "core.hooksPath", str(main / ".git/hooks"))
     config = parse_config_file(main / ".wade.yml")
-    config.provider.settings["auto_commit"] = "true"
+    # Programmatic callers can supply native YAML booleans as well as strings.
+    config.provider.settings["auto_commit"] = setting  # type: ignore[assignment]
     return MarkdownIssueProvider(config.provider, project_root=working or main)
 
 
@@ -228,6 +215,16 @@ def _stage_unrelated(main: Path) -> tuple[bytes, bytes]:
     _git_bytes(main, "add", "unrelated.txt")
     path.write_bytes(b"unstaged user content\n")
     return _git_bytes(main, "show", ":unrelated.txt"), path.read_bytes()
+
+
+@pytest.mark.parametrize("value", ["yes", True, False])
+def test_close_respects_auto_commit_setting(md_repo, value: str | bool) -> None:
+    main, _ = md_repo
+    provider = _auto_provider(main, setting=value)
+    provider.close_task("42")
+    assert "state: closed" in (main / "ISSUES.md").read_text()
+    committed = _git_bytes(main, "show", "HEAD:ISSUES.md")
+    assert (b"state: closed" in committed) is (value is not False)
 
 
 def test_auto_close_commits_only_task_delta_from_linked_worktree(md_repo) -> None:
@@ -299,7 +296,9 @@ def test_rejected_auto_commit_preserves_index_and_disk_closure(md_repo) -> None:
 
 
 @pytest.mark.parametrize("phase", ["pre-commit", "prepare-commit-msg", "commit-msg"])
-def test_hook_cannot_expand_auto_commit_candidate(md_repo, phase: str) -> None:
+def test_auto_commit_reports_the_paths_added_by_a_hook(md_repo, phase: str, monkeypatch) -> None:
+    warning = Mock()
+    monkeypatch.setattr("wade.providers.markdown.logger.warning", warning)
     main, _ = md_repo
     provider = _auto_provider(main)
     _stage_unrelated(main)
@@ -307,27 +306,19 @@ def test_hook_cannot_expand_auto_commit_candidate(md_repo, phase: str) -> None:
     hook.write_text("#!/bin/sh\ngit add -- unrelated.txt\n")
     hook.chmod(0o755)
     head = _git_bytes(main, "rev-parse", "HEAD")
-    index = _git_bytes(main, "ls-files", "--stage", "-z")
     disk = (main / "unrelated.txt").read_bytes()
     provider.close_task("42")
     assert provider.read_task("42").state == TaskState.CLOSED
-    after_head = _git_bytes(main, "rev-parse", "HEAD")
-    if after_head != head:
-        # Some Git versions snapshot the tree before preparation/message hooks.
-        # Such a hook may run without contaminating the final candidate.
-        assert phase != "pre-commit"
-        assert (
-            _git_bytes(main, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")
-            == b"ISSUES.md\n"
-        )
-        assert _git_bytes(main, "show", "HEAD:ISSUES.md") == (main / "ISSUES.md").read_bytes()
-        expected = index.replace(
-            _git_bytes(main, "rev-parse", f"{head.decode().strip()}:ISSUES.md").strip(),
-            _git_bytes(main, "rev-parse", "HEAD:ISSUES.md").strip(),
-        )
+    new_head = _git_bytes(main, "rev-parse", "HEAD")
+    assert new_head != head
+    paths = _git_bytes(main, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")
+    if b"unrelated.txt" in paths:
+        detail = warning.call_args.kwargs["reason"]
+        assert "unrelated.txt" in detail and new_head.decode().strip() in detail
     else:
-        expected = index
-    assert _git_bytes(main, "ls-files", "--stage", "-z") == expected
+        assert phase != "pre-commit"
+        warning.assert_not_called()
+    assert _git_bytes(main, "show", ":unrelated.txt") == b"staged user content\n"
     assert (main / "unrelated.txt").read_bytes() == disk
 
 
@@ -446,7 +437,7 @@ def test_auto_commit_forwards_existing_hooks_and_reference_input(
 
 
 @pytest.mark.parametrize("mutation", ["veto-reference", "task-content", "task-mode"])
-def test_final_guard_preserves_index_on_hook_rejection(md_repo, mutation: str) -> None:
+def test_normal_hook_veto_and_task_edits_are_preserved(md_repo, mutation: str) -> None:
     main, _ = md_repo
     provider = _auto_provider(main)
     _stage_unrelated(main)
@@ -466,8 +457,12 @@ def test_final_guard_preserves_index_on_hook_rejection(md_repo, mutation: str) -
     index = _git_bytes(main, "ls-files", "--stage", "-z")
     provider.close_task("42")
     assert provider.read_task("42").state == TaskState.CLOSED
-    assert _git_bytes(main, "rev-parse", "HEAD") == head
-    assert _git_bytes(main, "ls-files", "--stage", "-z") == index
+    if mutation == "veto-reference":
+        assert _git_bytes(main, "rev-parse", "HEAD") == head
+        assert _git_bytes(main, "ls-files", "--stage", "-z") == index
+    else:
+        assert _git_bytes(main, "rev-parse", "HEAD") != head
+        assert _git_bytes(main, "show", ":unrelated.txt") == b"staged user content\n"
     assert not (main / ".git/index.lock").exists()
 
 
@@ -551,7 +546,7 @@ def test_provider_lock_covers_commit_attempt(md_repo, monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("outcome", ["success", "rejection", "exception"])
-def test_hook_proxy_cleanup_on_every_commit_outcome(md_repo, monkeypatch, outcome: str) -> None:
+def test_normal_commit_cleanup_on_every_outcome(md_repo, monkeypatch, outcome: str) -> None:
     import wade.utils.git_close_commit as helper
 
     main, _ = md_repo
@@ -559,20 +554,13 @@ def test_hook_proxy_cleanup_on_every_commit_outcome(md_repo, monkeypatch, outcom
     _stage_unrelated(main)
     head = _git_bytes(main, "rev-parse", "HEAD")
     index = _git_bytes(main, "ls-files", "--stage", "-z")
-    created = []
-    actual_directory, actual_git = helper.tempfile.TemporaryDirectory, helper._git
-
-    def directory(*args, **kwargs):
-        result = actual_directory(*args, **kwargs)
-        created.append(Path(result.name))
-        return result
+    actual_git = helper._git
 
     def git(root, *args, **kwargs):
         if outcome == "exception" and "commit" in args:
             raise OSError("forced commit process failure")
         return actual_git(root, *args, **kwargs)
 
-    monkeypatch.setattr(helper.tempfile, "TemporaryDirectory", directory)
     monkeypatch.setattr(helper, "_git", git)
     if outcome == "rejection":
         hook = main / ".git/hooks/pre-commit"
@@ -580,8 +568,6 @@ def test_hook_proxy_cleanup_on_every_commit_outcome(md_repo, monkeypatch, outcom
         hook.chmod(0o755)
     provider.close_task("42")
     assert provider.read_task("42").state == TaskState.CLOSED
-    assert len(created) == 1
-    assert all(not path.exists() for path in created)
     assert not (main / ".git/index.lock").exists()
     if outcome != "success":
         assert _git_bytes(main, "rev-parse", "HEAD") == head
@@ -620,7 +606,7 @@ def test_index_change_after_eligibility_skips_commit_without_restoring_user_work
     assert _git_bytes(main, "show", ":ISSUES.md") == b"concurrent staged task data\n"
 
 
-def test_ignored_submodule_cannot_expand_close_commit(md_repo, tmp_path: Path) -> None:
+def test_ignored_submodule_staged_by_a_hook_is_in_the_commit(md_repo, tmp_path: Path) -> None:
     main, _ = md_repo
     provider = _auto_provider(main)
     source = tmp_path / "submodule-source"
@@ -638,11 +624,10 @@ def test_ignored_submodule_cannot_expand_close_commit(md_repo, tmp_path: Path) -
     hook.write_text("#!/bin/sh\ngit add -- sub\n")
     hook.chmod(0o755)
     head = _git_bytes(main, "rev-parse", "HEAD")
-    index = _git_bytes(main, "ls-files", "--stage", "-z")
     provider.close_task("42")
     assert provider.read_task("42").state == TaskState.CLOSED
-    assert _git_bytes(main, "rev-parse", "HEAD") == head
-    assert _git_bytes(main, "ls-files", "--stage", "-z") == index
+    assert _git_bytes(main, "rev-parse", "HEAD") != head
+    assert _git_bytes(main, "rev-parse", "HEAD:sub") == _git_bytes(sub, "rev-parse", "HEAD")
     assert (sub / "README").read_text() == "new submodule commit"
 
 

@@ -28,10 +28,8 @@ class Assignment(Settings):
 
 class TaskContents(Settings):
     title: str = Field(min_length=1, max_length=256)
-    body: str = Field("", max_length=64_000)
-    labels: tuple[Annotated[str, Field(min_length=1, max_length=100)], ...] = Field(
-        (), max_length=20
-    )
+    body: str = ""
+    labels: tuple[Annotated[str, Field(min_length=1)], ...] = ()
 
 
 class TaskDraft(TaskContents):
@@ -46,11 +44,11 @@ class TaskPreview(Settings):
     list_id: str | None
     draft: TaskDraft
     assignee_ids: tuple[int, ...] | None = Field(None, exclude_if=lambda value: value is None)
-    expires: AwareDatetime
 
 
 class PreviewKey(Settings):
-    """Only a digest and expiry live on disk. Neither grants consent."""
+    """Keep the single-use ID separate from the content of the draft."""
 
     id: str
-    expires: AwareDatetime
+    digest: str | None = None
+    expires: AwareDatetime | None = Field(None, exclude_if=lambda v: v is None)  # Legacy

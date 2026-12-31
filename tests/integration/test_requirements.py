@@ -13,7 +13,8 @@ from tests.integration import test_delivery, test_delivery_status, test_planning
 from tests.integration.delivery_project import PASS, fake_writer, git
 from tests.integration.test_delivery import SUBMIT, Host, change_base, invoke, response
 from wade.models.activity import Exclusions, Registration, Registry
-from wade.services import personal, requirements
+from wade.services import approval, personal, requirements
+from wade.services.approval import confirm_action
 from wade.services.delivery import records
 from wade.services.delivery_preview import preview
 
@@ -83,6 +84,16 @@ def test_preview_reads_the_named_blob_even_from_an_edited_checkout(host: Host) -
     assert not host.review.called and not host.prompt.called
 
 
+def test_newline_only_changes_show_both_versions(host: Host) -> None:
+    link(host)
+    change_base(host, "policy.md", DOCUMENT)
+    before = preview(host.root, "42").requirements
+    change_base(host, "policy.md", DOCUMENT.rstrip())
+    after = preview(host.root, "42").requirements
+    diff = requirements.changes(before, after)
+    assert requirements.summary(before[0]) in diff and requirements.summary(after[0]) in diff
+
+
 def test_unavailable_documents_do_not_disappear_or_trigger_a_download(host: Host) -> None:
     link(
         host,
@@ -103,16 +114,20 @@ def test_unavailable_documents_do_not_disappear_or_trigger_a_download(host: Host
     assert len(docs) == 5
     assert all(d.gap and not d.version and not d.content for d in docs)
     shown = invoke("implement", "42", "--preview")
-    for text in ("missing.md", "reader", "Excluded", "regular file", "four documents"):
+    for text in ("missing.md", "reader", "Excluded", "regular file", "extra.md"):
         assert text in shown
     assert "personal" not in shown
 
 
-def test_local_privacy_and_size_limits_apply_before_reading_content(host: Host) -> None:
+def test_large_documents_are_accessible_and_exclusions_still_apply(host: Host) -> None:
     link(host)
     change_base(host, "policy.md", "x" * (96 * 1024 + 1))
     (doc,) = preview(host.root, "42").requirements
-    assert not doc.content and doc.gap and "96 KiB" in doc.gap
+    assert not doc.content and not doc.gap and doc.path
+    assert doc.path.read_text() == "x" * (96 * 1024 + 1)
+    change_base(host, "policy.md", "x" * (96 * 1024 + 1) + "\nNew instruction")
+    latest = preview(host.root, "42").requirements
+    assert "+New instruction" in requirements.changes((doc,), latest)
     change_base(host, "policy.md", "excluded-note-sentinel")
     personal.save_registry(
         Registry(
@@ -180,18 +195,93 @@ def test_revision_during_review_shows_diff_and_keeps_the_original_budget(
     assert saved.preview.requirements[0].content == REVISED
 
 
-def test_a_changed_link_blocks_old_plan_reuse_and_publication(host: Host) -> None:
+def test_a_changed_link_offers_reuse_with_the_current_requirements(host: Host) -> None:
     change_base(host, "policy.md", DOCUMENT)
     link(host)
     invoke("plan", "--issue", "42", "--from", test_planning.file(host))
     plan = test_planning.saved(host)
     change_base(host, "policy.md", REVISED)
-    for args in (("plan", "--resume", plan.id, "--publish"), ("implement", "42", "--preview")):
-        text = invoke(*args, code=1)
-        assert "policy.md" in text and "confirmed network failure" in text
+    text = invoke("implement", "42", "--preview")
+    assert "policy.md" in text and "confirmed network failure" in text
+    host.prompt.return_value = False
+    assert "declined" in invoke("implement", "42")
+    assert test_planning.saved(host).accepted == plan.accepted
+    assert "left unchanged" in invoke("plan", "--resume", plan.id, "--publish", code=1)
+    assert "confirmed network failure" in host.prompt.call_args.args[0]
     current = json.loads(invoke("implement", "42", "--use-brief", "--preview", "--json"))
     assert current["requirements"][0]["version"] == hashlib.sha256(REVISED.encode()).hexdigest()
     assert not current["requirements"][0]["content"] and not host.mutations
+
+
+@pytest.mark.parametrize("publish", [True, False])
+def test_conversation_can_finish_after_requirements_change(
+    host: Host, monkeypatch: pytest.MonkeyPatch, publish: bool
+) -> None:
+    change_base(host, "policy.md", DOCUMENT)
+    if publish:
+        content = (
+            test_planning.PLAN
+            + "\n## Base Branch\nintegration\n\n## Requirements\n[PRD](policy.md)\n"
+        )
+        invoke("plan", "--from", test_planning.file(host, content), "--base", "trunk")
+        command = ("plan", "--resume", test_planning.saved(host).id, "--publish")
+    else:
+        link(host)
+        invoke("plan", "--issue", "42", "--from", test_planning.file(host))
+        command = ("implement", "42")
+    change_base(host, "policy.md", REVISED)
+    fake_writer(host.root, monkeypatch, "touch ../launched")
+    monkeypatch.setattr(approval, "confirm_action", confirm_action)
+    monkeypatch.setattr(approval, "can_confirm", lambda: False)
+    changed = invoke(*command, code=1)
+    assert "confirmed network failure" in changed
+    decision = changed.split("WADE_DECISION=")[1].splitlines()[0]
+    assert shlex.split(decision)[1:] == ["wade", *command]
+    monkeypatch.setenv("WADE_DECISION", decision.split()[0])
+    if publish:
+        pending = invoke(*command, code=1)
+        assert "Keep this plan?" not in pending
+        monkeypatch.setenv("WADE_DECISION", pending.split("WADE_DECISION=")[1].split()[0])
+        assert "Published" in invoke(*command)
+    else:
+        assert "Start " in changed and "parked" in invoke(*command)
+        marker = host.root.parent / "launched"
+        assert marker.exists()
+        fake_writer(host.root, monkeypatch, "touch ../resumed")
+        invoke("resume", "42")
+        assert (host.root.parent / "resumed").exists()
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_required_review_can_follow_changed_publication_inputs(
+    host: Host, interrupted: bool
+) -> None:
+    config = (host.root / ".wade.yml").read_text()
+    change_base(
+        host,
+        ".wade.yml",
+        config.replace("project:\n", "project:\n  required_reviews: [plan_review]\n"),
+    )
+    link(host)
+    change_base(host, "policy.md", DOCUMENT)
+    invoke("plan", "--issue", "42", "--from", test_planning.file(host))
+    plan = test_planning.saved(host)
+    command = ("plan", "--resume", plan.id, "--publish")
+    if interrupted:
+        host.drop = "createPullRequest"
+        command = (*command, "--drafts")
+        assert "Resume" in invoke(*command, code=1)
+    change_base(host, "policy.md", REVISED)
+    assert "requires review of the updated plan" in invoke(*command, code=1)
+    latest = REVISED
+    if interrupted:
+        latest += "Log the failed attempt."
+        change_base(host, "policy.md", latest)
+    assert "Published" in invoke(*command)
+    assert test_planning.saved(host).accepted["PLAN.md"].reviewed
+    assert host.review.call_count == 2
+    assert latest.strip() in host.review.call_args.args[0].prompt
+    assert host.mutations == (["createPullRequest"] if interrupted else [])
 
 
 def test_accept_revised_plan_in_place_with_work_preserved(
@@ -205,7 +295,10 @@ def test_accept_revised_plan_in_place_with_work_preserved(
     assert "parked" in invoke("implement", "42", "--recipe", "feature")
     original = host.saved()
     change_base(host, "policy.md", REVISED)
-    assert "needs review" in invoke("resume", "42")
+    host.prompt.return_value = False
+    assert "Scope left unchanged" in invoke("resume", "42")
+    assert "network failure" in host.prompt.call_args.args[0]
+    host.prompt.return_value = True
     revised = test_planning.file(host, test_planning.PLAN.replace("One retry", "One network retry"))
     invoke("plan", "--issue", "42", "--from", revised)
     fake_writer(host.root, monkeypatch, f'printf %s "$*" > ../prompt\n{SUBMIT} > ../response\n')
@@ -232,11 +325,12 @@ def test_an_edited_document_during_planning_cannot_certify_an_old_review(host: H
     def review(req: api.AskRequest) -> api.AskResult:
         assert DOCUMENT.strip() in req.prompt
         change_base(host, "policy.md", REVISED)
+        host.prompt.return_value = False
         return response(test_planning.CLEAN)
 
     host.review.side_effect = review
     out = invoke("plan", "--issue", "42", "--from", test_planning.file(host), code=1)
-    assert "Linked requirements changed" in out and "network failure" in out
+    assert "left unchanged" in out and "network failure" in host.prompt.call_args.args[0]
     assert not test_planning.saved(host).accepted and not host.mutations
 
 
@@ -275,8 +369,14 @@ def test_proposal_uses_its_own_base_before_publication(host: Host, drift: bool) 
     publish = ("plan", "--resume", plan.id, "--publish")
     if drift:
         change_base(host, "policy.md", REVISED)
-        assert "network failure" in invoke(*publish, code=1)
+        host.prompt.return_value = False
+        assert "left unchanged" in invoke(*publish, code=1)
+        assert "network failure" in host.prompt.call_args.args[0]
         assert issue_file.read_bytes() == original
+        host.prompt.return_value = True
+        assert "Published" in invoke(*publish)
+        accepted = next(iter(test_planning.saved(host).accepted.values()))
+        assert accepted.requirements[0].content == REVISED
     else:
         assert "Published" in invoke(*publish)
         accepted = next(iter(test_planning.saved(host).accepted.values()))
@@ -301,8 +401,10 @@ def test_exclusions_apply_after_a_plan_was_saved(host: Host) -> None:
     saved = invoke("plan", "--resume", plan.id, "--json")
     assert "Only retry after a timeout" not in saved
     assert plan.requirements[0].version and plan.requirements[0].version in saved
+    host.prompt.return_value = False
     blocked = invoke("plan", "--resume", plan.id, "--publish", code=1)
-    assert "Excluded" in blocked and "Only retry after a timeout" not in blocked
+    assert "left unchanged" in blocked and "Only retry after a timeout" not in blocked
+    assert "Excluded" in host.prompt.call_args.args[0]
     personal.save_registry(
         Registry(projects=(project.model_copy(update={"exclude": Exclusions(tasks=("42",))}),))
     )
@@ -368,7 +470,7 @@ def test_spec_and_delivery_map_fit_the_same_brief(host: Host) -> None:
     change_base(host, "delivery.md", "d" * 26000)
     link(host, "PRD: spec.md\nSpec: delivery.md")
     documents = preview(host.root, "42").requirements
-    assert [len(d.content) for d in documents] == [67000, 26000]
+    assert [d.path.read_text() for d in documents if d.path] == ["s" * 67000, "d" * 26000]
 
 
 def test_permalink_stays_on_its_original_commit_after_tip_moves(host: Host) -> None:
@@ -422,21 +524,45 @@ def test_shared_document_is_sent_and_stored_once_for_the_whole_plan(host: Host) 
         assert saved.requirements[0].content == DOCUMENT
         assert preview(host.root, saved.task.task_id).requirements == saved.requirements
     data = json.loads(path.read_text())
-    del data["document_texts"]
+    texts = data.pop("document_texts")
+    path.write_text(json.dumps(data))
+    restored = records.plan(plan.common, plan.id)
+    assert restored
+    for item in restored.tasks:
+        (doc,) = item.requirements
+        assert doc.path and doc.path.read_text() == DOCUMENT
+    data["document_texts"] = dict.fromkeys(texts, REVISED)
     path.write_text(json.dumps(data))
     with pytest.raises(records.DeliveryError, match="Cannot read the saved plan"):
         records.plan(plan.common, plan.id)
 
 
-def test_plan_budget_applies_to_the_combined_unique_documents(host: Host) -> None:
+def test_large_combined_plans_keep_their_files(host: Host) -> None:
     files = []
     for name in ("a", "b"):
         change_base(host, name + ".md", name * 60000)
         files.append(
             test_planning.file(host, test_planning.PLAN + f"\nPRD: {name}.md\n", f"PLAN-{name}.md")
         )
-    out = invoke("plan", "--from", files[0], "--from", files[1], code=1)
-    assert "96 KiB" in out and not host.review.called and not host.mutations
+    invoke("plan", "--from", files[0], "--from", files[1])
+    plan = test_planning.saved(host)
+    assert host.review.called and not host.mutations
+    for item in plan.tasks:
+        (doc,) = item.requirements
+        assert doc.path and doc.path.read_text() == doc.source[0] * 60000
+        assert str(doc.path) in host.review.call_args.args[0].prompt
+
+
+def test_fifth_link_supplies_a_path_to_the_selected_revision(host: Host) -> None:
+    for i in range(5):
+        change_base(host, f"policy-{i}.md", f"Original {i}")
+    link(
+        host,
+        "## Requirements\n\n" + "\n".join(f"- [document {i}](policy-{i}.md)" for i in range(5)),
+    )
+    doc = preview(host.root, "42").requirements[4]
+    (host.root / "policy-4.md").write_text("Uncommitted changes")
+    assert doc.path and doc.path.read_text() == "Original 4"
 
 
 def test_excluded_task_cannot_be_read_from_an_empty_draft(host: Host) -> None:

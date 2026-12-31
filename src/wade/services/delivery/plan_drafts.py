@@ -7,8 +7,8 @@ from pathlib import Path
 
 from wade.git import candidate, delivery_work
 from wade.git.branch import scaffold_object
-from wade.git.checkout import checkout_locations, origin_repository
-from wade.git.delivery import origin_fingerprint
+from wade.git.checkout import checkout_locations
+from wade.git.delivery import origin_identity
 from wade.models.continuity import TaskKey
 from wade.models.recipe import Scaffold
 from wade.models.run import PlanItem, PlanRun, Pull, Run
@@ -25,7 +25,7 @@ def lookup(
 ) -> tuple[Scaffold, TaskKey, Path] | None:
     """A planning draft has no checkout to resume until implementation starts."""
     root, common = checkout_locations(path)
-    origin, repo = origin_fingerprint(root), origin_repository(root)
+    origin, repo = origin_identity(root)
     for plan in records.plans(common):
         progress = plan.publication
         if (
@@ -53,7 +53,6 @@ def _validate(pr: Pull, branch: str, head: str, base: str, digest: str) -> None:
         or pr.base != base
         or not pr.draft
         or pr.state != "OPEN"
-        or pr.closing
         or publication.draft_digest(pr.body) != digest
     ):
         raise DeliveryError(
@@ -147,8 +146,6 @@ def attach(run: Run, pull: Pull | None) -> None:
             "Cannot verify the planning draft. Check the original repository and PR."
         )
     _validate(pull, draft.branch, draft.head, draft.base, draft.body_digest)
-    if run.preview.plan:
-        publication.check_draft_text(run.preview.plan.content)
     run.start = draft.head
     run.pr = draft.pr
     run.publication.expected = draft.head

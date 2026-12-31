@@ -149,10 +149,8 @@ class GitHub:
                 squashMergeAllowed=True,
                 rebaseMergeAllowed=False,
             )
-            pinned_base = host.pull.get("baseRefOid")
             repo["pullRequest"].update(
                 author={"login": "Me"},
-                baseRefOid=pinned_base or candidate.branch_tip(host.root, "integration"),
                 reviewDecision=self.decision,
                 mergeStateStatus=self.state,
                 mergeable="MERGEABLE",
@@ -363,7 +361,10 @@ def test_preapproved_request_merge_and_task_close_only_after_verified_delivery(
     assert "integration" in preview and "MERGE" in preview
     assert host.pull["state"] == "OPEN" and len(site.requests) == 1
     assert "Merged" in invoke(*MERGE)
-    assert host.prompt.call_count == 2 and len(site.requests) == 2
+    launch, merge = host.prompt.call_args_list
+    assert "to 'closed' after full merge" in launch.args[0]
+    assert "Merge " in merge.args[0]
+    assert len(site.requests) == 2
     assert "state: closed" in (host.root / "ISSUES.md").read_text()
     assert "Already merged" in invoke(*MERGE)
     assert len(site.requests) == 2
@@ -385,6 +386,11 @@ def test_worktree_commands_follow_a_managed_checkout_until_verified_cleanup(
     assert (row["pr"], row["run_id"], row["phase"]) == (107, run.id, "published")
     for selector in (run.branch, "42", str(run.checkout)):
         assert invoke("cd", selector).strip() == str(run.checkout)
+
+    run.preview = run.preview.model_copy(update={"custom_id": "PAY-142"})
+    records.save(run)
+    assert invoke("cd", "PAY-142").strip() == invoke("cd", "42").strip() == str(run.checkout)
+    assert "Select one checkout" in invoke("cd", "pay-142", code=1)
 
     command = ("worktree", "remove", "42")
     host.prompt.reset_mock()
@@ -827,13 +833,37 @@ def test_delivery_status_and_today_show_missing_review_offline(
 
 
 @pytest.mark.parametrize("who", ["absent", "me", "wrong/team", "invisible"])
-def test_required_reviewer_must_be_available_before_a_writer(site: GitHub, who: str) -> None:
+def test_required_reviewer_can_be_corrected_for_one_run(
+    site: GitHub, who: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     host = site.host
-    settings = CONFIG + "\nrecipes:\n  defaults:\n    pr_review: {reviewers: [" + who + "]}\n"
+    settings = CONFIG.replace("project:\n", "project:\n  required_reviews: [pr_review]\n")
+    settings += f"\nrecipes:\n  defaults:\n    pr_review: {{reviewers: [{who}]}}\n"
     change_base(host, ".wade.yml", settings)
-    assert "quick-fix" in invoke("implement", "42", "--recipe", "pr-only", "--preview", code=1)
+    replacement = Mock(side_effect=["pat"])
+    monkeypatch.setattr(prompts, "input_prompt", replacement)
+    assert f"Cannot verify {who}" in invoke("implement", "42", "--recipe", "pr-only", "--preview")
     assert not records.history(host.root / ".git") and not site.requests
     host.prompt.assert_not_called()
+    replacement.assert_not_called()
+
+    fake_writer(host.root, monkeypatch, f"echo fix > fix.py\n{SUBMIT} > ../first\n")
+    invoke("implement", "42", "--recipe", "pr-only")
+    assert host.saved().preview.recipe.pr_review.reviewers == ("pat",)
+    [request] = site.requests
+    assert request["userLogins"] == ["pat"] and not request["teamSlugs"]
+    assert (host.root / ".wade.yml").read_text() == settings
+
+
+def test_skipped_unavailable_name_preserves_the_required_review(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(prompts, "input_prompt", lambda *args, **kwargs: "")
+    run = deliver(site, monkeypatch, reviewers="reviewers: [absent]")
+    assert not site.requests and run.head
+    assert json.loads(invoke(*REVIEW, "--json"))["missing"] == ["a human reviewer"]
+    site.review("pat", run.head)
+    assert not json.loads(invoke(*REVIEW, "--json"))["missing"]
 
 
 def test_approval_rechecks_merge_and_request_and_rejects_unconfirmed_result(
@@ -878,7 +908,11 @@ def test_changed_target_unapproved_issue_link_and_current_changes_request_block_
     host.pull["baseRefName"] = "integration"
     before = str(host.pull["body"])
     host.pull["body"] = before + "\nFixes #49"
-    assert "unapproved task" in invoke(*MERGE, code=1)
+    host.prompt.return_value = False
+    assert "declined" in invoke(*MERGE)
+    assert "example/test#49" in host.prompt.call_args.args[0]
+    host.prompt.reset_mock()
+    host.prompt.return_value = True
     host.pull["body"] = before
     site.review("pat", site.head, "CHANGES_REQUESTED")
     assert "requested changes" in invoke(*MERGE, code=1)
@@ -890,15 +924,15 @@ def test_no_approval_from_piped_stdin(site: GitHub, monkeypatch: pytest.MonkeyPa
     deliver(site, monkeypatch, required=False, quick=True)
     monkeypatch.setattr(approval, "confirm_action", REAL_CONFIRM)
     monkeypatch.setattr(approval, "can_confirm", REAL_CAN_CONFIRM)
-    monkeypatch.setattr(approval, "under_agent", lambda: False)
     for args in ((*REVIEW, "--request"), MERGE):
         result = CliRunner().invoke(app, list(args), input="y\ny\n")
-        assert result.exit_code == 1 and "separate terminal" in result.output
+        assert result.exit_code == 1 and "WADE_DECISION" in result.output
     assert not site.requests
 
 
-def test_edited_ignored_file_during_confirmation_prevents_removal(
-    site: GitHub, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("during", [False, True])
+def test_cleanup_rechecks_ignored_content_between_conversation_answers(
+    site: GitHub, monkeypatch: pytest.MonkeyPatch, during: bool
 ) -> None:
     run = deliver(site, monkeypatch)
     test_delivery_status.merge(site.host)
@@ -906,45 +940,29 @@ def test_edited_ignored_file_during_confirmation_prevents_removal(
         stream.write("\n.env.local\n")
     local = run.checkout / ".env.local"
     local.write_text("old")
+    monkeypatch.setattr(approval, "confirm_action", REAL_CONFIRM)
+    monkeypatch.setattr(approval, "can_confirm", REAL_CAN_CONFIRM)
+    command = (*MERGE, "--cleanup")
+    first = invoke(*command).split("WADE_DECISION=")[1].split()[0]
+    if during:
 
-    def edit(*args: str) -> bool:
+        def approve(*args: str) -> bool:
+            result = REAL_CONFIRM(*args)
+            local.write_text("new")
+            return result
+
+        monkeypatch.setattr(approval, "confirm_action", approve)
+    else:
         local.write_text("new")
-        return True
-
-    site.host.prompt.side_effect = edit
-    assert "preserved" in invoke(*MERGE, "--cleanup")
+    monkeypatch.setenv("WADE_DECISION", first)
+    updated = invoke(*command)
+    assert "WADE_DECISION=" in updated and first not in updated
     assert local.read_text() == "new"
-
-
-def test_new_ignored_file_in_existing_directory_prevents_removal(
-    site: GitHub, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    run = deliver(site, monkeypatch)
-    test_delivery_status.merge(site.host)
-    with (run.common / "info/exclude").open("a") as stream:
-        stream.write("\nscratch/\n")
-    scratch = run.checkout / "scratch"
-    scratch.mkdir()
-    (scratch / "old.txt").touch()
-
-    def another_file(*args: str) -> bool:
-        (scratch / "new.txt").write_text("keep me")
-        return True
-
-    site.host.prompt.side_effect = another_file
-    message = invoke(*MERGE, "--cleanup")
-    assert "preserved" in message
-    assert (scratch / "new.txt").read_text() == "keep me"
-
-
-def test_worktree_custom_identifier_is_an_exact_alias(
-    site: GitHub, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    run = deliver(site, monkeypatch)
-    run.preview = run.preview.model_copy(update={"custom_id": "PAY-142"})
-    records.save(run)
-    assert invoke("cd", "PAY-142").strip() == invoke("cd", "42").strip() == str(run.checkout)
-    assert "Select one checkout" in invoke("cd", "pay-142", code=1)
+    if during:
+        assert "Ignored files changed" in updated
+    monkeypatch.setattr(approval, "confirm_action", REAL_CONFIRM)
+    monkeypatch.setenv("WADE_DECISION", updated.split("WADE_DECISION=")[1].split()[0])
+    assert "Removed the clean checkout" in invoke(*command)
 
 
 def test_cleanup_rechecks_local_files_after_the_last_github_read(
@@ -980,7 +998,7 @@ def test_cleanup_includes_ignored_paths_and_preserves_later_files(
     test_delivery_status.merge(host)
     exclude = run.common / "info/exclude"
     with exclude.open("a") as stream:
-        stream.write("\n.env.*\n")
+        stream.write("\n.env.*\nscratch/\n")
     (run.checkout / ".env.local").write_text("private note")
     host.prompt.return_value = False
     assert "Kept the local checkout" in invoke(*MERGE, "--cleanup")
@@ -995,6 +1013,30 @@ def test_cleanup_includes_ignored_paths_and_preserves_later_files(
     assert "preserved" in invoke(*MERGE, "--cleanup")
     assert (run.checkout / ".env.local").read_text() == "private note"
     assert (run.checkout / ".env.new").exists()
+
+    local = run.checkout / ".env.local"
+    local.write_text("old")
+
+    def edit(*args: str) -> bool:
+        local.write_text("new")
+        return True
+
+    site.host.prompt.side_effect = edit
+    assert "preserved" in invoke(*MERGE, "--cleanup")
+    assert local.read_text() == "new"
+
+    scratch = run.checkout / "scratch"
+    scratch.mkdir()
+    (scratch / "old.txt").touch()
+
+    def another_file(*args: str) -> bool:
+        (scratch / "new.txt").write_text("keep me")
+        return True
+
+    site.host.prompt.side_effect = another_file
+    message = invoke(*MERGE, "--cleanup")
+    assert "preserved" in message
+    assert (scratch / "new.txt").read_text() == "keep me"
 
 
 def test_only_send_remaining_approved_reviewers_if_one_is_added_during_confirmation(

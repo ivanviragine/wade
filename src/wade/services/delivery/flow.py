@@ -10,6 +10,7 @@ from wade.models.continuity import Checkpoint
 from wade.models.recipe import Preview
 from wade.models.run import Feedback, Pull, Reply, Run, StatusAction
 from wade.providers import delivery as github
+from wade.providers import published
 from wade.services import (
     approval,
     continuity,
@@ -102,7 +103,12 @@ def close(run: Run) -> Reply:
             # It neither updates the PR nor certifies a newer head or base.
             return feedback.finish(
                 run,
-                Reply(kind="published", message="Disputes recorded locally. No PR changes sent."),
+                Reply(
+                    kind="published",
+                    message="Disputes recorded locally. No PR changes sent."
+                    if run.submission.responses
+                    else "No PR changes sent.",
+                ),
             )
         if not run.head:
             raise DeliveryError("No verified candidate.")
@@ -111,11 +117,9 @@ def close(run: Run) -> Reply:
             return pending
         result = assessment.assess(run, paths)
         if isinstance(result, Reply):
-            if result.kind != "repair":
-                return result
-            if outstanding := specialists.documentation(run, result):
-                return outstanding
-            # The new edits need the same commit, sync, verification and review path.
+            return result
+        if specialists.documentation(run, result):
+            # Verify the helper's changes like every other edit.
             continue
         reviewed = requirements.agreement(run.preview)
         if pending := scope.reconcile(run, target):
@@ -150,7 +154,7 @@ def _preflight(run: Run) -> None:
 
         plan_runtime.preflight(recipe, run.root, generate=True)
     repository = delivery_work.destination(run)
-    run.publication.repository_id = github.access(repository)
+    run.publication.repository_id = github.identity(repository)
 
 
 def start(
@@ -236,6 +240,7 @@ def continue_pr(
         saved.root,
         saved.preview.key.task_id,
         base=pr.base,
+        external=pr.external,
         recipe=recipe or saved.preview.recipe.name,
         use_brief=saved.preview.plan is None,
         accepted=preparation.current_plan(saved, saved.trusted or saved.preview.target),
@@ -262,15 +267,30 @@ def continue_pr(
             not original
             or not selected
             or selected.model_copy(
-                update={"max_rounds": original.max_rounds, "optional": original.optional}
+                update={
+                    "max_rounds": original.max_rounds,
+                    "optional": original.optional,
+                    "reviewers": original.reviewers
+                    if request.unavailable_reviewers
+                    else selected.reviewers,
+                }
             )
             != original
         ):
             raise DeliveryError(
                 "The PR review requirements changed. Check the approved reviewers first."
             )
+        unavailable = []
+        for reviewer in original.reviewers if (request_review or original.required) else ():
+            try:
+                published.check_reviewers(pr.key.repository, (reviewer,))
+            except ValueError:
+                unavailable.append(reviewer)
         request = request.model_copy(
-            update={"recipe": request.recipe.model_copy(update={"pr_review": original})}
+            update={
+                "recipe": request.recipe.model_copy(update={"pr_review": original}),
+                "unavailable_reviewers": tuple(unavailable),
+            }
         )
     run = preparation.propose(saved.root, request)
     run.status_actions = task_status.follow_up(saved, request)
@@ -346,10 +366,4 @@ def resume(run: Run, *, ask: str | None = None, current: Pull | None = None) -> 
         return Reply(kind="published", message=message)
     if run.phase == "decision" and run.reply and not approval.can_confirm():
         return gates.decision(run, run.reply.question) if run.reply.question else run.reply
-    if not approval.can_confirm() and not records.busy(run):
-        return Reply(
-            kind="parked",
-            message=f"{run.checkout} · {(run.next_action or run.phase).rstrip('.')}. "
-            f"Continue in a terminal with {preparation.resume_command(run)}.",
-        )
     return controller.resume(run, close)
