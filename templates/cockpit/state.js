@@ -5,7 +5,8 @@ import {action} from "./dom.js";
 // `moved` says that a page saw something newer than the rest of the data.
 export const state = {data: null, moved: false, cardRevision: 0, page: "today", reports: new Map(), refresh: async () => {}, projectsChanged: () => {},
   showAll: () => {},
-  saved: null}; // The projects that this page saved last.
+  saved: null, // The projects that this page saved last.
+  closed: null}; // What someone closed on Today, until WADE knows all of it.
 
 // Addresses look like #/work/KEY. The private link's fragment never contains a slash.
 export const go = path => { location.hash = "/" + path; };

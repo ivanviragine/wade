@@ -47,7 +47,12 @@ function moment(value) {
 }
 
 // Tell WADE and draw its answer. Without one, what someone closed still leaves this page.
-export async function tell(change) {
+export function tell(change) {
+  const told = send(change);
+  if (change.read || change.dismiss) state.closed = Promise.all([state.closed, told]).then(() => {});
+  return told;
+}
+async function send(change) {
   const view = state.data;
   const registered = view?.brief.registered;
   const turn = ++lastTell;

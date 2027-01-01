@@ -222,6 +222,39 @@ def test_someone_who_comes_back_sees_what_happened(
         expect(tips.locator(".tip")).to_have_count(0)
 
 
+def test_a_refresh_never_brings_back_what_someone_closed_meanwhile(
+    project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("remote", "add", "origin", test_daily.ORIGIN)
+    cli("repo", "add", "--as", "client")
+    done = pull(1, title="Finished", headRefName="done", state="MERGED", mergedAt=ago(hours=1))
+    files = changed("src/retry.py")
+    mine = pull(20, title="Keep one retry", headRefName="mine", files=files)
+    theirs = pull(21, title="Rename the store", headRefName="theirs", files=files)
+    github(monkeypatch, [mine, theirs, done])
+    left(hours=20)
+    late: list[Any] = []
+    with CockpitServer(None, offline=False, quota=None) as ui, browser(ui), tab(ui) as web:
+        summary = web.get_by_role("region", name="Since you left")
+        tip = web.get_by_role("region", name="Tips").locator(".tip")
+        expect(web.locator("#fresh")).to_contain_text("Updated")
+        for close in (
+            summary.get_by_role("button", name="Got it"),
+            web.get_by_role("button", name=re.compile("^Dismiss · PR #20")),
+        ):
+            # WADE has answered, but the page has not heard it yet.
+            web.route("**/api/today", lambda r: late.append((r, r.fetch())), times=1)
+            web.locator("#refresh").click()
+            while not late:
+                web.wait_for_timeout(20)
+            close.click()
+            route, answer = late.pop()
+            route.fulfill(response=answer)
+            expect(web.locator("#fresh")).to_contain_text("Updated")
+            expect(summary).to_be_hidden()
+        expect(tip).to_have_count(0)
+
+
 def test_a_tool_that_went_quiet_becomes_a_tip(
     start: Any, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
