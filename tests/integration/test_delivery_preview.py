@@ -297,6 +297,21 @@ def test_explicit_or_accepted_base_overrides_the_local_preference(
     assert resolve_target(project).base == "feature/checkout"
 
 
+@pytest.mark.parametrize("legacy", ["version: 1", "version: 2", "project: {}"])
+def test_local_upgrade_waits_for_the_target(project: Path, legacy: str) -> None:
+    publish_config(project, legacy + "\n")
+    (project / ".wade.yml").write_text(RULES)
+    runner = CliRunner()
+    assert runner.invoke(app, ["check-config"]).exit_code == 0
+    blocked = runner.invoke(app, ["implement", "42", "--preview"])
+    assert blocked.exit_code != 0
+    assert "origin/trunk" in blocked.output and "version: 3" in blocked.output
+    with pytest.raises(ConfigError, match="origin/trunk"):
+        resolve_target(project, plan_base="trunk")
+    publish_config(project, RULES)
+    assert preview(project, "42").target.base == "trunk"
+
+
 def test_local_edits_take_precedence_over_a_local_only_commit(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

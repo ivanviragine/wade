@@ -163,12 +163,15 @@ function jobBox(card) {
 // Keep a half-made choice when the page is drawn again. What was typed belongs to the PR.
 // The chosen findings belong to one delivery, and the next one starts a new list.
 const drafts = new Map();
+const filters = [["all","All findings"], ["fix","Fix"], ["push_back","Push back"], ["decide","Your call"],
+  ["unclassified","Unclassified"]];
 function recover(kept) {
   try {
     const saved = JSON.parse(sessionStorage.getItem(kept.key));
     if (!saved) return;
     kept.restore = new Set();
     if (saved.run !== kept.run) return;
+    if (filters.some(([value]) => value === saved.filter)) kept.filter = saved.filter;
     const typed = rows => new Map(rows.filter(([id, text]) => typeof id === "string" && typeof text === "string")
       .map(([id, text]) => [id, {text, typed:true}]));
     Object.assign(kept, {text:typeof saved.text === "string" ? saved.text : "", notes:typed(saved.notes),
@@ -181,7 +184,7 @@ function save(kept) {
   const selected = kept.restore || kept.items?.filter(item => !kept.skip.has(item.id)).map(markOf) || [];
   try {
     sessionStorage.setItem(kept.key, JSON.stringify({run:kept.run, head:kept.head, selected:[...selected],
-      text:kept.text, notes:typed(kept.notes), replies:typed(kept.replies)}));
+      filter:kept.filter, text:kept.text, notes:typed(kept.notes), replies:typed(kept.replies)}));
     kept.unsaved = false;
   } catch { kept.unsaved = true; }
 }
@@ -196,7 +199,7 @@ function draft(card, row) {
   const kept = drafts.get(id) || {text: "", sent: null, key:"wade-feedback-" + id};
   drafts.set(id, kept);
   if (kept.run !== run) {
-    Object.assign(kept, {run, head:null, restore:null, items:[], read: false, ask: false, added: new Set(), skip: new Set(),
+    Object.assign(kept, {run, filter:"all", head:null, restore:null, items:[], read: false, ask: false, added: new Set(), skip: new Set(),
       open: new Set(), keep: new Set(),
       advised: new Map(), notes: new Map(), replies: new Map(), close: new Set()});
     if (fresh) recover(kept);
@@ -313,6 +316,21 @@ function replyForm(item, kept, post) {
     "Resolve the thread as well"), buttons, output);
 }
 
+function quoteComment(text, where, ask) {
+  const parts = text.match(/[\s\S]{1,3000}/gu) || [""];
+  let index = 0;
+  const picker = parts.length > 1 && select(parts.map((_, i) =>
+    [String(i), "Excerpt " + (i + 1) + " of " + parts.length]), "0", value => { index = Number(value); });
+  if (picker) picker.setAttribute("aria-label", "Comment excerpt for Ask");
+  const quote = action("text-button", () => {
+    const lines = parts[index].split("\n").map(line => "> " + line);
+    if (index) lines.unshift("[Earlier text omitted]");
+    if (index < parts.length - 1) lines.push("[Later text omitted]");
+    ask("How should I address this review comment?\n\n" + where + "\n" + lines.join("\n"));
+  }, "Ask about this comment");
+  return picker ? div("actions", muted("Only the selected excerpt will be quoted."), picker, quote) : quote;
+}
+
 function finding(item, kept, advice, post, excerpt, ask) {
   const [first, ...rest] = item.text.trim().split("\n");
   const where = [item.source === "report" ? "WADE review" : "GitHub", ...item.paths].join(" · ") +
@@ -323,14 +341,24 @@ function finding(item, kept, advice, post, excerpt, ask) {
   function draw(open) {
     const fixes = !kept.skip.has(item.id);
     const [name, texts] = fixes ? ["Add a note", kept.notes] : ["Reply", kept.replies];
-    if (!fixes && (item.source === "report" || item.resolved)) return more.replaceChildren();
+    const note = !fixes && kept.notes.get(item.id);
+    const saved = note?.typed && note.text.trim() ? el("details", "saved-note",
+      el("summary", "", "Unsent note · excluded from this request"),
+      el("p", "suggested", note.text),
+      div("actions", copyButton(note.text, "Copy note"), action("text-button", () => {
+        if (!window.confirm("Discard your unsent note for this finding?")) return;
+        kept.notes.delete(item.id);
+        save(kept);
+        draw(open);
+      }, "Discard note"))) : "";
+    if (!fixes && (item.source === "report" || item.resolved)) return more.replaceChildren(saved);
     const resolves = fixes && item.can_resolve && !item.resolved && check(!kept.keep.has(item.id),
       on => toggle(kept.keep, item.id, !on), "Resolve the thread after a verified fix");
     const words = !open && !held(texts, item) ? action("text-button", () => {
       draw(true);
       more.querySelector("textarea").focus();
     }, name) : fixes ? div("prepared", field("Note for the AI tool", texts, item, 4000).box) : replyForm(item, kept, post);
-    more.replaceChildren(resolves || "", words);
+    more.replaceChildren(saved, resolves || "", words);
   }
   draw();
   return el("li", "finding",
@@ -347,8 +375,7 @@ function finding(item, kept, advice, post, excerpt, ask) {
       : item.line && !item.outdated && muted("Code unavailable at this commit."),
     text && el("details", "", el("summary", "", "Full text"), prose(text, "scroll")),
     div("actions finding-tools", excerpt && link("Open at line " + item.line, excerpt.url),
-      ask && action("text-button", () => ask("How should I address this review comment?\n\n" + where +
-      "\n" + item.text.slice(0, 3000).split("\n").map(line => "> " + line).join("\n")), "Ask about this comment")),
+      ask && quoteComment(item.text, where, ask)),
     advice && advised(advice), more);
 }
 
@@ -383,8 +410,15 @@ function triage(found, kept, advice, post, ask, button, read, output) {
   list.setAttribute("aria-label", "Feedback · J next, K previous");
   const count = el("strong");
   count.setAttribute("role", "status");
-  const filter = select([["all","All findings"], ["fix","Fix"], ["push_back","Push back"], ["decide","Your call"],
-    ["unclassified","Unclassified"]], kept.filter || "all", value => { kept.filter = value; update(); });
+  const filter = select(filters, kept.filter, value => { kept.filter = value; update(); save(kept); });
+  const submit = el("fieldset", "feedback-address", button);
+  const empty = div("actions", muted(found.suggestions.some(item => item.by)
+    ? "No findings match this filter." : "No findings match yet. Choose Suggest what to do to classify comments."),
+    action("secondary", () => {
+      filter.value = "all";
+      filter.dispatchEvent(new Event("change"));
+      filter.focus();
+    }, "Show all"));
   filter.setAttribute("aria-label", "Filter feedback");
   const selected = () => found.items.filter(item => !kept.skip.has(item.id)).length;
   let choosing = false;
@@ -398,6 +432,8 @@ function triage(found, kept, advice, post, ask, button, read, output) {
         if (!kept.skip.has(found.items[i].id)) outside++;
       }
     });
+    submit.disabled = hidden === rows.length;
+    empty.hidden = !submit.disabled;
     count.textContent = selected() + " of " + rows.length + " selected" + (hidden ? " · " + hidden + " hidden" : "") +
       (outside ? " · " + outside + " selected outside filter" : "");
     output.textContent = selected() > found.most ? "Choose up to " + found.most + " findings for one run." : "";
@@ -421,9 +457,9 @@ function triage(found, kept, advice, post, ask, button, read, output) {
   list.onchange = () => { if (!choosing) { update(); save(kept); } };
   list.oninput = event => { if (event.target.matches("textarea")) save(kept); };
   update();
-  return [list, div("feedback-bar", div("actions", count, filter, action("text-button", () => choose(true), "Select visible"),
+  return [list, div("feedback-bar", empty, div("actions", count, filter, action("text-button", () => choose(true), "Select visible"),
     action("text-button", () => choose(false), "Clear visible"),
-    div("actions feedback-submit", button, action("secondary", read, "Read again"))), output)];
+    div("actions feedback-submit", submit, action("secondary", read, "Read again"))), output)];
 }
 
 function corrections(card, row, control, ask) {

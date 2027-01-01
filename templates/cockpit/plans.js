@@ -126,6 +126,7 @@ function planning(id, alias, target, selected) {
       next.querySelector("select")?.focus({preventScroll:true});
     }));
   if (kept.project) choose();
+  else if (kept.brief) body.append(el("p", "suggested", kept.brief));
   // The plan has its own page as soon as WADE saves it, behind the open panel.
   update = () => {
     const job = jobById(kept.job);

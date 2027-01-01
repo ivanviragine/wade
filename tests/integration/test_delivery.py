@@ -459,6 +459,19 @@ def change_base(host: Host, name: str, text: str) -> None:
     git(host.root, "push", "origin", "HEAD:refs/heads/integration")
 
 
+def test_local_upgrade_cannot_launch_on_legacy_branch(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    change_base(host, ".wade.yml", "version: 2\n")
+    (host.root / ".wade.yml").write_text(CONFIG)
+    fake_writer(host.root, monkeypatch, "touch ../writer-reached\nexit 1\n")
+    result = invoke("implement", "42", "--base", "integration", code=1)
+    assert "origin/integration" in result
+    host.prompt.assert_not_called()
+    assert not (host.root.parent / "writer-reached").exists()
+    assert not host.mutations
+
+
 def test_another_merge_after_review_needs_fresh_checks_and_an_extra_round(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:

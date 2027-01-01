@@ -64,7 +64,8 @@ class _ProjectLoader(yaml.SafeLoader):
         return result
 
 
-def parse_settings(content: bytes) -> DeliveryConfig:
+def settings_document(content: bytes) -> dict[str, Any]:
+    """Check the file format without adopting any of its delivery rules."""
     try:
         raw = yaml.load(content.decode("utf-8"), Loader=_ProjectLoader)
         if not isinstance(raw, dict) or type(raw.get("version")) is not int or raw["version"] != 3:
@@ -72,11 +73,17 @@ def parse_settings(content: bytes) -> DeliveryConfig:
                 "WADE v2 requires version: 3. Preserve the old .wade.yml separately and "
                 "run wade init for a fresh setup."
             )
+        return raw
+    except (yaml.YAMLError, UnicodeError, RecursionError):
+        raise ConfigError("Cannot read .wade.yml as UTF-8 YAML. Check the file.") from None
+
+
+def parse_settings(content: bytes) -> DeliveryConfig:
+    raw = settings_document(content)
+    try:
         if "github_projects" in raw and not isinstance(raw["github_projects"], dict):
             raise ConfigError("Supply a mapping for github_projects or omit that section.")
         config = DeliveryConfig.model_validate(raw)
-    except (yaml.YAMLError, UnicodeError, RecursionError):
-        raise ConfigError("Cannot read .wade.yml as UTF-8 YAML. Check the file.") from None
     except ValidationError as exc:
         problems = [
             f"{'.'.join(map(str, error['loc']))} — {error['msg']}"
