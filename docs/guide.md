@@ -1476,7 +1476,9 @@ Filter the list by verdict or show unclassified comments. **Select visible**
 and **Clear visible** affect only the rows you see. **Address selected**
 includes selected rows outside the filter. Check the count before continuing.
 When nothing matches, **Show all** reveals the selection before you can
-continue. Use **J** and **K** to move between visible findings outside text fields.
+continue. Outside text fields, press **J** for the next visible finding or
+**K** for the previous one. If a finding is too tall to fit above the
+action bar, WADE scrolls to its heading and selection checkbox.
 
 Reloading the same tab restores the filter, typed notes, replies and change requests
 when session storage is available. WADE checks the repository, PR, run,

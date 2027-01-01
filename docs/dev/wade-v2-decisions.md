@@ -1609,3 +1609,11 @@ focus. Show the excerpt number and omitted portions above the scrolling
 field, using the same selection as the quote. Clear this display hint as
 soon as the developer edits or replaces the text. The editable omission
 markers remain part of the question. The hint stays out of the request.
+
+## Keep feedback headings visible during keyboard navigation
+
+Measure the current feedback bar and its bottom offset on each J or K
+keypress. The bar can wrap as counts, filters and viewport width change.
+Center a finding in the space above it when possible. For taller findings,
+leave enough room at the top for the focus ring so the developer can see
+which comment is selected even with a reply open.
