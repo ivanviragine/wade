@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.10.2](https://github.com/ivanviragine/wade/compare/v2.10.1...v2.10.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* **cockpit:** preserve permissions when continuing saved sessions ([#736](https://github.com/ivanviragine/wade/issues/736)) ([5b96d7f](https://github.com/ivanviragine/wade/commit/5b96d7f4d0c7ea4793805d102a2ed5a87a983695))
+* **docs:** check WADE prerequisites before registration and explain hooks ([#738](https://github.com/ivanviragine/wade/issues/738)) ([3d4c669](https://github.com/ivanviragine/wade/commit/3d4c669bb4bfa9a3ef5c30810148792b06686777))
+
 ## [2.10.1](https://github.com/ivanviragine/wade/compare/v2.10.0...v2.10.1) (2027-01-01)
 
 
