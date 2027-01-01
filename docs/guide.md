@@ -1641,10 +1641,10 @@ does not check what it changes there. Close the session elsewhere first, and
 finish any WADE action on the same task.
 
 WADE reads these from the tools' own history on this computer and saves no copy.
-Every session in a task's own folder counts. Your primary checkout holds
-unrelated work too, so there WADE lists the sessions it started and the ones its
-activity hooks saw on that branch in the last 30 days. Cursor sessions show
-their ID only. WADE cannot find OpenCode sessions.
+A session in a task's own folder counts if it began while the folder was on the
+task's branch. Your primary checkout holds unrelated work too, so there WADE
+lists the sessions it started and the ones its activity hooks saw on that branch
+in the last 30 days. Cursor sessions show their ID only. WADE cannot find OpenCode sessions.
 
 #### Follow running actions
 

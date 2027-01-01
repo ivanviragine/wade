@@ -1,8 +1,9 @@
 """Find the AI sessions behind a task, and open one again with its own tool.
 
-Each tool keeps its sessions by folder. WADE gives a task its own folder, so the sessions
-in it belong to the task. Everyone's work meets in the primary checkout. There a session
-counts only when WADE started it, or when the activity hooks saw it on the same branch.
+Each tool keeps its sessions by folder. A session in a task's own folder belongs to the task
+when it began while the folder was on the task's branch. Everyone's work meets in the primary
+checkout. There a session counts only when WADE started it, or when the activity hooks saw it
+on the same branch.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
 from wade.config.loader import ConfigError
-from wade.git.activity import locate
+from wade.git.activity import branch_times, locate
 from wade.models.activity import Evidence, Location, Registration
 from wade.models.cockpit import Overview
 from wade.models.cockpit_launch import Ready
@@ -107,12 +108,18 @@ def _linked(
     ]
     found: dict[tuple[AIToolID, str], LinkedSession] = {}
     unread: set[AIToolID] = set()
-    here = list(_saved(place.path, unread))
-    seen = _observed(project, place, here) if place.path == project.root else None
-    for ref in here:
+    times = [] if place.path == project.root else branch_times(place)
+    unsure = []
+    for ref in _saved(place.path, unread):
         stage = _stage(ref, attempts)
-        if stage or seen is None or _seen(ref, seen):
+        if stage or any(start <= _aware(ref.started_at) < end for start, end in times):
             _add(found, ref, place.path, stage)
+        else:
+            unsure.append(ref)
+    seen = _observed(project, place, unsure)
+    for ref in unsure:
+        if _seen(ref, seen):
+            _add(found, ref, place.path, None)
     for plan in records.plans(project.common_dir) if key else ():
         if key not in delivery_preview.plan_links(plan) or not plan.checkout.is_dir():
             continue

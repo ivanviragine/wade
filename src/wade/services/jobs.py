@@ -209,14 +209,14 @@ def _claims(request: Request) -> set[str]:
     if isinstance(request, SetupOperation | TaskOperation | AskOperation):
         return set()
     owned = request.run_id if isinstance(request, JobRequest) else request.plan_id
+    found = {owned} if owned else set()
+    if isinstance(request, JobRequest) and request.session:
+        # Two tools would edit the same files. Several deliveries can share a plan's folder.
+        return found | {f"session {request.session.folder}"}
     if owned:
-        found = {owned}
         if isinstance(request, JobRequest) and request.kind == "resume" and request.task:
             found.add(_start_claim(request.task))
         return found
-    found = set()
-    if isinstance(request, JobRequest) and request.session:
-        return {f"session {request.session.folder}"}  # Two tools would edit the same files.
     if request.task:
         # Delivering existing work starts the same task.
         kind = "start" if request.kind == "adopt" else request.kind

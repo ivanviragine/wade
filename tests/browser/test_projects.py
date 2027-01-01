@@ -101,8 +101,9 @@ def test_quiet_repositories_share_one_history_panel(repos: None, tab: Any) -> No
         later = web.get_by_role("button", name="Maybe later")
         expect(later).to_be_visible()
         queue = web.locator(".queue")
-        assert queue.inner_text().lower().index("up next") < queue.inner_text().lower().index(
-            "maybe later"
+        # Refresh can repaint the queue while the next card is loading.
+        expect(queue).to_contain_text(
+            re.compile(r"up next.*maybe later", re.IGNORECASE | re.DOTALL), use_inner_text=True
         )
         later.click()
         web.reload()

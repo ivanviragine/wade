@@ -61,6 +61,30 @@ def worktree_paths(root: Path, common_dir: Path) -> list[Path]:
     return [root, *paths[1:]]
 
 
+def branch_times(place: Location) -> list[tuple[datetime, datetime]]:
+    """When this checkout was on its branch, newest first, as far back as Git's own log goes."""
+    try:
+        log = _read(
+            place.path, "reflog", "show", "--date=unix", "--format=%gd%x00%gs", "HEAD", "--"
+        )
+    except GitError:
+        return []
+    times = []
+    here, until = True, datetime.max.replace(tzinfo=UTC)
+    began = None
+    for entry in log.splitlines():
+        moment, _, event = entry.partition("\0")
+        began = datetime.fromtimestamp(int(moment.removeprefix("HEAD@{").removesuffix("}")), UTC)
+        moved = re.fullmatch(r"checkout: moving from (\S+) to (\S+)", event)
+        if moved and moved[1] != moved[2]:
+            if here:
+                times.append((began, until))
+            here, until = moved[1] == place.branch, began
+    if here and began:
+        times.append((began, until))
+    return times
+
+
 def committed_here(root: Path, tip: str) -> bool:
     """Distinguish a commit from switching to a branch that already had this tip."""
     try:

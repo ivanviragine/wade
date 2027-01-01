@@ -13,11 +13,12 @@ from uuid import uuid4
 import pytest
 
 from tests.integration import test_jobs
-from tests.integration.delivery_project import fake_writer
+from tests.integration.delivery_project import fake_writer, git
 from tests.integration.test_delivery import SUBMIT, Host
 from tests.integration.test_jobs import Page, deliver, until
 from wade.git.activity import locate
 from wade.models.activity import Evidence
+from wade.models.job import JobRequest
 from wade.services import activity, job_worker, jobs, personal
 
 host = test_jobs.host
@@ -119,6 +120,30 @@ def test_a_task_lists_every_session_in_its_own_folder(
     assert ask(page, "read", row).status_code == 400
 
 
+def test_a_reused_worktree_lists_only_the_sessions_of_its_branch(
+    host: Host, page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    folder = host.root.parent / "reused"
+
+    def later(hours: int, *command: str) -> str:
+        """Run Git that many hours ago, and open a session an hour after it."""
+        moment = now - timedelta(hours=hours)
+        with monkeypatch.context() as patched:
+            patched.setenv("GIT_COMMITTER_DATE", f"@{int(moment.timestamp())} +0000")
+            git(folder if folder.exists() else host.root, *command)
+        return claude(folder, moment + timedelta(hours=1))
+
+    claude(folder, now - timedelta(hours=11))  # An earlier worktree had the same path.
+    later(9, "worktree", "add", "-q", "-b", "one", str(folder))
+    first = later(7, "switch", "-q", "-c", "two")
+    later(5, "switch", "-q", "one")
+    latest = later(3, "switch", "-q", "two")
+    (folder / "draft.py").write_text("x = 1\n")
+    shown = ask(page, "read", row_of(page, folder)).raise_for_status().json()["found"]
+    assert [session["id"] for session in shown] == [latest, first]
+
+
 def test_the_primary_checkout_lists_only_sessions_seen_on_this_branch(
     host: Host, page: Page
 ) -> None:
@@ -157,6 +182,14 @@ def test_continue_opens_the_same_session_where_it_was(
     later = claude(delivered, datetime.now(UTC))
     second = ask(page, "continue", row, tool="claude", session=later)
     assert second.status_code == 400 and "Continue session" in second.text
+    # Tasks from one plan share its folder, and each can have a delivery of its own.
+    common = personal.by_alias("client").common_dir
+    asked = jobs.load(common, job_id).request
+    assert isinstance(asked, JobRequest) and asked.session
+    session_there = asked.session.model_copy(update={"id": later})
+    sibling = asked.model_copy(update={"run_id": uuid4().hex, "session": session_there})
+    with pytest.raises(jobs.JobError, match="Continue session"):
+        jobs.launch(sibling, label="Continue session", subject="Another task")
 
     resumed = host.root.parent / "resumed"
     seen: list[dict[str, Any]] = []
@@ -168,7 +201,6 @@ def test_continue_opens_the_same_session_where_it_was(
 
     tab = threading.Thread(target=visit)
     tab.start()
-    common = personal.by_alias("client").common_dir
     job_worker.main(str(common), job_id)
     tab.join()
     assert resumed.read_text().split() == [session, str(delivered)]
