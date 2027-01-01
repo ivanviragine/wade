@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from click import unstyle
 
 from tests.integration import test_daily
 from tests.integration.test_daily import cli
@@ -48,7 +49,8 @@ def test_personal_check_never_registers(project: Path, checks: Mock) -> None:
         project, product="wade", accounts=False, versions=True, tools=None
     )
     assert not (Path.home() / ".wade").exists()
-    assert "--check-only" in cli("repo", "add", ".", "--json", ok=False)
+    error = cli("repo", "add", ".", "--json", ok=False)
+    assert "Use --json with --check-only." in unstyle(error)
     assert not personal.registry().projects
 
 
