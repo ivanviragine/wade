@@ -93,6 +93,15 @@ class SaveDefaults(Selection):
     revision: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+class CheckPrerequisites(Selection):
+    action: Literal["prerequisites"]
+    tool: AIToolID | None = None
+
+
+class PrerequisiteReport(Settings):
+    summary: str
+
+
 class CheckGitHub(Selection):
     action: Literal["check_github"]
     revision: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -169,6 +178,7 @@ Request = Annotated[
     | Inspect
     | SaveDefaults
     | CheckGitHub
+    | CheckPrerequisites
     | SetupHint
     | GuideSetup
     | LookupClickUp

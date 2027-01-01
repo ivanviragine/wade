@@ -432,9 +432,25 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
         el("li", "", icon("task"), div("", el("strong", "", trackers[provider()]),
           action("text-button", () => focusSetting("provider.name","tracker"), "Change tracker")))))];
   }
+  function prerequisitePanel() {
+    const result = div("");
+    result.setAttribute("role", "status");
+    result.hidden = true;
+    const check = action("secondary", () => perform("Checking local prerequisites…", async () => {
+      const tool = info.layers.checkout.assistant?.tool || currentTool() || info.layers.everywhere.assistant?.tool;
+      const report = await ask("prerequisites", {tool});
+      result.replaceChildren(el("pre", "settings-diff", report.summary));
+      result.hidden = false;
+      notify("");
+    }), icon("terminal"), "Check prerequisites");
+    return panel("Local prerequisites",
+      "Check this platform, Git and coding tools without starting a model. For sign-in signals, run wade init --check-only --accounts in a terminal.",
+      div("editor-buttons", check), result);
+  }
   function general() {
     return [
       ...(guide ? [] : starting()),
+      prerequisitePanel(),
       panel("Repository defaults",
         "Delivery uses the committed settings on the target branch. A new repository can start with a locally confirmed setup.",
         pair(label("Base branch",setting(["project","base_branch"],combo(info.branches,get("project","base_branch"),
