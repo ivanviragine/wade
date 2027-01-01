@@ -2,6 +2,10 @@
 
 **From task to reviewed PR, with every agent's work on one page.**
 
+https://github.com/user-attachments/assets/11350606-acb0-4cd1-84ce-c65ef76508fd
+
+<p align="center"><sub>The real app and commands on a sample project. The AI answers are scripted, and waiting time and output are shortened.</sub></p>
+
 You have Claude Code in one window, Codex in another and Cursor in a third. By the afternoon you can't say which branch is waiting for you, which PR failed its checks or where you stopped.
 
 WADE keeps track of all of it. It shows what changed, what needs you next and where you left off, whichever tool did the work. It can also take a task for you: one AI tool writes the change, your checks run, another reviews it, and WADE opens the pull request. You approve it before it starts, before it's pushed and before it's merged.
