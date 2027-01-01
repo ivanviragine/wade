@@ -6,7 +6,8 @@ import sys
 from pathlib import Path
 
 from wade.models.job import JobRequest
-from wade.services import cockpit_actions, cockpit_launch, job_worker
+from wade.models.stage import WorkflowStage
+from wade.services import cockpit_actions, cockpit_launch, job_worker, jobs
 from wade.services.delivery import terminal
 from wade.ui import prompts
 
@@ -37,6 +38,9 @@ finally:
 
 
 def perform(_: JobRequest) -> str:
+    if action != "ask_twice":  # That page reloads offline, where a launch cannot read limits.
+        writer = WorkflowStage(key="write", label="Write", state="runs", tools=("claude",))
+        jobs.show((), (writer,))
     if action in ("ask", "ask_twice"):
         prompts.note("Some context")
         text = prompts.input_prompt("What should it do?")

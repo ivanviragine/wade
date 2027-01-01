@@ -95,6 +95,7 @@ _ASSETS = {
             "graph",
             "jobs",
             "launch",
+            "marks",
             "outline",
             "pick",
             "projects",

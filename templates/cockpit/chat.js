@@ -1,5 +1,6 @@
 // Ask opens a regular terminal. WADE keeps page pointers, never a second transcript.
-import {effortsOf, modelEffort, toolIcon, toolNames, tools} from "./ai.js";
+import {effortsOf, modelEffort, toolNames, tools} from "./ai.js";
+import {toolIcon} from "./marks.js";
 import {request} from "./api.js";
 import {$, action, copyButton, div, el, field, icon, muted, select, span} from "./dom.js";
 import {currentJob, jobById, openJob} from "./jobs.js";

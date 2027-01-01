@@ -9,7 +9,7 @@ import {dayName, readStandup, update} from "./evidence.js";
 import {
   $, action, clock, copyButton, countOf, div, el, field, group, icon, link, muted, select, span, status, subhead, tag, track, when,
 } from "./dom.js";
-import {away, describe, jobButton, openJob, running} from "./jobs.js";
+import {away, describe, jobButton, openJob, running, sessions} from "./jobs.js";
 import {dots, turnOf, waitsOutside} from "./scope.js";
 import {
   inView, scoped, seenBy, viewMark, apart, cards, covers, everything, failing, go, holders, issues, nearby, opener, parked, places, repoMark, repos, repositories, state, viewName,
@@ -17,7 +17,7 @@ import {
 
 let shown = "";
 const unfolded = new Set(); // The folded lists someone opened. Back returns to a row among them.
-const live = () => JSON.stringify(state.data.cards.map(card => running(card)).map(job => job && [job.id, describe(job), job.steps]));
+const live = () => JSON.stringify(state.data.cards.map(card => running(card)).map(job => job && [job.id, describe(job), job.tool, job.steps]));
 // An action started, asked something or ended since this page was drawn.
 export const workMoved = () => live() !== shown;
 
@@ -29,11 +29,13 @@ const only = work => work.pulls.length === 1 && work.pulls[0];
 export const nameOf = ({work, subject}) => work.task?.title || only(work)?.title || subject;
 
 // Which task, PR and repository this is. The stages say how it is going.
-export function workFacts({work, subject}, ...more) {
+export function workFacts(card, ...more) {
+  const {work, subject} = card;
   const id = work.task && subject.slice(0, -work.task.title.length - 3);
   const pull = only(work);
   const meta = [id && span("repo", id), pull && span("repo", "PR #" + pull.key.number),
     span("repo", (covers(places(work)) ? nearby(work) : repos(work)).join(", "))];
+  meta.push(...sessions(work.local, running(card)));
   if (pull && pull.opened_by && !pull.author) meta.push(span("", "by " + pull.opened_by));
   const status = work.task && (work.task.board_status || work.task.status);
   if (status && !["open", "closed", "last seen open"].includes(status)) meta.push(tag(status));

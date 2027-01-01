@@ -1,6 +1,7 @@
 // The recipe builder. WADE resolves every draft and names its stages, so this page never guesses what runs.
 import {toolNames, tools} from "./ai.js";
 import {action, combo, copyButton, div, el, factList, icon, muted, span, tag} from "./dom.js";
+import {toolIcon} from "./marks.js";
 import {createGraph, ifNeeded, stageIcon} from "./graph.js";
 import {taskPicker} from "./launch.js";
 
@@ -165,7 +166,7 @@ export function createRecipes(kit) {
         const roles = item.seats.map(seat => {
           const lenses = seat.lenses === "all" ? "All nine built-in lenses" : seat.lenses.join(", ");
           const settings = [seat.tool || "Default tool", seat.model || "Default model", seat.effort].filter(Boolean);
-          return el("li", "", el("strong", "", seat.id), span("", settings.join(" · ")),
+          return el("li", "", el("strong", "", seat.id), span("", tools[seat.tool] && toolIcon(seat.tool), settings.join(" · ")),
             lenses && span("muted", lenses));
         });
         const summary = (item.rigor === "strict" ? "Strict" : "Standard") + " challenge · " +

@@ -184,7 +184,7 @@ def check(readings: Readings, now: datetime) -> tuple[tuple[UsageAlert, ...], li
                     since = now
                     told[key] = Told(until=_until(window, now), at=now)
                 title, body = _describe(readings, tool, usage, window, used, percent, now)
-                alert = UsageAlert(key=key, at=since, title=title, body=body)
+                alert = UsageAlert(key=key, at=since, tool=tool, title=title, body=body)
                 if not known:
                     new.append(alert)
                 if not told[key].dismissed:

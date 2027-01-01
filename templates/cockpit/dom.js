@@ -1,4 +1,6 @@
 // Shared building blocks. Every value from WADE, a provider or a file is plain text.
+import {toolIcon} from "./marks.js";
+
 export const $ = selector => document.querySelector(selector);
 
 const paths = {
@@ -118,9 +120,10 @@ const marks = {done: "check", failed: "fail", active: "refresh", waiting: "time"
 const words = {done: "Done", failed: "Needs attention", active: "In progress", waiting: "Waiting", next: "Not started"};
 
 export function stepList(steps, cls = "") {
-  return el("ol", "steps " + cls, ...steps.map(({label: name, state, detail, lines}) => {
+  return el("ol", "steps " + cls, ...steps.map(({label: name, state, detail, lines, tools: who}) => {
     const item = el("li", "is-" + state, span("mark", marks[state] && icon(marks[state])),
-      div("", el("strong", "", name), span("sr", ". " + words[state] + "."), detail && span("detail", detail),
+      div("", el("strong", "", name), span("sr", ". " + words[state] + "."),
+        detail && span("detail", ...who.map(toolIcon), detail),
         !["done", "next"].includes(state) && lines.length > 0 &&
           el("ul", "", ...lines.map(line => el("li", "", line)))));
     if (state === "active" || state === "waiting") item.setAttribute("aria-current", "step");

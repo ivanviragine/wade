@@ -1,6 +1,7 @@
 // Keep drafts in this tab. Only changed keys go to WADE's configuration service.
 import {modelEffort, toolNames, tools} from "./ai.js";
 import {combo} from "./dom.js";
+import {toolIcon} from "./marks.js";
 import {createRecipes} from "./recipes.js";
 import {nothingHere} from "./scope.js";
 import {covers, everything, go, repoMark, viewMark, viewName} from "./state.js";
@@ -424,7 +425,7 @@ export function createSettings({el, div, span, tag, muted, action, icon, copyBut
     return [panel("Setup draft", detected + " Review and approve your choices before saving.",
       el("ul", "found",
         el("li", installed ? "" : "missing", icon(installed ? "check" : "fail"),
-          div("", el("strong", "", name || "No supported tool"),
+          div("", el("strong", "", picked && toolIcon(picked), name || "No supported tool"),
             muted(installed ? found.length > 1 ? "Installed tools · " + found.join(", ") : "The supported tool installed here."
               : "Install a supported tool or choose another one."),
             !installed && action("text-button", () => focusSetting("ai.default_tool","models"), "Choose a tool"))),

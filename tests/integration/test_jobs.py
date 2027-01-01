@@ -422,7 +422,7 @@ def test_a_new_exclusion_hides_a_running_action_but_never_its_stop(
     config.write_text(rules + "\nexclude: {tasks: ['42']}\n")
     [view] = job_views.recent("client").jobs
     shown = view.model_dump_json()
-    assert view.live and "Excluded work" in shown and not view.question
+    assert view.live and "Excluded work" in shown and not view.question and not view.tool
     assert job.label not in shown  # A resume label can name the task or PR.
     assert "Example" not in shown and question.text not in shown
     reply = JobAnswer(job=job.id, answer=Answer(question=question.id, approved=True, text="x"))
@@ -434,7 +434,8 @@ def test_a_new_exclusion_hides_a_running_action_but_never_its_stop(
     [ended] = job_views.recent("client", (job.id,)).jobs  # Its panel is still open.
     assert not ended.live and ended.subject == "Excluded work" and ended.label != job.label
     config.write_text(rules)
-    assert job_views.recent("client").jobs[0].subject == "Example"
+    [back] = job_views.recent("client").jobs
+    assert back.subject == "Example" and back.tool == "claude"
     assert isinstance(job.request, JobRequest) and job.request.task
     associations.withheld(job.common, job.request.task, update=True)  # Its list moved.
     config.write_text(rules + "\nexclude: {tasks: ['7']}\n")

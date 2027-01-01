@@ -1,4 +1,5 @@
 // Actions run in their own processes. This page only watches, answers and asks them to stop.
+import {byTool, tools} from "./ai.js";
 import {linked, request} from "./api.js";
 import {$, action, check, countOf, div, el, factList, icon, link, muted, span, stepList, tag} from "./dom.js";
 import {outline} from "./outline.js";
@@ -98,6 +99,12 @@ export function running(card, at = scope()) {
 }
 // Which open tools wrote nothing for a while, and the state of the WADE check.
 export const news = () => checked + jobs.filter(job => job.quiet).map(job => job.id + job.terminal).join(" ");
+// Whose sessions this work has: its deliveries and what the activity hooks saw, or what runs now.
+export function sessions(rows, job) {
+  const found = new Set(rows.flatMap(row => [row.delivery?.tool, ...row.events.map(event => event.source)]));
+  const known = [...found].filter(id => Object.hasOwn(tools, id));
+  return (known.length ? known : job?.tool && !away(job) ? [job.tool] : []).map(byTool);
+}
 export const runningTag = job => job && tag(describe(job).text, describe(job).tone);
 
 // Keep focus, typed text and the live terminal in place while the rest of the panel changes.
@@ -117,6 +124,9 @@ function elsewhere(live, ended) {
     action("text-button", () => state.showAll(), "Show all"));
 }
 
+const what = job => span("", el("strong", "", job.subject),
+  span("reason", job.project + " · " + job.label, job.tool && byTool(job.tool)));
+
 export function showStrip() {
   // Without a reading, nobody knows what belongs to this view. Then only count.
   const here = job => state.data ? belongs(job) : everything();
@@ -129,21 +139,19 @@ export function showStrip() {
   const waiting = live.filter(waits).length;
   const count = waiting + ended.length;
   document.title = (count ? "(" + count + ") " : "") + document.title.replace(/^\(\d+\) /, "");
-  const key = [lost, [...ended, ...live].map(job => [job.id, job.subject, status(job)]),
+  const key = [lost, [...ended, ...live].map(job => [job.id, job.subject, job.tool, status(job)]),
     others.length + gone && [others.length, others.filter(waits).length, gone, viewName(), !state.data]];
   redraw("strip", JSON.stringify(key), strip, () => [
     lost && el("p", "gap", "WADE stopped responding. Running actions continue. Run wade ui again to reach them."),
     live.length > 0 && el("strong", "", waiting ? countOf(waiting, "question") + " for you" : "Running"),
     ...live.map(job => action("running" + (waits(job) ? " waiting" : ""), () => openJob(job.id),
-      span("", el("strong", "", job.subject), span("reason", job.project + " · " + job.label)),
-      tag(status(job), tone(job)))),
+      what(job), tag(status(job), tone(job)))),
     ended.length > 0 && el("strong", "", "Ended"),
     ...ended.map(job => {
       const close = action("close", () => { seen(job.id); showStrip(); }, icon("close"));
       close.setAttribute("aria-label", "Dismiss · " + job.subject);
       return div("ended", action("running", () => openJob(job.id),
-        span("", el("strong", "", job.subject), span("reason", job.project + " · " + job.label)),
-        tag(status(job), tone(job))), close);
+        what(job), tag(status(job), tone(job))), close);
     }),
     others.length + gone > 0 && elsewhere(others, gone),
   ]);
@@ -316,9 +324,9 @@ function showPanel() {
   const place = placeOf(job);
   const visit = () => { leave(); go(place); };
   const name = job.plan ? "Open plan" : "Open task";
-  redraw("head", JSON.stringify([job.subject, status(job), job.branch, job.pr, place]), $("#job-head"), () => [
+  redraw("head", JSON.stringify([job.subject, status(job), job.tool, job.branch, job.pr, place]), $("#job-head"), () => [
     Object.assign(el("h2", "", job.subject), {id: "job-subject"}),
-    span("meta", tag(status(job), tone(job)), job.branch && span("repo", job.branch),
+    span("meta", tag(status(job), tone(job)), job.tool && byTool(job.tool), job.branch && span("repo", job.branch),
       job.pr && link("PR #" + job.pr.split("/").pop(), job.pr),
       job.live && place && action("text-button", visit, name, icon("arrow"))),
   ]);

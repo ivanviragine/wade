@@ -1,6 +1,7 @@
 // A recipe drawn as a graph. WADE names the stages and the ways back, the styles place the nodes,
 // and the edges follow them. Nothing here decides what runs.
-import {toolIcon, tools} from "./ai.js";
+import {tools} from "./ai.js";
+import {toolIcon} from "./marks.js";
 import {action, div, el, icon, span, tag} from "./dom.js";
 
 export const looks = {

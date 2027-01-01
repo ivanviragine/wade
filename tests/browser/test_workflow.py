@@ -262,6 +262,9 @@ def test_a_task_page_guides_the_published_pr_to_its_merge(
             steps = web.locator(".steps > li")
             expect(steps.filter(has_text="PR review")).to_contain_text("Waiting for codex")
             expect(steps.filter(has_text="Merge")).to_have_class("is-next")
+            # The tool that wrote the work stands beside its stage, its facts and the title.
+            for place in (".steps > li:has-text('Write')", ".work-head", ".rail dl"):
+                expect(web.locator(f"{place} [data-tool=claude]")).to_have_count(1)
             expect(web.locator(".lead-panel h2")).to_have_text("Waiting for codex")
             expect(web.locator("#view")).to_contain_text("Keep one retry per call.")
             expect(web.locator(".file-line")).to_contain_text("fix.py")
@@ -279,6 +282,7 @@ def test_a_task_page_guides_the_published_pr_to_its_merge(
             web.get_by_role("button", name="Merge").click()
             panel = web.locator("#job")
             expect(panel).to_contain_text("What this action will do")
+            expect(panel.locator("#job-head .by-tool")).to_have_count(0)  # No AI merges.
             expect(panel.locator("dl")).to_contain_text("Passed")
             # Show the affected task with the merge choice. Keep exact commits one click away.
             asked = panel.locator(".question > .ask")

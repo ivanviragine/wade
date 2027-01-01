@@ -1,5 +1,6 @@
 // Weigh priorities with an assistant. The conversation opens in the terminal of its own action.
-import {effortsOf, modelEffort, toolIcon, toolNames, tools} from "./ai.js";
+import {effortsOf, modelEffort, toolNames, tools} from "./ai.js";
+import {toolIcon} from "./marks.js";
 import {$, action, area, div, el, field, icon, muted, select, status} from "./dom.js";
 import {jobById} from "./jobs.js";
 import {begin, load} from "./launch.js";

@@ -1,4 +1,5 @@
 // One task, pull request or checkout: where it stands and what comes next.
+import {byTool, tools} from "./ai.js";
 import {request} from "./api.js";
 import {author, likelyCause} from "./brief.js";
 import {failedChecks} from "./checks.js";
@@ -769,7 +770,7 @@ function details(row) {
   const reports = el("details", "", el("summary", "", "Reviews and usage"), history);
   reports.ontoggle = () => { if (reports.open) showReport(row.project, history, d.run_id); };
   return el("section", "panel panel-body", subhead("branch", "Details"),
-    el("dl", "facts", ...named("Recipe", d.recipe), ...named("Stage", sentence(label(d.phase).toUpperCase())),
+    el("dl", "facts", ...named("Recipe", d.recipe), ...named("AI tool", d.tool && byTool(d.tool)), ...named("Stage", sentence(label(d.phase).toUpperCase())),
       ...named("Branch", d.destination_branch + " → " + d.base), ...named("Commit", short(d.head)),
       ...named("Folder", row.location.path)), takeAway(row.project, row.location.path, d.destination_branch), reports, ...evidence(row));
 }
@@ -800,7 +801,7 @@ function evidence(row) {
   if (row.events.length) {
     found.push(el("details","",el("summary","",countOf(row.events.length, "activity record")),
       ...row.events.map(e => div("entry",
-        el("strong","",clock(e.at) + " · " + e.source + " · " + label(e.kind)),
+        el("strong","",clock(e.at) + " · ", ...tools[e.source] ? [byTool(e.source)] : [e.source], " · " + label(e.kind)),
         muted([...e.paths, e.pr && "PR #" + e.pr, e.partial && "partial"].filter(Boolean).join(" · "))))));
   }
   return found;
@@ -1062,7 +1063,8 @@ async function attach(control, row) {
   const {project, id: session} = control;
   const run = row.delivery.run_id;
   const waiting = el("p", "", "Checking the live terminal…");
-  $("#terminal-title").textContent = project + "  /  " + row.location.branch;
+  $("#terminal-title").replaceChildren(...row.delivery.tool ? [byTool(row.delivery.tool), " · "] : [],
+    project + "  /  " + row.location.branch);
   terminal.dataset.project = project;
   screenPane.replaceChildren(waiting);
   if (!terminal.open) terminal.showModal();

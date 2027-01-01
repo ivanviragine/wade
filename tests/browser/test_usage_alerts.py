@@ -64,6 +64,7 @@ def test_a_level_brings_a_warning_that_leads_to_advice(
         expect(alerts).to_be_hidden()
         level.select_option("80")
         expect(alerts).to_contain_text("Codex is at 96%")
+        expect(alerts.locator(".badge > [data-tool=codex]")).to_have_count(1)
         expect(alerts).to_contain_text("Grok Build and Claude Code have more room.")
         expect(web.locator("progress.amber")).to_have_count(1)
         assert notify.call_args.args[0] == "WADE · Codex is at 96%"

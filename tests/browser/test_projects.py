@@ -630,7 +630,11 @@ def test_the_most_urgent_part_of_shared_work_speaks_for_a_view(repos: None, tab:
             holds = {"lists": False, "holds": True, "commits": []}
             parts = {n: {**holds, "pulls": [p["url"]]} for n, p in zip(names, pulls, strict=True)}
             local = [
-                {"project": name, "delivery": {"pr": pull["key"], "phase": "published"}}
+                {
+                    "project": name,
+                    "events": [],
+                    "delivery": {"pr": pull["key"], "phase": "published"},
+                }
                 for name, pull in zip(names, pulls, strict=True)
             ]
             card["work"] |= {"pulls": pulls, "local": local, "also": [], "parts": parts}

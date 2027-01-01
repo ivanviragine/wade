@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from wade.models.daily import PullFact
 from wade.models.published import PullHealth, ReviewStatus
+from wade.models.recipe import Participant
 from wade.models.run import Attempt, Run
 from wade.models.steps import Step, StepState
 from wade.services.delivery import (
@@ -95,27 +96,30 @@ def _writing(run: Run, *, written: bool, now: StepState) -> list[Step]:
     recipe, plan, test, compared = run.preview.recipe, run.preview.plan, run.test_first, None
     if run.comparison:
         compared = run.comparison.selected
-    stages: list[tuple[str, bool, str]] = []
+    stages: list[tuple[str, bool, str, tuple[Participant, ...]]] = []
     if plan:
-        stages.append(("Plan", True, "Accepted plan"))
+        stages.append(("Plan", True, "Accepted plan", ()))
     elif recipe.planning == "new":
-        stages.append(("Plan", False, summary.person(recipe.planner) if recipe.planner else ""))
+        who = (recipe.planner,) if recipe.planner else ()
+        stages.append(("Plan", False, "".join(map(summary.person, who)), who))
     if recipe.test_writer:
         observed = bool(test and test.observed)
-        stages.append(("Test first", observed, summary.person(recipe.test_writer)))
+        who = (recipe.test_writer,)
+        stages.append(("Test first", observed, summary.person(recipe.test_writer), who))
     if recipe.alternatives:
         pair = " · ".join(summary.person(author) for author in recipe.alternatives)
         chosen = f"Chose {compared}" if compared in ("A", "B") else pair
-        stages.append(("Compare", compared is not None, chosen))
+        stages.append(("Compare", compared is not None, chosen, recipe.alternatives))
     repairs = f"{_count(run.repairs, 'repair')} of {recipe.max_repairs}" if run.repairs else ""
     writer = " · ".join(p for p in (summary.person(recipe.writer), repairs) if p)
-    stages.append(("Write", written, writer))
+    stages.append(("Write", written, writer, (recipe.writer,)))
     steps: list[Step] = []
-    for label, done, detail in stages:
+    for label, done, detail, people in stages:
         state: StepState = "done" if done or written else now
         if state != "done" and any(step.state != "done" for step in steps):
             state = "next"
-        steps.append(Step(label=label, state=state, detail=detail))
+        tools = tuple(dict.fromkeys(person.tool for person in people))
+        steps.append(Step(label=label, state=state, detail=detail, tools=tools))
     return steps
 
 
@@ -130,6 +134,9 @@ def _local(run: Run, *, draft: bool | None = None) -> list[Step]:
     steps = _writing(run, written=written, now=now)
     checks = _checks(run, written=written, now=now)
     review = _review(run, ready=written and checks.state == "done", now=now)
+    reads = run.preview.recipe.implementation_review
+    if reads and reads.reviewer:
+        review = review.model_copy(update={"tools": (reads.reviewer.tool,)})
     steps += [checks, review]
     pr = run.publication.confirmed
     if draft is None and pr:

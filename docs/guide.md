@@ -1633,7 +1633,8 @@ question has changed. `wade resume` can answer the same delivery question.
 
 Each action runs in its own process. **Running** lists them at the top of
 every page, with the ones waiting for you first. Today and Tasks mark the work
-they belong to. An action that ends while you are elsewhere stays there until
+they belong to. The icon beside a task, stage or session shows which AI tool
+does the work. An action that ends while you are elsewhere stays there until
 you open or dismiss it. The coding tool opens in a **Live terminal** inside
 the panel. Click inside the terminal to type or use the arrow keys and Enter.
 When planning with Codex, WADE waits for Plan mode before sending the task.

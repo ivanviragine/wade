@@ -3,6 +3,7 @@ import {request} from "./api.js";
 import {tools} from "./ai.js";
 import {action, div, el, muted, span, tag} from "./dom.js";
 import {ifNeeded, looks, phases, stageIcon, whoIs} from "./graph.js";
+import {toolIcon} from "./marks.js";
 import {go, state} from "./state.js";
 
 // Every launch gets its own checkout, and docs often belong to the review. Neither is a choice.
@@ -10,9 +11,9 @@ const worthShowing = stage => stage.key !== "prepare" && stage.state !== "skippe
   && (stage.key !== "docs" || stage.tools.length > 0);
 
 function step(stage) {
-  const who = stage.tools.map(whoIs).join(" / ");
+  const who = stage.tools.flatMap((name, i) => [i > 0 && " / ", tools[name] && toolIcon(name), whoIs(name)]);
   const node = el("li", "", stageIcon(stage.key), div("", el("strong", "", stage.label),
-    span("outline-who", who && el("b", "", who), stage.note !== "Tool default" && span("", stage.note)),
+    span("outline-who", who.length > 0 && el("b", "", ...who), stage.note !== "Tool default" && span("", stage.note)),
     stage.state === "optional" && tag(ifNeeded(stage))));
   node.dataset.tools = stage.tools.join(" ");
   return node;
@@ -32,7 +33,7 @@ async function room(names, node, warnings, offers) {
       for (const item of node.querySelectorAll('[data-tools~="' + tool + '"]')) {
         item.append(tag(used >= 100 ? "No quota left" : used + "% used", used >= 100 ? "red" : "amber"));
       }
-      warnings.append(div("callout tight", el("strong", "", title), el("p", "", body)));
+      warnings.append(div("callout tight", el("strong", "", toolIcon(tool), title), el("p", "", body)));
     }
   } catch {
     checking.textContent = "Could not check how much quota these tools have left.";

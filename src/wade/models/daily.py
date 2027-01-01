@@ -195,6 +195,7 @@ class DeliveryFact(_Fact):
     run_id: str
     terminal: str | None = Field(None, exclude=True)
     recipe: str
+    tool: str = ""  # Who writes it, by tool ID.
     phase: str
     base: str
     destination_branch: str

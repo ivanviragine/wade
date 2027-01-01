@@ -31,6 +31,7 @@ class UsageAlert(Settings):
 
     key: Key
     at: AwareDatetime | None
+    tool: str
     title: str
     body: str
 
