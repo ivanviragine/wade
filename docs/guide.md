@@ -1137,6 +1137,9 @@ In the cockpit, select **Ask WADE** on any page or press **⌘K** / **Ctrl+K**.
 On desktop, the drawer and the running Ask terminal leave the page beside
 them available. Drag the left edge to resize the drawer. With that edge focused, use the
 arrow keys, Home or End. Phones use the full width.
+An empty question follows the page. A draft keeps the page where you
+started typing. Select **Use current page** to keep the question and
+change its context. **New chat** asks before discarding an unsent question.
 
 Choose Claude Code or Codex, check the folder, and remove any page details
 you don't want to share. **Start terminal** opens a regular session. It uses
@@ -1472,17 +1475,20 @@ up to 200 findings.
 Filter the list by verdict or show unclassified comments. **Select visible**
 and **Clear visible** affect only the rows you see. **Address selected**
 includes selected rows outside the filter. Check the count before continuing.
-Use **J** and **K** to move between visible findings outside text fields.
+When nothing matches, **Show all** reveals the selection before you can
+continue. Use **J** and **K** to move between visible findings outside text fields.
 
-Reloading the same tab restores typed notes, replies and change requests
+Reloading the same tab restores the filter, typed notes, replies and change requests
 when session storage is available. WADE checks the repository, PR, run,
 commit and thread revision before restoring a selection. Check the
 resolution boxes again if you want WADE to resolve threads. Closing the
-tab ends this recovery window.
+tab ends this recovery window. If a thread changes, expand **Unsent note**
+to copy or discard your text while the thread stays unchecked.
 
 For a mapped line, WADE shows nearby code from the local copy of the PR
 commit and links to the exact line on GitHub. **Ask about this comment**
-puts a quote into an editable question. Review it before starting a terminal.
+puts a quote into an editable question. For long comments, choose an excerpt
+of up to 3,000 characters. Check the omission markers before starting a terminal.
 **Details → Reviews and usage** shows historical findings separately.
 For a matching local Magoo receipt, copy the report command and run it in
 the indicated repository.
@@ -1510,8 +1516,10 @@ More work on a draft PR marks it ready after its checks, and the question at
 the start says so. If someone returns the PR to draft while the writer is
 working, WADE asks before marking it ready.
 
-When you leave a new task or plan unfinished, its list shows the destination
-and offers **Resume draft** and **Discard**. Drafts stay in memory in this
+When you leave a new task or plan unfinished, its list shows a preview
+and the destination. If you remove a repository, look under **All repositories**.
+Choosing a destination with another draft asks before switching and keeps
+both drafts. The list offers **Resume draft** and **Discard**. Drafts stay in memory in this
 tab. Switching repositories keeps each draft with its repository. Reloading
 or closing the tab clears the drafts.
 

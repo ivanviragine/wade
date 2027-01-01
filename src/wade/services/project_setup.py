@@ -14,7 +14,12 @@ from crossby.models.ai import AIToolID
 from pydantic import ValidationError
 
 from wade.config.loader import CONFIG_FILENAME, ConfigError
-from wade.config.recipes import DEFAULTS, parse_settings, validate_review_requirements
+from wade.config.recipes import (
+    DEFAULTS,
+    parse_settings,
+    settings_document,
+    validate_review_requirements,
+)
 from wade.git.checkout import checkout_locations, primary_checkout
 from wade.git.delivery import (
     local_default,
@@ -425,7 +430,16 @@ def resolve_target(
             requested = settings.project.base_branch
         reason = "project.base_branch"
     default, base, revision = remote_target(root, requested)
-    content = local if local is not None else project_file(root, revision)
+    committed = project_file(root, revision)
+    if local is not None and committed is not None:
+        try:
+            settings_document(committed)
+        except ConfigError as exc:
+            raise ConfigError(
+                f"Invalid settings on origin/{base}. {exc} "
+                "Commit the version: 3 settings to that branch before delivery."
+            ) from None
+    content = local if local is not None else committed
     if content is None:
         raise ConfigError(
             f"No .wade.yml on origin/{base}. Run wade init or select a configured base."

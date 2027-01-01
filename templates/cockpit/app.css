@@ -670,6 +670,11 @@ summary {font-weight:550; color:var(--teal); padding:3px}
 .feedback-bar .actions,.finding-tools.actions {margin:0; gap:8px 12px}
 .feedback-bar .text-button,.finding-tools .text-button {margin:0; min-height:32px}
 .feedback-bar .feedback-submit {margin-left:auto}
+.feedback-address {display:contents}
+.feedback-address:disabled button {cursor:not-allowed}
+.finding-tools select {width:auto}
+.finding .saved-note {margin:8px 0 8px 26px}
+.saved-note p {white-space:pre-wrap; overflow-wrap:anywhere}
 .feedback-bar .muted:empty,.finding-tools:empty {display:none}
 .feedback-bar select {width:auto; padding:0 6px}
 .finding .finding-tools {margin:6px 0 0 26px; font-size:14px}

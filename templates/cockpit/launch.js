@@ -47,11 +47,21 @@ export function creationDrafts(kind, blank, typed) {
     }
     return current;
   }
+  function summary(draft) {
+    const text = (draft.title || draft.brief || draft.body || draft.text || draft.labels || draft.options || "")
+      .trim().replace(/\s+/g, " ");
+    return text.length > 80 ? text.slice(0, 79) + "…" : text;
+  }
   function choose(draft, project) {
-    if (!draft.project && typed(draft) && ![...drafts].some(other =>
-      other.project === project && visible(other) && typed(other))) {
-      Object.assign(draft, {project, mark:repoMark(project), explicit:true});
-      return draft;
+    if (!draft.project && typed(draft)) {
+      const other = [...drafts].find(item => item !== draft && item.project === project &&
+        visible(item) && !saved(item) && (typed(item) || item.job));
+      if (!other) {
+        Object.assign(draft, {project, mark:repoMark(project), explicit:true});
+        return draft;
+      }
+      if (!window.confirm("Open the existing " + kind + " draft for " + project + "?\n" +
+        summary(other) + "\n\nYour current draft will stay in this tab without a repository.")) return draft;
     }
     const next = open(project);
     next.explicit = true;
@@ -59,14 +69,15 @@ export function creationDrafts(kind, blank, typed) {
   }
   function rows() {
     return [...drafts].filter(draft => (visible(draft) && pending(draft)) || recoverable(draft)).map(draft =>
-      draftRow(kind, visible(draft) ? draft.project : "", () => { current = draft; go("new-" + kind); }, () => drafts.delete(draft)));
+      draftRow(kind, visible(draft) ? draft.project : "", () => { current = draft; go("new-" + kind); }, () => drafts.delete(draft), summary(draft)));
   }
   return {open, choose, rows, remove: draft => drafts.delete(draft)};
 }
 
-export function draftRow(kind, destination, resume, discard) {
+export function draftRow(kind, destination, resume, discard, summary = "") {
   const row = div("panel panel-body between draft-row",
     div("", el("strong", "", (kind === "task" ? "Task" : "Plan") + " draft · " + (destination || "Choose a repository")),
+      summary && div("", summary),
       muted("Only in this tab. Reloading clears this draft.")),
     div("actions", action("secondary", resume, "Resume draft"), action("text-button", () => {
       if (!window.confirm("Discard this " + kind + " draft?")) return;

@@ -1,5 +1,23 @@
 # WADE cockpit tasks
 
+## 2.8.0 candidate follow-up, 31 December 2026
+
+Reproduced on the wheel from `337ec17` with file-only Git remotes, simulated
+review threads and stand-in tools. Covered by delivery and Chromium tests.
+
+- [x] Block preview and launch when the target still has legacy settings,
+  even after upgrading the primary checkout. Identify the branch to upgrade.
+- [x] Follow navigation in an empty Ask composer. Keep a question with its
+  original page until the developer switches.
+- [x] Preview recovered task and plan drafts and confirm a switch to a
+  repository with a draft. Keep both available.
+- [x] Let developers inspect, copy or discard an excluded note without
+  selecting a changed thread.
+- [x] Offer bounded excerpts for long comments and identify omitted text.
+- [x] Confirm before replacing a question or clearing it with New chat.
+- [x] Restore the feedback filter for the same PR and run.
+- [x] Explain empty filters and offer Show all before addressing findings.
+
 ## Developer workflow review, 31 December 2026
 
 Inspected `9ce0f375` in Chromium with disposable repositories, simulated

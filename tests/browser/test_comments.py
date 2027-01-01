@@ -203,3 +203,100 @@ def test_feedback_reload_rechecks_each_thread(
             assert not talk.replies
 
     work_through(monkeypatch, visit)
+
+
+def test_recover_filtered_feedback_without_reselecting_a_changed_thread(
+    site: GitHub, talk: Conversations, asked: Mock, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(site.host, monkeypatch)
+    asked.return_value = said(opinion(1), opinion(2, "push_back"), opinion(3, "decide"))
+
+    def visit(ui: CockpitServer) -> None:
+        with tab(ui) as web:
+            web.get_by_role("button", name="Duplicate retries").first.click()
+            rows = web.locator(".finding")
+            expect(rows).to_have_count(3)
+            filters = web.get_by_label("Filter feedback")
+            filters.select_option("fix")
+            expect(web.locator(".finding:visible")).to_have_count(0)
+            expect(web.locator(".feedback-bar")).to_contain_text("No findings match")
+            address = web.get_by_role("button", name="Address selected")
+            expect(address).to_be_disabled()
+            web.get_by_role("button", name="Show all", exact=True).click()
+            expect(address).to_be_enabled()
+            rows.first.get_by_text("Add a note").click()
+            rows.first.get_by_label("Note for the AI tool").fill("Keep the first retry.")
+            web.get_by_role("button", name="Suggest what to do").click()
+            expect(rows.first.locator(".advice")).to_be_visible()
+            filters.select_option("push_back")
+            talk.items[0]["comments"]["nodes"].append(comment(10))
+            web.reload()
+            expect(filters).to_have_value("push_back")
+            expect(web.locator(".finding:visible")).to_have_count(1)
+            expect(rows.nth(1)).to_be_visible()
+            filters.select_option("all")
+            first = rows.first
+            first.get_by_text("Unsent note", exact=False).click()
+            expect(first).to_contain_text("Keep the first retry.")
+            expect(first.get_by_text("Copy note")).to_be_visible()
+            expect(first.get_by_label("Check case 1")).not_to_be_checked()
+            web.once("dialog", lambda dialog: dialog.accept())
+            first.get_by_text("Discard note").click()
+            web.reload()
+            expect(rows).to_have_count(3)
+            expect(first).not_to_contain_text("Unsent note")
+            expect(first.get_by_label("Check case 1")).not_to_be_checked()
+            assert not talk.replies and not talk.writes
+
+    work_through(monkeypatch, visit)
+
+
+def test_ask_draft_and_page_follow_the_developers_choice(
+    site: GitHub, talk: Conversations, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(site.host, monkeypatch)
+    talk.items[1]["comments"]["nodes"][0]["body"] = "First line\n" + "a" * 3000 + "Last line"
+
+    def visit(ui: CockpitServer) -> None:
+        with tab(ui) as web:
+            web.get_by_role("button", name="Duplicate retries").first.click()
+            rows = web.locator(".finding")
+            ask = "Ask about this comment"
+            second = rows.nth(1)
+            second.get_by_label("Comment excerpt for Ask").select_option("1")
+            second.get_by_text(ask).click()
+            question = web.locator("#chat-question")
+            chips = web.locator("#chat-context")
+            expect(chips).to_contain_text("PR · 107")
+            expect(question).to_have_value(re.compile("Earlier text omitted"))
+            expect(question).to_have_value(re.compile("Last line"))
+            assert "First line" not in question.input_value()
+            question.fill("Keep this question")
+            responses = iter([False, False, True, True])
+            web.on(
+                "dialog", lambda dialog: dialog.accept() if next(responses) else dialog.dismiss()
+            )
+            rows.first.get_by_text(ask).click()
+            expect(question).to_have_value("Keep this question")
+            web.locator("#chat-new").click()
+            expect(question).to_have_value("Keep this question")
+            rows.first.get_by_text(ask).click()
+            expect(question).to_have_value(re.compile("Check case 1"))
+            web.get_by_role("link", name="Today", exact=True).click()
+            expect(web.locator("#chat-welcome")).to_contain_text("Draft for Work")
+            expect(chips).to_contain_text("PR · 107")
+            web.get_by_text("Use current page").click()
+            expect(question).to_have_value(re.compile("Check case 1"))
+            expect(chips).to_contain_text("Page · Today")
+            web.locator("#chat-new").click()
+            expect(question).to_have_value("")
+            web.get_by_role("button", name="Duplicate retries").first.click()
+            expect(chips).to_contain_text("PR · 107")
+            web.get_by_role("link", name="Today", exact=True).click()
+            expect(chips).to_contain_text("Page · Today")
+            expect(chips).not_to_contain_text("PR · 107")
+            expect(chips).not_to_contain_text("repo-wade-42")
+
+    work_through(monkeypatch, visit)

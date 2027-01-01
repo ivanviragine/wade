@@ -52,6 +52,23 @@ export function initChat(context) {
   const removed = new Set();
   let info, choice, at, checkout, options, pointers, session, read, draftMark, draftPage, submitting = false;
   let navigating = Promise.resolve();
+  let draftLocation, lastLocation, explicitScope = false;
+  const locationKey = () => JSON.stringify([location.hash, viewMark()]);
+  const ready = () => dialog.open && !dialog.classList.contains("setting-up") && info && choice;
+  function followPage() {
+    const here = info.repo || context().project;
+    const selected = scope();
+    if (!explicitScope) at = here && (info.repo || selected.kind === "all" || !covers([here], selected))
+      ? {kind:"repo", id:here} : selected;
+    draftMark = draftPage = checkout = null;
+  }
+
+  function useCurrentPage() {
+    explicitScope = false;
+    followPage();
+    toolbar();
+    preview();
+  }
 
   function attached() {
     const current = currentJob();
@@ -84,7 +101,7 @@ export function initChat(context) {
     });
     assistant.setAttribute("aria-label", "Chat assistant");
     const about = info.repo ? select([[info.repo, info.repo]], info.repo, () => {})
-      : viewSelect(at, next => { at = next; draftMark = draftPage = null; checkout = null; preview(); });
+      : viewSelect(at, next => { explicitScope = true; at = next; draftMark = draftPage = null; checkout = null; preview(); });
     about.setAttribute("aria-label", "Chat scope");
     if (!caps.supports_model) choice.model = null;
     if (!effortsOf(caps, choice.model).includes(choice.effort)) choice.effort = null;
@@ -124,15 +141,23 @@ export function initChat(context) {
     note.replaceChildren();
     welcome.replaceChildren();
     chips.replaceChildren();
+    lastLocation = locationKey();
     if (entry.value.trim() && draftMark && draftMark !== viewMark(at)) {
-      welcome.append(muted("The selected repositories changed."), action("secondary", () => {
-        draftMark = draftPage = null;
-        preview();
-      }, "Use the current selection"));
+      welcome.append(muted("The selected repositories changed."),
+        action("secondary", useCurrentPage, "Use the current selection"));
       return;
     }
     draftMark = viewMark(at);
-    const page = draftPage = entry.value.trim() && draftPage || context(at);
+    if (!entry.value.trim() || !draftPage) {
+      draftPage = context(at);
+      draftLocation = lastLocation;
+    }
+    const page = draftPage;
+    if (draftLocation !== lastLocation) {
+      const source = [page.name, page.project, page.pr && "PR #" + page.pr, page.task && "Task " + page.task];
+      welcome.append(div("actions", muted("Draft for " + source.filter(Boolean).join(" · ")),
+        action("secondary", useCurrentPage, "Use current page")));
+    }
     const rows = (page.checkouts || []).filter(row => covers([row.project], at));
     if (rows.length === 1) checkout = rows[0].id;
     const row = rows.find(item => item.id === checkout);
@@ -206,18 +231,14 @@ export function initChat(context) {
     if (matchMedia("(min-width: 1100px)").matches && !document.querySelector("dialog:modal")) dialog.show();
     else dialog.showModal();
     send.disabled = true;
+    info = null;
     note.textContent = "Reading assistants…";
     try {
       info = await request("ask", {action: "read"});
       if (!dialog.open) return;
-      const active = context();
       if (!at || !entry.value.trim()) {
-        draftPage = null;
-        const here = info.repo || active.project;
-        const selected = scope();
-        at = here && (info.repo || selected.kind === "all" || !covers([here], selected))
-          ? {kind: "repo", id: here} : selected;
-        checkout = null;
+        explicitScope = false;
+        followPage();
       }
       if (!choice || !info.chat_tools.includes(choice.tool)) {
         choose(info.chat_tools.includes(info.settings.default?.tool) ? info.settings.default.tool : info.chat_tools[0]);
@@ -233,25 +254,31 @@ export function initChat(context) {
   }
 
   const openWith = text => {
-    if (!entry.value.trim()) { at = null; draftMark = null; entry.value = text; }
+    if (!entry.value.trim()) { at = draftPage = draftMark = null; entry.value = text; }
     open();
   };
   openWith.comment = async (text, project) => {
-    if (entry.value.trim() || submitting) {
+    if (submitting) return;
+    if (entry.value.trim() && !window.confirm("Replace your unsent question with this comment? Cancel to keep your draft.")) {
       await open();
-      note.textContent = "Your draft is still here. Start a new chat before adding this comment.";
       entry.focus();
       return;
     }
+    explicitScope = false;
+    draftLocation = locationKey();
     at = {kind:"repo", id:project};
     draftMark = viewMark(at);
     draftPage = context(at);
     checkout = null;
     entry.value = text;
-    if (dialog.open) { toolbar(); await preview(); entry.focus(); }
+    if (ready()) { toolbar(); await preview(); entry.focus(); }
     else await open();
   };
   openWith.page = () => {
+    if (ready() && (lastLocation !== locationKey() || draftMark !== viewMark(at))) {
+      if (!entry.value.trim()) { followPage(); toolbar(); }
+      preview();
+    }
     if (!attached()?.live) return;
     const page = context();
     const row = page.checkouts?.length === 1 ? page.checkouts[0] : null;
@@ -262,7 +289,15 @@ export function initChat(context) {
   };
   $("#chat-close").onclick = () => dialog.close();
   $("#chat-close").replaceChildren(icon("close"));
-  $("#chat-new").onclick = () => { removed.clear(); entry.value = ""; checkout = null; preview(); };
+  $("#chat-new").onclick = () => {
+    if (!ready() || submitting || (entry.value.trim() && !window.confirm("Discard your unsent question and start a new chat?"))) return;
+    removed.clear();
+    entry.value = "";
+    useCurrentPage();
+  };
+  entry.oninput = () => {
+    if (ready() && !entry.value.trim() && draftLocation !== locationKey()) useCurrentPage();
+  };
   $(".chat-foot").textContent = "The terminal uses your assistant’s normal tools and permissions. Start without a question to wait for input.";
   send.onclick = start;
   entry.onkeydown = event => {

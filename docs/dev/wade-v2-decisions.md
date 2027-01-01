@@ -1581,3 +1581,23 @@ when an open PR asks a team. Compare team node IDs in memory and keep the
 result as a display flag. Prefer a direct request over a team request,
 then a follow-up on a different head. The existing preview, delivery and
 merge checks still require their own evidence.
+
+## Check target compatibility before applying local delivery preferences
+
+Read the settings blob at the selected remote revision. A local configuration
+can supply the rules for the author's work, including when the target has
+no file. If the target carries a file, require the current schema before
+using local rules. A legacy target needs its own committed upgrade. External
+PRs continue to use the target's complete configuration.
+
+## Bind unsent work to its context
+
+Keep the verdict filter with the PR and run in tab storage. It changes
+visibility only. Recheck selections and leave changed threads unchecked
+even when a typed note is still available. Keep new task and plan text
+in memory and confirm a switch to an occupied destination.
+
+An empty Ask composer follows page navigation. A question stays with its
+original context until the developer switches. The terminal continues to
+own its working directory. Quote one bounded excerpt at a time and mark
+omissions in the editable text.
