@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.8.2](https://github.com/ivanviragine/wade/compare/v2.8.1...v2.8.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* **cockpit:** keep feedback headings visible during keyboard navigation ([#728](https://github.com/ivanviragine/wade/issues/728)) ([cf8c656](https://github.com/ivanviragine/wade/commit/cf8c656b614c7177b7369813bf2fbdf2a3884463))
+
 ## [2.8.1](https://github.com/ivanviragine/wade/compare/v2.8.0...v2.8.1) (2027-01-01)
 
 

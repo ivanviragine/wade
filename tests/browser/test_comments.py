@@ -338,3 +338,50 @@ def test_ask_opens_long_excerpts_at_the_question_with_a_visible_notice(
             assert not talk.replies and not talk.writes
 
     work_through(monkeypatch, visit)
+
+
+def test_feedback_keys_keep_the_heading_above_the_sticky_bar(
+    site: GitHub, talk: Conversations, asked: Mock, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(site.host, monkeypatch)
+    talk.items.extend(point(n) for n in range(4, 10))
+    verdicts = ("fix", "push_back", "decide")
+    asked.return_value = said(*(opinion(n, verdicts[(n - 1) % 3]) for n in range(1, 10)))
+
+    def visit(ui: CockpitServer) -> None:
+        with tab(ui) as web:
+            web.get_by_role("button", name="Duplicate retries").first.click()
+            rows = web.locator(".finding")
+            expect(rows).to_have_count(9)
+            web.get_by_role("button", name="Suggest what to do").click()
+            fifth = rows.nth(4)
+            expect(fifth.get_by_label("Your reply")).to_have_value("Do it.")
+            bar = web.locator(".feedback-bar")
+            heading = fifth.locator(":scope > label").first
+            checkbox = fifth.get_by_label("Check case 5")
+            web.set_viewport_size({"width": 844, "height": 390})
+            for start, key in [(3, "j"), (5, "k")]:
+                rows.nth(start).focus()
+                web.keyboard.press(key)
+                expect(fifth).to_be_focused()
+                expect(checkbox).not_to_be_checked()
+                top = bar.evaluate("n => n.getBoundingClientRect().top")
+                assert fifth.evaluate("n => n.offsetHeight") > top
+                assert heading.evaluate("n => n.getBoundingClientRect().top") >= 0
+                assert heading.evaluate("n => n.getBoundingClientRect().bottom") <= top
+                expect(checkbox).to_be_in_viewport(ratio=1)
+
+            # Recompute the available space after resizing and skip hidden findings.
+            web.set_viewport_size({"width": 1280, "height": 900})
+            web.get_by_label("Filter feedback").select_option("push_back")
+            rows.nth(1).focus()
+            web.keyboard.press("j")
+            expect(fifth).to_be_focused()
+            bounds = fifth.evaluate("n => n.getBoundingClientRect().toJSON()")
+            top = bar.evaluate("n => n.getBoundingClientRect().top")
+            assert bounds["top"] > 0
+            assert bounds["bottom"] < top
+            assert abs(bounds["top"] - (top - bounds["bottom"])) < 2
+
+    work_through(monkeypatch, visit)
