@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.8.0](https://github.com/ivanviragine/wade/compare/v2.7.0...v2.8.0) (2027-01-01)
+
+
+### Features
+
+* **cockpit:** recover feedback, show review evidence and keep Ask beside the work ([#722](https://github.com/ivanviragine/wade/issues/722)) ([8fd1503](https://github.com/ivanviragine/wade/commit/8fd15031255b3a59e342cef59ea96f86ba59b213))
+* find work faster and recover unfinished tasks and plans ([#721](https://github.com/ivanviragine/wade/issues/721)) ([31c8d7c](https://github.com/ivanviragine/wade/commit/31c8d7c47c465be9980a8cf0ab5335d83e9494b4))
+
+
+### Bug Fixes
+
+* block legacy delivery targets and preserve cockpit drafts and feedback context ([#723](https://github.com/ivanviragine/wade/issues/723)) ([e6dd74d](https://github.com/ivanviragine/wade/commit/e6dd74d4edf488376f015441632b4acb25ae0847))
+* preserve job answers and clarify launch, terminal and PR status ([#720](https://github.com/ivanviragine/wade/issues/720)) ([84b816f](https://github.com/ivanviragine/wade/commit/84b816f3fe72c1aa9cdd8d0e8604d7058be43c3d))
+
+
+### Performance Improvements
+
+* reduce repeated Git reads and parallelize WADE CI ([#718](https://github.com/ivanviragine/wade/issues/718)) ([9ce0f37](https://github.com/ivanviragine/wade/commit/9ce0f3755531f3fac98dd7df58beb494bedf46ad))
+
 ## [2.7.0](https://github.com/ivanviragine/wade/compare/v2.6.0...v2.7.0) (2026-12-31)
 
 
