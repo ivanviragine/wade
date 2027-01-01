@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.10.1](https://github.com/ivanviragine/wade/compare/v2.10.0...v2.10.1) (2027-01-01)
+
+
+### Documentation
+
+* lead the README with what WADE does for you ([#734](https://github.com/ivanviragine/wade/issues/734)) ([c05517d](https://github.com/ivanviragine/wade/commit/c05517dce3a6cad44dd4dde3c3f1b03f9dcddbf3))
+
 ## [2.10.0](https://github.com/ivanviragine/wade/compare/v2.9.0...v2.10.0) (2027-01-01)
 
 
