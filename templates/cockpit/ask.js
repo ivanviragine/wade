@@ -1,5 +1,5 @@
 // Weigh priorities with an assistant. The conversation opens in the terminal of its own action.
-import {effortsOf, modelEffort, toolNames, tools} from "./ai.js";
+import {effortsOf, modelEffort, toolIcon, toolNames, tools} from "./ai.js";
 import {$, action, area, div, el, field, icon, muted, select, status} from "./dom.js";
 import {jobById} from "./jobs.js";
 import {begin, load} from "./launch.js";
@@ -82,7 +82,7 @@ function draw({settings, repo}) {
     const [models, efforts] = modelEffort(can, choice, keep, {model: "Model ID", effort: "Effort"});
     model.replaceChildren(field("Model ID", models));
     effort.replaceChildren(field("Effort", efforts));
-    summary.textContent = "Assistant · " + (tools[choice.tool] || choice.tool);
+    summary.replaceChildren(toolIcon(choice.tool), "Assistant · " + (tools[choice.tool] || choice.tool));
   };
   // A model or effort belongs to its tool, so another tool starts from its own defaults.
   const picker = select(Object.entries(toolNames(settings.tools)), choice.tool, tool => {

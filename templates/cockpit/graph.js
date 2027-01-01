@@ -1,6 +1,6 @@
 // A recipe drawn as a graph. WADE names the stages and the ways back, the styles place the nodes,
 // and the edges follow them. Nothing here decides what runs.
-import {tools} from "./ai.js";
+import {toolIcon, tools} from "./ai.js";
 import {action, div, el, icon, span, tag} from "./dom.js";
 
 export const looks = {
@@ -147,7 +147,7 @@ export function createGraph(choose) {
         card.replaceChildren(
           span("node-head", stageIcon(stage.key), el("strong", "", stage.label), span("sr", ". ")),
           ...stage.tools.length || stage.note ? [span("node-who",
-            ...stage.tools.map(name => span("node-tool", whoIs(name))),
+            ...stage.tools.map(name => span("node-tool", tools[name] && toolIcon(name), whoIs(name))),
             stage.note && span("node-note", stage.note))] : [],
           ...facts.length ? [span("node-facts", ...facts)] : [],
           ...stage.routes.filter(route => route.to && returns(stage.key, route.to)).map(route =>

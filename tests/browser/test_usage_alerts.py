@@ -53,6 +53,13 @@ def test_a_level_brings_a_warning_that_leads_to_advice(
         web.get_by_role("button", name="Usage", exact=True).click()
         level = web.get_by_label("Tell me when a limit reaches")
         expect(level).to_have_value("")
+        marks = web.locator(".account-grid h3 > .ai-tool-icon")
+        expect(marks).to_have_count(3)
+        assert marks.evaluate_all("all => all.map(mark => mark.dataset.tool)") == [
+            "claude",
+            "codex",
+            "grok",
+        ]
         alerts = web.get_by_role("region", name="AI account limits")
         expect(alerts).to_be_hidden()
         level.select_option("80")

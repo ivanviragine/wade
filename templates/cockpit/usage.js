@@ -1,4 +1,5 @@
 // Delivery history, tool usage and account limits.
+import {toolIcon} from "./ai.js";
 import {request} from "./api.js";
 import {action, copyButton, countOf, div, el, field, group, icon, label, muted, select, span, subhead, tag, when} from "./dom.js";
 import {poll} from "./jobs.js";
@@ -209,6 +210,7 @@ function accountReadings({readings}) {
     const row = group(account.tool, muted([account.plan, status, account.observed_at && when(account.observed_at)]
       .filter(Boolean).join(" · ")), ...account.windows.map(accountWindow));
     if (account.paid_cents != null) row.append(muted("Paid usage · $" + (account.paid_cents / 100).toFixed(2)));
+    row.querySelector("h3").prepend(toolIcon(account.tool_id));
     rows.append(row);
   }
   if (missing.length) rows.append(el("details", "", el("summary", "", "Tools not installed"), muted(missing.join(", "))));

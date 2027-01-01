@@ -235,6 +235,7 @@ def accounts(readings: Readings) -> Accounts:
         readings=tuple(
             AccountReading(
                 tool=account_usage.usage_tool_name(tool),
+                tool_id=tool.value,
                 status=reading.status,
                 observed_at=reading.observed_at,
                 plan=reading.plan,

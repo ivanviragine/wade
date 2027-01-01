@@ -306,6 +306,7 @@ class AccountWindow(Settings):
 
 class AccountReading(Settings):
     tool: str
+    tool_id: str
     status: UsageStatus
     observed_at: AwareDatetime | None
     plan: str | None
