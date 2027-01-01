@@ -10,7 +10,7 @@ when changes reach `main`. For a combined change, bring the branch up to
 date with `main` first. Preserve the latest release metadata and use a
 [breaking commit](#versions-and-compatibility) for incompatible changes.
 
-Check the [installation instructions](../../README.md#installation) against
+Check the [installation instructions](../setup.md) against
 clean installs of the candidate wheel and source archive. The README also
 serves as the PyPI description. Use links that work outside the checkout.
 Exercise the [release scenarios](testing.md#validate-the-release-candidate)

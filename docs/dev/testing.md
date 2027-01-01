@@ -126,12 +126,12 @@ out="$(mktemp -d)"
 ./scripts/check-package.sh --out-dir "$out"
 ```
 
-Compare the [installation guide](../../README.md#installation) with the
+Compare the [installation guide](../setup.md) with the
 installed CLI. Check the README in the wheel's `METADATA` and the source
 archive's `PKG-INFO`. Render it as Markdown and follow the links from
 outside the repository.
 
-For a [v1 upgrade](../../README.md#upgrade-from-v1), use a disposable
+For a [v1 upgrade](../upgrading.md), use a disposable
 project. Verify that a v1 file on the target branch blocks delivery even
 after the new local file passes `wade check-config`. Commit the v3 settings
 to the fixture's target branch and repeat the preview. With no base
