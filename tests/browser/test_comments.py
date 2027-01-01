@@ -300,3 +300,41 @@ def test_ask_draft_and_page_follow_the_developers_choice(
             expect(chips).not_to_contain_text("repo-wade-42")
 
     work_through(monkeypatch, visit)
+
+
+def test_ask_opens_long_excerpts_at_the_question_with_a_visible_notice(
+    site: GitHub, talk: Conversations, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(site.host, monkeypatch)
+    talk.items[1]["comments"]["nodes"][0]["body"] = "First line\n" + "word " * 718 + "\nFinal line"
+
+    def visit(ui: CockpitServer) -> None:
+        with tab(ui) as web:
+            web.set_viewport_size({"width": 1280, "height": 800})
+            web.get_by_role("button", name="Duplicate retries").first.click()
+            row = web.locator(".finding").nth(1)
+            ask = row.get_by_text("Ask about this comment")
+            question = web.locator("#chat-question")
+            notice = web.locator("#chat-excerpt")
+            for part, omitted, line in [(2, "Earlier", "Final line"), (1, "Later", "First line")]:
+                row.get_by_label("Comment excerpt for Ask").select_option(str(part - 1))
+                if part == 1:
+                    web.once("dialog", lambda dialog: dialog.accept())
+                ask.click()
+                expect(web.locator("#chat-send")).to_be_enabled()
+                expect(question).to_be_focused()
+                expect(question).to_have_value(re.compile(line))
+                expect(question).to_have_value(re.compile(omitted + " text omitted"))
+                assert question.evaluate("n => n.scrollHeight > n.clientHeight")
+                assert question.evaluate("n => n.scrollTop") == 0
+                expect(notice).to_have_text(f"Excerpt {part} of 2 · {omitted} text omitted")
+                expect(notice).to_be_in_viewport()
+                question.evaluate("n => n.scrollTop = n.scrollHeight")
+                assert question.evaluate("n => n.scrollTop") > 0
+                expect(notice).to_be_in_viewport()
+            question.fill("My replacement question")
+            expect(notice).to_be_hidden()
+            assert not talk.replies and not talk.writes
+
+    work_through(monkeypatch, visit)

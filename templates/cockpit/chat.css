@@ -63,6 +63,8 @@
 #chat-send {min-height:34px; margin-left:auto}
 #chat-send:disabled,#chat button:disabled {cursor:default}
 #chat-question {display:block; resize:none; width:100%; padding:10px 1px; line-height:1.5; outline:0; min-height:66px; max-height:21dvh; field-sizing:content}
+#chat-excerpt:empty {display:none}
+#chat-excerpt {margin-top:8px; font-size:13px; font-weight:600; color:var(--teal)}
 #chat-question::placeholder {color:var(--muted)}
 #chat-context {display:flex; min-width:0; flex-wrap:wrap; gap:5px}
 #chat-context select {max-width:100%; min-width:0}

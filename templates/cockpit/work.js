@@ -319,14 +319,17 @@ function replyForm(item, kept, post) {
 function quoteComment(text, where, ask) {
   const parts = text.match(/[\s\S]{1,3000}/gu) || [""];
   let index = 0;
+  const label = i => "Excerpt " + (i + 1) + " of " + parts.length;
   const picker = parts.length > 1 && select(parts.map((_, i) =>
-    [String(i), "Excerpt " + (i + 1) + " of " + parts.length]), "0", value => { index = Number(value); });
+    [String(i), label(i)]), "0", value => { index = Number(value); });
   if (picker) picker.setAttribute("aria-label", "Comment excerpt for Ask");
   const quote = action("text-button", () => {
     const lines = parts[index].split("\n").map(line => "> " + line);
     if (index) lines.unshift("[Earlier text omitted]");
     if (index < parts.length - 1) lines.push("[Later text omitted]");
-    ask("How should I address this review comment?\n\n" + where + "\n" + lines.join("\n"));
+    const omitted = !index ? "Later" : index === parts.length - 1 ? "Earlier" : "Earlier and later";
+    const notice = picker ? label(index) + " · " + omitted + " text omitted" : "";
+    ask("How should I address this review comment?\n\n" + where + "\n" + lines.join("\n"), notice);
   }, "Ask about this comment");
   return picker ? div("actions", muted("Only the selected excerpt will be quoted."), picker, quote) : quote;
 }
@@ -666,7 +669,7 @@ function guide(card, row, options, ask) {
     const key = follow.map(c => c.id).join();
     if (key !== shown) {
       shown = key;
-      extra.replaceChildren(...follow.map(c => forms[c.kind](card, row, c, text => ask.comment(text, row.project))));
+      extra.replaceChildren(...follow.map(c => forms[c.kind](card, row, c, (text, notice) => ask.comment(text, row.project, notice))));
     }
     // The same list again would close a file that someone is reading.
     const now = JSON.stringify([latest.files, latest.more_files]);

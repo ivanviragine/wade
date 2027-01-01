@@ -1488,7 +1488,9 @@ to copy or discard your text while the thread stays unchecked.
 For a mapped line, WADE shows nearby code from the local copy of the PR
 commit and links to the exact line on GitHub. **Ask about this comment**
 puts a quote into an editable question. For long comments, choose an excerpt
-of up to 3,000 characters. Check the omission markers before starting a terminal.
+of up to 3,000 characters. Ask opens at the start of the question and shows
+the excerpt number and omitted portions above it. The notice clears when
+you edit the question. Check the markers in the quote before starting a terminal.
 **Details → Reviews and usage** shows historical findings separately.
 For a matching local Magoo receipt, copy the report command and run it in
 the indicated repository.

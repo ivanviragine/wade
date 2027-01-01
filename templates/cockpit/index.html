@@ -110,7 +110,8 @@
       <div id="chat-status" role="status"></div>
       <div class="composer">
         <div id="chat-context"></div>
-        <textarea id="chat-question" rows="2" aria-label="Message WADE" placeholder="Ask a question, or start an empty session…" autofocus></textarea>
+        <div id="chat-excerpt" role="status"></div>
+        <textarea id="chat-question" aria-describedby="chat-excerpt" rows="2" aria-label="Message WADE" placeholder="Ask a question, or start an empty session…" autofocus></textarea>
         <div class="between">
           <button id="chat-send" class="primary" type="button">Start terminal</button>
         </div>
