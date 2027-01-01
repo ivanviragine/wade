@@ -3,7 +3,7 @@ import {request} from "./api.js";
 import {tools} from "./ai.js";
 import {action, div, el, muted, span, tag} from "./dom.js";
 import {ifNeeded, looks, phases, stageIcon, whoIs} from "./graph.js";
-import {toolIcon} from "./marks.js";
+import {toolIcon} from "./icons.js";
 import {go, state} from "./state.js";
 
 // Every launch gets its own checkout, and docs often belong to the review. Neither is a choice.

@@ -1,7 +1,7 @@
 // The recipe builder. WADE resolves every draft and names its stages, so this page never guesses what runs.
 import {toolNames, tools} from "./ai.js";
 import {action, combo, copyButton, div, el, factList, icon, muted, span, tag} from "./dom.js";
-import {toolIcon} from "./marks.js";
+import {toolIcon} from "./icons.js";
 import {createGraph, ifNeeded, stageIcon} from "./graph.js";
 import {taskPicker} from "./launch.js";
 

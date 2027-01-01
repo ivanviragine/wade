@@ -4,7 +4,7 @@ import {request} from "./api.js";
 import {askWade} from "./ask.js";
 import {headsUp, here, often, tell} from "./brief.js";
 import {action, div, el, icon, muted, select, span, status, subhead, tag, textField} from "./dom.js";
-import {toolIcon} from "./marks.js";
+import {toolIcon} from "./icons.js";
 import {load} from "./launch.js";
 import {groups, groupOf, repositories, state, viewMark, viewName} from "./state.js";
 

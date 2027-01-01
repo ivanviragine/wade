@@ -1,7 +1,7 @@
 // Keep drafts in this tab. Only changed keys go to WADE's configuration service.
 import {modelEffort, toolNames, tools} from "./ai.js";
 import {combo} from "./dom.js";
-import {toolIcon} from "./marks.js";
+import {toolIcon} from "./icons.js";
 import {createRecipes} from "./recipes.js";
 import {nothingHere} from "./scope.js";
 import {covers, everything, go, repoMark, viewMark, viewName} from "./state.js";

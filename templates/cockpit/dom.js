@@ -1,5 +1,5 @@
 // Shared building blocks. Every value from WADE, a provider or a file is plain text.
-import {toolIcon} from "./marks.js";
+import {toolIcon} from "./icons.js";
 
 export const $ = selector => document.querySelector(selector);
 

@@ -2,7 +2,7 @@
 import {tools as names} from "./ai.js";
 import {request} from "./api.js";
 import {action, clock, div, el, icon, span, subhead} from "./dom.js";
-import {toolIcon} from "./marks.js";
+import {toolIcon} from "./icons.js";
 import {belongs, news, openJob} from "./jobs.js";
 import {cardFor, covers, everything, go, repoMark, state, viewed} from "./state.js";
 

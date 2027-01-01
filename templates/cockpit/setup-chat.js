@@ -1,7 +1,7 @@
 // One fresh conversation in the normal resizable Ask WADE sheet. Keep its draft and transcript
 // separate from everyday chat. Only the editor reads credentials or requests a settings job.
 import {tools} from "./ai.js";
-import {toolIcon} from "./marks.js";
+import {toolIcon} from "./icons.js";
 import {request} from "./api.js";
 import {$, action, copyButton, div, el, icon, muted, span, tag} from "./dom.js";
 import {follow} from "./jobs.js";

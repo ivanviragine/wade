@@ -1,6 +1,6 @@
 // Every choice of an AI tool, model and effort, on every page. The catalog comes from WADE.
 import {combo, div, select, span} from "./dom.js";
-import {toolIcon} from "./marks.js";
+import {toolIcon} from "./icons.js";
 
 export const tools = {
   "claude":"Claude Code", "codex":"Codex", "copilot":"GitHub Copilot", "cursor":"Cursor",

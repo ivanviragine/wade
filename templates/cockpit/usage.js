@@ -1,6 +1,6 @@
 // Delivery history, tool usage and account limits.
 import {tools} from "./ai.js";
-import {toolIcon} from "./marks.js";
+import {toolIcon} from "./icons.js";
 import {request} from "./api.js";
 import {action, copyButton, countOf, div, el, field, group, icon, label, muted, select, span, subhead, tag, when} from "./dom.js";
 import {poll} from "./jobs.js";

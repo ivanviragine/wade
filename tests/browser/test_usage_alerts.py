@@ -55,11 +55,8 @@ def test_a_level_brings_a_warning_that_leads_to_advice(
         expect(level).to_have_value("")
         marks = web.locator(".account-grid h3 > .ai-tool-icon")
         expect(marks).to_have_count(3)
-        assert marks.evaluate_all("all => all.map(mark => mark.dataset.tool)") == [
-            "claude",
-            "codex",
-            "grok",
-        ]
+        for place, tool in enumerate(("claude", "codex", "grok")):
+            expect(marks.nth(place)).to_have_attribute("data-tool", tool)
         alerts = web.get_by_role("region", name="AI account limits")
         expect(alerts).to_be_hidden()
         level.select_option("80")

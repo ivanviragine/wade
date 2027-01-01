@@ -96,7 +96,6 @@ _ASSETS = {
             "graph",
             "jobs",
             "launch",
-            "marks",
             "outline",
             "pick",
             "projects",
@@ -203,6 +202,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.assets = {
             route: ((root / name).read_bytes(), mime) for route, (name, mime) in _ASSETS.items()
         }
+        self.assets["/icons.js"] = (api.icons_script(), "text/javascript")
         super().__init__(("127.0.0.1", 0), _Request)
         self.host = f"127.0.0.1:{self.server_port}"
         self.origin = "http://" + self.host

@@ -1,7 +1,7 @@
 // Warnings about AI account limits. They stay above every page until dismissed or reset.
 import {request} from "./api.js";
 import {$, action, div, el, icon, span} from "./dom.js";
-import {toolIcon} from "./marks.js";
+import {toolIcon} from "./icons.js";
 
 const banner = $("#alerts");
 const dismissed = new Set(); // Each holds one warning. A later one about the same limit shows again.
