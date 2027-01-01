@@ -55,6 +55,7 @@ from wade.services import (
     job_alerts,
     job_views,
     jobs,
+    linked_sessions,
     page_settings,
     personal,
     registration,
@@ -100,6 +101,7 @@ _ASSETS = {
             "pick",
             "projects",
             "scope",
+            "sessions",
             "ask",
             "place",
             "plans",
@@ -132,6 +134,7 @@ _WORK = (
     "/api/comments",
     "/api/reviews",
     "/api/read",
+    "/api/sessions",
 )
 _LIMITS = {
     "/api/today": 64 * 1024,
@@ -156,6 +159,7 @@ _LIMITS = {
     "/api/alerts": 4096,
     "/api/check": 4096,
     "/api/reviews": 4096,
+    "/api/sessions": 16 * 1024,
     "/api/comments": 64 * 1024,  # A long reply, escaped.
     "/api/calendar": 64 * 1024,
     "/api/chat": 2 * 1024 * 1024,  # Eight exchanges and one draft, including JSON escaping.
@@ -359,6 +363,10 @@ class CockpitServer(ThreadingHTTPServer):
             result = cockpit_tasks.respond(repo, offered, body, offline=offline)
         elif path == "/api/ask":
             result = cockpit_ask.respond(repo, body, offline=offline)
+        elif path == "/api/sessions":
+            if not self.attended:
+                raise ConfigError("Run wade ui in your own terminal to see AI sessions.")
+            result = linked_sessions.respond(self.view, body)
         elif path == "/api/calendar":
             result = cockpit_calendar.respond(body, offline=offline)
         elif path == "/api/read":

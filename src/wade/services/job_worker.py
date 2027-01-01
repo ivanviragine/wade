@@ -21,6 +21,7 @@ from wade.services import (
     cockpit_settings,
     cockpit_tasks,
     jobs,
+    linked_sessions,
     new_repositories,
 )
 from wade.services.project_setup import SETUP_ERRORS
@@ -41,6 +42,8 @@ def perform(job: Job) -> None:
             job.message = cockpit_calendar.perform(job.request)
         elif isinstance(job.request, AddOperation):
             job.message = new_repositories.perform(job.request)
+        elif job.request.kind == "session":
+            job.message = linked_sessions.perform(job.request)
         elif job.request.kind in ("start", "adopt"):
             job.message = cockpit_launch.perform(job.request)
         else:

@@ -248,6 +248,8 @@ def _tool(job: Job, run: Run | None) -> str | None:
     if isinstance(target, SetupOperation):
         guide = target.request
         return guide.choice.tool if isinstance(guide, GuideSetup) else None
+    if isinstance(target, JobRequest) and target.session:
+        return target.session.tool
     if run:
         busy = (a.participant for a in reversed(run.attempts) if a.outcome == "running")
         if person := next(filter(None, busy), None):

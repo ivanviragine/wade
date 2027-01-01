@@ -215,6 +215,8 @@ def _claims(request: Request) -> set[str]:
             found.add(_start_claim(request.task))
         return found
     found = set()
+    if isinstance(request, JobRequest) and request.session:
+        return {f"session {request.session.folder}"}  # Two tools would edit the same files.
     if request.task:
         # Delivering existing work starts the same task.
         kind = "start" if request.kind == "adopt" else request.kind
@@ -268,10 +270,11 @@ def _covers(job: Job, asked: Request) -> bool:
     if asked.kind in ("start", "adopt"):
         # Its question shows other choices or other changes than the developer picked here.
         return (old.kind, old.choice, old.source) == (asked.kind, asked.choice, asked.source)
-    return (old.kind, old.follow_up, old.recipient) == (
+    return (old.kind, old.follow_up, old.recipient, old.session) == (
         asked.kind,
         asked.follow_up,
         asked.recipient,
+        asked.session,
     )
 
 

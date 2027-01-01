@@ -37,7 +37,7 @@ from wade.models.cockpit import (
     Usage,
     UsageEntry,
 )
-from wade.models.daily import Action, Daily, Work
+from wade.models.daily import Action, Daily, LocalWork, Work
 from wade.models.outcomes import Execution
 from wade.models.published import PullHealth, ReviewStatus
 from wade.models.reading import FailedChecks, OpenFolder, Patches, ReadChecks, ReadFile
@@ -466,6 +466,24 @@ def _folder(view: Overview, project: Registration, folder: str | None) -> Path:
                 if personal.visible_worktree(project, place):
                     return place.path
                 break
+    raise personal.PersonalError("Refresh this work first.")
+
+
+def listed_checkout(
+    view: Overview, alias: str, folder: str, branch: str | None
+) -> tuple[Registration, Work, LocalWork]:
+    """The work that this view shows in one checkout, if the rules still allow it."""
+    project = _project(view, alias)
+    for card in view.cards:
+        for row in card.work.local:
+            place, task = row.location, card.work.task
+            if (row.project, str(place.path), place.branch) != (alias, folder, branch):
+                continue
+            rules = personal.exclusions(project)
+            if personal.visible_worktree(project, place) and (
+                not task or associations.permitted(task, rules)
+            ):
+                return project, card.work, row
     raise personal.PersonalError("Refresh this work first.")
 
 

@@ -12,6 +12,7 @@ import {takeAway} from "./editor.js";
 import {away, describe, jobButton, jobsFor, openJob, waits} from "./jobs.js";
 import {adoption, launcher, taskPicker} from "./launch.js";
 import {prose} from "./rich.js";
+import {aiSessions} from "./sessions.js";
 import {apart, covers, deliveredBy, go, localStatus, places, repoMark, seenBy, state, taskRepository, viewName, wholeCard} from "./state.js";
 import {embed} from "./terminal.js";
 import {workFacts} from "./today.js";
@@ -782,7 +783,7 @@ function delivery(card, row, options, ask) {
   return {
     lead: div("stack", asked && el("p", "callout", asked),
       live && div("actions", action("primary", () => attach(live, row), icon("terminal"), live.label)), parts.lead),
-    main: [parts.why, parts.extra, parts.files], rail: details(row),
+    main: [parts.why, parts.extra, parts.files], rail: [aiSessions(row), details(row)],
   };
 }
 
@@ -1018,7 +1019,8 @@ export function workPage(card, ask) {
     ...rows.filter(([row]) => !row.delivery).map(([row, options]) => checkout(card, row, options)),
     ...alone ? pulls : [], delivered.length ? "" : text);
   const rail = el("aside", "rail", taskStatus(work, card.controls), delivered.length ? text : null, !other && beyond,
-    ...alone ? [] : pulls, ...delivered.map(part => part.rail));
+    ...alone ? [] : pulls, ...delivered.flatMap(part => part.rail),
+    ...rows.filter(([row]) => !row.delivery).map(([row]) => aiSessions(row)));
   // The developer's own PR, without a checkout of it on this computer.
   const deliver = card.controls.filter(c => c.kind === "adopt" && c.row == null);
   if (deliver.length) {

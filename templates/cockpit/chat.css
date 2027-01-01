@@ -17,6 +17,12 @@
 .by-tool > .ai-tool-icon {margin-right:5px}
 .reason > .by-tool {margin-left:8px}
 .badge > .ai-tool-icon {width:20px; height:20px}
+
+.ai-session {border-top:1px solid var(--section-line); margin-top:14px; padding-top:14px}
+.ai-session .between {margin-top:0}
+.ai-session .session-id {display:block; margin-top:6px; font-size:12.5px; overflow-wrap:anywhere; user-select:all}
+.ai-session .muted {margin:5px 0 0; font-size:13px}
+.ai-session .actions {margin:10px 0 0}
 #chat-tool-icon .ai-tool-icon {width:20px; height:20px}
 #chat .text-button {margin:0; white-space:nowrap}
 #chat-tools {display:flex; align-items:center; gap:10px; padding:0 var(--side) 15px; border-bottom:1px solid var(--line);

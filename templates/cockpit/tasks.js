@@ -9,6 +9,7 @@ import {assigneeField, assignmentDraft, begin, creationDrafts, hold, launcher, l
 import {swap} from "./place.js";
 import {prose} from "./rich.js";
 import {placeOptions, show} from "./scope.js";
+import {aiSessions} from "./sessions.js";
 import {cardFor, cards, go, inView, localStatus, only, opener, repoMark, repositories, state, taskLinkMark, viewMark} from "./state.js";
 
 const defaults = {filter: "", project: "", status: "", priority: "", due: "", kind: "", sort: "updated"};
@@ -515,7 +516,7 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target,
     ...shownLabels(task.labels).map(labelTag)), url && muted(tracker)),
   div("layout task-layout", el("section", "panel panel-body", subhead("task", "Description"),
     body.trim() ? prose(body) : muted("No description.")),
-  el("aside", "rail", next, assignment && target && assignmentPanel(project, target), delay, needs.length > 0 && el("section", "panel panel-body", subhead("link", "Depends on"),
+  el("aside", "rail", next, ...local.map(aiSessions), assignment && target && assignmentPanel(project, target), delay, needs.length > 0 && el("section", "panel panel-body", subhead("link", "Depends on"),
     ...needs.map(ref => muted(ref))))));
 }
 
