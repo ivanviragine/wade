@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.10.0](https://github.com/ivanviragine/wade/compare/v2.9.0...v2.10.0) (2027-01-01)
+
+
+### Features
+
+* **cockpit:** list a task's AI sessions and continue them from the page ([#730](https://github.com/ivanviragine/wade/issues/730)) ([96f5b0e](https://github.com/ivanviragine/wade/commit/96f5b0e176d346846f5913fd73c42f412f7aed4a))
+
 ## [2.9.0](https://github.com/ivanviragine/wade/compare/v2.8.2...v2.9.0) (2027-01-01)
 
 
