@@ -14,9 +14,18 @@ uv sync --locked --all-extras
 .venv/bin/wade check-config
 ```
 
-Use `.venv/bin/wade` to test this checkout. To try it in another project,
-[activate the environment](README.md#development) first. Personal hooks
-and skills keep the path to the installation used for registration.
+Use `.venv/bin/wade` to test this checkout. To run WADE from source alongside
+an installed release and try it in another project, activate the environment first.
+
+```bash
+source .venv/bin/activate
+wade --version
+wade start --help
+```
+
+Keep the environment active when switching to a test repository. Hooks
+and skills record the installation that registered the checkout. Check
+the paths in the `wade repo add` preview before confirming.
 
 `uv.lock` is tracked for reproducible dependency validation. When adopting a
 Crossby release, update the declaration, lockfile and contract tripwire together;
@@ -54,6 +63,8 @@ Models Layer   →  nothing (leaf)
 Keep the CLI thin and put workflow logic in services. AI tool adapters live
 in [Crossby](https://github.com/ivanviragine/crossby). See the
 [architecture guide](docs/dev/architecture.md) for boundaries.
+The [v2 specification](docs/dev/wade-v2-spec.md), [delivery map](docs/dev/wade-v2-delivery.md)
+and [decision log](docs/dev/wade-v2-decisions.md) explain how v2 was designed and built.
 
 ## Commits
 

@@ -1,6 +1,6 @@
 # WADE user guide
 
-[Installation and commands](../README.md)
+[About WADE](../README.md) · [Set up](setup.md) · [Everyday commands](commands.md)
 
 - [Set up and preview a v2 task](#set-up-and-preview-a-v2-task)
 - [Configure a project in Settings](#configure-a-project-in-settings)
@@ -53,7 +53,7 @@
 In the primary checkout of a new project, choose your coding tool, a check
 that runs in this repository and an existing task ID. This example uses
 Codex, `./scripts/check.sh` and issue 42 on the repository's default branch.
-To target a [shared branch](../README.md#base-branch) instead, add `--base feature/checkout`
+To target a [shared branch](commands.md#base-branch) instead, add `--base feature/checkout`
 to `wade init` after creating that branch on `origin`.
 
 ```bash
@@ -504,9 +504,9 @@ wade implement PAY-142 --recipe feature --use-brief
 ```
 
 Start in a terminal. For an easy task, one confirmation lets WADE create
-an isolated checkout, run the listed setup, open the writer, check and
-review the change, then push and open a ready PR. A GitHub origin with
-write access is required even when the task lives in ClickUp or Markdown.
+an isolated checkout, run the listed setup, open the writer, then check and
+review the change. It asks again before it pushes and opens a ready PR. A
+GitHub origin with write access is required even when the task lives in ClickUp or Markdown.
 A shared branch gets a plain issue reference. A complete fix targeting
 the default branch can close its GitHub issue on merge. The preview shows
 the intended reference.

@@ -1,6 +1,6 @@
 # WADE v2 architecture
 
-Start with the [command guide](../../README.md#commands-you-run),
+Start with the [command guide](../commands.md#commands-you-run),
 [product specification](wade-v2-spec.md) and [implementation decisions](wade-v2-decisions.md).
 Paths below are relative to `src/wade/`.
 
