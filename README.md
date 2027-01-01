@@ -22,14 +22,25 @@ Use one part or all of it. You can track your own work and never hand over a tas
 
 ## Install
 
+[Install all four tools](https://github.com/ivanviragine/crossby/blob/main/docs/install.md#install-the-four-commands-together) · [Copy the suite install prompt](https://github.com/ivanviragine/crossby/blob/main/docs/install.md#install-with-an-assistant) · [AI CLI downloads and sign-in](https://github.com/ivanviragine/crossby/blob/main/docs/install.md#choose-an-ai-cli)
+
+For WADE alone, use **macOS or Linux**, **Python 3.11+**, [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git. Start in a Git checkout. The check leaves your registration, personal skills and hooks unchanged.
+
 ```bash
 uv tool install wade-cli
-cd your-project
-wade repo add .     # shows what it will set up, then asks
-wade ui
+wade repo add . --check-only
 ```
 
-You need **macOS or Linux**, **Python 3.11+**, [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git. Tracking works without an AI tool or a GitHub account. To hand over tasks, add the [GitHub CLI](https://cli.github.com/) and sign in to **one** of Claude Code, Codex or Antigravity CLI. WADE uses your own accounts and quota. [Requirements, sign-in and project setup](https://github.com/ivanviragine/wade/blob/main/docs/setup.md)
+**For local tracking**, review the paths WADE shows before you confirm. Registration can install personal skills for detected coding tools. These commands skip activity hooks and open the dashboard without an AI or GitHub account.
+
+```bash
+wade repo add . --no-hooks
+wade ui --offline
+```
+
+To enable activity hooks later, run `wade repo add . --hooks`. For chat and delivery, start `wade ui` online.
+
+**To hand over a task**, run `wade init --check-only` first. You'll need a GitHub `origin`, an authenticated [GitHub CLI](https://cli.github.com/) and model access for every assigned role. One compatible CLI can cover several roles. Assessment requires Claude Code, Codex or Antigravity CLI. [Delivery requirements and sign-in](https://github.com/ivanviragine/wade/blob/main/docs/setup.md#set-up-a-delivery)
 
 Coming from 1.x? [Finish your open sessions first](#upgrade-from-v1).
 
@@ -37,13 +48,16 @@ Coming from 1.x? [Finish your open sessions first](#upgrade-from-v1).
 <summary>Ask a coding assistant to install WADE</summary>
 
 ```text
-Set up WADE for this project. Check my platform, existing tools and PATH.
-If missing, show the plan and ask before running this command.
-uv tool install wade-cli
-Verify wade --version and check its help for available setup checks.
-If my workflow needs AI, help me choose one supported CLI and show its
-official install command. Let me sign in privately. Ask before changing
-project files, enabling hooks, querying accounts or making model calls.
+Set up WADE for this Git checkout. Check my OS, Git, uv, PATH and existing
+installs. Show the plan and ask before changing anything. If WADE is missing,
+install it with uv tool install wade-cli after approval.
+Run wade --version and wade repo add . --check-only. Tell me which features
+are available and what each missing prerequisite affects.
+For tracking, offer wade repo add . --no-hooks and show the personal skill
+paths before I confirm. Ask separately about hooks. Offer wade ui --offline.
+For delivery, run wade init --check-only and show the official install and
+sign-in steps for missing tools. Let me sign in privately. Ask before
+querying accounts, writing settings or making model calls.
 ```
 
 </details>
@@ -100,7 +114,7 @@ For one day at a time, run `wade standup` or type `/wade:standup` in your AI too
 
 ## WADE inside your AI tool
 
-`wade repo add .` adds a WADE skill and hooks to Claude Code, Codex and Cursor. You keep working the way you do, and WADE notices what matters:
+For a new registration, `wade repo add .` offers personal skills and enables activity hooks by default for detected Claude Code, Codex and Cursor profiles. You keep working the way you do, and WADE notices what matters:
 
 - **While the agent works**, it records which files changed, and your commits and pull requests.
 - **When a PR opens or merges**, it checks the linked task. Your agent can then offer the next step: "PR #107 is open. Move PAY-142 from In Progress to In Review?"
