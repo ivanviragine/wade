@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.8.1](https://github.com/ivanviragine/wade/compare/v2.8.0...v2.8.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **cockpit:** keep long comment excerpt boundaries visible in Ask ([#725](https://github.com/ivanviragine/wade/issues/725)) ([77a937f](https://github.com/ivanviragine/wade/commit/77a937f6de862bc87f1dcd07d04c4322aac16808))
+
 ## [2.8.0](https://github.com/ivanviragine/wade/compare/v2.7.0...v2.8.0) (2027-01-01)
 
 
