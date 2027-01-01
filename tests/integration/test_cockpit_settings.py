@@ -68,6 +68,21 @@ def finish(monkeypatch: pytest.MonkeyPatch) -> Answer:
     return run
 
 
+def test_read_only_prerequisites_in_offline_settings(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    inspect = Mock(return_value=({}, "Only local work available"))
+    monkeypatch.setattr("wade.services.prerequisites.inspect", inspect)
+    with CockpitServer(None, offline=True, quota=None) as ui, browser(ui) as tab:
+        refresh(tab)
+        report = settings(tab, "prerequisites", tool="codex")
+        inspect.assert_called_once_with(project, ai=AIToolID.CODEX)
+        assert "Only local work" in report["summary"] and "offline" in report["summary"]
+        request = {"project": ".", "action": "prerequisites", "accounts": True}
+        assert tab.post("/api/settings", json=request).status_code == 400
+        assert not (project / ".wade.yml").exists() and not personal.registry().projects
+
+
 def test_new_checkout_from_preview_to_personal_registration(
     project: Path, finish: Answer, monkeypatch: pytest.MonkeyPatch
 ) -> None:

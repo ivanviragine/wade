@@ -10,6 +10,7 @@ from typing import Annotated
 
 import typer
 
+from wade.cli.prerequisites import Accounts, CheckJSON, CheckOnly, show_checks
 from wade.cli.scopes import Project, Repo, chosen
 from wade.config.loader import ConfigError
 from wade.models.activity import PersonalChange, PersonalSkills
@@ -58,6 +59,9 @@ def apply_registration(
 def add(
     path: Annotated[Path, typer.Argument(help="Any checkout in the repository.")] = Path("."),
     alias: str | None = typer.Option(None, "--as", help="Short personal name."),
+    check_only: CheckOnly = False,
+    accounts: Accounts = False,
+    as_json: CheckJSON = False,
     hooks: bool | None = typer.Option(
         None, "--hooks/--no-hooks", help="Enable or disable activity hooks for this repository."
     ),
@@ -90,6 +94,7 @@ def add(
     ] = None,
 ) -> None:
     """Review personal setup. Hooks are enabled by default."""
+    show_checks(path, check_only=check_only, accounts=accounts, as_json=as_json)
     with personal_errors():
         change = registration.add(
             path,

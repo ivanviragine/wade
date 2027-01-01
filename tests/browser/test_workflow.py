@@ -829,6 +829,8 @@ def test_guided_setup_before_registration(
 def test_set_up_a_new_checkout_in_settings(
     project: Path, tab: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    inspect = Mock(return_value=({}, "Local tracking available"))
+    monkeypatch.setattr("wade.services.prerequisites.inspect", inspect)
     monkeypatch.setattr(AbstractAITool, "detect_installed", staticmethod(lambda: [AIToolID.CODEX]))
     monkeypatch.setattr(
         jobs,
@@ -844,6 +846,9 @@ def test_set_up_a_new_checkout_in_settings(
             expect(found).to_contain_text("The supported tool installed here")
             expect(found).to_contain_text("No check commands")
             expect(found).to_contain_text("GitHub Issues")
+            web.get_by_role("button", name="Check prerequisites").click()
+            expect(web.get_by_text("Local tracking available", exact=False)).to_be_visible()
+            inspect.assert_called_once_with(project, ai=AIToolID.CODEX)
             checks = web.get_by_label("Code checks", exact=True)
             found.get_by_role("button", name="Add a check").click()
             expect(checks).to_be_focused()

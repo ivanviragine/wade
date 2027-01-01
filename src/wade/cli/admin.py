@@ -10,6 +10,7 @@ from typing import Annotated
 import typer
 from crossby.models.ai import AIToolID
 
+from wade.cli.prerequisites import Accounts, CheckJSON, CheckOnly, show_checks
 from wade.config.loader import find_config_file
 from wade.models.config import ProviderID
 
@@ -26,6 +27,9 @@ def init(
     check: Annotated[
         list[str] | None, typer.Option("--check", help="Repeat for each check command.")
     ] = None,
+    check_only: CheckOnly = False,
+    accounts: Accounts = False,
+    as_json: CheckJSON = False,
     draft: bool = typer.Option(
         False, "--yes", "-y", help="Write a draft without granting approval."
     ),
@@ -34,6 +38,7 @@ def init(
     from wade.services.project_setup import SETUP_ERRORS, propose, save_setup
     from wade.ui.console import literal
 
+    show_checks(Path.cwd(), check_only=check_only, accounts=accounts, as_json=as_json, ai=ai)
     checks = tuple(check or ())
     try:
         setup = propose(

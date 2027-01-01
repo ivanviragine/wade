@@ -6,7 +6,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 import pytest
-from crossby import api
+from crossby import api, prerequisites
 from crossby.ai_tools import AbstractAITool, preflight_plan_session
 from crossby.config.skills import SKILLS_DIR
 from crossby.models.ai import AIToolID, PlanSessionRequest, PlanSessionResult
@@ -18,7 +18,9 @@ from wade.services.delivery import runtime
 
 
 def test_crossby_version_and_skill_root_mapping_contract() -> None:
-    assert version("crossby").startswith("0.97.")
+    assert version("crossby").startswith("0.99.")
+    assert callable(prerequisites.inspect_setup)
+    assert callable(prerequisites.format_setup)
     assert api.EffortLevel.XHIGH in api.model_efforts(AIToolID.ANTIGRAVITY_CLI, "gemini-helium")
     assert SKILLS_DIR == {
         AIToolID.CLAUDE: ".claude/skills",
