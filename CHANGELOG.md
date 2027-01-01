@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.9.0](https://github.com/ivanviragine/wade/compare/v2.8.2...v2.9.0) (2027-01-01)
+
+
+### Features
+
+* show setup prerequisites in WADE and cockpit settings ([#731](https://github.com/ivanviragine/wade/issues/731)) ([f63cfc6](https://github.com/ivanviragine/wade/commit/f63cfc643327b9e185cb3db3bc0437e97d725de3))
+
 ## [2.8.2](https://github.com/ivanviragine/wade/compare/v2.8.1...v2.8.2) (2027-01-01)
 
 
