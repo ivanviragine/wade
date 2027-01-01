@@ -1601,3 +1601,11 @@ An empty Ask composer follows page navigation. A question stays with its
 original context until the developer switches. The terminal continues to
 own its working directory. Quote one bounded excerpt at a time and mark
 omissions in the editable text.
+
+## Show excerpt boundaries before a developer edits a question
+
+Set the caret at the start of a newly inserted long quote before Ask takes
+focus. Show the excerpt number and omitted portions above the scrolling
+field, using the same selection as the quote. Clear this display hint as
+soon as the developer edits or replaces the text. The editable omission
+markers remain part of the question. The hint stays out of the request.

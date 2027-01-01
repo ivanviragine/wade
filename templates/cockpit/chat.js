@@ -43,6 +43,7 @@ export function initChat(context) {
   const dialog = $("#chat");
   resizeChat(dialog);
   const entry = $("#chat-question");
+  const excerpt = $("#chat-excerpt");
   const send = $("#chat-send");
   const note = $("#chat-status");
   const setup = $("#chat-tools");
@@ -215,7 +216,7 @@ export function initChat(context) {
         return;
       }
       session = started;
-      entry.value = "";
+      setQuestion("");
       dialog.close();
       openJob(result.job, true);
     } catch (error) { note.textContent = error.message; }
@@ -253,11 +254,21 @@ export function initChat(context) {
     } catch (error) { note.textContent = error.message; }
   }
 
+  function setQuestion(text, notice = "") {
+    entry.value = text;
+    excerpt.textContent = notice;
+    if (notice) {
+      // Set the caret before focus, including when the drawer is already open.
+      entry.setSelectionRange(0, 0);
+      entry.scrollTop = 0;
+    }
+  }
+
   const openWith = text => {
-    if (!entry.value.trim()) { at = draftPage = draftMark = null; entry.value = text; }
+    if (!entry.value.trim()) { at = draftPage = draftMark = null; setQuestion(text); }
     open();
   };
-  openWith.comment = async (text, project) => {
+  openWith.comment = async (text, project, notice) => {
     if (submitting) return;
     if (entry.value.trim() && !window.confirm("Replace your unsent question with this comment? Cancel to keep your draft.")) {
       await open();
@@ -270,7 +281,7 @@ export function initChat(context) {
     draftMark = viewMark(at);
     draftPage = context(at);
     checkout = null;
-    entry.value = text;
+    setQuestion(text, notice);
     if (ready()) { toolbar(); await preview(); entry.focus(); }
     else await open();
   };
@@ -292,10 +303,11 @@ export function initChat(context) {
   $("#chat-new").onclick = () => {
     if (!ready() || submitting || (entry.value.trim() && !window.confirm("Discard your unsent question and start a new chat?"))) return;
     removed.clear();
-    entry.value = "";
+    setQuestion("");
     useCurrentPage();
   };
   entry.oninput = () => {
+    excerpt.textContent = "";
     if (ready() && !entry.value.trim() && draftLocation !== locationKey()) useCurrentPage();
   };
   $(".chat-foot").textContent = "The terminal uses your assistant’s normal tools and permissions. Start without a question to wait for input.";
