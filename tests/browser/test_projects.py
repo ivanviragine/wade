@@ -938,7 +938,9 @@ def test_an_older_draft_can_be_recovered_after_removal(
         expect(unbound.filter(has_text="blog draft")).to_have_count(1)
         resume = unbound.filter(has_text="api draft").get_by_text("Resume draft")
         resume.click()
-        destination = view.locator(".plan-form").get_by_label("Repository")
+        destination = view.locator(".panel-body.plan-form").get_by_role(
+            "combobox", name="Repository", exact=True
+        )
         expect(destination).to_have_value("")
         web.once("dialog", lambda dialog: dialog.dismiss())
         destination.select_option("web")
