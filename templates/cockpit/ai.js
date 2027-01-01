@@ -1,5 +1,6 @@
 // Every choice of an AI tool, model and effort, on every page. The catalog comes from WADE.
-import {combo, div, select} from "./dom.js";
+import {combo, div, select, span} from "./dom.js";
+import {toolIcon} from "./icons.js";
 
 export const tools = {
   "claude":"Claude Code", "codex":"Codex", "copilot":"GitHub Copilot", "cursor":"Cursor",
@@ -7,29 +8,9 @@ export const tools = {
   "vscode":"VS Code", "grok":"Grok Build",
 };
 
-const toolShapes = new Map(Object.entries({
-  claude: "M8 1.8v12.4M1.8 8h12.4M3.5 3.5l9 9m0-9-9 9",
-  codex: "M1.15-6.3a2.25 2.25 0 0 1 2.25 2.25V.05a2.25 2.25 0 0 1-4.5 0v-4.1a2.25 2.25 0 0 1 2.25-2.25Z",
-}));
+// A tool by its mark and name, in a line of facts.
+export const byTool = id => span("by-tool", toolIcon(id), tools[id] || id);
 
-export function toolIcon(tool) {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("class", "ai-tool-icon");
-  svg.setAttribute("aria-hidden", "true");
-  svg.dataset.tool = tool;
-
-  // Match the Claude Code and Codex marks in Crossby's usage dashboard.
-  const codex = tool === "codex";
-  const shape = toolShapes.get(tool) || "M1.5 2.5h13v11h-13zM4 5.5 6.5 8 4 10.5M8.5 10.5h3";
-  for (let i = 0; i < (codex ? 6 : 1); i++) {
-    const path = document.createElementNS(svg.namespaceURI, "path");
-    path.setAttribute("d", shape);
-    if (codex) path.setAttribute("transform", `translate(8 8) rotate(${i * 60})`);
-    svg.append(path);
-  }
-  return svg;
-}
 const levels = {low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max"};
 
 // Names for a tool selector. `mark` says which of them are installed.

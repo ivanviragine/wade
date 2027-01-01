@@ -1,4 +1,6 @@
 // Delivery history, tool usage and account limits.
+import {tools} from "./ai.js";
+import {toolIcon} from "./icons.js";
 import {request} from "./api.js";
 import {action, copyButton, countOf, div, el, field, group, icon, label, muted, select, span, subhead, tag, when} from "./dom.js";
 import {poll} from "./jobs.js";
@@ -8,6 +10,10 @@ import {modelQuota} from "./today.js";
 
 const dollars = n => n == null ? "Unknown" : "$" + n.toFixed(4);
 
+// An actor is a tool with its model and effort, or a panel of several.
+const actorIcon = actor => Object.hasOwn(tools, actor.split("/")[0]) && toolIcon(actor.split("/")[0]);
+const byActor = (actor, text) => el("p", "muted", actorIcon(actor), text);
+
 function usageEntry(entry) {
   const source = {crossby:"Crossby", local:"Local receipt", missing:"No usage reported"}[entry.source];
   const counters = [
@@ -16,7 +22,7 @@ function usageEntry(entry) {
   ].filter(([, n]) => n != null).map(([name, n]) => n.toLocaleString() + " " + name);
   return div("usage-entry",
     div("between", el("strong", "", label(entry.stage)), tag(label(entry.outcome), entry.outcome === "succeeded" ? "teal" : "")),
-    el("p", "repo", entry.actor),
+    el("p", "repo", actorIcon(entry.actor), entry.actor),
     muted([when(entry.started), source, entry.scope].filter(Boolean).join(" · ")),
     entry.scope && muted([...counters, "Cost " + dollars(entry.reported_usd)].join(" · ")));
 }
@@ -105,7 +111,7 @@ export async function showReport(project, target, id, ask, empty) {
           const notes = [countOf(r.rounds, "round"), r.focused + " focused", r.blockers + " blocking", r.advisory + " advisory"];
           if (r.revised) notes.push("revised");
           return div("entry", div("between", el("strong","",label(r.stage)), tag(r.result)),
-            muted(notes.join(" · ")), ...Object.entries(r.reviewers).map(([actor,state]) => muted(actor + " · " + state)));
+            muted(notes.join(" · ")), ...Object.entries(r.reviewers).map(([actor,state]) => byActor(actor, actor + " · " + state)));
         }));
         for (const review of report.evidence?.[id] || []) {
           const group = el("details", "usage-entry", el("summary", "", "Saved review · " + label(review.stage) +
@@ -209,6 +215,7 @@ function accountReadings({readings}) {
     const row = group(account.tool, muted([account.plan, status, account.observed_at && when(account.observed_at)]
       .filter(Boolean).join(" · ")), ...account.windows.map(accountWindow));
     if (account.paid_cents != null) row.append(muted("Paid usage · $" + (account.paid_cents / 100).toFixed(2)));
+    row.querySelector("h3").prepend(toolIcon(account.tool_id));
     rows.append(row);
   }
   if (missing.length) rows.append(el("details", "", el("summary", "", "Tools not installed"), muted(missing.join(", "))));
@@ -374,8 +381,8 @@ function costTags(row) {
     tag(names[key] + (split && key !== "provider" ? " " + amount(value) : ""), key === "provider" ? "teal" : ""));
 }
 
-function pricedLine(row, text) {
-  return el("p", "muted", text, " ", ...costTags(row));
+function pricedLine(row, text, actor = "") {
+  return el("p", "muted", actorIcon(actor), text, " ", ...costTags(row));
 }
 
 function smartStats(stats, project, ask) {
@@ -394,7 +401,7 @@ function smartStats(stats, project, ask) {
       owners.append(pricedLine(v, [v.app + " · " + v.tool, v.priced + "/" + v.calls + " priced", amount(v.reported_usd) + " reported",
         v.estimated && amount(v.estimated_usd) + " estimated (" + v.estimated + " calls)",
         v.unsuccessful + " unsuccessful (" + amount(v.failed_usd) + " reported)",
-        ...Object.entries(v.models).map(([model,n]) => n + " " + model)].filter(Boolean).join(" · ")));
+        ...Object.entries(v.models).map(([model,n]) => n + " " + model)].filter(Boolean).join(" · "), v.tool));
     }
     block.append(owners);
   }
@@ -436,7 +443,7 @@ function smartStats(stats, project, ask) {
     for (const d of w.drivers) {
       item.append(pricedLine(d, [label(d.stage), d.actor, d.provider, ...d.models, amount(d.reported_usd) + " reported",
         d.basis, d.priced + "/" + d.attempts + " fully priced",
-        d.estimated_usd != null && amount(d.estimated_usd) + " estimated"].filter(Boolean).join(" · ")));
+        d.estimated_usd != null && amount(d.estimated_usd) + " estimated"].filter(Boolean).join(" · "), d.actor));
     }
     for (const panel of w.panels) {
       const info = panel.outcomes;
@@ -462,7 +469,7 @@ function smartStats(stats, project, ask) {
           Math.round(f.median_seconds / 60) + " min median", f.reworked + " reworked",
           f.merged_unchanged + " merged unchanged", f.unknown_outcomes + " unknown outcomes",
           f.median_gap_usd && amount(f.median_gap_usd) + " above a cheaper recipe median"].filter(Boolean).join(" · ")),
-        ...f.actors.map(a => muted(a))));
+        ...f.actors.map(a => byActor(a, a))));
     }
     block.append(history);
   } else block.append(muted("Forecasts need three comparable, fully priced non-draft deliveries."));

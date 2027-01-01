@@ -291,10 +291,21 @@ function accept(next) {
 }
 
 // Someone can save a project while the sources are being read. The later one of the two counts.
+// Someone can also close a tip or "Since you left". A reading from before that still has it.
 async function reading(options) {
   for (;;) {
     const {saved} = state;
+    let {closed} = state;
+    await closed;
     const next = await request("today", options);
+    while (closed !== state.closed) {
+      closed = state.closed;
+      await closed;
+      try {
+        const told = await request("brief", {});
+        if (told.registered === next.brief.registered) next.brief = told;
+      } catch { /* It can return with this reading. */ }
+    }
     if (saved === state.saved) return next;
     if (state.saved.registered === next.projects?.registered) return {...next, projects: state.saved};
     // A name can stand for another repository by now, so both must come from one reading.

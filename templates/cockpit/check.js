@@ -4,6 +4,7 @@ import {request} from "./api.js";
 import {askWade} from "./ask.js";
 import {headsUp, here, often, tell} from "./brief.js";
 import {action, div, el, icon, muted, select, span, status, subhead, tag, textField} from "./dom.js";
+import {toolIcon} from "./icons.js";
 import {load} from "./launch.js";
 import {groups, groupOf, repositories, state, viewMark, viewName} from "./state.js";
 
@@ -226,7 +227,7 @@ function draw(panel) {
     el("ol", "how",
       step("sources", "WADE collects the facts", sends),
       step("wade", "Your assistant weighs them", panel.tool
-        ? panel.assistant.replace(panel.tool, names[panel.tool]) : "Choose Claude Code or Codex first."),
+        ? el("p", "muted", toolIcon(panel.tool), panel.assistant.replace(panel.tool, names[panel.tool])) : "Choose Claude Code or Codex first."),
       step("time", "You hear about one thing at most", "Usually nothing. It shows in Today"
         + (panel.desktop ? ", and on your desktop when it can't wait and you are elsewhere." : "."))),
     action("text-button", () => askWade(), "Change assistant", icon("arrow")),

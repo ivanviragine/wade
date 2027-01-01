@@ -122,6 +122,7 @@ class JobView(Settings):
     branch: str | None
     pr: str | None
     terminal: str | None  # Changes when the job opens another tool.
+    tool: str | None = None  # Who works on it now, by tool ID.
     can_finish: bool
     ready: bool  # The open tool handed over its result. Finishing it continues the work.
     quiet: AwareDatetime | None = None  # Since when an open tool wrote nothing, after a while.
@@ -306,6 +307,7 @@ class AccountWindow(Settings):
 
 class AccountReading(Settings):
     tool: str
+    tool_id: str
     status: UsageStatus
     observed_at: AwareDatetime | None
     plan: str | None

@@ -551,6 +551,7 @@ def test_inspect_magoo_profile_in_both_review_stages(
             if not panel.locator(".magoo-recipe details[open]").count():
                 panel.locator(".magoo-recipe summary").click()
             expect(panel.locator(".magoo-recipe li")).to_have_count(6)
+            expect(panel.locator(".magoo-recipe li .ai-tool-icon")).to_have_count(6)
             expect(panel.get_by_text("claude · claude-sonnet-5.6 · high")).to_be_visible()
             expect(panel).to_contain_text("tests, performance")
             expect(web.locator(f".flow-stage[data-stage={stage}]")).to_contain_text("team-deep")

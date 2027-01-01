@@ -11,12 +11,18 @@
 #chat-title {font-size:21px; letter-spacing:-.55px; gap:10px}
 #chat-title .icon {width:26px; height:26px; color:var(--teal)}
 #chat-tool-icon {display:flex}
-.ai-tool-icon {width:1em; height:1em; flex:none; fill:none; stroke:currentColor; stroke-width:1.55;
-  stroke-linecap:round; stroke-linejoin:round}
-.ai-tool-icon[data-tool=claude] {color:#bd4f31; stroke-width:1.85}
-.ai-tool-icon[data-tool=codex] {color:#087a59; stroke-width:1.25}
-:root[data-theme=dark] .ai-tool-icon[data-tool=claude] {color:#f08c6a}
-:root[data-theme=dark] .ai-tool-icon[data-tool=codex] {color:#34d399}
+.ai-tool-icon {width:1.1em; height:1.1em; flex:none; vertical-align:-.18em}
+:is(h3,summary,strong,b,p,.node-tool,.detail,.by,.magoo-recipe span) > .ai-tool-icon {margin-right:6px}
+.by-tool {white-space:nowrap}
+.by-tool > .ai-tool-icon {margin-right:5px}
+.reason > .by-tool {margin-left:8px}
+.badge > .ai-tool-icon {width:20px; height:20px}
+
+.ai-session {border-top:1px solid var(--section-line); margin-top:14px; padding-top:14px}
+.ai-session .between {margin-top:0}
+.ai-session .session-id {display:block; margin-top:6px; font-size:12.5px; overflow-wrap:anywhere; user-select:all}
+.ai-session .muted {margin:5px 0 0; font-size:13px}
+.ai-session .actions {margin:10px 0 0}
 #chat-tool-icon .ai-tool-icon {width:20px; height:20px}
 #chat .text-button {margin:0; white-space:nowrap}
 #chat-tools {display:flex; align-items:center; gap:10px; padding:0 var(--side) 15px; border-bottom:1px solid var(--line);

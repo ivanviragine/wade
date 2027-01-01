@@ -1,13 +1,15 @@
 // The tasks of each repository, read from its own tracker.
+import {byTool} from "./ai.js";
 import {request} from "./api.js";
 import {
   action, area, check, copyButton, countOf, div, el, field, heading, icon, link, muted, select, sentence, span, status, subhead, tag, textField, when,
 } from "./dom.js";
-import {away, describe, jobButton, jobById, jobsFor, running, runningTag, waits} from "./jobs.js";
+import {away, describe, jobButton, jobById, jobsFor, running, runningTag, sessions, waits} from "./jobs.js";
 import {assigneeField, assignmentDraft, begin, creationDrafts, hold, launcher, load, userIds} from "./launch.js";
 import {swap} from "./place.js";
 import {prose} from "./rich.js";
 import {placeOptions, show} from "./scope.js";
+import {aiSessions} from "./sessions.js";
 import {cardFor, cards, go, inView, localStatus, only, opener, repoMark, repositories, state, taskLinkMark, viewMark} from "./state.js";
 
 const defaults = {filter: "", project: "", status: "", priority: "", due: "", kind: "", sort: "updated"};
@@ -407,7 +409,7 @@ function taskRow(project, task, several, again) {
   const open = opener("work task-columns", "task/" + taskPath(project, task.id),
     span("summary", span("work-title", task.title),
       span("meta", runningTag(job), several && span("repo", project), span("repo", task.label),
-        ...taskTags(task), card && !job && tag(status || "In Today", status === "Parked" ? "amber" : "teal"), ...labelTags(task.labels))),
+        ...sessions(localRows(card, project), job), ...taskTags(task), card && !job && tag(status || "In Today", status === "Parked" ? "amber" : "teal"), ...labelTags(task.labels))),
     taskStatus(task), task.priority ? priorityTag(task.priority) : span("task-empty", "—"),
     taskDate(task, true), taskDate(task, false), icon("right"));
   return div("row task-line", open, ...snooze(project, task, again));
@@ -463,6 +465,7 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target,
   const inProgress = job => [
     div("between", el("h2", "", away(job) ? "WADE is working on it" : job.label), runningTag(job)),
     !away(job) && !waits(job) && muted("WADE is already working on this task."),
+    !away(job) && job.tool && span("meta", byTool(job.tool)),
     div("actions", jobButton(job, "primary", "Open", icon("arrow"))),
   ];
   const idle = () => {
@@ -513,7 +516,7 @@ function drawTask({project, tracker, task, url, body, depends_on: needs, target,
     ...shownLabels(task.labels).map(labelTag)), url && muted(tracker)),
   div("layout task-layout", el("section", "panel panel-body", subhead("task", "Description"),
     body.trim() ? prose(body) : muted("No description.")),
-  el("aside", "rail", next, assignment && target && assignmentPanel(project, target), delay, needs.length > 0 && el("section", "panel panel-body", subhead("link", "Depends on"),
+  el("aside", "rail", next, ...local.map(aiSessions), assignment && target && assignmentPanel(project, target), delay, needs.length > 0 && el("section", "panel panel-body", subhead("link", "Depends on"),
     ...needs.map(ref => muted(ref))))));
 }
 

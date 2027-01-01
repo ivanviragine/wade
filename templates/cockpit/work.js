@@ -1,4 +1,5 @@
 // One task, pull request or checkout: where it stands and what comes next.
+import {byTool, tools} from "./ai.js";
 import {request} from "./api.js";
 import {author, likelyCause} from "./brief.js";
 import {failedChecks} from "./checks.js";
@@ -11,6 +12,7 @@ import {takeAway} from "./editor.js";
 import {away, describe, jobButton, jobsFor, openJob, waits} from "./jobs.js";
 import {adoption, launcher, taskPicker} from "./launch.js";
 import {prose} from "./rich.js";
+import {aiSessions} from "./sessions.js";
 import {apart, covers, deliveredBy, go, localStatus, places, repoMark, seenBy, state, taskRepository, viewName, wholeCard} from "./state.js";
 import {embed} from "./terminal.js";
 import {workFacts} from "./today.js";
@@ -769,7 +771,7 @@ function details(row) {
   const reports = el("details", "", el("summary", "", "Reviews and usage"), history);
   reports.ontoggle = () => { if (reports.open) showReport(row.project, history, d.run_id); };
   return el("section", "panel panel-body", subhead("branch", "Details"),
-    el("dl", "facts", ...named("Recipe", d.recipe), ...named("Stage", sentence(label(d.phase).toUpperCase())),
+    el("dl", "facts", ...named("Recipe", d.recipe), ...named("AI tool", d.tool && byTool(d.tool)), ...named("Stage", sentence(label(d.phase).toUpperCase())),
       ...named("Branch", d.destination_branch + " → " + d.base), ...named("Commit", short(d.head)),
       ...named("Folder", row.location.path)), takeAway(row.project, row.location.path, d.destination_branch), reports, ...evidence(row));
 }
@@ -781,7 +783,7 @@ function delivery(card, row, options, ask) {
   return {
     lead: div("stack", asked && el("p", "callout", asked),
       live && div("actions", action("primary", () => attach(live, row), icon("terminal"), live.label)), parts.lead),
-    main: [parts.why, parts.extra, parts.files], rail: details(row),
+    main: [parts.why, parts.extra, parts.files], rail: [aiSessions(row), details(row)],
   };
 }
 
@@ -800,7 +802,7 @@ function evidence(row) {
   if (row.events.length) {
     found.push(el("details","",el("summary","",countOf(row.events.length, "activity record")),
       ...row.events.map(e => div("entry",
-        el("strong","",clock(e.at) + " · " + e.source + " · " + label(e.kind)),
+        el("strong","",clock(e.at) + " · ", ...tools[e.source] ? [byTool(e.source)] : [e.source], " · " + label(e.kind)),
         muted([...e.paths, e.pr && "PR #" + e.pr, e.partial && "partial"].filter(Boolean).join(" · "))))));
   }
   return found;
@@ -1017,7 +1019,8 @@ export function workPage(card, ask) {
     ...rows.filter(([row]) => !row.delivery).map(([row, options]) => checkout(card, row, options)),
     ...alone ? pulls : [], delivered.length ? "" : text);
   const rail = el("aside", "rail", taskStatus(work, card.controls), delivered.length ? text : null, !other && beyond,
-    ...alone ? [] : pulls, ...delivered.map(part => part.rail));
+    ...alone ? [] : pulls, ...delivered.flatMap(part => part.rail),
+    ...rows.filter(([row]) => !row.delivery).map(([row]) => aiSessions(row)));
   // The developer's own PR, without a checkout of it on this computer.
   const deliver = card.controls.filter(c => c.kind === "adopt" && c.row == null);
   if (deliver.length) {
@@ -1062,7 +1065,8 @@ async function attach(control, row) {
   const {project, id: session} = control;
   const run = row.delivery.run_id;
   const waiting = el("p", "", "Checking the live terminal…");
-  $("#terminal-title").textContent = project + "  /  " + row.location.branch;
+  $("#terminal-title").replaceChildren(...row.delivery.tool ? [byTool(row.delivery.tool), " · "] : [],
+    project + "  /  " + row.location.branch);
   terminal.dataset.project = project;
   screenPane.replaceChildren(waiting);
   if (!terminal.open) terminal.showModal();

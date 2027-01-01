@@ -53,10 +53,15 @@ def test_a_level_brings_a_warning_that_leads_to_advice(
         web.get_by_role("button", name="Usage", exact=True).click()
         level = web.get_by_label("Tell me when a limit reaches")
         expect(level).to_have_value("")
+        marks = web.locator(".account-grid h3 > .ai-tool-icon")
+        expect(marks).to_have_count(3)
+        for place, tool in enumerate(("claude", "codex", "grok")):
+            expect(marks.nth(place)).to_have_attribute("data-tool", tool)
         alerts = web.get_by_role("region", name="AI account limits")
         expect(alerts).to_be_hidden()
         level.select_option("80")
         expect(alerts).to_contain_text("Codex is at 96%")
+        expect(alerts.locator(".badge > [data-tool=codex]")).to_have_count(1)
         expect(alerts).to_contain_text("Grok Build and Claude Code have more room.")
         expect(web.locator("progress.amber")).to_have_count(1)
         assert notify.call_args.args[0] == "WADE · Codex is at 96%"

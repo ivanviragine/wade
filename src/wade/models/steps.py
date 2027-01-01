@@ -16,3 +16,4 @@ class Step(Settings):
     state: StepState
     detail: str = ""
     lines: tuple[str, ...] = ()
+    tools: tuple[str, ...] = ()  # Who does it, by tool ID.

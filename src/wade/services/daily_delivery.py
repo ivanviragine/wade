@@ -125,6 +125,7 @@ def progress(run: Run) -> DeliveryFact:
         run_id=run.id,
         terminal=terminal.identity(run),
         recipe=run.preview.recipe.name,
+        tool=run.preview.recipe.writer.tool,
         reviewers=choice.reviewers if choice and watching else (),
         bots=choice.bots if choice and watching else (),
         rounds=len(budget.heads) if budget else 0,

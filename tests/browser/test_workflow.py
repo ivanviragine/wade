@@ -7,6 +7,7 @@ import shlex
 import sys
 import threading
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -21,6 +22,7 @@ from tests.integration import (
     test_daily,
     test_delivery,
     test_delivery_status,
+    test_linked_sessions,
     test_planning,
     test_pr_coordination,
     test_work_page,
@@ -262,6 +264,9 @@ def test_a_task_page_guides_the_published_pr_to_its_merge(
             steps = web.locator(".steps > li")
             expect(steps.filter(has_text="PR review")).to_contain_text("Waiting for codex")
             expect(steps.filter(has_text="Merge")).to_have_class("is-next")
+            # The tool that wrote the work stands beside its stage, its facts and the title.
+            for place in (".steps > li:has-text('Write')", ".work-head", ".rail dl"):
+                expect(web.locator(f"{place} [data-tool=claude]")).to_have_count(1)
             expect(web.locator(".lead-panel h2")).to_have_text("Waiting for codex")
             expect(web.locator("#view")).to_contain_text("Keep one retry per call.")
             expect(web.locator(".file-line")).to_contain_text("fix.py")
@@ -279,6 +284,7 @@ def test_a_task_page_guides_the_published_pr_to_its_merge(
             web.get_by_role("button", name="Merge").click()
             panel = web.locator("#job")
             expect(panel).to_contain_text("What this action will do")
+            expect(panel.locator("#job-head .by-tool")).to_have_count(0)  # No AI merges.
             expect(panel.locator("dl")).to_contain_text("Passed")
             # Show the affected task with the merge choice. Keep exact commits one click away.
             asked = panel.locator(".question > .ask")
@@ -299,6 +305,52 @@ def test_a_task_page_guides_the_published_pr_to_its_merge(
 
     work_through(monkeypatch, visit)
     assert site.host.pull["state"] == "MERGED" and site.host.saved().checkout.exists()
+
+
+def test_continue_a_saved_session_from_its_task(
+    site: GitHub, tab: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_delivery_status.register(monkeypatch)
+    test_delivery_status.github_view(site.host, monkeypatch)
+    run = test_pr_coordination.deliver(site, monkeypatch)
+    [writer] = [attempt for attempt in run.attempts if attempt.stage == "writer"]
+    wrote = test_linked_sessions.claude(run.checkout, writer.started)
+    other = test_linked_sessions.codex(run.checkout, datetime.now(UTC))
+    fake_writer(site.host.root, monkeypatch, 'printf "Welcome back to $2"\nexec sleep 60\n')
+
+    def visit(ui: CockpitServer) -> None:
+        with tab(ui) as web:
+            web.get_by_role("button", name="Duplicate retries").first.click()
+            panel = web.locator(".ai-sessions")
+            found = panel.locator(".ai-session")
+            expect(found).to_have_count(2)
+            # Codex is not installed here, so its session has an ID and nothing to click.
+            expect(found.first).to_contain_text(other)
+            expect(found.first.locator("[data-tool=codex]")).to_have_count(1)
+            expect(found.first.get_by_role("button", name="Continue")).to_have_count(0)
+            expect(found.last).to_contain_text("Claude Code")
+            expect(found.last).to_contain_text("Write")
+            expect(found.last.locator(".session-id")).to_have_text(wrote)
+            web.context.grant_permissions(["clipboard-read", "clipboard-write"])
+            found.last.get_by_role("button", name="Copy command").click()
+            copied = web.evaluate("navigator.clipboard.readText()")
+            assert copied == f"cd -- {run.checkout} && claude --resume {wrote}"
+            web.set_viewport_size({"width": 375, "height": 760})
+            assert web.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            web.set_viewport_size({"width": 1360, "height": 900})
+            found.last.get_by_role("button", name="Continue").click()
+            job = web.locator("#job")
+            expect(job.locator("#job-head .by-tool")).to_contain_text("Claude Code")
+            shell = web.frame_locator("#job-screen iframe").locator("body")
+            expect(shell).to_contain_text("Welcome back to " + wrote[:8])
+            job.get_by_role("button", name="Close session").click()
+            expect(web.locator("#toast")).to_contain_text("Session closed")
+            expect(panel).to_be_visible()
+            web.get_by_role("button", name="Tasks", exact=True).click()
+            web.locator(".list .work", has_text="Duplicate retries").click()
+            expect(web.locator(".task-layout .ai-session")).to_have_count(2)
+
+    work_through(monkeypatch, visit)
 
 
 def test_plan_a_task_then_build_and_merge_it(
@@ -335,8 +387,14 @@ def test_plan_a_task_then_build_and_merge_it(
             panel.get_by_role("button", name="Start", exact=True).click()
             expect(web.locator("#toast")).to_contain_text("Ready for review")
             expect(panel).to_be_hidden()
+            # Planning has a folder of its own. Its session still belongs to the task.
+            [plan] = records.plans(personal.by_alias("client").common_dir)
+            [planner] = [attempt for attempt in plan.attempts if attempt.stage == "planner"]
+            planned = test_linked_sessions.claude(plan.checkout, planner.started)
             web.get_by_role("button", name="Today").click()
             web.get_by_role("button", name="Duplicate retries").first.click()
+            session = web.locator(".ai-session", has_text=planned)
+            expect(session.locator(".tag")).to_have_text("Plan")
             site.codex(site.head)
             steps = web.locator(".steps > li")
             web.get_by_role("button", name="Check again").click()

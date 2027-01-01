@@ -59,7 +59,9 @@ def test_a_start_shows_who_does_what_and_who_is_nearly_out(
             web.get_by_role("button", name="Start task").click()
 
             question = web.locator("#job .question")
-            expect(question.locator(".outline ol > li").first).to_contain_text("Write")
+            write = question.locator(".outline ol > li").first
+            expect(write).to_contain_text("Write")
+            expect(write.locator(".outline-who [data-tool=claude]")).to_have_count(1)
             expect(question).to_contain_text("Not part of this: Plan, Plan review")
             expect(question.locator(".tight")).to_contain_text("Claude Code is at 97%")
             # The whole list is still there for whoever wants every word of it.

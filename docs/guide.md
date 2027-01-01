@@ -1631,9 +1631,27 @@ same tab. Reloading or closing the tab clears the draft. If two tabs answer,
 the first answer counts and the other tab drops its draft when it sees the
 question has changed. `wade resume` can answer the same delivery question.
 
+#### Continue an AI session
+
+A task's page lists its **AI sessions**: the tool, the stage it worked on, the
+session ID and when it started. **Continue** opens that session in the live
+terminal, in the same folder. **Copy command** gives you the tool's own resume
+command for another terminal. The tool keeps its usual permissions, and WADE
+does not check what it changes there. Close the session elsewhere first, and
+finish any WADE action on the same task.
+
+WADE reads these from the tools' own history on this computer and saves no copy.
+A session in a task's own folder counts if it began while the folder was on the
+task's branch. Your primary checkout holds unrelated work too, so there WADE
+lists the sessions it started and the ones its activity hooks saw on that branch
+in the last 30 days. Cursor sessions show their ID only. WADE cannot find OpenCode sessions.
+
+#### Follow running actions
+
 Each action runs in its own process. **Running** lists them at the top of
 every page, with the ones waiting for you first. Today and Tasks mark the work
-they belong to. An action that ends while you are elsewhere stays there until
+they belong to. The icon beside a task, stage or session shows which AI tool
+does the work. An action that ends while you are elsewhere stays there until
 you open or dismiss it. The coding tool opens in a **Live terminal** inside
 the panel. Click inside the terminal to type or use the arrow keys and Enter.
 When planning with Codex, WADE waits for Plan mode before sending the task.

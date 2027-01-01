@@ -2,6 +2,7 @@
 import {tools as names} from "./ai.js";
 import {request} from "./api.js";
 import {action, clock, div, el, icon, span, subhead} from "./dom.js";
+import {toolIcon} from "./icons.js";
 import {belongs, news, openJob} from "./jobs.js";
 import {cardFor, covers, everything, go, repoMark, state, viewed} from "./state.js";
 
@@ -46,7 +47,12 @@ function moment(value) {
 }
 
 // Tell WADE and draw its answer. Without one, what someone closed still leaves this page.
-export async function tell(change) {
+export function tell(change) {
+  const told = send(change);
+  if (change.read || change.dismiss) state.closed = Promise.all([state.closed, told]).then(() => {});
+  return told;
+}
+async function send(change) {
   const view = state.data;
   const registered = view?.brief.registered;
   const turn = ++lastTell;
@@ -74,7 +80,7 @@ const closing = (item, done) => {
   return close;
 };
 
-export const author = (by, at) => span("by", "Suggested by " + (names[by] || by) + (at ? " · " + moment(at) : ""));
+export const author = (by, at) => span("by", "Suggested by ", toolIcon(by), (names[by] || by) + (at ? " · " + moment(at) : ""));
 
 // Why CI probably failed, as an assistant read it. `form` lets the developer act on it.
 export function likelyCause({by, cause}, form) {

@@ -16,6 +16,7 @@ from wade.models.cockpit_projects import AddOperation
 from wade.models.cockpit_settings import SetupOperation
 from wade.models.continuity import PullRequestKey, TaskKey
 from wade.models.launch import ExistingWork, LaunchChoice
+from wade.models.linked_session import SessionTarget
 from wade.models.recipe import Settings
 from wade.models.stage import WorkflowStage
 
@@ -98,6 +99,7 @@ class JobRequest(Settings):
         "cleanup",
         "feedback",
         "work",
+        "session",
     ]
     registration: Registration
     task: TaskKey | None = None
@@ -109,6 +111,8 @@ class JobRequest(Settings):
     source: ExistingWork | None = None
     recipient: str | None = None  # The GitHub user who receives a parked question.
     accepted: str | None = None  # The digest of the plan on screen, for a start from its page.
+    # A saved AI session to open again. Left out of other records, which an earlier build can read.
+    session: SessionTarget | None = Field(None, exclude_if=lambda v: v is None)
 
 
 class TaskOperation(Settings):

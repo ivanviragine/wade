@@ -90,6 +90,7 @@ class _Plan(NamedTuple):
     list_id: str | None  # Where WADE creates them.
     bases: tuple[str, ...]
     exclude: Exclusions  # From the base, when the plan began.
+    tool: str | None  # Who plans.
 
 
 @lru_cache(maxsize=128)
@@ -103,6 +104,7 @@ def _parsed(common: Path, plan_id: str, stamp: tuple[int, int]) -> _Plan | None:
         list_id=plan.target.config.provider.settings.get("list_id"),
         bases=tuple(delivery_preview.plan_bases(plan)),
         exclude=plan.target.config.exclude or Exclusions(),
+        tool=plan.recipe.planner.tool if plan.recipe.planner else None,
     )
 
 
@@ -235,6 +237,34 @@ def _decision(run: Run | None) -> Question | None:
     )
 
 
+_WITHOUT_AI = ("merge", "cleanup", "review", "ask")  # WADE or GitHub does these.
+
+
+def _tool(job: Job, run: Run | None) -> str | None:
+    """Whose session it is. For display only."""
+    target = job.request
+    if isinstance(target, AskOperation):
+        return target.choice.tool
+    if isinstance(target, SetupOperation):
+        guide = target.request
+        return guide.choice.tool if isinstance(guide, GuideSetup) else None
+    if isinstance(target, JobRequest) and target.session:
+        return target.session.tool
+    if run:
+        busy = (a.participant for a in reversed(run.attempts) if a.outcome == "running")
+        if person := next(filter(None, busy), None):
+            return person.tool
+        alone = isinstance(target, JobRequest) and target.kind in _WITHOUT_AI
+        return None if alone else run.preview.recipe.writer.tool
+    try:
+        plan = _plan(job)
+    except DeliveryError:
+        plan = None
+    if plan and plan.tool:
+        return plan.tool
+    return next((s.tools[0] for s in job.stages if s.key == "write" and s.tools), None)
+
+
 def _planned(job: Job) -> bool:
     try:
         plan = _plan(job)
@@ -317,6 +347,7 @@ def _view(job: Job, live: bool, about: tuple[str, ...] | None, *, full: bool) ->
         branch=run.branch if run else None,
         pr=f"https://{run.pr.repository}/pull/{run.pr.number}" if run and run.pr else None,
         terminal=terminal.id if terminal else None,
+        tool=_tool(job, run),
         can_finish=terminal is not None and terminal.can_finish,
         ready=ready,
         quiet=wrote if wrote and datetime.now(UTC) - wrote >= _QUIET else None,

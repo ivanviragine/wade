@@ -98,6 +98,7 @@ def test_a_developer_chooses_what_and_how_often(
         found = tips.locator(".heads-up")
         expect(found).to_contain_text("CI failed on PR #20")
         expect(found).to_contain_text("Suggested by Claude Code")
+        expect(found.locator(".by > [data-tool=claude]")).to_have_count(1)
         found.get_by_role("button", name="Open PR #20").click()
         expect(web.get_by_role("heading", name="Keep one retry", level=1)).to_be_visible()
         web.go_back()

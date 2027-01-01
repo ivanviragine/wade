@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -313,14 +314,22 @@ def test_running_and_finished_work_is_marked_everywhere(
         row = web.locator(".list .work").first
         expect(web.locator(".group").first).to_contain_text("WADE is working")
         expect(row).to_contain_text("Start task · Working")
+        # Every place that shows a session also says whose it is.
+        whose = re.compile("^Claude Code$")
+        expect(row.locator(".meta .by-tool")).to_have_text(whose)
+        expect(row.locator(".by-tool > [data-tool=claude]")).to_have_count(1)
+        expect(web.locator("#running .reason .by-tool")).to_have_text(whose)
         web.get_by_role("button", name="Watch").click()
         expect(web.locator("#job")).to_be_visible()
+        expect(web.locator("#job-head .by-tool")).to_have_text(whose)
         web.get_by_role("button", name="Hide panel").click()
         expect(web.locator(".work.next")).not_to_contain_text("Duplicate retries")
         web.get_by_role("button", name="Tasks", exact=True).click()
         listed = web.locator(".list .work", has_text="Duplicate retries")
         expect(listed).to_contain_text("Working")
+        expect(listed.locator(".by-tool")).to_have_text(whose)
         listed.click()
+        expect(web.locator("#view .panel .by-tool")).to_have_text(whose)
         expect(web.get_by_role("button", name="Open", exact=True)).to_be_visible()
         for offer in ("Start task", "Plan first"):
             expect(web.locator("#view").get_by_role("button", name=offer)).to_have_count(0)

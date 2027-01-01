@@ -1617,3 +1617,12 @@ keypress. The bar can wrap as counts, filters and viewport width change.
 Center a finding in the space above it when possible. For taller findings,
 leave enough room at the top for the focus ring so the developer can see
 which comment is selected even with a reply open.
+
+## Find AI sessions instead of recording them
+
+Read each tool's own history when a task page opens. A saved list would miss
+sessions started by hand and keep IDs after the tool deletes them. The folder
+ties a session to its task, and the attempt that launched it names the stage.
+In the primary checkout, match the activity records of the same branch, because
+that folder holds unrelated work. Continue is one job per delivery or folder, so
+two tools never edit the same files and a merge waits for an open session.
