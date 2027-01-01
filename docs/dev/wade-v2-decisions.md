@@ -72,6 +72,11 @@ Keep the note across repeated parks. Carry a previous check result forward only 
 
 Keep a handoff useful in a large checkout. If a generated directory would push the record over the existing state file limit, retain the note, a sample of paths and an explicit omitted count. Resume can read the current list from Git.
 
+The cockpit's **Continue** and **Copy command** use the same native resume
+command in the verified checkout. Keep the tool's existing permissions when
+reopening a conversation. Codex can reject a new writable directory on resume,
+including Git metadata outside a linked worktree.
+
 ## F2–F4 · Project setup and delivery preview
 
 **Read complexity from the task itself.** A pasted example marked easy could skip planning and reduce review on a complex task. All three trackers and recipe selection share the same CommonMark field reader. Read the paragraph directly under a top-level `## Complexity` heading, ignoring hidden template comments. Use its first whole word so the author can explain the estimate. Keep the existing precedence for labels and explicit recipe choices.

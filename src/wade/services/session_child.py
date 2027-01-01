@@ -10,7 +10,7 @@ from crossby.ai_tools.base import AbstractAITool
 from crossby.utils.process import run_with_transcript
 
 from wade.models.job import JobRequest
-from wade.services import jobs
+from wade.services import jobs, linked_sessions
 from wade.services.delivery.records import DeliveryError
 from wade.utils.hangup import leave_on_hangup
 
@@ -23,8 +23,8 @@ def main(common: str, job_id: str) -> int:
         raise SystemExit("Select Continue beside a session in wade ui.")
     wanted = asked.session
     adapter = AbstractAITool.get(wanted.tool)
-    command = adapter.build_resume_command(wanted.id, working_dir=wanted.folder)
-    if not command or not command[0]:
+    command = linked_sessions.resume_command(wanted.tool, wanted.id)
+    if command is None:
         raise DeliveryError("This tool is not installed here, or cannot continue a session.")
     env = adapter.build_launch_environment()
     code = run_with_transcript(
