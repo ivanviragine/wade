@@ -33,6 +33,12 @@ echo first > fix.py
 {SUBMIT} > ../first
 """
 
+SIGNER = """#!/bin/sh
+cat > /dev/null
+printf '\\n[GNUPG:] SIG_CREATED D 1 8 00 1 A\\n' >&2
+printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nx\\n-----END PGP SIGNATURE-----\\n'
+"""
+
 
 def claude(folder: Path, started: datetime, *, last: datetime | None = None) -> str:
     """One session as Claude Code saves it."""
@@ -127,21 +133,28 @@ def test_a_reused_worktree_lists_only_the_sessions_of_its_branch(
     folder = host.root.parent / "reused"
 
     def later(hours: int, *command: str) -> str:
-        """Run Git that many hours ago, and open a session an hour after it."""
+        """Run Git that many hours ago, and open a session soon after it."""
         moment = now - timedelta(hours=hours)
         with monkeypatch.context() as patched:
             patched.setenv("GIT_COMMITTER_DATE", f"@{int(moment.timestamp())} +0000")
             git(folder if folder.exists() else host.root, *command)
-        return claude(folder, moment + timedelta(hours=1))
+        return claude(folder, moment + timedelta(minutes=30))
 
     claude(folder, now - timedelta(hours=11))  # An earlier worktree had the same path.
     later(9, "worktree", "add", "-q", "-b", "one", str(folder))
     first = later(7, "switch", "-q", "-c", "two")
     later(5, "switch", "-q", "one")
-    latest = later(3, "switch", "-q", "two")
+    second = later(3, "switch", "-q", "two")
+    # Git can print signatures in its log, and a title can hold an unusual line break.
+    signer = host.root.parent / "signer"
+    signer.write_text(SIGNER)
+    signer.chmod(0o755)
+    git(folder, "config", "gpg.program", str(signer))
+    git(folder, "config", "log.showSignature", "true")
+    latest = later(1, "commit", "-q", "-S", "--allow-empty", "-m", "One\u2028two")
     (folder / "draft.py").write_text("x = 1\n")
     shown = ask(page, "read", row_of(page, folder)).raise_for_status().json()["found"]
-    assert [session["id"] for session in shown] == [latest, first]
+    assert [session["id"] for session in shown] == [latest, second, first]
 
 
 def test_the_primary_checkout_lists_only_sessions_seen_on_this_branch(
