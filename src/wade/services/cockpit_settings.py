@@ -21,6 +21,7 @@ from wade.models.cockpit_settings import (
     REQUEST,
     ApplySettings,
     CheckGitHub,
+    CheckPrerequisites,
     CopyRecipe,
     DrawRecipe,
     Editor,
@@ -31,6 +32,7 @@ from wade.models.cockpit_settings import (
     LocalProject,
     LookupBoard,
     LookupClickUp,
+    PrerequisiteReport,
     PreviewSettings,
     Register,
     SaveDefaults,
@@ -54,6 +56,7 @@ from wade.services import (
     jobs,
     personal,
     preferences,
+    prerequisites,
     project_setup,
     recipe_builder,
     registration,
@@ -116,10 +119,11 @@ def verify(root: Path, common: Path, *, end: float | None = None) -> None:
 
 
 def reads_tracker(body: bytes) -> bool:
-    """A tracker can take minutes to answer. Nothing else on the page should wait for it."""
+    """Trackers and CLI probes should not hold up other requests on the page."""
     try:
         return isinstance(
-            REQUEST.validate_json(body), (TryTask, CheckGitHub, LookupBoard, LookupClickUp)
+            REQUEST.validate_json(body),
+            (TryTask, CheckGitHub, CheckPrerequisites, LookupBoard, LookupClickUp),
         )
     except ValidationError:
         return False
@@ -131,6 +135,7 @@ def respond(
     Workspace
     | Editor
     | GitHubAccess
+    | PrerequisiteReport
     | Comparison
     | Directory
     | RecipeView
@@ -186,6 +191,12 @@ def respond(
             outline=workflow.outline(),
             stages=DEFAULT_NAMES,
         )
+    if isinstance(request, CheckPrerequisites):
+        # Credential checks are opt-in from a terminal, never triggered by the page.
+        _, summary = prerequisites.inspect(root, ai=request.tool)
+        if offline:
+            summary += "\nThis cockpit is offline. Start wade ui online to launch jobs."
+        return PrerequisiteReport(summary=summary)
     if isinstance(request, CheckGitHub):
         if offline or request.mark != project.mark:
             raise ConfigError("Open this repository online to check GitHub access.")
