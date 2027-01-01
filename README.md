@@ -49,8 +49,9 @@ project files, enabling hooks, querying accounts or making model calls.
 | You want to | Run |
 | --- | --- |
 | See everything on one page | `wade ui` |
+| Get your update for the daily | `wade standup` |
 | Know what to do next | `wade next` |
-| Write your standup | `wade standup` |
+| Fit your tasks between meetings | `wade day-plan` |
 | Save your place, with a note | `wade park --next "Try two workers"` |
 | Find where you left off on a PR | `wade resume --pr 107 --json` |
 | Ask what to work on | `wade ask "Who can I unblock before lunch?"` |
@@ -68,9 +69,30 @@ project files, enabling hooks, querying accounts or making model calls.
   <img src="https://raw.githubusercontent.com/ivanviragine/wade/main/docs/images/today.png" alt="WADE's Today page for three sample repositories. Guest checkout comes first because its checks failed. Two pull requests wait for an answer, one teammate asks for a review, and one branch is parked with a note. A standup is ready to copy." width="720" />
 </p>
 
-**Today** puts the next thing to do first and says why: checks failed, a PR is ready to merge, or a teammate is waiting for your review. Each row shows which AI tool did the work and how far it is from merging. Your standup is ready to copy, with a source for every line.
+**Today** puts the next thing to do first and says why: checks failed, a PR is ready to merge, or a teammate is waiting for your review. Each row shows which AI tool did the work and how far it is from merging.
 
 It also shows what changed since you last looked, across all your repositories. Not sure what to pick up? Press **⌘K** or **Ctrl+K** and ask WADE. [About the page](https://github.com/ivanviragine/wade/blob/main/docs/guide.md#open-the-local-cockpit)
+
+## Ready for your daily
+
+WADE writes your update from what really happened: the PRs you opened and merged, the reviews you gave, your commits and the checks that failed, across all your repositories.
+
+```text
+Thursday, December 31
+• Email the invoice · PR #138 merged into main
+• Guest checkout · Opened PR #87 for main · now ready for review · CI failed
+• Faster product search · PR #85 merged into main
+• Dark mode for the cart · Reviewed mobile #29
+
+Today
+• Retry failed payments once · Opened PR #142 for main · now ready for review
+```
+
+Copy it from the **Standup** panel in **Today**. It covers your last working day and today, and on Monday it includes the weekend. Open it to see the source of every line.
+
+For one day at a time, run `wade standup` or type `/wade:standup` in your AI tool. Add `--format slack` or `--format markdown`, choose another day with `--date`, and say what's next with `--plan "Finish the search filters"`. WADE never posts it for you.
+
+**Then plan the day.** `wade day-plan` fits your estimated tasks into the free time in your Google Calendar. Only have half an hour? `wade next --minutes 30` finds something that fits. WADE sees when you're busy, not what the meetings are. [Standups](https://github.com/ivanviragine/wade/blob/main/docs/guide.md#see-your-day-and-link-existing-work) · [Plan your day](https://github.com/ivanviragine/wade/blob/main/docs/guide.md#fit-work-into-your-day)
 
 ## WADE inside your AI tool
 
@@ -143,7 +165,7 @@ Your activity history stays on your computer. It has times, paths, your Git name
 | [Everyday commands](https://github.com/ivanviragine/wade/blob/main/docs/commands.md) | What to run for each job, and which branch a PR targets |
 | [User guide](https://github.com/ivanviragine/wade/blob/main/docs/guide.md) | Every feature in detail |
 | [Task trackers](https://github.com/ivanviragine/wade/blob/main/docs/guide.md#clickup-provider) | ClickUp, [Markdown](https://github.com/ivanviragine/wade/blob/main/docs/guide.md#markdown-provider) and [GitHub Projects](https://github.com/ivanviragine/wade/blob/main/docs/guide.md#github-projects-v2), and [when tasks move](https://github.com/ivanviragine/wade/blob/main/docs/guide.md#choose-when-to-move-tasks) |
-| [Plan your day](https://github.com/ivanviragine/wade/blob/main/docs/guide.md#fit-work-into-your-day) | Fit tasks into your free time |
+| [Plan your day](https://github.com/ivanviragine/wade/blob/main/docs/guide.md#fit-work-into-your-day) | Connect your calendar, add estimates and plan a day or a week |
 | [Usage and costs](https://github.com/ivanviragine/wade/blob/main/docs/guide.md#smart-stats) | What each kind of work costs, and [limit warnings](https://github.com/ivanviragine/wade/blob/main/docs/guide.md#use-the-ai-tool-with-room-left) |
 
 WADE runs your AI tools through [Crossby](https://github.com/ivanviragine/crossby), and works with [Comitia](https://github.com/ivanviragine/comitia) for discussions and [Magoo](https://github.com/ivanviragine/magoo-pr) for code review. [Set up all four](https://github.com/ivanviragine/crossby#set-up-all-four-tools)
